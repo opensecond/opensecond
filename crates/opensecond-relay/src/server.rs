@@ -212,6 +212,44 @@ impl Front {
             );
         }
         let path = request.uri().path();
+        if path == "/ping" || path == "/health" {
+            return match *request.method() {
+                http::Method::GET | http::Method::HEAD => {
+                    let body = if request.method() == http::Method::HEAD {
+                        Body::empty()
+                    } else {
+                        Body::from(r#"{"ok":true}"#)
+                    };
+                    let mut response = Response::new(body);
+                    let headers = response.headers_mut();
+                    headers.insert(
+                        http::header::CONTENT_TYPE,
+                        http::HeaderValue::from_static("application/json"),
+                    );
+                    headers.insert(
+                        http::header::CACHE_CONTROL,
+                        http::HeaderValue::from_static("no-store"),
+                    );
+                    headers.insert(
+                        http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                        http::HeaderValue::from_static("*"),
+                    );
+                    response
+                }
+                _ => {
+                    let mut response = gateway::refusal(
+                        StatusCode::METHOD_NOT_ALLOWED,
+                        "method-not-allowed",
+                        None,
+                    );
+                    response.headers_mut().insert(
+                        http::header::ALLOW,
+                        http::HeaderValue::from_static("GET, HEAD"),
+                    );
+                    response
+                }
+            };
+        }
         if let Some(gateway) = &self.gateway
             && let Some(route) = gateway::route(path)
         {
@@ -219,6 +257,7 @@ impl Front {
             return gateway.handle(route, request, client);
         }
         let to_directory = self.directory_only
+            || path == opensecond_api::directory::GATEWAYS
             || path == opensecond_api::directory::MACHINES
             || path.starts_with("/v1/machines/");
         if let (Some(directory), true) = (&self.directory, to_directory) {

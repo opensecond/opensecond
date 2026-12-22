@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { utf8Decode, utf8Encode } from "../bytes";
 import { decodeBase64Url, encodeBase64Url } from "../encoding";
+import { gatewayBaseToRelayUrl, resolveMachineRelayUrl } from "../hosts";
 import { machineIdOf } from "../machineId";
 import { parseRouteList } from "../probe";
 import { type WebSocketLike } from "../relay/transport";
 import { MachineSession } from "../sealed/machine";
 import { generateEd25519Key, generateStaticKey, signEd25519 } from "../signature";
 import { probeStatement } from "../statements";
+import { createRelayStore, type KeyValueStorage } from "../stores";
 import { YamuxSession } from "../yamux";
 import { KnownRoutes, routeEntriesFromUrls } from "./known";
 import { RouteManager } from "./manager";
@@ -196,5 +198,62 @@ describe("RouteManager & network policies", () => {
     expect(known.directCandidates(Date.now()).length).toBe(1);
     expect(known.relayCandidates(Date.now()).length).toBe(0);
     expect(utf8Encode("ok").length).toBe(2);
+  });
+
+  it("prefers regional gatewayUrl, updates RelayStore, and switches RouteManager relay clients", async () => {
+    const machineKey = generateEd25519Key();
+    const deviceKey = generateEd25519Key();
+    const machineId = machineIdOf(machineKey.publicKey);
+    const defaultUrl = `wss://relay.example/v1/sealed/${machineId}`;
+    const euUrl = `wss://eu-central.relay.example/v1/sealed/${machineId}`;
+
+    expect(gatewayBaseToRelayUrl("https://eu-central.relay.example/", machineId)).toBe(euUrl);
+    expect(gatewayBaseToRelayUrl("http://insecure.example", machineId)).toBeNull();
+    expect(resolveMachineRelayUrl({ id: machineId, relayUrl: defaultUrl, gatewayUrl: "https://eu-central.relay.example" })).toBe(euUrl);
+    expect(resolveMachineRelayUrl({ id: machineId, relayUrl: defaultUrl, gatewayUrl: null })).toBe(defaultUrl);
+    expect(resolveMachineRelayUrl({ id: machineId, relayUrl: "" }, "relay.example")).toBe(defaultUrl);
+
+    const backing = new Map<string, string>();
+    const storage: KeyValueStorage = {
+      getItem: (k) => Promise.resolve(backing.get(k) ?? null),
+      setItem: (k, v) => {
+        backing.set(k, v);
+        return Promise.resolve();
+      },
+      deleteItem: (k) => {
+        backing.delete(k);
+        return Promise.resolve();
+      },
+    };
+    const store = createRelayStore(storage, "test.relay");
+    await store.saveRelayPin(machineId, machineKey.publicKey, defaultUrl, ["http://192.168.1.10:18990"]);
+    expect(await store.setRelayUrl(euUrl)).toBe(true);
+    expect(await store.setRelayUrl(euUrl)).toBe(false);
+    expect(store.getState().routes.map((r) => r.url)).toEqual(["http://192.168.1.10:18990", euUrl]);
+
+    const dialed: string[] = [];
+    const mgr = new RouteManager({
+      machineId,
+      pinnedKey: machineKey.publicKey,
+      initialRoutes: routeEntriesFromUrls([defaultUrl], true),
+      getStaticKey: () => generateStaticKey(deviceKey.seed, "device", Date.now()),
+      probeFetch: () => Promise.reject(new Error("unused")),
+      webSocketFactory: (url) => {
+        dialed.push(url);
+        const domain = new URL(url).hostname;
+        return createRelayFactory(machineKey.seed, machineId, domain, () => {})();
+      },
+    });
+    const first = await mgr.resolveRoute();
+    expect(first?.type).toBe("relay");
+    expect(first?.route.url).toBe(defaultUrl);
+
+    expect(mgr.setRelayUrl(euUrl)).toBe(true);
+    expect(mgr.setRelayUrl(euUrl)).toBe(false);
+    const second = await mgr.resolveRoute();
+    expect(second?.type).toBe("relay");
+    expect(second?.route.url).toBe(euUrl);
+    expect(dialed).toEqual([defaultUrl, euUrl]);
+    mgr.close();
   });
 });

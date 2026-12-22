@@ -8,6 +8,7 @@ import {
   machineIdOf,
   parseRelayUrl,
   parseRouteList,
+  resolveMachineRelayUrl,
   RouteManager,
   SealedSessionClient,
   type ActiveRoute,
@@ -41,6 +42,8 @@ export interface SealedHomesOptions {
   probeTimeoutMs?: number;
   /** How often a Home's route list is read again from `/api/connect` while the app uses it. */
   learnEveryMs?: number;
+  /** Optional Directory lookup used to discover a Home's updated regional gateway URL after a relay failure. */
+  resolveRelayUrl?: (machineId: string) => Promise<string | null>;
 }
 
 export interface HomePairRequest {
@@ -90,6 +93,7 @@ interface HomeEntry {
 const INSTALL_KEY = "connect.install.v1";
 const homeKey = (machineId: string) => `connect.home.${machineId}.v1`;
 const DEFAULT_LEARN_EVERY_MS = 10 * 60_000;
+const RELAY_LOOKUP_COOLDOWN_MS = 15_000;
 
 // Headers that belong to one hop, or say where the request came from inside the app: never sent on to the Home.
 const DROPPED_REQUEST_HEADERS = new Set(["host", "origin", "referer", "connection", "keep-alive", "transfer-encoding", "content-length"]);
@@ -168,6 +172,7 @@ export class SealedHomes {
   private readonly random: RandomBytes;
   private readonly now: () => number;
   private readonly homes = new Map<string, HomeEntry>();
+  private readonly lastRelayLookupAt = new Map<string, number>();
   private readonly probeFetch: ProbeFetch;
 
   constructor(options: SealedHomesOptions) {
@@ -222,7 +227,7 @@ export class SealedHomes {
   /** Pairs as this desktop app's chats with the account's `home`, with no code, and gives the session to keep. */
   async pairAccountSession(home: AccountLinkedMachine, accountToken: string): Promise<SessionTokens> {
     const result = await this.pairWithAccount({
-      relayUrl: home.relayUrl,
+      relayUrl: resolveMachineRelayUrl(home),
       machineId: home.id,
       publicKey: home.publicKey,
       accountToken,
@@ -230,6 +235,31 @@ export class SealedHomes {
       model: "desktop",
     });
     return sealedPairSession(result.machineId, result.tokens, new Date(this.now()));
+  }
+
+  /** Updates a paired Home's stored and active relay route when the directory reports a new regional gateway. */
+  async syncMachineRelay(home: AccountLinkedMachine): Promise<boolean> {
+    const preferred = resolveMachineRelayUrl(home);
+    if (!preferred || !(await this.isPaired(home.id))) return false;
+    const entry = this.entry(home.id);
+    const changed = await entry.store.setRelayUrl(preferred);
+    const switched = entry.manager?.setRelayUrl(preferred) ?? false;
+    return changed || switched;
+  }
+
+  private async maybeRefreshRelayUrl(machineId: string, manager: RouteManager): Promise<string | null> {
+    if (!this.options.resolveRelayUrl) return null;
+    const nowMs = this.now();
+    const last = this.lastRelayLookupAt.get(machineId) ?? 0;
+    if (last > 0 && nowMs - last < RELAY_LOOKUP_COOLDOWN_MS) return null;
+    this.lastRelayLookupAt.set(machineId, nowMs);
+    const nextUrl = await this.options.resolveRelayUrl(machineId).catch(() => null);
+    if (!nextUrl) return null;
+    const entry = this.entry(machineId);
+    const changed = await entry.store.setRelayUrl(nextUrl);
+    if (!changed) return null;
+    manager.setRelayUrl(nextUrl);
+    return nextUrl;
   }
 
   /**
@@ -339,21 +369,25 @@ export class SealedHomes {
   async request(machineId: string, request: HomeRequest): Promise<Response> {
     const manager = await this.manager(machineId);
     if (!manager) return jsonError(503, "This computer isn't paired with that Home yet.");
-    const route = await manager.resolveRoute();
+    let route = await manager.resolveRoute();
+    if (!route) {
+      const moved = await this.maybeRefreshRelayUrl(machineId, manager);
+      if (moved) route = await manager.resolveRoute();
+    }
     if (!route) return jsonError(502, "Can't reach this Home right now.");
-    const res = await this.send(manager, route, request);
+    const res = await this.send(machineId, manager, route, request);
     this.maybeLearn(machineId, manager, request);
     return res;
   }
 
-  private async send(manager: RouteManager, route: ActiveRoute, request: HomeRequest): Promise<Response> {
-    if (route.type === "relay") return this.overRelay(manager, route, request);
+  private async send(machineId: string, manager: RouteManager, route: ActiveRoute, request: HomeRequest): Promise<Response> {
+    if (route.type === "relay") return this.overRelay(machineId, manager, route, request, true);
     try {
       return await this.direct(route.route.url, request);
     } catch (err) {
       if (request.signal?.aborted) throw err;
       const fallback = await manager.reportDirectFailure(route.route.url);
-      if (fallback?.type === "relay") return this.overRelay(manager, fallback, request);
+      if (fallback?.type === "relay") return this.overRelay(machineId, manager, fallback, request, true);
       if (fallback?.type === "direct") return this.direct(fallback.route.url, request);
       throw err;
     }
@@ -369,7 +403,13 @@ export class SealedHomes {
     return homeResponse(res.status, res.statusText, res.headers.entries(), res.body);
   }
 
-  private async overRelay(manager: RouteManager, route: Extract<ActiveRoute, { type: "relay" }>, request: HomeRequest): Promise<Response> {
+  private async overRelay(
+    machineId: string,
+    manager: RouteManager,
+    route: Extract<ActiveRoute, { type: "relay" }>,
+    request: HomeRequest,
+    allowRedirectRetry: boolean,
+  ): Promise<Response> {
     const abort = linkedAbort(request.signal);
     let res: SealedResponse;
     try {
@@ -380,7 +420,18 @@ export class SealedHomes {
         signal: abort.signal,
       });
     } catch (err) {
-      if (!abort.signal.aborted) manager.reportRelayFailure(route.route.url);
+      if (!abort.signal.aborted) {
+        manager.reportRelayFailure(route.route.url);
+        if (allowRedirectRetry) {
+          const moved = await this.maybeRefreshRelayUrl(machineId, manager);
+          if (moved) {
+            const retried = await manager.resolveRoute();
+            if (retried?.type === "relay") {
+              return this.overRelay(machineId, manager, retried, request, false);
+            }
+          }
+        }
+      }
       throw err;
     }
     const chunks = res.asyncIterable()[Symbol.asyncIterator]();
@@ -413,7 +464,7 @@ export class SealedHomes {
     (async () => {
       const route = await manager.resolveRoute();
       if (!route) return;
-      const res = await this.send(manager, route, {
+      const res = await this.send(machineId, manager, route, {
         method: "GET",
         path: "/api/connect",
         headers: [auth, ["accept", "application/json"]],

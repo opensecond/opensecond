@@ -13,13 +13,14 @@
 use std::fmt;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use opensecond_api::connect::MachineIdentity;
-use opensecond_api::directory::{LinkedMachine, MachineRole, PrimaryHandoverRecord};
+use opensecond_api::directory::{GatewayInfo, LinkedMachine, MachineRole, PrimaryHandoverRecord};
 use opensecond_identity::{MachineId, RelayDomain, UnixMillis};
 use tokio::sync::broadcast;
 
@@ -48,10 +49,127 @@ use store::{Role, Store, StoredHandover, StoredMachine};
 /// How far a statement's time may be from the directory's clock, either way.
 const FRESH_FOR: Duration = Duration::from_mins(5);
 
+/// A named regional relay gateway advertised by the directory and resolved from `held_by`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegionalGateway {
+    /// Region / box identifier (lowercased ASCII `[a-z0-9][a-z0-9_-]*`, matches `--box`).
+    pub region: String,
+    /// Public base URL without trailing slash (`https://<host>` or loopback `http://<host>:<port>`).
+    pub url: String,
+}
+
+/// Why a `REGION=URL` regional gateway entry couldn't be parsed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid regional gateway ({0}); expected REGION=https://<host>")]
+pub struct RegionalGatewayError(&'static str);
+
+fn is_loopback_host(host: &str) -> bool {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    bare.eq_ignore_ascii_case("localhost")
+        || bare
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn valid_region(region: &str) -> bool {
+    let bytes = region.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+}
+
+impl RegionalGateway {
+    /// Builds a validated regional gateway entry from `region` and `raw_url`.
+    ///
+    /// # Errors
+    ///
+    /// [`RegionalGatewayError`] if `region` or `raw_url` is malformed or insecure.
+    pub fn new(region: &str, raw_url: &str) -> Result<Self, RegionalGatewayError> {
+        let region = region.trim().to_ascii_lowercase();
+        if !valid_region(&region) {
+            return Err(RegionalGatewayError("bad region name"));
+        }
+        let parsed =
+            url::Url::parse(raw_url.trim()).map_err(|_| RegionalGatewayError("bad URL"))?;
+        let host = parsed
+            .host_str()
+            .ok_or(RegionalGatewayError("missing host"))?;
+        match parsed.scheme() {
+            "https" => {}
+            "http" if is_loopback_host(host) => {}
+            _ => {
+                return Err(RegionalGatewayError(
+                    "URL must use https:// (or loopback http://)",
+                ));
+            }
+        }
+        if !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+            || !(parsed.path().is_empty() || parsed.path() == "/")
+        {
+            return Err(RegionalGatewayError(
+                "URL must be an origin without credentials, path, query, or fragment",
+            ));
+        }
+        let origin = parsed.origin().ascii_serialization();
+        if origin == "null" {
+            return Err(RegionalGatewayError("URL has no origin"));
+        }
+        Ok(Self {
+            region,
+            url: origin,
+        })
+    }
+
+    /// The device WebSocket route (`wss://<host>/v1/sealed/<id>`, or `ws://` for loopback).
+    #[must_use]
+    pub fn sealed_url(&self, id: &MachineId) -> String {
+        let ws = if let Some(rest) = self.url.strip_prefix("https://") {
+            format!("wss://{rest}")
+        } else if let Some(rest) = self.url.strip_prefix("http://") {
+            format!("ws://{rest}")
+        } else {
+            self.url.clone()
+        };
+        format!("{ws}/v1/sealed/{id}")
+    }
+
+    /// Wire discovery record for `GET /v1/gateways`.
+    #[must_use]
+    pub fn to_info(&self) -> GatewayInfo {
+        GatewayInfo {
+            region: self.region.clone(),
+            url: self.url.clone(),
+        }
+    }
+}
+
+impl FromStr for RegionalGateway {
+    type Err = RegionalGatewayError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (region, url) = text
+            .split_once('=')
+            .ok_or(RegionalGatewayError("missing '=' separator"))?;
+        Self::new(region, url)
+    }
+}
+
+impl fmt::Display for RegionalGateway {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}={}", self.region, self.url)
+    }
+}
+
 /// The directory's settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirectoryConfig {
-    /// The relay domain: statements must name it, and machines' relay URLs are on it.
+    /// The relay domain: statements must name it, and machines' fallback relay URLs are on it.
     pub relay_domain: RelayDomain,
     /// The directory's SQLite file.
     pub database: PathBuf,
@@ -59,6 +177,8 @@ pub struct DirectoryConfig {
     pub account_cap: NonZeroU32,
     /// The request limits.
     pub limits: RequestLimits,
+    /// Configured regional gateways (`region` -> public base URL). Empty on a single-node relay.
+    pub gateways: Vec<RegionalGateway>,
 }
 
 /// The account directory: its settings, database and token checks. Cheap to clone.
@@ -150,11 +270,29 @@ impl<V> Directory<V> {
 impl<V> Shared<V> {
     /// A stored machine as the API lists it, at `now`.
     fn listed(&self, machine: StoredMachine, now: UnixMillis) -> LinkedMachine {
-        LinkedMachine {
-            relay_url: format!(
-                "wss://{}/v1/sealed/{}",
-                self.config.relay_domain, machine.id
+        let matched = machine.held_by.as_deref().and_then(|held| {
+            self.config
+                .gateways
+                .iter()
+                .find(|gw| gw.region.eq_ignore_ascii_case(held))
+        });
+        let (relay_url, gateway_url, region) = match matched {
+            Some(gw) => (
+                gw.sealed_url(&machine.id),
+                Some(gw.url.clone()),
+                Some(gw.region.clone()),
             ),
+            None => (
+                format!(
+                    "wss://{}/v1/sealed/{}",
+                    self.config.relay_domain, machine.id
+                ),
+                None,
+                None,
+            ),
+        };
+        LinkedMachine {
+            relay_url,
             machine: MachineIdentity::of(machine.public_key),
             name: machine.name,
             connected: machine.connected,
@@ -172,6 +310,8 @@ impl<V> Shared<V> {
                 Role::Runner(_) => MachineRole::Runner,
             },
             home_machine_id: machine.role.home(),
+            gateway_url,
+            region,
         }
     }
 

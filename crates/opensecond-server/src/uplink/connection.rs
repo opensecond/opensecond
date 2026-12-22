@@ -10,7 +10,7 @@ use futures_util::{SinkExt, StreamExt};
 use opensecond_api::relay::{
     Auth, CloseCode, CloseReason, Control, MAX_MESSAGE, MAX_WRITE, VERSION,
 };
-use opensecond_identity::{MachineName, SecretKey, UnixMillis};
+use opensecond_identity::{Host, MachineName, RelayDomain, SecretKey, UnixMillis};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
@@ -183,10 +183,12 @@ impl Connected {
         self,
         accepted: mpsc::Sender<Accepted>,
         handle: UplinkHandle,
+        relay: (RelayDomain, Host),
         mut outgoing: mpsc::UnboundedReceiver<Outgoing>,
         draining: Arc<AtomicBool>,
         stop: CancellationToken,
     ) -> Outcome {
+        let (relay_domain, relay_host) = relay;
         let Self { socket } = self;
         let (mut sink, mut source) = socket.split();
         let (inner, pump) = tokio::io::duplex(4 * WINDOW);
@@ -204,6 +206,8 @@ impl Connected {
                     io: stream.compat(),
                     stream: id,
                     uplink: handle.clone(),
+                    relay_domain: relay_domain.clone(),
+                    relay_host: relay_host.clone(),
                 };
                 if accepted.send(next).await.is_err() {
                     break;

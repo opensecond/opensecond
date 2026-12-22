@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use opensecond_core::pairing::Attempt;
 use opensecond_core::{DeviceId, PairingCodeId};
-use opensecond_identity::PublicKey;
+use opensecond_identity::{Host, PublicKey, RelayDomain};
 use opensecond_sealed::pairing::MachinePairing;
 use tokio::sync::mpsc;
 
@@ -21,6 +21,7 @@ pub struct SealedPeer {
 struct Shared {
     key: PublicKey,
     handshake_hash: [u8; 32],
+    relay: Option<(RelayDomain, Host)>,
     row: Mutex<Option<DeviceId>>,
     pairing: Mutex<Pairing>,
     control: mpsc::UnboundedSender<Control>,
@@ -47,6 +48,7 @@ impl SealedPeer {
     pub(crate) fn new(
         key: PublicKey,
         handshake_hash: [u8; 32],
+        relay: Option<(RelayDomain, Host)>,
         row: Option<DeviceId>,
         control: mpsc::UnboundedSender<Control>,
     ) -> Self {
@@ -54,6 +56,7 @@ impl SealedPeer {
             shared: Arc::new(Shared {
                 key,
                 handshake_hash,
+                relay,
                 row: Mutex::new(row),
                 pairing: Mutex::new(Pairing::Waiting),
                 control,
@@ -67,7 +70,17 @@ impl SealedPeer {
     #[must_use]
     pub fn detached(key: PublicKey, handshake_hash: [u8; 32]) -> Self {
         let (control, _) = mpsc::unbounded_channel();
-        Self::new(key, handshake_hash, None, control)
+        Self::new(key, handshake_hash, None, None, control)
+    }
+
+    /// The relay domain of the regional gateway carrying this session, if known.
+    pub(crate) fn relay_domain(&self) -> Option<&RelayDomain> {
+        self.shared.relay.as_ref().map(|(domain, _)| domain)
+    }
+
+    /// The relay host of the regional gateway carrying this session, if known.
+    pub(crate) fn relay_host(&self) -> Option<&Host> {
+        self.shared.relay.as_ref().map(|(_, host)| host)
     }
 
     /// The device row whose session this is, or `None` in a pairing session.

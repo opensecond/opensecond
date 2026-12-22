@@ -162,6 +162,8 @@ mod tests {
             linked_at: UnixMillis::new(1).unwrap(),
             role,
             home_machine_id: home.map(id),
+            gateway_url: None,
+            region: None,
         }
     }
 

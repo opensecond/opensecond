@@ -352,7 +352,9 @@ impl<G: GatewayDirectory> Authoriser for DirectoryAuthoriser<G> {
                 held_by: self.held_by.clone(),
             }
         } else {
-            Presence::Down
+            Presence::DownFrom {
+                held_by: self.held_by.clone(),
+            }
         };
         tokio::spawn(async move {
             if let Err(error) = directory.report(&id, presence).await {

@@ -386,6 +386,49 @@ export function parseRelayUrl(rawUrl: string): ParsedRelayUrl | null {
   };
 }
 
+/** Converts a regional gateway base URL (`https://<host>[:port]`) or relay URL into a canonical `wss://<host>[:port]/v1/sealed/<machine-id>` URL. */
+export function gatewayBaseToRelayUrl(gatewayUrl: string, machineId: string): string | null {
+  const trimmed = gatewayUrl.trim();
+  if (!trimmed || !MACHINE_ID_RE.test(machineId)) return null;
+  const direct = parseRelayUrl(trimmed);
+  if (direct && direct.machineId === machineId) {
+    return direct.scheme === "https" ? `wss://${direct.host}/v1/sealed/${direct.machineId}` : direct.url;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "wss:") return null;
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+  if (parsed.pathname !== "" && parsed.pathname !== "/") return null;
+  const canonical = parseRelayUrl(`wss://${parsed.host}/v1/sealed/${machineId}`);
+  return canonical ? canonical.url : null;
+}
+
+/** Picks the preferred relay URL for a Directory machine entry: `gatewayUrl` first, then `relayUrl`, then `fallbackRelayDomain`. */
+export function resolveMachineRelayUrl(
+  machine: { id: string; relayUrl?: string | null; gatewayUrl?: string | null },
+  fallbackRelayDomain?: string | null,
+): string {
+  if (typeof machine.gatewayUrl === "string" && machine.gatewayUrl.trim()) {
+    const regional = gatewayBaseToRelayUrl(machine.gatewayUrl, machine.id);
+    if (regional) return regional;
+  }
+  if (typeof machine.relayUrl === "string" && machine.relayUrl.trim()) {
+    return machine.relayUrl.trim();
+  }
+  if (typeof fallbackRelayDomain === "string" && fallbackRelayDomain.trim()) {
+    const domain = fallbackRelayDomain
+      .trim()
+      .replace(/^https?:\/\//i, "")
+      .replace(/\/+$/, "");
+    return gatewayBaseToRelayUrl(`https://${domain}`, machine.id) ?? "";
+  }
+  return "";
+}
+
 /** Reads an http(s) URL's scheme, host and port into the normal form; null when it isn't such a URL. */
 export function routeAddress(url: string): RouteAddress | null {
   const match = /^(https?):\/\/(\[[^\]]*\]|[^/:?#[\]@]+)(?::(\d+))?(?:[/?#].*)?$/i.exec(url);

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Fetch } from "@/api";
 import { json } from "@/test/fakes";
 import { connectVectors } from "@/test/vectors";
-import { createDirectory, DirectoryError } from "./directory";
+import { createDirectory, DirectoryError, preferredRelayUrl } from "./directory";
 
 interface Vectors {
   messages: { machines: { machines: unknown[] }; error: { error: string; code: string } };
@@ -105,5 +105,33 @@ describe("the account directory", () => {
     expect(await directory.machines()).toEqual([
       { id: "b", name: "B", publicKey: "k", relayUrl: "", connected: false, lastSeen: null, linkedAt: 0, role: "home" },
     ]);
+  });
+
+  it("parses optional gatewayUrl/region and prefers gatewayUrl over default relayUrl", async () => {
+    const id = "7ap25vy2kzsc4mt4wbb7tq6kdenky67o";
+    const { directory } = setup(() =>
+      json(200, {
+        machines: [
+          {
+            id,
+            name: "Home",
+            publicKey: "k",
+            relayUrl: `wss://relay.example/v1/sealed/${id}`,
+            gatewayUrl: "https://eu-central.relay.example",
+            region: "eu-central",
+            connected: true,
+            lastSeen: 100,
+            linkedAt: 50,
+            role: "home",
+          },
+        ],
+      }),
+    );
+    const machines = await directory.machines();
+    expect(machines[0]).toMatchObject({
+      gatewayUrl: "https://eu-central.relay.example",
+      region: "eu-central",
+    });
+    expect(preferredRelayUrl(machines[0]!)).toBe(`wss://eu-central.relay.example/v1/sealed/${id}`);
   });
 });

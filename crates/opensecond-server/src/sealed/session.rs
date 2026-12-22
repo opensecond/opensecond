@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use opensecond_api::relay::MarkKind;
 use opensecond_core::DeviceId;
-use opensecond_identity::{PublicKey, UnixMillis};
+use opensecond_identity::{Host, PublicKey, RelayDomain, UnixMillis};
 use opensecond_sealed::{
     AcceptKind, CloseCode, Decision, Machine, MachineConfig, MachineError, MachineEvent, Ticket,
 };
@@ -63,13 +63,19 @@ fn now() -> UnixMillis {
     UnixMillis::try_from(SystemTime::now()).unwrap_or(UnixMillis::MAX)
 }
 
-/// Serves the sealed session on one stream the uplink accepted: `stream` is its yamux id on
-/// that uplink, `uplink` where its mark goes. Inner streams go to `inner`.
+/// The uplink metadata identifying where an accepted sealed stream arrived.
+pub(crate) struct StreamOrigin {
+    pub(crate) stream: u32,
+    pub(crate) uplink: UplinkHandle,
+    pub(crate) relay_domain: RelayDomain,
+    pub(crate) relay_host: Host,
+}
+
+/// Serves the sealed session on one stream the uplink accepted. Inner streams go to `inner`.
 #[expect(clippy::too_many_lines, reason = "one session's whole life, in order")]
 pub(crate) async fn serve_stream<S>(
     mut raw: S,
-    stream: u32,
-    uplink: UplinkHandle,
+    origin: StreamOrigin,
     app: AppState,
     inner: mpsc::Sender<InnerStream>,
     timings: Timings,
@@ -77,10 +83,15 @@ pub(crate) async fn serve_stream<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let StreamOrigin {
+        stream,
+        uplink,
+        relay_domain,
+        relay_host,
+    } = origin;
     let sealed = app.sealed().clone();
-    let (Some(static_key), Some((_, host)), Some(machine_id)) = (
+    let (Some(static_key), Some(machine_id)) = (
         sealed.static_key(now()),
-        sealed.relay(),
         app.machine().map(crate::identity::Machine::id),
     ) else {
         return;
@@ -88,7 +99,7 @@ pub(crate) async fn serve_stream<S>(
     let mut machine = Machine::new(MachineConfig {
         static_key,
         machine: machine_id,
-        relay_host: host.clone(),
+        relay_host: relay_host.clone(),
         speaks: opensecond_api::sealed::VERSIONS.to_vec(),
     });
     let opened = Instant::now();
@@ -139,7 +150,7 @@ pub(crate) async fn serve_stream<S>(
     };
 
     let (control, mut controls) = mpsc::unbounded_channel();
-    let Some(admitted) = decide(&app, device, now(), control.clone()).await else {
+    let Some(admitted) = decide(&app, device, &relay_domain, now(), control.clone()).await else {
         return;
     };
     let session = admitted.session;
@@ -159,7 +170,13 @@ pub(crate) async fn serve_stream<S>(
         release(&app, session);
         return;
     }
-    let peer = SealedPeer::new(device, handshake_hash, row, control);
+    let peer = SealedPeer::new(
+        device,
+        handshake_hash,
+        Some((relay_domain, relay_host)),
+        row,
+        control,
+    );
 
     // The inner yamux, over a byte pipe the session fills and drains.
     let (inner_side, pump) = tokio::io::duplex(INNER_WINDOW);
@@ -323,6 +340,7 @@ struct Admitted {
 async fn decide(
     app: &AppState,
     device: PublicKey,
+    relay_domain: &RelayDomain,
     at: UnixMillis,
     control: mpsc::UnboundedSender<Control>,
 ) -> Option<Admitted> {
@@ -340,7 +358,7 @@ async fn decide(
         let Some(session) = sealed.registry().admit_device(row, control) else {
             return Some(busy());
         };
-        let ticket = match sealed.issue_ticket(row, at).await {
+        let ticket = match sealed.issue_ticket_for(row, at, Some(relay_domain)).await {
             Ok(ticket) => Some(Ticket {
                 id: ticket.id,
                 expires: ticket.expires,

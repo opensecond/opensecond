@@ -119,6 +119,24 @@ export class RouteManager {
     this.known.merge(routeEntriesFromUrls(urls, true));
   }
 
+  /** Switches the manager's relay candidate to `relayUrl` and closes stale relay clients; returns true if changed. */
+  setRelayUrl(relayUrl: string): boolean {
+    const parsed = parseRelayUrl(relayUrl);
+    if (!parsed) return false;
+    if (this.machineId && parsed.machineId !== this.machineId) return false;
+    const changed = this.known.setRelayRoute(parsed.url);
+    for (const [url, client] of this.relayClients) {
+      if (url !== parsed.url) {
+        client.close();
+        this.relayClients.delete(url);
+      }
+    }
+    if (this.active?.type === "relay" && this.active.route.url !== parsed.url) {
+      this.setActive(null);
+    }
+    return changed;
+  }
+
   getOrCreateRelayClient(relayUrl: string): SealedSessionClient {
     const parsed = parseRelayUrl(relayUrl);
     const canonical = parsed ? parsed.url : relayUrl;

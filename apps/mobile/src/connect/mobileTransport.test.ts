@@ -413,6 +413,80 @@ describe("mobileTransport", () => {
     await transport.reset();
   });
 
+  it("syncs regional relayUrl updates and fails over via resolveRelayUrl", async () => {
+    const storage = createMemoryStorage();
+    const machineKey = generateEd25519Key();
+    const machineId = machineIdOf(machineKey.publicKey);
+    const serverAddress = createServerAddress(storage);
+    const defaultUrl = `wss://relay.example/v1/sealed/${machineId}`;
+    const euUrl = `wss://eu-central.relay.example/v1/sealed/${machineId}`;
+    await serverAddress.save("https://relay.example");
+    const deviceKeyStore = createDeviceKeyStore(storage);
+    const relayStore = createRelayStore(storage);
+    await relayStore.saveRelayPin(machineId, machineKey.publicKey, defaultUrl, []);
+
+    const dialed: string[] = [];
+    let defaultDown = false;
+    const defaultFactory = createRelayMockFactory({
+      machineSeed: machineKey.seed,
+      machineId,
+      relayDomain: "relay.example",
+      machinePublicKey: machineKey.publicKey,
+    });
+    const euFactory = createRelayMockFactory({
+      machineSeed: machineKey.seed,
+      machineId,
+      relayDomain: "eu-central.relay.example",
+      machinePublicKey: machineKey.publicKey,
+    });
+
+    const transport = createMobileTransport({
+      serverAddress,
+      nativeFetch: () => Promise.reject(new Error("direct offline")),
+      nativeUploadFile: () => Promise.reject(new Error("direct offline")),
+      deviceKeyStore,
+      relayStore,
+      resolveRelayUrl: (id) => Promise.resolve(id === machineId ? euUrl : null),
+      webSocketFactory: (url) => {
+        dialed.push(url);
+        if (defaultDown && url === defaultUrl) {
+          const broken = {
+            binaryType: "arraybuffer",
+            readyState: 0,
+            onopen: null as (() => void) | null,
+            onmessage: null,
+            onerror: null,
+            onclose: null as ((ev: { code: number; reason?: string }) => void) | null,
+            send() {},
+            close() {
+              broken.readyState = 3;
+            },
+          };
+          queueMicrotask(() => {
+            broken.readyState = 3;
+            broken.onclose?.({ code: 1006, reason: "offline" });
+          });
+          return broken;
+        }
+        return url === euUrl ? euFactory() : defaultFactory();
+      },
+    });
+
+    // Explicit sync migrates to eu-central immediately.
+    expect(await transport.syncRelayUrl(machineId, euUrl)).toBe(true);
+    const euRes = await transport.fetch("https://relay.example/api/state", { method: "GET" });
+    expect(euRes.status).toBe(200);
+    expect(dialed[0]).toBe(euUrl);
+
+    // Move back to default, simulate default failure, and verify failover back to eu-central.
+    expect(await transport.syncRelayUrl(machineId, defaultUrl)).toBe(true);
+    defaultDown = true;
+    const failoverRes = await transport.fetch("https://relay.example/api/state", { method: "GET" });
+    expect(failoverRes.status).toBe(200);
+    expect(dialed).toContain(euUrl);
+    await transport.reset();
+  });
+
   describe("pairing on the account, with no code", () => {
     function setupAccount(account: { status: number; error?: string }) {
       const storage = createMemoryStorage();

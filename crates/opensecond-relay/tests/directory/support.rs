@@ -20,7 +20,7 @@ use opensecond_api::directory::UnlinkRequest;
 use opensecond_identity::{AccountId, MachineName, SecretKey, UnixMillis};
 use opensecond_relay::directory::{
     ClerkSettings, ClerkVerifier, Clock, Directory, DirectoryConfig, InProcessDirectory, KeyTiming,
-    Rate, RequestLimits,
+    Rate, RegionalGateway, RequestLimits,
 };
 use rsa::Generate as _;
 use rsa::pkcs1::EncodeRsaPrivateKey as _;
@@ -234,8 +234,18 @@ impl Harness {
         Self::with(Setup::default()).await
     }
 
+    /// A directory configured with regional `gateways`.
+    pub(crate) async fn start_with_gateways(gateways: Vec<RegionalGateway>) -> Self {
+        Self::with_gateways(Setup::default(), gateways).await
+    }
+
     /// A directory set up as `setup` says.
     pub(crate) async fn with(setup: Setup) -> Self {
+        Self::with_gateways(setup, Vec::new()).await
+    }
+
+    /// A directory set up as `setup` says, with regional `gateways`.
+    pub(crate) async fn with_gateways(setup: Setup, gateways: Vec<RegionalGateway>) -> Self {
         let jwks = Arc::new(Jwks::default());
         jwks.publish(&[current()]);
         let jwks_url = Jwks::serve(Arc::clone(&jwks)).await;
@@ -263,6 +273,7 @@ impl Harness {
                 per_account: setup.per_account,
                 ..RequestLimits::default()
             },
+            gateways,
         };
         let directory = Directory::open(config, verifier, clock.clone())
             .await

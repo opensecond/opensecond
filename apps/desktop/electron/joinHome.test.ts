@@ -50,6 +50,14 @@ describe("joining a Home as a Device", () => {
       "--device-name",
       "Laptop",
     ]);
+
+    const regionalId = "a".repeat(32);
+    const regionalArgs = runnerJoinArgs(
+      { ...home, id: regionalId, gatewayUrl: "https://eu-central.relay.example", region: "eu-central" },
+      "/data/machine.key",
+      "Laptop",
+    );
+    expect(regionalArgs[2]).toBe(`wss://eu-central.relay.example/v1/sealed/${regionalId}`);
   });
 
   it("runs the worker's join with the token on its input, and reads its answer", async () => {

@@ -1,3 +1,4 @@
+import { resolveMachineRelayUrl } from "@opensecond/connect";
 import { readJson, timeoutSignal, type Fetch } from "@/api/fetch";
 
 // The account directory's client (docs/directory.md, version 1): the account's machines, and unlinking one. Every call
@@ -19,6 +20,15 @@ export interface DirectoryMachine {
   role: string;
   /** For a Device, the Home it joined. */
   homeMachineId?: string;
+  /** Public base URL of the regional gateway currently holding this machine's uplink. */
+  gatewayUrl?: string;
+  /** Region / box identifier currently holding this machine's uplink. */
+  region?: string;
+}
+
+/** Picks a Directory machine's preferred relay URL: regional `gatewayUrl` first, falling back to `relayUrl`. */
+export function preferredRelayUrl(machine: DirectoryMachine): string {
+  return resolveMachineRelayUrl(machine);
 }
 
 /**
@@ -146,5 +156,7 @@ function machineFrom(entry: unknown): DirectoryMachine | null {
     linkedAt: typeof m.linkedAt === "number" ? m.linkedAt : 0,
     role: typeof m.role === "string" && m.role ? m.role : "home",
     ...(typeof m.homeMachineId === "string" ? { homeMachineId: m.homeMachineId } : {}),
+    ...(typeof m.gatewayUrl === "string" && m.gatewayUrl ? { gatewayUrl: m.gatewayUrl } : {}),
+    ...(typeof m.region === "string" && m.region ? { region: m.region } : {}),
   };
 }

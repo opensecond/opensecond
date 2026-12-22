@@ -204,7 +204,11 @@ pub(super) async fn finish(
     };
     app.sealed().displaced(change);
     let now = UnixMillis::try_from(std::time::SystemTime::now()).unwrap_or(UnixMillis::MAX);
-    let ticket = app.sealed().issue_ticket(session.device, now).await.ok();
+    let ticket = app
+        .sealed()
+        .issue_ticket_for(session.device, now, peer.relay_domain())
+        .await
+        .ok();
     peer.paired(session.device);
     app.notify_onboarding_changed().await;
     Json(AuthReply {
@@ -313,7 +317,11 @@ pub(super) async fn account(
     };
     app.sealed().displaced(change);
     let now = UnixMillis::try_from(std::time::SystemTime::now()).unwrap_or(UnixMillis::MAX);
-    let ticket = app.sealed().issue_ticket(session.device, now).await.ok();
+    let ticket = app
+        .sealed()
+        .issue_ticket_for(session.device, now, peer.relay_domain())
+        .await
+        .ok();
     peer.paired(session.device);
     app.notify_onboarding_changed().await;
     tracing::info!(device = %session.device, runner = runner.is_some(), "a device of the account paired");

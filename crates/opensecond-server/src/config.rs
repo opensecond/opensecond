@@ -335,6 +335,15 @@ pub struct ServeConfig {
     /// checked instead of the web's roots.
     #[arg(long = "relay-ca", env = "OPENSECOND_RELAY_CA", value_name = "FILE")]
     pub relay_ca: Option<PathBuf>,
+    /// Preferred regional relay gateway (e.g. `eu-central`, `us-east`), matching a region
+    /// advertised by the directory's `/v1/gateways`. Left out: probes all advertised regional
+    /// gateways in parallel and connects to the lowest-RTT reachable one.
+    #[arg(
+        long = "relay-region",
+        env = "OPENSECOND_RELAY_REGION",
+        value_name = "REGION"
+    )]
+    pub relay_region: Option<String>,
     /// Serve as a new machine on purpose: take the key at the key file (made if there is none)
     /// even though the database was served with another. Every device pairs again, and the
     /// machine is linked to its account again. Without it the server refuses to start then,
@@ -1376,6 +1385,60 @@ impl RelayUplink {
         &self.host
     }
 
+    /// Builds a [`RelayUplink`] from a regional gateway base URL (`https://<host>[:port]` or
+    /// loopback `http://<host>[:port]`).
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidRelay`].
+    pub fn from_gateway_url(base_url: &str) -> Result<Self, InvalidRelay> {
+        let parsed = url::Url::parse(base_url.trim()).map_err(|_| InvalidRelay)?;
+        let name = parsed.host_str().ok_or(InvalidRelay)?;
+        let loopback = name == "localhost"
+            || name
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback());
+        let ws_scheme = match parsed.scheme() {
+            "https" => "wss",
+            "http" if loopback => "ws",
+            _ => return Err(InvalidRelay),
+        };
+        if !(parsed.path().is_empty() || parsed.path() == "/")
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err(InvalidRelay);
+        }
+        let authority = match parsed.port() {
+            Some(port) => format!("{name}:{port}"),
+            None => name.to_owned(),
+        };
+        let uplink = format!(
+            "{ws_scheme}://{authority}{}",
+            opensecond_api::relay::UPLINK_PATH
+        );
+        Self::parse(&uplink)
+    }
+
+    /// Converts this uplink URL to the corresponding HTTP(S) base URL for directory discovery.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidRelay`].
+    pub fn directory_base_url(&self) -> Result<url::Url, InvalidRelay> {
+        let scheme = if self.is_tls() { "https" } else { "http" };
+        let host = self.url.host_str().ok_or(InvalidRelay)?;
+        let authority = match self.url.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_owned(),
+        };
+        url::Url::parse(&format!("{scheme}://{authority}/")).map_err(|_| InvalidRelay)
+    }
+
     /// Whether the connection is TLS (`wss`).
     #[must_use]
     pub fn is_tls(&self) -> bool {
@@ -2189,5 +2252,42 @@ mod tests {
             .check()
             .unwrap();
         serve(&["--auth-mode", "report"]).check().unwrap();
+    }
+
+    #[test]
+    fn relay_region_and_gateway_url_conversions_work() {
+        let Command::Serve(config) = parse(&[
+            "--relay",
+            "wss://relay.example/v1/uplink",
+            "--relay-region",
+            "eu-central",
+        ])
+        .unwrap()
+        .into_command() else {
+            panic!("serve is the default command");
+        };
+        assert_eq!(config.relay_region.as_deref(), Some("eu-central"));
+
+        let gw = RelayUplink::from_gateway_url("https://eu-central.relay.example/").unwrap();
+        assert_eq!(
+            gw.url().as_str(),
+            "wss://eu-central.relay.example/v1/uplink"
+        );
+        assert_eq!(gw.domain().as_str(), "eu-central.relay.example");
+        assert_eq!(
+            gw.directory_base_url().unwrap().as_str(),
+            "https://eu-central.relay.example/"
+        );
+
+        let local = RelayUplink::from_gateway_url("http://localhost:18980").unwrap();
+        assert_eq!(local.url().as_str(), "ws://localhost:18980/v1/uplink");
+        assert_eq!(
+            local.directory_base_url().unwrap().as_str(),
+            "http://localhost:18980/"
+        );
+
+        assert!(RelayUplink::from_gateway_url("http://127.0.0.1:18980").is_err());
+        assert!(RelayUplink::from_gateway_url("http://public.example").is_err());
+        assert!(RelayUplink::from_gateway_url("https://eu.example/sub").is_err());
     }
 }

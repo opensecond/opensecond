@@ -2,7 +2,7 @@ import { ClerkProvider, useAuth } from "@clerk/expo";
 import { tokenCache } from "@clerk/expo/token-cache";
 import { useCallback, useEffect, useMemo, type ReactNode } from "react";
 import { accountConfig } from "@/config/account";
-import { AccountAuthContext, registerAccountTokenGetter } from "./accountStatus";
+import { AccountAuthContext, registerAccountTokenGetter, registerDirectoryTokenGetter } from "./accountStatus";
 
 /**
  * Clerk's native passkeys, in builds that turn them on. Picked on the literal setting, as AccountProvider picks Clerk, so a
@@ -17,10 +17,18 @@ const passkeys =
 function ClerkAuthBridge({ children }: { children: ReactNode }) {
   const { isLoaded, isSignedIn, getToken } = useAuth();
   const fetchToken = useCallback(() => (isSignedIn === true ? getToken() : Promise.resolve(null)), [getToken, isSignedIn]);
+  const fetchDirectoryToken = useCallback(
+    () => (isSignedIn === true ? getToken({ template: "opensecond-directory" }) : Promise.resolve(null)),
+    [getToken, isSignedIn],
+  );
   useEffect(() => {
     registerAccountTokenGetter(fetchToken);
-    return () => registerAccountTokenGetter(null);
-  }, [fetchToken]);
+    registerDirectoryTokenGetter(fetchDirectoryToken);
+    return () => {
+      registerAccountTokenGetter(null);
+      registerDirectoryTokenGetter(null);
+    };
+  }, [fetchToken, fetchDirectoryToken]);
   const value = useMemo(() => ({ isLoaded, isSignedIn: isSignedIn === true, getToken: fetchToken }), [isLoaded, isSignedIn, fetchToken]);
   return <AccountAuthContext.Provider value={value}>{children}</AccountAuthContext.Provider>;
 }

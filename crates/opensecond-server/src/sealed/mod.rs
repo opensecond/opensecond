@@ -18,7 +18,7 @@ mod peer;
 mod registry;
 mod session;
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use axum::extract::Request;
@@ -54,15 +54,14 @@ struct Inner {
     registry: Registry,
     keys: DeviceKeyStore,
     retirer: Retirer,
-    relay: OnceLock<Relay>,
+    signing: OnceLock<RelaySigning>,
+    active_relay: RwLock<Option<(RelayDomain, Host)>>,
     directory: OnceLock<AccountDirectory>,
 }
 
-/// The relay the machine is reached through, and its signing key.
+/// The machine's signing key and rotating Noise static key for sealed sessions.
 #[derive(Debug)]
-struct Relay {
-    domain: RelayDomain,
-    host: Host,
+struct RelaySigning {
     key: SecretKey,
     statics: Mutex<StaticKey>,
 }
@@ -79,14 +78,15 @@ impl SealedState {
                 registry: Registry::default(),
                 keys,
                 retirer: Retirer::default(),
-                relay: OnceLock::new(),
+                signing: OnceLock::new(),
+                active_relay: RwLock::new(None),
                 directory: OnceLock::new(),
             }),
         }
     }
 
     /// The machine is reached through the relay at `domain` (whose prologue host is `host`),
-    /// signing with `key`. Set once, when the uplink starts.
+    /// signing with `key`. Sets the signing key once and updates the active relay target.
     pub(crate) fn relay_through(
         &self,
         domain: RelayDomain,
@@ -98,13 +98,21 @@ impl SealedState {
             tracing::error!("no randomness for the sealed sessions' static key");
             return;
         };
-        let relay = Relay {
-            domain,
-            host,
+        let signing = RelaySigning {
             key,
             statics: Mutex::new(statics),
         };
-        self.inner.relay.set(relay).unwrap_or(());
+        self.inner.signing.set(signing).unwrap_or(());
+        self.set_active_relay(domain, host);
+    }
+
+    /// Updates the currently connected regional gateway's domain and prologue host.
+    pub(crate) fn set_active_relay(&self, domain: RelayDomain, host: Host) {
+        *self
+            .inner
+            .active_relay
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some((domain, host));
     }
 
     /// The account directory that vouches for computers joining this machine as Devices
@@ -134,20 +142,24 @@ impl SealedState {
         &self.inner.retirer
     }
 
-    /// The relay's domain and prologue host, once relayed.
-    pub(crate) fn relay(&self) -> Option<(&RelayDomain, &Host)> {
+    /// The currently active relay's domain and prologue host, once relayed.
+    pub(crate) fn relay(&self) -> Option<(RelayDomain, Host)> {
         self.inner
-            .relay
-            .get()
-            .map(|relay| (&relay.domain, &relay.host))
+            .active_relay
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The machine's static key at `now`, made anew once the current one is a day old.
     pub(crate) fn static_key(&self, now: UnixMillis) -> Option<StaticKey> {
-        let relay = self.inner.relay.get()?;
-        let mut current = relay.statics.lock().unwrap_or_else(PoisonError::into_inner);
+        let signing = self.inner.signing.get()?;
+        let mut current = signing
+            .statics
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if current.is_due(now) {
-            match StaticKey::generate(&relay.key, Role::Machine, now) {
+            match StaticKey::generate(&signing.key, Role::Machine, now) {
                 Ok(next) => *current = next,
                 Err(error) => tracing::error!(%error, "the sealed static key wasn't renewed"),
             }
@@ -155,22 +167,28 @@ impl SealedState {
         Some(current.clone())
     }
 
-    /// A new relay ticket for `row`, recorded as its live one; the one it replaces is retired.
+    /// A new relay ticket for `row` scoped to `domain` (or the active relay's domain when `None`),
+    /// recorded as its live one; the one it replaces is retired.
     ///
     /// # Errors
     ///
     /// [`ApiError::Internal`] without a relay or randomness; the database's error.
-    pub(crate) async fn issue_ticket(
+    pub(crate) async fn issue_ticket_for(
         &self,
         row: DeviceId,
         now: UnixMillis,
+        domain: Option<&RelayDomain>,
     ) -> Result<Ticket, ApiError> {
-        let relay = self.inner.relay.get().ok_or(ApiError::Internal)?;
+        let signing = self.inner.signing.get().ok_or(ApiError::Internal)?;
+        let ticket_domain = match domain {
+            Some(d) => d.clone(),
+            None => self.relay().map(|(d, _)| d).ok_or(ApiError::Internal)?,
+        };
         let id = TicketId::generate().map_err(|_| ApiError::Internal)?;
         let expires =
             UnixMillis::new(now.get() + u64::try_from(TICKET_LIFETIME.as_millis()).unwrap_or(0))
                 .map_err(|_| ApiError::Internal)?;
-        let ticket = Ticket::sign(&relay.key, relay.domain.clone(), id, expires);
+        let ticket = Ticket::sign(&signing.key, ticket_domain, id, expires);
         let previous = self
             .inner
             .keys
@@ -204,8 +222,7 @@ impl SignOutHook for SealedState {
     }
 }
 
-/// Starts serving through `relay`: the uplink, a task per sealed session, and axum on their
-/// inner streams with the same router as on TCP (behind its guard). All end with the server.
+/// Starts serving through `relay` with default regional discovery options.
 ///
 /// # Errors
 ///
@@ -216,6 +233,24 @@ pub fn start(
     ca: Option<&std::path::Path>,
     request_timeout: Duration,
 ) -> Result<Vec<tokio::task::JoinHandle<()>>, String> {
+    start_with_options(state, relay, ca, request_timeout, None, None)
+}
+
+/// Starts serving through `relay` with optional regional gateway pinning and explicit central
+/// directory URL: discovers `/v1/gateways`, probes RTT in parallel, runs a task per sealed
+/// session, and serves axum on their inner streams behind the sealed guard.
+///
+/// # Errors
+///
+/// When the server has no identity, or the relay's CA file can't be read.
+pub fn start_with_options(
+    state: &crate::app::AppState,
+    relay: &crate::config::RelayUplink,
+    ca: Option<&std::path::Path>,
+    request_timeout: Duration,
+    relay_region: Option<&str>,
+    directory_url: Option<&str>,
+) -> Result<Vec<tokio::task::JoinHandle<()>>, String> {
     let machine = state
         .machine()
         .ok_or_else(|| "the server has no machine key".to_owned())?;
@@ -224,15 +259,26 @@ pub fn start(
     state
         .sealed()
         .relay_through(relay.domain().clone(), relay.host().clone(), key(), now);
-    // The directory is on the relay's domain (`docs/relay.md`, "Names"). A self-hosted relay
-    // with its own CA lets machines in by its allow list and has none.
-    if relay.is_tls()
-        && ca.is_none()
-        && let (Ok(base), Ok(http)) = (
-            url::Url::parse(&format!("https://{}", relay.domain().as_str())),
-            crate::http::shared_client(),
-        )
-    {
+    let explicit_directory = directory_url.and_then(|raw| {
+        let parsed = url::Url::parse(raw.trim()).ok()?;
+        let host = parsed.host_str()?;
+        let loopback = host == "localhost"
+            || host
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback());
+        (parsed.scheme() == "https" || (parsed.scheme() == "http" && loopback)).then_some(parsed)
+    });
+    let has_directory = (relay.is_tls() && ca.is_none()) || explicit_directory.is_some();
+    let directory_base = if has_directory {
+        explicit_directory.or_else(|| relay.directory_base_url().ok())
+    } else {
+        None
+    };
+    // The directory stays on the central relay domain (or configured directory URL). A self-hosted
+    // relay with its own CA lets machines in by its allow list and has none.
+    if let (Some(base), Ok(http)) = (directory_base.clone(), crate::http::shared_client()) {
         state
             .sealed()
             .use_account_directory(AccountDirectory::new(base, http));
@@ -242,14 +288,28 @@ pub fn start(
     } else {
         None
     };
+    let probe_http = if directory_base.is_some() {
+        Some(crate::uplink::probe_http_client(ca)?)
+    } else {
+        None
+    };
+    let sealed_for_cb = state.sealed().clone();
+    let on_connected: Arc<dyn Fn(RelayDomain, Host) + Send + Sync> =
+        Arc::new(move |domain, host| {
+            sealed_for_cb.set_active_relay(domain, host);
+        });
     let stop = state.stopping().clone();
     let (raw_tx, mut raw_rx) = tokio::sync::mpsc::channel(64);
     let (inner_tx, inner_rx) = tokio::sync::mpsc::channel(256);
     let uplink = crate::uplink::Uplink {
         relay: relay.clone(),
+        directory_base,
+        relay_region: relay_region.map(str::to_owned),
+        probe_http,
         tls,
         key: key(),
         name: machine.name().clone(),
+        on_connected: Some(on_connected),
     };
     let dialling =
         tokio::spawn(uplink.keep_connected(raw_tx, state.sealed().retirer().clone(), stop.clone()));
@@ -259,8 +319,12 @@ pub fn start(
         while let Some(accepted) = raw_rx.recv().await {
             tokio::spawn(serve_stream(
                 accepted.io,
-                accepted.stream,
-                accepted.uplink,
+                session::StreamOrigin {
+                    stream: accepted.stream,
+                    uplink: accepted.uplink,
+                    relay_domain: accepted.relay_domain,
+                    relay_host: accepted.relay_host,
+                },
                 sessions_state.clone(),
                 inner_tx.clone(),
                 Timings::default(),

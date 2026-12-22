@@ -122,10 +122,14 @@ fn check(args: &ServeArgs) -> Result<(), SettingError> {
         }
         _ => {}
     }
-    if gateway.internal_listen.is_some() && args.role != Role::Directory {
+    if gateway.internal_listen.is_some() && args.role == Role::Gateway {
         return Err(SettingError::Conflict(
-            "OPENSECOND_RELAY_INTERNAL_LISTEN is for --role directory: --role all asks the \
-             directory in-process",
+            "OPENSECOND_RELAY_INTERNAL_LISTEN is for --role directory or --role all",
+        ));
+    }
+    if gateway.directory_internal_ca.is_some() && gateway.directory_internal.is_none() {
+        return Err(SettingError::Conflict(
+            "OPENSECOND_RELAY_DIRECTORY_INTERNAL_CA requires OPENSECOND_RELAY_DIRECTORY_INTERNAL",
         ));
     }
     if let Some(address) = gateway.internal_listen
@@ -188,9 +192,16 @@ pub async fn serve(
     } else {
         None
     };
+    let internal_secret = args.gateway.resolve_internal_secret()?;
     if let (Some(address), Some(directory)) = (args.gateway.internal_listen, &directory) {
+        if !address.ip().is_loopback() && internal_secret.is_none() {
+            tracing::warn!(
+                %address,
+                "serving the directory's internal interface on a non-loopback address without OPENSECOND_RELAY_INTERNAL_SECRET"
+            );
+        }
         let listener = bind(address).await?;
-        let router = internal::router(directory.gateway());
+        let router = internal::router_with_secret(directory.gateway(), internal_secret.clone());
         tracing::info!(%address, "serving the directory's interface for gateways");
         tokio::spawn(async move {
             if let Err(error) = axum::serve(listener, router).await {
@@ -206,8 +217,27 @@ pub async fn serve(
         } else if let Some(directory) = &directory {
             DirectoryAuthoriser::start(directory.gateway(), box_name).await
         } else if let Some(url) = &args.gateway.directory_internal {
-            let remote =
-                internal::RemoteDirectory::connect(url.clone()).map_err(ServeError::Remote)?;
+            let non_loopback = url.host_str().is_some_and(|host| {
+                let bare = host.trim_start_matches('[').trim_end_matches(']');
+                !bare.eq_ignore_ascii_case("localhost")
+                    && !bare
+                        .parse::<std::net::IpAddr>()
+                        .is_ok_and(|ip| ip.is_loopback())
+            });
+            if (url.scheme() == "https" || non_loopback) && internal_secret.is_none() {
+                tracing::warn!(
+                    directory = %url,
+                    "connecting to a remote directory internal interface without OPENSECOND_RELAY_INTERNAL_SECRET"
+                );
+            }
+            let remote = internal::RemoteDirectory::connect_with_options(
+                url.clone(),
+                internal::RemoteOptions {
+                    secret: internal_secret.clone(),
+                    ca: args.gateway.directory_internal_ca.clone(),
+                },
+            )
+            .map_err(ServeError::Remote)?;
             DirectoryAuthoriser::start(remote, box_name).await
         } else {
             return Err(SettingError::NoAuthoriser.into());

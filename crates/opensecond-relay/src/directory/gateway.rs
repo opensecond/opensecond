@@ -49,8 +49,13 @@ pub enum Presence {
         /// The gateway box holding it.
         held_by: String,
     },
-    /// The uplink went down.
+    /// The uplink went down (unconditionally clears `held_by`).
     Down,
+    /// The uplink went down on `held_by`; clears `held_by` only if `held_by` still holds it.
+    DownFrom {
+        /// The gateway box reporting the disconnect.
+        held_by: String,
+    },
 }
 
 /// The directory couldn't answer a gateway: it keeps its known answers, and tells machines it
@@ -150,11 +155,20 @@ impl GatewayDirectory for InProcessDirectory {
     }
 
     async fn report(&self, id: &MachineId, presence: Presence) -> Result<(), LookupError> {
-        let held_by = match &presence {
-            Presence::Up { held_by } => Some(held_by.as_str()),
-            Presence::Down => None,
-        };
-        self.store.presence(id, held_by, self.clock.now()).await?;
+        let now = self.clock.now();
+        match &presence {
+            Presence::Up { held_by } => {
+                self.store.presence(id, Some(held_by.as_str()), now).await?;
+            }
+            Presence::Down => {
+                self.store.presence(id, None, now).await?;
+            }
+            Presence::DownFrom { held_by } => {
+                self.store
+                    .presence_down_if_held_by(id, held_by.as_str(), now)
+                    .await?;
+            }
+        }
         Ok(())
     }
 

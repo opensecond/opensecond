@@ -493,6 +493,162 @@ describe("SealedHomes: Desktop's sealed relay client", () => {
     expect(res.status).toBe(204);
     expect(res.headers.get("access-control-allow-headers")).toContain("Authorization");
   });
+
+  it("prefers regional gatewayUrl on account pairing and migrates paired Homes via syncMachineRelay and failover", async () => {
+    const vault = tempVault();
+    const machineKey = generateEd25519Key();
+    const machineId = machineIdOf(machineKey.publicKey);
+    const defaultUrl = `wss://relay.example/v1/sealed/${machineId}`;
+    const euGateway = "https://eu-central.relay.example";
+    const euUrl = `wss://eu-central.relay.example/v1/sealed/${machineId}`;
+    const dialed: string[] = [];
+    let defaultDown = false;
+    let nextSessionKind: "pairing" | "device" = "pairing";
+
+    const webSocketFactory = (url: string) => {
+      dialed.push(url);
+      const kind = nextSessionKind;
+      nextSessionKind = "device";
+      if (defaultDown && url === defaultUrl) {
+        const broken: Omit<WebSocketLike, "readyState"> & { readyState: number } = {
+          binaryType: "arraybuffer",
+          readyState: 0,
+          onopen: null,
+          onmessage: null,
+          onerror: null,
+          onclose: null,
+          send() {},
+          close() {
+            broken.readyState = 3;
+          },
+        };
+        queueMicrotask(() => {
+          broken.readyState = 3;
+          broken.onclose?.({ code: 1006, reason: "offline" });
+        });
+        return broken;
+      }
+      const relayHost = new URL(url).hostname;
+      const nowMs = Date.now();
+      const machine = new MachineSession({
+        staticKey: generateStaticKey(machineKey.seed, "machine", nowMs),
+        machineId,
+        relayHost,
+      });
+      const yamux = new YamuxSession({
+        side: "server",
+        onOutput: (bytes) => {
+          machine.send(bytes);
+          const out = machine.takeOutput();
+          if (out.length > 0 && ws.readyState === 1) ws.onmessage?.({ data: out });
+        },
+        onIncomingStream: (stream) => {
+          (async () => {
+            const raw = new TextDecoder().decode(await stream.readAll());
+            const body = JSON.stringify({
+              ok: true,
+              relayHost,
+              device: {
+                ok: true,
+                status: 200,
+                access: "regional-access",
+                refresh: "regional-refresh",
+                device: 22,
+                machine: { id: machineId, publicKey: encodeBase64Url(machineKey.publicKey) },
+              },
+              seenPair: raw.includes("/api/auth/pair/sealed/account"),
+            });
+            const bytes = new TextEncoder().encode(body);
+            await stream.write(
+              new TextEncoder().encode(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.length}\r\n\r\n`),
+            );
+            await stream.write(bytes);
+            stream.closeWrite();
+          })().catch(() => stream.reset());
+        },
+      });
+      const ws: Omit<WebSocketLike, "readyState"> & { readyState: number } = {
+        binaryType: "arraybuffer",
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send(data) {
+          if (typeof data === "string") return;
+          const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+          machine
+            .receive(bytes, nowMs)
+            .then(() => {
+              const out = machine.takeOutput();
+              if (out.length > 0 && ws.readyState === 1) ws.onmessage?.({ data: out });
+              while (true) {
+                const ev = machine.pollEvent();
+                if (!ev) break;
+                if (ev.type === "hello") {
+                  machine.decide({ type: "accept", kind, ticket: null });
+                  const out2 = machine.takeOutput();
+                  if (out2.length > 0 && ws.readyState === 1) ws.onmessage?.({ data: out2 });
+                } else if (ev.type === "data") {
+                  yamux.receive(ev.data);
+                }
+              }
+            })
+            .catch(() => undefined);
+        },
+        close() {
+          ws.readyState = 3;
+          yamux.closeAll();
+        },
+      };
+      queueMicrotask(() => {
+        ws.readyState = 1;
+        ws.onopen?.({});
+      });
+      return ws;
+    };
+
+    const homes = new SealedHomes({
+      storage: vaultStorage(vault),
+      webSocketFactory,
+      resolveRelayUrl: (id) => Promise.resolve(id === machineId ? euUrl : null),
+    });
+    const session = await homes.pairAccountSession(
+      {
+        id: machineId,
+        publicKey: encodeBase64Url(machineKey.publicKey),
+        name: "Studio",
+        relayUrl: defaultUrl,
+        gatewayUrl: euGateway,
+        region: "eu-central",
+        connected: true,
+        lastSeen: null,
+        linkedAt: 1,
+        role: "home",
+      },
+      "tok",
+    );
+    expect(session.machineId).toBe(machineId);
+    expect(dialed[0]).toBe(euUrl);
+
+    // Move stored route back to default, simulate default failure, and verify automatic failover to eu-central.
+    await homes.syncMachineRelay({
+      id: machineId,
+      publicKey: encodeBase64Url(machineKey.publicKey),
+      name: "Studio",
+      relayUrl: defaultUrl,
+      connected: true,
+      lastSeen: null,
+      linkedAt: 1,
+      role: "home",
+    });
+    defaultDown = true;
+    const res = await handleHomeRequest(homes, appRequest(machineId, "/api/state"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ relayHost: "eu-central.relay.example" });
+    expect(dialed).toContain(euUrl);
+    homes.close();
+  });
 });
 
 describe("CredentialStore: sealed Homes and the last server", () => {
