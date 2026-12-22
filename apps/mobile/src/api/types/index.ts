@@ -10,6 +10,7 @@ export type * from "./cloudVm";
 export type * from "./engineSetup";
 export type * from "./common";
 export type * from "./compute";
+export type * from "./delegation";
 export type * from "./facts";
 export type * from "./focus";
 export type * from "./healthData";

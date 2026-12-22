@@ -42,11 +42,11 @@ const ROOMS: RoomRow[] = [
 ];
 
 describe("spaceTeammates helpers", () => {
-  it("resolves Chief of Staff name and room plus conversational prompts", () => {
+  it("resolves Chief of Staff name and dmRoomId safely when legacy room is null", () => {
     const state = {
       emberName: { name: "Ember", custom: true, at: null },
       rooms: ROOMS,
-      agents: [makeAgent("main", { name: "Ember", room: 1 })],
+      agents: [makeAgent("main", { name: "Ember", room: null, dmRoomId: 1 })],
     } as unknown as OpenSecondState;
 
     expect(chiefOfStaffOf(state)).toEqual({ id: "main", name: "Ember", room: 1 });

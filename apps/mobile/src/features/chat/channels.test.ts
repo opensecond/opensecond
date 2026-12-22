@@ -75,7 +75,7 @@ describe("channels", () => {
     expect(isBounded(room(3, { kind: "ongoing" }))).toBe(false);
   });
 
-  it("lists Channels A to Z, public and private mixed, with paused ones apart and Main, Threads and archived left out", () => {
+  it("lists Channels A to Z, public and private mixed, with paused ones apart and Main, Threads, direct DMs and archived left out", () => {
     const rooms = [
       room(1, { project: null, name: "Main" }),
       room(2, { name: "zeta", visibility: "public" }),
@@ -83,6 +83,7 @@ describe("channels", () => {
       room(4, { name: "beta", active: false, status: "paused" }),
       room(5, { name: "gamma", task: 7 }),
       room(6, { name: "old", active: false, status: "archived" }),
+      room(7, { name: "coder-dm", kind: "direct", visibility: "private" }),
     ];
     const { channels, paused } = channelRows(rooms, { mainId: 1 });
     expect(channels.map((r) => r.name)).toEqual(["Alpha", "zeta"]);

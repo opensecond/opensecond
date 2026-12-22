@@ -25,6 +25,8 @@ import type {
   AgentBrainView,
   AgentBrainWrite,
   AgentChange,
+  AgentDmRequest,
+  AgentDmResponse,
   AgentPage,
   AgentPermissions,
   AgentPermissionsRequest,
@@ -44,6 +46,8 @@ import type {
   ApproveExternalPluginRequest,
   Approver,
   ApproversPage,
+  AssignThreadRequest,
+  AssignThreadResponse,
   AuthReply,
   AuthStatus,
   BranchTaskReply,
@@ -260,6 +264,9 @@ import type {
   CloudVmSnapshot,
   CloudVmWakeRequest,
   CloudVmsPage,
+  CancelDelegationRequest,
+  CancelDelegationResponse,
+  DelegationGroupListResponse,
   CreateCloudVmRequest,
   DeleteCloudVmResponse,
   CloseScreenSessionResponse,
@@ -1394,6 +1401,18 @@ export class OpenSecondApiClient {
     return this.patch<ThreadDetail>(`threads/${enc(id)}/work`, patch);
   }
 
+  assignThread(id: string | number, request: AssignThreadRequest): Promise<AssignThreadResponse> {
+    return this.post<AssignThreadResponse>(`threads/${enc(id)}/assign`, request);
+  }
+
+  listThreadDelegations(id: string | number, signal?: AbortSignal): Promise<DelegationGroupListResponse> {
+    return this.get<DelegationGroupListResponse>(`threads/${enc(id)}/delegations`, undefined, signal);
+  }
+
+  cancelThreadDelegation(id: string | number, request: CancelDelegationRequest = { mode: "cascade" }): Promise<CancelDelegationResponse> {
+    return this.post<CancelDelegationResponse>(`threads/${enc(id)}/delegation/cancel`, request);
+  }
+
   // ---------------------------------------------------------------------------
   // Tasks & Saved Views (Phase 3 ready)
   // ---------------------------------------------------------------------------
@@ -1793,6 +1812,14 @@ export class OpenSecondApiClient {
 
   getAgent(id: string, signal?: AbortSignal): Promise<AgentPage> {
     return this.get<AgentPage>(`agents/${enc(id)}`, undefined, { signal });
+  }
+
+  getAgentDm(id: string, signal?: AbortSignal): Promise<AgentDmResponse> {
+    return this.get<AgentDmResponse>(`agents/${enc(id)}/dm`, undefined, { signal });
+  }
+
+  openAgentDm(id: string, request: AgentDmRequest = {}): Promise<AgentDmResponse> {
+    return this.post<AgentDmResponse>(`agents/${enc(id)}/dm`, request);
   }
 
   updateAgent(id: string, change: AgentChange): Promise<AgentPage> {

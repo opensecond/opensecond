@@ -15,6 +15,7 @@ import {
 } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import { roomAgent } from "@/features/shell/sidebarRooms.ts";
+import { resolveMessageAuthor } from "./messageAuthor.ts";
 import type { ReplyTarget } from "@/state/workspaceStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { CHAT_PROSE, recapLabel } from "./agent/agentSurfaces.ts";
@@ -67,6 +68,8 @@ export interface MessageBubbleProps {
   /** Which of the cast wrote it (the Lead when left out), and the role written after its name ("Lead"). */
   authorRole?: TeammateRole;
   authorTitle?: string | null;
+  /** True in a private 1:1 Agent DM to keep turn headers quiet without repeating role badges. */
+  isDirectDm?: boolean;
 }
 
 /** A chat turn: the assistant's 14/22 prose under a quiet mark · name · time header (with its "Worked for" recap inline), an r18 bubble for the user. */
@@ -92,6 +95,7 @@ export function MessageBubble({
   replyingTo,
   authorRole = "lead",
   authorTitle,
+  isDirectDm = false,
 }: MessageBubbleProps) {
   const store = useWorkspaceStoreApi();
   const issues = useWorkspace((s) => s.state?.issues);
@@ -411,11 +415,26 @@ export function MessageBubble({
     );
   }
 
+  const currentRoom = roomId != null ? rooms?.find((r) => r.id === roomId) : undefined;
+  const resolvedAuthor = resolveMessageAuthor({
+    message,
+    agents,
+    room: currentRoom,
+    fallbackLabel: authorLabel,
+    fallbackRole: authorRole,
+    fallbackTitle: authorTitle ?? null,
+    isDirectDm,
+  });
   // Every assistant turn starts on a quiet landmark: its name, its role and the time (its face sits beside the turn).
-  const turnMeta = [authorTitle, message.time].filter(Boolean).join(" · ");
+  const turnMeta = [resolvedAuthor.title, message.time].filter(Boolean).join(" · ");
   const turnHead = (
-    <div data-testid={`assistant-turn-head-${message.id}`} className="flex min-w-0 items-baseline gap-2">
-      <span className="text-chat leading-[1.4] font-semibold tracking-[-0.01em] text-[var(--eh-text)]">{authorLabel}</span>
+    <div
+      data-testid={`assistant-turn-head-${message.id}`}
+      data-multi-agent-attribution={resolvedAuthor.isMultiAgent ? "true" : undefined}
+      data-dm-quiet={isDirectDm && !resolvedAuthor.isMultiAgent ? "true" : undefined}
+      className="flex min-w-0 items-baseline gap-2"
+    >
+      <span className="text-chat leading-[1.4] font-semibold tracking-[-0.01em] text-[var(--eh-text)]">{resolvedAuthor.label}</span>
       {turnMeta && <span className="text-list tabular-nums text-[var(--eh-text-faint)]">{turnMeta}</span>}
     </div>
   );
@@ -425,13 +444,14 @@ export function MessageBubble({
       <div
         data-message-id={message.id}
         data-chat-role="assistant"
+        data-author-agent-id={resolvedAuthor.agentId ?? undefined}
         data-testid={`chat-message-${message.id}`}
         className={cn(
           "group flex w-full items-start gap-[13px] rounded-[var(--eh-radius-md)] transition-all duration-200",
           isHighlighted && "bg-[var(--eh-selected-bg)] px-2.5 ring-2 ring-[var(--eh-text)]",
         )}
       >
-        <CastTile role={authorRole} size={34} radius={10} data-testid={`assistant-turn-face-${message.id}`} />
+        <CastTile role={resolvedAuthor.role} size={34} radius={10} data-testid={`assistant-turn-face-${message.id}`} />
         <div className="relative flex min-w-0 flex-1 flex-col items-start gap-0.5">
           {message.trace ? (
             <WorkedRecap lead={turnHead} label={recapLabel(workedMs ?? null, message.trace.steps)}>

@@ -42,9 +42,12 @@ vi.mock("@/log", () => ({ inBackground: vi.fn() }));
 vi.mock("@/navigation/links", () => ({ useOpenLink: () => vi.fn() }));
 vi.mock("@/theme", () => ({ useTheme: () => ({ colors: { background: "#0C0C0C" }, warm: { circle: 44, capsule: 44 } }) }));
 vi.mock("@/ui", () => ({
+  Button: piece("Button"),
   ErrorState: piece("ErrorState"),
   Loading: piece("Loading"),
   Screen: ({ children }: { children?: ReactNode }) => <main>{children}</main>,
+  Sheet: piece("Sheet"),
+  TextField: piece("TextField"),
   VEIL_FADE: 20,
   floatingBarBottom: (top: number, circle: number) => top + 4 + circle,
   useBarInsets: () => ({ top: 0, bottom: 0 }),
@@ -92,6 +95,10 @@ vi.mock("@/state/queries", () => {
     useSetRoomTarget: change,
     useTask: () => ({ data: undefined, isLoading: false, refetch: vi.fn() }),
     useThread: () => ({ data: undefined, isLoading: false, refetch: vi.fn() }),
+    useAssignThread: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useThreadDelegations: () => ({ data: undefined, isLoading: false, refetch: vi.fn() }),
+    useCancelDelegation: () => ({ mutate: vi.fn(), isPending: false }),
+    useOpenAgentDm: () => ({ mutateAsync: vi.fn(), isPending: false }),
   };
 });
 vi.mock("@/services", () => ({
@@ -128,6 +135,7 @@ vi.mock("./PinnedMessagesBar", () => ({ PinnedMessagesBar: piece("PinnedMessages
 vi.mock("./PinnedMessagesSheet", () => ({ PinnedMessagesSheet: () => null }));
 vi.mock("./QueuedTray", () => ({ QueuedTray: piece("QueuedTray") }));
 vi.mock("./QuoteSelectionSheet", () => ({ QuoteSelectionSheet: () => null }));
+vi.mock("./ThreadAssigneeSheet", () => ({ ThreadAssigneeSheet: piece("ThreadAssigneeSheet") }));
 vi.mock("./ThreadPillBar", () => ({ ThreadPillBar: piece("ThreadPillBar") }));
 vi.mock("./ThreadSecondScreenSheets", () => ({
   ThreadPlanSheet: piece("ThreadPlanSheet"),
@@ -199,7 +207,15 @@ describe("an open thread's conversation", () => {
 
   it("holds the messages, the three-control bar, the compact pill bar and the message box", () => {
     const { pieces } = open();
-    expect(pieces).toEqual(["MessageList", "ChatTitle", "ThreadPillBar", "Composer", "ThreadPlanSheet", "ThreadOutputsDetailsSheet"]);
+    expect(pieces).toEqual([
+      "MessageList",
+      "ChatTitle",
+      "ThreadPillBar",
+      "Composer",
+      "ThreadPlanSheet",
+      "ThreadOutputsDetailsSheet",
+      "ThreadAssigneeSheet",
+    ]);
     expect(topBar().left).toMatchObject({ kind: "threadBack", label: "Launch" });
     expect(topBar().right).toEqual({ kind: "menu", waiting: false });
     topBar().onBack();
@@ -222,6 +238,7 @@ describe("an open thread's conversation", () => {
       "Composer",
       "ThreadPlanSheet",
       "ThreadOutputsDetailsSheet",
+      "ThreadAssigneeSheet",
     ]);
     expect(listTop()).toBe(UNDER_BAR + 38 + 36 + 20);
   });

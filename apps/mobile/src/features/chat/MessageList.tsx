@@ -12,7 +12,7 @@ import {
 } from "react-native";
 import { KeyboardChatScrollView, KeyboardEvents } from "react-native-keyboard-controller";
 import Animated, { FadeInDown, useReducedMotion } from "react-native-reanimated";
-import type { ChatMsg, Live, LiveActivityGroup, LiveStep, LiveSubagent, TaskStatus } from "@/api";
+import type { AgentRow, ChatMsg, DelegationGroupBlock, Live, LiveActivityGroup, LiveStep, LiveSubagent, RoomRow, TaskStatus } from "@/api";
 import { inBackground } from "@/log";
 import type { Pending } from "@/state/talk";
 import { useTheme } from "@/theme";
@@ -36,7 +36,9 @@ import { ProposalCards } from "./ProposalCards";
 import { QuickReplies } from "./QuickReplies";
 import { quickRepliesOf } from "./quickReplyChips";
 import { canQuoteMessage } from "./quoteSelection";
+import { DelegationGroupCard } from "./DelegationGroupCard";
 import { replyingTo } from "./mentions";
+import { resolveMobileMessageAuthor } from "./messageAttribution";
 import { buildRows, type Row } from "./rows";
 import { canSwipeReplyMessage } from "./swipeReply";
 import { SwipeReplyRow } from "./SwipeReplyRow";
@@ -123,6 +125,14 @@ export interface MessageListProps {
   waiting?: ReactNode;
   /** The handles that `@mention` the room's Agents: a reply to a message that names one says `replying to @you`. */
   mentionHandles?: readonly string[];
+  /** Configured agents for per-message `authorAgentId` attribution and delegation rollup cards. */
+  agents?: readonly AgentRow[];
+  /** Current room metadata to distinguish multi-agent Channels from calm 1:1 DMs. */
+  roomRow?: Pick<RoomRow, "id" | "kind" | "agents">;
+  isDirectDm?: boolean;
+  onCancelDelegation?: (parentThreadId: number) => void | Promise<void>;
+  /** Active delegation groups shown at the newest end of a Thread before their rollup message lands. */
+  liveDelegations?: readonly DelegationGroupBlock[];
 }
 
 /**
@@ -531,6 +541,18 @@ export function MessageList(props: MessageListProps) {
       case "message": {
         const m = item.msg;
         const animateEnter = !reduced && seenChat.room === room && seenChat.skipIds !== null && !seenChat.skipIds.has(m.id);
+        const replyLine = replyingById.get(m.id) ?? null;
+        const resolvedAuthor = m.mine
+          ? null
+          : resolveMobileMessageAuthor({
+              message: m,
+              agents: props.agents,
+              room: props.roomRow,
+              fallbackAuthor: noticer,
+              isDirectDm: props.isDirectDm,
+              replyingTo: replyLine,
+              warmLook,
+            });
         const bubble = m.mine ? (
           <UserBubble
             text={m.text}
@@ -554,9 +576,15 @@ export function MessageList(props: MessageListProps) {
             quotes={m.quotes}
             trace={m.trace}
             workedMs={workedById.get(m.id) ?? null}
-            author={noticer}
+            author={resolvedAuthor?.authorName ?? noticer}
+            authorAgentId={resolvedAuthor?.agentId ?? null}
+            authorRole={resolvedAuthor?.role}
+            showAuthorHeader={resolvedAuthor?.showAuthorHeader}
+            blocks={m.blocks}
+            agents={props.agents}
+            onCancelDelegation={props.onCancelDelegation}
             at={m.at}
-            replyingTo={replyingById.get(m.id) ?? null}
+            replyingTo={replyLine}
             refs={m.refs}
             rollup={m.rollup}
             threads={m.threads}
@@ -649,6 +677,21 @@ export function MessageList(props: MessageListProps) {
         extraData={listExtra}
         keyExtractor={(item) => item.key}
         renderItem={renderItem}
+        ListHeaderComponent={
+          props.liveDelegations && props.liveDelegations.length > 0 ? (
+            <View style={{ gap: spacing.sm, paddingTop: spacing.xs }}>
+              {props.liveDelegations.map((block) => (
+                <DelegationGroupCard
+                  key={block.groupId}
+                  block={block}
+                  agents={props.agents}
+                  onOpenThread={props.onOpenThread}
+                  onCancelGroup={props.onCancelDelegation}
+                />
+              ))}
+            </View>
+          ) : undefined
+        }
         // Inverted: the content's top is the screen's bottom.
         contentContainerStyle={[
           {

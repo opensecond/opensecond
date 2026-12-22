@@ -31,6 +31,11 @@ export function isBounded(room: RoomRow): boolean {
   return room.kind === "bounded" || isTaskThread(room);
 }
 
+/** A private 1:1 Agent DM room (excluded from `# Channels`). */
+export function isDirect(room: Pick<RoomRow, "kind">): boolean {
+  return room.kind === "direct";
+}
+
 /** Whether a row reads as unread: bold. A muted, paused or archived one never does. */
 export function isUnread(room: RoomRow, muted = false): boolean {
   return room.unread > 0 && !muted && !isPaused(room) && !isArchived(room);
@@ -49,6 +54,7 @@ export function channelRows(
   const kept = rooms.filter(
     (r) =>
       !isBounded(r) &&
+      !isDirect(r) &&
       !isArchived(r) &&
       r.id !== options.mainId &&
       (q === "" || r.name.toLowerCase().includes(q)) &&

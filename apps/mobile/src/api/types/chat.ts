@@ -1,4 +1,5 @@
 import type { Instant } from "./common";
+import type { MessageBlock } from "./delegation";
 import type { RollupMeta, RollupTrigger } from "./node";
 import type { AnchorThread } from "./taskThread";
 import type { StepDetail, TraceSummary } from "./trace";
@@ -77,6 +78,8 @@ export interface ChatMsg {
   proposals?: TaskProposal[] | null;
   /** Originating Agent principal id for multi-agent attribution. */
   authorAgentId?: string | null;
+  /** Structured interactive cards (unknown kinds are ignored safely). */
+  blocks?: MessageBlock[] | null;
   /** One-tap answers offered with this answer; shown only while it is the room's latest message. */
   suggestedReplies?: SuggestedReply[] | null;
 }

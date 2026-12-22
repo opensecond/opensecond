@@ -266,6 +266,10 @@ describe("WorkspaceSidebar external agent separation", () => {
     expect(partitioned.regularRooms.map((r) => r.id)).toEqual([2, 3]);
     expect(partitioned.agentRooms).toHaveLength(2);
 
+    const withDirect = [...rooms, { id: 12, name: "Headless DM", unread: 0, needs: 0, busy: false, active: true, kind: "direct" as const }];
+    expect(openRooms(withDirect).map((r) => r.id)).not.toContain(12);
+    expect(listSidebarRooms(withDirect, agents).regularRooms.map((r) => r.id)).not.toContain(12);
+
     expect(agentSubtitle(agents[1]!, split.agents[0]!.room)).toBe("Works for Support Team");
     expect(agentSubtitle(agents[2]!, split.agents[1]!.room)).toBe("Works for Ops Team · Off");
     expect(agentSubtitle(agents[1]!, { ...split.agents[0]!.room, busy: true, doing: "Triaging inbox" })).toBe("Triaging inbox");

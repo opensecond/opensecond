@@ -33,6 +33,16 @@ export const foldedRooms = (rooms: readonly RoomRow[]): RoomRow[] =>
 /** The private 1:1 DM room id of an agent, or null when headless. */
 export const agentDmRoomId = (agent: Pick<AgentRow, "dmRoomId" | "room">): number | null => agent.dmRoomId ?? agent.room ?? null;
 
+/** True when a room is a private 1:1 Agent DM (`kind === "direct"` or referenced by an agent's `dmRoomId`). */
+export function isDirectDmRoom(
+  room: Pick<RoomRow, "id" | "kind"> | undefined,
+  agents: readonly Pick<AgentRow, "id" | "dmRoomId" | "room">[] | null | undefined,
+): boolean {
+  if (!room) return false;
+  if (room.kind === "direct") return true;
+  return (agents ?? []).some((a) => agentDmRoomId(a) === room.id);
+}
+
 /** The external agent a room belongs to: its own room, or any room under it. Null for the person's own rooms. */
 export function roomAgent(
   roomId: number | null | undefined,
@@ -73,7 +83,9 @@ export function splitAgentRooms(
     const room: RoomRow = row
       ? { ...row, name: agent.name }
       : { id: dmId, name: agent.name, unread: 0, needs: 0, busy: false, active: agent.enabled };
-    const channels = rooms.filter((r) => r.id !== dmId && owners.get(r.id) === agent.id && !isTaskThread(r) && !isArchived(r));
+    const channels = rooms.filter(
+      (r) => r.id !== dmId && owners.get(r.id) === agent.id && !isTaskThread(r) && r.kind !== "direct" && !isArchived(r),
+    );
     return { room, agent, channels };
   });
 

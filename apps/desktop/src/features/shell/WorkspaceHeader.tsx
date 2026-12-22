@@ -2,10 +2,24 @@ import { Suspense, lazy, useMemo, useState, type ReactNode } from "react";
 import type { ChatMsg, OpenSecondState } from "@/api/types.ts";
 import { routeTitle } from "@/app/routes.ts";
 import { OWN_HEADER_ROUTES } from "./ownHeaderRoutes.ts";
-import { Badge, CastTile, DropdownMenu, IconButton, cn, Icon, type MenuEntry, type TeammateRole } from "@/design-system/index.ts";
+import {
+  Badge,
+  Button,
+  CastTile,
+  Dialog,
+  DropdownMenu,
+  IconButton,
+  Input,
+  cn,
+  Icon,
+  type MenuEntry,
+  type TeammateRole,
+  useToast,
+} from "@/design-system/index.ts";
 import { AgentRosterPopover } from "@/features/chat/AgentRosterPopover.tsx";
 import { ThreadRing } from "@/features/chat/RoomIsland.tsx";
 import { showIsland, useRoomIsland } from "@/features/chat/roomIslandStore.ts";
+import { openOrCreateAgentDm } from "@/features/teammates/openAgentDm.ts";
 import { useWorkStripState } from "@/features/workStrip/workStripStore.ts";
 import type { PlatformInfo } from "@/shared/ipc.ts";
 import { effectiveNotificationMode } from "@/state/roomNotifications.ts";
@@ -25,7 +39,7 @@ import {
 } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { DeleteChannelDialog } from "./ChannelDialogs.tsx";
 import { canDeleteChannel, isStarred } from "./channels.ts";
-import { MAIN_AGENT_ID, listSidebarRooms } from "./sidebarRooms.ts";
+import { MAIN_AGENT_ID, agentDmRoomId, isDirectDmRoom, listSidebarRooms } from "./sidebarRooms.ts";
 import { SunMoonToggle } from "./SunMoonToggle.tsx";
 import { castRoleFor } from "./castRole.ts";
 import { useShellCounts } from "./useShellCounts.ts";
@@ -122,6 +136,10 @@ export function WorkspaceHeader({
   const roomNotificationsByRoom = useWorkspace((s) => s.roomNotificationsByRoom);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [spinOutOpen, setSpinOutOpen] = useState(false);
+  const [spinOutTitle, setSpinOutTitle] = useState("");
+  const [spinningOut, setSpinningOut] = useState(false);
+  const { pushToast } = useToast();
 
   const isRoom = route.kind === "room";
   const mainRoomId = listSidebarRooms(state?.rooms ?? [], state?.agents).mainRoom?.id ?? 1;
@@ -132,7 +150,9 @@ export function WorkspaceHeader({
   // The room's work strip, when open above the card, already shows its live work.
   const stripOpen = useWorkStripState((s) => s.openRoom === activeRoom);
   // An external agent's own room goes by the agent's name, as in its Space.
-  const agentName = state?.agents?.find((a) => a.id !== MAIN_AGENT_ID && (a.dmRoomId ?? a.room) === activeRoom)?.name;
+  const dmAgent = state?.agents?.find((a) => agentDmRoomId(a) === activeRoom);
+  const isDirectDm = isDirectDmRoom(room, state?.agents);
+  const agentName = dmAgent && dmAgent.id !== MAIN_AGENT_ID ? dmAgent.name : undefined;
   const starred = isStarred(state, activeRoom);
   const scopeActions = useScopeActions();
   const titleText = isRoom
@@ -149,11 +169,7 @@ export function WorkspaceHeader({
   const threads = useMemo(() => openThreadsOf(roomMessages ?? []), [roomMessages]);
   const teammates = useMemo(() => roomTeammates(state, activeRoom, mainRoomId), [state, activeRoom, mainRoomId]);
   // A channel with only the Lead in it still shows its face, so its roster stays one click away.
-  const isChannel =
-    activeRoom !== mainRoomId &&
-    room?.kind !== "direct" &&
-    (state?.rooms ?? []).some((r) => r.id === activeRoom) &&
-    !(state?.agents ?? []).some((a) => a.id !== MAIN_AGENT_ID && (a.dmRoomId ?? a.room) === activeRoom);
+  const isChannel = activeRoom !== mainRoomId && !isDirectDm && (state?.rooms ?? []).some((r) => r.id === activeRoom);
   const stackFaces = useMemo<{ id: string; name: string; role: TeammateRole }[]>(
     () => (teammates.length > 0 || !isChannel ? teammates : [{ id: MAIN_AGENT_ID, name: "Lead", role: "lead" }]),
     [teammates, isChannel],
@@ -203,6 +219,19 @@ export function WorkspaceHeader({
       icon: <Icon name="laptop" className="h-3.5 w-3.5" />,
       onSelect: () => store.getState().openTaskLauncher({ mode: "run" }),
     },
+    ...(isDirectDm && dmAgent
+      ? [
+          {
+            id: "spin-out-thread",
+            label: `New thread with ${dmAgent.name}…`,
+            icon: <Icon name="git-branch" className="h-3.5 w-3.5" />,
+            onSelect: () => {
+              setSpinOutTitle("");
+              setSpinOutOpen(true);
+            },
+          },
+        ]
+      : []),
     {
       id: "node",
       label: "Node card & links",
@@ -403,6 +432,52 @@ export function WorkspaceHeader({
         </Suspense>
       )}
       {deletable && room && <DeleteChannelDialog open={deleteOpen} onOpenChange={setDeleteOpen} room={{ id: room.id, name: room.name }} />}
+      {isDirectDm && dmAgent && (
+        <Dialog
+          open={spinOutOpen}
+          onOpenChange={setSpinOutOpen}
+          title={`New thread with ${dmAgent.name}`}
+          description="Keep this 1:1 chat calm while work runs in a bounded thread."
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="ghost" onClick={() => setSpinOutOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                loading={spinningOut}
+                disabled={!spinOutTitle.trim()}
+                onClick={() => {
+                  const title = spinOutTitle.trim();
+                  if (!title) return;
+                  setSpinningOut(true);
+                  openOrCreateAgentDm(store, dmAgent, { spinOutThread: { title, assignToSelf: true } })
+                    .then(() => setSpinOutOpen(false))
+                    .catch((err) =>
+                      pushToast({
+                        title: "Could not start thread",
+                        description: err instanceof Error ? err.message : undefined,
+                        tone: "danger",
+                      }),
+                    )
+                    .finally(() => setSpinningOut(false));
+                }}
+              >
+                Start thread
+              </Button>
+            </div>
+          }
+        >
+          <Input
+            label="Thread title"
+            data-testid="dm-spinout-title-input"
+            value={spinOutTitle}
+            onChange={(e) => setSpinOutTitle(e.target.value)}
+            placeholder="e.g. Audit retry headers"
+          />
+        </Dialog>
+      )}
     </>
   );
 }

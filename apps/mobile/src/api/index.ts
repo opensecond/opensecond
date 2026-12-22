@@ -97,10 +97,10 @@ export {
   type Feature,
   type ServerHandshake,
 } from "./compat";
-export { ApiError, StorageError } from "./errors";
+export { ApiError, StorageError, errorCodeOf } from "./errors";
 export { SCOPES_UNSUPPORTED } from "./endpoints/scopes";
 export { IMPORT_UNSUPPORTED, isMissingRoute } from "./endpoints/spaces";
-export { isUnsupportedThreadRoute } from "./endpoints/threads";
+export { isDelegationTerminal, isUnsupportedThreadRoute } from "./endpoints/threads";
 export { isServerPath, type Fetch, type UploadFile } from "./fetch";
 export {
   contractWords,

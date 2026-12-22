@@ -1,5 +1,17 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { ChatFile, ChatMsg, CloudVmSnapshot, Issue, SessionStep, TaskPage, ThreadDetail } from "@/api/types.ts";
+import { isMissingRoute } from "@/api/client.ts";
+import type {
+  ChatFile,
+  ChatMsg,
+  CloudVmSnapshot,
+  DelegationGroupBlock,
+  DelegationGroupSummary,
+  Issue,
+  SessionStep,
+  TaskPage,
+  ThreadDetail,
+} from "@/api/types.ts";
+import type { DesktopRoute } from "@/app/routes.ts";
 import {
   Button,
   CastTile,
@@ -39,6 +51,9 @@ import { collectThreadOutputs, fallbackCloudVmSnapshot, resolveDesktopLiveScreen
 
 const LazyThreadOutputsPanel = lazy(() => import("./ThreadOutputsPanel.tsx").then((m) => ({ default: m.ThreadOutputsPanel })));
 const LazyLiveScreenModal = lazy(() => import("@/features/cloudVm/LiveScreenModal.tsx").then((m) => ({ default: m.LiveScreenModal })));
+const LazyMessageBlocks = lazy(() => import("../MessageBlocks.tsx").then((m) => ({ default: m.MessageBlocks })));
+const LazyDelegationGroupCard = lazy(() => import("../DelegationGroupCard.tsx").then((m) => ({ default: m.DelegationGroupCard })));
+const LazyAssignThreadPopover = lazy(() => import("./AssignThreadPopover.tsx").then((m) => ({ default: m.AssignThreadPopover })));
 
 const PANEL_CARD_CLS =
   "flex flex-col gap-3 rounded-[var(--eh-radius-card)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/40 p-4";
@@ -344,19 +359,23 @@ function ThreadTurn({
   message,
   teammate,
   action,
+  roomId,
+  onNavigate,
   onOpenLink,
   children,
 }: {
   message: ThreadMessageView;
   teammate?: string | null;
   action?: ReactNode;
+  roomId?: number;
+  onNavigate?: (route: DesktopRoute) => void;
   onOpenLink: (url: string) => void;
   children?: ReactNode;
 }) {
   const meta = [message.role, message.place, message.time].filter((part) => Boolean(part && part.trim())).join(" · ");
   return (
-    <div className="flex gap-[13px]">
-      <TurnAvatar name={teammate ?? message.author} isLead={message.role === "Lead"} />
+    <div className="flex gap-[13px]" data-author-agent-id={message.authorAgentId ?? undefined}>
+      <TurnAvatar name={teammate ?? message.authorAgentId ?? message.author} isLead={message.role === "Lead"} />
       <div className="min-w-0 flex-1">
         <div className="flex items-start gap-2">
           <div className="flex min-w-0 items-baseline gap-2 text-row leading-[1.4] font-semibold tracking-[-0.01em] text-[var(--eh-text)]">
@@ -390,6 +409,13 @@ function ThreadTurn({
                 )}
               </span>
             ))}
+          </div>
+        )}
+        {message.blocks && message.blocks.length > 0 && roomId != null && onNavigate && (
+          <div className="mt-2">
+            <Suspense fallback={null}>
+              <LazyMessageBlocks blocks={message.blocks} roomId={roomId} onNavigate={onNavigate} onOpenExternal={onOpenLink} />
+            </Suspense>
           </div>
         )}
         {children}
@@ -660,7 +686,10 @@ export function ThreadPane({
   const edits = useRoomPreviewEdits(roomId);
 
   const [fetchedTask, setFetchedTask] = useState<TaskPage | null>(null);
+  const [fetchedDetail, setFetchedDetail] = useState<ThreadDetail | null>(null);
   const [fetchedMsgs, setFetchedMsgs] = useState<ChatMsg[] | null>(null);
+  const [delegationGroups, setDelegationGroups] = useState<DelegationGroupSummary[]>([]);
+  const [assignOpen, setAssignOpen] = useState(false);
   const [liveSession, setLiveSession] = useState<LiveSessionState>(() => createInitialSessionState(null, []));
   const [sseConnected, setSseConnected] = useState(false);
   const [activeSubPanel, setActiveSubPanel] = useState<"none" | "outputs" | "details">("none");
@@ -690,7 +719,10 @@ export function ThreadPane({
     setPendingFiles([]);
     setPostSummary(true);
     setFetchedTask(null);
+    setFetchedDetail(null);
     setFetchedMsgs(null);
+    setDelegationGroups([]);
+    setAssignOpen(false);
     setLiveSession(createInitialSessionState(null, []));
     setSseConnected(false);
     setActiveSubPanel("none");
@@ -728,6 +760,7 @@ export function ThreadPane({
         ((r) =>
           client.getThread(r).then((detail) => {
             if (cancelled) return;
+            setFetchedDetail(detail);
             const page = threadDetailToTaskPage(detail);
             if (page) setFetchedTask(page);
             if (Array.isArray(detail.messages)) setFetchedMsgs(detail.messages);
@@ -737,6 +770,16 @@ export function ThreadPane({
         return Promise.resolve();
       },
     ).catch(() => undefined);
+    if (ref && typeof client.listThreadDelegations === "function") {
+      client
+        .listThreadDelegations(ref)
+        .then((res) => {
+          if (!cancelled && Array.isArray(res?.groups)) setDelegationGroups(res.groups);
+        })
+        .catch((err) => {
+          if (!isMissingRoute(err) && !cancelled) setDelegationGroups([]);
+        });
+    }
     return () => {
       cancelled = true;
     };
@@ -856,21 +899,81 @@ export function ThreadPane({
   const isDiscussion = thread.kind === "discussion" && effectivePlanSteps.length === 0;
   const showPillBar = !isDiscussion || outputs.totalCount > 0 || liveScreenTarget !== null;
 
-  const messages = useMemo(() => {
+  const messages = useMemo<ThreadMessageView[]>(() => {
     if (fetchedMsgs && fetchedMsgs.length > 0) {
-      return fetchedMsgs.map((m) => ({
-        id: String(m.id),
-        mine: m.mine,
-        author: m.mine ? "You" : thread.workerName || "OpenSecond",
-        role: null,
-        place: null,
-        time: m.time,
-        text: m.text,
-        refs: undefined,
-      }));
+      return fetchedMsgs.map((m) => {
+        const matched = m.authorAgentId ? state?.agents?.find((a) => a.id === m.authorAgentId) : undefined;
+        return {
+          id: String(m.id),
+          mine: m.mine,
+          author: m.mine ? "You" : (matched?.name ?? m.authorAgentId ?? thread.workerName ?? "OpenSecond"),
+          authorAgentId: m.authorAgentId ?? null,
+          role: m.authorAgentId === "main" ? "Lead" : null,
+          place: null,
+          time: m.time,
+          text: m.text,
+          refs: undefined,
+          blocks: m.blocks ?? undefined,
+        };
+      });
     }
     return thread.messages ?? [];
-  }, [fetchedMsgs, thread.messages, thread.workerName]);
+  }, [fetchedMsgs, state?.agents, thread.messages, thread.workerName]);
+
+  const effectiveAssigneeKind = fetchedDetail?.assigneeKind ?? thread.assigneeKind ?? (thread.assigneeAgentId ? "agent" : "human");
+  const effectiveAssigneeAgentId = fetchedDetail?.assigneeAgentId ?? thread.assigneeAgentId ?? null;
+  const effectiveAssigneeAgent = effectiveAssigneeAgentId ? state?.agents?.find((a) => a.id === effectiveAssigneeAgentId) : undefined;
+  const assigneeLabel =
+    effectiveAssigneeKind === "agent" && effectiveAssigneeAgentId ? (effectiveAssigneeAgent?.name ?? effectiveAssigneeAgentId) : "You";
+  const effectiveBudgetCap =
+    fetchedDetail?.budgetAllocatedCents ?? fetchedDetail?.work?.budgetAllocatedCents ?? thread.budgetAllocatedCents ?? null;
+  const effectiveBudgetSpent = fetchedDetail?.budgetSpentCents ?? fetchedDetail?.work?.budgetSpentCents ?? thread.budgetSpentCents ?? 0;
+  const showBudgetPill = effectiveBudgetCap != null && effectiveBudgetCap > 0;
+  const threadAssignRef = canonicalThreadRef({ threadRoomId, taskId: thread.taskId, sessionId: activeSessionId }) ?? thread.id;
+  const threadSpaceId = fetchedDetail?.spaceId ?? state?.rooms?.find((r) => r.id === roomId)?.space ?? 1;
+  const navigateRoute = (route: DesktopRoute) => store.getState().navigate(route);
+
+  const inlineGroupIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const msg of fetchedMsgs ?? []) {
+      for (const block of msg.blocks ?? []) {
+        if (block.kind === "delegation_group" && block.payload && typeof block.payload === "object" && "groupId" in block.payload) {
+          ids.add(String((block.payload as DelegationGroupBlock).groupId));
+        }
+      }
+    }
+    return ids;
+  }, [fetchedMsgs]);
+  const liveDelegationBlocks = useMemo<DelegationGroupBlock[]>(
+    () =>
+      delegationGroups
+        .filter((g) => !inlineGroupIds.has(g.groupId))
+        .map((g) => ({
+          groupId: g.groupId,
+          parentThreadId: g.parentThreadId,
+          summaryTitle: g.summaryTitle ?? null,
+          rollupPolicy: g.rollupPolicy,
+          completed: g.children.filter((c) => c.state === "completed").length,
+          failed: g.children.filter((c) => c.state === "failed").length,
+          canceled: g.children.filter((c) => c.state === "canceled").length,
+          total: g.expectedCount || g.children.length,
+          children: g.children,
+        })),
+    [delegationGroups, inlineGroupIds],
+  );
+  const refreshThreadDetail = async () => {
+    setTaskReloadTick((t) => t + 1);
+    onRefreshThreads?.();
+    const client = liveClient();
+    const ref = canonicalThreadRef({ threadRoomId, taskId: thread.taskId, sessionId: activeSessionId });
+    if (client && ref && typeof client.getThread === "function") {
+      const detail = await client.getThread(ref);
+      setFetchedDetail(detail);
+      const page = threadDetailToTaskPage(detail);
+      if (page) setFetchedTask(page);
+      if (Array.isArray(detail.messages)) setFetchedMsgs(detail.messages);
+    }
+  };
 
   const fetchedTools = useMemo(() => sessionStepsToTools(liveSession.steps), [liveSession.steps]);
   const activeTools = fetchedTools.length > 0 ? fetchedTools : (thread.activeToolSteps ?? []);
@@ -1228,6 +1331,60 @@ export function ThreadPane({
           {effectiveGroup === "resolved" && !isDiscussion && (
             <span className="inline-flex shrink-0 items-center gap-1.5 text-list text-[var(--eh-text-faint)]">Resolved</span>
           )}
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              data-testid="thread-assignee-chip"
+              aria-expanded={assignOpen}
+              onClick={() => setAssignOpen((open) => !open)}
+              className={cn(
+                "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/60 px-2 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-border)] hover:text-[var(--eh-text)]",
+                assignOpen && "border-[var(--eh-border-heavy)] text-[var(--eh-text)]",
+              )}
+            >
+              {effectiveAssigneeKind === "agent" && effectiveAssigneeAgentId ? (
+                <CastTile role={roleForWho(effectiveAssigneeAgent?.name ?? effectiveAssigneeAgentId)} size={14} radius={4} />
+              ) : (
+                <Icon name="user" className="h-3 w-3" aria-hidden="true" />
+              )}
+              <span className="max-w-[96px] truncate">{assigneeLabel}</span>
+              <Icon name="chevron-down" className="h-3 w-3 opacity-70" aria-hidden="true" />
+            </button>
+            {assignOpen && (
+              <Suspense fallback={null}>
+                <LazyAssignThreadPopover
+                  threadRef={threadAssignRef}
+                  spaceId={threadSpaceId}
+                  assigneeKind={effectiveAssigneeKind}
+                  assigneeAgentId={effectiveAssigneeAgentId}
+                  agents={state?.agents ?? []}
+                  onAssigned={(res) => {
+                    setFetchedDetail((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            assigneeKind: res.assigneeKind,
+                            assigneeAgentId: res.assigneeAgentId ?? null,
+                            fenceToken: res.fenceToken,
+                          }
+                        : prev,
+                    );
+                    onRefreshThreads?.();
+                  }}
+                  onRefreshThread={refreshThreadDetail}
+                  onClose={() => setAssignOpen(false)}
+                />
+              </Suspense>
+            )}
+          </div>
+          {showBudgetPill && (
+            <span
+              data-testid="thread-budget-pill"
+              className="inline-flex h-6 shrink-0 items-center rounded-full border border-[var(--eh-border-subtle)] px-2 text-micro tabular-nums text-[var(--eh-text-faint)]"
+            >
+              ${(effectiveBudgetSpent / 100).toFixed(2)} / ${(effectiveBudgetCap / 100).toFixed(2)}
+            </span>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -1408,7 +1565,12 @@ export function ThreadPane({
                 (openingDiscussionMsg.mine ? (
                   <UserBubble text={openingDiscussionMsg.text} onOpenLink={onOpenExternal} />
                 ) : (
-                  <ThreadTurn message={openingDiscussionMsg} onOpenLink={onOpenExternal} />
+                  <ThreadTurn
+                    message={openingDiscussionMsg}
+                    roomId={threadRoomId ?? roomId}
+                    onNavigate={navigateRoute}
+                    onOpenLink={onOpenExternal}
+                  />
                 ))}
 
               {discussionReplies.length > 0 && (
@@ -1421,7 +1583,13 @@ export function ThreadPane({
                 reply.mine ? (
                   <UserBubble key={reply.id} text={reply.text} onOpenLink={onOpenExternal} />
                 ) : (
-                  <ThreadTurn key={reply.id} message={reply} onOpenLink={onOpenExternal} />
+                  <ThreadTurn
+                    key={reply.id}
+                    message={reply}
+                    roomId={threadRoomId ?? roomId}
+                    onNavigate={navigateRoute}
+                    onOpenLink={onOpenExternal}
+                  />
                 ),
               )}
             </>
@@ -1442,6 +1610,8 @@ export function ThreadPane({
                     }
                   }
                   teammate={thread.teammate ?? thread.workerName}
+                  roomId={threadRoomId ?? roomId}
+                  onNavigate={navigateRoute}
                   onOpenLink={onOpenExternal}
                   action={
                     <Button
@@ -1494,7 +1664,27 @@ export function ThreadPane({
               {!isWorking && effectivePlanSteps.length > 0 && <div ref={planRef}>{planBlock(false)}</div>}
 
               {(isWorking && hasWorkerActivity ? workerMsgs.slice(1) : workerMsgs).map((msg) => (
-                <ThreadTurn key={msg.id} message={msg} teammate={thread.teammate ?? msg.author} onOpenLink={onOpenExternal} />
+                <ThreadTurn
+                  key={msg.id}
+                  message={msg}
+                  teammate={msg.authorAgentId ?? thread.teammate ?? msg.author}
+                  roomId={threadRoomId ?? roomId}
+                  onNavigate={navigateRoute}
+                  onOpenLink={onOpenExternal}
+                />
+              ))}
+
+              {liveDelegationBlocks.map((block) => (
+                <Suspense key={block.groupId} fallback={null}>
+                  <LazyDelegationGroupCard
+                    block={block}
+                    roomId={roomId}
+                    onGroupUpdated={() => {
+                      setTaskReloadTick((t) => t + 1);
+                      onRefreshThreads?.();
+                    }}
+                  />
+                </Suspense>
               ))}
 
               {messages

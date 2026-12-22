@@ -1,12 +1,12 @@
 import { Fragment, useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Alert, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Agent, RoomRow, SpaceView } from "@/api";
 import { FloatingPage, useFloatingChrome } from "@/features/settings/FloatingPage";
 import { inBackground } from "@/log";
 import { openChat } from "@/navigation/openChat";
 import type { ChatTeammateContext, RootStackParamList } from "@/navigation/types";
-import { useAgents, useOpenSecondState } from "@/state/queries";
+import { useAgents, useOpenAgentDm, useOpenSecondState } from "@/state/queries";
 import { useSpaces } from "@/state/spaces";
 import { useTheme } from "@/theme";
 import {
@@ -47,6 +47,7 @@ export interface SpaceTeammatesContentProps {
   onSelectSpace: (spaceId: number | null) => void;
   onOpenTeammate: (agent: Agent) => void;
   onOpenChat: (room: number) => void;
+  onMessageAgent?: (agent: Agent) => void;
   onNewTeammate?: () => void;
 }
 
@@ -63,6 +64,7 @@ export function SpaceTeammatesContent({
   onSelectSpace,
   onOpenTeammate,
   onOpenChat,
+  onMessageAgent,
 }: SpaceTeammatesContentProps) {
   const { colors, scheme, warm } = useTheme();
   const visibleSpaces = userSpaces(spaces);
@@ -182,6 +184,10 @@ export function SpaceTeammatesContent({
                         testID={`teammate-chat-${agent.id}`}
                         onPress={(e) => {
                           e.stopPropagation();
+                          if (onMessageAgent) {
+                            onMessageAgent(agent);
+                            return;
+                          }
                           const dmId = agent.dmRoomId ?? agent.room;
                           if (dmId != null) onOpenChat(dmId);
                         }}
@@ -260,6 +266,7 @@ export function SpaceTeammatesView({
   const state = useOpenSecondState();
   const agents = useAgents();
   const spaces = useSpaces();
+  const openAgentDm = useOpenAgentDm();
   const [selectedSpaceId, setSelectedSpaceId] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
 
@@ -316,6 +323,21 @@ export function SpaceTeammatesView({
           onSelectSpace={setSelectedSpaceId}
           onOpenTeammate={(agent) => navigation.navigate("AgentDetail", { id: agent.id, name: agent.name })}
           onOpenChat={(room) => openChat(navigation, { room })}
+          onMessageAgent={(agent) => {
+            const dmId = agent.dmRoomId ?? agent.room;
+            if (dmId != null) {
+              openChat(navigation, { room: dmId });
+              return;
+            }
+            openAgentDm
+              .mutateAsync({ id: agent.id })
+              .then((res) => {
+                if (res.dmRoomId != null) openChat(navigation, { room: res.dmRoomId });
+              })
+              .catch((err: unknown) => {
+                Alert.alert("Couldn't open chat", err instanceof Error ? err.message : "Try again.");
+              });
+          }}
           onNewTeammate={() => setAdding(true)}
         />
       </FloatingPage>

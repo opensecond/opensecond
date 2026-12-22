@@ -11,15 +11,23 @@ export interface ThreadPillBarProps {
   onOpenPlan: () => void;
   onOpenOutputs: () => void;
   onOpenLiveScreen: () => void;
+  onOpenAssignee?: () => void;
   onHeightChange?: (height: number) => void;
 }
 
 /**
  * Compact floating pill strip under the header inside a Thread second-screen:
- * status badge, Plan ring pill (opens checklist sheet), Outputs & Details pill,
- * and Live Screen pill when a browser handoff or Cloud VM display is active.
+ * status badge, inline Assignee chip, optional budget pill (only when capped),
+ * Plan ring pill, Outputs & Details pill, and Live Screen pill when active.
  */
-export function ThreadPillBar({ summary, onOpenPlan, onOpenOutputs, onOpenLiveScreen, onHeightChange }: ThreadPillBarProps) {
+export function ThreadPillBar({
+  summary,
+  onOpenPlan,
+  onOpenOutputs,
+  onOpenLiveScreen,
+  onOpenAssignee,
+  onHeightChange,
+}: ThreadPillBarProps) {
   const { colors, radius, spacing } = useTheme();
 
   useEffect(() => {
@@ -70,6 +78,30 @@ export function ThreadPillBar({ summary, onOpenPlan, onOpenOutputs, onOpenLiveSc
             {summary.label}
           </Text>
         </View>
+
+        {onOpenAssignee ? (
+          <Pressable
+            testID="thread-assignee-pill"
+            onPress={onOpenAssignee}
+            accessibilityRole="button"
+            accessibilityLabel={`Assigned to ${summary.assigneeLabel}. Tap to reassign.`}
+            style={({ pressed }) => [...pillBase, pressed && styles.pressed]}
+          >
+            <Icon name="person-outline" size={13} color={colors.textSecondary} />
+            <Text variant="caption" weight="600" numberOfLines={1}>
+              {summary.assigneeLabel}
+            </Text>
+            <Icon name="chevron-down" size={12} color={colors.textTertiary} />
+          </Pressable>
+        ) : null}
+
+        {summary.budgetAllocatedCents != null && summary.budgetAllocatedCents > 0 ? (
+          <View testID="thread-budget-pill" style={pillBase}>
+            <Text variant="caption" tone="secondary" style={styles.tabular}>
+              {`$${((summary.budgetSpentCents ?? 0) / 100).toFixed(2)} / $${(summary.budgetAllocatedCents / 100).toFixed(2)}`}
+            </Text>
+          </View>
+        ) : null}
 
         {summary.showPlan ? (
           <Pressable
@@ -138,6 +170,9 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
+  },
+  tabular: {
+    fontVariant: ["tabular-nums"],
   },
   pressed: {
     opacity: 0.7,

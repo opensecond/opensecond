@@ -26,6 +26,8 @@ export interface MessageListProps {
   /** Which of the cast writes here, and the role written after its name. */
   authorRole?: TeammateRole;
   authorTitle?: string | null;
+  /** True in a private 1:1 Agent DM to keep turn chrome calm and quiet. */
+  isDirectDm?: boolean;
   messages: readonly ChatMsg[];
   pinnedIds: ReadonlySet<number>;
   liveTurn: Live | null;
@@ -77,6 +79,7 @@ export function MessageList({
   authorLabel,
   authorRole,
   authorTitle,
+  isDirectDm = false,
   messages,
   pinnedIds,
   liveTurn,
@@ -347,6 +350,7 @@ export function MessageList({
       authorLabel={authorLabel}
       authorRole={authorRole}
       authorTitle={authorTitle}
+      isDirectDm={isDirectDm}
       isPinned={Boolean(msg.pinned) || pinnedIds.has(msg.id)}
       isHighlighted={highlightedId === msg.id}
       onReply={onReply}

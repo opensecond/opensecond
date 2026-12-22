@@ -75,6 +75,7 @@ export interface ChatMenuItem {
     | "plan"
     | "details"
     | "agent"
+    | "spin_thread"
     | "runtime"
     | "agents"
     | "approvals"
@@ -113,11 +114,16 @@ export function chatMenuItems(input: {
   links: number;
   /** True only for deletable channels (never Main, 1:1 agent rooms, or task threads). */
   canDelete?: boolean;
+  /** True in a 1:1 Agent DM to offer starting a bounded Thread directly under the DM. */
+  canSpinThread?: boolean;
 }): ChatMenuItem[] {
   const items: ChatMenuItem[] = [];
   if (input.thread) {
     items.push({ id: "plan", label: `Plan & progress${input.thread.asks ? " · waits on you" : ""}`, icon: "list-outline" });
     items.push({ id: "details", label: "Outputs & details", icon: "document-text-outline" });
+  }
+  if (input.canSpinThread && input.agent) {
+    items.push({ id: "spin_thread", label: `Start thread with ${input.agent.name}`, icon: "git-branch-outline" });
   }
   if (input.agent) items.push({ id: "agent", label: `Agent configuration (${input.agent.name})`, icon: "options-outline" });
   if (input.agents) {
