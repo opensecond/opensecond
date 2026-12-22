@@ -10,7 +10,7 @@ const routersPath = createRequire(app.resolve("@react-navigation/native")).resol
 type Router = Pick<typeof import("@react-navigation/native"), "StackActions" | "StackRouter" | "CommonActions">;
 const { StackActions, StackRouter, CommonActions } = (await import(pathToFileURL(routersPath).href)) as Router;
 
-const routeNames = ["Tabs", "Chat", "Rooms", "Task", "Settings"];
+const routeNames = ["Tabs", "Chat", "Rooms", "Task", "Settings", "TeamDrawer", "AgentDetail"];
 const router = StackRouter({});
 const options = { routeNames, routeParamList: {}, routeGetIdList: {} };
 const stack = (...routes: (string | { name: string; params?: Record<string, unknown> })[]) =>
@@ -62,6 +62,23 @@ describe("opening a room on the root stack", () => {
     );
     expect(withChat?.routes.map((r) => r.name)).toEqual(["Tabs", "Chat"]);
     expect(withChat?.routes[1]).toMatchObject({ key: "Chat-1", params: { room: 3, draft: "About" } });
+  });
+
+  it("closes AgentDetail and delivers the draft to Chat when asking Chief of Staff to adjust", () => {
+    const withoutChat = router.getStateForAction(
+      stack("Tabs", "TeamDrawer", "AgentDetail"),
+      StackActions.popTo(...chatTarget({ room: 1, draft: "Adjust Scout: " })),
+      options,
+    );
+    expect(withoutChat?.routes.at(-1)).toMatchObject({ name: "Chat", params: { room: 1, draft: "Adjust Scout: " } });
+
+    const withChat = router.getStateForAction(
+      stack("Tabs", { name: "Chat", params: { room: 2 } }, "TeamDrawer", "AgentDetail"),
+      StackActions.popTo(...chatTarget({ room: 1, draft: "Adjust Scout: " })),
+      options,
+    );
+    expect(withChat?.routes.map((r) => r.name)).toEqual(["Tabs", "Chat"]);
+    expect(withChat?.routes[1]).toMatchObject({ key: "Chat-1", params: { room: 1, draft: "Adjust Scout: " } });
   });
 
   it("pushes a thread Chat above its parent Chat and pops back step by step", () => {

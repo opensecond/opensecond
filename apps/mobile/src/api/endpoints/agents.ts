@@ -10,6 +10,7 @@ import type {
   Approver,
   ApproverChange,
   ApproversPage,
+  NewAgentRequest,
   PoliciesRequest,
   TrustedRequestersPage,
 } from "../types/agents";
@@ -26,6 +27,14 @@ export function agentEndpoints(http: OpenSecondHttp) {
     /** GET /api/agents/{id}: one agent with its channels, tools, accounts and policies. */
     get(id: string, signal?: AbortSignal): Promise<AgentPage> {
       return http.get<AgentPage>(`/api/agents/${encodeURIComponent(id)}`, undefined, { signal });
+    },
+    /** POST /api/agents: creates a configured agent. */
+    create(request: NewAgentRequest): Promise<AgentPage> {
+      return http.post<AgentPage>("/api/agents", request);
+    },
+    /** DELETE /api/agents/{id}: removes a configured agent. */
+    remove(id: string): Promise<AgentsPage> {
+      return http.delete<AgentsPage>(`/api/agents/${encodeURIComponent(id)}`);
     },
     /** PATCH /api/agents/{id}: updates a configured agent's persona, enabled state, or settings. */
     update(id: string, change: AgentChange): Promise<AgentPage> {

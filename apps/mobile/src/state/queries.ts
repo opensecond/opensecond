@@ -19,6 +19,7 @@ import {
   type CloudVmWakeRequest,
   type FailoverHistoryQuery,
   type FocusConfigUpdate,
+  type NewAgentRequest,
   type PinMessageReply,
   type PinnedMessage,
   type PoliciesRequest,
@@ -1226,6 +1227,38 @@ export function useUpdateAgentBrain(id: string) {
         client.invalidateQueries({ queryKey: queryKeys.agentBrain(id) }),
         client.invalidateQueries({ queryKey: queryKeys.allStates }),
         client.invalidateQueries({ queryKey: queryKeys.allPickers }),
+      ]);
+    },
+  });
+}
+
+/** Creates a configured agent (POST /api/agents). */
+export function useCreateAgent() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (request: NewAgentRequest) => api.agents.create(request),
+    onSuccess: (page) => {
+      client.setQueryData(queryKeys.agent(page.agent.id), page);
+    },
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.agents }),
+        client.invalidateQueries({ queryKey: queryKeys.allStates }),
+      ]);
+    },
+  });
+}
+
+/** Deletes a configured agent (DELETE /api/agents/{id}). */
+export function useDeleteAgent() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.agents.remove(id),
+    onSettled: async (_data, _error, id) => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.agents }),
+        client.invalidateQueries({ queryKey: queryKeys.agent(id) }),
+        client.invalidateQueries({ queryKey: queryKeys.allStates }),
       ]);
     },
   });

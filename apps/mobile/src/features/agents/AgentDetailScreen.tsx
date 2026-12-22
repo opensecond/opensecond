@@ -1,386 +1,334 @@
-import { useState } from "react";
-import { View } from "react-native";
-import type { ChannelKind, Policy, TrustedRequester } from "@/api";
-import { kindName } from "@/features/approvals/model";
+import { useMemo, useState } from "react";
+import { Pressable, StyleSheet, View } from "react-native";
+import type { Agent, Policy } from "@/api";
 import { inBackground } from "@/log";
+import { openChat } from "@/navigation/openChat";
 import type { RootScreenProps } from "@/navigation/types";
 import {
   useAgent,
   useAgentSupervisionAction,
+  useAgents,
   useApprovers,
+  useCreateApprover,
+  useDeleteAgent,
+  useDeleteApprover,
+  useOpenSecondState,
   useReplaceAgentPolicies,
   useReplaceTrustedRequesters,
   useTrustedRequesters,
   useUpdateAgent,
   useUpdateAgentSupervision,
+  useUpdateApprover,
 } from "@/state/queries";
-import { budgetGauge } from "@/features/team/model";
+import { useSpaces } from "@/state/spaces";
 import { useTheme } from "@/theme";
-import { Button, Chip, ErrorState, ListRow, Loading, PickChip, Screen, Section, Text, TextField, Toggle, usePullRefresh } from "@/ui";
-import { AgentModelsSection } from "./AgentModelsSection";
+import { Button, ErrorState, Loading, Screen, TeammateAvatar, Text, castRoleFor, usePullRefresh } from "@/ui";
+import { SettingsCard, SettingsRow, SettingsSwitch } from "@/ui/SettingsCard";
 import {
-  CONFIGURABLE_KINDS,
-  FIXED_CORE_KINDS,
-  policyTarget,
-  removeAgentRequester,
-  requestersForAgent,
-  setPolicyMode,
-  togglePolicyApprover,
-  upsertAgentRequester,
-} from "./model";
+  adjustTeammatePrompt,
+  approvalsSummary,
+  chiefOfStaffOf,
+  humanRoleSummary,
+  monthlyLimitSummary,
+  resolveAgentSpaceId,
+  spaceNameOf,
+  type ChiefOfStaff,
+} from "./spaceTeammates";
+import { AdvancedTeammateSheet, ApprovalsSheet, MonthlyLimitSheet } from "./TeammateSecondarySheets";
 
-const CHANNEL_KINDS: readonly ChannelKind[] = ["slack", "whatsapp", "app"];
+export interface TeammateProfileContentProps {
+  agent: Agent;
+  spaceName: string;
+  chief: ChiefOfStaff;
+  policies: readonly Policy[];
+  busy?: boolean;
+  onToggleEnabled: (enabled: boolean) => void;
+  onMessage: () => void;
+  onAskChiefAdjust: (prompt: string) => void;
+  onOpenApprovals: () => void;
+  onOpenLimit: () => void;
+  onOpenAdvanced: () => void;
+}
 
 /**
- * Detail editor for one agent: persona & enabled toggle (for configured agents), fixed-core & multi-approver policies,
- * and verified per-agent trusted requesters.
+ * Pure calm, minimal Teammate profile view: Hero Header (avatar, name, Space pill, 1-line summary,
+ * Active/Paused switch), two human actions (`Message` + `Ask [Chief] to adjust`), compact 2-row
+ * summary card (`Approvals` + `Monthly limit`), and one quiet `Manual & advanced settings` row.
  */
-export function AgentDetailScreen({ route }: RootScreenProps<"AgentDetail">) {
+export function TeammateProfileContent({
+  agent,
+  spaceName,
+  chief,
+  policies,
+  busy = false,
+  onToggleEnabled,
+  onMessage,
+  onAskChiefAdjust,
+  onOpenApprovals,
+  onOpenLimit,
+  onOpenAdvanced,
+}: TeammateProfileContentProps) {
+  const { colors, warm } = useTheme();
+  const isMain = agent.id === "main";
+  const summary = humanRoleSummary(agent, spaceName);
+  const avatarRole = castRoleFor({ id: agent.id, name: agent.name, lead: isMain });
+  const approvalsLine = approvalsSummary(agent, policies);
+  const limitLine = monthlyLimitSummary(agent);
+
+  return (
+    <View testID="teammate-profile-clean" style={styles.root}>
+      {/* Hero Header */}
+      <View style={styles.hero}>
+        <TeammateAvatar
+          role={avatarRole}
+          name={agent.name}
+          lead={isMain}
+          state={!agent.enabled ? "sleep" : agent.pendingApprovals > 0 ? "waiting" : "idle"}
+          size={76}
+        />
+
+        <Text style={[styles.name, { color: colors.text }]} accessibilityRole="header">
+          {agent.name}
+        </Text>
+
+        <View style={styles.metaRow}>
+          <View testID="teammate-space-pill" style={[styles.spacePill, { backgroundColor: colors.surfaceL2, borderColor: warm.glassEdge }]}>
+            <Text style={[styles.spaceText, { color: colors.textSecondary }]}>{spaceName}</Text>
+          </View>
+          {isMain ? <Text style={[styles.mainCaption, { color: colors.textTertiary }]}>Main assistant</Text> : null}
+        </View>
+
+        <Text numberOfLines={2} style={[styles.summary, { color: colors.textSecondary }]}>
+          {summary}
+        </Text>
+
+        <View testID="teammate-active-toggle" style={[styles.statusPill, { backgroundColor: colors.surface, borderColor: warm.glassEdge }]}>
+          <View style={[styles.dot, { backgroundColor: agent.enabled ? warm.okDot : colors.textTertiary }]} />
+          <Text style={[styles.statusLabel, { color: colors.text }]}>{agent.enabled ? "Active" : "Paused"}</Text>
+          {!isMain ? (
+            <SettingsSwitch
+              testID="teammate-enabled-switch"
+              value={agent.enabled}
+              disabled={busy}
+              label={`${agent.name} active`}
+              onChange={onToggleEnabled}
+            />
+          ) : null}
+        </View>
+      </View>
+
+      {/* Primary Human Actions */}
+      <View style={styles.actions}>
+        <View testID="teammate-message-btn">
+          <Button label="Message" icon="chatbubble-outline" block onPress={onMessage} />
+        </View>
+        <View testID="teammate-adjust-btn">
+          <Button
+            label={`Ask ${chief.name} to adjust`}
+            icon="sparkles-outline"
+            variant="secondary"
+            block
+            onPress={() => onAskChiefAdjust(adjustTeammatePrompt(agent))}
+          />
+        </View>
+      </View>
+
+      {/* Compact 2-Row Human Summary Card (zero toggles on main surface) */}
+      <SettingsCard testID="teammate-summary-card" inset={16}>
+        <SettingsRow
+          testID="teammate-row-approvals"
+          title="Approvals"
+          subtitle={approvalsLine}
+          meta={agent.pendingApprovals > 0 ? <View style={[styles.sunDot, { backgroundColor: warm.sun }]} /> : undefined}
+          onPress={onOpenApprovals}
+        />
+        <SettingsRow testID="teammate-row-limit" title="Monthly limit" subtitle={limitLine} onPress={onOpenLimit} />
+      </SettingsCard>
+
+      {/* One Quiet Bottom Row for Power Users */}
+      <Pressable
+        testID="teammate-row-advanced"
+        onPress={onOpenAdvanced}
+        accessibilityRole="button"
+        accessibilityLabel="Manual and advanced settings"
+        style={({ pressed }) => [
+          styles.advancedRow,
+          {
+            backgroundColor: pressed ? colors.surfaceL3 : colors.surface,
+            borderColor: colors.borderDefault,
+          },
+        ]}
+      >
+        <Text style={[styles.advancedLabel, { color: colors.textSecondary }]}>Manual &amp; advanced settings</Text>
+        <Text style={[styles.chevron, { color: colors.textTertiary }]}>›</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+/** Connected Teammate profile screen keeping the main surface calm and offloading power controls to secondary sheets. */
+export function AgentDetailScreen({ route, navigation }: RootScreenProps<"AgentDetail">) {
   const { id } = route.params;
   const { spacing } = useTheme();
+  const stateQuery = useOpenSecondState();
   const agentQuery = useAgent(id);
+  const agentsQuery = useAgents();
+  const spacesQuery = useSpaces();
   const approversQuery = useApprovers();
   const requestersQuery = useTrustedRequesters();
   const updateAgent = useUpdateAgent(id);
+  const deleteAgent = useDeleteAgent();
   const updateSupervision = useUpdateAgentSupervision(id);
   const supervisionAction = useAgentSupervisionAction(id);
   const replacePolicies = useReplaceAgentPolicies(id);
   const replaceRequesters = useReplaceTrustedRequesters();
+  const createApprover = useCreateApprover();
+  const updateApprover = useUpdateApprover();
+  const deleteApprover = useDeleteApprover();
 
-  const [personaDraft, setPersonaDraft] = useState<string | null>(null);
-  const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
-  const [enabledDraft, setEnabledDraft] = useState<boolean | null>(null);
-  const [policiesDraft, setPoliciesDraft] = useState<Policy[] | null>(null);
-  const [reqOpen, setReqOpen] = useState(false);
-  const [reqLabel, setReqLabel] = useState("");
-  const [reqKind, setReqKind] = useState<ChannelKind>("slack");
-  const [reqWorkspace, setReqWorkspace] = useState("");
-  const [reqUser, setReqUser] = useState("");
+  const [sheet, setSheet] = useState<"none" | "approvals" | "limit" | "advanced">("none");
 
   const pull = usePullRefresh(async () => {
-    await Promise.all([agentQuery.refetch(), approversQuery.refetch(), requestersQuery.refetch()]);
+    await Promise.all([agentQuery.refetch(), approversQuery.refetch(), requestersQuery.refetch(), spacesQuery.refetch()]);
   });
 
-  if (agentQuery.isPending || approversQuery.isPending || requestersQuery.isPending) return <Loading />;
+  const allAgents = useMemo(() => agentsQuery.data ?? stateQuery.data?.agents ?? [], [agentsQuery.data, stateQuery.data?.agents]);
+  const chief = useMemo(() => chiefOfStaffOf(stateQuery.data, allAgents), [allAgents, stateQuery.data]);
+
+  if (agentQuery.isPending) return <Loading />;
   if (agentQuery.isError) {
     return <ErrorState message={agentQuery.error.message} onRetry={() => inBackground(agentQuery.refetch(), "AgentDetail: refetch")} />;
   }
-  if (approversQuery.isError) {
-    return (
-      <ErrorState message={approversQuery.error.message} onRetry={() => inBackground(approversQuery.refetch(), "AgentDetail: approvers")} />
-    );
-  }
-  if (requestersQuery.isError) {
-    return (
-      <ErrorState
-        message={requestersQuery.error.message}
-        onRetry={() => inBackground(requestersQuery.refetch(), "AgentDetail: requesters")}
-      />
-    );
-  }
 
   const page = agentQuery.data;
-  const isMain = page.agent.id === "main";
-  const persona = personaDraft ?? page.agent.persona ?? "";
-  const enabled = enabledDraft ?? page.agent.enabled;
-  const policies = policiesDraft ?? page.policies;
-  const allApprovers = approversQuery.data;
-  const allRequesters = requestersQuery.data.requesters;
-  const scopedRequesters = requestersForAgent(allRequesters, id);
-  const mutationError = updateAgent.error ?? replacePolicies.error ?? replaceRequesters.error;
-
-  const saveAgent = () => {
-    const clean = persona.trim();
-    updateAgent.mutate(
-      {
-        persona: clean ? clean : null,
-        enabled,
-      },
-      {
-        onSuccess: () => {
-          setPersonaDraft(null);
-          setEnabledDraft(null);
-        },
-      },
-    );
-  };
-
-  const addRequester = () => {
-    if (!reqLabel.trim() || !reqUser.trim()) return;
-    const next = upsertAgentRequester(allRequesters, {
-      agent: id,
-      requester: reqLabel,
-      channelKind: reqKind,
-      workspace: reqKind === "slack" ? reqWorkspace : undefined,
-      user: reqUser,
-    });
-    replaceRequesters.mutate(
-      { requesters: next },
-      {
-        onSuccess: () => {
-          setReqOpen(false);
-          setReqLabel("");
-          setReqWorkspace("");
-          setReqUser("");
-        },
-      },
-    );
-  };
-
-  const removeRequester = (target: TrustedRequester) => {
-    const next = removeAgentRequester(allRequesters, target);
-    replaceRequesters.mutate({ requesters: next });
-  };
+  const rooms = stateQuery.data?.rooms ?? [];
+  const spaces = spacesQuery.data?.spaces ?? [];
+  const spaceId = resolveAgentSpaceId(page.agent, rooms);
+  const spaceName = spaceNameOf(spaceId, spaces);
+  const approvers = approversQuery.data ?? [];
+  const allRequesters = requestersQuery.data?.requesters ?? [];
+  const busy =
+    updateAgent.isPending ||
+    updateSupervision.isPending ||
+    supervisionAction.isPending ||
+    replacePolicies.isPending ||
+    replaceRequesters.isPending ||
+    createApprover.isPending ||
+    updateApprover.isPending ||
+    deleteApprover.isPending;
+  const error =
+    updateAgent.error?.message ??
+    updateSupervision.error?.message ??
+    supervisionAction.error?.message ??
+    replacePolicies.error?.message ??
+    replaceRequesters.error?.message ??
+    createApprover.error?.message ??
+    updateApprover.error?.message ??
+    deleteApprover.error?.message ??
+    null;
 
   return (
     <Screen scroll {...pull}>
-      <View style={{ gap: spacing.lg }}>
-        <Section title={page.agent.name} subtitle={`Works for ${page.agent.principal} · id ${page.agent.id}`}>
-          {isMain ? (
-            <ListRow
-              key="main-note"
-              title="Default agent"
-              subtitle="Keeps its system persona, owner-only policies, and full tool access."
-            />
-          ) : (
-            <View style={{ padding: spacing.md, gap: spacing.sm }}>
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                <Text>Enabled</Text>
-                <Toggle value={enabled} onChange={setEnabledDraft} label="Agent enabled" />
-              </View>
-              <Text variant="footnote" tone="secondary">
-                Persona
-              </Text>
-              <TextField
-                value={persona}
-                onChangeText={setPersonaDraft}
-                multiline
-                placeholder="System persona and instructions"
-                accessibilityLabel="Agent persona"
-              />
-              <Button label="Save persona & status" loading={updateAgent.isPending} onPress={saveAgent} />
-            </View>
-          )}
-        </Section>
-
-        <AgentModelsSection agentId={page.agent.id} room={page.agent.room} />
-
-        <Section
-          title="Supervision & budget"
-          subtitle={page.agent.reportsTo ? `Reports to ${page.agent.reportsTo}` : "Reports directly to Owner (Home)"}
-        >
-          <View style={{ padding: spacing.md, gap: spacing.sm }}>
-            {(() => {
-              const g = budgetGauge(page.agent);
-              if (!g) return null;
-              return (
-                <Text variant="footnote" tone={g.tone === "brake" ? "danger" : g.tone === "warn" ? "warning" : "secondary"}>
-                  Budget: {g.label}
-                </Text>
-              );
-            })()}
-            <TextField
-              value={budgetDraft ?? (page.agent.budgetLimitCents != null ? (page.agent.budgetLimitCents / 100).toFixed(2) : "")}
-              onChangeText={setBudgetDraft}
-              placeholder="Uncapped (USD)"
-              keyboardType="decimal-pad"
-              accessibilityLabel="Budget cap in USD"
-            />
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
-              <Button
-                label="Save budget cap"
-                loading={updateSupervision.isPending}
-                onPress={() => {
-                  const clean = (budgetDraft ?? "").trim();
-                  if (!clean) {
-                    updateSupervision.mutate({ budgetLimitCents: null }, { onSuccess: () => setBudgetDraft(null) });
-                    return;
-                  }
-                  const parsed = Number(clean);
-                  if (!Number.isFinite(parsed) || parsed < 0) return;
-                  updateSupervision.mutate({ budgetLimitCents: Math.round(parsed * 100) }, { onSuccess: () => setBudgetDraft(null) });
-                }}
-              />
-              {page.agent.reportsTo ? (
-                <Button
-                  label="Take over"
-                  variant="secondary"
-                  loading={supervisionAction.isPending}
-                  onPress={() => supervisionAction.mutate({ action: "takeover" })}
-                />
-              ) : null}
-            </View>
-            {updateSupervision.error || supervisionAction.error ? (
-              <Text variant="footnote" tone="danger">
-                {(updateSupervision.error ?? supervisionAction.error)?.message}
-              </Text>
-            ) : null}
-          </View>
-        </Section>
-
-        <Section
-          title="Approval policies"
-          footer="Fixed-core kinds (payments, secrets, credentials, account security, acting as you) always wait on you. Other kinds support you, none, or any of multiple external approvers."
-        >
-          {FIXED_CORE_KINDS.map((kind) => (
-            <ListRow key={kind} title={kindName(kind)} subtitle="Fixed core · always owner-only" trailing={<Chip label="You" />} />
-          ))}
-          {!isMain
-            ? CONFIGURABLE_KINDS.map((kind) => {
-                const target = policyTarget(policies, kind);
-                const selectedIds = target.mode === "external" ? target.approvers : [];
-                return (
-                  <View key={kind} style={{ padding: spacing.md, gap: spacing.xs }}>
-                    <Text weight="600">{kindName(kind)}</Text>
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
-                      <PickChip
-                        label="You"
-                        selected={target.mode === "owner"}
-                        check
-                        accessibilityLabel={`${kindName(kind)} approved by You`}
-                        onPress={() => setPoliciesDraft((prev) => setPolicyMode(prev ?? policies, kind, "owner"))}
-                      />
-                      <PickChip
-                        label="None"
-                        selected={target.mode === "none"}
-                        check
-                        accessibilityLabel={`${kindName(kind)} requires no approval`}
-                        onPress={() => setPoliciesDraft((prev) => setPolicyMode(prev ?? policies, kind, "none"))}
-                      />
-                      {allApprovers.map((approver) => {
-                        const picked = selectedIds.includes(approver.id);
-                        return (
-                          <PickChip
-                            key={approver.id}
-                            label={approver.name}
-                            selected={picked}
-                            check
-                            accessibilityLabel={`${kindName(kind)} external approver ${approver.name}`}
-                            onPress={() => setPoliciesDraft((prev) => togglePolicyApprover(prev ?? policies, kind, approver.id))}
-                          />
-                        );
-                      })}
-                    </View>
-                  </View>
-                );
-              })
-            : null}
-          {!isMain ? (
-            <View style={{ padding: spacing.md }}>
-              <Button
-                label="Save policies"
-                loading={replacePolicies.isPending}
-                onPress={() =>
-                  replacePolicies.mutate(
-                    { policies },
-                    {
-                      onSuccess: () => setPoliciesDraft(null),
-                    },
-                  )
-                }
-              />
-            </View>
-          ) : null}
-        </Section>
-
-        {!isMain ? (
-          <Section
-            title="Verified trusted requesters"
-            count={scopedRequesters.length}
-            footer="Bound strictly to server-verified inbound sender ids (never agent-forged text). Non-fixed-core steps skip redundant cards; fixed-core steps still ask you."
-          >
-            {scopedRequesters.length === 0 ? (
-              <ListRow
-                key="empty-req"
-                title="None configured"
-                subtitle="Add a verified Slack, WhatsApp, or app sender identity for this agent."
-              />
-            ) : (
-              scopedRequesters.map((row, idx) => (
-                <ListRow
-                  key={`${row.channel_kind ?? "legacy"}-${row.user ?? row.requester}-${idx}`}
-                  title={row.requester}
-                  subtitle={formatRequesterIdentity(row)}
-                  trailing={
-                    <Button
-                      label="Remove"
-                      variant="destructive"
-                      disabled={replaceRequesters.isPending}
-                      accessibilityLabel={`Remove trusted requester ${row.requester}`}
-                      onPress={() => removeRequester(row)}
-                    />
-                  }
-                />
-              ))
-            )}
-            {reqOpen ? (
-              <View style={{ padding: spacing.md, gap: spacing.sm }}>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
-                  {CHANNEL_KINDS.map((kind) => (
-                    <PickChip
-                      key={kind}
-                      label={kind}
-                      selected={reqKind === kind}
-                      check
-                      accessibilityLabel={`Channel ${kind}`}
-                      onPress={() => setReqKind(kind)}
-                    />
-                  ))}
-                </View>
-                <TextField
-                  value={reqLabel}
-                  onChangeText={setReqLabel}
-                  placeholder="Display label"
-                  accessibilityLabel="Trusted requester label"
-                />
-                {reqKind === "slack" ? (
-                  <TextField
-                    value={reqWorkspace}
-                    onChangeText={setReqWorkspace}
-                    placeholder="Slack workspace id (e.g. T0EXAMPLE)"
-                    accessibilityLabel="Slack workspace id"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                  />
-                ) : null}
-                <TextField
-                  value={reqUser}
-                  onChangeText={setReqUser}
-                  placeholder="Verified user id (e.g. U0TRUSTED)"
-                  accessibilityLabel="Verified user id"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
-                <View style={{ flexDirection: "row", gap: spacing.sm, justifyContent: "flex-end" }}>
-                  <Button label="Cancel" variant="plain" onPress={() => setReqOpen(false)} />
-                  <Button
-                    label="Add requester"
-                    loading={replaceRequesters.isPending}
-                    disabled={!reqLabel.trim() || !reqUser.trim()}
-                    onPress={addRequester}
-                  />
-                </View>
-              </View>
-            ) : (
-              <View style={{ padding: spacing.md }}>
-                <Button label="Add verified trusted requester" variant="secondary" icon="add-outline" onPress={() => setReqOpen(true)} />
-              </View>
-            )}
-          </Section>
-        ) : null}
-
-        {mutationError ? (
-          <Text variant="footnote" tone="danger">
-            {mutationError.message}
-          </Text>
-        ) : null}
+      <View style={{ paddingBottom: spacing.xl }}>
+        <TeammateProfileContent
+          agent={page.agent}
+          spaceName={spaceName}
+          chief={chief}
+          policies={page.policies}
+          busy={busy}
+          onToggleEnabled={(enabled) => updateAgent.mutate({ enabled })}
+          onMessage={() => openChat(navigation, { room: page.agent.room })}
+          onAskChiefAdjust={(prompt) => openChat(navigation, { room: chief.room, draft: prompt })}
+          onOpenApprovals={() => setSheet("approvals")}
+          onOpenLimit={() => setSheet("limit")}
+          onOpenAdvanced={() => setSheet("advanced")}
+        />
       </View>
+
+      <ApprovalsSheet
+        visible={sheet === "approvals"}
+        agent={page.agent}
+        policies={page.policies}
+        approvers={approvers}
+        busy={replacePolicies.isPending}
+        error={replacePolicies.error?.message ?? null}
+        onSavePolicies={(next) => replacePolicies.mutate({ policies: next })}
+        onOpenPendingApprovals={() => navigation.navigate("Approvals", { agent: page.agent.id })}
+        onClose={() => setSheet("none")}
+      />
+
+      <MonthlyLimitSheet
+        visible={sheet === "limit"}
+        agent={page.agent}
+        busy={updateSupervision.isPending}
+        error={updateSupervision.error?.message ?? null}
+        onSaveLimit={(budgetLimitCents) => updateSupervision.mutate({ budgetLimitCents }, { onSuccess: () => setSheet("none") })}
+        onClose={() => setSheet("none")}
+      />
+
+      <AdvancedTeammateSheet
+        visible={sheet === "advanced"}
+        agent={page.agent}
+        allAgents={allAgents}
+        policies={page.policies}
+        approvers={approvers}
+        allRequesters={allRequesters}
+        spaces={spaces}
+        busy={busy}
+        error={error}
+        onSavePersona={(persona) => updateAgent.mutate({ persona })}
+        onSavePolicies={(next) => replacePolicies.mutate({ policies: next })}
+        onSaveSupervision={(change) => updateSupervision.mutate(change)}
+        onSupervisionAction={(action) => supervisionAction.mutate({ action })}
+        onSaveRequesters={(next) => replaceRequesters.mutate({ requesters: next })}
+        onCreateApprover={(approver) => createApprover.mutate(approver)}
+        onUpdateApprover={(approverId, change) => updateApprover.mutate({ id: approverId, change })}
+        onDeleteApprover={(approverId) => deleteApprover.mutate(approverId)}
+        onDeleteAgent={() =>
+          deleteAgent.mutate(page.agent.id, {
+            onSuccess: () => navigation.goBack(),
+          })
+        }
+        onClose={() => setSheet("none")}
+      />
     </Screen>
   );
 }
 
-function formatRequesterIdentity(row: TrustedRequester): string {
-  if (row.channel_kind && row.workspace && row.user) return `${row.channel_kind} · ${row.workspace} / ${row.user}`;
-  if (row.channel_kind && row.user) return `${row.channel_kind} · ${row.user}`;
-  return "Legacy display-name match";
-}
+const styles = StyleSheet.create({
+  root: { gap: 22, paddingTop: 10 },
+  hero: { alignItems: "center", gap: 10, paddingHorizontal: 12 },
+  name: { fontSize: 26, lineHeight: 31, fontWeight: "700", letterSpacing: -0.55, marginTop: 4 },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  spacePill: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 11, paddingVertical: 3.5 },
+  spaceText: { fontSize: 12.5, lineHeight: 16, fontWeight: "600" },
+  mainCaption: { fontSize: 12.5, lineHeight: 16, fontWeight: "500" },
+  summary: { fontSize: 15, lineHeight: 21, textAlign: "center", maxWidth: 310 },
+  statusPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 4,
+    paddingLeft: 14,
+    paddingRight: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    minHeight: 42,
+  },
+  dot: { width: 7, height: 7, borderRadius: 3.5 },
+  statusLabel: { fontSize: 14, lineHeight: 18, fontWeight: "600" },
+  actions: { gap: 10 },
+  sunDot: { width: 8, height: 8, borderRadius: 4 },
+  advancedRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    minHeight: 48,
+    paddingHorizontal: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  advancedLabel: { fontSize: 14.5, lineHeight: 19, fontWeight: "500" },
+  chevron: { fontSize: 22, lineHeight: 22, fontWeight: "400", marginTop: -1 },
+});

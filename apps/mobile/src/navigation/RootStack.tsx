@@ -175,7 +175,7 @@ export function RootStack() {
           />
           <Stack.Screen name="TaskList" component={TasksScreen} options={{ title: "Tasks" }} />
           <Stack.Screen name="Apps" component={AppsScreen} options={{ title: "Apps" }} />
-          <Stack.Screen name="TeamDrawer" component={TeamDrawerScreen} options={{ title: "Team" }} />
+          <Stack.Screen name="TeamDrawer" component={TeamDrawerScreen} options={{ title: "Teammates" }} />
           <Stack.Screen
             name="ImportTeammate"
             component={ImportTeammateScreen}
@@ -220,7 +220,7 @@ export function RootStack() {
           />
           <Stack.Screen name="Credentials" component={CredentialsScreen} options={{ title: "What Ember thinks with" }} />
           <Stack.Screen name="EmberModel" component={EmberModelScreen} options={{ title: "Your ember's model" }} />
-          <Stack.Screen name="Agents" component={AgentsScreen} options={{ title: "Agents" }} />
+          <Stack.Screen name="Agents" component={AgentsScreen} options={{ title: "Teammates" }} />
           <Stack.Screen
             name="AgentDetail"
             component={AgentDetailScreen}
