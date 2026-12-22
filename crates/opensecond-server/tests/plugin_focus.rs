@@ -765,8 +765,15 @@ async fn on_task_event_syncs_frames_and_dominance_dag_rollup() {
     assert_eq!(st, 200);
     let room_state: FocusRoomStateResponse = serde_json::from_str(&state_body).unwrap();
 
-    let parent_fid = format!("task-{}", parent.id.get());
-    let child_fid = format!("task-{}", child.id.get());
+    let parent_room = state
+        .rooms()
+        .store()
+        .of_task(parent.id)
+        .await
+        .unwrap()
+        .expect("parent has thread room");
+    let parent_fid = format!("thread-{}", parent_room.id.get());
+    let child_fid = format!("thread-{}", thread.id.get());
     let parent_frame = room_state
         .frames
         .iter()
@@ -776,11 +783,11 @@ async fn on_task_event_syncs_frames_and_dominance_dag_rollup() {
         .frames
         .iter()
         .find(|f| f.id == child_fid)
-        .expect("child task frame synced");
+        .expect("child thread frame synced");
 
     assert_eq!(child_frame.status, "completed");
     assert_eq!(child_frame.task_id, Some(child.id.get()));
-    assert_eq!(child_frame.origin, "task");
+    assert_eq!(child_frame.origin, "thread");
     let plan_steps: Vec<_> = room_state
         .steps
         .iter()
@@ -929,8 +936,15 @@ async fn task_plans_sync_into_their_project_room_not_only_the_thread_or_main() {
     }
     state.plugins().hooks().drain(Duration::from_secs(2)).await;
 
-    let threaded_fid = format!("task-{}", threaded.id.get());
-    let unthreaded_fid = format!("task-{}", unthreaded.id.get());
+    let unthreaded_room = state
+        .rooms()
+        .store()
+        .of_task(unthreaded.id)
+        .await
+        .unwrap()
+        .expect("task has thread room");
+    let threaded_fid = format!("thread-{}", thread.get());
+    let unthreaded_fid = format!("thread-{}", unthreaded_room.id.get());
     let in_project = task_frames_in(&router, &bearer, project_room).await;
     assert!(
         in_project.contains(&(threaded_fid.clone(), vec!["Wire the split".to_owned()])),
@@ -1905,9 +1919,22 @@ async fn terminal_tasks_are_pruned_from_focus_return_stack_via_bayt_durable() {
     let (st, body) = get_json(&router, &state_path, &bearer).await;
     assert_eq!(st, 200, "{body}");
     let before: FocusRoomStateResponse = serde_json::from_str(&body).unwrap();
-    let f1 = format!("task-{}", t1.get());
-    let f2 = format!("task-{}", t2.get());
-    let f3 = format!("task-{}", t3.get());
+    let fid_of = |tid: opensecond_core::task::TaskId| {
+        let state = state.clone();
+        async move {
+            let room = state
+                .rooms()
+                .store()
+                .of_task(tid)
+                .await
+                .unwrap()
+                .expect("task has thread room");
+            format!("thread-{}", room.id.get())
+        }
+    };
+    let f1 = fid_of(t1).await;
+    let f2 = fid_of(t2).await;
+    let f3 = fid_of(t3).await;
     assert_eq!(before.active_frame_id.as_deref(), Some(f3.as_str()));
     let suspended_t1 = before
         .return_stack
@@ -1999,7 +2026,7 @@ async fn terminal_tasks_are_pruned_from_focus_return_stack_via_bayt_durable() {
     assert_eq!(st, 200);
     state.plugins().hooks().drain(Duration::from_secs(2)).await;
 
-    let f4 = format!("task-{}", t4.get());
+    let f4 = fid_of(t4).await;
     let (_, mid_body) = get_json(&router, &state_path, &bearer).await;
     let mid: FocusRoomStateResponse = serde_json::from_str(&mid_body).unwrap();
     assert!(

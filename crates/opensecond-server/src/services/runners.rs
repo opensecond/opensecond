@@ -10,19 +10,22 @@
 //! passed through with what the server knows added. See [`crate::services::runner_api`] for how
 //! runners are reached.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use futures_util::StreamExt as _;
 use jiff::Timestamp;
 use opensecond_api as api;
-use opensecond_api::chat::ChatFile;
+use opensecond_api::chat::{ChatFile, ChatMessage, DecisionCardBlock, MessageBlock};
+use opensecond_api::live::TurnEndReason;
+use opensecond_api::tasks::AskKind;
 use opensecond_api::wire::session_meta;
 use opensecond_core::account::AccountUse;
 use opensecond_core::failover::FailoverEvent;
 use opensecond_core::guard::key_mask::mask as mask_secrets;
-use opensecond_core::message::{Author, HistoryQuery, NewMessage};
+use opensecond_core::message::{Author, HistoryQuery, NewMessage, age_label};
 use opensecond_core::providers::DriverKind;
 use opensecond_core::providers::continuation::ContinuationOutcome;
 use opensecond_core::runner::{LAST_LENGTH, QUESTION_LENGTH, asked, clip, status_line};
@@ -32,18 +35,20 @@ use opensecond_core::task::{Owner, TaskId, Who};
 use opensecond_core::thread::{CodingThread, ThreadStatus};
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{
-    DbError, MessageStore, MessageTraceStore, PrefStore, RoomStore, SettingKey, SettingStore,
-    ThreadStore, UsageStore,
+    DbError, MessageBlockStore, MessageStore, MessageTraceStore, PrefStore, RoomStore, SettingKey,
+    SettingStore, ThreadStore, UsageStore,
 };
 use serde_json::{Map, Value, json};
 use subtle::ConstantTimeEq as _;
 use tokio_util::sync::CancellationToken;
 
-use crate::convert::{room_to_api, timestamp_to_api};
+use crate::convert::{message_to_api, room_to_api, task_to_api, timestamp_to_api};
 use crate::services::activity::ActivityLog;
 use crate::services::live::LiveHub;
+use crate::services::live_steps::{Activity, RecordedTrace};
 use crate::services::private::PrivatePaths;
 use crate::services::runner_api::{ByteStream, RunnerApi, RunnerError, Verb, by};
+use crate::services::talk::LiveSink;
 use crate::services::tasks::{
     SessionMove, SessionMoveError, SessionTask, SessionTurn, TaskError, TaskService, session_rule,
 };
@@ -275,14 +280,141 @@ pub struct RunnerEngines {
 pub(crate) struct RunnerThreads {
     pub(crate) rooms: RoomStore,
     pub(crate) messages: MessageStore,
+    pub(crate) blocks: MessageBlockStore,
     pub(crate) traces: MessageTraceStore,
     pub(crate) settings: SettingStore,
     pub(crate) live: LiveHub,
     pub(crate) private: PrivatePaths,
 }
 
+#[derive(Clone, Debug)]
+struct LiveRelay {
+    runner_turn: String,
+    live_turn: u64,
+    cancel: CancellationToken,
+}
+
 fn mirrored_turn_key(room: RoomId) -> SettingKey<String> {
     SettingKey::named(format!("threadMirroredTurn:{room}"))
+}
+
+pub(crate) fn chat_message_from_stored(
+    msg: &opensecond_core::message::Message,
+    now: Timestamp,
+    blocks: Vec<MessageBlock>,
+) -> ChatMessage {
+    ChatMessage {
+        id: message_to_api(msg.id),
+        mine: msg.author == Author::User,
+        event: msg.author == Author::Event,
+        text: msg.text.clone(),
+        time: age_label(msg.created_at, now),
+        at: timestamp_to_api(msg.created_at),
+        files: Vec::new(),
+        reply: None,
+        quotes: Vec::new(),
+        refs: Vec::new(),
+        trace: None,
+        threads: Vec::new(),
+        rollup: None,
+        pinned: false,
+        proposals: Vec::new(),
+        suggested_replies: Vec::new(),
+        blocks,
+    }
+}
+
+fn build_runner_question_block(
+    task: TaskId,
+    room: RoomId,
+    session_id: &str,
+    payload: &Value,
+) -> Option<(String, DecisionCardBlock)> {
+    let mut action: Option<String> = None;
+    let mut question_parts: Vec<String> = Vec::new();
+    let mut options: Vec<String> = Vec::new();
+    let mut multi_select = false;
+    if let Some(questions) = payload.get("questions").and_then(Value::as_array) {
+        for q in questions {
+            if action.is_none() {
+                action = q
+                    .get("header")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| mask_secrets(s, &[], None));
+            }
+            if let Some(qt) = q
+                .get("question")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                question_parts.push(mask_secrets(qt, &[], None));
+            }
+            if q.get("multiSelect").and_then(Value::as_bool) == Some(true) {
+                multi_select = true;
+            }
+            if let Some(opts) = q.get("options").and_then(Value::as_array) {
+                for opt in opts {
+                    if let Some(label) = opt
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        options.push(mask_secrets(label, &[], None));
+                    }
+                }
+            }
+        }
+    }
+    if question_parts.is_empty()
+        && let Some(fallback) = payload
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        question_parts.push(mask_secrets(fallback, &[], None));
+    }
+    let question = question_parts.join("\n\n");
+    if question.trim().is_empty() {
+        return None;
+    }
+    let mut markdown = String::new();
+    if let Some(headline) = action.as_deref() {
+        markdown.push_str("**");
+        markdown.push_str(headline);
+        markdown.push_str("**\n\n");
+    }
+    markdown.push_str(&question);
+    for opt in &options {
+        markdown.push_str("\n- ");
+        markdown.push_str(opt);
+    }
+    let kind = if options.is_empty() {
+        AskKind::Do
+    } else if options.len() <= 2 {
+        AskKind::Approve
+    } else {
+        AskKind::Choose
+    };
+    let block = DecisionCardBlock {
+        task_id: Some(task_to_api(task)),
+        thread_id: Some(room_to_api(room)),
+        session_id: Some(session_id.to_owned()),
+        action,
+        question,
+        options,
+        brief: None,
+        recommend: None,
+        draft: None,
+        chat: None,
+        kind: Some(kind),
+        multi_select,
+    };
+    Some((markdown, block))
 }
 
 /// The runners' sessions, as the server sees and drives them.
@@ -303,6 +435,9 @@ pub struct RunnerService {
     compute: OnceLock<crate::services::compute::ComputeService>,
     mirrored_turns: Arc<Mutex<HashSet<(RoomId, String)>>>,
     mirrored_prompts: Arc<Mutex<HashSet<(RoomId, String)>>>,
+    mirrored_questions: Arc<Mutex<HashSet<(RoomId, String)>>>,
+    live_relays: Arc<Mutex<HashMap<(RoomId, String), LiveRelay>>>,
+    relay_traces: Arc<Mutex<HashMap<(RoomId, String), RecordedTrace>>>,
 }
 
 /// A session being started for a task ([`RunnerService::starting_for`]); dropped, the task is
@@ -337,6 +472,9 @@ impl RunnerService {
             compute: OnceLock::new(),
             mirrored_turns: Arc::default(),
             mirrored_prompts: Arc::default(),
+            mirrored_questions: Arc::default(),
+            live_relays: Arc::default(),
+            relay_traces: Arc::default(),
         }
     }
 
@@ -827,8 +965,10 @@ impl RunnerService {
                         if kind == "activity" && thread.doing.is_some() {
                             self.parts.tasks.emit_task_live_snapshot(task).await;
                         }
-                        self.mirror_session_turn(machine, &id, &thread, task, &kind, turn, at)
-                            .await;
+                        self.mirror_session_turn(
+                            machine, &id, &thread, task, &kind, event, turn, at,
+                        )
+                        .await;
                     }
                     working_on = tasks;
                 }
@@ -853,7 +993,7 @@ impl RunnerService {
                 self.parts.tasks.emit_task_live_snapshot(task).await;
             }
             if self.threads.get().is_some() {
-                self.mirror_session_turn(machine, &id, &thread, task, &kind, turn, at)
+                self.mirror_session_turn(machine, &id, &thread, task, &kind, event, turn, at)
                     .await;
             }
             working_on = linked;
@@ -1007,7 +1147,8 @@ impl RunnerService {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "what one event says of its session"
+        clippy::too_many_lines,
+        reason = "mirrors runner turn lifecycle events, live relays, questions, and traces into the linked Thread"
     )]
     async fn mirror_session_turn(
         &self,
@@ -1016,6 +1157,7 @@ impl RunnerService {
         thread: &CodingThread,
         task: TaskId,
         kind: &str,
+        event: &Value,
         turn: Option<&Value>,
         at: Timestamp,
     ) {
@@ -1028,27 +1170,84 @@ impl RunnerService {
         let turn_id = turn.and_then(|v| text(v, "id")).filter(|s| !s.is_empty());
         match kind {
             "turn_queued" | "turn_started" => {
-                if kind == "turn_started" {
-                    rt.live.update(room.id, |l| {
-                        l.doing = Some("Starting".to_owned());
-                    });
-                }
                 if let Some(turn_val) = turn
                     && let Some(prompt) = text(turn_val, "prompt").filter(|p| !p.trim().is_empty())
                     && !matches!(text(turn_val, "by").as_deref(), Some(by::SELF | by::RUNNER))
                 {
-                    self.mirror_session_prompt(rt, room.id, turn_id.as_deref(), &prompt, at)
-                        .await;
+                    let from = text(turn_val, "by");
+                    self.mirror_session_prompt(
+                        rt,
+                        room.id,
+                        turn_id.as_deref(),
+                        from.as_deref(),
+                        thread.direct,
+                        &prompt,
+                        at,
+                    )
+                    .await;
+                }
+                if kind == "turn_started" {
+                    self.start_live_relay(
+                        rt,
+                        machine,
+                        id,
+                        room.id,
+                        task,
+                        turn_id.as_deref().unwrap_or_default(),
+                        at,
+                    );
                 }
             }
             "activity" => {
+                self.start_live_relay(
+                    rt,
+                    machine,
+                    id,
+                    room.id,
+                    task,
+                    turn_id.as_deref().unwrap_or_default(),
+                    at,
+                );
                 if let Some(doing) = thread.doing.clone() {
                     rt.live.update(room.id, |l| l.doing = Some(doing));
                 }
             }
+            "question" => {
+                let live_turn = self.stop_live_relay(room.id, id);
+                let payload = if event.get("questions").is_some_and(Value::is_array) {
+                    event.clone()
+                } else {
+                    self.resolve_question_payload(machine, id, event, thread)
+                        .await
+                };
+                let msg_id = self
+                    .mirror_session_question(
+                        rt,
+                        room.id,
+                        task,
+                        id,
+                        turn_id.as_deref(),
+                        &payload,
+                        live_turn,
+                        at,
+                    )
+                    .await;
+                if let Some(turn) = live_turn {
+                    rt.live
+                        .end_turn(room.id, Some(turn), TurnEndReason::Replied, msg_id);
+                } else {
+                    rt.live.set(room.id, None);
+                }
+            }
             "turn_finished" => {
-                rt.live.set(room.id, None);
+                let live_turn = self.stop_live_relay(room.id, id);
                 if turn.and_then(|v| text(v, "outcome")).as_deref() == Some("cancelled") {
+                    if let Some(turn) = live_turn {
+                        rt.live
+                            .end_turn(room.id, Some(turn), TurnEndReason::Stopped, None);
+                    } else {
+                        rt.live.set(room.id, None);
+                    }
                     return;
                 }
                 let answer = turn
@@ -1060,15 +1259,36 @@ impl RunnerService {
                     str::to_owned,
                 );
                 if !self.claim_mirrored_turn(rt, room.id, &turn_key).await {
+                    if let Some(turn) = live_turn {
+                        rt.live
+                            .end_turn(room.id, Some(turn), TurnEndReason::Idle, None);
+                    } else {
+                        rt.live.set(room.id, None);
+                    }
                     return;
                 }
-                let trace = match turn_id.as_deref() {
-                    Some(tid) => self.fetch_turn_trace(rt, machine, id, tid).await,
-                    None => None,
+                let relayed_trace = turn_id.as_deref().and_then(|tid| {
+                    self.relay_traces
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(&(room.id, tid.to_owned()))
+                });
+                let trace = match relayed_trace {
+                    Some(trace) => Some(trace),
+                    None => match turn_id.as_deref() {
+                        Some(tid) => self.fetch_turn_trace(rt, machine, id, tid).await,
+                        None => None,
+                    },
                 };
                 let masked = mask_secrets(&answer, &[], None);
                 let text = masked.trim();
                 if text.is_empty() {
+                    if let Some(turn) = live_turn {
+                        rt.live
+                            .end_turn(room.id, Some(turn), TurnEndReason::NoReply, None);
+                    } else {
+                        rt.live.set(room.id, None);
+                    }
                     return;
                 }
                 match rt
@@ -1085,15 +1305,38 @@ impl RunnerService {
                     .await
                 {
                     Ok(msg) => {
-                        if let Some(trace) = trace
-                            && let Err(error) =
-                                crate::services::traces::keep(&rt.traces, msg.id, trace).await
-                        {
-                            tracing::warn!(%error, session = %id, "session trace wasn't kept");
+                        let summary = match trace {
+                            Some(trace) => crate::services::traces::keep(&rt.traces, msg.id, trace)
+                                .await
+                                .unwrap_or_else(|error| {
+                                    tracing::warn!(%error, session = %id, "session trace wasn't kept");
+                                    None
+                                }),
+                            None => None,
+                        };
+                        let mut chat_msg =
+                            chat_message_from_stored(&msg, self.parts.clock.now(), Vec::new());
+                        chat_msg.trace = summary;
+                        rt.live.push_message(room.id, live_turn, chat_msg);
+                        if let Some(turn) = live_turn {
+                            rt.live.end_turn(
+                                room.id,
+                                Some(turn),
+                                TurnEndReason::Replied,
+                                Some(message_to_api(msg.id)),
+                            );
+                        } else {
+                            rt.live.set(room.id, None);
                         }
                     }
                     Err(error) => {
                         tracing::warn!(%error, session = %id, "session reply wasn't mirrored");
+                        if let Some(turn) = live_turn {
+                            rt.live
+                                .end_turn(room.id, Some(turn), TurnEndReason::Failed, None);
+                        } else {
+                            rt.live.set(room.id, None);
+                        }
                     }
                 }
             }
@@ -1101,15 +1344,310 @@ impl RunnerService {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "spawns one live SSE relay per active (thread_room, session, turn)"
+    )]
+    fn start_live_relay(
+        &self,
+        rt: &RunnerThreads,
+        machine: &str,
+        session_id: &str,
+        room: RoomId,
+        task: TaskId,
+        runner_turn: &str,
+        at: Timestamp,
+    ) {
+        let key = (room, session_id.to_owned());
+        {
+            let relays = self
+                .live_relays
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(existing) = relays.get(&key)
+                && (existing.runner_turn == runner_turn || runner_turn.is_empty())
+            {
+                return;
+            }
+        }
+        let previous = self
+            .live_relays
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&key);
+        if let Some(prev) = previous {
+            prev.cancel.cancel();
+            rt.live
+                .end_turn(room, Some(prev.live_turn), TurnEndReason::Idle, None);
+        }
+        let live_turn = rt
+            .live
+            .begin_turn(room, timestamp_to_api(at), Some("Starting".to_owned()));
+        let cancel = CancellationToken::new();
+        {
+            self.live_relays
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(
+                    key.clone(),
+                    LiveRelay {
+                        runner_turn: runner_turn.to_owned(),
+                        live_turn,
+                        cancel: cancel.clone(),
+                    },
+                );
+        }
+        let this = self.clone();
+        let rt = rt.clone();
+        let machine = machine.to_owned();
+        let session_id = session_id.to_owned();
+        let runner_turn = runner_turn.to_owned();
+        tokio::spawn(async move {
+            let path = format!("/sessions/{session_id}/live?after=0");
+            let mut stream = match this.parts.api.stream(&machine, &path).await {
+                Ok(stream) => stream,
+                Err(error) => {
+                    tracing::debug!(%machine, session = %session_id, %error, "runner live relay unavailable");
+                    this.remove_live_relay_if(&key, live_turn);
+                    return;
+                }
+            };
+            let sink = LiveSink::new(rt.live.clone(), room).with_private(rt.private.clone());
+            let mut activity = Activity::new(sink.clone());
+            activity.set_session(&session_id);
+            let mut buf: Vec<u8> = Vec::new();
+            let mut last_text = String::new();
+            let mut end_outcome: Option<String> = None;
+            loop {
+                let next = tokio::select! {
+                    () = cancel.cancelled() => break,
+                    item = stream.next() => item,
+                };
+                let Some(item) = next else {
+                    break;
+                };
+                let Ok(bytes) = item else {
+                    break;
+                };
+                buf.extend_from_slice(&bytes);
+                let mut questions = Vec::new();
+                crate::services::traces::drain_runner_live_sse(
+                    &mut buf,
+                    &runner_turn,
+                    &mut activity,
+                    &mut last_text,
+                    &mut end_outcome,
+                    &mut questions,
+                );
+                for question in questions {
+                    let q_turn = question
+                        .get("turn")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| (!runner_turn.is_empty()).then_some(runner_turn.as_str()));
+                    let _ = this
+                        .mirror_session_question(
+                            &rt,
+                            room,
+                            task,
+                            &session_id,
+                            q_turn,
+                            &question,
+                            Some(live_turn),
+                            this.parts.clock.now(),
+                        )
+                        .await;
+                }
+                if end_outcome.is_some() {
+                    break;
+                }
+            }
+            activity.finish();
+            if !cancel.is_cancelled()
+                && !runner_turn.is_empty()
+                && let Some(trace) = sink.take_trace()
+            {
+                this.relay_traces
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert((room, runner_turn), trace);
+            }
+            this.remove_live_relay_if(&key, live_turn);
+        });
+    }
+
+    fn stop_live_relay(&self, room: RoomId, session_id: &str) -> Option<u64> {
+        let key = (room, session_id.to_owned());
+        let relay = self
+            .live_relays
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&key)?;
+        relay.cancel.cancel();
+        Some(relay.live_turn)
+    }
+
+    fn remove_live_relay_if(&self, key: &(RoomId, String), live_turn: u64) {
+        let mut relays = self
+            .live_relays
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if relays
+            .get(key)
+            .is_some_and(|relay| relay.live_turn == live_turn)
+        {
+            relays.remove(key);
+        }
+    }
+
+    async fn resolve_question_payload(
+        &self,
+        machine: &str,
+        session_id: &str,
+        event: &Value,
+        thread: &CodingThread,
+    ) -> Value {
+        if let Ok(transcript) = self
+            .parts
+            .api
+            .call(
+                machine,
+                Verb::Get,
+                &format!("/sessions/{session_id}/transcript?limit=20"),
+                None,
+            )
+            .await
+            && let Some(found) =
+                transcript
+                    .get("events")
+                    .and_then(Value::as_array)
+                    .and_then(|events| {
+                        events.iter().rev().find(|step| {
+                            step.get("kind").and_then(Value::as_str) == Some("question")
+                        })
+                    })
+        {
+            return found.clone();
+        }
+        let fallback = text(event, "text")
+            .or_else(|| thread.question.clone())
+            .unwrap_or_default();
+        json!({ "text": fallback })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors one runner question event into the linked thread room as a DecisionCardBlock"
+    )]
+    async fn mirror_session_question(
+        &self,
+        rt: &RunnerThreads,
+        room: RoomId,
+        task: TaskId,
+        session_id: &str,
+        turn_id: Option<&str>,
+        payload: &Value,
+        live_turn: Option<u64>,
+        at: Timestamp,
+    ) -> Option<api::ids::MessageId> {
+        let (markdown, block) = build_runner_question_block(task, room, session_id, payload)?;
+        let dedup_key = payload
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map_or_else(
+                || format!("q:{}:{}", turn_id.unwrap_or_default(), block.question),
+                |id| format!("qid:{id}"),
+            );
+        {
+            let mut seen = self
+                .mirrored_questions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if !seen.insert((room, dedup_key)) {
+                return None;
+            }
+        }
+        let already = rt
+            .messages
+            .page(room, HistoryQuery::default())
+            .await
+            .ok()
+            .and_then(|page| {
+                page.into_iter()
+                    .rfind(|m| m.author == Author::Assistant)
+                    .map(|m| m.text.trim() == markdown.trim())
+            })
+            .unwrap_or(false);
+        if already {
+            return None;
+        }
+        let msg = match rt
+            .messages
+            .append(
+                NewMessage {
+                    room,
+                    author: Author::Assistant,
+                    text: markdown,
+                    reply_to: None,
+                },
+                at,
+            )
+            .await
+        {
+            Ok(msg) => msg,
+            Err(error) => {
+                tracing::warn!(%error, %room, session = %session_id, "runner question wasn't mirrored");
+                return None;
+            }
+        };
+        let msg_block = MessageBlock::Decision(Box::new(block));
+        if let Err(error) = crate::services::message_blocks::keep(
+            &rt.blocks,
+            msg.id,
+            std::slice::from_ref(&msg_block),
+            at,
+        )
+        .await
+        {
+            tracing::warn!(%error, %room, session = %session_id, "runner question block wasn't saved");
+        }
+        let chat_msg = chat_message_from_stored(&msg, self.parts.clock.now(), vec![msg_block]);
+        rt.live.push_message(room, live_turn, chat_msg);
+        Some(message_to_api(msg.id))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "attributes mirrored prompt to its real sender (owner vs assistant)"
+    )]
     async fn mirror_session_prompt(
         &self,
         rt: &RunnerThreads,
         room: RoomId,
         turn_id: Option<&str>,
+        from: Option<&str>,
+        direct: bool,
         prompt: &str,
         at: Timestamp,
     ) {
-        let masked = mask_secrets(prompt, &[], None);
+        let author = match from {
+            Some(by::PERSON) => Author::User,
+            None if direct => Author::User,
+            _ => Author::Assistant,
+        };
+        let cleaned = if author == Author::Assistant {
+            let trimmed = asked(prompt);
+            if trimmed.trim().is_empty() {
+                prompt.to_owned()
+            } else {
+                trimmed
+            }
+        } else {
+            prompt.to_owned()
+        };
+        let masked = mask_secrets(&cleaned, &[], None);
         let text = masked.trim();
         if text.is_empty() {
             return;
@@ -1132,18 +1670,18 @@ impl RunnerService {
             .and_then(|page| {
                 page.into_iter()
                     .rfind(|m| m.author != Author::Event)
-                    .map(|m| m.author == Author::User && m.text.trim() == text)
+                    .map(|m| m.author == author && m.text.trim() == text)
             })
             .unwrap_or(false);
         if already {
             return;
         }
-        if let Err(error) = rt
+        match rt
             .messages
             .append(
                 NewMessage {
                     room,
-                    author: Author::User,
+                    author,
                     text: text.to_owned(),
                     reply_to: None,
                 },
@@ -1151,7 +1689,13 @@ impl RunnerService {
             )
             .await
         {
-            tracing::warn!(%error, %room, "session prompt wasn't mirrored");
+            Ok(msg) => {
+                let chat_msg = chat_message_from_stored(&msg, self.parts.clock.now(), Vec::new());
+                rt.live.push_message(room, None, chat_msg);
+            }
+            Err(error) => {
+                tracing::warn!(%error, %room, "session prompt wasn't mirrored");
+            }
         }
     }
 
@@ -1200,7 +1744,7 @@ impl RunnerService {
         machine: &str,
         session_id: &str,
         turn_id: &str,
-    ) -> Option<crate::services::live_steps::RecordedTrace> {
+    ) -> Option<RecordedTrace> {
         let transcript = self
             .parts
             .api
@@ -1782,8 +2326,16 @@ impl RunnerService {
         }
         body.insert("meta".to_owned(), Value::Object(meta));
         body.insert("by".to_owned(), Value::String(by::PERSON.to_owned()));
-        let first = |message: &str| match task {
-            Some(task) => format!("{message}\n\n{}", session_rule(&task.key())),
+        let handle = match (task, self.threads.get()) {
+            (Some(task), Some(rt)) => match rt.rooms.of_task(task).await {
+                Ok(Some(room)) => Some(format!("thread-{}", room.id.get())),
+                _ => Some(task.key()),
+            },
+            (Some(task), None) => Some(task.key()),
+            (None, _) => None,
+        };
+        let first = |message: &str| match handle.as_deref() {
+            Some(handle) => format!("{message}\n\n{}", session_rule(handle)),
             None => message.to_owned(),
         };
         if ask.files.is_empty() {

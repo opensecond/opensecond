@@ -15,7 +15,7 @@ use opensecond_core::task::TaskId;
 
 use super::{
     AnyTool, ToolContext, ToolError, ToolSet, agent_memory, agent_tasks, agents, approvals,
-    room_tools, task_plan, tool, ultra, workers,
+    room_tools, task_plan, thread_ops, tool, ultra, workers,
 };
 
 /// Every configured agent's own tools, whatever it lists.
@@ -152,6 +152,10 @@ pub(crate) fn agent_tools(agent: &Agent, listed: &[AgentTool]) -> ToolSet {
 /// when it is one, the agent's approvals and, read-only, its memory. None of the owner's.
 pub(crate) fn agent_worker_tools(ultra: bool) -> ToolSet {
     let mut tools = vec![
+        tool(thread_ops::ThreadRead),
+        tool(thread_ops::ThreadReply),
+        tool(thread_ops::ThreadAsk),
+        tool(thread_ops::ThreadUpdate),
         tool(workers::WorkerTask),
         tool(workers::WorkerNote),
         tool(workers::WorkerFindings),

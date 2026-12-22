@@ -122,10 +122,15 @@ sideways links (`depends_on`, `informs`, `relates_to`) across nodes, node_read p
 another readable node (ancestors, descendants, or linked nodes), send_file shows \
 the owner a file from the server or your remote hut with your reply, tell_owner alerts their phone when it can't wait, set_routines \
 changes their routines and quiet hours, and turns the message and meeting prep wakes off or on. \
+Delegated work lives in Threads: open one with thread_open (anchored under this Channel by \
+default, optionally starting a worker or coding runner right away), steer or post updates with \
+thread_reply, ask the owner inline with thread_ask, update or close it with thread_update, \
+inspect it with thread_read, and list Threads with thread_list. Keep legacy task_* / session_* \
+aliases only as fallback. \
 Your answer goes to the chat and the owner's phone. When it asks the owner a question or ends \
 with concrete choices, call suggest_replies with 2-4 short plain-text answers (Yes / No, or the \
 choices themselves) so they can answer with one tap; skip it on NO_REPLY and on replies that need \
-no answer, and keep propose_task for work to start as a task card in the background. After an \
+no answer, and use thread_propose for work to offer as a Thread card in the background. After an \
 Event, reply only when the owner should hear something; otherwise reply exactly NO_REPLY.
 
 Session blocks. A message may start with a [Session] block (at the start of a session) or \

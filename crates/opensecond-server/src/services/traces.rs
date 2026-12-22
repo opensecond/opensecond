@@ -252,6 +252,90 @@ pub(crate) fn from_transcript_steps(
     sink.take_trace()
 }
 
+/// Parses completed `data: <json>\n` SSE lines from a runner session's live stream buffer into
+/// `activity`, collecting any `"question"` steps for immediate Thread mirroring.
+pub(crate) fn drain_runner_live_sse(
+    buf: &mut Vec<u8>,
+    turn_id: &str,
+    activity: &mut Activity,
+    last_text: &mut String,
+    end_outcome: &mut Option<String>,
+    questions: &mut Vec<Value>,
+) {
+    while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
+        let line_bytes: Vec<u8> = buf.drain(..=pos).collect();
+        let sse_line = String::from_utf8_lossy(&line_bytes);
+        let Some(data) = sse_line.trim().strip_prefix("data:") else {
+            continue;
+        };
+        let Ok(event) = serde_json::from_str::<Value>(data.trim()) else {
+            continue;
+        };
+        let turn_matches = |ev_turn: Option<&str>| {
+            turn_id.is_empty() || ev_turn.is_none_or(|t| t.is_empty() || t == turn_id)
+        };
+        match event.get("type").and_then(Value::as_str) {
+            Some("step") => {
+                if let Some(step) = event.get("step") {
+                    if turn_matches(step.get("turn").and_then(Value::as_str))
+                        && step.get("kind").and_then(Value::as_str) == Some("question")
+                    {
+                        questions.push(step.clone());
+                    }
+                    let effective_turn = step
+                        .get("turn")
+                        .and_then(Value::as_str)
+                        .filter(|_| turn_id.is_empty())
+                        .unwrap_or(turn_id);
+                    apply_step_json(step, effective_turn, activity, last_text, end_outcome);
+                }
+            }
+            Some("delta") => {
+                if !turn_matches(event.get("turn").and_then(Value::as_str)) {
+                    continue;
+                }
+                if event.get("start").and_then(Value::as_bool) == Some(true) {
+                    activity.text_start();
+                }
+                if let Some(chunk) = event.get("text").and_then(Value::as_str)
+                    && !chunk.is_empty()
+                {
+                    last_text.push_str(chunk);
+                    activity.text_delta(chunk);
+                }
+            }
+            Some("think") => {
+                if !turn_matches(event.get("turn").and_then(Value::as_str)) {
+                    continue;
+                }
+                if event.get("start").and_then(Value::as_bool) == Some(true) {
+                    activity.think_start();
+                }
+                if let Some(chunk) = event.get("text").and_then(Value::as_str)
+                    && !chunk.is_empty()
+                {
+                    activity.think_delta(chunk);
+                }
+            }
+            Some("head") => {
+                if let Some(doing) = event
+                    .get("doing")
+                    .or_else(|| event.pointer("/session/doing"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    activity.note(mask_trace_text(doing));
+                }
+            }
+            _ => {}
+        }
+        if end_outcome.is_some() {
+            break;
+        }
+    }
+}
+
 /// Persists `trace` for assistant message `message` if the turn executed any tool or subagent
 /// step, returning its [`TraceSummary`]; thinking-only turns do not produce a collapsed trace row.
 ///
@@ -503,5 +587,99 @@ mod tests {
         }];
         fill(&traces, &mut lines).await.unwrap();
         assert_eq!(lines[0].trace, Some(full.summary));
+    }
+
+    #[test]
+    fn drain_runner_live_sse_relays_streams_filters_turns_and_collects_questions() {
+        let hub = LiveHub::default();
+        let sink = LiveSink::new(hub.clone(), RoomId::new(9));
+        let mut activity = Activity::new(sink);
+        activity.set_session("r-12345678");
+        let _turn = hub.begin_turn(
+            RoomId::new(9),
+            crate::convert::timestamp_to_api(jiff::Timestamp::from_second(1_770_000_000).unwrap()),
+            Some("Starting".to_owned()),
+        );
+        let (_, mut rx) = hub.subscribe_v2(RoomId::new(9));
+        let mut buf = Vec::new();
+        let mut last_text = String::new();
+        let mut end_outcome = None;
+        let mut questions = Vec::new();
+
+        let frames = [
+            serde_json::json!({ "type": "head", "doing": "Inspecting repo" }),
+            serde_json::json!({ "type": "think", "turn": "t-2", "start": true, "text": "**Planning**\nsteps" }),
+            // Earlier turn step must be ignored.
+            serde_json::json!({
+                "type": "step",
+                "step": { "turn": "t-1", "kind": "tool", "id": "old", "name": "Bash", "input": { "command": "echo old" } }
+            }),
+            // Current turn tool + result + question + delta.
+            serde_json::json!({
+                "type": "step",
+                "step": { "turn": "t-2", "kind": "tool", "id": "c-1", "name": "Bash", "input": { "command": "cargo test" } }
+            }),
+            serde_json::json!({
+                "type": "step",
+                "step": { "turn": "t-2", "kind": "result", "id": "c-1", "error": false, "text": "ok" }
+            }),
+            serde_json::json!({
+                "type": "step",
+                "step": {
+                    "turn": "t-2",
+                    "kind": "question",
+                    "id": "q-1",
+                    "questions": [{ "header": "Confirm", "question": "Proceed?", "options": [{ "label": "Yes" }] }]
+                }
+            }),
+            serde_json::json!({ "type": "delta", "turn": "t-2", "start": true, "text": "All " }),
+            serde_json::json!({ "type": "delta", "turn": "t-2", "text": "green." }),
+            // Incomplete line stays buffered for the next chunk.
+        ];
+        for frame in &frames {
+            buf.extend_from_slice(format!("data: {frame}\n\n").as_bytes());
+        }
+        buf.extend_from_slice(b"data: {\"type\":\"delta\"");
+
+        drain_runner_live_sse(
+            &mut buf,
+            "t-2",
+            &mut activity,
+            &mut last_text,
+            &mut end_outcome,
+            &mut questions,
+        );
+
+        assert_eq!(buf, b"data: {\"type\":\"delta\"");
+        assert_eq!(last_text, "All green.");
+        assert!(end_outcome.is_none());
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0]["id"], "q-1");
+
+        let mut saw_step = false;
+        let mut saw_delta = false;
+        let mut saw_think = false;
+        while let Ok(streamed) = rx.try_recv() {
+            match streamed.event {
+                opensecond_api::live::RoomStreamEvent::Step(ev)
+                    if ev.steps.iter().any(|s| s.id == "c-1") =>
+                {
+                    saw_step = true;
+                }
+                opensecond_api::live::RoomStreamEvent::Step(ev)
+                    if ev.steps.iter().any(|s| s.id == "old") =>
+                {
+                    panic!("previous turn step leaked into live stream");
+                }
+                opensecond_api::live::RoomStreamEvent::Delta(ev) if ev.text.contains("green.") => {
+                    saw_delta = true;
+                }
+                opensecond_api::live::RoomStreamEvent::Think(_) => {
+                    saw_think = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_step && saw_delta && saw_think);
     }
 }

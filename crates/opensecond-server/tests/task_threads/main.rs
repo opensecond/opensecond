@@ -79,6 +79,7 @@ mod worker_common;
 
 mod branch;
 mod inheritance;
+mod phase1_stream_mcp;
 mod steer;
 mod support;
 mod track;

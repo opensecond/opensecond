@@ -696,8 +696,8 @@ impl WorkerService {
             _ => String::new(),
         };
         let card_rule = if thread_room.is_some() {
-            "\n- Keep this task thread's node card current with card_set on key decisions, \
-             interfaces, and before finishing with task_done or task_ask."
+            "\n- Keep this Thread's node card current with card_set on key decisions, \
+             interfaces, and before finishing with thread_update or thread_ask."
         } else {
             ""
         };
@@ -708,7 +708,7 @@ impl WorkerService {
         };
         let browser_mac = if owner_tools {
             "\n- You have full browser (browser_*, chrome_pair) and Mac (mac_*) tools \
-             automatically scoped to your task (omit task_id or pass your own). For logins, \
+             automatically scoped to your Thread (omit task_id or pass your own). For logins, \
              passwords, 2FA codes, or CAPTCHAs call browser_handoff and stop: you resume \
              automatically when the owner hands the browser back. Final steps (submit, send, pay, \
              delete) go through the owner's Go ahead gate automatically."
@@ -721,23 +721,24 @@ impl WorkerService {
         } else {
             String::new()
         };
+        let handle = thread_room.map_or_else(|| key.clone(), |r| format!("thread-{}", r.get()));
         Ok(format!(
-            "You are one of the owner's assistant's workers: you own exactly one task and work on it alone.
+            "You are one of the owner's assistant's workers: you own exactly one Thread and work on it alone.
 
-Task {key}: {title}
+Thread: {title} ({handle})
 {body}{with}{project}{node_context}
 History so far:
 {history}
 
 How you work:
 - Do the work now: research, reading the repositories and docs, analysis, drafts, code on a new branch (a git worktree under {folder} if you change code). Your scratch folder is {folder}.
-- After each meaningful step, call task_note with one plain line the owner can read.{plan}{card_rule}{browser_mac}
-- The owner's request is their go: do the task end to end, never stop to ask \"should I go ahead?\". Payments, passwords, codes and account security ask on the step, by themselves. Only these are never yours to do without them: messages as the owner (Slack, WhatsApp, email, PR comments), public posts, pushing to main or merging, and deleting their data outside the job. When the task needs one, prepare it completely (the branch, the exact text) and call task_ask with the exact question and short options, then stop.
-- A message the owner will send to a person is plain text in their voice, no markdown. Put it in task_ask's draft, with the chat it goes to and a \"Send it\" option: their tap then sends that exact draft there as them.
-- Anything you start that keeps running after you (a long render, a server): run it detached and call task_runner with its unit right away, so the owner sees it running and the assistant hears when it ends.
-- A scan, review or audit files every finding it reports with task_findings, so none drops between your report and the fix.
-- Finish with task_done(summary) when nothing is needed from the owner, or task_ask when it is. Plain words for a phone.
-- task_ask's action is the line the owner's app shows in bold: what they should do. Ask only when they really have to act or decide: never for an OK on work the task already asks for. The server checks each ask against their words first: one their request or their messages already cover comes back \"Not asked: covered, do it\" with their quote; then do it.{ultra}",
+- After each meaningful step, call thread_reply with one plain line the owner can read.{plan}{card_rule}{browser_mac}
+- The owner's request is their go: do the work end to end, never stop to ask \"should I go ahead?\". Payments, passwords, codes and account security ask on the step, by themselves. Only these are never yours to do without them: messages as the owner (Slack, WhatsApp, email, PR comments), public posts, pushing to main or merging, and deleting their data outside the job. When you need one, prepare it completely (the branch, the exact text) and call thread_ask with the exact question and short options, then stop.
+- A message the owner will send to a person is plain text in their voice, no markdown. Put it in thread_ask's draft, with the chat it goes to and a \"Send it\" option: their tap then sends that exact draft there as them.
+- Anything you start that keeps running after you (a long render, a server): run it detached and call thread_update with detached_unit right away, so the owner sees it running and the assistant hears when it ends.
+- A scan, review or audit files every finding it reports with thread_update's findings field, so none drops between your report and the fix.
+- Finish with thread_update (status \"done\" and summary) when nothing is needed from the owner, or thread_ask when it is. Plain words for a phone.
+- thread_ask's action is the line the owner's app shows in bold: what they should do. Ask only when they really have to act or decide: never for an OK on work the Thread already asks for. The server checks each ask against their words first: one their request or their messages already cover comes back \"Not asked: covered, do it\" with their quote; then do it.{ultra}",
             title = t.title,
             folder = folder.display(),
         ))

@@ -1,7 +1,7 @@
 //! History pages and joining them into a held chat.
 
 use opensecond_api::chat::{ChatPage, FileKind, join};
-use opensecond_api::ids::{MessageId, TaskId};
+use opensecond_api::ids::{MessageId, RoomId, TaskId};
 
 use crate::support::{assert_round_trip, fixture, from_value, read, with_unknown_fields};
 
@@ -161,6 +161,23 @@ fn sample_account_picker_block() -> opensecond_api::connections::AccountPickerBl
     }
 }
 
+fn sample_decision_block() -> opensecond_api::chat::DecisionCardBlock {
+    opensecond_api::chat::DecisionCardBlock {
+        task_id: Some(TaskId::new(12)),
+        thread_id: Some(RoomId::new(34)),
+        session_id: Some("r-1a2b3c4d".to_owned()),
+        action: Some("Approve migration".to_owned()),
+        question: "Should we proceed with rollout?".to_owned(),
+        options: vec!["Proceed".to_owned(), "Hold".to_owned()],
+        brief: Some(vec!["Zero schema breakage".to_owned()]),
+        recommend: Some(0),
+        draft: None,
+        chat: None,
+        kind: Some(opensecond_api::tasks::AskKind::Approve),
+        multi_select: false,
+    }
+}
+
 fn sample_message_blocks() -> Vec<opensecond_api::chat::MessageBlock> {
     use opensecond_api::chat::MessageBlock;
     use opensecond_api::ids::TaskId;
@@ -257,6 +274,7 @@ fn sample_message_blocks() -> Vec<opensecond_api::chat::MessageBlock> {
             }],
         }),
         MessageBlock::AccountPicker(Box::new(sample_account_picker_block())),
+        MessageBlock::Decision(Box::new(sample_decision_block())),
         MessageBlock::Unknown {
             kind: "future_card".to_owned(),
             payload: json!({ "version": 2, "items": [1, 2] }),
@@ -296,6 +314,6 @@ fn chat_message_blocks_round_trip_all_variants_and_unknown_fallback() {
         ..msg_empty
     };
     let encoded = serde_json::to_value(&msg_with_blocks).unwrap();
-    assert_eq!(encoded["blocks"].as_array().unwrap().len(), 9);
+    assert_eq!(encoded["blocks"].as_array().unwrap().len(), 10);
     assert_eq!(from_value::<ChatMessage>(encoded), msg_with_blocks);
 }

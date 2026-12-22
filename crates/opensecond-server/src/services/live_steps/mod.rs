@@ -241,6 +241,13 @@ fn server_tool(tool: &str, input: &Value) -> Option<String> {
         task().map_or_else(|| plain.to_owned(), |task| format!("{verb} {task}"))
     };
     let said = match tool {
+        "thread_open" => "Opening a thread".to_owned(),
+        "thread_reply" => "Replying in a thread".to_owned(),
+        "thread_ask" => "Asking in a thread".to_owned(),
+        "thread_update" => "Updating a thread".to_owned(),
+        "thread_read" => "Reading a thread".to_owned(),
+        "thread_list" => "Checking threads".to_owned(),
+        "thread_propose" => "Proposing a thread".to_owned(),
         "tasks" | "task_search" => "Checking tasks".to_owned(),
         "task" => on_task("Reading", "Reading a task"),
         "task_create" => "Creating a task".to_owned(),

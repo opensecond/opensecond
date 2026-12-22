@@ -33870,6 +33870,109 @@
           }
         }
       },
+      "DecisionCardBlock": {
+        "type": "object",
+        "description": "Interactive decision, approval, or runner question card attached inline to a Thread message.",
+        "required": [
+          "question"
+        ],
+        "properties": {
+          "taskId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskId",
+                "description": "Legacy linked task id, when backed by an `issues` row."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threadId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Linked Thread room id."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Linked coding-runner session id, when raised by a runner question event."
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Short bold headline telling the owner what to decide or do."
+          },
+          "question": {
+            "type": "string",
+            "description": "Full question text shown on the card."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Short selectable option labels."
+          },
+          "brief": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional 2-4 concise context bullets."
+          },
+          "recommend": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Index of the recommended option, when one is advised."
+          },
+          "draft": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Exact plain-text draft for one-tap sending as the owner."
+          },
+          "chat": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Destination chat id for `draft`."
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AskKind",
+                "description": "Cost/shape of the ask (`approve`, `choose`, `do`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "multiSelect": {
+            "type": "boolean",
+            "description": "Whether multiple options may be picked together."
+          }
+        }
+      },
       "DecisionRequest": {
         "type": "object",
         "description": "`POST /api/approvals/{id}/decision` (and the signed link's form): yes or no, on the payload\nhash the approver was shown. A hash that is not the request's decides nothing.",
@@ -46850,6 +46953,24 @@
               },
               "payload": {
                 "$ref": "#/components/schemas/AccountPickerBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "decision"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/DecisionCardBlock"
               }
             }
           },

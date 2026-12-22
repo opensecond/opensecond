@@ -466,40 +466,40 @@ pub(crate) struct ThreadStartArgs {
     /// The task the work is for. Where tasks carry plans it may be left out: the session then
     /// works for its parent session's task, else for a new task made for it.
     #[garde(inner(range(min = 1)))]
-    task_id: Option<i64>,
+    pub(super) task_id: Option<i64>,
     /// The session that starts this one (`r-…`), where tasks carry plans: its task is this
     /// one's when `task_id` is left out (default: the session calling, when it names itself).
     #[garde(length(max = 64))]
-    parent: Option<String>,
+    pub(super) parent: Option<String>,
     /// The session's title.
     #[garde(length(min = 1, max = 200))]
-    title: String,
+    pub(super) title: String,
     /// The full brief, as you'd write it to a colleague.
     #[garde(length(min = 1))]
-    message: String,
+    pub(super) message: String,
     /// The runner machine (default: the first one).
     #[garde(length(max = 64))]
-    machine: Option<String>,
+    pub(super) machine: Option<String>,
     /// The folder on that machine.
     #[garde(length(max = 4096))]
-    cwd: Option<String>,
+    pub(super) cwd: Option<String>,
     /// `true` for a git worktree of its own, or a branch name.
     #[garde(skip)]
     #[schema(value_type = Option<String>)]
-    worktree: Option<Value>,
+    pub(super) worktree: Option<Value>,
     /// An account id, only to insist on one (the runner picks the one with the most room).
     #[garde(length(max = 128))]
-    account: Option<String>,
+    pub(super) account: Option<String>,
     /// low, medium, high, xhigh or max (default high).
     #[garde(custom(effort_word))]
-    effort: Option<String>,
+    pub(super) effort: Option<String>,
     /// A model id, only when the user asks for one.
     #[garde(length(max = 128))]
-    model: Option<String>,
+    pub(super) model: Option<String>,
     /// Start on this machine even though it's low or offline; only when the user asks.
     #[serde(default)]
     #[garde(skip)]
-    force: bool,
+    pub(super) force: bool,
 }
 
 impl Tool for ThreadStart {
@@ -588,7 +588,7 @@ impl Tool for ThreadStart {
                     cwd,
                     project: None,
                     title: args.title.clone(),
-                    message: brief(ctx, work.task(), args.message),
+                    message: brief_for(ctx, work.task(), args.message).await,
                     account: launch.account,
                     model: launch.model,
                     effort: launch.effort,
@@ -613,8 +613,8 @@ impl Tool for ThreadStart {
     }
 }
 
-/// Picks and checks the runner machine and working folder for `thread_start`.
-async fn pick_thread_machine(
+/// Picks and checks the runner machine and working folder for `thread_start` / `thread_open`.
+pub(super) async fn pick_thread_machine(
     ctx: &ToolContext,
     args: &ThreadStartArgs,
 ) -> Result<Result<(String, String), String>, ToolError> {
@@ -658,16 +658,16 @@ async fn pick_thread_machine(
     Ok(Ok((machine, cwd)))
 }
 
-struct ThreadCompute {
-    model: Option<String>,
-    account: Option<String>,
-    effort: Option<String>,
-    compute_directive: Option<opensecond_api::compute::ComputeDirectiveDto>,
+pub(super) struct ThreadCompute {
+    pub(super) model: Option<String>,
+    pub(super) account: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) compute_directive: Option<opensecond_api::compute::ComputeDirectiveDto>,
 }
 
 /// Resolves model, account, effort, and strict directive for `thread_start`, honoring explicit
 /// per-call/task overrides first and falling back to the owning agent's `work` role.
-async fn resolve_thread_compute(
+pub(super) async fn resolve_thread_compute(
     ctx: &ToolContext,
     machine: &str,
     task: TaskId,
@@ -762,7 +762,7 @@ async fn resolve_thread_compute(
 
 /// What the runner is asked for `thread_start`'s `worktree`: `true` for one of its own, a branch
 /// name for that branch, anything else for none.
-fn worktree_of(worktree: Option<Value>) -> Option<Value> {
+pub(super) fn worktree_of(worktree: Option<Value>) -> Option<Value> {
     match worktree {
         Some(Value::Bool(true)) => Some(Value::Bool(true)),
         Some(Value::String(word)) if word.trim().eq_ignore_ascii_case("true") => {
@@ -776,7 +776,7 @@ fn worktree_of(worktree: Option<Value>) -> Option<Value> {
 
 /// Links the session `id` on `machine`, just opened, to `task` and opens its running turn
 /// right away so live state and SSE updates reflect it before the runner's first event arrives.
-async fn link_now(
+pub(super) async fn link_now(
     ctx: &ToolContext,
     task: TaskId,
     id: &str,
@@ -960,12 +960,16 @@ async fn work_for(
 }
 
 /// A work session's brief: `message`, and on a server that keeps plans, what the session is
-/// asked about its task's plan.
-fn brief(ctx: &ToolContext, task: TaskId, message: String) -> String {
+/// asked about its Thread's plan.
+pub(super) async fn brief_for(ctx: &ToolContext, task: TaskId, message: String) -> String {
     if ctx.app.task_plans() {
+        let handle = match ctx.app.rooms().store().of_task(task).await {
+            Ok(Some(room)) => format!("thread-{}", room.id.get()),
+            _ => task.key(),
+        };
         format!(
             "{message}\n\n{}",
-            crate::services::tasks::session_rule(&task.key())
+            crate::services::tasks::session_rule(&handle)
         )
     } else {
         message

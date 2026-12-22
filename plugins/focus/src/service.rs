@@ -159,7 +159,7 @@ pub(crate) fn route_semantic_turn(
             }
         }
         RouteDecision::Attach { frame_id, .. } => {
-            if parse_task_id_from_frame(&frame_id).is_none() {
+            if !is_work_frame_id(&frame_id) {
                 route.completed_steps =
                     complete_steps(engine, &frame_id, &extraction.completed_step_ids, now);
                 if !extraction.steps.is_empty() && !engine.steps().any(|s| s.frame_id == frame_id) {
@@ -446,13 +446,23 @@ impl FocusService {
         let report = sweep_engine(&mut engine, &stored, now)
             .map_err(|err| PluginError::Storage(err.to_string()))?;
         let mut task_statuses = HashMap::new();
+        let mut room_to_task = HashMap::new();
         if let Ok(ctx) = self.context()
             && let Ok(reader) = ctx.task_reader()
         {
+            if let Ok(room_reader) = ctx.room_reader()
+                && let Ok(rooms) = room_reader.list_rooms().await
+            {
+                for r in rooms {
+                    if let Some(tid) = r.task {
+                        room_to_task.insert(r.id, tid);
+                    }
+                }
+            }
             let stack_task_ids: BTreeSet<i64> = engine
                 .focus_stack()
                 .iter()
-                .filter_map(parse_task_id_from_frame)
+                .filter_map(|fid| work_task_id_from_frame(fid, &room_to_task))
                 .collect();
             for id in stack_task_ids {
                 if let Some(summary) = reader.get_task(TaskId::new(id)).await? {
@@ -460,7 +470,7 @@ impl FocusService {
                 }
             }
         }
-        let pruned = prune_terminal_focus_stack(&mut engine, &task_statuses, now)
+        let pruned = prune_terminal_focus_stack(&mut engine, &task_statuses, &room_to_task, now)
             .map_err(|err| PluginError::Storage(err.to_string()))?;
         if report.changed() || !pruned.is_empty() {
             persistence
@@ -511,14 +521,31 @@ impl FocusService {
         let signals = persistence
             .recent_signals(&room_scope(room), RECENT_SIGNALS_LIMIT)
             .await?;
+        let room_to_task = self.room_to_task_map().await;
         build_room_state_view(
             room.get(),
             engine,
             meta,
             signals,
             self.extraction_status(),
+            &room_to_task,
             now,
         )
+    }
+
+    async fn room_to_task_map(&self) -> HashMap<RoomId, TaskId> {
+        let mut map = HashMap::new();
+        if let Ok(ctx) = self.context()
+            && let Ok(reader) = ctx.room_reader()
+            && let Ok(rooms) = reader.list_rooms().await
+        {
+            for r in rooms {
+                if let Some(tid) = r.task {
+                    map.insert(r.id, tid);
+                }
+            }
+        }
+        map
     }
 
     /// Runs the hygiene sweep on `room` now and returns what it removed with the new state.
@@ -711,6 +738,7 @@ impl FocusService {
         };
 
         let records = persistence.list_all_snapshots().await?;
+        let room_to_task = self.room_to_task_map().await;
         let mut scopes = Vec::with_capacity(records.len());
         let mut task_frontiers = Vec::new();
         let mut total_frames = 0_usize;
@@ -739,7 +767,7 @@ impl FocusService {
                 let progress = record.engine.progress_rollup().unwrap_or_default();
                 let active_id = active.map(|f| &f.id);
                 for frame in record.engine.frames() {
-                    if let Some(task_id) = parse_task_id_from_frame(&frame.id) {
+                    if let Some(task_id) = work_task_id_from_frame(&frame.id, &room_to_task) {
                         let p = progress.get(&frame.id);
                         task_frontiers.push(FocusTaskFrontier {
                             task_id,
@@ -1076,8 +1104,17 @@ impl FocusService {
             None => None,
         };
         let plan = ctx.task_reader()?.task_plan(event.task_id).await?;
-        let frame_id = task_frame_id(event.task_id.get());
         let rooms = ctx.room_reader()?.list_rooms().await?;
+        let room_to_task: HashMap<RoomId, TaskId> = rooms
+            .iter()
+            .filter_map(|r| r.task.map(|tid| (r.id, tid)))
+            .collect();
+        let thread_room = primary_thread_room(&rooms, event.task_id);
+        let parent_thread_room = parent_summary
+            .as_ref()
+            .and_then(|parent| primary_thread_room(&rooms, parent.id));
+        let frame_id = work_frame_id(thread_room, event.task_id.get());
+        let legacy_frame_id = task_frame_id(event.task_id.get());
         let project = task_summary
             .as_ref()
             .and_then(|t| t.project)
@@ -1094,7 +1131,8 @@ impl FocusService {
                 || rooms
                     .iter()
                     .any(|r| r.id == RoomId::MAIN && r.task == Some(event.task_id));
-            let has_frame = engine.frame(&frame_id).is_some();
+            let has_frame =
+                engine.frame(&frame_id).is_some() || engine.frame(&legacy_frame_id).is_some();
             if !has_frame && (!linked || plan.is_empty()) {
                 continue;
             }
@@ -1105,6 +1143,9 @@ impl FocusService {
                 event,
                 task_summary.as_ref(),
                 parent_summary.as_ref(),
+                thread_room,
+                parent_thread_room,
+                &room_to_task,
                 &plan,
             )?;
             persistence
@@ -1520,11 +1561,16 @@ fn render_turn_context(
             .skip(1)
             .filter_map(|id| engine.frame(id).map(|f| f.title.as_str()))
             .collect();
+        let label = if active.id.as_str().starts_with("thread-") {
+            "Active Thread Focus"
+        } else {
+            "Active Focus"
+        };
         if return_titles.is_empty() {
-            sections.push(format!("Active Focus: {} [{}]", active.title, active.id));
+            sections.push(format!("{label}: {} [{}]", active.title, active.id));
         } else {
             sections.push(format!(
-                "Active Focus: {} [{}] | Return stack: {}",
+                "{label}: {} [{}] | Return stack: {}",
                 active.title,
                 active.id,
                 return_titles.join(" -> ")
@@ -1652,12 +1698,89 @@ fn route_outcome_details(
     }
 }
 
+fn thread_frame_id(room: RoomId) -> FrameId {
+    FrameId::new(format!("thread-{}", room.get()))
+}
+
+fn thread_step_id(room: RoomId, step: u32) -> StepId {
+    StepId::new(format!("thread-{}-step-{step}", room.get()))
+}
+
 fn task_frame_id(task: i64) -> FrameId {
     FrameId::new(format!("task-{task}"))
 }
 
 fn task_step_id(task: i64, step: u32) -> StepId {
     StepId::new(format!("task-{task}-step-{step}"))
+}
+
+fn work_frame_id(thread_room: Option<RoomId>, task: i64) -> FrameId {
+    thread_room.map_or_else(|| task_frame_id(task), thread_frame_id)
+}
+
+fn work_step_id(thread_room: Option<RoomId>, task: i64, step: u32) -> StepId {
+    thread_room.map_or_else(|| task_step_id(task, step), |rid| thread_step_id(rid, step))
+}
+
+fn primary_thread_room(rooms: &[RoomSummary], task: TaskId) -> Option<RoomId> {
+    let matches: Vec<&RoomSummary> = rooms.iter().filter(|r| r.task == Some(task)).collect();
+    matches
+        .iter()
+        .find(|r| !r.archived)
+        .or_else(|| matches.first())
+        .map(|r| r.id)
+}
+
+fn migrate_legacy_frame(
+    engine: &mut FocusEngine,
+    legacy_id: &FrameId,
+    new_id: &FrameId,
+) -> Result<(), FocusError> {
+    if legacy_id == new_id || engine.frame(legacy_id).is_none() {
+        return Ok(());
+    }
+    let mut snap = engine.export_snapshot();
+    let has_new = snap.frames.iter().any(|f| &f.id == new_id);
+    if has_new {
+        snap.frames.retain(|f| &f.id != legacy_id);
+        snap.steps.retain(|s| &s.frame_id != legacy_id);
+        snap.stack.retain(|id| id != legacy_id);
+        for edge in &mut snap.edges {
+            if edge.from == NodeRef::Frame(legacy_id.clone()) {
+                edge.from = NodeRef::Frame(new_id.clone());
+            }
+            if edge.to == NodeRef::Frame(legacy_id.clone()) {
+                edge.to = NodeRef::Frame(new_id.clone());
+            }
+        }
+        snap.edges.retain(|e| e.from != e.to);
+    } else {
+        for frame in &mut snap.frames {
+            if &frame.id == legacy_id {
+                frame.id = new_id.clone();
+            }
+        }
+        for step in &mut snap.steps {
+            if &step.frame_id == legacy_id {
+                step.frame_id = new_id.clone();
+            }
+        }
+        for sid in &mut snap.stack {
+            if sid == legacy_id {
+                *sid = new_id.clone();
+            }
+        }
+        for edge in &mut snap.edges {
+            if edge.from == NodeRef::Frame(legacy_id.clone()) {
+                edge.from = NodeRef::Frame(new_id.clone());
+            }
+            if edge.to == NodeRef::Frame(legacy_id.clone()) {
+                edge.to = NodeRef::Frame(new_id.clone());
+            }
+        }
+    }
+    *engine = FocusEngine::from_snapshot(snap)?;
+    Ok(())
 }
 
 /// The rooms a task's plan syncs into, Main last: each live thread room of the task, then the
@@ -1704,6 +1827,10 @@ pub(crate) fn task_sync_rooms(
     out
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "syncs one lifecycle event into a room engine using both thread-native and legacy identifiers"
+)]
 fn sync_task_into_engine(
     engine: &mut FocusEngine,
     room: RoomId,
@@ -1711,21 +1838,42 @@ fn sync_task_into_engine(
     event: &TaskLifecycleEvent,
     task_summary: Option<&TaskSummary>,
     parent_summary: Option<&TaskSummary>,
+    thread_room: Option<RoomId>,
+    parent_thread_room: Option<RoomId>,
+    room_to_task: &HashMap<RoomId, TaskId>,
     plan: &[TaskPlanStepSummary],
 ) -> Result<Value, PluginError> {
     let ts = to_focus_ts(event.occurred_at);
-    let frame_id = task_frame_id(event.task_id.get());
+    let frame_id = work_frame_id(thread_room, event.task_id.get());
+    let legacy_fid = task_frame_id(event.task_id.get());
+    if thread_room.is_some() {
+        migrate_legacy_frame(engine, &legacy_fid, &frame_id)
+            .map_err(|err| PluginError::HookFailed(err.to_string()))?;
+    }
     let title = task_summary
         .map(|t| t.title.clone())
         .or_else(|| event.title.clone())
-        .unwrap_or_else(|| format!("Task {}", event.task_id.key()));
+        .unwrap_or_else(|| {
+            thread_room.map_or_else(
+                || format!("Task {}", event.task_id.key()),
+                |rid| format!("Thread thread-{}", rid.get()),
+            )
+        });
     let effective_status = task_summary.map(|t| t.status).or(event.status);
 
     if let Some(parent) = parent_summary {
-        let parent_fid = task_frame_id(parent.id.get());
+        let parent_fid = work_frame_id(parent_thread_room, parent.id.get());
+        if parent_thread_room.is_some() {
+            migrate_legacy_frame(engine, &task_frame_id(parent.id.get()), &parent_fid)
+                .map_err(|err| PluginError::HookFailed(err.to_string()))?;
+        }
         if engine.frame(&parent_fid).is_none() {
+            let keyword = parent_thread_room.map_or_else(
+                || format!("t-{}", parent.id.get()),
+                |rid| format!("thread-{}", rid.get()),
+            );
             let parent_frame = FocusFrame::new(parent_fid, scope.clone(), &parent.title, ts)
-                .with_keywords([format!("t-{}", parent.id.get())]);
+                .with_keywords([keyword]);
             drop(engine.create_frame(parent_frame, false));
         }
     }
@@ -1734,6 +1882,7 @@ fn sync_task_into_engine(
         engine,
         scope,
         &frame_id,
+        thread_room,
         &title,
         effective_status,
         event,
@@ -1741,7 +1890,7 @@ fn sync_task_into_engine(
     )?;
 
     if let Some(parent) = parent_summary {
-        let parent_fid = task_frame_id(parent.id.get());
+        let parent_fid = work_frame_id(parent_thread_room, parent.id.get());
         let has_edge = engine.edges().iter().any(|e| {
             e.kind == EdgeKind::Dominance
                 && e.from == NodeRef::Frame(parent_fid.clone())
@@ -1752,8 +1901,15 @@ fn sync_task_into_engine(
         }
     }
 
-    sync_plan_steps(engine, event.task_id.get(), &frame_id, plan, ts)
-        .map_err(|err| PluginError::HookFailed(err.to_string()))?;
+    sync_plan_steps(
+        engine,
+        thread_room,
+        event.task_id.get(),
+        &frame_id,
+        plan,
+        ts,
+    )
+    .map_err(|err| PluginError::HookFailed(err.to_string()))?;
     apply_task_status(engine, &frame_id, effective_status, ts);
     let mut task_statuses = HashMap::new();
     if let Some(status) = effective_status {
@@ -1762,7 +1918,7 @@ fn sync_task_into_engine(
     if let Some(parent) = parent_summary {
         task_statuses.insert(parent.id, parent.status);
     }
-    prune_terminal_focus_stack(engine, &task_statuses, ts)
+    prune_terminal_focus_stack(engine, &task_statuses, room_to_task, ts)
         .map_err(|err| PluginError::HookFailed(err.to_string()))?;
 
     let rollup = engine
@@ -1775,6 +1931,7 @@ fn sync_task_into_engine(
         "scopeId": scope.as_str(),
         "reason": "task_event",
         "taskId": event.task_id.get(),
+        "threadId": thread_room.map(RoomId::get),
         "taskKind": event.kind,
         "frameId": frame_id.as_str(),
         "planSteps": plan.len(),
@@ -1784,10 +1941,15 @@ fn sync_task_into_engine(
     }))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "creates or refreshes a thread/task focus frame in place"
+)]
 fn ensure_task_frame(
     engine: &mut FocusEngine,
     scope: &ScopeId,
     frame_id: &FrameId,
+    thread_room: Option<RoomId>,
     title: &str,
     effective_status: Option<CoreTaskStatus>,
     event: &TaskLifecycleEvent,
@@ -1809,8 +1971,12 @@ fn ensure_task_frame(
                     effective_status,
                     Some(CoreTaskStatus::Done | CoreTaskStatus::Canceled)
                 ));
-        let mut frame = FocusFrame::new(frame_id.clone(), scope.clone(), title, ts)
-            .with_keywords([format!("t-{}", event.task_id.get())]);
+        let keyword = thread_room.map_or_else(
+            || format!("t-{}", event.task_id.get()),
+            |rid| format!("thread-{}", rid.get()),
+        );
+        let mut frame =
+            FocusFrame::new(frame_id.clone(), scope.clone(), title, ts).with_keywords([keyword]);
         if let Some(summary) = summary {
             frame = frame.with_summary(summary);
         }
@@ -1858,14 +2024,17 @@ const fn plan_state_to_step(state: StepState) -> StepStatus {
 /// note), steps no longer in the plan dropped.
 fn sync_plan_steps(
     engine: &mut FocusEngine,
+    thread_room: Option<RoomId>,
     task: i64,
     frame_id: &FrameId,
     plan: &[TaskPlanStepSummary],
     ts: FocusTimestamp,
 ) -> Result<(), FocusError> {
     let mut snap = engine.export_snapshot();
-    let wanted: BTreeMap<StepId, &TaskPlanStepSummary> =
-        plan.iter().map(|s| (task_step_id(task, s.id), s)).collect();
+    let wanted: BTreeMap<StepId, &TaskPlanStepSummary> = plan
+        .iter()
+        .map(|s| (work_step_id(thread_room, task, s.id), s))
+        .collect();
     let before = snap.steps.len();
     snap.steps
         .retain(|s| &s.frame_id != frame_id || wanted.contains_key(&s.id));
@@ -2014,12 +2183,30 @@ fn parse_node_ref(kind: &str, id: &str) -> Result<NodeRef, FocusOpError> {
     }
 }
 
+fn parse_thread_id_from_frame(frame_id: &FrameId) -> Option<RoomId> {
+    crate::hygiene::parse_thread_id(frame_id.as_str()).filter(|id| id.get() >= 1)
+}
+
 fn parse_task_id_from_frame(frame_id: &FrameId) -> Option<i64> {
     frame_id
         .as_str()
         .strip_prefix("task-")
         .and_then(|rest| rest.parse::<i64>().ok())
         .filter(|&id| id >= 1)
+}
+
+fn is_work_frame_id(frame_id: &FrameId) -> bool {
+    parse_thread_id_from_frame(frame_id).is_some() || parse_task_id_from_frame(frame_id).is_some()
+}
+
+fn work_task_id_from_frame(
+    frame_id: &FrameId,
+    room_to_task: &HashMap<RoomId, TaskId>,
+) -> Option<i64> {
+    parse_task_id_from_frame(frame_id).or_else(|| {
+        parse_thread_id_from_frame(frame_id)
+            .and_then(|rid| room_to_task.get(&rid).map(|tid| tid.get()))
+    })
 }
 
 fn generated_frame_id(engine: &FocusEngine, title: &str) -> FrameId {
@@ -2063,11 +2250,12 @@ fn build_room_state_view(
     meta: &HashMap<String, CandidateMeta>,
     recent_signals: Vec<FocusSignalView>,
     extraction: FocusExtractionStatusView,
+    room_to_task: &HashMap<RoomId, TaskId>,
     now: FocusTimestamp,
 ) -> Result<FocusRoomStateResponse, FocusOpError> {
     let progress = engine.progress_rollup()?;
     let return_stack = build_return_stack(engine, &progress);
-    let frames = build_frame_views(engine, &progress, now);
+    let frames = build_frame_views(engine, &progress, room_to_task, now);
     let steps = build_step_views(engine);
     let edges = build_edge_views(engine);
     let candidates = build_candidate_views(engine, meta);
@@ -2097,7 +2285,9 @@ fn build_room_state_view(
 
 fn frame_origin(id: &FrameId) -> &'static str {
     let raw = id.as_str();
-    if parse_task_id_from_frame(id).is_some() {
+    if parse_thread_id_from_frame(id).is_some() {
+        "thread"
+    } else if parse_task_id_from_frame(id).is_some() {
         "task"
     } else if raw.starts_with(SEMANTIC_FRAME_PREFIX) {
         "semantic"
@@ -2135,6 +2325,7 @@ fn build_return_stack(
 fn build_frame_views(
     engine: &FocusEngine,
     progress: &BTreeMap<FrameId, opensecond_focus::FrameProgress>,
+    room_to_task: &HashMap<RoomId, TaskId>,
     now: FocusTimestamp,
 ) -> Vec<FocusFrameView> {
     let activations = engine.activations(now);
@@ -2161,7 +2352,7 @@ fn build_frame_views(
                 activation: act,
                 recent_turn_count: f.recent_turns.len(),
                 updated_at: f.updated_at.as_secs(),
-                task_id: parse_task_id_from_frame(&f.id),
+                task_id: work_task_id_from_frame(&f.id, room_to_task),
                 origin: frame_origin(&f.id).to_owned(),
             }
         })

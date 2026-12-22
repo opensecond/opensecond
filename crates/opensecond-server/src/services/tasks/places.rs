@@ -269,4 +269,172 @@ impl TaskService {
         }
         Ok(out)
     }
+
+    /// Threads as trees, filtered by optional Space, Channel, states, and owner.
+    /// Every line prints `thread-<room_id>` alongside the rolled-up state mark and title.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskError::Refused`] for an unknown Space or Channel; [`TaskError::Db`].
+    pub async fn thread_outline(
+        &self,
+        space: Option<i64>,
+        channel: Option<i64>,
+        filter: &TaskFilter,
+    ) -> Result<String, TaskError> {
+        let place = self.place(space, channel).await?;
+        let now = self.now();
+        let listed: Vec<Task> = self
+            .tasks
+            .listed(week_start(now, &self.zone), now)
+            .await?
+            .into_iter()
+            .filter(|t| t.status != Status::Canceled)
+            .filter(|t| {
+                place
+                    .space
+                    .is_none_or(|s| t.space.unwrap_or(SpaceId::PERSONAL) == s)
+            })
+            .filter(|t| place.channel.is_none_or(|c| t.room == Some(c)))
+            .collect();
+        let rooms = self.rooms.list().await?;
+        let room_by_task: BTreeMap<TaskId, RoomId> = rooms
+            .iter()
+            .filter_map(|r| r.task.map(|t| (t, r.id)))
+            .collect();
+        let ids: BTreeSet<TaskId> = listed.iter().map(|t| t.id).collect();
+        let mut kids: Kids<'_> = BTreeMap::new();
+        for t in &listed {
+            let parent = t.parent.filter(|p| ids.contains(p));
+            kids.entry(parent).or_default().push(t);
+        }
+        let matches = |t: &Task| {
+            (filter.states.is_empty() || filter.states.contains(&NodeState::own(t.status)))
+                && filter.owner.is_none_or(|owner| t.owner == owner)
+        };
+        let mut out = String::new();
+        let mut header = Vec::new();
+        if let Some(space) = place.space
+            && let Some(found) = self.spaces.get(space).await?
+        {
+            header.push(format!("Space {} ({space})", found.name));
+        }
+        if let Some(channel) = place.channel
+            && let Some(found) = self.rooms.get(channel).await?
+        {
+            header.push(format!("Channel {} ({channel})", found.name));
+        }
+        if !header.is_empty() {
+            out.push_str(&header.join(", "));
+            out.push('\n');
+        }
+        let before = out.len();
+        thread_lines(&mut out, None, 0, &kids, &room_by_task, &matches);
+        if out.len() == before {
+            out.push_str("No threads.\n");
+        }
+        Ok(out)
+    }
+
+    /// Threads as structured JSON trees (with `thread_id` pointing at each Thread's room id).
+    ///
+    /// # Errors
+    ///
+    /// [`TaskError::Refused`] for an unknown Space or Channel; [`TaskError::Db`].
+    pub async fn thread_list_json(
+        &self,
+        space: Option<i64>,
+        channel: Option<i64>,
+        filter: &TaskFilter,
+    ) -> Result<serde_json::Value, TaskError> {
+        let place = self.place(space, channel).await?;
+        let now = self.now();
+        let listed: Vec<Task> = self
+            .tasks
+            .listed(week_start(now, &self.zone), now)
+            .await?
+            .into_iter()
+            .filter(|t| t.status != Status::Canceled)
+            .filter(|t| {
+                place
+                    .space
+                    .is_none_or(|s| t.space.unwrap_or(SpaceId::PERSONAL) == s)
+            })
+            .filter(|t| place.channel.is_none_or(|c| t.room == Some(c)))
+            .collect();
+        let rooms = self.rooms.list().await?;
+        let room_by_task: BTreeMap<TaskId, RoomId> = rooms
+            .iter()
+            .filter_map(|r| r.task.map(|t| (t, r.id)))
+            .collect();
+        let ids: BTreeSet<TaskId> = listed.iter().map(|t| t.id).collect();
+        let mut kids: Kids<'_> = BTreeMap::new();
+        for t in &listed {
+            let parent = t.parent.filter(|p| ids.contains(p));
+            kids.entry(parent).or_default().push(t);
+        }
+        let matches = |t: &Task| {
+            (filter.states.is_empty() || filter.states.contains(&NodeState::own(t.status)))
+                && filter.owner.is_none_or(|owner| t.owner == owner)
+        };
+        let nodes = thread_nodes(None, &kids, &room_by_task, &matches);
+        Ok(serde_json::Value::Array(nodes))
+    }
+}
+
+fn thread_lines(
+    out: &mut String,
+    at: Option<TaskId>,
+    depth: usize,
+    kids: &Kids<'_>,
+    room_by_task: &BTreeMap<TaskId, RoomId>,
+    matches: &dyn Fn(&Task) -> bool,
+) {
+    for t in kids.get(&at).into_iter().flatten() {
+        if !keep(t, kids, matches) {
+            continue;
+        }
+        out.push_str(&"  ".repeat(depth));
+        out.push_str(mark(NodeState::own(t.status)));
+        out.push(' ');
+        if let Some(room_id) = room_by_task.get(&t.id) {
+            out.push_str("thread-");
+            out.push_str(&room_id.get().to_string());
+            out.push(' ');
+        } else {
+            out.push_str(&t.key());
+            out.push(' ');
+        }
+        out.push_str(&t.title);
+        out.push('\n');
+        thread_lines(out, Some(t.id), depth + 1, kids, room_by_task, matches);
+    }
+}
+
+fn thread_nodes(
+    at: Option<TaskId>,
+    kids: &Kids<'_>,
+    room_by_task: &BTreeMap<TaskId, RoomId>,
+    matches: &dyn Fn(&Task) -> bool,
+) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    for t in kids.get(&at).into_iter().flatten() {
+        if !keep(t, kids, matches) {
+            continue;
+        }
+        let thread_id = room_by_task.get(&t.id).map(|id| id.get());
+        let sub_threads = thread_nodes(Some(t.id), kids, room_by_task, matches);
+        out.push(serde_json::json!({
+            "threadId": thread_id,
+            "handle": thread_id.map(|id| format!("thread-{id}")),
+            "taskId": t.id.get(),
+            "title": t.title,
+            "status": t.status.as_str(),
+            "owner": t.owner.as_str(),
+            "parentChannelId": t.room.map(RoomId::get),
+            "spaceId": t.space.map(SpaceId::get),
+            "subThreads": sub_threads,
+        }));
+    }
+    out
 }

@@ -304,7 +304,7 @@ pub fn sent_back(verdict: &Verdict) -> String {
         .as_ref()
         .map_or(String::new(), |a| format!(" Their pick: \"{a}\"."));
     format!(
-        "Not asked: covered, do it. The owner's own words already OK this: {}.{pick} Don't ask them; do the step now and carry on (task_note what you did). If their words truly don't cover it (the quote is about something else, or it's a payment, password, code, account security, a message or post as them, merging to main or deleting their data), call task_ask again with not_covered: why; then it reaches them.",
+        "Not asked: covered, do it. The owner's own words already OK this: {}.{pick} Don't ask them; do the step now and carry on (thread_reply what you did). If their words truly don't cover it (the quote is about something else, or it's a payment, password, code, account security, a message or post as them, merging to main or deleting their data), call thread_ask again with not_covered: why; then it reaches them.",
         covered_line(verdict)
     )
 }

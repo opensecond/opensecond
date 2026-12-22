@@ -131,6 +131,7 @@ pub(super) async fn mcp_external(
         app,
         room,
         worker: None,
+        thread: None,
         session: None,
         runner: false,
         hut: None,

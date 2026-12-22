@@ -201,10 +201,21 @@ async fn steer_resumes_same_session_when_idle_and_mirrors_masked_traces_and_done
     let first_answer = after_first
         .chat
         .iter()
-        .rfind(|m| !m.mine && !m.event)
+        .rfind(|m| !m.mine && !m.event && m.blocks.is_empty())
         .expect("worker answer mirrored to thread");
     assert!(!first_answer.text.contains(&secret));
     assert!(first_answer.text.contains("[secret: ghp_"));
+    assert!(
+        after_first
+            .chat
+            .iter()
+            .any(|m| m.blocks.iter().any(|b| matches!(
+                b,
+                opensecond_api::chat::MessageBlock::Decision(card)
+                    if card.question.contains("stopped before finishing")
+            ))),
+        "worker ask decision card mirrored inline"
+    );
 
     let trace: MessageTrace = app
         .call(Call::get(&paths::message_trace(first_answer.id)).token(&session))

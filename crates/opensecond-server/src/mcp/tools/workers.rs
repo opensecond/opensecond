@@ -14,14 +14,18 @@ use crate::services::agents::scope::TaskOwner;
 use crate::services::guard::ask_guard::TaskAsk as GuardAsk;
 
 /// The worker's own task, or the error a call on a room's endpoint gets.
-fn mine(ctx: &ToolContext) -> Result<TaskId, ToolError> {
+pub(super) fn mine(ctx: &ToolContext) -> Result<TaskId, ToolError> {
     ctx.worker.ok_or_else(|| {
         ToolError::refused("This tool is a worker's: it acts on the worker's own task.")
     })
 }
 
 /// Whether the worker on `own` may write on `other`: its own task, or one its brief names.
-async fn may_write(ctx: &ToolContext, own: TaskId, other: TaskId) -> Result<bool, ToolError> {
+pub(super) async fn may_write(
+    ctx: &ToolContext,
+    own: TaskId,
+    other: TaskId,
+) -> Result<bool, ToolError> {
     if own == other {
         return Ok(true);
     }

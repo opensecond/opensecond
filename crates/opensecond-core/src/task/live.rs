@@ -356,8 +356,7 @@ pub fn stall_news(
 ) -> String {
     let minutes = idle.as_mins().max(0);
     let head = format!(
-        "{} \"{}\" is stalled: marked working, and nothing has run on it for {minutes} minute{}.",
-        task.key(),
+        "Thread \"{}\" is stalled: marked working, and nothing has run on it for {minutes} minute{}.",
         task.title,
         if minutes == 1 { "" } else { "s" }
     );
@@ -386,9 +385,9 @@ pub fn stall_news(
         None => "It has had no turn.".to_owned(),
     };
     format!(
-        "{head} {turn} Carry it on (session_send to that session, or thread_start with task_id \
-         {}), ask the person (task_ask), or close it (task_update). You hear of this stall once.",
-        task.id.get()
+        "{head} {turn} Steer or resume it with thread_reply, open a new runner in it with \
+         thread_open, ask the owner with thread_ask, or close it with thread_update. You hear \
+         of this stall once."
     )
 }
 
@@ -1014,7 +1013,9 @@ mod tests {
             SignedDuration::from_mins(31),
         );
         assert!(
-            news.starts_with("T-12 \"The lexer\" is stalled: marked working, and nothing has run on it for 31 minutes."),
+            news.starts_with(
+                "Thread \"The lexer\" is stalled: marked working, and nothing has run on it for 31 minutes."
+            ),
             "{news}"
         );
         assert!(
@@ -1023,7 +1024,10 @@ mod tests {
             ),
             "{news}"
         );
-        assert!(news.contains("thread_start with task_id 12"), "{news}");
+        assert!(news.contains("thread_reply"), "{news}");
+        assert!(news.contains("thread_open"), "{news}");
+        assert!(news.contains("thread_ask"), "{news}");
+        assert!(news.contains("thread_update"), "{news}");
         let worker = Run {
             kind: RunKind::Worker,
             last: Some("Drafted it".to_owned()),

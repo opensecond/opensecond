@@ -244,6 +244,10 @@ pub(crate) async fn the_runner_sessions_token_reaches_only_its_task_s_tools() {
     assert_eq!(
         names,
         [
+            "thread_reply",
+            "thread_ask",
+            "thread_update",
+            "thread_read",
             "task",
             "plan_set",
             "plan_step",

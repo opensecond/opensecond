@@ -53,29 +53,20 @@ pub const USE_TOOL: &str = "use_tool";
 pub const BUDGET: usize = 40_000;
 
 /// The tools a flat list gives in full first, in this order, while they fit [`BUDGET`]: the
-/// ones the assistant coordinates the owner's work with.
-const FIRST: [&str; 43] = [
-    "tasks",
-    "task",
-    "task_create",
-    "task_update",
-    "task_note",
-    "task_ask",
-    "task_done",
-    "task_progress",
-    "task_findings",
-    "task_work",
-    "task_stop",
-    "threads",
-    "thread_start",
-    "thread_send",
-    "session_read",
-    "session_send",
-    "session_stop",
-    "plan",
+/// Thread-native primitives first, with legacy `task_*` / `session_*` aliases demoted to
+/// `more_tools` / `use_tool` for backward compatibility.
+const FIRST: [&str; 32] = [
+    "thread_open",
+    "thread_reply",
+    "thread_ask",
+    "thread_update",
+    "thread_read",
+    "thread_list",
+    "thread_propose",
     "plan_read",
     "plan_set",
     "plan_step",
+    "plan",
     "projects",
     "tell_owner",
     "recall",
@@ -83,7 +74,6 @@ const FIRST: [&str; 43] = [
     "fact_set",
     "context",
     "wake_me_at",
-    "follow",
     "watch",
     "list_watches",
     "stop_watch",
@@ -341,25 +331,30 @@ mod tests {
                 "inputSchema": { "type": "object" } })
         };
         let mut names: Vec<String> = (0..60).map(|i| format!("other_{i}")).collect();
-        names.push("tasks".to_owned());
+        names.push("thread_open".to_owned());
+        names.push("task_create".to_owned());
         let mut result = json!({ "tools": names.iter().map(|n| tool(n)).collect::<Vec<_>>() });
         flatten_list(&mut result);
         let tools = result["tools"]
             .as_array()
             .unwrap_or_else(|| panic!("tools"));
         let listed: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-        assert!(listed.contains(&"tasks"), "the first tools come first");
+        assert!(
+            listed.contains(&"thread_open"),
+            "the first tools come first"
+        );
+        assert!(
+            !listed.contains(&"task_create"),
+            "legacy task_* alias is demoted past the budget"
+        );
         assert!(result.to_string().len() < BUDGET + 2_000);
         let more = tools
             .iter()
             .find(|t| t["name"] == MORE_TOOLS)
             .unwrap_or_else(|| panic!("more"));
-        assert!(
-            more["description"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("other_59")
-        );
+        let more_desc = more["description"].as_str().unwrap_or_default();
+        assert!(more_desc.contains("other_59"));
+        assert!(more_desc.contains("task_create"));
         assert!(listed.contains(&USE_TOOL));
     }
 

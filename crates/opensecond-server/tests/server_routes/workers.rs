@@ -40,8 +40,19 @@ async fn a_worker_runs_its_task_on_the_worker_endpoint_and_its_stream_is_its_tra
         launch.args
     );
     let brief = &cli.said()[0];
+    let thread_room = app
+        .state
+        .rooms()
+        .store()
+        .of_task(task)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(
-        brief.contains(&format!("Task {}: the parser review", task.key())),
+        brief.contains(&format!(
+            "Thread: the parser review (thread-{})",
+            thread_room.id.get()
+        )),
         "{brief}"
     );
     assert!(

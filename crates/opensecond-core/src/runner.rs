@@ -13,8 +13,11 @@ pub const QUESTION_LENGTH: usize = 600;
 /// The start of the line the server appends to a turn it asks for a status line.
 pub const STATUS_ASK_START: &str = "End every reply with one last line";
 
-/// The start of what the server appends to a session's first turn about its task's plan, on a
+/// The start of what the server appends to a session's first turn about its Thread's plan, on a
 /// server that keeps plans; it comes after a blank line.
+pub const THREAD_PLAN_ASK_START: &str = "This work is in thread ";
+
+/// Legacy prefix kept for stripping older transcripts alongside [`THREAD_PLAN_ASK_START`].
 pub const PLAN_ASK_START: &str = "This work is task ";
 
 /// `text` on one line (every run of white space one space), trimmed, cut to `n` characters.
@@ -34,7 +37,8 @@ pub fn clip(text: &str, n: usize) -> String {
 #[must_use]
 pub fn asked(prompt: &str) -> String {
     let prompt = prompt
-        .find(&format!("\n\n{PLAN_ASK_START}"))
+        .find(&format!("\n\n{THREAD_PLAN_ASK_START}"))
+        .or_else(|| prompt.find(&format!("\n\n{PLAN_ASK_START}")))
         .map_or(prompt, |at| &prompt[..at]);
     let lower = prompt.to_lowercase();
     let mut text = match lower.find(&STATUS_ASK_START.to_lowercase()) {

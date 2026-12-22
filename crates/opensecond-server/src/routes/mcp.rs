@@ -100,6 +100,7 @@ pub(super) async fn mcp_room(
         app,
         room,
         worker: None,
+        thread: calling_thread(&request),
         session: calling_session(&request),
         runner: false,
         hut: None,
@@ -267,6 +268,7 @@ pub(super) async fn mcp_runner(
         app,
         room: opensecond_core::RoomId::MAIN,
         worker: None,
+        thread: calling_thread(&request),
         session: calling_session(&request),
         runner: true,
         hut: None,
@@ -358,6 +360,7 @@ pub(super) async fn mcp_hut(
         app,
         room,
         worker,
+        thread: calling_thread(&request).or_else(|| (worker.is_some()).then_some(room)),
         session: calling_session(&request),
         runner: false,
         hut: Some(machine),
@@ -412,6 +415,22 @@ fn calling_session(request: &HeaderMap) -> Option<String> {
     SessionId::parse(value.trim())
         .ok()
         .map(|id| id.as_str().to_owned())
+}
+
+/// Parses an optional Thread room id from `x-opensecond-thread` (or its pre-rename alias):
+/// accepts `thread-<id>` or a positive integer `<id>`.
+pub(super) fn calling_thread(request: &HeaderMap) -> Option<opensecond_core::RoomId> {
+    let raw =
+        opensecond_api::wire::read_either(opensecond_api::wire::mcp::THREAD_HEADERS, |name| {
+            request.get(name)
+        })?
+        .to_str()
+        .ok()?
+        .trim();
+    let lower = raw.to_ascii_lowercase();
+    let digits = lower.strip_prefix("thread-").unwrap_or(&lower);
+    let id = digits.parse::<i64>().ok().filter(|n| *n > 0)?;
+    Some(opensecond_core::RoomId::new(id))
 }
 
 /// The tools `room`'s session gets: the default agent's room tools, or a configured agent's

@@ -49,6 +49,7 @@ mod secret_links;
 mod suggested_replies;
 mod task_plan;
 mod tasks;
+mod thread_ops;
 mod threads;
 mod ultra;
 mod wake;
@@ -57,6 +58,13 @@ mod workers;
 /// The tools a room's agent session gets, in the order `tools/list` gives them.
 pub(crate) fn room_tools() -> ToolSet {
     let tools = vec![
+        tool(thread_ops::ThreadOpen),
+        tool(thread_ops::ThreadReply),
+        tool(thread_ops::ThreadAsk),
+        tool(thread_ops::ThreadUpdate),
+        tool(thread_ops::ThreadRead),
+        tool(thread_ops::ThreadList),
+        tool(thread_ops::ThreadPropose),
         tool(secret_links::SecretLink),
         tool(threads::Threads),
         tool(threads::ThreadSend),
@@ -153,7 +161,8 @@ pub(crate) fn room_tools() -> ToolSet {
 /// The room tools a worker reads with: what the owner's facts, plan and tasks say, nothing that
 /// acts. Messaging read tools and browser/Mac execution tools are supplied by the `messaging` and
 /// `hands` plugins under [`ToolScope::Worker`](opensecond_plugin_sdk::ToolScope::Worker).
-const WORKER_READS: [&str; 12] = [
+const WORKER_READS: [&str; 13] = [
+    "thread_list",
     "threads",
     "machines",
     "health",
@@ -178,6 +187,10 @@ pub(crate) fn worker_tools(ultra: bool) -> ToolSet {
         .filter(|t| WORKER_READS.contains(&t.name()))
         .collect();
     tools.extend([
+        tool(thread_ops::ThreadRead),
+        tool(thread_ops::ThreadReply),
+        tool(thread_ops::ThreadAsk),
+        tool(thread_ops::ThreadUpdate),
         tool(workers::WorkerTask),
         tool(workers::WorkerNote),
         tool(workers::WorkerFindings),
@@ -231,7 +244,16 @@ pub(crate) fn family_tools() -> ToolSet {
 
 /// The room tools the runners' sessions get with the runner sessions' token: the task in full
 /// and its plan.
-const RUNNER_ROOM_TOOLS: [&str; 4] = ["task", "plan_set", "plan_step", "plan_read"];
+const RUNNER_ROOM_TOOLS: [&str; 8] = [
+    "thread_read",
+    "thread_reply",
+    "thread_ask",
+    "thread_update",
+    "task",
+    "plan_set",
+    "plan_step",
+    "plan_read",
+];
 
 /// The tools a runner session gets on its own endpoint: [`RUNNER_ROOM_TOOLS`], in the room
 /// tools' order, then its task's note, ask and done, on the task it works on (as the plan tools
@@ -260,6 +282,8 @@ pub(crate) struct ToolContext {
     pub(crate) room: RoomId,
     /// The task whose worker called (the worker endpoint), when it was one.
     pub(crate) worker: Option<opensecond_core::task::TaskId>,
+    /// The caller's Thread room id (`x-opensecond-thread` header or worker's thread room), when known.
+    pub(crate) thread: Option<RoomId>,
     /// The runner session that called, as its request named it
     /// ([`opensecond_api::wire::mcp::SESSION_HEADER`]): a session id in its checked form, else
     /// none.
@@ -580,8 +604,9 @@ mod tests {
             assert_refs_resolve(tool.name(), &schema, &schema);
             if tool.name() != "task" {
                 assert!(
-                    schema["properties"]["task"].is_object(),
-                    "{} takes the task",
+                    schema["properties"]["thread"].is_object()
+                        || schema["properties"]["task"].is_object(),
+                    "{} takes thread or task",
                     tool.name()
                 );
             }
@@ -616,6 +641,8 @@ mod tests {
             assert_eq!(names.len(), count);
             for excluded in [
                 "task_create",
+                "thread_open",
+                "thread_propose",
                 "slack_send",
                 "whatsapp_send",
                 "wa_group_reply",

@@ -138,6 +138,8 @@ pub(super) async fn mcp_worker(
         app,
         room,
         worker: Some(task),
+        thread: super::mcp::calling_thread(&request)
+            .or_else(|| (room != RoomId::MAIN).then_some(room)),
         session: None,
         runner: false,
         hut: None,

@@ -26,9 +26,9 @@ use opensecond_core::thread::ThreadStatus;
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{
     AgentStore, AreaStore, AreaStoreError, ArtifactStore, Database, DbError, EventStore,
-    GoalLinkStore, LineKind, LinkStore, MessageStore, NewArtifact, NewTask, ProjectStore,
-    ProjectStoreError, RoomStore, RunStore, SettingKey, SettingStore, SpaceStore, TaskStore,
-    TaskStoreError, TaskViewStore, ThreadStore, UsageStore,
+    GoalLinkStore, LineKind, LinkStore, MessageBlockStore, MessageStore, NewArtifact, NewTask,
+    ProjectStore, ProjectStoreError, RoomStore, RunStore, SettingKey, SettingStore, SpaceStore,
+    TaskStore, TaskStoreError, TaskViewStore, ThreadStore, UsageStore,
 };
 
 use crate::convert::{message_to_api, room_to_api, timestamp_to_api};
@@ -388,6 +388,7 @@ pub struct TaskService {
     rooms: RoomStore,
     threads: ThreadStore,
     messages: MessageStore,
+    blocks: MessageBlockStore,
     settings: SettingStore,
     usage: UsageStore,
     stale: StaleRuns,
@@ -414,6 +415,9 @@ pub struct TaskService {
     live_events: tokio::sync::broadcast::Sender<api::task_live::TaskLiveEvent>,
     /// Microkernel plugin hook bus bound after construction.
     hooks: Arc<OnceLock<crate::plugins::HookBus>>,
+    /// Room live stream hub bound after construction so mirrored checkpoints, asks, and summaries
+    /// reach open Thread views immediately.
+    room_live: Arc<OnceLock<crate::services::live::LiveHub>>,
 }
 
 /// The records of the sessions read for one answer, by machine and session.
@@ -578,6 +582,7 @@ impl TaskService {
             rooms: db.rooms(),
             threads: db.threads(),
             messages: db.messages(),
+            blocks: db.message_blocks(),
             settings: db.settings(),
             usage: db.usage(),
             stale: StaleRuns::new(&db),
@@ -594,7 +599,19 @@ impl TaskService {
             nodes: Arc::default(),
             live_events,
             hooks: Arc::default(),
+            room_live: Arc::default(),
         }
+    }
+
+    /// Binds [`LiveHub`](crate::services::live::LiveHub) so mirrored Thread checkpoints, asks,
+    /// and completion summaries broadcast live into open Thread streams.
+    pub fn use_live(&self, live: crate::services::live::LiveHub) {
+        drop(self.room_live.set(live));
+    }
+
+    /// Room message blocks store (for hydrating inline cards inside Thread reads).
+    pub(crate) fn message_blocks(&self) -> &MessageBlockStore {
+        &self.blocks
     }
 
     /// Broadcast sender for live task status updates streamed on `GET /api/live`.
@@ -2321,6 +2338,9 @@ impl TaskService {
         {
             return Err(TaskRefusal::NoTask(id).into());
         }
+        if kind == LineKind::Checkpoint {
+            self.mirror_checkpoint_to_thread(id, who, text).await;
+        }
         self.scan(id, text, files, None).await
     }
 
@@ -2351,8 +2371,64 @@ impl TaskService {
         {
             return Err(TaskRefusal::NoTask(id).into());
         }
+        if kind == LineKind::Checkpoint {
+            self.mirror_checkpoint_to_thread(id, who, text).await;
+        }
         self.scan(id, text, true, round).await?;
         Ok(off)
+    }
+
+    async fn mirror_checkpoint_to_thread(&self, id: TaskId, who: Who, text: &str) {
+        let Ok(Some(room)) = self.rooms.of_task(id).await else {
+            return;
+        };
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let author = match who {
+            Who::Person => opensecond_core::message::Author::User,
+            Who::Assistant | Who::Worker => opensecond_core::message::Author::Assistant,
+        };
+        let already = self
+            .messages
+            .page(room.id, opensecond_core::message::HistoryQuery::default())
+            .await
+            .ok()
+            .and_then(|page| {
+                page.into_iter()
+                    .rfind(|m| m.author == author)
+                    .map(|m| m.text.trim() == trimmed)
+            })
+            .unwrap_or(false);
+        if already {
+            return;
+        }
+        let now = self.now();
+        match self
+            .messages
+            .append(
+                opensecond_core::message::NewMessage {
+                    room: room.id,
+                    author,
+                    text: trimmed.to_owned(),
+                    reply_to: None,
+                },
+                now,
+            )
+            .await
+        {
+            Ok(msg) => {
+                if let Some(live) = self.room_live.get() {
+                    let chat_msg =
+                        crate::services::runners::chat_message_from_stored(&msg, now, Vec::new());
+                    live.push_message(room.id, None, chat_msg);
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, task = id.get(), "checkpoint could not be mirrored to thread");
+            }
+        }
     }
 
     async fn scan(

@@ -285,11 +285,8 @@ async fn legacy_looking_header_marks_the_room_on_screen_too() {
 
 #[tokio::test]
 async fn state_exposes_canonical_supervision_fields_across_issues_executions_and_threads() {
-    use opensecond_core::Clock as _;
-
     let app = TestApp::new().await;
     let session = app.sign_in().await;
-    let now = app.clock.now();
     let created = app
         .state
         .tasks()
@@ -323,20 +320,7 @@ async fn state_exposes_canonical_supervision_fields_across_issues_executions_and
     let db = opensecond_db::Database::open_existing(&app.url)
         .await
         .unwrap();
-    let _room = db
-        .rooms()
-        .create_thread(
-            opensecond_db::NewThreadRoom {
-                parent: RoomId::MAIN,
-                task: created.id,
-                anchor: None,
-                name: "Review release checklist".to_owned(),
-                project: None,
-            },
-            now,
-        )
-        .await
-        .unwrap();
+    let _room = db.rooms().of_task(created.id).await.unwrap().unwrap();
 
     let answer = app.call(Call::get("/api/state").token(&session)).await;
     assert_eq!(answer.status, 200);
