@@ -866,6 +866,24 @@ pub fn agent(id: &crate::ids::ConfiguredAgentId) -> String {
     format!("{AGENTS}/{id}")
 }
 
+/// `PATCH`: update an agent's supervision hierarchy, budget, visibility, and escalation policy.
+pub const AGENT_SUPERVISION: &str = "/api/agents/{id}/supervision";
+
+/// `POST`: perform a supervision action (`pause`, `resume`, `escalate`, `takeover`, `resolve`).
+pub const AGENT_SUPERVISION_ACTION: &str = "/api/agents/{id}/supervision/action";
+
+/// [`AGENT_SUPERVISION`] for agent `id`.
+#[must_use]
+pub fn agent_supervision(id: &crate::ids::ConfiguredAgentId) -> String {
+    format!("{AGENTS}/{id}/supervision")
+}
+
+/// [`AGENT_SUPERVISION_ACTION`] for agent `id`.
+#[must_use]
+pub fn agent_supervision_action(id: &crate::ids::ConfiguredAgentId) -> String {
+    format!("{AGENTS}/{id}/supervision/action")
+}
+
 /// One of an agent's lists: `/api/agents/{id}/{list}` (`channels`, `tools`, `accounts`,
 /// `policies`).
 #[must_use]

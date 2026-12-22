@@ -16690,6 +16690,160 @@
         ]
       }
     },
+    "/api/agents/{id}/supervision": {
+      "patch": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Updates an agent's supervision hierarchy, budget, visibility mode, escalation policy, and\nenabled state. Cycles, self-reports, unknown supervisors, and depth overflow return 400.",
+        "operationId": "supervision",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The agent's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSupervisionChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The agent as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A cycle, self-report, unknown supervisor, depth overflow, or rule violation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/agents/{id}/supervision/action": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Runs a supervision action (`pause`, `resume`, `escalate`, `takeover`, `resolve`) on an agent.",
+        "operationId": "supervision_action",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The agent's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSupervisionActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The updated agent and optional escalation routing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSupervisionActionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Action refused by supervision rules (e.g. pausing `main`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/agents/{id}/inbound": {
       "post": {
         "tags": [
@@ -23459,6 +23613,110 @@
             "format": "int32",
             "description": "How many of its requests wait on an answer.",
             "minimum": 0
+          },
+          "reportsTo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Optional manager agent id; `None` reports directly to the owner / Home."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "budgetLimitCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional execution budget limit in USD cents; `None` means uncapped.",
+            "minimum": 0
+          },
+          "budgetSpentCents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Accumulated own spend in USD cents.",
+            "minimum": 0
+          },
+          "visibilityMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentVisibilityMode",
+                "description": "Calm UI placement mode (`auto`, `home_direct`, `team_drawer`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "escalationPolicy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentEscalationPolicy",
+                "description": "Escalation routing policy (`one_hop`, `direct_owner`, `manager_only`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "escalationNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise escalation note while awaiting owner attention."
+          },
+          "roleTier": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentRoleTier",
+                "description": "Computed organizational tier in the supervision tree."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "depth": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Computed depth under the human root (`1` = direct report).",
+            "minimum": 0
+          },
+          "surface": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AttentionSurface",
+                "description": "Canonical attention surface computed by `opensecond-supervise`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "drawerLead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Top-level branch lead hosting the drawer when tucked."
+          },
+          "budget": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentBudgetSummary",
+                "description": "Computed rolled-up budget summary for this agent and its descendants."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -23655,6 +23913,50 @@
           }
         }
       },
+      "AgentBudgetSummary": {
+        "type": "object",
+        "description": "Parent-to-child rolled-up budget summary for one agent.",
+        "required": [
+          "ownSpentCents",
+          "subtreeSpentCents"
+        ],
+        "properties": {
+          "limitCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Configured budget limit in USD cents (`None` = uncapped).",
+            "minimum": 0
+          },
+          "ownSpentCents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Own accumulated spend in USD cents.",
+            "minimum": 0
+          },
+          "subtreeSpentCents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rolled-up spend including all descendants in USD cents.",
+            "minimum": 0
+          },
+          "utilizationPct": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Integer utilization percentage (`0..=999`), or `None` when uncapped.",
+            "minimum": 0
+          },
+          "brake": {
+            "$ref": "#/components/schemas/BudgetBrakeStatus",
+            "description": "Brake state (`ok`, `soft_warn`, `hard_brake`)."
+          }
+        }
+      },
       "AgentChange": {
         "type": "object",
         "description": "`PATCH /api/agents/{id}`: only the fields given change.",
@@ -23723,8 +24025,71 @@
                 "type": "null"
               }
             ]
+          },
+          "reportsTo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New manager agent id, or `null` to report directly to the owner / Home."
+          },
+          "budgetLimitCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "New execution budget limit in USD cents, or `null` for uncapped.",
+            "minimum": 0
+          },
+          "budgetSpentCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Updated own accumulated spend in USD cents.",
+            "minimum": 0
+          },
+          "visibilityMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentVisibilityMode",
+                "description": "Updated calm UI placement mode."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "escalationPolicy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentEscalationPolicy",
+                "description": "Updated escalation routing policy."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "escalationNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise escalation note, or `null` to clear it."
           }
         }
+      },
+      "AgentEscalationPolicy": {
+        "type": "string",
+        "description": "Escalation routing policy for an agent.",
+        "enum": [
+          "one_hop",
+          "direct_owner",
+          "manager_only"
+        ]
       },
       "AgentId": {
         "type": "integer",
@@ -24073,6 +24438,15 @@
           }
         }
       },
+      "AgentRoleTier": {
+        "type": "string",
+        "description": "Organizational tier of an agent inside the supervision tree.",
+        "enum": [
+          "chief",
+          "lead",
+          "specialist"
+        ]
+      },
       "AgentRow": {
         "type": "object",
         "description": "The state's line for one agent (`agents` in `GET /api/state`).",
@@ -24136,6 +24510,103 @@
               "null"
             ],
             "description": "Branch lead whose team drawer hosts this agent when tucked. Left out by older servers."
+          },
+          "reportsTo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Optional manager agent id; `None` reports directly to the owner / Home."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "roleTier": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentRoleTier",
+                "description": "Computed organizational tier in the supervision tree."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "depth": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Computed depth under the human root (`1` = direct report).",
+            "minimum": 0
+          },
+          "visibilityMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentVisibilityMode",
+                "description": "Calm UI placement mode."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "escalationPolicy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentEscalationPolicy",
+                "description": "Escalation routing policy."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "escalationNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise escalation note while awaiting owner intervention."
+          },
+          "budgetLimitCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional execution budget limit in USD cents; `None` means uncapped.",
+            "minimum": 0
+          },
+          "budgetSpentCents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Accumulated own spend in USD cents.",
+            "minimum": 0
+          },
+          "budget": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentBudgetSummary",
+                "description": "Computed rolled-up budget summary for this agent and its descendants."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workSummary": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentWorkSummary",
+                "description": "Per-agent live work summary and descendant counts."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -24158,6 +24629,137 @@
           "stopped"
         ]
       },
+      "AgentSupervisionAction": {
+        "type": "string",
+        "description": "Action to execute on a supervised agent (`POST /api/agents/{id}/supervision/action`).",
+        "enum": [
+          "pause",
+          "resume",
+          "escalate",
+          "takeover",
+          "resolve"
+        ]
+      },
+      "AgentSupervisionActionRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/agents/{id}/supervision/action`.",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/AgentSupervisionAction",
+            "description": "Action to perform."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise reason (used for `escalate`)."
+          }
+        }
+      },
+      "AgentSupervisionActionResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/agents/{id}/supervision/action`.",
+        "required": [
+          "agent"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentPage",
+            "description": "The updated agent page."
+          },
+          "escalationTarget": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Escalation target (`human:owner` or `agent:<id>`), when applicable."
+          },
+          "wakesHuman": {
+            "type": "boolean",
+            "description": "Whether this action woke the human owner."
+          },
+          "lineage": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ordered principal lineage from the agent upward."
+          }
+        }
+      },
+      "AgentSupervisionChange": {
+        "type": "object",
+        "description": "`PATCH /api/agents/{id}/supervision`: update hierarchy, budget, visibility, and escalation\npolicy with cycle and depth validation.",
+        "properties": {
+          "reportsTo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New manager agent id, or `null` to report directly to the owner / Home."
+          },
+          "budgetLimitCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "New execution budget cap in USD cents, or `null` for uncapped.",
+            "minimum": 0
+          },
+          "budgetSpentCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Updated own accumulated spend in USD cents.",
+            "minimum": 0
+          },
+          "visibilityMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentVisibilityMode",
+                "description": "Updated calm UI visibility mode."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "escalationPolicy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentEscalationPolicy",
+                "description": "Updated escalation routing policy."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Enables or pauses the agent."
+          }
+        }
+      },
+      "AgentVisibilityMode": {
+        "type": "string",
+        "description": "Calm UI placement mode for an agent.",
+        "enum": [
+          "auto",
+          "home_direct",
+          "team_drawer"
+        ]
+      },
       "AgentWho": {
         "type": "string",
         "description": "One of: worker, session, lead, direct, helper. A newer server may send another word; clients keep it as it is.",
@@ -24168,6 +24770,63 @@
           "direct",
           "helper"
         ]
+      },
+      "AgentWorkSummary": {
+        "type": "object",
+        "description": "Per-agent live work summary and org counts.",
+        "required": [
+          "needsYou",
+          "homeDirect",
+          "teamDrawer",
+          "escalated",
+          "active",
+          "directReports",
+          "descendants"
+        ],
+        "properties": {
+          "needsYou": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Items needing owner attention (`needs_you`).",
+            "minimum": 0
+          },
+          "homeDirect": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Items shown directly on Home (`home_direct`).",
+            "minimum": 0
+          },
+          "teamDrawer": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Items tucked in a team drawer (`team_drawer`).",
+            "minimum": 0
+          },
+          "escalated": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Escalated items or active escalation flags.",
+            "minimum": 0
+          },
+          "active": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Actively running or queued items.",
+            "minimum": 0
+          },
+          "directReports": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Immediate direct reports beneath this agent.",
+            "minimum": 0
+          },
+          "descendants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total descendants beneath this agent.",
+            "minimum": 0
+          }
+        }
       },
       "AgentsIntroBlock": {
         "type": "object",
@@ -26550,6 +27209,15 @@
         "type": "integer",
         "format": "int64",
         "description": "One of the tabs of the assistant's own browser, as the server numbers them."
+      },
+      "BudgetBrakeStatus": {
+        "type": "string",
+        "description": "Budget brake status computed from parent-to-child rolled-up spend.",
+        "enum": [
+          "ok",
+          "soft_warn",
+          "hard_brake"
+        ]
       },
       "BuildPlatform": {
         "type": "string",
@@ -44676,6 +45344,48 @@
           "workerShell": {
             "type": "boolean",
             "description": "Whether its tasks' workers may run shell commands, as the server's user (no when left\nout): for an agent the owner trusts."
+          },
+          "reportsTo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Optional manager agent id; `None` reports directly to the owner / Home."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "budgetLimitCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional execution budget limit in USD cents; `None` means uncapped.",
+            "minimum": 0
+          },
+          "visibilityMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentVisibilityMode",
+                "description": "Calm UI placement mode (`auto` when omitted)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "escalationPolicy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentEscalationPolicy",
+                "description": "Escalation routing policy (`one_hop` when omitted)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

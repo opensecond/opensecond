@@ -150,3 +150,38 @@ describe("a channel's icon", () => {
     expect(homeRows(state(), new Set())[0]).toMatchObject({ kind: "teammate", role: "lead", icon: null });
   });
 });
+
+describe("calm Home supervision filtering", () => {
+  it("hides team_drawer nested specialists and bubbles escalated or hard-brake agents", () => {
+    const s = state({
+      rooms: [
+        room(1, { project: null, name: "Main" }),
+        room(5, { name: "Eng Lead" }),
+        room(6, { name: "QA Bot" }),
+        room(7, { name: "Lint Bot" }),
+      ],
+      agents: [
+        agent("eng-lead", 5, {
+          name: "Eng Lead",
+          surface: "home_direct",
+          workSummary: { needsYou: 0, homeDirect: 1, teamDrawer: 0, escalated: 0, active: 0, directReports: 2, descendants: 2 },
+        }),
+        agent("qa-bot", 6, { name: "QA Bot", reportsTo: "eng-lead", surface: "team_drawer", drawerLead: "eng-lead" }),
+        agent("lint-bot", 7, {
+          name: "Lint Bot",
+          reportsTo: "eng-lead",
+          surface: "needs_you",
+          escalationNote: "Budget brake reached",
+          budget: { limitCents: 500, ownSpentCents: 500, subtreeSpentCents: 500, utilizationPct: 100, brake: "hard_brake" },
+        }),
+      ],
+    });
+    const rows = homeRows(s, new Set());
+    expect(rows.map((r) => r.name)).toEqual(["Juniper", "Eng Lead", "Lint Bot"]);
+    const lint = rows.find((r) => r.name === "Lint Bot")!;
+    expect(lint.waiting).toBeGreaterThan(0);
+    expect(lint.waitingPreview).toBe("Budget brake reached");
+    const lead = rows.find((r) => r.name === "Eng Lead")!;
+    expect(lead.preview).toContain("2 reports");
+  });
+});

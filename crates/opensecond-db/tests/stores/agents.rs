@@ -35,6 +35,12 @@ pub(crate) async fn agent_in_own_room(db: &Database, id: &str) -> Agent {
         }),
         enabled: true,
         worker_shell: false,
+        reports_to: None,
+        budget_limit_cents: None,
+        budget_spent_cents: 0,
+        visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
+        escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
+        escalation_note: None,
     };
     db.agents().create(&agent, at(0)).await.unwrap();
     agent
@@ -479,6 +485,12 @@ async fn an_agent_made_with_a_room_of_its_own_gets_one() {
         spend_cap: None,
         enabled: true,
         worker_shell: false,
+        reports_to: None,
+        budget_limit_cents: None,
+        budget_spent_cents: 0,
+        visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
+        escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
+        escalation_note: None,
     };
     let made = agents.create_in_new_room(&asked, at(0)).await.unwrap();
     assert_ne!(made.room, RoomId::MAIN);
@@ -678,6 +690,12 @@ fn scoped_agent(
         spend_cap: None,
         enabled: true,
         worker_shell: false,
+        reports_to: None,
+        budget_limit_cents: None,
+        budget_spent_cents: 0,
+        visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
+        escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
+        escalation_note: None,
     }
 }
 
@@ -825,4 +843,85 @@ async fn space_scoped_agents_enforce_home_space_and_principal_kind() {
     assert_eq!(ids_in(&agents, northwind).await, vec![liaison.id.clone()]);
 
     assert_invalid_scoped_agent_writes(&db, &eng_lead, northwind).await;
+}
+
+#[tokio::test]
+async fn agent_supervision_fields_persist_and_block_deleting_managers_with_reports() {
+    use opensecond_core::agents::{EscalationPolicy, VisibilityMode};
+
+    let (_dir, db) = database().await;
+    let agents = db.agents();
+    let lead = agents
+        .create_in_new_room(
+            &Agent {
+                budget_limit_cents: Some(5_000),
+                budget_spent_cents: 1_200,
+                visibility_mode: VisibilityMode::HomeDirect,
+                escalation_policy: EscalationPolicy::OneHop,
+                ..scoped_agent(
+                    "eng-lead",
+                    "Eng Lead",
+                    "owner",
+                    SpaceId::PERSONAL,
+                    PrincipalKind::InternalSpecialist,
+                )
+            },
+            at(1),
+        )
+        .await
+        .unwrap();
+    let mut specialist = agents
+        .create_in_new_room(
+            &Agent {
+                reports_to: Some(lead.id.clone()),
+                budget_limit_cents: Some(1_500),
+                budget_spent_cents: 400,
+                visibility_mode: VisibilityMode::Auto,
+                escalation_policy: EscalationPolicy::ManagerOnly,
+                escalation_note: Some("Waiting on lead review".to_owned()),
+                ..scoped_agent(
+                    "qa-bot",
+                    "QA Bot",
+                    "owner",
+                    SpaceId::PERSONAL,
+                    PrincipalKind::InternalSpecialist,
+                )
+            },
+            at(2),
+        )
+        .await
+        .unwrap();
+
+    let loaded_lead = agents.get(&lead.id).await.unwrap().unwrap();
+    assert_eq!(loaded_lead.reports_to, None);
+    assert_eq!(loaded_lead.budget_limit_cents, Some(5_000));
+    assert_eq!(loaded_lead.budget_spent_cents, 1_200);
+    assert_eq!(loaded_lead.visibility_mode, VisibilityMode::HomeDirect);
+    assert_eq!(loaded_lead.escalation_policy, EscalationPolicy::OneHop);
+
+    let loaded_specialist = agents.get(&specialist.id).await.unwrap().unwrap();
+    assert_eq!(loaded_specialist.reports_to, Some(lead.id.clone()));
+    assert_eq!(loaded_specialist.budget_limit_cents, Some(1_500));
+    assert_eq!(loaded_specialist.budget_spent_cents, 400);
+    assert_eq!(loaded_specialist.visibility_mode, VisibilityMode::Auto);
+    assert_eq!(
+        loaded_specialist.escalation_policy,
+        EscalationPolicy::ManagerOnly
+    );
+    assert_eq!(
+        loaded_specialist.escalation_note.as_deref(),
+        Some("Waiting on lead review")
+    );
+
+    // Deleting a manager that still has direct reports is refused.
+    assert!(matches!(
+        agents.delete(&lead.id).await,
+        Err(AgentStoreError::HasDirectReports(ref id)) if id == &lead.id
+    ));
+
+    // Reassigning the direct report allows deleting the former manager.
+    specialist.reports_to = None;
+    specialist.escalation_note = None;
+    agents.update(&specialist, at(3)).await.unwrap();
+    assert!(agents.delete(&lead.id).await.unwrap());
 }

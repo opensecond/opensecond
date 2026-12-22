@@ -1,5 +1,28 @@
 import type { AttentionSurface } from "./sessions";
 
+export type AgentVisibilityMode = "auto" | "home_direct" | "team_drawer";
+export type AgentEscalationPolicy = "one_hop" | "direct_owner" | "manager_only";
+export type BudgetBrakeStatus = "ok" | "soft_warn" | "hard_brake";
+export type AgentRoleTier = "chief" | "lead" | "specialist";
+
+export interface AgentBudgetSummary {
+  limitCents?: number | null;
+  ownSpentCents: number;
+  subtreeSpentCents: number;
+  utilizationPct?: number | null;
+  brake: BudgetBrakeStatus;
+}
+
+export interface AgentWorkSummary {
+  needsYou: number;
+  homeDirect: number;
+  teamDrawer: number;
+  escalated: number;
+  active: number;
+  directReports: number;
+  descendants: number;
+}
+
 /** An agent in the state (`agents` in GET /api/state): a configured assistant with a room of its own. */
 export interface AgentRow {
   /** A slug ("client-a"); "main" is the default agent. */
@@ -17,6 +40,16 @@ export interface AgentRow {
   surface?: AttentionSurface | null;
   /** Branch lead hosting the team drawer when tucked. Absent on older servers. */
   drawerLead?: string | null;
+  reportsTo?: string | null;
+  roleTier?: AgentRoleTier | null;
+  depth?: number | null;
+  visibilityMode?: AgentVisibilityMode | null;
+  escalationPolicy?: AgentEscalationPolicy | null;
+  escalationNote?: string | null;
+  budgetLimitCents?: number | null;
+  budgetSpentCents?: number;
+  budget?: AgentBudgetSummary | null;
+  workSummary?: AgentWorkSummary | null;
 }
 
 /** An agent as GET /api/agents lists it. */
@@ -59,6 +92,35 @@ export interface AgentChange {
   principal?: string;
   enabled?: boolean;
   workerShell?: boolean;
+  reportsTo?: string | null;
+  budgetLimitCents?: number | null;
+  budgetSpentCents?: number;
+  visibilityMode?: AgentVisibilityMode;
+  escalationPolicy?: AgentEscalationPolicy;
+  escalationNote?: string | null;
+}
+
+export interface AgentSupervisionChange {
+  reportsTo?: string | null;
+  budgetLimitCents?: number | null;
+  budgetSpentCents?: number;
+  visibilityMode?: AgentVisibilityMode;
+  escalationPolicy?: AgentEscalationPolicy;
+  enabled?: boolean;
+}
+
+export type AgentSupervisionAction = "pause" | "resume" | "escalate" | "takeover" | "resolve";
+
+export interface AgentSupervisionActionRequest {
+  action: AgentSupervisionAction;
+  reason?: string;
+}
+
+export interface AgentSupervisionActionResponse {
+  agent: AgentPage;
+  escalationTarget?: string | null;
+  wakesHuman: boolean;
+  lineage: string[];
 }
 
 export interface Approver {

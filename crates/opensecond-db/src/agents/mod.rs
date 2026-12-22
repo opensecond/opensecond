@@ -100,6 +100,9 @@ pub enum AgentStoreError {
     /// instead.
     #[error("agent {0}'s room has a conversation; disable it instead")]
     HasConversation(AgentId),
+    /// An agent that still manages direct reports: reassign them before deleting it.
+    #[error("agent {0} still has direct reports; reassign them first")]
+    HasDirectReports(AgentId),
     /// An approver a policy still names.
     #[error("approver {0} is named by a policy; change the policy first")]
     ApproverInUse(ApproverId),
@@ -322,7 +325,8 @@ impl AgentStore {
     /// # Errors
     ///
     /// [`AgentStoreError::Invalid`] for the default agent, [`AgentStoreError::HasHistory`],
-    /// [`AgentStoreError::HasTasks`], [`AgentStoreError::HasConversation`], or the database's.
+    /// [`AgentStoreError::HasTasks`], [`AgentStoreError::HasConversation`],
+    /// [`AgentStoreError::HasDirectReports`], or the database's.
     pub async fn delete(&self, id: &AgentId) -> Result<bool, AgentStoreError> {
         check_delete(id)?;
         let txn = begin_write(&self.conn).await?;
@@ -332,6 +336,13 @@ impl AgentStore {
         else {
             return Ok(false);
         };
+        let report = configured_agent::Entity::find()
+            .filter(configured_agent::Column::ReportsTo.eq(id.as_str()))
+            .one(&txn)
+            .await?;
+        if report.is_some() {
+            return Err(AgentStoreError::HasDirectReports(id.clone()));
+        }
         let history = approval_request::Entity::find()
             .filter(approval_request::Column::AgentId.eq(id.as_str()))
             .one(&txn)

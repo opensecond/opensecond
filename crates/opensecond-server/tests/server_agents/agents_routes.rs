@@ -638,3 +638,281 @@ pub(crate) async fn space_scoped_agent_filtering_and_validation() {
         assert_eq!(resp.status, 400, "{bad}: {}", resp.text);
     }
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end verification of supervision hierarchy, cycle rejection, rolled-up budgets, and actions"
+)]
+pub(crate) async fn supervision_hierarchy_budgets_and_actions_work_end_to_end() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    // 401 without a session on both routes.
+    assert_eq!(
+        app.call(
+            Call::patch("/api/agents/main/supervision").json(&json!({ "budgetLimitCents": 1000 }))
+        )
+        .await
+        .status,
+        401
+    );
+    assert_eq!(
+        app.call(
+            Call::post("/api/agents/main/supervision/action").json(&json!({ "action": "resolve" }))
+        )
+        .await
+        .status,
+        401
+    );
+
+    // 404 on unknown agent.
+    assert_eq!(
+        app.call(
+            Call::patch("/api/agents/nobody/supervision")
+                .token(&session)
+                .json(&json!({ "budgetLimitCents": 1000 }))
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        app.call(
+            Call::post("/api/agents/nobody/supervision/action")
+                .token(&session)
+                .json(&json!({ "action": "pause" }))
+        )
+        .await
+        .status,
+        404
+    );
+
+    // Create a 3-agent branch: eng-lead -> qa-bot -> lint-bot.
+    for body in [
+        json!({
+            "id": "eng-lead",
+            "name": "Eng Lead",
+            "principal": "owner",
+            "budgetLimitCents": 1000
+        }),
+        json!({
+            "id": "qa-bot",
+            "name": "QA Bot",
+            "principal": "owner",
+            "reportsTo": "eng-lead",
+            "budgetLimitCents": 500
+        }),
+        json!({
+            "id": "lint-bot",
+            "name": "Lint Bot",
+            "principal": "owner",
+            "reportsTo": "qa-bot",
+            "budgetLimitCents": 200
+        }),
+    ] {
+        let resp = app
+            .call(Call::post("/api/agents").token(&session).json(&body))
+            .await;
+        assert_eq!(resp.status, 200, "{}", resp.text);
+    }
+
+    // Direct and transitive cycles, self-report, and unknown supervisor are 400.
+    let cycle_direct = app
+        .call(
+            Call::patch("/api/agents/eng-lead/supervision")
+                .token(&session)
+                .json(&json!({ "reportsTo": "qa-bot" })),
+        )
+        .await;
+    assert_eq!(cycle_direct.status, 400, "{}", cycle_direct.text);
+    assert_eq!(cycle_direct.json()["code"], "supervision_cycle");
+
+    let cycle_deep = app
+        .call(
+            Call::patch("/api/agents/eng-lead/supervision")
+                .token(&session)
+                .json(&json!({ "reportsTo": "lint-bot" })),
+        )
+        .await;
+    assert_eq!(cycle_deep.status, 400, "{}", cycle_deep.text);
+    assert_eq!(cycle_deep.json()["code"], "supervision_cycle");
+
+    let self_report = app
+        .call(
+            Call::patch("/api/agents/qa-bot/supervision")
+                .token(&session)
+                .json(&json!({ "reportsTo": "qa-bot" })),
+        )
+        .await;
+    assert_eq!(self_report.status, 400, "{}", self_report.text);
+
+    let unknown_sup = app
+        .call(
+            Call::patch("/api/agents/qa-bot/supervision")
+                .token(&session)
+                .json(&json!({ "reportsTo": "ghost" })),
+        )
+        .await;
+    assert_eq!(unknown_sup.status, 400, "{}", unknown_sup.text);
+    assert_eq!(unknown_sup.json()["code"], "supervision_unknown_supervisor");
+
+    // Pausing `main` is refused (400).
+    let pause_main = app
+        .call(
+            Call::post("/api/agents/main/supervision/action")
+                .token(&session)
+                .json(&json!({ "action": "pause" })),
+        )
+        .await;
+    assert_eq!(pause_main.status, 400, "{}", pause_main.text);
+
+    // Deleting a manager that still has direct reports is refused (409).
+    let delete_mgr = app
+        .call(Call::delete("/api/agents/eng-lead").token(&session))
+        .await;
+    assert_eq!(delete_mgr.status, 409, "{}", delete_mgr.text);
+
+    // Update spend so eng-lead hits 80% soft_warn via rolled-up child spend.
+    assert_eq!(
+        app.call(
+            Call::patch("/api/agents/eng-lead/supervision")
+                .token(&session)
+                .json(&json!({ "budgetSpentCents": 200 }))
+        )
+        .await
+        .status,
+        200
+    );
+    assert_eq!(
+        app.call(
+            Call::patch("/api/agents/qa-bot/supervision")
+                .token(&session)
+                .json(&json!({ "budgetSpentCents": 400 }))
+        )
+        .await
+        .status,
+        200
+    );
+    let lint_spend = app
+        .call(
+            Call::patch("/api/agents/lint-bot/supervision")
+                .token(&session)
+                .json(&json!({ "budgetSpentCents": 200 })),
+        )
+        .await;
+    assert_eq!(lint_spend.status, 200, "{}", lint_spend.text);
+    assert_eq!(lint_spend.json()["agent"]["budget"]["brake"], "hard_brake");
+
+    // Verify rolled-up state in GET /api/state.
+    let state = app.call(Call::get("/api/state").token(&session)).await;
+    assert_eq!(state.status, 200, "{}", state.text);
+    let rows = state.json()["agents"].as_array().unwrap().clone();
+    let find = |id: &str| rows.iter().find(|r| r["id"] == id).unwrap().clone();
+    assert_eq!(find("eng-lead")["surface"], "home_direct");
+    assert_eq!(find("eng-lead")["budget"]["subtreeSpentCents"], 800);
+    assert_eq!(find("eng-lead")["budget"]["brake"], "soft_warn");
+    assert_eq!(find("eng-lead")["workSummary"]["directReports"], 1);
+    assert_eq!(find("eng-lead")["workSummary"]["descendants"], 2);
+    // qa-bot subtree = 400 + 200 = 600 / 500 => hard_brake bubbles it to needs_you.
+    assert_eq!(find("qa-bot")["budget"]["brake"], "hard_brake");
+    assert_eq!(find("qa-bot")["surface"], "needs_you");
+
+    // Lower qa-bot spend so escalation tests calm 1-hop vs blocked manager.
+    assert_eq!(
+        app.call(
+            Call::patch("/api/agents/qa-bot/supervision")
+                .token(&session)
+                .json(&json!({ "budgetSpentCents": 50 }))
+        )
+        .await
+        .status,
+        200
+    );
+    assert_eq!(
+        app.call(
+            Call::patch("/api/agents/lint-bot/supervision")
+                .token(&session)
+                .json(&json!({ "budgetSpentCents": 0 }))
+        )
+        .await
+        .status,
+        200
+    );
+
+    // Calm 1-hop escalation goes to healthy manager without waking owner.
+    let calm_esc = app
+        .call(
+            Call::post("/api/agents/qa-bot/supervision/action")
+                .token(&session)
+                .json(&json!({ "action": "escalate", "reason": "Waiting on fixture" })),
+        )
+        .await;
+    assert_eq!(calm_esc.status, 200, "{}", calm_esc.text);
+    assert_eq!(calm_esc.json()["wakesHuman"], false);
+    assert_eq!(calm_esc.json()["escalationTarget"], "agent:eng-lead");
+
+    // Pause manager -> escalating qa-bot bubbles to owner and surfaces needs_you.
+    assert_eq!(
+        app.call(
+            Call::post("/api/agents/eng-lead/supervision/action")
+                .token(&session)
+                .json(&json!({ "action": "pause" }))
+        )
+        .await
+        .status,
+        200
+    );
+    let bubble_esc = app
+        .call(
+            Call::post("/api/agents/qa-bot/supervision/action")
+                .token(&session)
+                .json(&json!({ "action": "escalate", "reason": "Manager paused" })),
+        )
+        .await;
+    assert_eq!(bubble_esc.status, 200, "{}", bubble_esc.text);
+    assert_eq!(bubble_esc.json()["wakesHuman"], true);
+    assert_eq!(bubble_esc.json()["escalationTarget"], "human:owner");
+    assert_eq!(
+        bubble_esc.json()["agent"]["agent"]["escalationNote"],
+        "Manager paused"
+    );
+
+    // Takeover promotes qa-bot directly to owner and clears escalation note.
+    let takeover = app
+        .call(
+            Call::post("/api/agents/qa-bot/supervision/action")
+                .token(&session)
+                .json(&json!({ "action": "takeover" })),
+        )
+        .await;
+    assert_eq!(takeover.status, 200, "{}", takeover.text);
+    assert!(takeover.json()["agent"]["agent"].get("reportsTo").is_none());
+    assert!(
+        takeover.json()["agent"]["agent"]
+            .get("escalationNote")
+            .is_none()
+    );
+
+    // Resume manager and resolve clears state cleanly.
+    assert_eq!(
+        app.call(
+            Call::post("/api/agents/eng-lead/supervision/action")
+                .token(&session)
+                .json(&json!({ "action": "resume" }))
+        )
+        .await
+        .status,
+        200
+    );
+    assert_eq!(
+        app.call(
+            Call::post("/api/agents/eng-lead/supervision/action")
+                .token(&session)
+                .json(&json!({ "action": "resolve" }))
+        )
+        .await
+        .status,
+        200
+    );
+}

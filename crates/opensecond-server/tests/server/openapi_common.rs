@@ -90,6 +90,8 @@ const AGENTS_SHARD_PATHS: &[&str] = &[
     "/api/agents/{id}/accounts",
     "/api/agents/{id}/policies",
     "/api/agents/{id}/exemptions",
+    paths::AGENT_SUPERVISION,
+    paths::AGENT_SUPERVISION_ACTION,
     "/api/approvers",
     "/api/approvers/{id}",
     "/api/trusted-requesters",

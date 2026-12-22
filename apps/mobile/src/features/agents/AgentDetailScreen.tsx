@@ -6,12 +6,15 @@ import { inBackground } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
 import {
   useAgent,
+  useAgentSupervisionAction,
   useApprovers,
   useReplaceAgentPolicies,
   useReplaceTrustedRequesters,
   useTrustedRequesters,
   useUpdateAgent,
+  useUpdateAgentSupervision,
 } from "@/state/queries";
+import { budgetGauge } from "@/features/team/model";
 import { useTheme } from "@/theme";
 import { Button, Chip, ErrorState, ListRow, Loading, PickChip, Screen, Section, Text, TextField, Toggle, usePullRefresh } from "@/ui";
 import { AgentModelsSection } from "./AgentModelsSection";
@@ -39,10 +42,13 @@ export function AgentDetailScreen({ route }: RootScreenProps<"AgentDetail">) {
   const approversQuery = useApprovers();
   const requestersQuery = useTrustedRequesters();
   const updateAgent = useUpdateAgent(id);
+  const updateSupervision = useUpdateAgentSupervision(id);
+  const supervisionAction = useAgentSupervisionAction(id);
   const replacePolicies = useReplaceAgentPolicies(id);
   const replaceRequesters = useReplaceTrustedRequesters();
 
   const [personaDraft, setPersonaDraft] = useState<string | null>(null);
+  const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
   const [enabledDraft, setEnabledDraft] = useState<boolean | null>(null);
   const [policiesDraft, setPoliciesDraft] = useState<Policy[] | null>(null);
   const [reqOpen, setReqOpen] = useState(false);
@@ -158,6 +164,59 @@ export function AgentDetailScreen({ route }: RootScreenProps<"AgentDetail">) {
         </Section>
 
         <AgentModelsSection agentId={page.agent.id} room={page.agent.room} />
+
+        <Section
+          title="Supervision & budget"
+          subtitle={page.agent.reportsTo ? `Reports to ${page.agent.reportsTo}` : "Reports directly to Owner (Home)"}
+        >
+          <View style={{ padding: spacing.md, gap: spacing.sm }}>
+            {(() => {
+              const g = budgetGauge(page.agent);
+              if (!g) return null;
+              return (
+                <Text variant="footnote" tone={g.tone === "brake" ? "danger" : g.tone === "warn" ? "warning" : "secondary"}>
+                  Budget: {g.label}
+                </Text>
+              );
+            })()}
+            <TextField
+              value={budgetDraft ?? (page.agent.budgetLimitCents != null ? (page.agent.budgetLimitCents / 100).toFixed(2) : "")}
+              onChangeText={setBudgetDraft}
+              placeholder="Uncapped (USD)"
+              keyboardType="decimal-pad"
+              accessibilityLabel="Budget cap in USD"
+            />
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
+              <Button
+                label="Save budget cap"
+                loading={updateSupervision.isPending}
+                onPress={() => {
+                  const clean = (budgetDraft ?? "").trim();
+                  if (!clean) {
+                    updateSupervision.mutate({ budgetLimitCents: null }, { onSuccess: () => setBudgetDraft(null) });
+                    return;
+                  }
+                  const parsed = Number(clean);
+                  if (!Number.isFinite(parsed) || parsed < 0) return;
+                  updateSupervision.mutate({ budgetLimitCents: Math.round(parsed * 100) }, { onSuccess: () => setBudgetDraft(null) });
+                }}
+              />
+              {page.agent.reportsTo ? (
+                <Button
+                  label="Take over"
+                  variant="secondary"
+                  loading={supervisionAction.isPending}
+                  onPress={() => supervisionAction.mutate({ action: "takeover" })}
+                />
+              ) : null}
+            </View>
+            {updateSupervision.error || supervisionAction.error ? (
+              <Text variant="footnote" tone="danger">
+                {(updateSupervision.error ?? supervisionAction.error)?.message}
+              </Text>
+            ) : null}
+          </View>
+        </Section>
 
         <Section
           title="Approval policies"

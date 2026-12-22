@@ -1,8 +1,9 @@
 //! Agents and approvals: the agents, the approval requests, and the owner's answers on them.
 
 use opensecond_api::agents::{
-    AgentChange, AgentList, AgentPage, AgentsPage, Approver, ApproverChange, ApproversPage,
-    NewAgent, PoliciesRequest, TrustedRequestersPage,
+    AgentChange, AgentList, AgentPage, AgentSupervisionActionRequest,
+    AgentSupervisionActionResponse, AgentSupervisionChange, AgentsPage, Approver, ApproverChange,
+    ApproversPage, NewAgent, PoliciesRequest, TrustedRequestersPage,
 };
 use opensecond_api::approvals::{
     ApprovalReply, ApprovalsPage, ApprovalsQuery, DecisionRequest, WithdrawRequest,
@@ -123,6 +124,33 @@ impl Client {
         policies: &PoliciesRequest,
     ) -> Result<AgentPage, Error> {
         exchange::json(self.put(&paths::agent_list(id, AgentList::Policies), policies)?)
+    }
+
+    /// Updates an agent's supervision hierarchy, budget, visibility, and escalation policy
+    /// (`PATCH /api/agents/{id}/supervision`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] when the transport fails or the server refuses the request.
+    pub fn update_agent_supervision(
+        &self,
+        id: &ConfiguredAgentId,
+        change: &AgentSupervisionChange,
+    ) -> Result<AgentPage, Error> {
+        exchange::json(self.patch(&paths::agent_supervision(id), change)?)
+    }
+
+    /// Executes a supervision action on an agent (`POST /api/agents/{id}/supervision/action`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] when the transport fails or the server refuses the request.
+    pub fn agent_supervision_action(
+        &self,
+        id: &ConfiguredAgentId,
+        request: &AgentSupervisionActionRequest,
+    ) -> Result<AgentSupervisionActionResponse, Error> {
+        exchange::json(self.post(&paths::agent_supervision_action(id), request)?)
     }
 
     /// Lists all configured external approvers (`GET /api/approvers`).

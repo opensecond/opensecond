@@ -207,7 +207,7 @@ export default defineConfig({
       output: {
         // Fewer tiny chunks and no hoisted imports of a lazy chunk's dependencies into the entry: both cost
         // bundle size (every file is compressed on its own) and buy nothing when chunks load from disk.
-        experimentalMinChunkSize: 2_000,
+        experimentalMinChunkSize: 4_000,
         hoistTransitiveImports: false,
         manualChunks(id) {
           if (id.includes("node_modules/@phosphor-icons/") || id.includes("virtual:phosphor-path")) return "vendor-icons";

@@ -119,6 +119,13 @@ export function AgentsScreen({ navigation }: RootScreenProps<"Agents">) {
   return (
     <Screen scroll {...pull}>
       <View style={{ gap: spacing.lg }}>
+        <ListRow
+          icon="git-network-outline"
+          title="Org chart & budgets"
+          subtitle="Manage reporting lines, budget caps, visibility, and escalations"
+          opens
+          onPress={() => navigation.navigate("TeamDrawer")}
+        />
         <Section
           title="Agents"
           count={agents.data.length}

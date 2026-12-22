@@ -88,6 +88,7 @@ vi.mock("./HomeParts", () => ({
     return <nav data-testid="home-dock" />;
   },
   HomeRowView: () => null,
+  TeamDrawerPill: () => null,
   WaitingPill: () => null,
 }));
 

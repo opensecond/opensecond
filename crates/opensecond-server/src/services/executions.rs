@@ -28,25 +28,31 @@ use opensecond_core::tree::RoomTree;
 
 use crate::convert::{room_from_api, room_to_api, task_from_api, task_to_api, timestamp_to_api};
 
+fn api_visibility_override(mode: Option<api::agents::AgentVisibilityMode>) -> VisibilityOverride {
+    match mode {
+        Some(api::agents::AgentVisibilityMode::HomeDirect) => VisibilityOverride::Pinned,
+        Some(api::agents::AgentVisibilityMode::TeamDrawer) => VisibilityOverride::Hidden,
+        Some(api::agents::AgentVisibilityMode::Auto) | None => VisibilityOverride::Auto,
+    }
+}
+
 /// Builds a tolerant [`SupervisionTree`] from the state's [`api::agents::AgentRow`] entries.
 pub(crate) fn build_agent_tree(agents: &[api::agents::AgentRow]) -> SupervisionTree {
     let inputs = agents.iter().map(|agent| SupervisedAgentInput {
         id: agent.id.as_str(),
-        reports_to: None,
+        reports_to: agent
+            .reports_to
+            .as_ref()
+            .map(api::ids::ConfiguredAgentId::as_str),
         role_tier: None,
-        visibility_override: VisibilityOverride::Auto,
+        visibility_override: api_visibility_override(agent.visibility_mode),
     });
     supervise::build_supervision_tree_for_state(inputs)
 }
 
 /// Builds a tolerant [`SupervisionTree`] from domain [`Agent`] records.
 pub(crate) fn build_agent_tree_from_core(agents: &[Agent]) -> SupervisionTree {
-    let inputs = agents.iter().map(|agent| SupervisedAgentInput {
-        id: agent.id.as_str(),
-        reports_to: None,
-        role_tier: None,
-        visibility_override: VisibilityOverride::Auto,
-    });
+    let inputs = agents.iter().map(supervise::agent_to_supervise_input);
     supervise::build_supervision_tree_for_state(inputs)
 }
 

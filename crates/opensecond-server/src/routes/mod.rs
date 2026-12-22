@@ -495,6 +495,8 @@ fn agent_and_plugin_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
         .routes(routes!(agents::accounts))
         .routes(routes!(agents::policies))
         .routes(routes!(agents::exemptions, agents::replace_exemptions))
+        .routes(routes!(agents::supervision))
+        .routes(routes!(agents::supervision_action))
         .routes(routes!(agents_inbound::inbound))
         .routes(routes!(agents_inbound::notes))
         .routes(routes!(agents_inbound::slack_action))

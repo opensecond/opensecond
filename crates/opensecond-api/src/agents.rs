@@ -103,6 +103,197 @@ fn default_home_space() -> i64 {
     1
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
+
+/// Calm UI placement mode for an agent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum AgentVisibilityMode {
+    /// Direct reports appear on Home; nested agents stay tucked in their lead's drawer unless
+    /// escalated.
+    #[default]
+    Auto,
+    /// Pin the agent directly to Home even if it reports to another agent.
+    HomeDirect,
+    /// Keep the agent tucked in its lead's team drawer unless escalated.
+    TeamDrawer,
+}
+
+/// Escalation routing policy for an agent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum AgentEscalationPolicy {
+    /// Escalate to the direct manager first, reaching the owner when blocked or on hard brakes.
+    #[default]
+    OneHop,
+    /// Escalate directly to the human owner.
+    DirectOwner,
+    /// Escalate only to the manager unless a hard brake or safety floor fires.
+    ManagerOnly,
+}
+
+/// Budget brake status computed from parent-to-child rolled-up spend.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum BudgetBrakeStatus {
+    /// Spend is below 80% of the cap (or uncapped).
+    #[default]
+    Ok,
+    /// Spend reached 80%–99% of the cap.
+    SoftWarn,
+    /// Spend reached or exceeded 100% of the cap.
+    HardBrake,
+}
+
+/// Organizational tier of an agent inside the supervision tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum AgentRoleTier {
+    /// Executive coordinator reporting directly to the owner.
+    Chief,
+    /// Domain lead managing specialists and delegated subtrees.
+    Lead,
+    /// Focused specialist reporting to a manager agent.
+    Specialist,
+}
+
+/// Parent-to-child rolled-up budget summary for one agent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentBudgetSummary {
+    /// Configured budget limit in USD cents (`None` = uncapped).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_cents: Option<u64>,
+    /// Own accumulated spend in USD cents.
+    pub own_spent_cents: u64,
+    /// Rolled-up spend including all descendants in USD cents.
+    pub subtree_spent_cents: u64,
+    /// Integer utilization percentage (`0..=999`), or `None` when uncapped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utilization_pct: Option<u32>,
+    /// Brake state (`ok`, `soft_warn`, `hard_brake`).
+    #[serde(default)]
+    pub brake: BudgetBrakeStatus,
+}
+
+/// Per-agent live work summary and org counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentWorkSummary {
+    /// Items needing owner attention (`needs_you`).
+    pub needs_you: u32,
+    /// Items shown directly on Home (`home_direct`).
+    pub home_direct: u32,
+    /// Items tucked in a team drawer (`team_drawer`).
+    pub team_drawer: u32,
+    /// Escalated items or active escalation flags.
+    pub escalated: u32,
+    /// Actively running or queued items.
+    pub active: u32,
+    /// Immediate direct reports beneath this agent.
+    pub direct_reports: u32,
+    /// Total descendants beneath this agent.
+    pub descendants: u32,
+}
+
+/// `PATCH /api/agents/{id}/supervision`: update hierarchy, budget, visibility, and escalation
+/// policy with cycle and depth validation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct AgentSupervisionChange {
+    /// New manager agent id, or `null` to report directly to the owner / Home.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub reports_to: Patch<ConfiguredAgentId>,
+    /// New execution budget cap in USD cents, or `null` for uncapped.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<u64>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub budget_limit_cents: Patch<u64>,
+    /// Updated own accumulated spend in USD cents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub budget_spent_cents: Option<u64>,
+    /// Updated calm UI visibility mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub visibility_mode: Option<AgentVisibilityMode>,
+    /// Updated escalation routing policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub escalation_policy: Option<AgentEscalationPolicy>,
+    /// Enables or pauses the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub enabled: Option<bool>,
+}
+
+/// Action to execute on a supervised agent (`POST /api/agents/{id}/supervision/action`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum AgentSupervisionAction {
+    /// Pause the agent (refused for `main`).
+    Pause,
+    /// Resume the agent and clear any active escalation note.
+    Resume,
+    /// Route an escalation according to the agent's policy, manager state, and budget brakes.
+    Escalate,
+    /// Promote the agent directly to the owner (`reportsTo = null`), resume it, and clear any
+    /// escalation note.
+    Takeover,
+    /// Clear the active escalation note without changing hierarchy or pause state.
+    Resolve,
+}
+
+/// Request body for `POST /api/agents/{id}/supervision/action`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct AgentSupervisionActionRequest {
+    /// Action to perform.
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub action: AgentSupervisionAction,
+    /// Optional concise reason (used for `escalate`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 500)))]
+    pub reason: Option<String>,
+}
+
+/// Response body for `POST /api/agents/{id}/supervision/action`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentSupervisionActionResponse {
+    /// The updated agent page.
+    pub agent: AgentPage,
+    /// Escalation target (`human:owner` or `agent:<id>`), when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalation_target: Option<String>,
+    /// Whether this action woke the human owner.
+    #[serde(default)]
+    pub wakes_human: bool,
+    /// Ordered principal lineage from the agent upward.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lineage: Vec<String>,
+}
+
 /// An agent, as lists show it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -148,6 +339,39 @@ pub struct Agent {
     /// How many of its requests wait on an answer.
     #[serde(default)]
     pub pending_approvals: u32,
+    /// Optional manager agent id; `None` reports directly to the owner / Home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reports_to: Option<ConfiguredAgentId>,
+    /// Optional execution budget limit in USD cents; `None` means uncapped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_limit_cents: Option<u64>,
+    /// Accumulated own spend in USD cents.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub budget_spent_cents: u64,
+    /// Calm UI placement mode (`auto`, `home_direct`, `team_drawer`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility_mode: Option<AgentVisibilityMode>,
+    /// Escalation routing policy (`one_hop`, `direct_owner`, `manager_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalation_policy: Option<AgentEscalationPolicy>,
+    /// Optional concise escalation note while awaiting owner attention.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalation_note: Option<String>,
+    /// Computed organizational tier in the supervision tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_tier: Option<AgentRoleTier>,
+    /// Computed depth under the human root (`1` = direct report).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<u32>,
+    /// Canonical attention surface computed by `opensecond-supervise`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<crate::execution::AttentionSurface>,
+    /// Top-level branch lead hosting the drawer when tucked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawer_lead: Option<String>,
+    /// Computed rolled-up budget summary for this agent and its descendants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<AgentBudgetSummary>,
 }
 
 impl Agent {
@@ -247,6 +471,22 @@ pub struct NewAgent {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub worker_shell: bool,
+    /// Optional manager agent id; `None` reports directly to the owner / Home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub reports_to: Option<ConfiguredAgentId>,
+    /// Optional execution budget limit in USD cents; `None` means uncapped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub budget_limit_cents: Option<u64>,
+    /// Calm UI placement mode (`auto` when omitted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub visibility_mode: Option<AgentVisibilityMode>,
+    /// Escalation routing policy (`one_hop` when omitted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub escalation_policy: Option<AgentEscalationPolicy>,
 }
 
 fn enabled() -> bool {
@@ -317,6 +557,33 @@ pub struct AgentChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub principal_kind: Option<AgentPrincipalKind>,
+    /// New manager agent id, or `null` to report directly to the owner / Home.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub reports_to: Patch<ConfiguredAgentId>,
+    /// New execution budget limit in USD cents, or `null` for uncapped.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<u64>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub budget_limit_cents: Patch<u64>,
+    /// Updated own accumulated spend in USD cents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub budget_spent_cents: Option<u64>,
+    /// Updated calm UI placement mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub visibility_mode: Option<AgentVisibilityMode>,
+    /// Updated escalation routing policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub escalation_policy: Option<AgentEscalationPolicy>,
+    /// Optional concise escalation note, or `null` to clear it.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub escalation_note: Patch<String>,
 }
 
 /// One conversation an agent is in.
@@ -795,6 +1062,36 @@ pub struct AgentRow {
     /// Branch lead whose team drawer hosts this agent when tucked. Left out by older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawer_lead: Option<String>,
+    /// Optional manager agent id; `None` reports directly to the owner / Home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reports_to: Option<ConfiguredAgentId>,
+    /// Computed organizational tier in the supervision tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_tier: Option<AgentRoleTier>,
+    /// Computed depth under the human root (`1` = direct report).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<u32>,
+    /// Calm UI placement mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility_mode: Option<AgentVisibilityMode>,
+    /// Escalation routing policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalation_policy: Option<AgentEscalationPolicy>,
+    /// Optional concise escalation note while awaiting owner intervention.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalation_note: Option<String>,
+    /// Optional execution budget limit in USD cents; `None` means uncapped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_limit_cents: Option<u64>,
+    /// Accumulated own spend in USD cents.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub budget_spent_cents: u64,
+    /// Computed rolled-up budget summary for this agent and its descendants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<AgentBudgetSummary>,
+    /// Per-agent live work summary and descendant counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_summary: Option<AgentWorkSummary>,
 }
 
 #[cfg(test)]
@@ -1003,5 +1300,43 @@ mod tests {
         .unwrap();
         assert_eq!(row.home_space, 2);
         assert_eq!(row.principal_kind, AgentPrincipalKind::InternalSpecialist);
+    }
+
+    #[test]
+    fn supervision_fields_round_trip_and_patch_cleanly() {
+        let change: AgentSupervisionChange = serde_json::from_value(json!({
+            "reportsTo": null,
+            "budgetLimitCents": 5000,
+            "visibilityMode": "home_direct",
+            "escalationPolicy": "manager_only"
+        }))
+        .unwrap();
+        assert_eq!(change.reports_to, Patch::Clear);
+        assert_eq!(change.budget_limit_cents, Patch::Set(5_000));
+        assert_eq!(
+            change.visibility_mode,
+            Some(AgentVisibilityMode::HomeDirect)
+        );
+        assert_eq!(
+            change.escalation_policy,
+            Some(AgentEscalationPolicy::ManagerOnly)
+        );
+        assert_eq!(
+            serde_json::to_value(&change).unwrap(),
+            json!({
+                "reportsTo": null,
+                "budgetLimitCents": 5000,
+                "visibilityMode": "home_direct",
+                "escalationPolicy": "manager_only"
+            })
+        );
+
+        let action: AgentSupervisionActionRequest = serde_json::from_value(json!({
+            "action": "escalate",
+            "reason": "Blocked on credentials"
+        }))
+        .unwrap();
+        assert_eq!(action.action, AgentSupervisionAction::Escalate);
+        assert_eq!(action.reason.as_deref(), Some("Blocked on credentials"));
     }
 }

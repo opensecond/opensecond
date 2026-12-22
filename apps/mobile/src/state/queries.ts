@@ -7,6 +7,8 @@ import {
   type AcpRegistryQuery,
   type AgentBrainWrite,
   type AgentChange,
+  type AgentSupervisionActionRequest,
+  type AgentSupervisionChange,
   type ApprovalsQuery,
   type Approver,
   type ApproverChange,
@@ -1152,6 +1154,42 @@ export function useUpdateAgent(id: string) {
     mutationFn: (change: AgentChange) => api.agents.update(id, change),
     onSuccess: (page) => {
       client.setQueryData(queryKeys.agent(id), page);
+    },
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.agents }),
+        client.invalidateQueries({ queryKey: queryKeys.agent(id) }),
+        client.invalidateQueries({ queryKey: queryKeys.allStates }),
+      ]);
+    },
+  });
+}
+
+/** Updates an agent's supervision hierarchy, budget, visibility, and escalation policy. */
+export function useUpdateAgentSupervision(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (change: AgentSupervisionChange) => api.agents.updateSupervision(id, change),
+    onSuccess: (page) => {
+      client.setQueryData(queryKeys.agent(id), page);
+    },
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.agents }),
+        client.invalidateQueries({ queryKey: queryKeys.agent(id) }),
+        client.invalidateQueries({ queryKey: queryKeys.allStates }),
+      ]);
+    },
+  });
+}
+
+/** Runs a supervision action (pause, resume, escalate, takeover, resolve) on an agent. */
+export function useAgentSupervisionAction(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (request: AgentSupervisionActionRequest) => api.agents.supervisionAction(id, request),
+    onSuccess: (reply) => {
+      client.setQueryData(queryKeys.agent(id), reply.agent);
     },
     onSettled: async () => {
       await Promise.all([

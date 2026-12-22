@@ -44,6 +44,18 @@ pub(crate) struct Model {
     pub(crate) home_space: i64,
     /// Principal classification (`internal_specialist` or `external_principal`).
     pub(crate) principal_kind: String,
+    /// Optional supervisor agent id; `None` means it reports directly to the owner.
+    pub(crate) reports_to: Option<String>,
+    /// Optional execution budget limit in USD cents; `None` means uncapped.
+    pub(crate) budget_limit_cents: Option<i64>,
+    /// Accumulated own spend in USD cents.
+    pub(crate) budget_spent_cents: i64,
+    /// Calm UI placement mode (`auto`, `home_direct`, or `team_drawer`).
+    pub(crate) visibility_mode: String,
+    /// Escalation routing policy (`one_hop`, `direct_owner`, or `manager_only`).
+    pub(crate) escalation_policy: String,
+    /// Optional concise escalation note while awaiting owner intervention.
+    pub(crate) escalation_note: Option<String>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

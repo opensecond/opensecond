@@ -23,9 +23,10 @@ pub(crate) use id::is_slug;
 pub use crate::compute::{AgentPrincipalKind, PrincipalKind};
 pub use accounts::{ACCOUNT_ENV_PREFIX, AgentAccount, validate_accounts};
 pub use agent::{
-    Agent, Currency, DEFAULT_NAME, DEFAULT_PRINCIPAL, NAME_MAX, PERSONA_MAX,
-    PRINCIPAL_EXTERNAL_PRINCIPAL, PRINCIPAL_INTERNAL_SPECIALIST, PRINCIPAL_MAX, SpendCap,
-    check_delete, parse_principal_kind, principal_kind_as_str,
+    Agent, Currency, DEFAULT_NAME, DEFAULT_PRINCIPAL, ESCALATION_NOTE_MAX, EscalationPolicy,
+    NAME_MAX, PERSONA_MAX, PRINCIPAL_EXTERNAL_PRINCIPAL, PRINCIPAL_INTERNAL_SPECIALIST,
+    PRINCIPAL_MAX, SpendCap, VisibilityMode, check_delete, parse_principal_kind,
+    principal_kind_as_str,
 };
 pub use channel::{Channel, ChannelKind, validate_channels};
 pub use error::AgentError;

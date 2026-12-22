@@ -71,6 +71,125 @@ function stateOf(room: RoomRow, waiting: number, agent?: AgentRow): CastState {
   return "idle";
 }
 
+/** Whether an agent stays calmly visible on Home (`needs_you` or `home_direct`). */
+export function isCalmHomeAgent(agent: AgentRow): boolean {
+  if (agent.surface === "team_drawer") return false;
+  if (agent.surface === "needs_you" || agent.surface === "home_direct") return true;
+  if (agent.reportsTo && agent.visibilityMode !== "home_direct") return false;
+  return true;
+}
+
+/** Formats integer USD cents as `$12.50`. */
+export function formatUsdCents(cents: number): string {
+  const safe = Number.isFinite(cents) ? Math.max(0, Math.round(cents)) : 0;
+  return `$${(safe / 100).toFixed(2)}`;
+}
+
+/** Rolled-up budget gauge descriptor for an agent row or Team drawer card. */
+export function budgetGauge(
+  agent: Pick<AgentRow, "budget" | "budgetLimitCents" | "budgetSpentCents">,
+): { label: string; pct: number; tone: "ok" | "warn" | "brake" } | null {
+  const limit = agent.budget?.limitCents ?? agent.budgetLimitCents ?? null;
+  const spent = agent.budget?.subtreeSpentCents ?? agent.budgetSpentCents ?? 0;
+  if (limit === null && spent === 0) return null;
+  if (limit === null) return { label: `${formatUsdCents(spent)} spent · Uncapped`, pct: 0, tone: "ok" };
+  const rawPct = agent.budget?.utilizationPct ?? (limit === 0 ? (spent > 0 ? 100 : 0) : Math.floor((spent * 100) / limit));
+  const brake = agent.budget?.brake ?? (rawPct >= 100 ? "hard_brake" : rawPct >= 80 ? "soft_warn" : "ok");
+  const tone = brake === "hard_brake" ? "brake" : brake === "soft_warn" ? "warn" : "ok";
+  return { label: `${formatUsdCents(spent)} / ${formatUsdCents(limit)} (${rawPct}%)`, pct: Math.min(100, Math.max(0, rawPct)), tone };
+}
+
+/** Summary of tucked agents and budget alerts for the calm Team drawer pill. */
+export function teamDrawerSummary(state: OpenSecondState | undefined): {
+  total: number;
+  tucked: number;
+  warnings: number;
+  brakes: number;
+} {
+  const agents = state?.agents ?? [];
+  let tucked = 0;
+  let warnings = 0;
+  let brakes = 0;
+  for (const agent of agents) {
+    if (!isCalmHomeAgent(agent)) tucked += 1;
+    if (agent.budget?.brake === "hard_brake") brakes += 1;
+    else if (agent.budget?.brake === "soft_warn") warnings += 1;
+  }
+  return { total: agents.length, tucked, warnings, brakes };
+}
+
+export interface OrgTreeNode {
+  agent: AgentRow;
+  depth: number;
+  children: OrgTreeNode[];
+  managerCandidates: AgentRow[];
+}
+
+function subtreeIds(agents: readonly AgentRow[], rootId: string): Set<string> {
+  const excluded = new Set<string>([rootId]);
+  const children = new Map<string, string[]>();
+  for (const agent of agents) {
+    if (!agent.reportsTo) continue;
+    const list = children.get(agent.reportsTo) ?? [];
+    list.push(agent.id);
+    children.set(agent.reportsTo, list);
+  }
+  const stack = [rootId];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    for (const child of children.get(cur) ?? []) {
+      if (!excluded.has(child)) {
+        excluded.add(child);
+        stack.push(child);
+      }
+    }
+  }
+  return excluded;
+}
+
+/** Cycle-safe manager -> direct-report hierarchy ordered with `main` first. */
+export function buildOrgTree(agents: readonly AgentRow[]): OrgTreeNode[] {
+  const byId = new Map(agents.map((a) => [a.id, a]));
+  const byParent = new Map<string | null, AgentRow[]>();
+  for (const agent of agents) {
+    const parentId = agent.reportsTo && agent.reportsTo !== agent.id && byId.has(agent.reportsTo) ? agent.reportsTo : null;
+    const list = byParent.get(parentId) ?? [];
+    list.push(agent);
+    byParent.set(parentId, list);
+  }
+  const sortAgents = (list: AgentRow[]) =>
+    list.sort((a, b) => Number(b.id === "main") - Number(a.id === "main") || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const seen = new Set<string>();
+  const build = (parentId: string | null, depth: number): OrgTreeNode[] => {
+    const out: OrgTreeNode[] = [];
+    for (const agent of sortAgents([...(byParent.get(parentId) ?? [])])) {
+      if (seen.has(agent.id)) continue;
+      seen.add(agent.id);
+      const excluded = subtreeIds(agents, agent.id);
+      out.push({
+        agent,
+        depth,
+        children: build(agent.id, depth + 1),
+        managerCandidates: sortAgents(agents.filter((c) => !excluded.has(c.id))),
+      });
+    }
+    return out;
+  };
+  const roots = build(null, 0);
+  for (const agent of sortAgents([...agents])) {
+    if (seen.has(agent.id)) continue;
+    seen.add(agent.id);
+    const excluded = subtreeIds(agents, agent.id);
+    roots.push({
+      agent,
+      depth: 0,
+      children: build(agent.id, 1),
+      managerCandidates: sortAgents(agents.filter((c) => !excluded.has(c.id))),
+    });
+  }
+  return roots;
+}
+
 /** The rows the home list shows, for `space` (null: every Space), teammates first. */
 export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<number>, space: number | null = null): HomeRow[] {
   if (!state) return [];
@@ -83,8 +202,16 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
   const split = splitAgentRooms(all, agents);
 
   const row = (room: RoomRow, role: CastRole | null, agent?: AgentRow): HomeRow => {
-    const waiting = needs.get(room.id) ?? 0;
+    const brake = agent?.budget?.brake === "hard_brake";
+    const escalated = Boolean(agent?.escalationNote) || Boolean(brake);
+    const waiting = Math.max(needs.get(room.id) ?? 0, escalated ? 1 : 0);
     const kind = role ? "teammate" : "channel";
+    const descendants = agent?.workSummary?.descendants ?? 0;
+    const basePreview = roomPreview(room);
+    const preview =
+      waiting === 0 && descendants > 0 && !room.busy
+        ? `${descendants} ${descendants === 1 ? "report" : "reports"}${basePreview ? ` · ${basePreview}` : ""}`
+        : basePreview;
     return {
       key: `${kind}:${room.id}`,
       room: room.id,
@@ -93,10 +220,16 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
       role,
       icon: role ? null : (room.notifications?.icon ?? null),
       state: stateOf(room, waiting, agent),
-      preview: roomPreview(room),
+      preview,
       waiting,
       waitingPreview:
-        waiting > 0 ? shortWaiting(room.ask ?? (agent && agent.pendingApprovals > 0 ? "An approval waits on you" : null)) : null,
+        waiting > 0
+          ? shortWaiting(
+              agent?.escalationNote ??
+                (brake ? "Budget brake reached" : room.ask) ??
+                (agent && agent.pendingApprovals > 0 ? "An approval waits on you" : null),
+            )
+          : null,
       unread: room.unread,
       lastAt: room.lastAt ?? null,
       space: room.space ?? null,
@@ -106,9 +239,9 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
   const main = all.find((r) => r.id === mainId);
   const teammates: HomeRow[] = [
     ...(main ? [row({ ...main, name: assistantName(state) }, "lead")] : []),
-    ...split.agents.map(({ room, agent }) =>
-      row({ ...room, name: visible(agent.name) }, castRoleFor({ id: agent.id, name: agent.name }), agent),
-    ),
+    ...split.agents
+      .filter(({ agent }) => isCalmHomeAgent(agent))
+      .map(({ room, agent }) => row({ ...room, name: visible(agent.name) }, castRoleFor({ id: agent.id, name: agent.name }), agent)),
   ];
   const channels = split.rooms
     .filter((r) => r.id !== mainId && !isArchived(r) && !isTaskThread(r) && (r.active || r.unread > 0 || (needs.get(r.id) ?? 0) > 0))
