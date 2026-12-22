@@ -4,12 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Image, Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { DirectoryError, type DirectoryMachine } from "@/account/directory";
+import { DirectoryError, preferredRelayUrl, type DirectoryMachine } from "@/account/directory";
 import { OPENSECOND_DOWNLOAD_URL } from "@/config";
 import { ChoiceRow, FieldLabel, FootNote, GroupCard, IconTile, PageLightSwitch, warmSurfaces } from "@/features/auth/WarmParts";
 import { inBackground, logError } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
-import { accountDirectory, liteStore, sessionStore } from "@/services";
+import { accountDirectory, liteStore, mobileTransport, sessionStore } from "@/services";
 import { useSession } from "@/state/hooks";
 import { queryKeys } from "@/state/query";
 import { needsSignIn } from "@/state/session";
@@ -124,6 +124,17 @@ function AccountMachines({ reason }: { reason?: "setupEnvironment" | "startLite"
       liteStore.getState().enterLiteMode();
     }
   }, [reason, sessionStatus]);
+
+  // Keep the paired Home's relay route in sync with the regional gateway reported by the directory.
+  useEffect(() => {
+    if (!paired || !machines.data) return;
+    const found = machines.data.find((m) => m.id === paired);
+    if (!found) return;
+    const target = preferredRelayUrl(found);
+    if (target) {
+      inBackground(mobileTransport.syncRelayUrl(found.id, target), "AccountScreen: sync relay url");
+    }
+  }, [paired, machines.data]);
 
   // The directory says the account's sign-in is over: sign out of the account (never of a machine). A busy directory
   // (429, 503) is only "try again later".

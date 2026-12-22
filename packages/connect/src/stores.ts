@@ -1,5 +1,6 @@
 import { defaultRandomBytes, type RandomBytes } from "./bytes";
 import { decodeBase64Url, encodeBase64Url } from "./encoding";
+import { parseRelayUrl } from "./hosts";
 import type { RouteList } from "./probe";
 import type { TicketStore } from "./relay/transport";
 import type { RelayTicket } from "./sealed/record";
@@ -137,6 +138,8 @@ export interface RelayStore {
   getTicketStore(): TicketStore;
   saveRouteList(list: RouteList, explicitUrls?: readonly string[]): Promise<void>;
   saveRelayPin(machineId: string, publicKey: Uint8Array, relayUrl: string, explicitUrls?: readonly string[]): Promise<void>;
+  /** Updates the stored relay route to `relayUrl` (preserving direct routes); returns true if changed. */
+  setRelayUrl(relayUrl: string): Promise<boolean>;
   clear(): Promise<void>;
 }
 
@@ -265,6 +268,24 @@ export function createRelayStore(storage: KeyValueStorage, storageKey: string): 
     await persist(state);
   }
 
+  async function setRelayUrl(relayUrl: string): Promise<boolean> {
+    await load();
+    const parsed = parseRelayUrl(relayUrl);
+    if (!parsed) return false;
+    if (state.machineId !== null && parsed.machineId !== state.machineId) return false;
+    const existingRelays = state.routes.filter((r) => isRelayRoute(r));
+    if (existingRelays.length === 1 && existingRelays[0]!.url === parsed.url) {
+      return false;
+    }
+    const directRoutes = state.routes.filter((r) => !isRelayRoute(r));
+    state = {
+      ...state,
+      routes: [...directRoutes, { kind: "relay", url: parsed.url, label: null, up: true, explicit: true }],
+    };
+    await persist(state);
+    return true;
+  }
+
   async function clear(): Promise<void> {
     state = emptyRelayState();
     loaded = true;
@@ -279,6 +300,7 @@ export function createRelayStore(storage: KeyValueStorage, storageKey: string): 
     getTicketStore: () => ticketStore,
     saveRouteList,
     saveRelayPin,
+    setRelayUrl,
     clear,
   };
 }

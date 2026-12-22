@@ -105,6 +105,21 @@ export class KnownRoutes {
     this.holdDowns.clear();
   }
 
+  /** Replaces relay candidates with the single authoritative regional relay URL while keeping direct routes intact. */
+  setRelayRoute(relayUrl: string): boolean {
+    const existingRelays = Array.from(this.routes.values()).filter((r) => isRelayRoute(r));
+    if (existingRelays.length === 1 && existingRelays[0]!.url === relayUrl) {
+      return false;
+    }
+    for (const prev of existingRelays) {
+      this.routes.delete(prev.url);
+      this.holdDowns.delete(prev.url);
+    }
+    this.routes.set(relayUrl, { kind: "relay", url: relayUrl, label: null, up: true, explicit: true });
+    this.holdDowns.delete(relayUrl);
+    return true;
+  }
+
   isHeldDown(url: string, nowMs: number): boolean {
     const state = this.holdDowns.get(url);
     return state !== undefined && state.untilMs > nowMs;

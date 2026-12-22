@@ -228,6 +228,10 @@ export interface AccountLinkedMachine {
   role?: string;
   /** For a Device, the Home it joined. */
   homeMachineId?: string | null;
+  /** Public base URL of the regional gateway currently holding this machine's uplink. */
+  gatewayUrl?: string | null;
+  /** Region / box identifier of the regional gateway currently holding this machine's uplink. */
+  region?: string | null;
 }
 
 export type AccountSignInProvider = "apple" | "google" | "github" | "email";

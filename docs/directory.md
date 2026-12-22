@@ -171,12 +171,35 @@ The signature covers `opensecond unlink v1` over the id, `relayDomain` and `time
 must be the one `publicKey` gives, and `relayDomain` the directory's own (400 `bad-request`
 otherwise). 204, and the uplink is closed with 4403.
 
+## GET /v1/gateways
+
+Public (unauthenticated) discovery list of configured regional relay gateways:
+
+```json
+{
+  "gateways": [
+    { "region": "us-east", "url": "https://us-east.relay.example.org" },
+    { "region": "eu-central", "url": "https://eu-central.relay.example.org" }
+  ]
+}
+```
+
+When no regional gateways are configured (single-node relay), `gateways` is `[]`.
+When a linked machine is connected to a gateway whose `--box` matches a configured `region`,
+`GET /v1/machines` sets `gatewayUrl`, `region`, and `relayUrl` to that regional gateway;
+otherwise `gatewayUrl` and `region` are omitted and `relayUrl` falls back to the directory's
+relay domain.
+
 ## Between gateways and the directory
 
 Gateways look ids up and receive unlinks over an internal interface. It listens only on a
-private address (`OPENSECOND_RELAY_INTERNAL_LISTEN`, for `--role directory`), or is an in-process
-channel when both run in one process (`--role all`). It is not part of this API and can change
-with the relay's own version.
+private address (`OPENSECOND_RELAY_INTERNAL_LISTEN`, for `--role directory` or `--role all`),
+or is an in-process channel when both run in one process (`--role all` without
+`OPENSECOND_RELAY_INTERNAL_LISTEN`). Remote gateways connect via
+`OPENSECOND_RELAY_DIRECTORY_INTERNAL` (supporting `http://` and `https://`, optional
+`OPENSECOND_RELAY_DIRECTORY_INTERNAL_CA`, and optional shared bearer secret via
+`OPENSECOND_RELAY_INTERNAL_SECRET` or `OPENSECOND_RELAY_INTERNAL_SECRET_FILE`). It is not part
+of this API and can change with the relay's own version.
 
 ## Running the directory
 
@@ -190,7 +213,11 @@ flag with a variable:
 | `OPENSECOND_RELAY_ROLE` | `all` | what the process runs: `all`, `gateway` or `directory` |
 | `OPENSECOND_RELAY_DOMAIN` | (required) | the relay domain statements must name |
 | `OPENSECOND_RELAY_LISTEN` | `[::]:443` with TLS, `127.0.0.1:18980` without | the address to serve on |
-| `OPENSECOND_RELAY_INTERNAL_LISTEN` | none | `--role directory`: the private address of its interface for gateways |
+| `OPENSECOND_RELAY_INTERNAL_LISTEN` | none | `--role directory` or `--role all`: the private address of its interface for gateways |
+| `OPENSECOND_RELAY_INTERNAL_SECRET` | none | shared bearer secret authenticating the internal interface (or use `OPENSECOND_RELAY_INTERNAL_SECRET_FILE`) |
+| `OPENSECOND_RELAY_INTERNAL_SECRET_FILE` | none | file containing the shared bearer secret |
+| `OPENSECOND_RELAY_DIRECTORY_INTERNAL_CA` | none | `--role gateway`: optional PEM CA file for HTTPS `--directory-internal` |
+| `OPENSECOND_RELAY_GATEWAYS` | none | comma-separated `REGION=URL` entries advertised on `GET /v1/gateways` and resolved from `held_by` |
 | `OPENSECOND_RELAY_DATABASE` | `directory.db` | the directory's SQLite file |
 | `OPENSECOND_RELAY_ACCOUNT_CAP` | `5` | machines an account may link |
 | `OPENSECOND_RELAY_CLERK_ISSUER` | (required) | Clerk's issuer, exactly as `iss` carries it |

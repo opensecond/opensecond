@@ -16,10 +16,16 @@ export const AccountAuthContext = createContext<AccountAuthState>({
 });
 
 let registeredTokenGetter: (() => Promise<string | null>) | null = null;
+let registeredDirectoryTokenGetter: (() => Promise<string | null>) | null = null;
 
 /** Registers the active account Bearer token getter (used only by ClerkAccountProvider when Clerk is enabled). */
 export function registerAccountTokenGetter(getter: (() => Promise<string | null>) | null): void {
   registeredTokenGetter = getter;
+}
+
+/** Registers the directory-template Bearer token getter (used only by ClerkAccountProvider when Clerk is enabled). */
+export function registerDirectoryTokenGetter(getter: (() => Promise<string | null>) | null): void {
+  registeredDirectoryTokenGetter = getter;
 }
 
 /** Reads the current account Bearer JWT for stateless Ember Lite requests; null when signed out or Clerk is off. */
@@ -27,6 +33,17 @@ export async function getAccountBearerToken(): Promise<string | null> {
   if (!registeredTokenGetter) return null;
   try {
     const token = await registeredTokenGetter();
+    return token && token.trim() !== "" ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Reads a directory-template Bearer JWT for background regional gateway resolution; null when signed out or Clerk is off. */
+export async function getDirectoryBearerToken(): Promise<string | null> {
+  if (!registeredDirectoryTokenGetter) return null;
+  try {
+    const token = await registeredDirectoryTokenGetter();
     return token && token.trim() !== "" ? token : null;
   } catch {
     return null;

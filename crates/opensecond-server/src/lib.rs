@@ -241,11 +241,13 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     // Through the relay, when one is set: the uplink, and sealed sessions served with the same
     // router as on TCP.
     let relaying = match &config.relay {
-        Some(relay) => sealed::start(
+        Some(relay) => sealed::start_with_options(
             &state,
             relay,
             config.relay_ca.as_deref(),
             config.request_timeout,
+            config.relay_region.as_deref(),
+            config.directory_url.as_deref(),
         )
         .map_err(RunError::Relay)?,
         None => Vec::new(),

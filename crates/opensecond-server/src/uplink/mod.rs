@@ -9,13 +9,14 @@
 
 mod connection;
 mod handle;
+mod select;
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use opensecond_api::relay::{CloseCode, CloseReason};
-use opensecond_identity::{MachineName, SecretKey};
+use opensecond_identity::{Host, MachineName, RelayDomain, SecretKey};
 use tokio::sync::mpsc;
 use tokio_util::compat::Compat;
 use tokio_util::sync::CancellationToken;
@@ -23,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 pub(crate) use connection::tls_config;
 use connection::{Failure, connect, is_normal, relay_code};
 pub(crate) use handle::{Retirer, UplinkHandle};
+pub(crate) use select::probe_http_client;
 
 use crate::config::RelayUplink;
 
@@ -34,6 +36,10 @@ pub(crate) struct Accepted {
     pub(crate) stream: u32,
     /// The connection it came on, where its mark goes.
     pub(crate) uplink: UplinkHandle,
+    /// The relay domain of the gateway carrying this stream.
+    pub(crate) relay_domain: RelayDomain,
+    /// The relay host of the gateway carrying this stream (bound into the sealed prologue).
+    pub(crate) relay_host: Host,
 }
 
 /// How a connection ended.
@@ -52,9 +58,13 @@ pub(crate) enum Outcome {
 /// What dials the relay, and as whom.
 pub(crate) struct Uplink {
     pub(crate) relay: RelayUplink,
+    pub(crate) directory_base: Option<url::Url>,
+    pub(crate) relay_region: Option<String>,
+    pub(crate) probe_http: Option<reqwest::Client>,
     pub(crate) tls: Option<Arc<rustls::ClientConfig>>,
     pub(crate) key: SecretKey,
     pub(crate) name: MachineName,
+    pub(crate) on_connected: Option<Arc<dyn Fn(RelayDomain, Host) + Send + Sync>>,
 }
 
 /// A random wait in `0..=max`.
@@ -96,6 +106,38 @@ fn wait_after(code: u16, reason: Option<&CloseReason>, failing: u32) -> Duration
 }
 
 impl Uplink {
+    async fn choose_gateway(
+        &self,
+        prefer_fallback_once: &mut bool,
+        stop: &CancellationToken,
+    ) -> Option<select::SelectedGateway> {
+        if *prefer_fallback_once {
+            *prefer_fallback_once = false;
+            return Some(select::SelectedGateway {
+                uplink: self.relay.clone(),
+                region: None,
+                rtt: None,
+            });
+        }
+        if let (Some(http), Some(directory_base)) = (&self.probe_http, &self.directory_base) {
+            return tokio::select! {
+                picked = select::select_gateway(
+                    http,
+                    &self.relay,
+                    directory_base,
+                    self.relay_region.as_deref(),
+                    select::PROBE_TIMEOUT,
+                ) => Some(picked),
+                () = stop.cancelled() => None,
+            };
+        }
+        Some(select::SelectedGateway {
+            uplink: self.relay.clone(),
+            region: None,
+            rtt: None,
+        })
+    }
+
     /// Keeps a connection to the relay until `stop`: streams go to `accepted`, and the current
     /// connection is the one `retirer` uses.
     pub(crate) async fn keep_connected(
@@ -106,15 +148,31 @@ impl Uplink {
     ) {
         let mut failing = 0_u32;
         let mut wait = Duration::ZERO;
+        let mut prefer_fallback_once = false;
         loop {
             tokio::select! {
                 () = tokio::time::sleep(wait) => {}
                 () = stop.cancelled() => return,
             }
-            let connected = connect(&self.relay, self.tls.as_ref(), &self.key, &self.name).await;
+            let Some(selected) = self.choose_gateway(&mut prefer_fallback_once, &stop).await else {
+                return;
+            };
+            let target = selected.uplink;
+            let connected = connect(&target, self.tls.as_ref(), &self.key, &self.name).await;
             let connection = match connected {
                 Ok(connection) => connection,
                 Err(failure) => {
+                    if target != self.relay && matches!(failure, Failure::Network(_)) {
+                        tracing::warn!(
+                            relay = %target.domain(),
+                            region = ?selected.region,
+                            fallback = %self.relay.domain(),
+                            "regional relay uplink failed; falling back to configured relay"
+                        );
+                        prefer_fallback_once = true;
+                        wait = Duration::from_secs(1);
+                        continue;
+                    }
                     failing += 1;
                     wait = match &failure {
                         Failure::Closed(code, reason) => {
@@ -129,7 +187,14 @@ impl Uplink {
                     continue;
                 }
             };
-            tracing::info!(relay = %self.relay.domain(), "connected to the relay");
+            if let Some(on_connected) = &self.on_connected {
+                on_connected(target.domain().clone(), target.host().clone());
+            }
+            tracing::info!(
+                relay = %target.domain(),
+                region = ?selected.region,
+                "connected to the relay"
+            );
             failing = 0;
             let (tx, rx) = mpsc::unbounded_channel();
             let handle = UplinkHandle::new(tx);
@@ -138,6 +203,7 @@ impl Uplink {
                 .run(
                     accepted.clone(),
                     handle,
+                    (target.domain().clone(), target.host().clone()),
                     rx,
                     Arc::new(AtomicBool::new(false)),
                     stop.clone(),

@@ -20,8 +20,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use opensecond_api::connect::{LinkError, SignedLink};
 use opensecond_api::directory::{
-    self as api, MachineList, MachineRole, PromoteError, PromoteRequest, PromoteResponse,
-    UnlinkError, UnlinkRequest,
+    self as api, GatewayList, MachineList, MachineRole, PromoteError, PromoteRequest,
+    PromoteResponse, UnlinkError, UnlinkRequest,
 };
 use opensecond_identity::{AccountId, MachineId, UnixMillis};
 use serde::de::DeserializeOwned;
@@ -49,6 +49,7 @@ type AppState<V> = State<Arc<Shared<V>>>;
 )]
 pub(super) fn router<V: AccountVerifier>(shared: Arc<Shared<V>>) -> Router {
     Router::new()
+        .route(api::GATEWAYS, get(gateways::<V>))
         .route(api::MACHINES, get(list::<V>).post(link::<V>))
         .route(api::PROMOTE, post(promote::<V>))
         .route("/v1/machines/{id}", delete(unlink::<V>))
@@ -72,6 +73,23 @@ fn cors() -> CorsLayer {
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
         .expose_headers([header::RETRY_AFTER])
         .max_age(PREFLIGHT_MAX_AGE)
+}
+
+async fn gateways<V: AccountVerifier>(State(shared): AppState<V>) -> Response {
+    let body = GatewayList {
+        gateways: shared
+            .config
+            .gateways
+            .iter()
+            .map(super::RegionalGateway::to_info)
+            .collect(),
+    };
+    let mut response = json(&body);
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=30"),
+    );
+    response
 }
 
 async fn list<V: AccountVerifier>(

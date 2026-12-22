@@ -1,4 +1,4 @@
-import { AccountPairError, parseRelayUrl } from "@opensecond/connect";
+import { AccountPairError, parseRelayUrl, resolveMachineRelayUrl } from "@opensecond/connect";
 import { createStore } from "zustand/vanilla";
 import {
   checkServerAddress,
@@ -43,6 +43,7 @@ export interface AccountHome {
   name: string;
   relayUrl: string;
   publicKey: string;
+  gatewayUrl?: string;
 }
 
 /**
@@ -365,7 +366,7 @@ export function createSessionStore({
         set({ pin, later: false, pairError: why });
         return "code";
       };
-      const relay = parseRelayUrl(home.relayUrl);
+      const relay = parseRelayUrl(resolveMachineRelayUrl(home));
       if (accountPair === undefined || relay === null || relay.machineId !== home.id) {
         return withCode(`${home.name} can't be reached with your account from this phone. Pair with a code or QR code from it.`);
       }

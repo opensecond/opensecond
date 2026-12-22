@@ -6,7 +6,7 @@ import { File, Paths, UploadType } from "expo-file-system";
 import { fetch } from "expo/fetch";
 import * as SecureStore from "expo-secure-store";
 import { AppState, Platform } from "react-native";
-import { getAccountBearerToken } from "@/account/accountStatus";
+import { getAccountBearerToken, getDirectoryBearerToken } from "@/account/accountStatus";
 import { createLiteTokenForwarder } from "@/account/liteToken";
 import {
   AuthSession,
@@ -23,7 +23,7 @@ import {
   type SecureStorage,
   type UploadFile,
 } from "@/api";
-import { createDirectory, type Directory } from "@/account/directory";
+import { createDirectory, preferredRelayUrl, type Directory } from "@/account/directory";
 import { accountConfig } from "@/config/account";
 import { resolveLiteUrl } from "@/config/lite";
 import { hasUnsent } from "@/features/diary/book";
@@ -117,6 +117,13 @@ export const mobileTransport = createMobileTransport({
   random: (size) => Crypto.getRandomBytes(size),
   onRouteChange: (kind) => connectionStore.getState().setRouteKind(kind),
   onSignedOut: () => inBackground(auth.signOut(), "services: sealed signedOut"),
+  resolveRelayUrl: async (machineId) => {
+    const dir = accountDirectory(getDirectoryBearerToken);
+    if (dir === null) return null;
+    const machines = await dir.machines().catch(() => null);
+    const found = machines?.find((m) => m.id === machineId);
+    return found ? preferredRelayUrl(found) || null : null;
+  },
   log: logError,
 });
 const places = { server: { address: serverAddress, auth }, fallback: { address: fallbackAddress, auth: fallbackAuth } };

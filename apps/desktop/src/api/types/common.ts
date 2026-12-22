@@ -101,4 +101,6 @@ export interface LinkedMachine {
   /** `home` or `device`; left out by directories before roles: a Home. */
   role?: string;
   homeMachineId?: string | null;
+  gatewayUrl?: string | null;
+  region?: string | null;
 }

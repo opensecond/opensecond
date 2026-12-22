@@ -356,8 +356,12 @@ address counts.
 | `OPENSECOND_RELAY_LISTEN` | `[::]:443` with TLS, `127.0.0.1:18980` without | the address to serve on |
 | `OPENSECOND_RELAY_CERT`, `OPENSECOND_RELAY_KEY` | none | the certificate chain and key (PEM), when the relay ends TLS |
 | `OPENSECOND_RELAY_MACHINES` | none | `--role gateway`: the allow list, one machine id per line (`#` starts a comment), read again when it changes; an id taken off it is closed with 4403 |
-| `OPENSECOND_RELAY_DIRECTORY_INTERNAL` | none | `--role gateway`: the directory's private interface, `http://<private address>:<port>` |
-| `OPENSECOND_RELAY_INTERNAL_LISTEN` | none | `--role directory`: where its private interface listens, a private address |
+| `OPENSECOND_RELAY_DIRECTORY_INTERNAL` | none | `--role gateway`: the directory's private interface, `http(s)://<address>[:<port>]` |
+| `OPENSECOND_RELAY_INTERNAL_LISTEN` | none | `--role directory` or `--role all`: where its private interface listens, a private address |
+| `OPENSECOND_RELAY_INTERNAL_SECRET` | none | shared bearer secret authenticating the private interface (or use `OPENSECOND_RELAY_INTERNAL_SECRET_FILE`) |
+| `OPENSECOND_RELAY_INTERNAL_SECRET_FILE` | none | file holding the shared bearer secret |
+| `OPENSECOND_RELAY_DIRECTORY_INTERNAL_CA` | none | `--role gateway`: optional PEM CA file for HTTPS `--directory-internal` |
+| `OPENSECOND_RELAY_GATEWAYS` | none | comma-separated `REGION=URL` entries for regional discovery (`GET /v1/gateways`) and `held_by` routing |
 | `OPENSECOND_RELAY_TRUSTED_PROXIES` | `127.0.0.0/8,::1` | the proxies whose client-address header is believed |
 | `OPENSECOND_RELAY_CLIENT_ADDRESS_HEADER` | `x-forwarded-for` | the header they put it in |
 | `OPENSECOND_RELAY_METRICS` | none | where to serve the metrics, a private address |
@@ -372,6 +376,9 @@ The relay refuses to start with settings that don't fit its role, or with the me
 private interface on an address that isn't private. `deploy/relay/` has a container image,
 compose files (behind Caddy, or ending TLS itself), a systemd unit, and notes on firewalls and
 reverse proxies.
+
+**Health and RTT probes.** Every role answers `GET` and `HEAD` on `/ping` and `/health` with
+`200 OK` (`{"ok":true}`, `Cache-Control: no-store`, `Access-Control-Allow-Origin: *`).
 
 **Metrics** (`GET /metrics`, Prometheus' text format) are aggregates only, never labelled by
 machine, ticket or address: machines connected; uplink welcomes, closes by code and handshake

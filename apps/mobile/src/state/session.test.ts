@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ed25519PublicKey, encodeBase64Url, machineIdOf } from "@opensecond/connect";
 import { createSessionStore, needsSignIn } from "@/state/session";
 import { createServerAddress } from "@/api";
 import { fakeApi, fixedAddress, flakyStorage, json, memoryStorage, tokens } from "@/test/fakes";
@@ -156,5 +157,51 @@ describe("session store", () => {
     store.getState().signInLater();
     expect(store.getState().later).toBe(false);
     expect(needsSignIn(store.getState())).toBe(true);
+  });
+
+  it("prefers regional gatewayUrl when pairing on the account", async () => {
+    const { clock, auth, api } = fakeApi();
+    const pubBytes = ed25519PublicKey(new Uint8Array(32).fill(7));
+    const machineId = machineIdOf(pubBytes);
+    const publicKey = encodeBase64Url(pubBytes);
+    const seenRelayUrls: string[] = [];
+    const store = createSessionStore({
+      auth,
+      api,
+      address: createServerAddress(memoryStorage()),
+      device,
+      accountPair: (opts) => {
+        seenRelayUrls.push(opts.relayUrl);
+        return Promise.resolve({
+          tokens: { ...tokens(1, clock.now), machine: { id: machineId, publicKey } },
+          baseUrl: "https://eu-central.relay.example",
+        });
+      },
+    });
+    const outcome = await store.getState().pairAccount(
+      {
+        id: machineId,
+        name: "Home",
+        publicKey,
+        relayUrl: `wss://relay.example/v1/sealed/${machineId}`,
+        gatewayUrl: "https://eu-central.relay.example",
+      },
+      () => Promise.resolve("account-token"),
+    );
+    expect(outcome).toBe("paired");
+    expect(seenRelayUrls).toEqual([`wss://eu-central.relay.example/v1/sealed/${machineId}`]);
+
+    // Falls back to relayUrl when gatewayUrl is absent.
+    const fallbackOutcome = await store.getState().pairAccount(
+      {
+        id: machineId,
+        name: "Home",
+        publicKey,
+        relayUrl: `wss://relay.example/v1/sealed/${machineId}`,
+      },
+      () => Promise.resolve("account-token"),
+    );
+    expect(fallbackOutcome).toBe("paired");
+    expect(seenRelayUrls[1]).toBe(`wss://relay.example/v1/sealed/${machineId}`);
   });
 });

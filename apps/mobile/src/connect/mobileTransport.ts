@@ -63,6 +63,8 @@ export interface MobileTransportOptions {
   moveBackPollMs?: number;
   onRouteChange?: (kind: ActiveRouteKind | null, url: string | null) => void;
   onSignedOut?: () => void;
+  /** Optional Directory lookup to discover an updated regional gateway URL after a relay failure. */
+  resolveRelayUrl?: (machineId: string) => Promise<string | null>;
   log?: (where: string, cause: unknown) => void;
 }
 
@@ -70,6 +72,8 @@ export interface MobileTransport {
   readonly fetch: Fetch;
   readonly uploadFile: UploadFile;
   refreshRoutes(accessToken: string | null): Promise<boolean>;
+  /** Updates the stored and active relay route for `machineId` when the directory reports a new regional gateway. */
+  syncRelayUrl(machineId: string, relayUrl: string): Promise<boolean>;
   pairSealed(options: SealedPairFlowOptions): Promise<SealedPairFlowResult>;
   pairAccount(options: AccountPairFlowOptions): Promise<SealedPairFlowResult>;
   foreground(active: boolean): void;
@@ -157,8 +161,10 @@ function adaptSealedResponse(res: SealedResponse): Response {
 export function createMobileTransport(options: MobileTransportOptions): MobileTransport {
   const random = options.random ?? defaultRandomBytes;
   const now = options.now ?? (() => Date.now());
+  const RELAY_LOOKUP_COOLDOWN_MS = 15_000;
   let manager: RouteManager | null = null;
   let activeManagerKey: string | null = null;
+  let lastRelayLookupAt = 0;
   let isForeground = false;
 
   const probeFetch: ProbeFetch = async (url, init) => {
@@ -239,6 +245,65 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     return adaptSealedResponse(sealedRes);
   }
 
+  function managerKey(): string {
+    const primaryUrl = options.serverAddress.url ?? "";
+    const state = options.relayStore.getState();
+    return `${primaryUrl}|${state.machineId ?? ""}|${state.pinnedKeyB64 ?? ""}|${state.routes.map((r) => r.url).join(",")}`;
+  }
+
+  async function syncRelayUrl(machineId: string, relayUrl: string): Promise<boolean> {
+    if (!relayUrl) return false;
+    await options.relayStore.load();
+    const state = options.relayStore.getState();
+    if (state.machineId !== machineId) return false;
+    const changed = await options.relayStore.setRelayUrl(relayUrl);
+    const switched = manager?.setRelayUrl(relayUrl) ?? false;
+    if (changed || switched) {
+      activeManagerKey = manager === null ? null : managerKey();
+    }
+    return changed || switched;
+  }
+
+  async function maybeRefreshRelayUrl(mgr: RouteManager): Promise<boolean> {
+    if (!options.resolveRelayUrl) return false;
+    const machineId = options.relayStore.getState().machineId;
+    if (!machineId) return false;
+    const nowMs = now();
+    if (lastRelayLookupAt > 0 && nowMs - lastRelayLookupAt < RELAY_LOOKUP_COOLDOWN_MS) return false;
+    lastRelayLookupAt = nowMs;
+    const nextUrl = await options.resolveRelayUrl(machineId).catch(() => null);
+    if (!nextUrl) return false;
+    const moved = await syncRelayUrl(machineId, nextUrl);
+    if (moved) {
+      mgr.setRelayUrl(nextUrl);
+      activeManagerKey = managerKey();
+    }
+    return moved;
+  }
+
+  async function executeOverRelayWithRedirect(
+    mgr: RouteManager,
+    route: Extract<import("@opensecond/connect").ActiveRoute, { type: "relay" }>,
+    url: string,
+    init: RequestInit,
+  ): Promise<Response> {
+    try {
+      return await executeOverRelay(route.session, url, init);
+    } catch (relayErr) {
+      // A request the app gave up on (a room left, a newer poll) says nothing about the route: it stays in use.
+      if (!init.signal?.aborted) {
+        mgr.reportRelayFailure(route.route.url);
+        if (await maybeRefreshRelayUrl(mgr)) {
+          const retried = await mgr.resolveRoute();
+          if (retried?.type === "relay") {
+            return await executeOverRelay(retried.session, url, init);
+          }
+        }
+      }
+      throw relayErr;
+    }
+  }
+
   const transportFetch: Fetch = async (url, init) => {
     await options.relayStore.load();
     if (!isPrimaryServerUrl(url)) {
@@ -254,7 +319,10 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
       return options.nativeFetch(url, init);
     }
 
-    const route = await mgr.resolveRoute();
+    let route = await mgr.resolveRoute();
+    if (route === null && (await maybeRefreshRelayUrl(mgr))) {
+      route = await mgr.resolveRoute();
+    }
     if (route === null) {
       return options.nativeFetch(url, init);
     }
@@ -266,24 +334,13 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
         if (init.signal?.aborted) throw err;
         const fallback = await mgr.reportDirectFailure(route.route.url);
         if (fallback?.type === "relay") {
-          try {
-            return await executeOverRelay(fallback.session, url, init);
-          } catch (relayErr) {
-            if (!init.signal?.aborted) mgr.reportRelayFailure(fallback.route.url);
-            throw relayErr;
-          }
+          return await executeOverRelayWithRedirect(mgr, fallback, url, init);
         }
         throw err;
       }
     }
 
-    try {
-      return await executeOverRelay(route.session, url, init);
-    } catch (relayErr) {
-      // A request the app gave up on (a room left, a newer poll) says nothing about the route: it stays in use.
-      if (!init.signal?.aborted) mgr.reportRelayFailure(route.route.url);
-      throw relayErr;
-    }
+    return await executeOverRelayWithRedirect(mgr, route, url, init);
   };
 
   const transportUploadFile: UploadFile = async (fileUri, url, init) => {
@@ -458,6 +515,7 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     fetch: transportFetch,
     uploadFile: transportUploadFile,
     refreshRoutes,
+    syncRelayUrl,
     pairSealed,
     pairAccount,
     foreground,

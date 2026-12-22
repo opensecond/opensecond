@@ -119,9 +119,17 @@ function mountPanel(variant: "settings" | "devices") {
 }
 
 describe("relayConnectHint", () => {
-  it("keeps a sealed relay address whole, machine id and all", () => {
+  it("prefers regional gatewayUrl and keeps a fallback sealed relay address whole", () => {
     expect(relayConnectHint(machine(PAIRED, "Studio"))).toBe(`wss://relay.example.com/v1/sealed/${PAIRED}`);
     expect(relayConnectHint(machine(PAIRED, "Studio", { relayUrl: " https://home.example.com " }))).toBe("https://home.example.com");
+    expect(
+      relayConnectHint(
+        machine(PAIRED, "Studio", {
+          gatewayUrl: "https://eu-central.relay.example.com/",
+          region: "eu-central",
+        }),
+      ),
+    ).toBe(`wss://eu-central.relay.example.com/v1/sealed/${PAIRED}`);
   });
 });
 

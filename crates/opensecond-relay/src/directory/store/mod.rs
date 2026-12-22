@@ -131,6 +131,8 @@ pub(crate) struct StoredMachine {
     pub(crate) last_seen: Option<UnixMillis>,
     /// Whether a gateway holds its uplink now.
     pub(crate) connected: bool,
+    /// The gateway box holding its uplink now, if connected.
+    pub(crate) held_by: Option<String>,
     /// Its role in the account.
     pub(crate) role: Role,
 }
@@ -488,6 +490,25 @@ impl Store {
             .col_expr(machine::Column::HeldBy, Expr::value(held_by))
             .col_expr(machine::Column::LastSeen, Expr::value(millis(now)))
             .filter(machine::Column::Id.eq(id.to_string()))
+            .exec(&self.conn)
+            .await?
+            .rows_affected
+            > 0)
+    }
+
+    /// Marks machine `id`'s uplink down only when it is still held by `held_by`, preventing a
+    /// stale disconnect report from an old regional gateway from clearing a newer gateway's claim.
+    pub(crate) async fn presence_down_if_held_by(
+        &self,
+        id: &MachineId,
+        held_by: &str,
+        now: UnixMillis,
+    ) -> Result<bool, StoreError> {
+        Ok(machine::Entity::update_many()
+            .col_expr(machine::Column::HeldBy, Expr::value(Option::<String>::None))
+            .col_expr(machine::Column::LastSeen, Expr::value(millis(now)))
+            .filter(machine::Column::Id.eq(id.to_string()))
+            .filter(machine::Column::HeldBy.eq(held_by))
             .exec(&self.conn)
             .await?
             .rows_affected
@@ -861,6 +882,7 @@ fn from_row(row: &machine::Model) -> Result<StoredMachine, StoreError> {
         linked_at: instant(row.linked_at)?,
         last_seen: row.last_seen.map(instant).transpose()?,
         connected: row.held_by.is_some(),
+        held_by: row.held_by.clone(),
         role: role_of(row)?,
     })
 }

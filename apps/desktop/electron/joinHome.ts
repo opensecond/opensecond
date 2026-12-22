@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 import type { AccountJoinHomeResult, AccountLinkedMachine } from "../src/shared/ipc.ts";
+import { preferredRelayUrl } from "../src/shared/sealedHome.ts";
 
 export const RUNNER_BINARY_BASE = "opensecond-runner";
 export const RUNNER_BIN_ENV = "OPENSECOND_RUNNER_BIN";
@@ -85,7 +86,17 @@ export const nodeRunnerJoiner: RunnerJoiner = (binary, args, token) =>
 
 /** The worker's `join` arguments for joining `home` as this computer. */
 export function runnerJoinArgs(home: AccountLinkedMachine, machineKeyPath: string, deviceName: string): string[] {
-  return ["join", "--relay-url", home.relayUrl, "--home-key", home.publicKey, "--machine-key", machineKeyPath, "--device-name", deviceName];
+  return [
+    "join",
+    "--relay-url",
+    preferredRelayUrl(home),
+    "--home-key",
+    home.publicKey,
+    "--machine-key",
+    machineKeyPath,
+    "--device-name",
+    deviceName,
+  ];
 }
 
 /** The last line the worker printed about its failure, without its own prefixes. */

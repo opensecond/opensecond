@@ -154,6 +154,7 @@ async fn spawn_relay_directory(
         database: root.join("directory.db"),
         account_cap: NonZeroU32::new(8).unwrap(),
         limits: RequestLimits::default(),
+        gateways: Vec::new(),
     };
     let directory = Directory::open(dir_cfg, verifier, clock).await.unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

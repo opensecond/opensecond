@@ -21,7 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { IPC_CHANNELS, type MenuAction, type MenuSyncState } from "../src/shared/ipc.ts";
 import { APP_CONTENT_SECURITY_POLICY, HTML_PREVIEW_SCHEME, isAppRequestAllowed, isHtmlPreviewUrl } from "../src/shared/netPolicy.ts";
-import { SEALED_HOME_SCHEME } from "../src/shared/sealedHome.ts";
+import { preferredRelayUrl, SEALED_HOME_SCHEME } from "../src/shared/sealedHome.ts";
 import { AccountAuthManager, AccountVault, resolveAccountConfig } from "./accountAuth.ts";
 import { createRequire } from "node:module";
 import { CredentialStore, vaultStorage } from "./credentials.ts";
@@ -174,7 +174,15 @@ let sealedHomesModule: typeof import("./sealedHomes.ts") | null = null;
 let sealedHomes: import("./sealedHomes.ts").SealedHomes | null = null;
 function loadSealedHomes(): { module: typeof import("./sealedHomes.ts"); homes: import("./sealedHomes.ts").SealedHomes } {
   sealedHomesModule ??= createRequire(__filename)(path.join(__dirname, "sealed-homes.cjs")) as typeof import("./sealedHomes.ts");
-  sealedHomes ??= new sealedHomesModule.SealedHomes({ storage: vaultStorage(credentials) });
+  sealedHomes ??= new sealedHomesModule.SealedHomes({
+    storage: vaultStorage(credentials),
+    resolveRelayUrl: async (machineId) => {
+      if (!accountAuth) return null;
+      const machines = await accountAuth.listMachines().catch(() => null);
+      const found = machines?.find((m) => m.id === machineId);
+      return found ? preferredRelayUrl(found) || null : null;
+    },
+  });
   return { module: sealedHomesModule, homes: sealedHomes };
 }
 const serverBinary = findServerBinary({
@@ -828,6 +836,11 @@ if (!gotSingleInstance) {
           return true;
         },
         onChange: (snapshot) => {
+          if (snapshot.machines && sealedHomes) {
+            for (const machine of snapshot.machines) {
+              sealedHomes.syncMachineRelay(machine).catch(() => undefined);
+            }
+          }
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send(IPC_CHANNELS.ACCOUNT_ON_CHANGE, snapshot);
           }

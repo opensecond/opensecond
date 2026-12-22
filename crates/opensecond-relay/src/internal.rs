@@ -6,18 +6,21 @@
 //! [`RemoteDirectory`] is the gateway's side, a [`GatewayDirectory`] like the in-process one.
 //!
 //! - `POST /internal/v1/lookup` `{"ids": [...]}` answers `{"accounts": [<account> | null, ...]}`.
-//! - `POST /internal/v1/presence` `{"id": ..., "heldBy": <box> | null}`.
+//! - `POST /internal/v1/presence` `{"id": ..., "heldBy": <box> | null, "previousHeldBy": <box> | null}`.
 //! - `POST /internal/v1/started` `{"heldBy": <box>}`.
 //! - `GET /internal/v1/unlinks` streams unlinked ids, one per line, with an empty line every
 //!   15 s so a dead connection shows.
+//! - `GET /internal/v1/health` answers `{"ok":true}`.
 
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::Json;
 use axum::body::Body;
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::extract::{Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use opensecond_identity::{AccountId, MachineId};
@@ -32,6 +35,7 @@ const LOOKUP: &str = "/internal/v1/lookup";
 const PRESENCE: &str = "/internal/v1/presence";
 const STARTED: &str = "/internal/v1/started";
 const UNLINKS: &str = "/internal/v1/unlinks";
+const HEALTH: &str = "/internal/v1/health";
 /// How often the unlink stream says it is alive.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// How long a gateway waits before it dials the unlink stream again.
@@ -52,6 +56,8 @@ struct LookupAnswer {
 struct PresenceRequest {
     id: MachineId,
     held_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_held_by: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -60,12 +66,28 @@ struct StartedRequest {
     held_by: String,
 }
 
-/// Whether `ip` is an address the private interface may listen on: loopback, a private IPv4
-/// range, or an IPv6 unique-local or link-local address.
+/// Constant-time byte-slice equality.
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    let max_len = a.len().max(b.len());
+    for i in 0..max_len {
+        let ab = a.get(i).copied().unwrap_or(0);
+        let bb = b.get(i).copied().unwrap_or(0);
+        diff |= usize::from(ab ^ bb);
+    }
+    diff == 0
+}
+
+/// Whether `ip` is an address the private interface may listen on: loopback, RFC 1918 private,
+/// RFC 6598 shared (`100.64.0.0/10`), link-local IPv4, or IPv6 unique-local / link-local.
 #[must_use]
 pub fn is_private(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            let shared = a == 100 && (b & 0b1100_0000) == 64;
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || shared
+        }
         IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
     }
 }
@@ -75,18 +97,71 @@ fn unavailable(error: &LookupError) -> Response {
     StatusCode::SERVICE_UNAVAILABLE.into_response()
 }
 
-/// The private interface over `directory`.
+/// The private interface over `directory`, without authentication.
+pub fn router(directory: InProcessDirectory) -> axum::Router {
+    router_with_secret(directory, None)
+}
+
+/// The private interface over `directory`, requiring `Authorization: Bearer <secret>` when
+/// `secret` is `Some`.
 #[expect(
     clippy::disallowed_methods,
     reason = "a private interface between the relay's processes, not part of any API document"
 )]
-pub fn router(directory: InProcessDirectory) -> axum::Router {
-    axum::Router::new()
+pub fn router_with_secret(directory: InProcessDirectory, secret: Option<String>) -> axum::Router {
+    let app = axum::Router::new()
         .route(LOOKUP, post(lookup))
         .route(PRESENCE, post(presence))
         .route(STARTED, post(started))
         .route(UNLINKS, get(unlinks))
-        .with_state(directory)
+        .route(HEALTH, get(health))
+        .with_state(directory);
+    if let Some(secret) = secret {
+        app.layer(middleware::from_fn_with_state(
+            std::sync::Arc::new(secret),
+            require_secret,
+        ))
+    } else {
+        app
+    }
+}
+
+async fn require_secret(
+    State(expected): State<std::sync::Arc<String>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let presented = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| {
+            let (scheme, token) = value.split_once(' ')?;
+            scheme
+                .eq_ignore_ascii_case("bearer")
+                .then_some(token.trim())
+        });
+    if let Some(token) = presented
+        && ct_eq(token.as_bytes(), expected.as_bytes())
+    {
+        return next.run(request).await;
+    }
+    let mut response = (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+    response
+        .headers_mut()
+        .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    response
+}
+
+async fn health() -> Response {
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )],
+        r#"{"ok":true}"#,
+    )
+        .into_response()
 }
 
 async fn lookup(
@@ -112,9 +187,10 @@ async fn presence(
     State(directory): State<InProcessDirectory>,
     Json(request): Json<PresenceRequest>,
 ) -> Response {
-    let presence = match request.held_by {
-        Some(held_by) => Presence::Up { held_by },
-        None => Presence::Down,
+    let presence = match (request.held_by, request.previous_held_by) {
+        (Some(held_by), _) => Presence::Up { held_by },
+        (None, Some(held_by)) => Presence::DownFrom { held_by },
+        (None, None) => Presence::Down,
     };
     match directory.report(&request.id, presence).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -152,38 +228,96 @@ async fn unlinks(State(directory): State<InProcessDirectory>) -> Response {
     Response::new(Body::from_stream(lines))
 }
 
+/// Auth and TLS options for [`RemoteDirectory::connect_with_options`].
+#[derive(Clone, Debug, Default)]
+pub struct RemoteOptions {
+    /// Optional shared bearer secret sent as `Authorization: Bearer <secret>`.
+    pub secret: Option<String>,
+    /// Optional PEM certificate authority file used instead of web PKI roots for `https://`.
+    pub ca: Option<PathBuf>,
+}
+
 /// The directory over its private interface, for a gateway in another process.
 #[derive(Clone, Debug)]
 pub struct RemoteDirectory {
     base: url::Url,
     http: reqwest::Client,
+    secret: Option<String>,
     unlinks: broadcast::Sender<MachineId>,
 }
 
-/// The private interface's URL can't be used.
+/// The private interface's URL or TLS setup can't be used.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RemoteError {
-    /// It isn't `http://` on an address.
-    #[error("the directory's private interface is http://<private address>:<port>")]
+    /// It isn't `http://` or `https://` on an address.
+    #[error("the directory's private interface is http(s)://<address>[:<port>]")]
     Url,
+    /// The custom CA file couldn't be read or contained no certificates.
+    #[error("cannot load CA certificates from {}: {reason}", path.display())]
+    Ca {
+        /// The CA file path.
+        path: PathBuf,
+        /// Why loading failed.
+        reason: String,
+    },
     /// The HTTP client couldn't be made.
     #[error("the HTTP client couldn't be made")]
     Client(#[source] reqwest::Error),
 }
 
 impl RemoteDirectory {
-    /// The directory at `base` (`http://<private address>:<port>`), with the task that follows
-    /// its unlinks.
+    /// The directory at `base` (`http(s)://<address>[:<port>]`), with default TLS roots and no
+    /// bearer secret.
     ///
     /// # Errors
     ///
-    /// [`RemoteError`] when the URL isn't one, or the client can't be made.
+    /// [`RemoteError`] when the URL isn't valid, or the client can't be made.
     pub fn connect(base: url::Url) -> Result<Self, RemoteError> {
-        if base.scheme() != "http" || base.host_str().is_none() {
+        Self::connect_with_options(base, RemoteOptions::default())
+    }
+
+    /// The directory at `base` (`http(s)://<address>[:<port>]`), with optional bearer secret and
+    /// custom PEM CA, plus the background task that follows its unlinks.
+    ///
+    /// # Errors
+    ///
+    /// [`RemoteError`] when the URL isn't valid, the CA file can't be loaded, or the client can't
+    /// be made.
+    pub fn connect_with_options(
+        base: url::Url,
+        options: RemoteOptions,
+    ) -> Result<Self, RemoteError> {
+        if !matches!(base.scheme(), "http" | "https") || base.host_str().is_none() {
             return Err(RemoteError::Url);
         }
-        // Plain HTTP only, but the client still takes TLS settings: ring's, with no roots.
+        let mut roots = rustls::RootCertStore::empty();
+        if let Some(path) = options.ca {
+            use rustls::pki_types::CertificateDer;
+            use rustls::pki_types::pem::PemObject as _;
+            let iter = CertificateDer::pem_file_iter(&path).map_err(|error| RemoteError::Ca {
+                path: path.clone(),
+                reason: error.to_string(),
+            })?;
+            for cert in iter {
+                let cert = cert.map_err(|error| RemoteError::Ca {
+                    path: path.clone(),
+                    reason: error.to_string(),
+                })?;
+                roots.add(cert).map_err(|error| RemoteError::Ca {
+                    path: path.clone(),
+                    reason: error.to_string(),
+                })?;
+            }
+            if roots.is_empty() {
+                return Err(RemoteError::Ca {
+                    path,
+                    reason: "no certificate found".to_owned(),
+                });
+            }
+        } else {
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        }
         #[expect(
             deprecated,
             reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
@@ -192,7 +326,7 @@ impl RemoteDirectory {
         let tls = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(|_| RemoteError::Url)?
-            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_root_certificates(roots)
             .with_no_client_auth();
         let http = reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
@@ -205,6 +339,7 @@ impl RemoteDirectory {
         let directory = Self {
             base,
             http,
+            secret: options.secret,
             unlinks,
         };
         tokio::spawn(follow(directory.clone()));
@@ -220,14 +355,15 @@ impl RemoteDirectory {
         path: &str,
         body: &T,
     ) -> Result<reqwest::Response, LookupError> {
-        let response = self
+        let mut req = self
             .http
             .post(self.url(path)?)
             .timeout(Duration::from_secs(10))
-            .json(body)
-            .send()
-            .await
-            .map_err(LookupError::new)?;
+            .json(body);
+        if let Some(secret) = &self.secret {
+            req = req.bearer_auth(secret);
+        }
+        let response = req.send().await.map_err(LookupError::new)?;
         response.error_for_status().map_err(LookupError::new)
     }
 }
@@ -246,9 +382,11 @@ async fn follow(directory: RemoteDirectory) {
 }
 
 async fn stream_unlinks(directory: &RemoteDirectory) -> Result<(), LookupError> {
-    let mut response = directory
-        .http
-        .get(directory.url(UNLINKS)?)
+    let mut req = directory.http.get(directory.url(UNLINKS)?);
+    if let Some(secret) = &directory.secret {
+        req = req.bearer_auth(secret);
+    }
+    let mut response = req
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
@@ -307,13 +445,21 @@ impl GatewayDirectory for RemoteDirectory {
     }
 
     async fn report(&self, id: &MachineId, presence: Presence) -> Result<(), LookupError> {
-        let held_by = match presence {
-            Presence::Up { held_by } => Some(held_by),
-            Presence::Down => None,
+        let (held_by, previous_held_by) = match presence {
+            Presence::Up { held_by } => (Some(held_by), None),
+            Presence::Down => (None, None),
+            Presence::DownFrom { held_by } => (None, Some(held_by)),
         };
-        self.post(PRESENCE, &PresenceRequest { id: *id, held_by })
-            .await
-            .map(drop)
+        self.post(
+            PRESENCE,
+            &PresenceRequest {
+                id: *id,
+                held_by,
+                previous_held_by,
+            },
+        )
+        .await
+        .map(drop)
     }
 
     async fn started(&self, held_by: &str) -> Result<(), LookupError> {
@@ -344,13 +490,36 @@ mod tests {
         ] {
             assert!(is_private(private.parse().unwrap()), "{private}");
         }
-        for public in ["0.0.0.0", "8.8.8.8", "::", "2001:db8::1"] {
+        assert!(is_private(IpAddr::V4(std::net::Ipv4Addr::new(
+            100, 64, 0, 1
+        ))));
+        assert!(is_private(IpAddr::V4(std::net::Ipv4Addr::new(
+            100, 127, 255, 254
+        ))));
+        for public in [
+            "0.0.0.0",
+            "8.8.8.8",
+            "100.63.255.254",
+            "100.128.0.1",
+            "::",
+            "2001:db8::1",
+        ] {
             assert!(!is_private(public.parse().unwrap()), "{public}");
         }
     }
 
+    #[tokio::test]
+    async fn the_url_accepts_http_and_https_only() {
+        assert!(RemoteDirectory::connect("http://10.0.0.5:18981".parse().unwrap()).is_ok());
+        assert!(RemoteDirectory::connect("https://10.0.0.5:18981".parse().unwrap()).is_ok());
+        assert!(RemoteDirectory::connect("ftp://10.0.0.5:18981".parse().unwrap()).is_err());
+    }
+
     #[test]
-    fn the_url_is_plain_http() {
-        assert!(RemoteDirectory::connect("https://10.0.0.5:18981".parse().unwrap()).is_err());
+    fn constant_time_compare_checks_length_and_bytes() {
+        assert!(ct_eq(b"secret", b"secret"));
+        assert!(!ct_eq(b"secret", b"secreu"));
+        assert!(!ct_eq(b"secret", b"secret2"));
+        assert!(!ct_eq(b"", b"a"));
     }
 }

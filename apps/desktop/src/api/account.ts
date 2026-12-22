@@ -8,6 +8,7 @@ import type {
   AccountSignInProvider,
   AccountSummary,
 } from "@/shared/ipc.ts";
+import { preferredRelayUrl } from "@/shared/sealedHome.ts";
 
 /** Checks whether a hut base URL targets this computer (loopback only). */
 export function isLoopbackServerUrl(rawUrl: string | null | undefined): boolean {
@@ -35,11 +36,11 @@ export function formatMachineLastSeen(lastSeenMs: number | null, nowMs: number =
 }
 
 /**
- * Where to open a linked machine: its sealed relay address (`wss://<relay>/v1/sealed/<machine id>`) as it is, since the
- * machine id in the path is what the relay routes by; any other address unchanged.
+ * Where to open a linked machine: prefers the regional gateway URL reported by the directory,
+ * falling back to `relayUrl` as it is.
  */
 export function relayConnectHint(machine: AccountLinkedMachine): string {
-  return machine.relayUrl.trim();
+  return preferredRelayUrl(machine);
 }
 
 /** Renderer client facade over the Electron main-process cloud account vault & OIDC manager. */

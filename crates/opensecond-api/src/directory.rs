@@ -19,6 +19,9 @@ use crate::serde_util::is_false;
 /// ([`SignedLink`](crate::connect::SignedLink) as the body, a [`LinkedMachine`] back).
 pub const MACHINES: &str = "/v1/machines";
 
+/// `GET`: public discovery list of configured regional relay gateways ([`GatewayList`]).
+pub const GATEWAYS: &str = "/v1/gateways";
+
 /// `POST`: promote a new primary and demote the previous primary in one atomic handover
 /// ([`PromoteRequest`] as the body, [`PromoteResponse`] back).
 pub const PROMOTE: &str = "/v1/machines/promote";
@@ -50,6 +53,26 @@ pub fn handover_path(id: &MachineId) -> String {
 pub struct MachineList {
     /// The machines.
     pub machines: Vec<LinkedMachine>,
+}
+
+/// One regional relay gateway advertised by the directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GatewayInfo {
+    /// The gateway's region / box identifier (matches `OPENSECOND_RELAY_BOX`).
+    pub region: String,
+    /// The gateway's public base URL (`https://<gateway host>`, no trailing slash).
+    pub url: String,
+}
+
+/// `GET /v1/gateways`: the directory's configured regional relay gateways.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GatewayList {
+    /// Configured regional gateways, in configured order. Empty on a single-node relay.
+    pub gateways: Vec<GatewayInfo>,
 }
 
 open_enum! {
@@ -104,6 +127,12 @@ pub struct LinkedMachine {
     pub role: MachineRole,
     /// For a Device, the Home it joined: a Home of the same account.
     pub home_machine_id: Option<MachineId>,
+    /// Public base URL of the regional gateway currently holding this machine's uplink
+    /// (e.g. `https://eu-central.relay.opensecond.ai`), when held by a configured regional gateway.
+    pub gateway_url: Option<String>,
+    /// Region / box identifier of the regional gateway currently holding this machine's uplink,
+    /// when held by a configured regional gateway.
+    pub region: Option<String>,
 }
 
 /// A machine linked to the account.
@@ -137,6 +166,13 @@ struct LinkedMachineWire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
     home_machine_id: Option<MachineId>,
+    /// Public base URL of the regional gateway currently holding this machine's uplink; absent
+    /// when offline or on a single-node relay without configured regional gateways.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gateway_url: Option<String>,
+    /// Region / box identifier currently holding this machine's uplink; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    region: Option<String>,
 }
 
 #[cfg(feature = "openapi")]
@@ -155,6 +191,8 @@ impl TryFrom<LinkedMachineWire> for LinkedMachine {
             linked_at: wire.linked_at,
             role: wire.role,
             home_machine_id: wire.home_machine_id,
+            gateway_url: wire.gateway_url,
+            region: wire.region,
         })
     }
 }
@@ -171,6 +209,8 @@ impl From<LinkedMachine> for LinkedMachineWire {
             linked_at: machine.linked_at,
             role: machine.role,
             home_machine_id: machine.home_machine_id,
+            gateway_url: machine.gateway_url,
+            region: machine.region,
         }
     }
 }
@@ -632,5 +672,70 @@ mod tests {
         assert!(MachineRole::Home.is_primary());
         assert!(MachineRole::Runner.is_secondary());
         assert!(MachineRole::Device.is_secondary());
+    }
+
+    #[test]
+    fn gateway_list_and_optional_machine_gateway_fields_round_trip() {
+        let list = GatewayList {
+            gateways: vec![
+                GatewayInfo {
+                    region: "us-east".to_owned(),
+                    url: "https://us-east.relay.example".to_owned(),
+                },
+                GatewayInfo {
+                    region: "eu-central".to_owned(),
+                    url: "https://eu-central.relay.example".to_owned(),
+                },
+            ],
+        };
+        let encoded = serde_json::to_value(&list).unwrap();
+        assert_eq!(
+            serde_json::from_value::<GatewayList>(encoded).unwrap(),
+            list
+        );
+
+        let key = SecretKey::from_bytes(&[7; 32]);
+        let time = UnixMillis::new(1_795_561_073_000).unwrap();
+        let plain = LinkedMachine {
+            machine: MachineIdentity::of(key.public_key()),
+            name: "Primary".parse().unwrap(),
+            relay_url: format!("wss://relay.example/v1/sealed/{}", key.machine_id()),
+            connected: false,
+            last_seen: None,
+            linked_at: time,
+            role: MachineRole::Home,
+            home_machine_id: None,
+            gateway_url: None,
+            region: None,
+        };
+        let plain_json = serde_json::to_value(&plain).unwrap();
+        assert!(plain_json.get("gatewayUrl").is_none());
+        assert!(plain_json.get("region").is_none());
+        assert_eq!(
+            serde_json::from_value::<LinkedMachine>(plain_json).unwrap(),
+            plain
+        );
+
+        let regional = LinkedMachine {
+            relay_url: format!(
+                "wss://eu-central.relay.example/v1/sealed/{}",
+                key.machine_id()
+            ),
+            connected: true,
+            last_seen: Some(time),
+            gateway_url: Some("https://eu-central.relay.example".to_owned()),
+            region: Some("eu-central".to_owned()),
+            ..plain
+        };
+        let regional_json = serde_json::to_value(&regional).unwrap();
+        assert_eq!(
+            regional_json["gatewayUrl"],
+            "https://eu-central.relay.example"
+        );
+        assert_eq!(regional_json["region"], "eu-central");
+        assert_eq!(
+            serde_json::from_value::<LinkedMachine>(regional_json).unwrap(),
+            regional
+        );
     }
 }

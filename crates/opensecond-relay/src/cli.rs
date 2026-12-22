@@ -15,7 +15,9 @@ use opensecond_identity::RelayDomain;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::ParseError;
 
-use crate::directory::{ClerkSettings, DirectoryConfig, JwksUrl, KeyTiming, RequestLimits};
+use crate::directory::{
+    ClerkSettings, DirectoryConfig, JwksUrl, KeyTiming, RegionalGateway, RequestLimits,
+};
 use crate::server::{Cidr, ClientHeader};
 
 /// The `opensecond-relay` command line.
@@ -101,12 +103,39 @@ pub struct GatewayArgs {
     #[arg(long, env = "OPENSECOND_RELAY_MACHINES")]
     pub machines: Option<PathBuf>,
     /// For `--role gateway` without an allow list: the directory's private interface,
-    /// `http://<private address>:<port>`.
+    /// `http(s)://<address>[:<port>]`.
     #[arg(long, env = "OPENSECOND_RELAY_DIRECTORY_INTERNAL")]
     pub directory_internal: Option<url::Url>,
-    /// For `--role directory`: the private address its interface for gateways listens on.
+    /// For `--role directory` or `--role all`: the private address its interface for gateways
+    /// listens on.
     #[arg(long, env = "OPENSECOND_RELAY_INTERNAL_LISTEN")]
     pub internal_listen: Option<SocketAddr>,
+    /// Shared bearer secret authenticating the directory's private interface for gateways
+    /// (`--internal-listen` on the directory, `--directory-internal` on remote gateways).
+    #[arg(
+        long,
+        env = "OPENSECOND_RELAY_INTERNAL_SECRET",
+        hide_env_values = true,
+        conflicts_with = "internal_secret_file"
+    )]
+    pub internal_secret: Option<String>,
+    /// File holding the shared bearer secret for the directory's private interface
+    /// (surrounding whitespace trimmed).
+    #[arg(
+        long,
+        env = "OPENSECOND_RELAY_INTERNAL_SECRET_FILE",
+        value_name = "FILE",
+        conflicts_with = "internal_secret"
+    )]
+    pub internal_secret_file: Option<PathBuf>,
+    /// PEM certificate authority file used by `--role gateway` when verifying an HTTPS
+    /// `--directory-internal` endpoint with a private or self-signed CA.
+    #[arg(
+        long,
+        env = "OPENSECOND_RELAY_DIRECTORY_INTERNAL_CA",
+        value_name = "FILE"
+    )]
+    pub directory_internal_ca: Option<PathBuf>,
     /// Where to serve the metrics (`GET /metrics`, Prometheus' text format): a private
     /// address. Off unless set.
     #[arg(long, env = "OPENSECOND_RELAY_METRICS")]
@@ -201,6 +230,17 @@ pub struct DirectoryArgs {
         default_value = "client_id"
     )]
     pub clerk_access_token_claim: String,
+    /// Regional gateways known to the directory, as `REGION=URL` (e.g.
+    /// `us-east=https://us-east.relay.opensecond.ai,eu-central=https://eu-central.relay.opensecond.ai`),
+    /// repeated or comma-separated. Each region matches a gateway's `--box`
+    /// (`OPENSECOND_RELAY_BOX`).
+    #[arg(
+        long = "gateway",
+        env = "OPENSECOND_RELAY_GATEWAYS",
+        value_name = "REGION=URL",
+        value_delimiter = ','
+    )]
+    pub gateways: Vec<RegionalGateway>,
 }
 
 /// A setting the directory needs is missing or empty.
@@ -225,6 +265,40 @@ pub enum SettingError {
     /// An address that must be private isn't.
     #[error("{0} must be a private address (loopback, a private range, or IPv6 unique-local)")]
     NotPrivate(&'static str),
+    /// A file holding a setting couldn't be read.
+    #[error("cannot read {path}")]
+    Read {
+        /// The file.
+        path: PathBuf,
+        /// Why not.
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+impl GatewayArgs {
+    /// Resolves the shared bearer secret for the directory's private interface, if configured.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingError`] if the secret file can't be read or the secret is empty.
+    pub fn resolve_internal_secret(&self) -> Result<Option<String>, SettingError> {
+        let raw = if let Some(path) = &self.internal_secret_file {
+            std::fs::read_to_string(path).map_err(|source| SettingError::Read {
+                path: path.clone(),
+                source,
+            })?
+        } else if let Some(secret) = &self.internal_secret {
+            secret.clone()
+        } else {
+            return Ok(None);
+        };
+        let trimmed = raw.trim().to_owned();
+        if trimmed.is_empty() {
+            return Err(SettingError::Empty("OPENSECOND_RELAY_INTERNAL_SECRET"));
+        }
+        Ok(Some(trimmed))
+    }
 }
 
 impl ServeArgs {
@@ -265,11 +339,20 @@ impl ServeArgs {
             .map(|origin| origin.trim().to_owned())
             .filter(|origin| !origin.is_empty())
             .collect();
+        let mut seen_regions = std::collections::HashSet::new();
+        for gw in &args.gateways {
+            if !seen_regions.insert(gw.region.as_str()) {
+                return Err(SettingError::Conflict(
+                    "OPENSECOND_RELAY_GATEWAYS names the same region twice",
+                ));
+            }
+        }
         let config = DirectoryConfig {
             relay_domain: self.domain.clone(),
             database: args.database,
             account_cap: args.account_cap,
             limits: RequestLimits::default(),
+            gateways: args.gateways,
         };
         let clerk = ClerkSettings {
             issuer,
@@ -406,6 +489,77 @@ mod tests {
             args.directory_settings(),
             Err(SettingError::Missing("OPENSECOND_RELAY_CLERK_ISSUER"))
         ));
+    }
+
+    #[test]
+    fn regional_gateways_and_internal_secret_are_parsed_and_deduplicated() {
+        let args = serve(&[
+            "--role",
+            "all",
+            "--domain",
+            "relay.example",
+            "--clerk-issuer",
+            "https://clerk.example",
+            "--clerk-jwks-url",
+            "https://clerk.example/.well-known/jwks.json",
+            "--internal-listen",
+            "127.0.0.1:18981",
+            "--internal-secret",
+            "  shared-secret  ",
+            "--gateway",
+            "us-east=https://us-east.relay.example,eu-central=https://eu-central.relay.example/",
+        ]);
+        let (config, _) = args.directory_settings().unwrap();
+        assert_eq!(config.gateways.len(), 2);
+        assert_eq!(config.gateways[0].region, "us-east");
+        assert_eq!(config.gateways[0].url, "https://us-east.relay.example");
+        assert_eq!(config.gateways[1].region, "eu-central");
+        assert_eq!(config.gateways[1].url, "https://eu-central.relay.example");
+        assert_eq!(
+            args.gateway.resolve_internal_secret().unwrap().as_deref(),
+            Some("shared-secret")
+        );
+
+        let dup = serve(&[
+            "--role",
+            "directory",
+            "--domain",
+            "relay.example",
+            "--clerk-issuer",
+            "https://clerk.example",
+            "--clerk-jwks-url",
+            "https://clerk.example/.well-known/jwks.json",
+            "--gateway",
+            "eu-central=https://a.example",
+            "--gateway",
+            "EU-CENTRAL=https://b.example",
+        ]);
+        assert!(matches!(
+            dup.directory_settings(),
+            Err(SettingError::Conflict(_))
+        ));
+
+        let dir = tempfile::tempdir().unwrap();
+        let secret_path = dir.path().join("secret");
+        std::fs::write(&secret_path, "from-file\n").unwrap();
+        let from_file = serve(&[
+            "--role",
+            "gateway",
+            "--domain",
+            "eu-central.relay.example",
+            "--directory-internal",
+            "https://dir.example",
+            "--internal-secret-file",
+            secret_path.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            from_file
+                .gateway
+                .resolve_internal_secret()
+                .unwrap()
+                .as_deref(),
+            Some("from-file")
+        );
     }
 
     #[test]
