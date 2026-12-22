@@ -1,6 +1,6 @@
 import type { OpenSecondState } from "@/api";
 import type { PopsTo } from "./openChat";
-import type { RootStackParamList, TabParamList } from "./types";
+import type { RootStackParamList } from "./types";
 
 /** Resolves the task thread room id for `taskId` from explicit param or cached state. */
 export function resolveThreadRoom(state: OpenSecondState | undefined, taskId: number, explicit?: number | null): number | null {
@@ -13,40 +13,56 @@ export function resolveThreadRoom(state: OpenSecondState | undefined, taskId: nu
   return fromRoom ?? null;
 }
 
-/**
- * Navigation handle usable from both tab screens (`TabScreenProps`) and pushed stack screens (`RootScreenProps`
- * or `useNavigation()`): stack screens expose `popTo`, while tab screens fall back to `navigate("Tabs", ...)`.
- */
-export interface RoomNavigator {
-  navigate(screen: "Tabs", params: { screen: "Chat"; params: NonNullable<TabParamList["Chat"]> }): void;
-  navigate(screen: "Task", params: RootStackParamList["Task"]): void;
-  popTo?: PopsTo["popTo"];
+export interface OpenRoomOptions {
+  /** Push a new Chat entry onto the stack so left-edge swipe returns to the previous room. */
+  push?: boolean;
 }
 
-/** Switches to `room` and opens its Chat tab, popping pushed stack screens cleanly when `popTo` exists. */
-export function openRoom(navigation: RoomNavigator, setRoom: (room: number) => void, room: number): void {
+/**
+ * Navigation handle usable from both tab screens (`TabScreenProps`) and pushed stack screens (`RootScreenProps`
+ * or `useNavigation()`): stack screens expose `popTo` and `push`, while tab screens fall back to `navigate("Chat", ...)`.
+ */
+export interface RoomNavigator {
+  navigate(screen: "Chat", params: NonNullable<RootStackParamList["Chat"]>): void;
+  navigate(screen: "Task", params: RootStackParamList["Task"]): void;
+  popTo?: PopsTo["popTo"];
+  push?: (screen: "Chat", params: NonNullable<RootStackParamList["Chat"]>) => void;
+}
+
+/** Switches to `room` and opens its Chat screen, pushing when requested or popping pushed screens cleanly when `popTo` exists. */
+export function openRoom(navigation: RoomNavigator, setRoom: (room: number) => void, room: number, options?: OpenRoomOptions): void {
   setRoom(room);
-  if (typeof navigation.popTo === "function") {
-    navigation.popTo("Tabs", { screen: "Chat", params: { room } });
+  if (options?.push && typeof navigation.push === "function") {
+    navigation.push("Chat", { room });
     return;
   }
-  navigation.navigate("Tabs", { screen: "Chat", params: { room } });
+  if (typeof navigation.popTo === "function") {
+    navigation.popTo("Chat", { room });
+    return;
+  }
+  navigation.navigate("Chat", { room });
 }
 
 /**
  * Opens a task seamlessly: jumps straight to its Slack-style thread when `threadRoom` is known,
  * or opens the task details page otherwise.
  */
-export function openTask(navigation: RoomNavigator, setRoom: (room: number) => void, id: number, threadRoom?: number | null): void {
+export function openTask(
+  navigation: RoomNavigator,
+  setRoom: (room: number) => void,
+  id: number,
+  threadRoom?: number | null,
+  options?: OpenRoomOptions,
+): void {
   if (threadRoom != null) {
-    openRoom(navigation, setRoom, threadRoom);
+    openRoom(navigation, setRoom, threadRoom, options);
     return;
   }
   navigation.navigate("Task", { id });
 }
 
 export interface ThreadNavigator extends RoomNavigator {
-  navigate(screen: "Tabs", params: { screen: "Chat"; params: NonNullable<TabParamList["Chat"]> }): void;
+  navigate(screen: "Chat", params: NonNullable<RootStackParamList["Chat"]>): void;
   navigate(screen: "Task", params: RootStackParamList["Task"]): void;
   navigate(screen: "Session", params: RootStackParamList["Session"]): void;
 }
@@ -60,9 +76,10 @@ export function openRoomThread(
   setRoom: (room: number) => void,
   thread: { id: string; task: number | null; session: string | null; title: string; threadRoom?: number | null },
   state: OpenSecondState | undefined,
+  options?: OpenRoomOptions,
 ): void {
   if (thread.task != null && thread.id.startsWith("task:")) {
-    openTask(navigation, setRoom, thread.task, thread.threadRoom ?? resolveThreadRoom(state, thread.task));
+    openTask(navigation, setRoom, thread.task, thread.threadRoom ?? resolveThreadRoom(state, thread.task), options);
     return;
   }
   if (thread.session) {

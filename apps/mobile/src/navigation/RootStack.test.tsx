@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import type { ReactElement, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -11,6 +12,9 @@ interface Options {
   title?: string;
   presentation?: string;
   headerShown?: boolean;
+  gestureEnabled?: boolean;
+  fullScreenGestureEnabled?: boolean;
+  scrollEdgeEffects?: { top?: string; bottom?: string };
 }
 interface ScreenProps {
   name: string;
@@ -55,7 +59,14 @@ vi.doMock("@/theme", () => ({ useTheme: () => ({ colors: {} }) }));
 vi.doMock("./Tabs", () => ({ Tabs: { screen: "Tabs" } }));
 vi.doMock("./TopBar", () => ({ TopBar: () => null }));
 
-const { RootStack } = await import("./RootStack");
+const app = createRequire(import.meta.url);
+const corePath = createRequire(app.resolve("@react-navigation/native")).resolve("@react-navigation/core");
+const { getStateFromPath } = (await import(pathToFileURL(corePath).href)) as Pick<
+  typeof import("@react-navigation/native"),
+  "getStateFromPath"
+>;
+
+const { CHAT_SCREEN_OPTIONS, RootStack, linking } = await import("./RootStack");
 renderToStaticMarkup(<RootStack />);
 
 const optionsOf = (screen: ScreenProps): Options =>
@@ -77,5 +88,34 @@ describe("the stack's modals", () => {
 
   it("never leaves hiding it to setOptions, which iOS ignores on a modal", () => {
     for (const s of modals) expect(source(files.get(s.component.screen)!), s.name).not.toMatch(/useFloatingChrome\(|headerShown/);
+  });
+});
+
+describe("the Chat stack route", () => {
+  it("mounts Chat directly on the root stack with left-edge swipe-back enabled and full-screen swipe off", () => {
+    const chat = screens.get("Chat");
+    expect(chat).toBeDefined();
+    const opts = optionsOf(chat!);
+    expect(opts.presentation).toBeUndefined();
+    expect(opts).toEqual(CHAT_SCREEN_OPTIONS);
+    expect(opts).toEqual({
+      headerShown: false,
+      gestureEnabled: true,
+      fullScreenGestureEnabled: false,
+      scrollEdgeEffects: { top: "hidden", bottom: "hidden" },
+    });
+  });
+
+  it("places Tabs beneath Chat when cold-launching from a chat deep link or notification", () => {
+    expect(linking.config?.initialRouteName).toBe("Tabs");
+
+    const withRoom = getStateFromPath("chat?room=4", linking.config);
+    expect(withRoom?.index).toBe(1);
+    expect(withRoom?.routes.map((r) => r.name)).toEqual(["Tabs", "Chat"]);
+    expect(withRoom?.routes[1]?.params).toEqual({ room: 4 });
+
+    const bare = getStateFromPath("chat", linking.config);
+    expect(bare?.index).toBe(1);
+    expect(bare?.routes.map((r) => r.name)).toEqual(["Tabs", "Chat"]);
   });
 });

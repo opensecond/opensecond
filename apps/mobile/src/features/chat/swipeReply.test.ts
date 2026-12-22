@@ -6,9 +6,11 @@ import {
   finishSwipeReply,
   INITIAL_SWIPE_REPLY_STATE,
   isSwipeTriggered,
+  resolveSwipeStartX,
   shouldActivateReplySwipe,
   stepSwipeReply,
   SWIPE_ACTIVATE_DX,
+  SWIPE_LEFT_EDGE_GUARD,
   SWIPE_MAX_TRANSLATE,
   SWIPE_TRIGGER_THRESHOLD,
   swipeIndicatorVisual,
@@ -38,6 +40,24 @@ describe("shouldActivateReplySwipe", () => {
     expect(shouldActivateReplySwipe(16, 10)).toBe(true);
     expect(shouldActivateReplySwipe(28, -6)).toBe(true);
     expect(shouldActivateReplySwipe(40, 0)).toBe(true);
+  });
+
+  it("yields drags that start inside the left screen-edge guard to native swipe-back", () => {
+    expect(shouldActivateReplySwipe(24, 0, 0)).toBe(false);
+    expect(shouldActivateReplySwipe(24, 0, 12)).toBe(false);
+    expect(shouldActivateReplySwipe(24, 0, SWIPE_LEFT_EDGE_GUARD - 1)).toBe(false);
+    expect(shouldActivateReplySwipe(24, 0, SWIPE_LEFT_EDGE_GUARD)).toBe(true);
+    expect(shouldActivateReplySwipe(24, 0, 80)).toBe(true);
+    expect(shouldActivateReplySwipe(24, 0, 180)).toBe(true);
+  });
+});
+
+describe("resolveSwipeStartX", () => {
+  it("prefers recorded touch-down pageX, then current pageX - dx, then moveX - dx, else undefined", () => {
+    expect(resolveSwipeStartX(12, 120, 140, 24)).toBe(12);
+    expect(resolveSwipeStartX(null, 120, 140, 24)).toBe(96);
+    expect(resolveSwipeStartX(Number.NaN, undefined, 140, 24)).toBe(116);
+    expect(resolveSwipeStartX(null, undefined, 0, 24)).toBeUndefined();
   });
 });
 

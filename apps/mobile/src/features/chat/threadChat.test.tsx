@@ -24,7 +24,6 @@ vi.mock("react-native", () => ({
   StyleSheet: { create: <T,>(s: T) => s },
   View: ({ children, style }: { children?: ReactNode; style?: unknown }) => <div data-style={JSON.stringify(style)}>{children}</div>,
 }));
-vi.mock("react-native-bottom-tabs", () => ({ useBottomTabBarHeight: () => 0 }));
 vi.mock("react-native-keyboard-controller", () => ({
   KeyboardStickyView: ({ children }: { children?: ReactNode }) => <footer>{children}</footer>,
 }));
@@ -135,17 +134,37 @@ const { ChatScreen } = await import("./ChatScreen");
 const thread: ThreadMeta = { room: 40, task: 12, parent: 2, parentName: "Launch", anchor: 9, running: true };
 const issue = { id: 12, key: "NS-12", title: "Launch page", status: "working", plan: { done: 3, total: 8 } } as unknown as Issue;
 const navigate = vi.fn();
+const goBack = vi.fn();
 
-/** Draws the thread's room; gives the pieces on the page in order, with the props each was drawn with in `shown`. */
-function open({ asks = false, pinned = [] }: { asks?: boolean; pinned?: PinnedMessage[] } = {}) {
+interface NavOverrides {
+  canGoBack?: () => boolean;
+  getState?: () => { index: number; routes: { name: string; params?: Record<string, unknown> }[] };
+  push?: (screen: string, params?: Record<string, unknown>) => void;
+}
+
+/** Draws the room or thread; gives the pieces on the page in order, with the props each was drawn with in `shown`. */
+function open({
+  asks = false,
+  pinned = [],
+  threadValue = thread,
+  nav = {},
+}: {
+  asks?: boolean;
+  pinned?: PinnedMessage[];
+  threadValue?: ThreadMeta | null;
+  nav?: NavOverrides;
+} = {}) {
   shown.state = {
     room: 40,
-    thread,
+    thread: threadValue,
     rooms: [],
     pinned,
     issues: [asks ? { ...issue, status: "waiting" } : issue],
   } as unknown as OpenSecondState;
-  const props = { route: { params: { room: 40 } }, navigation: { navigate, setOptions: vi.fn(), setParams: vi.fn() } };
+  const props = {
+    route: { params: { room: 40 } },
+    navigation: { navigate, goBack, setOptions: vi.fn(), setParams: vi.fn(), ...nav },
+  };
   const html = renderToStaticMarkup(<ChatScreen {...(props as unknown as Parameters<typeof ChatScreen>[0])} />);
   return { html, pieces: [...html.matchAll(/data-piece="(\w+)"/g)].map((m) => m[1]) };
 }
@@ -167,6 +186,7 @@ describe("an open thread's conversation", () => {
   beforeEach(() => {
     shown.props.clear();
     navigate.mockClear();
+    goBack.mockClear();
   });
 
   it("holds the messages, the three-control bar and the message box, with no plan pinned over the chat", () => {
@@ -218,5 +238,48 @@ describe("an open thread's conversation", () => {
     const box = drawn<{ working: boolean; onStop: unknown }>("Composer");
     expect(box.working).toBe(true);
     expect(box.onStop).toBeTypeOf("function");
+  });
+
+  it("pops back to the parent room when the thread was pushed over it", () => {
+    open({
+      nav: {
+        canGoBack: () => true,
+        getState: () => ({
+          index: 2,
+          routes: [{ name: "Tabs" }, { name: "Chat", params: { room: 2 } }, { name: "Chat", params: { room: 40 } }],
+        }),
+      },
+    });
+    topBar().onBack();
+    expect(goBack).toHaveBeenCalledOnce();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("opens the parent room explicitly when the thread was deep-linked directly over Tabs", () => {
+    open({
+      nav: {
+        canGoBack: () => true,
+        getState: () => ({
+          index: 1,
+          routes: [{ name: "Tabs" }, { name: "Chat", params: { room: 40 } }],
+        }),
+      },
+    });
+    topBar().onBack();
+    expect(goBack).not.toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith("Chat", { room: 2 });
+  });
+
+  it("pops a normal room when possible and falls back to Home when at root", () => {
+    open({ threadValue: null, nav: { canGoBack: () => true } });
+    topBar().onBack();
+    expect(goBack).toHaveBeenCalledOnce();
+    expect(navigate).not.toHaveBeenCalled();
+
+    goBack.mockClear();
+    open({ threadValue: null, nav: { canGoBack: () => false } });
+    topBar().onBack();
+    expect(goBack).not.toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith("Tabs", { screen: "Home" });
   });
 });

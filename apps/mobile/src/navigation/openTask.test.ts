@@ -28,18 +28,43 @@ describe("openRoom and openTask", () => {
     };
     openTask(nav, setRoom, 12, 44);
     expect(setRoom).toHaveBeenCalledWith(44);
-    expect(nav.popTo).toHaveBeenCalledWith("Tabs", { screen: "Chat", params: { room: 44 } });
+    expect(nav.popTo).toHaveBeenCalledWith("Chat", { room: 44 });
     expect(nav.navigate).not.toHaveBeenCalled();
   });
 
-  it("falls back to navigate('Tabs', ...) when popTo is absent on tab navigators", () => {
+  it("pushes a Chat screen when push is requested and supported", () => {
+    const setRoom = vi.fn();
+    const nav: RoomNavigator = {
+      navigate: vi.fn(),
+      popTo: vi.fn(),
+      push: vi.fn(),
+    };
+    openRoom(nav, setRoom, 66, { push: true });
+    expect(setRoom).toHaveBeenCalledWith(66);
+    expect(nav.push).toHaveBeenCalledWith("Chat", { room: 66 });
+    expect(nav.popTo).not.toHaveBeenCalled();
+    expect(nav.navigate).not.toHaveBeenCalled();
+  });
+
+  it("falls back to navigate('Chat', ...) when popTo and push are absent", () => {
     const setRoom = vi.fn();
     const nav: RoomNavigator = {
       navigate: vi.fn(),
     };
     openRoom(nav, setRoom, 55);
     expect(setRoom).toHaveBeenCalledWith(55);
-    expect(nav.navigate).toHaveBeenCalledWith("Tabs", { screen: "Chat", params: { room: 55 } });
+    expect(nav.navigate).toHaveBeenCalledWith("Chat", { room: 55 });
+  });
+
+  it("falls back cleanly from push when push is absent", () => {
+    const setRoom = vi.fn();
+    const nav: RoomNavigator = {
+      navigate: vi.fn(),
+      popTo: vi.fn(),
+    };
+    openRoom(nav, setRoom, 77, { push: true });
+    expect(setRoom).toHaveBeenCalledWith(77);
+    expect(nav.popTo).toHaveBeenCalledWith("Chat", { room: 77 });
   });
 
   it("opens the Task screen when no thread room is known", () => {
@@ -66,7 +91,7 @@ describe("openRoomThread", () => {
     const nav: ThreadNavigator = { navigate: vi.fn(), popTo: vi.fn() };
     openRoomThread(nav, setRoom, { id: "task:10", task: 10, session: null, title: "Draft", threadRoom: 99 }, state);
     expect(setRoom).toHaveBeenCalledWith(99);
-    expect(nav.popTo).toHaveBeenCalledWith("Tabs", { screen: "Chat", params: { room: 99 } });
+    expect(nav.popTo).toHaveBeenCalledWith("Chat", { room: 99 });
     expect(nav.navigate).not.toHaveBeenCalled();
   });
 
@@ -79,7 +104,7 @@ describe("openRoomThread", () => {
     expect(setRoom).toHaveBeenLastCalledWith(30);
     openRoomThread(nav, setRoom, { id: "task:12", task: 12, session: null, title: "From rooms", threadRoom: null }, state);
     expect(setRoom).toHaveBeenLastCalledWith(40);
-    expect(nav.navigate).toHaveBeenLastCalledWith("Tabs", { screen: "Chat", params: { room: 40 } });
+    expect(nav.navigate).toHaveBeenLastCalledWith("Chat", { room: 40 });
   });
 
   it("falls back to Task only when no thread room exists", () => {

@@ -3,6 +3,9 @@ import type { ChatMsg } from "@/api";
 /** Minimum rightward drag (px) before swipe-to-reply claims the gesture. */
 export const SWIPE_ACTIVATE_DX = 10;
 
+/** Left screen-edge width (pt) reserved for native iOS interactive pop / Android system edge-back. */
+export const SWIPE_LEFT_EDGE_GUARD = 32;
+
 /** Horizontal drag must exceed vertical drag by this ratio so scrolling is unaffected. */
 export const SWIPE_DIRECTION_RATIO = 1.5;
 
@@ -21,8 +24,22 @@ export function canSwipeReplyMessage(message: Pick<ChatMsg, "event" | "text" | "
   return message.text.trim().length > 0 || (message.files?.length ?? 0) > 0;
 }
 
-/** Activates only on an intentional rightward horizontal drag, never vertical scrolling or taps. */
-export function shouldActivateReplySwipe(dx: number, dy: number): boolean {
+/** Resolves the touch's starting screen X coordinate, preferring the captured touch-down X over move-time estimates. */
+export function resolveSwipeStartX(
+  recordedStartX: number | null,
+  pageX: number | undefined,
+  moveX: number,
+  dx: number,
+): number | undefined {
+  if (recordedStartX !== null && Number.isFinite(recordedStartX)) return recordedStartX;
+  if (typeof pageX === "number" && Number.isFinite(pageX)) return pageX - dx;
+  if (Number.isFinite(moveX) && moveX > 0) return moveX - dx;
+  return undefined;
+}
+
+/** Activates only on an intentional rightward horizontal drag away from the left screen edge. */
+export function shouldActivateReplySwipe(dx: number, dy: number, startX?: number): boolean {
+  if (startX !== undefined && startX < SWIPE_LEFT_EDGE_GUARD) return false;
   return dx > SWIPE_ACTIVATE_DX && Math.abs(dx) > Math.abs(dy) * SWIPE_DIRECTION_RATIO;
 }
 

@@ -3,6 +3,7 @@ import { View } from "react-native";
 import type { AgentEscalationPolicy, AgentRow, AgentVisibilityMode } from "@/api";
 import { budgetGauge, buildOrgTree, type OrgTreeNode } from "@/features/team/model";
 import { inBackground } from "@/log";
+import { openChat } from "@/navigation/openChat";
 import type { RootScreenProps } from "@/navigation/types";
 import { useAgentSupervisionAction, useOpenSecondState, useUpdateAgentSupervision } from "@/state/queries";
 import { useTheme } from "@/theme";
@@ -301,7 +302,7 @@ export function TeamDrawerScreen({ navigation }: RootScreenProps<"TeamDrawer">) 
                   node={node}
                   expandedId={expandedId}
                   onToggleExpand={(id) => setExpandedId((cur) => (cur === id ? null : id))}
-                  onOpenChat={(room) => navigation.navigate("Tabs", { screen: "Chat", params: { room } })}
+                  onOpenChat={(room) => openChat(navigation, { room })}
                   onOpenDetail={(agent) => navigation.navigate("AgentDetail", { id: agent.id, name: agent.name })}
                   onPickManager={(nodeToEdit) => setPickingFor(nodeToEdit)}
                 />

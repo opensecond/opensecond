@@ -13,10 +13,8 @@ describe("navigation drawer", () => {
     const { groups, footer } = navDrawerGroups();
     const items = [...groups.flatMap((g) => g.items), footer];
     expect(new Set(items.map((i) => i.id)).size).toBe(items.length);
-    expect(items.filter((i) => i.target.kind === "tab").map((i) => i.target)).toEqual([
-      { kind: "tab", tab: "Home" },
-      { kind: "tab", tab: "Chat" },
-    ]);
+    expect(items.filter((i) => i.target.kind === "tab").map((i) => i.target)).toEqual([{ kind: "tab", tab: "Home" }]);
+    expect(items.find((i) => i.id === "chat")?.target).toEqual({ kind: "screen", screen: "Chat" });
     expect(items.find((i) => i.id === "waiting")?.target).toEqual({ kind: "screen", screen: "Waiting" });
     // No Needs you or Tasks tab is left to send anything to.
     expect(items.map((i) => i.label)).not.toContain("Needs you");

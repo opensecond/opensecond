@@ -34,7 +34,7 @@ export function withHeader<Name extends keyof TabParamList>(
   function TabWithHeader(tab: TabScreenProps<Name>) {
     const { colors } = useTheme();
     const ios = Platform.OS === "ios";
-    const title = tab.route.name === "Chat" ? "OpenSecond" : (tabTitles[tab.route.name] ?? tab.route.name);
+    const title = tabTitles[tab.route.name] ?? tab.route.name;
     return (
       <Stack.Navigator
         screenOptions={{
