@@ -1,5 +1,5 @@
 {
-  description = "OpenSecond: the open-source personal assistant you run yourself (server, runner and CLI)";
+  description = "OpenSecond: the personal assistant you run yourself (server, runner and CLI)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -31,6 +31,13 @@
         import nixpkgs {
           inherit system;
           overlays = [ rust-overlay.overlays.default ];
+          config.allowUnfreePredicate =
+            pkg:
+            builtins.elem (lib.getName pkg) [
+              "opensecond"
+              "opensecond-server"
+              "opensecond-runner"
+            ];
         };
 
       toolchainFor = pkgs: pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;

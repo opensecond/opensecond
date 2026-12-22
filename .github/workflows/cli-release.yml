@@ -203,7 +203,7 @@ jobs:
           dir="opensecond-${VERSION}-${NAME}"
           mkdir -p "dist/$dir"
           cp "target/$TARGET/release/opensecond$exe" "dist/$dir/"
-          cp LICENSE-MIT LICENSE-APACHE "dist/$dir/"
+          cp LICENSE "dist/$dir/"
           cd dist
           if [ "$RUNNER_OS" = Windows ]; then
             7z a -tzip -bd "$dir.zip" "$dir" > /dev/null

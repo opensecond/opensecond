@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "OpenSecond connectivity in TypeScript: sealed Noise XX sessions, CPace pairing, yamux, HTTP/1.1, relay WebSocket, and route racing",
-  "license": "MIT OR Apache-2.0",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

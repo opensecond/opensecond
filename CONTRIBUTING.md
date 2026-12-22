@@ -79,8 +79,8 @@ Small commits with a clear subject line in the imperative ("Add the pairing rout
 
 ## License
 
-By contributing you agree that your work is dual licensed under MIT and Apache-2.0, as in
-the README, without any additional terms or conditions.
+By contributing you agree that your work is licensed under the PolyForm Noncommercial License
+1.0.0, as in [LICENSE](LICENSE) and the README, without any additional terms or conditions.
 
 ## Secrets and personal data
 

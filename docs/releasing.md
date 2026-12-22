@@ -256,8 +256,8 @@ V is the full version (`0.1.0-alpha.1`).
 | `opensecond-desktop-macos.json`, `opensecond-desktop-windows.json` | The updater's feeds: the release, its notes, and each installer's URL, size, SHA-256 and minisign signature | the publish stage |
 | `SHA256SUMS`, `SHA256SUMS.minisig` | The SHA-256 of every other asset, and its signature by the update key | the publish stage |
 
-Each server archive holds the binary, `LICENSE-MIT`, `LICENSE-APACHE` and `README.md`. Each command line
-archive holds `opensecond` (`opensecond.exe` on Windows), `LICENSE-MIT` and `LICENSE-APACHE` in one
+Each server archive holds the binary, `LICENSE` and `README.md`. Each command line
+archive holds `opensecond` (`opensecond.exe` on Windows) and `LICENSE` in one
 folder named like the archive.
 
 ## When a step fails

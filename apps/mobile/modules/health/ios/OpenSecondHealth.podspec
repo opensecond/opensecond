@@ -4,7 +4,7 @@ Pod::Spec.new do |s|
   s.version        = '0.1.0'
   s.summary        = 'Daily Apple Health summaries for the OpenSecond app'
   s.description    = 'Reads daily totals (never raw samples) from HealthKit and tells the app when Health has new data.'
-  s.license        = 'MIT OR Apache-2.0'
+  s.license        = 'PolyForm-Noncommercial-1.0.0'
   s.author         = 'OpenSecond contributors'
   s.homepage       = 'https://github.com/opensecond/opensecond'
   s.platforms      = { :ios => '16.4' }

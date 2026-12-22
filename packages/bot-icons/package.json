@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Official OpenSecond bot icon designs, cast definitions, hairstyle library, preset mapping, and SVG helpers",
-  "license": "MIT OR Apache-2.0",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "sideEffects": false,
   "main": "./src/index.ts",

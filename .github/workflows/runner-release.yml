@@ -210,7 +210,7 @@ jobs:
           dir="opensecond-runner-${VERSION}-${NAME}"
           mkdir -p "dist/$dir"
           cp "target/$TARGET/release/opensecond-runner$exe" "dist/$dir/"
-          cp LICENSE-MIT LICENSE-APACHE "dist/$dir/"
+          cp LICENSE "dist/$dir/"
           if [ -f crates/opensecond-runner/README.md ]; then cp crates/opensecond-runner/README.md "dist/$dir/"; fi
           cd dist
           if [ "$RUNNER_OS" = Windows ]; then

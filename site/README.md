@@ -48,7 +48,7 @@ Friendly means clear and on the visitor's side: short sentences about somebody's
 are set in the US and Canada, with prices in dollars. Headings have no small label above them.
 
 Every claim describes what the code does today. Something designed but not shipped says "Coming soon" (Calico cloud,
-sharing a room or an agent). OpenSecond is in alpha (MIT or Apache-2.0).
+sharing a room or an agent). OpenSecond is in alpha (PolyForm Noncommercial License 1.0.0).
 
 ## Caching
 

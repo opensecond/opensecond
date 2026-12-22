@@ -89,7 +89,7 @@ export default defineConfig({
     starlight({
       title: "OpenSecond",
       titleDelimiter: "·",
-      description: "Install, use and extend OpenSecond, the open-source personal AI agent you run yourself.",
+      description: "Install, use and extend OpenSecond, the source-available personal AI agent you run yourself.",
       disable404Route: true,
       favicon: "/favicon.svg",
       editLink: { baseUrl: `${REPO_URL}/edit/main/website/` },

@@ -7,7 +7,7 @@
 
 [![status: alpha](https://img.shields.io/badge/status-alpha-b83d0c)](#status)
 
-**OpenSecond** is an open-source personal assistant you run yourself: a desktop app, **OpenSecond**
+**OpenSecond** is a source-available personal assistant you run yourself: a desktop app, **OpenSecond**
 (Electron + React/TypeScript in `apps/desktop`), and the server it talks to, written in Rust. Website: [opensecond.ai](https://opensecond.ai).
 
 ## Status
@@ -70,13 +70,12 @@ The Rust and Node/pnpm toolchains and the quality bar every change passes are in
 
 ## License
 
-Licensed under either of
+Copyright (c) 2026 Calico Technologies Inc.
 
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
-- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+OpenSecond is licensed under the **PolyForm Noncommercial License 1.0.0** ([LICENSE](LICENSE) or
+<https://polyformproject.org/licenses/noncommercial/1.0.0>). OpenSecond is free for personal and
+non-commercial use.
 
-at your option.
-
-Unless you explicitly state otherwise, any contribution intentionally submitted for
-inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed
-as above, without any additional terms or conditions.
+Commercial use requires a separate commercial license from Calico Technologies Inc. For
+commercial licensing, contact [hello@opensecond.ai](mailto:hello@opensecond.ai) or visit
+[opensecond.ai](https://opensecond.ai).

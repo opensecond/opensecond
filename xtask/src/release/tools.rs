@@ -359,8 +359,7 @@ mod tests {
         entries(
             "opensecond-runner-0.1.0-macos-arm64/\n\
              opensecond-runner-0.1.0-macos-arm64/opensecond-runner\n\
-             opensecond-runner-0.1.0-macos-arm64/LICENSE-MIT\n\
-             opensecond-runner-0.1.0-macos-arm64/LICENSE-APACHE\n\
+             opensecond-runner-0.1.0-macos-arm64/LICENSE\n\
              opensecond-runner-0.1.0-macos-arm64/README.md\n",
         )
     }
@@ -382,8 +381,7 @@ mod tests {
         let cli = entries(
             "opensecond-0.1.0-macos-x64/\n\
              opensecond-0.1.0-macos-x64/opensecond\n\
-             opensecond-0.1.0-macos-x64/LICENSE-MIT\n\
-             opensecond-0.1.0-macos-x64/LICENSE-APACHE\n",
+             opensecond-0.1.0-macos-x64/LICENSE\n",
         );
         assert_eq!(
             binary_entry(&cli, CLI.binary).unwrap(),
@@ -407,8 +405,7 @@ mod tests {
         std::fs::create_dir_all(&top).unwrap();
         for (name, mode) in [
             ("opensecond-runner", 0o755),
-            ("LICENSE-MIT", 0o644),
-            ("LICENSE-APACHE", 0o644),
+            ("LICENSE", 0o644),
             ("README.md", 0o644),
         ] {
             let path = top.join(name);

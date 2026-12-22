@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "OpenSecond for iPhone and Android: React Native on Expo",
-  "license": "MIT OR Apache-2.0",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "main": "index.ts",
   "engines": {
     "node": "^22.18.0"
