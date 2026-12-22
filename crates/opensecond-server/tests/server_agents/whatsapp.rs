@@ -794,6 +794,12 @@ async fn a_chat_bound_to_a_room_an_agent_was_given_still_wakes_only_the_owners_a
                 spend_cap: None,
                 enabled: true,
                 worker_shell: false,
+                reports_to: None,
+                budget_limit_cents: None,
+                budget_spent_cents: 0,
+                visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
+                escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
+                escalation_note: None,
             },
             now,
         )

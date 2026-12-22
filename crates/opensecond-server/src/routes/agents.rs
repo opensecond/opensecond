@@ -13,9 +13,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use opensecond_api::agents::{
-    AccountsRequest, AgentChange, AgentPage, AgentsPage, AgentsQuery, Approver, ApproverChange,
-    ApproversPage, ChannelsRequest, ExemptionsPage, ExemptionsRequest, NewAgent, PoliciesRequest,
-    ToolsRequest, TrustedRequestersPage,
+    AccountsRequest, AgentChange, AgentPage, AgentSupervisionActionRequest,
+    AgentSupervisionActionResponse, AgentSupervisionChange, AgentsPage, AgentsQuery, Approver,
+    ApproverChange, ApproversPage, ChannelsRequest, ExemptionsPage, ExemptionsRequest, NewAgent,
+    PoliciesRequest, ToolsRequest, TrustedRequestersPage,
 };
 use opensecond_api::error::ErrorBody;
 
@@ -448,6 +449,57 @@ pub(super) async fn replace_exemptions(
 ) -> Result<Json<ExemptionsPage>, Failure> {
     let body = signed_in_with(device, body)?;
     Ok(Json(app.agents().replace_exemptions(&id, &body).await?))
+}
+
+/// Updates an agent's supervision hierarchy, budget, visibility mode, escalation policy, and
+/// enabled state. Cycles, self-reports, unknown supervisors, and depth overflow return 400.
+#[utoipa::path(
+    patch,
+    path = "/api/agents/{id}/supervision",
+    tag = "agents",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "The agent's id")),
+    request_body = AgentSupervisionChange,
+    responses(
+        (status = 200, description = "The agent as it is now", body = AgentPage),
+        (status = 400, description = "A cycle, self-report, unknown supervisor, depth overflow, or rule violation", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 404, description = "No such agent", body = ErrorBody),
+    )
+)]
+pub(super) async fn supervision(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    Path(id): Path<String>,
+    body: Result<Valid<AgentSupervisionChange>, Invalid>,
+) -> Result<Json<AgentPage>, Failure> {
+    let body = signed_in_with(device, body)?;
+    Ok(Json(app.agents().update_supervision(&id, &body).await?))
+}
+
+/// Runs a supervision action (`pause`, `resume`, `escalate`, `takeover`, `resolve`) on an agent.
+#[utoipa::path(
+    post,
+    path = "/api/agents/{id}/supervision/action",
+    tag = "agents",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "The agent's id")),
+    request_body = AgentSupervisionActionRequest,
+    responses(
+        (status = 200, description = "The updated agent and optional escalation routing", body = AgentSupervisionActionResponse),
+        (status = 400, description = "Action refused by supervision rules (e.g. pausing `main`)", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 404, description = "No such agent", body = ErrorBody),
+    )
+)]
+pub(super) async fn supervision_action(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    Path(id): Path<String>,
+    body: Result<Valid<AgentSupervisionActionRequest>, Invalid>,
+) -> Result<Json<AgentSupervisionActionResponse>, Failure> {
+    let body = signed_in_with(device, body)?;
+    Ok(Json(app.agents().supervision_action(&id, &body).await?))
 }
 
 /// Every external approver, with how each is reached.

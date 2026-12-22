@@ -669,6 +669,29 @@ export interface SetupPage {
   items: SetupItem[];
 }
 
+export type AgentVisibilityMode = "auto" | "home_direct" | "team_drawer";
+export type AgentEscalationPolicy = "one_hop" | "direct_owner" | "manager_only";
+export type BudgetBrakeStatus = "ok" | "soft_warn" | "hard_brake";
+export type AgentRoleTier = "chief" | "lead" | "specialist";
+
+export interface AgentBudgetSummary {
+  limitCents?: number | null;
+  ownSpentCents: number;
+  subtreeSpentCents: number;
+  utilizationPct?: number | null;
+  brake: BudgetBrakeStatus;
+}
+
+export interface AgentWorkSummary {
+  needsYou: number;
+  homeDirect: number;
+  teamDrawer: number;
+  escalated: number;
+  active: number;
+  directReports: number;
+  descendants: number;
+}
+
 export interface AgentRow {
   id: string;
   name: string;
@@ -680,6 +703,16 @@ export interface AgentRow {
   pendingApprovals: number;
   surface?: AttentionSurface | null;
   drawerLead?: string | null;
+  reportsTo?: string | null;
+  roleTier?: AgentRoleTier | null;
+  depth?: number | null;
+  visibilityMode?: AgentVisibilityMode | null;
+  escalationPolicy?: AgentEscalationPolicy | null;
+  escalationNote?: string | null;
+  budgetLimitCents?: number | null;
+  budgetSpentCents?: number;
+  budget?: AgentBudgetSummary | null;
+  workSummary?: AgentWorkSummary | null;
 }
 
 export interface Agent extends AgentRow {
@@ -727,6 +760,35 @@ export interface AgentChange {
   enabled?: boolean;
   workerShell?: boolean;
   principalKind?: AgentPrincipalKind | null;
+  reportsTo?: string | null;
+  budgetLimitCents?: number | null;
+  budgetSpentCents?: number;
+  visibilityMode?: AgentVisibilityMode;
+  escalationPolicy?: AgentEscalationPolicy;
+  escalationNote?: string | null;
+}
+
+export interface AgentSupervisionChange {
+  reportsTo?: string | null;
+  budgetLimitCents?: number | null;
+  budgetSpentCents?: number;
+  visibilityMode?: AgentVisibilityMode;
+  escalationPolicy?: AgentEscalationPolicy;
+  enabled?: boolean;
+}
+
+export type AgentSupervisionAction = "pause" | "resume" | "escalate" | "takeover" | "resolve";
+
+export interface AgentSupervisionActionRequest {
+  action: AgentSupervisionAction;
+  reason?: string;
+}
+
+export interface AgentSupervisionActionResponse {
+  agent: AgentPage;
+  escalationTarget?: string | null;
+  wakesHuman: boolean;
+  lineage: string[];
 }
 
 export interface Approver {

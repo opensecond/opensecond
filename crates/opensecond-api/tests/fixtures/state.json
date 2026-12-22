@@ -356,5 +356,75 @@
   ],
   "apiVersion": 1,
   "minApiVersion": 1,
-  "features": ["scope_rosters", "intake_privacy", "browser_handback_unclaimed", "agent_brain_roles", "live_activities"]
+  "features": ["scope_rosters", "intake_privacy", "browser_handback_unclaimed", "agent_brain_roles", "live_activities"],
+  "agents": [
+    {
+      "id": "eng-lead",
+      "name": "Engineering Lead",
+      "principal": "owner",
+      "room": 2,
+      "homeSpace": 1,
+      "principalKind": "internal_specialist",
+      "enabled": true,
+      "pendingApprovals": 0,
+      "surface": "home_direct",
+      "roleTier": "lead",
+      "depth": 1,
+      "visibilityMode": "auto",
+      "escalationPolicy": "one_hop",
+      "budgetLimitCents": 5000,
+      "budgetSpentCents": 1000,
+      "budget": {
+        "limitCents": 5000,
+        "ownSpentCents": 1000,
+        "subtreeSpentCents": 4000,
+        "utilizationPct": 80,
+        "brake": "soft_warn"
+      },
+      "workSummary": {
+        "needsYou": 0,
+        "homeDirect": 1,
+        "teamDrawer": 0,
+        "escalated": 0,
+        "active": 1,
+        "directReports": 1,
+        "descendants": 1
+      }
+    },
+    {
+      "id": "qa-bot",
+      "name": "QA Bot",
+      "principal": "owner",
+      "room": 3,
+      "homeSpace": 1,
+      "principalKind": "internal_specialist",
+      "enabled": true,
+      "pendingApprovals": 0,
+      "surface": "team_drawer",
+      "drawerLead": "eng-lead",
+      "reportsTo": "eng-lead",
+      "roleTier": "specialist",
+      "depth": 2,
+      "visibilityMode": "auto",
+      "escalationPolicy": "one_hop",
+      "budgetLimitCents": 3000,
+      "budgetSpentCents": 3000,
+      "budget": {
+        "limitCents": 3000,
+        "ownSpentCents": 3000,
+        "subtreeSpentCents": 3000,
+        "utilizationPct": 100,
+        "brake": "hard_brake"
+      },
+      "workSummary": {
+        "needsYou": 1,
+        "homeDirect": 0,
+        "teamDrawer": 1,
+        "escalated": 1,
+        "active": 0,
+        "directReports": 0,
+        "descendants": 0
+      }
+    }
+  ]
 }

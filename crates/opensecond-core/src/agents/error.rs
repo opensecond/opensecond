@@ -47,6 +47,9 @@ pub enum AgentError {
         /// The requested Space id.
         requested: crate::SpaceId,
     },
+    /// An agent may not report to itself.
+    #[error("agent {0} cannot report to itself")]
+    SelfReport(super::id::AgentId),
     /// A channel that can't be one.
     #[error("channels[{index}]: {why}")]
     Channel {

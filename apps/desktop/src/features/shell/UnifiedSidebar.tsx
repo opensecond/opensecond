@@ -15,6 +15,7 @@ import { fireAndForget } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { castRoleFor } from "./castRole.ts";
 import { externalConnections, isStarred } from "./channels.ts";
+import { budgetAlertCounts, isBudgetBrake, isCalmHomeAgent, leadRollupCue, tuckedAgentsCount } from "./agentSupervision.ts";
 import { useNavRoom } from "./liveAgentWork.ts";
 import { MAIN_AGENT_ID, listSidebarRooms } from "./sidebarRooms.ts";
 import { useWorkspaceSpaces } from "./spaces.ts";
@@ -24,6 +25,7 @@ import { useApprovalsByAgent, waitingSubtitle } from "./waiting.ts";
 
 const LazyCreateSpaceDialog = lazy(() => import("./CreateSpaceDialog.tsx").then((m) => ({ default: m.CreateSpaceDialog })));
 const LazyCreateChannelDialog = lazy(() => import("./ChannelDialogs.tsx").then((m) => ({ default: m.CreateChannelDialog })));
+const LazyTeamDrawer = lazy(() => import("./TeamDrawer.tsx").then((m) => ({ default: m.TeamDrawer })));
 const LazyRoomNotificationModal = lazy(() =>
   import("@/features/notifications/RoomNotificationModal.tsx").then((m) => ({ default: m.RoomNotificationModal })),
 );
@@ -97,13 +99,21 @@ export function unifiedRows(
 
   for (const own of agentRooms) {
     if (!inSpace({ ...own.room, space: own.room.space ?? own.agent.homeSpace ?? 1 })) continue;
-    const waiting = Math.max(own.room.needs, own.agent.pendingApprovals, approvalsByAgent.get(own.agent.id) ?? 0);
+    if (!isCalmHomeAgent(own.agent)) continue;
+    const brake = isBudgetBrake(own.agent);
+    const escalated = Boolean(own.agent.escalationNote) || brake;
+    const waiting = Math.max(own.room.needs, own.agent.pendingApprovals, approvalsByAgent.get(own.agent.id) ?? 0, escalated ? 1 : 0);
+    const baseSubtitle =
+      waiting > 0
+        ? own.agent.escalationNote || (brake ? "Budget brake reached" : subtitleOf(own.room, waiting))
+        : subtitleOf(own.room, waiting);
+    const cue = waiting === 0 && !own.room.busy ? leadRollupCue(own.agent, agents ?? []) : null;
     out.push({
       key: `agent-${own.agent.id}`,
       room: own.room,
       label: own.agent.name,
       face: { kind: "teammate", role: castRoleFor(own.agent) },
-      subtitle: subtitleOf(own.room, waiting),
+      subtitle: cue ? (baseSubtitle ? `${cue} · ${baseSubtitle}` : cue) : baseSubtitle,
       waiting,
       working: own.room.busy,
       lastAt: own.room.lastAt ?? null,
@@ -260,8 +270,12 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
   const actions = useScopeActions();
   const [creating, setCreating] = useState<"space" | "channel" | null>(null);
   const [notifyRoom, setNotifyRoom] = useState<number | null>(null);
+  const [teamOpen, setTeamOpen] = useState(false);
 
   const shownRows = useUnifiedRows();
+  const teamCount = state?.agents?.length ?? 0;
+  const tuckedCount = tuckedAgentsCount(state?.agents);
+  const budgetAlerts = budgetAlertCounts(state?.agents);
   const previewAppsCount = useWorkspace((s) => s.previewAppsCount);
   const liveAppsCount = useMemo(
     () => connectionsCache.filter((c) => c.state === "connected" || c.state === "read_only").length,
@@ -406,6 +420,28 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
             onReviewWaiting={() => store.getState().navigate({ kind: "needs" })}
           />
         ))}
+        {teamCount > 0 && (
+          <button
+            type="button"
+            data-testid="sidebar-open-team-drawer"
+            onClick={() => setTeamOpen(true)}
+            className="mt-1 flex h-9 items-center justify-between gap-2 rounded-[10px] px-2.5 text-meta font-medium text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
+          >
+            <span className="flex items-center gap-2">
+              <Icon name="users" className="h-4 w-4" aria-hidden="true" />
+              Team
+            </span>
+            <span className="flex items-center gap-1.5 text-caption tabular-nums">
+              {(budgetAlerts.brakes > 0 || budgetAlerts.warnings > 0) && (
+                <span
+                  className={cn("h-2 w-2 rounded-full", budgetAlerts.brakes > 0 ? "bg-[var(--eh-danger)]" : "bg-[var(--eh-sun)]")}
+                  aria-label={budgetAlerts.brakes > 0 ? "Budget brake" : "Budget warning"}
+                />
+              )}
+              {tuckedCount > 0 ? `${tuckedCount} tucked` : teamCount}
+            </span>
+          </button>
+        )}
       </nav>
 
       <div className="flex h-16 shrink-0 items-center gap-2 border-t border-[var(--eh-border-subtle)] px-3">
@@ -462,6 +498,11 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
         </button>
       </div>
 
+      {teamOpen && (
+        <Suspense fallback={null}>
+          <LazyTeamDrawer open onOpenChange={setTeamOpen} />
+        </Suspense>
+      )}
       {creating === "space" && (
         <Suspense fallback={null}>
           <LazyCreateSpaceDialog open onOpenChange={(open) => !open && setCreating(null)} />

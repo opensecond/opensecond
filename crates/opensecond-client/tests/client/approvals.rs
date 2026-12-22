@@ -1,7 +1,8 @@
 //! Agents and approvals: what the client sends and how it reads the answers.
 
 use opensecond_api::agents::{
-    AgentChange, Approver, ApproverChange, ChannelKind, NewAgent, PoliciesRequest, Policy,
+    AgentChange, AgentSupervisionAction, AgentSupervisionActionRequest, AgentSupervisionChange,
+    AgentVisibilityMode, Approver, ApproverChange, ChannelKind, NewAgent, PoliciesRequest, Policy,
     TrustedRequester, TrustedRequestersPage,
 };
 use opensecond_api::approvals::{
@@ -179,6 +180,10 @@ fn owner_manages_agents_and_multi_approver_policies() {
             spend_cap: None,
             enabled: true,
             worker_shell: false,
+            reports_to: None,
+            budget_limit_cents: None,
+            visibility_mode: None,
+            escalation_policy: None,
         })
         .unwrap();
     assert_eq!(created.agent.id, created_id);
@@ -212,6 +217,71 @@ fn owner_manages_agents_and_multi_approver_policies() {
         server.requests_to("/api/agents/client-a/policies")[0].json(),
         json!({ "policies": [{ "kind": "post", "approver": "", "approvers": ["lead-a", "lead-b"] }] })
     );
+}
+
+#[test]
+fn owner_updates_agent_supervision_and_actions() {
+    let server =
+        TestServer::start(
+            |request| match (request.method.as_str(), request.path.as_str()) {
+                ("PATCH", "/api/agents/client-a/supervision") => Reply::Json(
+                    200,
+                    json!({
+                        "agent": agent_json("client-a"),
+                        "channels": [],
+                        "tools": [],
+                        "accounts": [],
+                        "policies": []
+                    }),
+                ),
+                ("POST", "/api/agents/client-a/supervision/action") => Reply::Json(
+                    200,
+                    json!({
+                        "agent": {
+                            "agent": agent_json("client-a"),
+                            "channels": [],
+                            "tools": [],
+                            "accounts": [],
+                            "policies": []
+                        },
+                        "escalationTarget": "human:owner",
+                        "wakesHuman": true,
+                        "lineage": ["agent:client-a", "human:owner"]
+                    }),
+                ),
+                _ => Reply::Json(404, json!({ "error": "unexpected route" })),
+            },
+        );
+    let client = server.client(fresh("r1"));
+    let agent_id = ConfiguredAgentId::new("client-a");
+
+    let page = client
+        .update_agent_supervision(
+            &agent_id,
+            &AgentSupervisionChange {
+                budget_limit_cents: Patch::Set(2_500),
+                visibility_mode: Some(AgentVisibilityMode::HomeDirect),
+                ..AgentSupervisionChange::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(page.agent.id, agent_id);
+    assert_eq!(
+        server.requests_to("/api/agents/client-a/supervision")[0].json(),
+        json!({ "budgetLimitCents": 2500, "visibilityMode": "home_direct" })
+    );
+
+    let act = client
+        .agent_supervision_action(
+            &agent_id,
+            &AgentSupervisionActionRequest {
+                action: AgentSupervisionAction::Escalate,
+                reason: Some("Need sign-off".to_owned()),
+            },
+        )
+        .unwrap();
+    assert!(act.wakes_human);
+    assert_eq!(act.escalation_target.as_deref(), Some("human:owner"));
 }
 
 #[test]

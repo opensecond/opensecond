@@ -8,13 +8,14 @@ use opensecond_api::ids::{ApproverId as ApiApproverId, ConfiguredAgentId};
 use opensecond_core::SpaceId;
 use opensecond_core::agents::{
     Agent, AgentAccount, AgentId, AgentPrincipalKind, AgentTool, Channel, ChannelKind, Currency,
-    SpendCap, TrustedRequester, VerifiedIdentity,
+    EscalationPolicy, SpendCap, TrustedRequester, VerifiedIdentity, VisibilityMode,
 };
 use opensecond_core::approvals::{
     ActionKind, Approver, ApproverId, ApproverRecord, Exemption, Policy, SlackIdentity,
     WebhookTarget,
 };
 use opensecond_core::secret_link::SecretName;
+use opensecond_core::supervise::{self, BudgetStatus, RoleTier};
 use opensecond_core::task::ProjectId;
 use url::Url;
 
@@ -49,12 +50,110 @@ pub(crate) const fn principal_kind_from_api(kind: api::AgentPrincipalKind) -> Ag
     }
 }
 
-/// `agent` as the contract shows it, with pending requests, optional Space relation, and Brain.
+/// Converts a core [`VisibilityMode`] to its wire [`api::AgentVisibilityMode`].
+pub(crate) const fn visibility_mode_to_api(mode: VisibilityMode) -> api::AgentVisibilityMode {
+    match mode {
+        VisibilityMode::Auto => api::AgentVisibilityMode::Auto,
+        VisibilityMode::HomeDirect => api::AgentVisibilityMode::HomeDirect,
+        VisibilityMode::TeamDrawer => api::AgentVisibilityMode::TeamDrawer,
+    }
+}
+
+/// Converts a wire [`api::AgentVisibilityMode`] to its core [`VisibilityMode`].
+pub(crate) const fn visibility_mode_from_api(mode: api::AgentVisibilityMode) -> VisibilityMode {
+    match mode {
+        api::AgentVisibilityMode::Auto => VisibilityMode::Auto,
+        api::AgentVisibilityMode::HomeDirect => VisibilityMode::HomeDirect,
+        api::AgentVisibilityMode::TeamDrawer => VisibilityMode::TeamDrawer,
+    }
+}
+
+/// Converts a core [`EscalationPolicy`] to its wire [`api::AgentEscalationPolicy`].
+pub(crate) const fn escalation_policy_to_api(
+    policy: EscalationPolicy,
+) -> api::AgentEscalationPolicy {
+    match policy {
+        EscalationPolicy::OneHop => api::AgentEscalationPolicy::OneHop,
+        EscalationPolicy::DirectOwner => api::AgentEscalationPolicy::DirectOwner,
+        EscalationPolicy::ManagerOnly => api::AgentEscalationPolicy::ManagerOnly,
+    }
+}
+
+/// Converts a wire [`api::AgentEscalationPolicy`] to its core [`EscalationPolicy`].
+pub(crate) const fn escalation_policy_from_api(
+    policy: api::AgentEscalationPolicy,
+) -> EscalationPolicy {
+    match policy {
+        api::AgentEscalationPolicy::OneHop => EscalationPolicy::OneHop,
+        api::AgentEscalationPolicy::DirectOwner => EscalationPolicy::DirectOwner,
+        api::AgentEscalationPolicy::ManagerOnly => EscalationPolicy::ManagerOnly,
+    }
+}
+
+/// Converts a core [`RoleTier`] to its wire [`api::AgentRoleTier`].
+pub(crate) const fn role_tier_to_api(tier: RoleTier) -> api::AgentRoleTier {
+    match tier {
+        RoleTier::Chief => api::AgentRoleTier::Chief,
+        RoleTier::Lead => api::AgentRoleTier::Lead,
+        RoleTier::Specialist => api::AgentRoleTier::Specialist,
+    }
+}
+
+/// Converts a core [`BudgetStatus`] to its wire [`api::BudgetBrakeStatus`].
+pub(crate) const fn brake_status_to_api(status: BudgetStatus) -> api::BudgetBrakeStatus {
+    match status {
+        BudgetStatus::Ok => api::BudgetBrakeStatus::Ok,
+        BudgetStatus::SoftWarn => api::BudgetBrakeStatus::SoftWarn,
+        BudgetStatus::HardBrake => api::BudgetBrakeStatus::HardBrake,
+    }
+}
+
+/// Converts a core [`supervise::AgentBudgetSummary`] to its wire [`api::AgentBudgetSummary`].
+pub(crate) const fn budget_summary_to_api(
+    summary: supervise::AgentBudgetSummary,
+) -> api::AgentBudgetSummary {
+    api::AgentBudgetSummary {
+        limit_cents: summary.limit_cents,
+        own_spent_cents: summary.own_spent_cents,
+        subtree_spent_cents: summary.subtree_spent_cents,
+        utilization_pct: summary.utilization_pct,
+        brake: brake_status_to_api(summary.brake),
+    }
+}
+
+/// Converts a core [`supervise::AgentWorkSummary`] to its wire [`api::AgentWorkSummary`].
+pub(crate) const fn work_summary_to_api(
+    summary: supervise::AgentWorkSummary,
+) -> api::AgentWorkSummary {
+    api::AgentWorkSummary {
+        needs_you: summary.needs_you,
+        home_direct: summary.home_direct,
+        team_drawer: summary.team_drawer,
+        escalated: summary.escalated,
+        active: summary.active,
+        direct_reports: summary.direct_reports,
+        descendants: summary.descendants,
+    }
+}
+
+/// Computed supervision metadata attached to [`api::Agent`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct AgentSupervisionMeta {
+    pub(crate) role_tier: Option<api::AgentRoleTier>,
+    pub(crate) depth: Option<u32>,
+    pub(crate) surface: Option<opensecond_api::execution::AttentionSurface>,
+    pub(crate) drawer_lead: Option<String>,
+    pub(crate) budget: Option<api::AgentBudgetSummary>,
+}
+
+/// `agent` as the contract shows it, with pending requests, optional Space relation, Brain, and
+/// supervision metadata.
 pub(crate) fn agent(
     agent: &Agent,
     pending: u32,
     relation: Option<api::AgentSpaceRelation>,
     brain: Option<AgentBrainView>,
+    supervision: AgentSupervisionMeta,
 ) -> api::Agent {
     api::Agent {
         id: ConfiguredAgentId::new(agent.id.as_str()),
@@ -77,6 +176,20 @@ pub(crate) fn agent(
         enabled: agent.enabled,
         worker_shell: agent.worker_shell,
         pending_approvals: pending,
+        reports_to: agent
+            .reports_to
+            .as_ref()
+            .map(|id| ConfiguredAgentId::new(id.as_str())),
+        budget_limit_cents: agent.budget_limit_cents,
+        budget_spent_cents: agent.budget_spent_cents,
+        visibility_mode: Some(visibility_mode_to_api(agent.visibility_mode)),
+        escalation_policy: Some(escalation_policy_to_api(agent.escalation_policy)),
+        escalation_note: agent.escalation_note.clone(),
+        role_tier: supervision.role_tier,
+        depth: supervision.depth,
+        surface: supervision.surface,
+        drawer_lead: supervision.drawer_lead,
+        budget: supervision.budget,
     }
 }
 
@@ -93,6 +206,19 @@ pub(crate) fn agent_row(agent: &Agent, pending: u32) -> api::AgentRow {
         pending_approvals: pending,
         surface: None,
         drawer_lead: None,
+        reports_to: agent
+            .reports_to
+            .as_ref()
+            .map(|id| ConfiguredAgentId::new(id.as_str())),
+        role_tier: None,
+        depth: None,
+        visibility_mode: Some(visibility_mode_to_api(agent.visibility_mode)),
+        escalation_policy: Some(escalation_policy_to_api(agent.escalation_policy)),
+        escalation_note: agent.escalation_note.clone(),
+        budget_limit_cents: agent.budget_limit_cents,
+        budget_spent_cents: agent.budget_spent_cents,
+        budget: None,
+        work_summary: None,
     }
 }
 
@@ -102,6 +228,11 @@ pub(crate) fn new_agent(
     new: &api::NewAgent,
     default_home_space: SpaceId,
 ) -> Result<Agent, Refusal> {
+    let reports_to = new
+        .reports_to
+        .as_ref()
+        .map(|id| agent_id(id.as_str()))
+        .transpose()?;
     Ok(Agent {
         id: agent_id(new.id.as_str())?,
         name: new.name.clone(),
@@ -119,6 +250,16 @@ pub(crate) fn new_agent(
         spend_cap: new.spend_cap.as_ref().map(spend_cap).transpose()?,
         enabled: new.enabled,
         worker_shell: new.worker_shell,
+        reports_to,
+        budget_limit_cents: new.budget_limit_cents,
+        budget_spent_cents: 0,
+        visibility_mode: new
+            .visibility_mode
+            .map_or(VisibilityMode::Auto, visibility_mode_from_api),
+        escalation_policy: new
+            .escalation_policy
+            .map_or(EscalationPolicy::OneHop, escalation_policy_from_api),
+        escalation_note: None,
     })
 }
 

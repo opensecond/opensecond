@@ -401,3 +401,34 @@ fn pinned_field_in_state_is_optional_and_round_trips() {
     let decoded: State = from_value(value);
     assert_eq!(decoded.pinned, state.pinned);
 }
+
+#[test]
+fn reads_and_round_trips_agent_supervision_rows_in_state() {
+    use opensecond_api::agents::{
+        AgentEscalationPolicy, AgentRoleTier, AgentVisibilityMode, BudgetBrakeStatus,
+    };
+    use opensecond_api::execution::AttentionSurface;
+
+    let state: State = read("state.json");
+    assert_eq!(state.agents.len(), 2);
+    let lead = &state.agents[0];
+    assert_eq!(lead.id.as_str(), "eng-lead");
+    assert_eq!(lead.role_tier, Some(AgentRoleTier::Lead));
+    assert_eq!(lead.depth, Some(1));
+    assert_eq!(lead.visibility_mode, Some(AgentVisibilityMode::Auto));
+    assert_eq!(lead.escalation_policy, Some(AgentEscalationPolicy::OneHop));
+    assert_eq!(lead.surface, Some(AttentionSurface::HomeDirect));
+    assert_eq!(lead.budget.unwrap().brake, BudgetBrakeStatus::SoftWarn);
+    assert_eq!(lead.budget.unwrap().subtree_spent_cents, 4_000);
+    assert_eq!(lead.work_summary.unwrap().direct_reports, 1);
+
+    let qa = &state.agents[1];
+    assert_eq!(qa.reports_to.as_ref().unwrap().as_str(), "eng-lead");
+    assert_eq!(qa.surface, Some(AttentionSurface::TeamDrawer));
+    assert_eq!(qa.drawer_lead.as_deref(), Some("eng-lead"));
+    assert_eq!(qa.budget.unwrap().brake, BudgetBrakeStatus::HardBrake);
+
+    let back = serde_json::to_value(&state.agents).unwrap();
+    let orig = fixture("state.json")["agents"].clone();
+    assert_eq!(back, orig);
+}

@@ -11,7 +11,7 @@
 //!
 //! All evaluation is pure, deterministic, and parameterized by an explicit `now: Timestamp`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use jiff::Timestamp;
@@ -29,6 +29,7 @@ pub use opensecond_supervise::{
 use regex::Regex;
 use sha2::{Digest as _, Sha256};
 
+use crate::agents::{Agent, EscalationPolicy, VisibilityMode};
 use crate::execution::{Execution, ExecutionPolicy, ExecutionState, FINISHED_SHOWN};
 use crate::task::TaskId;
 use crate::task::wire::RUNNER_SESSION_PREFIX;
@@ -444,6 +445,364 @@ pub fn build_supervision_tree_for_state<'a>(
     }
 
     tree
+}
+
+/// Converts a domain [`Agent`] into a [`SupervisedAgentInput`].
+#[must_use]
+pub fn agent_to_supervise_input(agent: &Agent) -> SupervisedAgentInput<'_> {
+    SupervisedAgentInput {
+        id: agent.id.as_str(),
+        reports_to: agent
+            .reports_to
+            .as_ref()
+            .map(crate::agents::AgentId::as_str),
+        role_tier: None,
+        visibility_override: agent.visibility_mode.to_supervise(),
+    }
+}
+
+/// Strictly validates an agent hierarchy (acyclic, known supervisors, bounded depth).
+///
+/// # Errors
+///
+/// Returns [`SuperviseError`] on invalid identifiers, duplicates, self-reports, unknown
+/// supervisors, cycles, or depth overflow beyond [`DEFAULT_MAX_DEPTH`].
+pub fn validate_agent_hierarchy<'a>(
+    agents: impl IntoIterator<Item = SupervisedAgentInput<'a>>,
+) -> Result<SupervisionTree, SuperviseError> {
+    build_supervision_tree(agents)
+}
+
+/// Validates reparenting `agent_id` under `new_reports_to` (`None` = human owner) using
+/// [`SupervisionTree::reparent`], rejecting cycles, self-reports, unknown supervisors, and depth
+/// overflow.
+///
+/// Falls back to strict full-graph validation when the existing stored graph already had a
+/// degraded edge.
+///
+/// # Errors
+///
+/// Returns [`SuperviseError`] if the resulting hierarchy violates any tree invariant.
+pub fn validate_reparent<'a>(
+    agents: impl IntoIterator<Item = SupervisedAgentInput<'a>>,
+    agent_id: &str,
+    new_reports_to: Option<&str>,
+) -> Result<SupervisionTree, SuperviseError> {
+    let collected: Vec<SupervisedAgentInput<'a>> = agents.into_iter().collect();
+    let target = supervise_agent_id(agent_id)?;
+    let supervisor = match new_reports_to.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(sup) => Principal::Agent(supervise_agent_id(sup)?),
+        None => owner_principal(),
+    };
+    if let Ok(mut tree) = build_supervision_tree(collected.iter().copied()) {
+        tree.reparent(&target, supervisor)?;
+        return Ok(tree);
+    }
+    let proposed: Vec<SupervisedAgentInput<'_>> = collected
+        .into_iter()
+        .map(|mut input| {
+            if input.id == agent_id {
+                input.reports_to = new_reports_to;
+            }
+            input
+        })
+        .collect();
+    build_supervision_tree(proposed)
+}
+
+/// Deterministic budget brake state for an agent or subtree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BudgetStatus {
+    /// Rolled-up spend is strictly below 80% of the cap (or uncapped).
+    #[default]
+    Ok,
+    /// Rolled-up spend reached at least 80% and remains below 100%.
+    SoftWarn,
+    /// Rolled-up spend reached or exceeded 100% of the cap.
+    HardBrake,
+}
+
+impl BudgetStatus {
+    /// Its canonical snake-case wire word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::SoftWarn => "soft_warn",
+            Self::HardBrake => "hard_brake",
+        }
+    }
+
+    /// Parses a canonical snake-case wire word.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "ok" => Some(Self::Ok),
+            "soft_warn" => Some(Self::SoftWarn),
+            "hard_brake" => Some(Self::HardBrake),
+            _ => None,
+        }
+    }
+}
+
+/// Per-agent cost input for [`compute_budget_summaries`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AgentBudgetInput<'a> {
+    /// Agent identifier.
+    pub id: &'a str,
+    /// Optional execution budget limit in USD cents (`None` = uncapped).
+    pub limit_cents: Option<u64>,
+    /// Own accumulated spend in USD cents.
+    pub own_spent_cents: u64,
+}
+
+/// Computed parent-to-child rolled-up spend and brake state for one agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AgentBudgetSummary {
+    /// Configured budget limit in USD cents (`None` = uncapped).
+    pub limit_cents: Option<u64>,
+    /// Direct spend recorded on this agent in USD cents.
+    pub own_spent_cents: u64,
+    /// Rolled-up spend including this agent and every descendant in `tree`.
+    pub subtree_spent_cents: u64,
+    /// Integer utilization percentage (`0..=999`), or `None` when uncapped.
+    pub utilization_pct: Option<u32>,
+    /// Brake state derived via [`WorkBudget::evaluate`] with [`BrakeThresholds::default`].
+    pub brake: BudgetStatus,
+}
+
+/// Evaluates cost utilization and brake status against [`BrakeThresholds::default`].
+#[must_use]
+pub fn evaluate_cost_budget(
+    limit_cents: Option<u64>,
+    spent_cents: u64,
+) -> (Option<u32>, BudgetStatus) {
+    let Some(limit) = limit_cents else {
+        return (None, BudgetStatus::Ok);
+    };
+    let mut budget = WorkBudget::new(BudgetLimits {
+        max_tokens: u64::MAX,
+        max_cost_cents: limit,
+        max_turns: u64::MAX,
+        max_duration_secs: u64::MAX,
+    });
+    budget.own_spent.cost_cents = spent_cents;
+    let decision = budget
+        .evaluate(&BrakeThresholds::default())
+        .unwrap_or(BrakeDecision::Ok);
+    let brake = match decision {
+        BrakeDecision::Ok => BudgetStatus::Ok,
+        BrakeDecision::SoftWarn { .. } => BudgetStatus::SoftWarn,
+        BrakeDecision::HardBrake { .. } => BudgetStatus::HardBrake,
+    };
+    let pct = if limit == 0 {
+        if spent_cents > 0 { 100 } else { 0 }
+    } else {
+        u32::try_from((u128::from(spent_cents) * 100) / u128::from(limit))
+            .unwrap_or(u32::MAX)
+            .min(999)
+    };
+    (Some(pct), brake)
+}
+
+/// Computes parent-to-child rolled-up spend and brake states for every agent in `inputs`.
+#[must_use]
+pub fn compute_budget_summaries<'a>(
+    tree: &SupervisionTree,
+    inputs: impl IntoIterator<Item = AgentBudgetInput<'a>>,
+) -> BTreeMap<String, AgentBudgetSummary> {
+    let items: Vec<AgentBudgetInput<'a>> = inputs.into_iter().collect();
+    let own_by_id: BTreeMap<String, u64> = items
+        .iter()
+        .map(|item| (item.id.to_owned(), item.own_spent_cents))
+        .collect();
+    let mut out = BTreeMap::new();
+    for item in items {
+        let mut subtree = item.own_spent_cents;
+        if let Ok(sup_id) = supervise_agent_id(item.id)
+            && let Ok(descendants) = tree.subtree_agents(&sup_id)
+        {
+            for child in descendants {
+                if let Some(&child_spent) = own_by_id.get(child.as_str()) {
+                    subtree = subtree.saturating_add(child_spent);
+                }
+            }
+        }
+        let (utilization_pct, brake) = evaluate_cost_budget(item.limit_cents, subtree);
+        out.insert(
+            item.id.to_owned(),
+            AgentBudgetSummary {
+                limit_cents: item.limit_cents,
+                own_spent_cents: item.own_spent_cents,
+                subtree_spent_cents: subtree,
+                utilization_pct,
+                brake,
+            },
+        );
+    }
+    out
+}
+
+/// One live-work fact attributed to a configured agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AgentWorkFact<'a> {
+    /// Agent identifier this item belongs to.
+    pub agent_id: &'a str,
+    /// Canonical attention surface computed for the item.
+    pub surface: AttentionSurface,
+    /// Whether the item is currently running or queued.
+    pub is_active: bool,
+    /// Whether the item is escalated awaiting attention.
+    pub is_escalated: bool,
+}
+
+/// Per-agent live work rollup and hierarchy counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AgentWorkSummary {
+    /// Count of items requiring the owner's attention (`needs_you`).
+    pub needs_you: u32,
+    /// Count of items visible on Home (`home_direct`).
+    pub home_direct: u32,
+    /// Count of items tucked in a team drawer (`team_drawer`).
+    pub team_drawer: u32,
+    /// Count of escalated items or active escalation flags.
+    pub escalated: u32,
+    /// Count of actively running or queued items.
+    pub active: u32,
+    /// Number of immediate direct reports beneath this agent.
+    pub direct_reports: u32,
+    /// Total number of descendants beneath this agent.
+    pub descendants: u32,
+}
+
+/// Aggregates per-agent live work summaries from facts, pending owner approvals, and active
+/// escalation flags.
+#[must_use]
+pub fn compute_agent_work_summaries<'a>(
+    tree: &SupervisionTree,
+    agent_ids: impl IntoIterator<Item = &'a str>,
+    facts: impl IntoIterator<Item = AgentWorkFact<'a>>,
+    pending_owner_approvals: &BTreeMap<String, u32>,
+    escalated_agents: &BTreeSet<String>,
+) -> BTreeMap<String, AgentWorkSummary> {
+    let mut out = BTreeMap::new();
+    for raw_id in agent_ids {
+        let (direct_reports, descendants) = if let Ok(id) = supervise_agent_id(raw_id) {
+            let direct = u32::try_from(tree.direct_reports_of(&Principal::Agent(id.clone())).len())
+                .unwrap_or(u32::MAX);
+            let total = tree
+                .subtree_agents(&id)
+                .map_or(0, |d| u32::try_from(d.len()).unwrap_or(u32::MAX));
+            (direct, total)
+        } else {
+            (0, 0)
+        };
+        let mut summary = AgentWorkSummary {
+            direct_reports,
+            descendants,
+            ..AgentWorkSummary::default()
+        };
+        if let Some(&approvals) = pending_owner_approvals.get(raw_id) {
+            summary.needs_you = summary.needs_you.saturating_add(approvals);
+        }
+        if escalated_agents.contains(raw_id) {
+            summary.needs_you = summary.needs_you.max(1);
+            summary.escalated = summary.escalated.max(1);
+        }
+        out.insert(raw_id.to_owned(), summary);
+    }
+
+    for fact in facts {
+        let Some(summary) = out.get_mut(fact.agent_id) else {
+            continue;
+        };
+        match fact.surface {
+            AttentionSurface::NeedsYou => summary.needs_you = summary.needs_you.saturating_add(1),
+            AttentionSurface::HomeDirect => {
+                summary.home_direct = summary.home_direct.saturating_add(1);
+            }
+            AttentionSurface::TeamDrawer => {
+                summary.team_drawer = summary.team_drawer.saturating_add(1);
+            }
+        }
+        if fact.is_active {
+            summary.active = summary.active.saturating_add(1);
+        }
+        if fact.is_escalated {
+            summary.escalated = summary.escalated.saturating_add(1);
+        }
+    }
+
+    out
+}
+
+/// Evaluates where an agent-level escalation routes according to `policy`, `manager_blocked`, and
+/// `trigger`.
+///
+/// Hard budget brakes, safety-floor rules, and [`EscalationPolicy::DirectOwner`] always wake the
+/// human owner. Under [`EscalationPolicy::OneHop`], a healthy direct manager absorbs the
+/// escalation first; if the manager is blocked, it escalates one hop further upward.
+///
+/// # Errors
+///
+/// Returns [`SuperviseError`] if `agent_id` is invalid or absent from `tree`.
+pub fn evaluate_agent_escalation(
+    tree: &SupervisionTree,
+    agent_id: &str,
+    policy: EscalationPolicy,
+    manager_blocked: bool,
+    trigger: EscalationTrigger,
+) -> Result<EscalationRoute, SuperviseError> {
+    let id = supervise_agent_id(agent_id)?;
+    let supervisor = tree
+        .supervisor_of(&id)
+        .cloned()
+        .ok_or(TreeError::AgentNotFound { agent: id.clone() })?;
+    let work_id = supervise_work_id(&format!("agent:{id}"))?;
+    let contract = WorkContract::new(work_id, Principal::Agent(id), supervisor, 0);
+
+    let must_wake_owner = matches!(
+        trigger,
+        EscalationTrigger::BudgetHardBrake { .. } | EscalationTrigger::SafetyFloor { .. }
+    ) || policy == EscalationPolicy::DirectOwner;
+
+    let mut route = if must_wake_owner {
+        let policy_rule = match &trigger {
+            EscalationTrigger::BudgetHardBrake { .. } => "budget_hard_brake".to_owned(),
+            EscalationTrigger::SafetyFloor { policy_rule } => policy_rule.clone(),
+            _ => "direct_owner".to_owned(),
+        };
+        route_escalation(
+            tree,
+            &contract,
+            EscalationTrigger::SafetyFloor { policy_rule },
+        )?
+    } else if policy == EscalationPolicy::OneHop && manager_blocked {
+        let summary = match &trigger {
+            EscalationTrigger::Blocked { summary }
+            | EscalationTrigger::WatchdogStall { summary }
+            | EscalationTrigger::LeadEscalated { summary } => summary.clone(),
+            EscalationTrigger::BudgetSoftWarn { .. } => "budget warning escalated".to_owned(),
+            EscalationTrigger::BudgetHardBrake { .. } => "budget hard brake".to_owned(),
+            EscalationTrigger::SafetyFloor { policy_rule } => policy_rule.clone(),
+        };
+        route_escalation(
+            tree,
+            &contract,
+            EscalationTrigger::LeadEscalated { summary },
+        )?
+    } else {
+        route_escalation(tree, &contract, trigger.clone())?
+    };
+
+    route.trigger = trigger;
+    Ok(route)
+}
+
+/// Converts a domain [`VisibilityMode`] to [`VisibilityOverride`].
+#[must_use]
+pub const fn visibility_mode_to_override(mode: VisibilityMode) -> VisibilityOverride {
+    mode.to_supervise()
 }
 
 /// Canonical placement projection for a single agent.
@@ -1884,5 +2243,292 @@ mod tests {
         );
         assert_eq!(done.work_state.name(), "done");
         assert_eq!(done.thread_group, ThreadGroup::Resolved);
+    }
+
+    #[test]
+    fn validate_reparent_rejects_cycles_self_reports_unknown_and_depth_overflow() {
+        let agents = [
+            SupervisedAgentInput {
+                id: "lead",
+                reports_to: None,
+                role_tier: Some(RoleTier::Lead),
+                visibility_override: VisibilityOverride::Auto,
+            },
+            SupervisedAgentInput {
+                id: "mid",
+                reports_to: Some("lead"),
+                role_tier: Some(RoleTier::Lead),
+                visibility_override: VisibilityOverride::Auto,
+            },
+            SupervisedAgentInput {
+                id: "leaf",
+                reports_to: Some("mid"),
+                role_tier: Some(RoleTier::Specialist),
+                visibility_override: VisibilityOverride::Auto,
+            },
+        ];
+        // Valid reparent to owner (promotes leaf to direct report).
+        let promoted = validate_reparent(agents, "leaf", None).unwrap();
+        assert_eq!(
+            promoted.depth_of(&supervise_agent_id("leaf").unwrap()),
+            Some(1)
+        );
+        // Self-report rejected.
+        assert!(matches!(
+            validate_reparent(agents, "lead", Some("lead")),
+            Err(SuperviseError::Tree(TreeError::SelfReport { .. }))
+        ));
+        // Direct cycle (lead -> mid -> lead) and transitive cycle (lead -> leaf -> mid -> lead).
+        assert!(matches!(
+            validate_reparent(agents, "lead", Some("mid")),
+            Err(SuperviseError::Tree(TreeError::CycleDetected { .. }))
+        ));
+        assert!(matches!(
+            validate_reparent(agents, "lead", Some("leaf")),
+            Err(SuperviseError::Tree(TreeError::CycleDetected { .. }))
+        ));
+        // Unknown supervisor rejected.
+        assert!(matches!(
+            validate_reparent(agents, "leaf", Some("ghost")),
+            Err(SuperviseError::Tree(TreeError::UnknownSupervisor { .. }))
+        ));
+        // Depth overflow: 5 levels exceeds DEFAULT_MAX_DEPTH (4).
+        let deep = [
+            SupervisedAgentInput {
+                id: "d1",
+                reports_to: None,
+                role_tier: None,
+                visibility_override: VisibilityOverride::Auto,
+            },
+            SupervisedAgentInput {
+                id: "d2",
+                reports_to: Some("d1"),
+                role_tier: None,
+                visibility_override: VisibilityOverride::Auto,
+            },
+            SupervisedAgentInput {
+                id: "d3",
+                reports_to: Some("d2"),
+                role_tier: None,
+                visibility_override: VisibilityOverride::Auto,
+            },
+            SupervisedAgentInput {
+                id: "d4",
+                reports_to: Some("d3"),
+                role_tier: None,
+                visibility_override: VisibilityOverride::Auto,
+            },
+            SupervisedAgentInput {
+                id: "extra",
+                reports_to: None,
+                role_tier: None,
+                visibility_override: VisibilityOverride::Auto,
+            },
+        ];
+        assert!(matches!(
+            validate_reparent(deep, "extra", Some("d4")),
+            Err(SuperviseError::Tree(TreeError::MaxDepthExceeded { .. }))
+        ));
+    }
+
+    #[test]
+    fn budget_summaries_roll_up_descendants_and_evaluate_thresholds() {
+        let tree = sample_tree();
+        let summaries = compute_budget_summaries(
+            &tree,
+            [
+                AgentBudgetInput {
+                    id: "eng-lead",
+                    limit_cents: Some(1_000),
+                    own_spent_cents: 100,
+                },
+                AgentBudgetInput {
+                    id: "qa-bot",
+                    limit_cents: Some(500),
+                    own_spent_cents: 200,
+                },
+                AgentBudgetInput {
+                    id: "lint-bot",
+                    limit_cents: Some(250),
+                    own_spent_cents: 200,
+                },
+                AgentBudgetInput {
+                    id: "fmt-bot",
+                    limit_cents: None,
+                    own_spent_cents: 300,
+                },
+            ],
+        );
+        // eng-lead subtree: 100 + 200 + 200 + 300 = 800 / 1000 => 80% SoftWarn.
+        let lead = summaries["eng-lead"];
+        assert_eq!(lead.own_spent_cents, 100);
+        assert_eq!(lead.subtree_spent_cents, 800);
+        assert_eq!(lead.utilization_pct, Some(80));
+        assert_eq!(lead.brake, BudgetStatus::SoftWarn);
+        // qa-bot subtree: 200 + 200 + 300 = 700 / 500 => HardBrake.
+        let qa = summaries["qa-bot"];
+        assert_eq!(qa.subtree_spent_cents, 700);
+        assert_eq!(qa.utilization_pct, Some(140));
+        assert_eq!(qa.brake, BudgetStatus::HardBrake);
+        // fmt-bot uncapped => Ok.
+        assert_eq!(summaries["fmt-bot"].utilization_pct, None);
+        assert_eq!(summaries["fmt-bot"].brake, BudgetStatus::Ok);
+
+        assert_eq!(
+            evaluate_cost_budget(Some(100), 79),
+            (Some(79), BudgetStatus::Ok)
+        );
+        assert_eq!(
+            evaluate_cost_budget(Some(100), 80),
+            (Some(80), BudgetStatus::SoftWarn)
+        );
+        assert_eq!(
+            evaluate_cost_budget(Some(100), 99),
+            (Some(99), BudgetStatus::SoftWarn)
+        );
+        assert_eq!(
+            evaluate_cost_budget(Some(100), 100),
+            (Some(100), BudgetStatus::HardBrake)
+        );
+        assert_eq!(
+            evaluate_cost_budget(Some(0), 1),
+            (Some(100), BudgetStatus::HardBrake)
+        );
+    }
+
+    #[test]
+    fn escalation_routing_respects_policy_blocked_manager_and_hard_brake() {
+        let tree = sample_tree();
+        // Healthy manager absorbs a 1-hop blocked escalation calmly.
+        let one_hop = evaluate_agent_escalation(
+            &tree,
+            "qa-bot",
+            EscalationPolicy::OneHop,
+            false,
+            EscalationTrigger::Blocked {
+                summary: "needs fixture".to_owned(),
+            },
+        )
+        .unwrap();
+        assert!(!one_hop.wakes_human);
+        assert_eq!(one_hop.target.to_string(), "agent:eng-lead");
+
+        // Blocked manager bubbles 1-hop further to the human owner.
+        let blocked_mgr = evaluate_agent_escalation(
+            &tree,
+            "qa-bot",
+            EscalationPolicy::OneHop,
+            true,
+            EscalationTrigger::Blocked {
+                summary: "manager unavailable".to_owned(),
+            },
+        )
+        .unwrap();
+        assert!(blocked_mgr.wakes_human);
+        assert_eq!(blocked_mgr.target.to_string(), "human:owner");
+
+        // DirectOwner wakes owner immediately.
+        let direct = evaluate_agent_escalation(
+            &tree,
+            "qa-bot",
+            EscalationPolicy::DirectOwner,
+            false,
+            EscalationTrigger::Blocked {
+                summary: "urgent decision".to_owned(),
+            },
+        )
+        .unwrap();
+        assert!(direct.wakes_human);
+
+        // Hard budget brake always wakes owner even under ManagerOnly.
+        let hard_brake = evaluate_agent_escalation(
+            &tree,
+            "qa-bot",
+            EscalationPolicy::ManagerOnly,
+            false,
+            EscalationTrigger::BudgetHardBrake {
+                dimension: BudgetDimension::CostCents,
+                used: 500,
+                limit: 500,
+            },
+        )
+        .unwrap();
+        assert!(hard_brake.wakes_human);
+        assert!(matches!(
+            hard_brake.trigger,
+            EscalationTrigger::BudgetHardBrake { .. }
+        ));
+    }
+
+    #[test]
+    fn work_summaries_tally_surfaces_approvals_escalations_and_subtree_counts() {
+        let tree = sample_tree();
+        let mut approvals = BTreeMap::new();
+        approvals.insert("eng-lead".to_owned(), 2);
+        let mut escalated = BTreeSet::new();
+        escalated.insert("qa-bot".to_owned());
+
+        let summaries = compute_agent_work_summaries(
+            &tree,
+            ["eng-lead", "qa-bot", "fmt-bot"],
+            [
+                AgentWorkFact {
+                    agent_id: "eng-lead",
+                    surface: AttentionSurface::HomeDirect,
+                    is_active: true,
+                    is_escalated: false,
+                },
+                AgentWorkFact {
+                    agent_id: "qa-bot",
+                    surface: AttentionSurface::TeamDrawer,
+                    is_active: true,
+                    is_escalated: false,
+                },
+                AgentWorkFact {
+                    agent_id: "fmt-bot",
+                    surface: AttentionSurface::NeedsYou,
+                    is_active: false,
+                    is_escalated: true,
+                },
+            ],
+            &approvals,
+            &escalated,
+        );
+        assert_eq!(
+            summaries["eng-lead"],
+            AgentWorkSummary {
+                needs_you: 2,
+                home_direct: 1,
+                team_drawer: 0,
+                escalated: 0,
+                active: 1,
+                direct_reports: 2, // qa-bot, pinned-bot
+                descendants: 4,    // qa-bot, lint-bot, fmt-bot, pinned-bot
+            }
+        );
+        assert_eq!(
+            summaries["qa-bot"],
+            AgentWorkSummary {
+                needs_you: 1,
+                home_direct: 0,
+                team_drawer: 1,
+                escalated: 1,
+                active: 1,
+                direct_reports: 1,
+                descendants: 2,
+            }
+        );
+        assert_eq!(
+            summaries["fmt-bot"],
+            AgentWorkSummary {
+                needs_you: 1,
+                home_direct: 0,
+                team_drawer: 0,
+                escalated: 1,
+                active: 0,
+                direct_reports: 0,
+                descendants: 0,
+            }
+        );
     }
 }

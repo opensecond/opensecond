@@ -17,14 +17,20 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use opensecond_api::agents::{
-    AccountsRequest, AgentChange, AgentPage, AgentRow, AgentSpaceRelation, AgentsPage, AgentsQuery,
-    Approver, ApproverChange, ApproversPage, ChannelsRequest, ExemptionsPage, ExemptionsRequest,
-    NewAgent, PoliciesRequest, ToolsRequest, TrustedRequestersPage,
+    AccountsRequest, AgentChange, AgentPage, AgentRow, AgentSpaceRelation, AgentSupervisionAction,
+    AgentSupervisionActionRequest, AgentSupervisionActionResponse, AgentSupervisionChange,
+    AgentsPage, AgentsQuery, Approver, ApproverChange, ApproversPage, ChannelsRequest,
+    ExemptionsPage, ExemptionsRequest, NewAgent, PoliciesRequest, ToolsRequest,
+    TrustedRequestersPage,
 };
 use opensecond_api::patch::Patch;
 use opensecond_core::agents::{Agent, AgentError, AgentId, AgentPrincipalKind};
 use opensecond_core::approvals::{ApproverId, ApproverRecord};
 use opensecond_core::rebac::SpaceAccess;
+use opensecond_core::supervise::{
+    self, AgentBudgetInput, BudgetDimension, BudgetStatus, EscalationTrigger, SuperviseError,
+    TreeError,
+};
 use opensecond_core::task::ProjectId;
 use opensecond_core::{Clock, RoomId, SpaceId};
 use opensecond_db::{
@@ -187,6 +193,7 @@ impl AgentService {
         }
         let all_agents = self.agents.list().await?;
         let pending = self.pending().await?;
+        let supervision_meta = self.supervision_meta_map(&all_agents, &pending);
         let brains: HashMap<String, _> = self
             .compute
             .list_brains()
@@ -198,6 +205,12 @@ impl AgentService {
             brains.get(agent.id.as_str()).map(|brain| {
                 crate::services::compute::convert::brain_to_api(agent.id.as_str(), Some(brain))
             })
+        };
+        let meta_for = |agent: &Agent| {
+            supervision_meta
+                .get(agent.id.as_str())
+                .cloned()
+                .unwrap_or_default()
         };
         let core_kind = query.principal_kind.map(wire::principal_kind_from_api);
         let include_disabled = query.include_disabled.unwrap_or(query.space.is_none());
@@ -213,6 +226,7 @@ impl AgentService {
                         pending.get(&agent.id).copied().unwrap_or(0),
                         None,
                         brain_for(agent),
+                        meta_for(agent),
                     )
                 })
                 .collect();
@@ -237,6 +251,7 @@ impl AgentService {
                     pending.get(&agent.id).copied().unwrap_or(0),
                     Some(AgentSpaceRelation::Home),
                     brain_for(agent),
+                    meta_for(agent),
                 )
             })
             .collect();
@@ -259,6 +274,7 @@ impl AgentService {
                         pending.get(&agent.id).copied().unwrap_or(0),
                         Some(AgentSpaceRelation::Guest),
                         brain_for(agent),
+                        meta_for(agent),
                     ));
                 }
             }
@@ -304,14 +320,105 @@ impl AgentService {
             .ok_or_else(|| AgentServiceError::NotFound(format!("no agent {id}")))
     }
 
+    fn supervision_meta_map(
+        &self,
+        all_agents: &[Agent],
+        pending: &HashMap<AgentId, u32>,
+    ) -> HashMap<String, wire::AgentSupervisionMeta> {
+        let _ = self;
+        let tree = crate::services::executions::build_agent_tree_from_core(all_agents);
+        let budgets = supervise::compute_budget_summaries(
+            &tree,
+            all_agents.iter().map(|agent| AgentBudgetInput {
+                id: agent.id.as_str(),
+                limit_cents: agent.budget_limit_cents,
+                own_spent_cents: agent.budget_spent_cents,
+            }),
+        );
+        let mut out = HashMap::with_capacity(all_agents.len());
+        for agent in all_agents {
+            let budget = budgets.get(agent.id.as_str()).copied();
+            let has_escalation = pending.get(&agent.id).copied().unwrap_or(0) > 0
+                || agent.escalation_note.is_some()
+                || budget.is_some_and(|b| b.brake == BudgetStatus::HardBrake);
+            let node = supervise::supervise_agent_id(agent.id.as_str())
+                .ok()
+                .and_then(|id| tree.get(&id).cloned().zip(tree.depth_of(&id)));
+            let (role_tier, depth) = node.map_or((None, None), |(n, d)| {
+                (
+                    Some(wire::role_tier_to_api(n.role_tier)),
+                    u32::try_from(d).ok(),
+                )
+            });
+            let (surface, drawer_lead) =
+                match supervise::project_agent(&tree, agent.id.as_str(), has_escalation) {
+                    Ok(proj) => (
+                        Some(opensecond_api::execution::AttentionSurface::from(
+                            proj.surface.as_str(),
+                        )),
+                        proj.drawer_lead,
+                    ),
+                    Err(_) => (None, None),
+                };
+            out.insert(
+                agent.id.as_str().to_owned(),
+                wire::AgentSupervisionMeta {
+                    role_tier,
+                    depth,
+                    surface,
+                    drawer_lead,
+                    budget: budget.map(wire::budget_summary_to_api),
+                },
+            );
+        }
+        out
+    }
+
+    async fn validate_hierarchy(
+        &self,
+        proposed: &Agent,
+        is_new: bool,
+    ) -> Result<(), AgentServiceError> {
+        let mut all = self.agents.list().await?;
+        if is_new {
+            if all.iter().any(|a| a.id == proposed.id) {
+                return Err(AgentServiceError::Conflict(format!(
+                    "there is an agent {} already",
+                    proposed.id
+                )));
+            }
+            all.push(proposed.clone());
+        } else if let Some(slot) = all.iter_mut().find(|a| a.id == proposed.id) {
+            *slot = proposed.clone();
+        } else {
+            all.push(proposed.clone());
+        }
+        let inputs = all.iter().map(supervise::agent_to_supervise_input);
+        supervise::validate_agent_hierarchy(inputs)
+            .map(|_| ())
+            .map_err(|err| map_supervise_error(&err))
+    }
+
     async fn page_of(&self, agent: &Agent) -> Result<AgentPage, AgentServiceError> {
+        let all_agents = self.agents.list().await?;
         let pending = self.pending().await?;
+        let supervision_meta = self.supervision_meta_map(&all_agents, &pending);
         let id = &agent.id;
         let brain = self.compute.get_brain(id.as_str()).await?.map(|brain| {
             crate::services::compute::convert::brain_to_api(id.as_str(), Some(&brain))
         });
+        let meta = supervision_meta
+            .get(id.as_str())
+            .cloned()
+            .unwrap_or_default();
         Ok(AgentPage {
-            agent: wire::agent(agent, pending.get(id).copied().unwrap_or(0), None, brain),
+            agent: wire::agent(
+                agent,
+                pending.get(id).copied().unwrap_or(0),
+                None,
+                brain,
+                meta,
+            ),
             channels: self
                 .agents
                 .channels(id)
@@ -393,6 +500,12 @@ impl AgentService {
                 "main is the default agent's id".to_owned(),
             ));
         }
+        if new.room.is_some() {
+            agent
+                .validate()
+                .map_err(|err| AgentServiceError::Refused(err.to_string()))?;
+        }
+        self.validate_hierarchy(&agent, true).await?;
         let now = self.clock.now();
         let agent = if new.room.is_some() {
             self.agents.create(&agent, now).await?;
@@ -443,8 +556,214 @@ impl AgentService {
         if let Some(shell) = change.worker_shell {
             agent.worker_shell = shell;
         }
+        match &change.reports_to {
+            Patch::Keep => {}
+            Patch::Clear => agent.reports_to = None,
+            Patch::Set(raw) => {
+                agent.reports_to =
+                    Some(wire::agent_id(raw.as_str()).map_err(AgentServiceError::Refused)?);
+            }
+        }
+        match &change.budget_limit_cents {
+            Patch::Keep => {}
+            Patch::Clear => agent.budget_limit_cents = None,
+            Patch::Set(limit) => agent.budget_limit_cents = Some(*limit),
+        }
+        if let Some(spent) = change.budget_spent_cents {
+            agent.budget_spent_cents = spent;
+        }
+        if let Some(mode) = change.visibility_mode {
+            agent.visibility_mode = wire::visibility_mode_from_api(mode);
+        }
+        if let Some(policy) = change.escalation_policy {
+            agent.escalation_policy = wire::escalation_policy_from_api(policy);
+        }
+        patch(
+            &mut agent.escalation_note,
+            &change.escalation_note,
+            Clone::clone,
+        );
+        self.validate_hierarchy(&agent, false).await?;
         self.agents.update(&agent, self.clock.now()).await?;
         self.page_of(&agent).await
+    }
+
+    /// Updates an agent's supervision hierarchy, budget, visibility mode, escalation policy, and
+    /// enabled state with strict cycle/depth validation.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentServiceError::NotFound`], [`AgentServiceError::RefusedCode`] for cycle/self-report/
+    /// unknown-supervisor/depth errors, [`AgentServiceError::Refused`] for rule violations, or
+    /// [`AgentServiceError::Db`].
+    pub async fn update_supervision(
+        &self,
+        id: &str,
+        change: &AgentSupervisionChange,
+    ) -> Result<AgentPage, AgentServiceError> {
+        let id = known_agent(id)?;
+        let mut agent = self.existing(&id).await?;
+        match &change.reports_to {
+            Patch::Keep => {}
+            Patch::Clear => agent.reports_to = None,
+            Patch::Set(raw) => {
+                agent.reports_to =
+                    Some(wire::agent_id(raw.as_str()).map_err(AgentServiceError::Refused)?);
+            }
+        }
+        match &change.budget_limit_cents {
+            Patch::Keep => {}
+            Patch::Clear => agent.budget_limit_cents = None,
+            Patch::Set(limit) => agent.budget_limit_cents = Some(*limit),
+        }
+        if let Some(spent) = change.budget_spent_cents {
+            agent.budget_spent_cents = spent;
+        }
+        if let Some(mode) = change.visibility_mode {
+            agent.visibility_mode = wire::visibility_mode_from_api(mode);
+        }
+        if let Some(policy) = change.escalation_policy {
+            agent.escalation_policy = wire::escalation_policy_from_api(policy);
+        }
+        if let Some(enabled) = change.enabled {
+            agent.enabled = enabled;
+        }
+        agent
+            .validate()
+            .map_err(|err| AgentServiceError::Refused(err.to_string()))?;
+        self.validate_hierarchy(&agent, false).await?;
+        self.agents.update(&agent, self.clock.now()).await?;
+        self.page_of(&agent).await
+    }
+
+    /// Runs a supervision action (`pause`, `resume`, `escalate`, `takeover`, `resolve`) on `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentServiceError::NotFound`], [`AgentServiceError::Refused`] when `main` cannot be
+    /// paused or a note fails validation, or [`AgentServiceError::Db`].
+    pub async fn supervision_action(
+        &self,
+        id: &str,
+        request: &AgentSupervisionActionRequest,
+    ) -> Result<AgentSupervisionActionResponse, AgentServiceError> {
+        let id = known_agent(id)?;
+        let mut agent = self.existing(&id).await?;
+        let now = self.clock.now();
+        match request.action {
+            AgentSupervisionAction::Pause => {
+                agent.enabled = false;
+                agent
+                    .validate()
+                    .map_err(|err| AgentServiceError::Refused(err.to_string()))?;
+                self.agents.update(&agent, now).await?;
+                Ok(AgentSupervisionActionResponse {
+                    agent: self.page_of(&agent).await?,
+                    escalation_target: None,
+                    wakes_human: false,
+                    lineage: Vec::new(),
+                })
+            }
+            AgentSupervisionAction::Resume => {
+                agent.enabled = true;
+                agent.escalation_note = None;
+                self.agents.update(&agent, now).await?;
+                Ok(AgentSupervisionActionResponse {
+                    agent: self.page_of(&agent).await?,
+                    escalation_target: None,
+                    wakes_human: false,
+                    lineage: Vec::new(),
+                })
+            }
+            AgentSupervisionAction::Takeover => {
+                agent.reports_to = None;
+                agent.enabled = true;
+                agent.escalation_note = None;
+                self.validate_hierarchy(&agent, false).await?;
+                self.agents.update(&agent, now).await?;
+                Ok(AgentSupervisionActionResponse {
+                    agent: self.page_of(&agent).await?,
+                    escalation_target: Some("human:owner".to_owned()),
+                    wakes_human: true,
+                    lineage: vec![format!("agent:{}", agent.id), "human:owner".to_owned()],
+                })
+            }
+            AgentSupervisionAction::Resolve => {
+                agent.escalation_note = None;
+                self.agents.update(&agent, now).await?;
+                Ok(AgentSupervisionActionResponse {
+                    agent: self.page_of(&agent).await?,
+                    escalation_target: None,
+                    wakes_human: false,
+                    lineage: Vec::new(),
+                })
+            }
+            AgentSupervisionAction::Escalate => {
+                self.escalate_agent(&mut agent, request.reason.as_deref())
+                    .await
+            }
+        }
+    }
+
+    async fn escalate_agent(
+        &self,
+        agent: &mut Agent,
+        raw_reason: Option<&str>,
+    ) -> Result<AgentSupervisionActionResponse, AgentServiceError> {
+        let now = self.clock.now();
+        let all_agents = self.agents.list().await?;
+        let tree = crate::services::executions::build_agent_tree_from_core(&all_agents);
+        let budgets = supervise::compute_budget_summaries(
+            &tree,
+            all_agents.iter().map(|a| AgentBudgetInput {
+                id: a.id.as_str(),
+                limit_cents: a.budget_limit_cents,
+                own_spent_cents: a.budget_spent_cents,
+            }),
+        );
+        let budget = budgets.get(agent.id.as_str()).copied();
+        let manager_blocked = agent.reports_to.as_ref().is_some_and(|mgr_id| {
+            all_agents
+                .iter()
+                .find(|a| &a.id == mgr_id)
+                .is_some_and(|mgr| !mgr.enabled || mgr.escalation_note.is_some())
+        });
+        let reason = raw_reason
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Escalated for supervision")
+            .to_owned();
+        let trigger = match budget {
+            Some(b) if b.brake == BudgetStatus::HardBrake => EscalationTrigger::BudgetHardBrake {
+                dimension: BudgetDimension::CostCents,
+                used: b.subtree_spent_cents,
+                limit: b.limit_cents.unwrap_or(0),
+            },
+            _ => EscalationTrigger::Blocked {
+                summary: reason.clone(),
+            },
+        };
+        let route = supervise::evaluate_agent_escalation(
+            &tree,
+            agent.id.as_str(),
+            agent.escalation_policy,
+            manager_blocked,
+            trigger,
+        )
+        .map_err(|err| map_supervise_error(&err))?;
+        if route.wakes_human {
+            agent.escalation_note = Some(reason);
+            agent
+                .validate()
+                .map_err(|err| AgentServiceError::Refused(err.to_string()))?;
+            self.agents.update(agent, now).await?;
+        }
+        Ok(AgentSupervisionActionResponse {
+            agent: self.page_of(agent).await?,
+            escalation_target: Some(route.target.to_string()),
+            wakes_human: route.wakes_human,
+            lineage: route.lineage.into_iter().map(|p| p.to_string()).collect(),
+        })
     }
 
     /// Deletes the agent `id`, what is configured around it and its empty room.
@@ -745,5 +1064,32 @@ fn patch<T, U>(field: &mut Option<T>, change: &Patch<U>, convert: impl FnOnce(&U
         Patch::Keep => {}
         Patch::Clear => *field = None,
         Patch::Set(value) => *field = Some(convert(value)),
+    }
+}
+
+fn map_supervise_error(error: &SuperviseError) -> AgentServiceError {
+    let message = error.to_string();
+    match error {
+        SuperviseError::Tree(TreeError::CycleDetected { .. }) => AgentServiceError::RefusedCode {
+            message,
+            code: "supervision_cycle",
+        },
+        SuperviseError::Tree(TreeError::SelfReport { .. }) => AgentServiceError::RefusedCode {
+            message,
+            code: "supervision_self_report",
+        },
+        SuperviseError::Tree(TreeError::UnknownSupervisor { .. }) => {
+            AgentServiceError::RefusedCode {
+                message,
+                code: "supervision_unknown_supervisor",
+            }
+        }
+        SuperviseError::Tree(TreeError::MaxDepthExceeded { .. }) => {
+            AgentServiceError::RefusedCode {
+                message,
+                code: "supervision_max_depth",
+            }
+        }
+        _ => AgentServiceError::Refused(message),
     }
 }

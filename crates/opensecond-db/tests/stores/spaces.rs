@@ -179,6 +179,12 @@ async fn spaces_with_configured_agents_cannot_be_deleted() {
                 spend_cap: None,
                 enabled: true,
                 worker_shell: false,
+                reports_to: None,
+                budget_limit_cents: None,
+                budget_spent_cents: 0,
+                visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
+                escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
+                escalation_note: None,
             },
             at(6),
         )

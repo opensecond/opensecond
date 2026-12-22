@@ -150,7 +150,7 @@ mod tests {
         ] {
             assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
         }
-        Migrator::down(&conn, Some(9)).await.unwrap();
+        Migrator::down(&conn, Some(10)).await.unwrap();
         assert!(!manager.has_table("dependency_links").await.unwrap());
         assert!(!manager.has_table("connection_outages").await.unwrap());
         assert!(

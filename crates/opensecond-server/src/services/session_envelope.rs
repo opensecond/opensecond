@@ -1151,6 +1151,12 @@ mod tests {
             worker_shell: false,
             home_space: SpaceId::PERSONAL,
             principal_kind: PrincipalKind::InternalSpecialist,
+            reports_to: None,
+            budget_limit_cents: None,
+            budget_spent_cents: 0,
+            visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
+            escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
+            escalation_note: None,
         };
         let specialist = db
             .agents()

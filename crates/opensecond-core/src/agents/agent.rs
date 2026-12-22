@@ -39,6 +39,90 @@ pub const NAME_MAX: usize = 80;
 pub const PRINCIPAL_MAX: usize = 120;
 /// The longest persona, in characters.
 pub const PERSONA_MAX: usize = 50_000;
+/// The longest escalation note, in characters.
+pub const ESCALATION_NOTE_MAX: usize = 500;
+
+/// Calm UI placement mode for a configured agent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum VisibilityMode {
+    /// Direct reports appear on Home; nested agents stay in their lead's team drawer unless
+    /// escalated.
+    #[default]
+    Auto,
+    /// Pin the agent directly to Home even when it reports to another agent.
+    HomeDirect,
+    /// Tuck the agent into its branch lead's team drawer unless escalated.
+    TeamDrawer,
+}
+
+impl VisibilityMode {
+    /// Its canonical snake-case wire/storage word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::HomeDirect => "home_direct",
+            Self::TeamDrawer => "team_drawer",
+        }
+    }
+
+    /// Parses a snake-case [`VisibilityMode`] wire/storage value.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "auto" => Some(Self::Auto),
+            "home_direct" => Some(Self::HomeDirect),
+            "team_drawer" => Some(Self::TeamDrawer),
+            _ => None,
+        }
+    }
+
+    /// Maps this mode onto [`crate::supervise::VisibilityOverride`].
+    #[must_use]
+    pub const fn to_supervise(self) -> crate::supervise::VisibilityOverride {
+        match self {
+            Self::Auto => crate::supervise::VisibilityOverride::Auto,
+            Self::HomeDirect => crate::supervise::VisibilityOverride::Pinned,
+            Self::TeamDrawer => crate::supervise::VisibilityOverride::Hidden,
+        }
+    }
+}
+
+/// Escalation routing policy for a configured agent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum EscalationPolicy {
+    /// Escalate to the direct manager first, reaching the owner when the manager is blocked or a
+    /// hard brake/safety rule fires.
+    #[default]
+    OneHop,
+    /// Escalate directly to the human owner.
+    DirectOwner,
+    /// Escalate only to the manager unless a hard brake or safety floor fires.
+    ManagerOnly,
+}
+
+impl EscalationPolicy {
+    /// Its canonical snake-case wire/storage word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OneHop => "one_hop",
+            Self::DirectOwner => "direct_owner",
+            Self::ManagerOnly => "manager_only",
+        }
+    }
+
+    /// Parses a snake-case [`EscalationPolicy`] wire/storage value.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "one_hop" => Some(Self::OneHop),
+            "direct_owner" => Some(Self::DirectOwner),
+            "manager_only" => Some(Self::ManagerOnly),
+            _ => None,
+        }
+    }
+}
 
 /// The default agent's name, as the apps show it.
 pub const DEFAULT_NAME: &str = "Main";
@@ -72,6 +156,18 @@ pub struct Agent {
     pub home_space: SpaceId,
     /// Security boundary classification: internal specialist vs. external/client-facing principal.
     pub principal_kind: PrincipalKind,
+    /// Optional manager agent id; `None` means the agent reports directly to the owner / Home.
+    pub reports_to: Option<AgentId>,
+    /// Optional execution budget limit in USD cents; `None` means uncapped.
+    pub budget_limit_cents: Option<u64>,
+    /// Accumulated own spend in USD cents.
+    pub budget_spent_cents: u64,
+    /// Calm UI placement mode.
+    pub visibility_mode: VisibilityMode,
+    /// Escalation routing policy.
+    pub escalation_policy: EscalationPolicy,
+    /// Optional concise note when escalated for owner attention.
+    pub escalation_note: Option<String>,
 }
 
 impl Agent {
@@ -91,6 +187,12 @@ impl Agent {
             worker_shell: false,
             home_space: SpaceId::PERSONAL,
             principal_kind: PrincipalKind::InternalSpecialist,
+            reports_to: None,
+            budget_limit_cents: None,
+            budget_spent_cents: 0,
+            visibility_mode: VisibilityMode::Auto,
+            escalation_policy: EscalationPolicy::OneHop,
+            escalation_note: None,
         }
     }
 
@@ -123,6 +225,12 @@ impl Agent {
         {
             return Err(AgentError::ExternalPrincipalInPersonalSpace);
         }
+        if self.reports_to.as_ref() == Some(&self.id) {
+            return Err(AgentError::SelfReport(self.id.clone()));
+        }
+        if let Some(note) = &self.escalation_note {
+            text_field(note, "escalation_note", ESCALATION_NOTE_MAX)?;
+        }
         Ok(())
     }
 
@@ -144,6 +252,10 @@ impl Agent {
     fn validate_main(&self) -> Result<(), AgentError> {
         let main = Self {
             spend_cap: self.spend_cap.clone(),
+            budget_limit_cents: self.budget_limit_cents,
+            budget_spent_cents: self.budget_spent_cents,
+            escalation_policy: self.escalation_policy,
+            escalation_note: self.escalation_note.clone(),
             ..Self::main()
         };
         let refused = if self.name != main.name {
@@ -164,10 +276,20 @@ impl Agent {
             Some("belongs to the Personal Space")
         } else if self.principal_kind != main.principal_kind {
             Some("is always an internal specialist")
+        } else if self.reports_to.is_some() {
+            Some("reports directly to the owner")
+        } else if self.visibility_mode == VisibilityMode::TeamDrawer {
+            Some("stays on Home")
         } else {
             None
         };
-        refused.map_or(Ok(()), |why| Err(AgentError::DefaultAgent(why)))
+        if let Some(why) = refused {
+            return Err(AgentError::DefaultAgent(why));
+        }
+        if let Some(note) = &self.escalation_note {
+            text_field(note, "escalation_note", ESCALATION_NOTE_MAX)?;
+        }
+        Ok(())
     }
 }
 
@@ -244,6 +366,12 @@ mod tests {
             worker_shell: true,
             home_space: SpaceId::PERSONAL,
             principal_kind: PrincipalKind::InternalSpecialist,
+            reports_to: None,
+            budget_limit_cents: None,
+            budget_spent_cents: 0,
+            visibility_mode: VisibilityMode::Auto,
+            escalation_policy: EscalationPolicy::OneHop,
+            escalation_note: None,
         }
     }
 
@@ -311,7 +439,7 @@ mod tests {
 
     #[test]
     fn the_default_agent_keeps_its_shape() {
-        let changes: [Refused; 9] = [
+        let changes: [Refused; 11] = [
             (|a| a.name = "Renamed".to_owned(), "keeps its name"),
             (
                 |a| a.principal = "Someone".to_owned(),
@@ -339,6 +467,14 @@ mod tests {
                 |a| a.principal_kind = PrincipalKind::ExternalPrincipal,
                 "is always an internal specialist",
             ),
+            (
+                |a| a.reports_to = Some(AgentId::parse("eng-lead").unwrap()),
+                "reports directly to the owner",
+            ),
+            (
+                |a| a.visibility_mode = VisibilityMode::TeamDrawer,
+                "stays on Home",
+            ),
         ];
         for (change, why) in changes {
             let mut main = Agent::main();
@@ -350,7 +486,18 @@ mod tests {
             cents: 500,
             currency: Currency::parse("USD").unwrap(),
         });
-        assert_eq!(main.validate(), Ok(()), "its cap may change");
+        main.budget_limit_cents = Some(2_000);
+        main.budget_spent_cents = 500;
+        main.escalation_policy = EscalationPolicy::DirectOwner;
+        main.escalation_note = Some("Budget check requested".to_owned());
+        assert_eq!(main.validate(), Ok(()), "its cap and budget may change");
+
+        let mut self_report = agent();
+        self_report.reports_to = Some(self_report.id.clone());
+        assert_eq!(
+            self_report.validate(),
+            Err(AgentError::SelfReport(self_report.id))
+        );
     }
 
     #[test]

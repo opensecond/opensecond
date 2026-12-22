@@ -40,6 +40,53 @@ export function WaitingPill({ count, summary, onPress }: { count: number; summar
   );
 }
 
+/** Calm pill on Home opening the Team drawer (org tree, rolled-up budgets, and quick controls). */
+export function TeamDrawerPill({
+  total,
+  tucked,
+  warnings,
+  brakes,
+  onPress,
+}: {
+  total: number;
+  tucked: number;
+  warnings: number;
+  brakes: number;
+  onPress: () => void;
+}) {
+  const { colors, warm } = useTheme();
+  if (tucked <= 0 && total <= 1) return null;
+  const label = tucked > 0 ? `Team · ${tucked} in drawer` : `Team · ${total} agents`;
+  const dotColor = brakes > 0 ? colors.danger : warnings > 0 ? warm.sun : null;
+  return (
+    <Pressable
+      testID="home-team-pill"
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => [
+        styles.waiting,
+        {
+          backgroundColor: pressed ? colors.surfaceL3 : colors.surface,
+          borderColor: brakes > 0 ? colors.danger : warnings > 0 ? warm.sunLine : colors.borderDefault,
+          borderRadius: warm.pillRadius,
+          height: 42,
+        },
+      ]}
+    >
+      {dotColor ? (
+        <View style={[styles.dot, { backgroundColor: dotColor }]} />
+      ) : (
+        <Icon name="people-outline" size={16} color={colors.textSecondary} />
+      )}
+      <Text numberOfLines={1} style={[styles.waitingText, { color: colors.text }]}>
+        {label}
+      </Text>
+      <Icon name="chevron-forward" size={16} color={colors.textTertiary} />
+    </Pressable>
+  );
+}
+
 /**
  * A row of the home list: a teammate's face (or a channel's own icon), its name and when it last spoke, then its last
  * line (or what it waits on) and, at the right, a sun dot while it waits on you. No dividers: the faces hold the rhythm.

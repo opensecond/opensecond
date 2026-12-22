@@ -1,11 +1,10 @@
 import { Suspense, lazy, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { checkCompatibility } from "@/api/compat.ts";
-import { Icon, IconButton, cn } from "@/design-system/index.ts";
+import { Icon, IconButton, SplitPane, cn } from "@/design-system/index.ts";
 import { clampFixedPaneWidth } from "@/design-system/primitives/splitPaneMath.ts";
 import type { ThemePage } from "@/design-system/theme/types.ts";
 import { useLiteTokenForwarding } from "@/features/account/useLiteTokenForwarding.ts";
 import { RoomSidebarHostContext, useRoomSidebar } from "@/features/chat/sidebar/roomSidebarStore.ts";
-import { FileViewerHost } from "@/features/fileViewer/FileViewerModal.tsx";
 import { UnifiedSidebar } from "@/features/shell/UnifiedSidebar.tsx";
 import { useSpaces, useWorkspaceSpaces } from "@/features/shell/spaces.ts";
 import { TaskLauncherHost } from "@/features/tasks/TaskLauncherHost.tsx";
@@ -42,6 +41,45 @@ function MountOnFirstOpen({ open, children }: { open: boolean; children: ReactNo
 const LazyRoomRightSidebarSplit = lazy(() =>
   import("@/features/chat/sidebar/RoomRightSidebar.tsx").then((m) => ({ default: m.RoomRightSidebarSplit })),
 );
+const LazyFileViewerPanel = lazy(() => import("@/features/fileViewer/FileViewerModal.tsx").then((m) => ({ default: m.FileViewerPanel })));
+
+function WorkspaceFileViewerHost({ children }: { children: ReactNode }) {
+  const fileViewer = useWorkspace((s) => s.fileViewer);
+  const [splitWidth, setSplitWidth] = useState(500);
+  const pane = (
+    <Suspense fallback={null}>
+      <LazyFileViewerPanel />
+    </Suspense>
+  );
+  if (fileViewer?.mode === "split") {
+    return (
+      <SplitPane
+        side="right"
+        widthPx={splitWidth}
+        onWidthChange={setSplitWidth}
+        minPx={360}
+        maxPx={820}
+        defaultPx={500}
+        minOtherPx={360}
+        paneLabel="Resize file viewer pane"
+        pane={pane}
+        className="min-w-0 flex-1"
+      >
+        {children}
+      </SplitPane>
+    );
+  }
+  return (
+    <>
+      {children}
+      {fileViewer ? (
+        <div className="eh-no-drag fixed inset-0 z-50 flex items-center justify-center bg-[var(--eh-overlay)] p-4 backdrop-blur-[2px]">
+          {pane}
+        </div>
+      ) : null}
+    </>
+  );
+}
 
 /** Shell geometry (W1): one 272px sidebar for every Space; it folds away entirely. */
 export const SHELL_SIDEBAR_PX = 272;
@@ -193,11 +231,11 @@ export function WorkspaceShell({
               <>
                 <CompatibilityBanner compatibility={checkCompatibility(state)} onOpenUpdatesPane={openUpdatesPane} />
                 <UpdateBanner onOpenUpdatesPane={openUpdatesPane} />
-                <FileViewerHost>
+                <WorkspaceFileViewerHost>
                   <RouteErrorBoundary key={routeKey(panelRoute)} routeLabel={routeTitle(panelRoute, state)} onBackToMain={handleBackToMain}>
                     <RouteOutlet route={panelRoute} {...outletProps} />
                   </RouteErrorBoundary>
-                </FileViewerHost>
+                </WorkspaceFileViewerHost>
               </>
             );
             const centerColumn = (

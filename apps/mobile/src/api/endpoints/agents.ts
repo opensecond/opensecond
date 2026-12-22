@@ -3,6 +3,9 @@ import type {
   Agent,
   AgentChange,
   AgentPage,
+  AgentSupervisionActionRequest,
+  AgentSupervisionActionResponse,
+  AgentSupervisionChange,
   AgentsPage,
   Approver,
   ApproverChange,
@@ -31,6 +34,14 @@ export function agentEndpoints(http: OpenSecondHttp) {
     /** PUT /api/agents/{id}/policies: replaces an agent's approval policies. */
     replacePolicies(id: string, request: PoliciesRequest): Promise<AgentPage> {
       return http.put<AgentPage>(`/api/agents/${encodeURIComponent(id)}/policies`, request);
+    },
+    /** PATCH /api/agents/{id}/supervision: updates hierarchy, budget, visibility, and escalation policy. */
+    updateSupervision(id: string, change: AgentSupervisionChange): Promise<AgentPage> {
+      return http.patch<AgentPage>(`/api/agents/${encodeURIComponent(id)}/supervision`, change);
+    },
+    /** POST /api/agents/{id}/supervision/action: runs pause, resume, escalate, takeover, or resolve. */
+    supervisionAction(id: string, request: AgentSupervisionActionRequest): Promise<AgentSupervisionActionResponse> {
+      return http.post<AgentSupervisionActionResponse>(`/api/agents/${encodeURIComponent(id)}/supervision/action`, request);
     },
     /** GET /api/agents/{id}/brain: reads an agent's two-role model configuration; null on older servers. */
     async brain(id: string, signal?: AbortSignal): Promise<AgentBrainView | null> {

@@ -3,8 +3,9 @@
 
 use jiff::Timestamp;
 use opensecond_core::agents::{
-    Agent, AgentAccount, AgentId, AgentTool, Channel, ChannelKind, Currency, SpendCap, ToolKind,
-    TrustedRequester, VerifiedIdentity, parse_principal_kind, principal_kind_as_str,
+    Agent, AgentAccount, AgentId, AgentTool, Channel, ChannelKind, Currency, EscalationPolicy,
+    SpendCap, ToolKind, TrustedRequester, VerifiedIdentity, VisibilityMode, parse_principal_kind,
+    principal_kind_as_str,
 };
 use opensecond_core::approvals::{
     ActionKind, Approver, ApproverId, ApproverRecord, Exemption, Policy, SlackIdentity,
@@ -68,6 +69,27 @@ pub(crate) fn agent(row: configured_agent::Model) -> Result<Agent, DbError> {
     }
     let principal_kind = parse_principal_kind(&row.principal_kind)
         .ok_or_else(|| corrupt("configured_agents.principal_kind", &row.principal_kind))?;
+    let reports_to = row
+        .reports_to
+        .as_deref()
+        .map(|raw| agent_id(raw).map_err(|_| corrupt("configured_agents.reports_to", raw)))
+        .transpose()?;
+    let budget_limit_cents = row
+        .budget_limit_cents
+        .map(|v| cents(v, "configured_agents.budget_limit_cents"))
+        .transpose()?;
+    let budget_spent_cents = cents(
+        row.budget_spent_cents,
+        "configured_agents.budget_spent_cents",
+    )?;
+    let visibility_mode = VisibilityMode::parse(&row.visibility_mode)
+        .ok_or_else(|| corrupt("configured_agents.visibility_mode", &row.visibility_mode))?;
+    let escalation_policy = EscalationPolicy::parse(&row.escalation_policy).ok_or_else(|| {
+        corrupt(
+            "configured_agents.escalation_policy",
+            &row.escalation_policy,
+        )
+    })?;
     let spend_cap = match (row.spend_cap_cents, row.spend_currency.as_deref()) {
         (Some(amount), Some(currency)) => Some(SpendCap {
             cents: cents(amount, "configured_agents.spend_cap_cents")?,
@@ -88,6 +110,12 @@ pub(crate) fn agent(row: configured_agent::Model) -> Result<Agent, DbError> {
         spend_cap,
         enabled: row.enabled,
         worker_shell: row.worker_shell,
+        reports_to,
+        budget_limit_cents,
+        budget_spent_cents,
+        visibility_mode,
+        escalation_policy,
+        escalation_note: row.escalation_note,
     })
 }
 
@@ -119,6 +147,12 @@ pub(crate) fn agent_row(
         session_scope: NotSet,
         home_space: Set(agent.home_space.get()),
         principal_kind: Set(principal_kind_as_str(agent.principal_kind).to_owned()),
+        reports_to: Set(agent.reports_to.as_ref().map(|id| id.as_str().to_owned())),
+        budget_limit_cents: Set(agent.budget_limit_cents.map(cents_column)),
+        budget_spent_cents: Set(cents_column(agent.budget_spent_cents)),
+        visibility_mode: Set(agent.visibility_mode.as_str().to_owned()),
+        escalation_policy: Set(agent.escalation_policy.as_str().to_owned()),
+        escalation_note: Set(agent.escalation_note.clone()),
     }
 }
 

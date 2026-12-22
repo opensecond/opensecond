@@ -1096,6 +1096,12 @@ mod tests {
             worker_shell: false,
             home_space: SpaceId::new(home_space),
             principal_kind,
+            reports_to: None,
+            budget_limit_cents: None,
+            budget_spent_cents: 0,
+            visibility_mode: crate::agents::VisibilityMode::Auto,
+            escalation_policy: crate::agents::EscalationPolicy::OneHop,
+            escalation_note: None,
         }
     }
 

@@ -26,9 +26,9 @@ import {
   floatingTopInset,
   usePullRefresh,
 } from "@/ui";
-import { HomeDock, HomeRowView, WaitingPill } from "./HomeParts";
+import { HomeDock, HomeRowView, TeamDrawerPill, WaitingPill } from "./HomeParts";
 import { HomeStandIn } from "./HomeStates";
-import { homeRows, homeStage, partOfDay, searchRows, waitingCount, waitingSummary } from "./model";
+import { homeRows, homeStage, partOfDay, searchRows, teamDrawerSummary, waitingCount, waitingSummary } from "./model";
 
 /**
  * Home: your team, under iOS 26's floating chrome. Your profile at the top left, the Space you're in as the title
@@ -55,6 +55,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const shown = useMemo(() => searchRows(rows, query), [rows, query]);
   const waiting = useMemo(() => waitingCount(state.data, gone), [state.data, gone]);
   const summary = useMemo(() => waitingSummary(rows), [rows]);
+  const team = useMemo(() => teamDrawerSummary(state.data), [state.data]);
   const importSlug = teammateImportSlug(query);
   const list = spaces.data?.spaces ?? [];
   const spaceName =
@@ -78,6 +79,15 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
       <EditorialHeading testID="home-greeting" lead={`Good ${partOfDay(new Date().getHours())},`} serif="team." style={styles.greeting} />
       <UpdateNotice compatibility={checkCompatibility(state.data)} />
       {query === "" ? <WaitingPill count={waiting} summary={summary} onPress={() => navigation.navigate("Waiting")} /> : null}
+      {query === "" ? (
+        <TeamDrawerPill
+          total={team.total}
+          tucked={team.tucked}
+          warnings={team.warnings}
+          brakes={team.brakes}
+          onPress={() => navigation.navigate("TeamDrawer")}
+        />
+      ) : null}
       {importSlug ? (
         <ListRow
           icon="person-add-outline"

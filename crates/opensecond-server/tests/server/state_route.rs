@@ -439,3 +439,78 @@ async fn room_rows_expose_last_id_for_the_latest_non_event_message() {
         Some(said.id.get())
     );
 }
+
+#[tokio::test]
+async fn state_projects_persisted_supervision_hierarchy_budgets_and_calm_surfaces() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    for body in [
+        json!({
+            "id": "eng-lead",
+            "name": "Eng Lead",
+            "principal": "owner",
+            "budgetLimitCents": 1000
+        }),
+        json!({
+            "id": "qa-bot",
+            "name": "QA Bot",
+            "principal": "owner",
+            "reportsTo": "eng-lead",
+            "budgetLimitCents": 500
+        }),
+    ] {
+        let resp = app
+            .call(Call::post("/api/agents").token(&session).json(&body))
+            .await;
+        assert_eq!(resp.status, 200, "{}", resp.text);
+    }
+
+    let calm = app.call(Call::get("/api/state").token(&session)).await;
+    assert_eq!(calm.status, 200);
+    let agents = calm.json()["agents"].as_array().unwrap().clone();
+    let qa = agents.iter().find(|a| a["id"] == "qa-bot").unwrap();
+    assert_eq!(qa["reportsTo"], "eng-lead");
+    assert_eq!(qa["surface"], "team_drawer");
+    assert_eq!(qa["drawerLead"], "eng-lead");
+    assert_eq!(qa["budget"]["brake"], "ok");
+
+    // Reaching 80% on eng-lead via child spend surfaces soft_warn while keeping qa-bot tucked.
+    assert_eq!(
+        app.call(
+            Call::patch("/api/agents/qa-bot/supervision")
+                .token(&session)
+                .json(&json!({ "budgetSpentCents": 400 }))
+        )
+        .await
+        .status,
+        200
+    );
+    let warn = app.call(Call::get("/api/state").token(&session)).await;
+    assert_eq!(warn.status, 200);
+    let warn_agents = warn.json()["agents"].as_array().unwrap().clone();
+    let lead = warn_agents.iter().find(|a| a["id"] == "eng-lead").unwrap();
+    assert_eq!(lead["budget"]["subtreeSpentCents"], 400);
+    assert_eq!(lead["budget"]["utilizationPct"], 40);
+    let qa = warn_agents.iter().find(|a| a["id"] == "qa-bot").unwrap();
+    assert_eq!(qa["budget"]["brake"], "soft_warn");
+    assert_eq!(qa["surface"], "team_drawer");
+
+    // Reaching 100% triggers hard_brake and bubbles qa-bot to needs_you.
+    assert_eq!(
+        app.call(
+            Call::patch("/api/agents/qa-bot/supervision")
+                .token(&session)
+                .json(&json!({ "budgetSpentCents": 500 }))
+        )
+        .await
+        .status,
+        200
+    );
+    let brake = app.call(Call::get("/api/state").token(&session)).await;
+    assert_eq!(brake.status, 200);
+    let brake_agents = brake.json()["agents"].as_array().unwrap().clone();
+    let qa = brake_agents.iter().find(|a| a["id"] == "qa-bot").unwrap();
+    assert_eq!(qa["budget"]["brake"], "hard_brake");
+    assert_eq!(qa["surface"], "needs_you");
+}

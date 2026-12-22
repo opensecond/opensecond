@@ -29,6 +29,9 @@ import type {
   AgentPermissions,
   AgentPermissionsRequest,
   AgentProvider,
+  AgentSupervisionActionRequest,
+  AgentSupervisionActionResponse,
+  AgentSupervisionChange,
   AgentsPage,
   AgentsQuery,
   AnchorThread,
@@ -1764,6 +1767,14 @@ export class OpenSecondApiClient {
 
   replaceAgentPolicies(id: string, request: PoliciesRequest): Promise<AgentPage> {
     return this.put<AgentPage>(`/api/agents/${encodeURIComponent(id)}/policies`, request);
+  }
+
+  updateAgentSupervision(id: string, change: AgentSupervisionChange): Promise<AgentPage> {
+    return this.patch<AgentPage>(`/api/agents/${encodeURIComponent(id)}/supervision`, change);
+  }
+
+  agentSupervisionAction(id: string, request: AgentSupervisionActionRequest): Promise<AgentSupervisionActionResponse> {
+    return this.post<AgentSupervisionActionResponse>(`/api/agents/${encodeURIComponent(id)}/supervision/action`, request);
   }
 
   async listApprovers(signal?: AbortSignal): Promise<Approver[]> {

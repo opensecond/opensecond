@@ -1511,7 +1511,22 @@ signed-in device in either auth mode; a refusal is `{ "error" }` with 400 (a rul
 - `GET`/`POST /api/agents`, `GET`/`PATCH`/`DELETE /api/agents/{id}`: an agent answers as
   `AgentPage` (the agent and its lists); a new one without `room` gets a room of its own. The
   default agent (`main`) is not deleted, renamed, given a persona or narrowed (400); an agent
-  with approval history is not deleted (409: disable it).
+  with approval history or active direct reports is not deleted (409: disable it or reassign its
+  reports first). `Agent` and `AgentRow` also carry optional supervision fields: `reportsTo`,
+  `budgetLimitCents`, `budgetSpentCents`, `visibilityMode` (`auto` | `home_direct` |
+  `team_drawer`), `escalationPolicy` (`one_hop` | `direct_owner` | `manager_only`),
+  `escalationNote`, `roleTier`, `depth`, `surface`, `drawerLead`, rolled-up `budget`, and
+  `workSummary`.
+- `PATCH /api/agents/{id}/supervision` `AgentSupervisionChange`: updates `reportsTo` (`null` =
+  owner/Home), `budgetLimitCents` (`null` = uncapped), `budgetSpentCents`, `visibilityMode`,
+  `escalationPolicy`, and `enabled`. Cycles (`supervision_cycle`), self-reports
+  (`supervision_self_report`), unknown supervisors (`supervision_unknown_supervisor`), and depth
+  overflow (`supervision_max_depth`) return `400`.
+- `POST /api/agents/{id}/supervision/action` `AgentSupervisionActionRequest`
+  (`{ "action": "pause" | "resume" | "escalate" | "takeover" | "resolve", "reason"?: string }`):
+  answers `AgentSupervisionActionResponse` with the updated `agent` page, `escalationTarget`,
+  `wakesHuman`, and `lineage`. Hard budget brakes and blocked managers bubble one hop to the
+  owner; healthy managers absorb calm one-hop escalations.
 - `PUT /api/agents/{id}/channels`, `/tools`, `/accounts`, `/policies`: the whole list, in one
   transaction. A tool that acts as the owner, or a fixed-core kind (`payment`, `credential`,
   `secret`, `account_security`, `as_owner`) given to anyone but `owner`, is 400. A non-fixed-core

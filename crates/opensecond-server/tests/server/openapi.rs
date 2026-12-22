@@ -335,6 +335,8 @@ fn the_document_lists_the_slice_s_routes() {
         ("PUT", "/api/agents/{id}/policies"),
         ("GET", "/api/agents/{id}/exemptions"),
         ("PUT", "/api/agents/{id}/exemptions"),
+        ("PATCH", "/api/agents/{id}/supervision"),
+        ("POST", "/api/agents/{id}/supervision/action"),
         ("POST", paths::AGENT_INBOUND),
         ("POST", paths::AGENT_NOTES),
         ("POST", paths::AGENT_SLACK_ACTIONS),

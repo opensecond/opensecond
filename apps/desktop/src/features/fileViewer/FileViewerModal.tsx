@@ -71,8 +71,8 @@ startxref
   return `data:application/pdf;charset=utf-8,${encodeURIComponent(minimalPdf)}`;
 }
 
-/** Modal + Split-Pane native File Viewer supporting images (zoom/pan), PDFs, HTML reports, Markdown, syntax-highlighted code, and OS actions. */
-export function FileViewerHost({ children }: { children: ReactNode }) {
+/** Modal + Split-Pane native File Viewer panel supporting images (zoom/pan), PDFs, HTML reports, Markdown, syntax-highlighted code, and OS actions. */
+export function FileViewerPanel() {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
   const { scheme } = useTheme();
@@ -89,7 +89,6 @@ export function FileViewerHost({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(false);
   const [rawMarkdown, setRawMarkdown] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [splitWidth, setSplitWidth] = useState(500);
 
   const file = fileViewer?.file ?? null;
   const kind = file ? classifyFileKind(file.name, file.url, file.kind) : null;
@@ -293,7 +292,7 @@ export function FileViewerHost({ children }: { children: ReactNode }) {
   const truncatedText = useMemo(() => (textContent !== null ? truncateForViewer(textContent) : null), [textContent]);
 
   if (!fileViewer || !file || !kind) {
-    return <>{children}</>;
+    return null;
   }
 
   const showZoomControls = kind === "image" || kind === "pdf" || kind === "code" || kind === "markdown";
@@ -636,7 +635,15 @@ export function FileViewerHost({ children }: { children: ReactNode }) {
     </div>
   );
 
-  if (fileViewer.mode === "split") {
+  return panel;
+}
+
+/** Modal + Split-Pane native File Viewer host (kept synchronous for unit tests and direct callers). */
+export function FileViewerHost({ children }: { children: ReactNode }) {
+  const fileViewer = useWorkspace((s) => s.fileViewer);
+  const [splitWidth, setSplitWidth] = useState(500);
+
+  if (fileViewer?.mode === "split") {
     return (
       <SplitPane
         side="right"
@@ -647,7 +654,7 @@ export function FileViewerHost({ children }: { children: ReactNode }) {
         defaultPx={500}
         minOtherPx={360}
         paneLabel="Resize file viewer pane"
-        pane={panel}
+        pane={<FileViewerPanel />}
         className="min-w-0 flex-1"
       >
         {children}
@@ -658,9 +665,11 @@ export function FileViewerHost({ children }: { children: ReactNode }) {
   return (
     <>
       {children}
-      <div className="eh-no-drag fixed inset-0 z-50 flex items-center justify-center bg-[var(--eh-overlay)] p-4 backdrop-blur-[2px]">
-        {panel}
-      </div>
+      {fileViewer ? (
+        <div className="eh-no-drag fixed inset-0 z-50 flex items-center justify-center bg-[var(--eh-overlay)] p-4 backdrop-blur-[2px]">
+          <FileViewerPanel />
+        </div>
+      ) : null}
     </>
   );
 }

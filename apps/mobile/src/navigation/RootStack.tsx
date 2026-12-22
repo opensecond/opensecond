@@ -6,6 +6,7 @@ import { accountConfig } from "@/config/account";
 import { AboutYouScreen } from "@/features/aboutYou/AboutYouScreen";
 import { AgentDetailScreen } from "@/features/agents/AgentDetailScreen";
 import { AgentsScreen } from "@/features/agents/AgentsScreen";
+import { TeamDrawerScreen } from "@/features/agents/TeamDrawerScreen";
 import { ApprovalScreen } from "@/features/approvals/ApprovalScreen";
 import { ApprovalsScreen } from "@/features/approvals/ApprovalsScreen";
 import { AppsScreen } from "@/features/apps/AppsScreen";
@@ -156,6 +157,7 @@ export function RootStack() {
           />
           <Stack.Screen name="TaskList" component={TasksScreen} options={{ title: "Tasks" }} />
           <Stack.Screen name="Apps" component={AppsScreen} options={{ title: "Apps" }} />
+          <Stack.Screen name="TeamDrawer" component={TeamDrawerScreen} options={{ title: "Team" }} />
           <Stack.Screen
             name="ImportTeammate"
             component={ImportTeammateScreen}

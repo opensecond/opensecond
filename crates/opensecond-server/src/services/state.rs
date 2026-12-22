@@ -374,10 +374,144 @@ impl StateService {
         let working = self.sections.workers.working(&plan.issues, &threads);
         let (approvals, needs, task_views) =
             self.needs_and_views(now, &working, &plan.issues).await?;
+        let (sessions, my_sessions, executions) =
+            Box::pin(self.load_sessions(&plan.issues, &supervision_tree, &name_to_id, now)).await?;
+        let budgets = opensecond_core::supervise::compute_budget_summaries(
+            &supervision_tree,
+            agents
+                .iter()
+                .map(|row| opensecond_core::supervise::AgentBudgetInput {
+                    id: row.id.as_str(),
+                    limit_cents: row.budget_limit_cents,
+                    own_spent_cents: row.budget_spent_cents,
+                }),
+        );
+        let room_to_agent: BTreeMap<i64, String> = agents
+            .iter()
+            .map(|row| (row.room.get(), row.id.as_str().to_owned()))
+            .collect();
+        let mut pending_owner_approvals: BTreeMap<String, u32> = BTreeMap::new();
+        for approval in &approvals {
+            if approval.waits_on_owner {
+                *pending_owner_approvals
+                    .entry(approval.agent.as_str().to_owned())
+                    .or_default() += 1;
+            }
+        }
+        let mut escalated_agents: BTreeSet<String> = BTreeSet::new();
+        for row in &agents {
+            let hard_brake = budgets
+                .get(row.id.as_str())
+                .is_some_and(|b| b.brake == opensecond_core::supervise::BudgetStatus::HardBrake);
+            if row.escalation_note.is_some() || hard_brake {
+                escalated_agents.insert(row.id.as_str().to_owned());
+            }
+        }
+        let mut work_facts: Vec<(
+            String,
+            opensecond_core::supervise::AttentionSurface,
+            bool,
+            bool,
+        )> = Vec::new();
+        let mut seen_tasks: BTreeSet<i64> = BTreeSet::new();
+        for exec in &executions {
+            if let Some(tid) = exec.task {
+                seen_tasks.insert(tid.get());
+            }
+            let owner = exec
+                .task
+                .and_then(|tid| issue_by_id.get(&tid.get()))
+                .and_then(|issue| {
+                    crate::services::executions::resolve_agent_id(
+                        issue.agent.as_deref(),
+                        &name_to_id,
+                    )
+                    .map(str::to_owned)
+                })
+                .or_else(|| room_to_agent.get(&exec.room.get()).cloned())
+                .unwrap_or_else(|| opensecond_core::supervise::DEFAULT_AGENT_ID.to_owned());
+            let surface = match exec
+                .surface
+                .as_ref()
+                .map(api::execution::AttentionSurface::as_str)
+            {
+                Some("needs_you") => opensecond_core::supervise::AttentionSurface::NeedsYou,
+                Some("team_drawer") => opensecond_core::supervise::AttentionSurface::TeamDrawer,
+                _ => opensecond_core::supervise::AttentionSurface::HomeDirect,
+            };
+            let is_active = matches!(
+                exec.state,
+                api::execution::ExecutionState::Running | api::execution::ExecutionState::Queued
+            );
+            let is_escalated = exec
+                .work_state
+                .as_ref()
+                .map(api::execution::SuperviseWorkState::as_str)
+                == Some("escalated")
+                || surface == opensecond_core::supervise::AttentionSurface::NeedsYou;
+            work_facts.push((owner, surface, is_active, is_escalated));
+        }
+        for issue in &plan.issues {
+            if seen_tasks.contains(&issue.id.get()) {
+                continue;
+            }
+            let Some(live) = issue.live.as_ref() else {
+                continue;
+            };
+            let owner =
+                crate::services::executions::resolve_agent_id(issue.agent.as_deref(), &name_to_id)
+                    .map_or_else(
+                        || opensecond_core::supervise::DEFAULT_AGENT_ID.to_owned(),
+                        str::to_owned,
+                    );
+            let surface = match live
+                .surface
+                .as_ref()
+                .map(api::execution::AttentionSurface::as_str)
+            {
+                Some("needs_you") => opensecond_core::supervise::AttentionSurface::NeedsYou,
+                Some("team_drawer") => opensecond_core::supervise::AttentionSurface::TeamDrawer,
+                _ => opensecond_core::supervise::AttentionSurface::HomeDirect,
+            };
+            let is_active = matches!(
+                live.thread_group
+                    .as_ref()
+                    .map(api::execution::ThreadGroup::as_str),
+                Some("working")
+            );
+            let is_escalated = live
+                .work_state
+                .as_ref()
+                .map(api::execution::SuperviseWorkState::as_str)
+                == Some("escalated")
+                || surface == opensecond_core::supervise::AttentionSurface::NeedsYou;
+            work_facts.push((owner, surface, is_active, is_escalated));
+        }
+        let work_summaries = opensecond_core::supervise::compute_agent_work_summaries(
+            &supervision_tree,
+            agents.iter().map(|r| r.id.as_str()),
+            work_facts
+                .iter()
+                .map(|(agent_id, surface, is_active, is_escalated)| {
+                    opensecond_core::supervise::AgentWorkFact {
+                        agent_id: agent_id.as_str(),
+                        surface: *surface,
+                        is_active: *is_active,
+                        is_escalated: *is_escalated,
+                    }
+                }),
+            &pending_owner_approvals,
+            &escalated_agents,
+        );
         for row in &mut agents {
+            let budget = budgets.get(row.id.as_str()).copied();
             let has_human_escalation = approvals
                 .iter()
                 .any(|a| a.agent.as_str() == row.id.as_str() && a.waits_on_owner)
+                || row.escalation_note.is_some()
+                || budget.is_some_and(|b| {
+                    b.brake == opensecond_core::supervise::BudgetStatus::HardBrake
+                })
                 || plan.issues.iter().any(|issue| {
                     issue.live.as_ref().and_then(|l| l.surface.as_ref())
                         == Some(&api::execution::AttentionSurface::NeedsYou)
@@ -396,14 +530,25 @@ impl StateService {
                 ));
                 row.drawer_lead = proj.drawer_lead;
             }
+            if let Ok(sup_id) = opensecond_core::supervise::supervise_agent_id(row.id.as_str()) {
+                row.role_tier = supervision_tree
+                    .get(&sup_id)
+                    .map(|n| crate::services::agents::wire::role_tier_to_api(n.role_tier));
+                row.depth = supervision_tree
+                    .depth_of(&sup_id)
+                    .and_then(|d| u32::try_from(d).ok());
+            }
+            row.budget = budget.map(crate::services::agents::wire::budget_summary_to_api);
+            row.work_summary = work_summaries
+                .get(row.id.as_str())
+                .copied()
+                .map(crate::services::agents::wire::work_summary_to_api);
         }
         let (node_card, node_links, queued, busy_send_mode) = self.load_room_extras(room).await?;
         let room_context = self.sections.room_context.get(room).await?;
         let show_context_indicator = self.sections.room_context.show_indicator().await?;
         let live_busy =
             live.is_some() || !queued.is_empty() || thread.as_ref().is_some_and(|t| t.running);
-        let (sessions, my_sessions, executions) =
-            Box::pin(self.load_sessions(&plan.issues, &supervision_tree, &name_to_id, now)).await?;
         let (rows, starred, external_connections) = self.with_scopes(rows).await?;
         Ok(State {
             room: room_to_api(room),
