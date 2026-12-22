@@ -1,7 +1,7 @@
 # site
 
 The public website's hand-written pages, served at [opensecond.ai](https://opensecond.ai): the marketing pages (home, features,
-security, pricing, download), the apps page, the privacy/terms/trademarks pages, the pairing page, the OAuth callback handoff, and the 404 page. The docs
+use cases, security, pricing, download), the apps page, the privacy/terms/trademarks pages, the pairing page, the OAuth callback handoff, and the 404 page. The docs
 (`/docs/`, from `docs/`) are built around these pages by `website/`, which publishes this folder beside them; see
 [website/README.md](../website/README.md). The research is its own site, [opensecond.github.io](https://opensecond.github.io/):
 `/research/` redirects there (`_redirects`).
@@ -12,6 +12,7 @@ images, scripts and release metadata all load from this site, and nothing tracks
 ```
 index.html              the home page
 features/ security/ pricing/  what it does, privacy & security, pricing & hosting
+use-cases/              ready-made teammates by category, with search and an import link for each
 apps/                   every app and tool OpenSecond works with, searchable (shared/plugins.js)
 privacy/ terms/         one index.html each; trademarks/ holds third-party trademark notices
 download/               the download page: platforms, phone testing, checksum and signature checks
@@ -25,6 +26,7 @@ shared/
   warm.css              every page's colours in Morning and Evening, type, header and footer, the scenes, the characters
   cast.js               draws the characters ([data-face]) and moves their eyes
   home.css, home.js     the home page's layout, and the team in its hero: pick someone and they come to the card
+  use-cases.css, .js    the teammates directory: cards, filter and search, the details and import windows
   web.css               the marketing pages' shared components
   screens/              app screens shown on the marketing pages, exported from the canvas: re-export when the app changes
   app.css               example-card styles, still linked by the inner pages
@@ -49,6 +51,17 @@ are set in the US and Canada, with prices in dollars. Headings have no small lab
 
 Every claim describes what the code does today. Something designed but not shipped says "Coming soon" (Calico cloud,
 sharing a room or an agent). OpenSecond is in alpha (MIT or Apache-2.0).
+
+## Teammates
+
+A card on `/use-cases/` shows a name, when it works, the headache it takes off your plate in one sentence, one result
+from its Tuesday, its apps and Import. Clicking the card opens "See how it works": when it wakes up, what it looks
+after, what it may do in each app, what it asks before, and a Tuesday chat with it. Keep each category at six (or
+another multiple of six) so the rows stay full three across on a desktop and two on a tablet. Write the cards and chats
+the way you'd text a friend, with no business or engineering jargon; the test keeps a list. A teammate's recipe stays
+in the app and never goes on the website, in the page, a script or a comment: an import link
+(`opensecond://import/teammate/<slug>`) and an import code (`opensecond:teammate/<slug>`) carry the teammate's name and
+nothing else. `website/test/use-cases.test.mjs` checks this.
 
 ## Caching
 

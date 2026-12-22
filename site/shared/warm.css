@@ -127,7 +127,8 @@ html:not([data-theme="light"]) .t-morning{display:none}
   .sf-bot{flex-direction:column;gap:12px;margin-top:36px}
   .place-strip{height:180px}
 }
-@media (max-width:460px){.sn-by{display:none}}
+@media (max-width:1080px){.sn-links{margin-left:28px}}
+@media (max-width:460px){.sn-by{display:none}.sn .sn-links{gap:0;width:calc(100% + 16px);margin-left:-8px}.sn-links a{padding-inline:8px}}
 /* the footer keeps its own switch */
 @media (max-width:350px){.sn .tsw{display:none}}
 

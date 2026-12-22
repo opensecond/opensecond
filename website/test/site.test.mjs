@@ -192,7 +192,7 @@ test("every page's header links Docs and Download, and the download page keeps w
 });
 
 test("marketing pages load nothing from other sites, and every file they name is in site/", () => {
-  for (const page of ["index.html", "features/index.html", "security/index.html", "pricing/index.html", "download/index.html"]) {
+  for (const page of ["index.html", "features/index.html", "use-cases/index.html", "security/index.html", "pricing/index.html", "download/index.html"]) {
     const html = fs.readFileSync(path.join(SITE_DIR, page), "utf8");
     assert.equal(/(?:src=|url\()["']?https?:/i.test(html), false, `${page} loads only from this site (CSP)`);
     for (const [, ref] of html.matchAll(/(?:src="|url\()(\/[^"?)]+)/g)) {
