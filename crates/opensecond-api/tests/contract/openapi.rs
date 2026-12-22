@@ -335,7 +335,9 @@ fn add_space_agent_schemas(mut components: ComponentsBuilder) -> ComponentsBuild
     components = with::<RosterAgent>(components);
     components = with::<NewChannel>(components);
     components = with::<RosterChange>(components);
-    with::<NewThreadGuest>(components)
+    components = with::<NewThreadGuest>(components);
+    components = with::<opensecond_api::canonical_threads::ThreadSummary>(components);
+    with::<opensecond_api::canonical_threads::ThreadDetail>(components)
 }
 
 fn properties<'a>(document: &'a Value, schema: &str) -> &'a serde_json::Map<String, Value> {
@@ -995,4 +997,54 @@ fn cloud_vm_and_live_screen_schemas_use_camel_case_and_redact_token_mac() {
     let debug = format!("{token:?}");
     assert!(debug.contains("[REDACTED]"));
     assert!(!debug.contains("0123456789abcdef"));
+}
+
+#[test]
+fn canonical_thread_schemas_use_camel_case() {
+    let document = document();
+    for key in [
+        "id",
+        "handle",
+        "title",
+        "spaceId",
+        "channelId",
+        "status",
+        "activity",
+        "threadGroup",
+        "threadState",
+        "surface",
+        "statusLabel",
+        "statusSummary",
+        "createdAt",
+        "updatedAt",
+    ] {
+        assert!(
+            properties(&document, "ThreadSummary").contains_key(key),
+            "ThreadSummary missing {key}"
+        );
+    }
+    let detail_all_of = document["components"]["schemas"]["ThreadDetail"]["allOf"]
+        .as_array()
+        .expect("ThreadDetail uses allOf");
+    assert_eq!(
+        detail_all_of[0]["$ref"].as_str(),
+        Some("#/components/schemas/ThreadSummary")
+    );
+    let detail_props = detail_all_of[1]["properties"]
+        .as_object()
+        .expect("ThreadDetail flattened properties");
+    for key in [
+        "messages",
+        "earlier",
+        "live",
+        "plan",
+        "approvals",
+        "artifacts",
+        "links",
+        "runs",
+        "subThreads",
+        "history",
+    ] {
+        assert!(detail_props.contains_key(key), "ThreadDetail missing {key}");
+    }
 }

@@ -321,6 +321,14 @@ import type {
   TaskPage,
   TaskPatch,
   TasksPage,
+  CreateThreadRequest,
+  SendThreadMessageReply,
+  SendThreadMessageRequest,
+  ThreadDetail,
+  ThreadListQuery,
+  ThreadListResponse,
+  UpdateThreadRequest,
+  UpdateThreadWorkRequest,
   TasksQuery,
   ThreadSteerReply,
   ThreadSteerRequest,
@@ -442,6 +450,8 @@ export interface FollowConnectionEventsOptions {
 
 export type QueryParams = Record<string, string | number | boolean | undefined | null>;
 
+const filesFor = (f?: ChatFile[]) => (f ? f.map(fileForSend) : []);
+
 export function fileForSend(file: ChatFile): Required<ChatFile> {
   return {
     name: file.name,
@@ -452,7 +462,14 @@ export function fileForSend(file: ChatFile): Required<ChatFile> {
 }
 
 /** Complete typed HTTP + SSE v3 client aligned with `crates/opensecond-server/openapi.json`. */
-const providerPath = (device: string, id: string) => `/api/providers/${encodeURIComponent(device)}/${encodeURIComponent(id)}`;
+const enc = encodeURIComponent;
+const providerPath = (device: string, id: string) => `/api/providers/${enc(device)}/${enc(id)}`;
+
+const T30 = { timeoutMs: 30_000 };
+const T60 = { timeoutMs: 60_000 };
+const T120 = { timeoutMs: 120_000 };
+type RequestOpts = AbortSignal | { query?: QueryParams; signal?: AbortSignal; timeoutMs?: number };
+const normOpts = (o?: RequestOpts) => (o instanceof AbortSignal ? { signal: o } : o);
 
 export class OpenSecondApiClient {
   private readonly baseUrl: string;
@@ -572,7 +589,8 @@ export class OpenSecondApiClient {
 
   private async jsonRequest<T>(path: string, init: RequestInit & { query?: QueryParams; timeoutMs?: number } = {}): Promise<T> {
     const hasJsonBody = typeof init.body === "string";
-    const res = await this.request(path, {
+    const urlPath = path.startsWith("/") ? path : `/api/${path}`;
+    const res = await this.request(urlPath, {
       ...init,
       headers: {
         Accept: "application/json",
@@ -589,42 +607,37 @@ export class OpenSecondApiClient {
     return (await res.json()) as T;
   }
 
-  private get<T>(path: string, query?: QueryParams, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
-    return this.jsonRequest<T>(path, { method: "GET", query, signal: options?.signal, timeoutMs: options?.timeoutMs });
-  }
-
-  private post<T>(path: string, body?: unknown, options?: { query?: QueryParams; signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
+  private send<T>(method: string, path: string, body?: unknown, options?: RequestOpts): Promise<T> {
+    const o = normOpts(options);
     return this.jsonRequest<T>(path, {
-      method: "POST",
-      query: options?.query,
-      signal: options?.signal,
-      timeoutMs: options?.timeoutMs,
+      method,
+      query: o?.query,
+      signal: o?.signal,
+      timeoutMs: o?.timeoutMs,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
   }
 
-  private put<T>(path: string, body?: unknown, options?: { query?: QueryParams; signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
-    return this.jsonRequest<T>(path, {
-      method: "PUT",
-      query: options?.query,
-      signal: options?.signal,
-      timeoutMs: options?.timeoutMs,
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
+  private get<T>(path: string, query?: QueryParams, options?: RequestOpts): Promise<T> {
+    const o = normOpts(options);
+    return this.jsonRequest<T>(path, { method: "GET", query, signal: o?.signal, timeoutMs: o?.timeoutMs });
   }
 
-  private patch<T>(path: string, body?: unknown, options?: { query?: QueryParams; signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
-    return this.jsonRequest<T>(path, {
-      method: "PATCH",
-      query: options?.query,
-      signal: options?.signal,
-      timeoutMs: options?.timeoutMs,
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
+  private post<T>(path: string, body?: unknown, options?: RequestOpts): Promise<T> {
+    return this.send<T>("POST", path, body, options);
   }
 
-  private del<T>(path: string, query?: QueryParams, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
-    return this.jsonRequest<T>(path, { method: "DELETE", query, signal: options?.signal, timeoutMs: options?.timeoutMs });
+  private put<T>(path: string, body?: unknown, options?: RequestOpts): Promise<T> {
+    return this.send<T>("PUT", path, body, options);
+  }
+
+  private patch<T>(path: string, body?: unknown, options?: RequestOpts): Promise<T> {
+    return this.send<T>("PATCH", path, body, options);
+  }
+
+  private del<T>(path: string, query?: QueryParams, options?: RequestOpts): Promise<T> {
+    const o = normOpts(options);
+    return this.jsonRequest<T>(path, { method: "DELETE", query, signal: o?.signal, timeoutMs: o?.timeoutMs });
   }
 
   // ---------------------------------------------------------------------------
@@ -636,23 +649,23 @@ export class OpenSecondApiClient {
   }
 
   linkStatement(req: LinkStatementRequest): Promise<SignedLink> {
-    return this.post<SignedLink>("/api/connect/link-statement", req);
+    return this.post<SignedLink>("connect/link-statement", req);
   }
 
   authStatus(): Promise<AuthStatus> {
-    return this.get<AuthStatus>("/api/auth/status");
+    return this.get<AuthStatus>("auth/status");
   }
 
   pair(req: PairRequest): Promise<AuthReply> {
-    return this.post<AuthReply>("/api/auth/pair", req);
+    return this.post<AuthReply>("auth/pair", req);
   }
 
   mintPairingCode(): Promise<PairingCode> {
-    return this.post<PairingCode>("/api/auth/pair/new", {});
+    return this.post<PairingCode>("auth/pair/new", {});
   }
 
   getSetup(signal?: AbortSignal): Promise<SetupPage> {
-    return this.get<SetupPage>("/api/setup", undefined, { signal });
+    return this.get<SetupPage>("setup", undefined, { signal });
   }
 
   // ---------------------------------------------------------------------------
@@ -674,7 +687,7 @@ export class OpenSecondApiClient {
       query: { room: options?.room },
       headers: reqHeaders,
       signal: options?.signal,
-      timeoutMs: 30_000,
+      ...T30,
     });
     const etag = res.headers.get("ETag");
     if (res.status === 304) return { notModified: true, etag };
@@ -703,264 +716,260 @@ export class OpenSecondApiClient {
   }
 
   getTheme(): Promise<ThemePage> {
-    return this.get<ThemePage>("/api/theme");
+    return this.get<ThemePage>("theme");
   }
 
   getPlugins(signal?: AbortSignal): Promise<PluginsPage> {
-    return this.get<PluginsPage>("/api/plugins", undefined, signal ? { signal } : undefined);
+    return this.get<PluginsPage>("plugins", undefined, signal);
   }
 
   getFocusState(room = 1, signal?: AbortSignal): Promise<FocusRoomStateResponse> {
-    return this.get<FocusRoomStateResponse>("/api/plugins/focus/state", { room }, signal ? { signal } : undefined);
+    return this.get<FocusRoomStateResponse>("plugins/focus/state", { room }, signal);
   }
 
   getFocusSummary(signal?: AbortSignal): Promise<FocusSummaryResponse> {
-    return this.get<FocusSummaryResponse>("/api/plugins/focus/summary", undefined, signal ? { signal } : undefined);
+    return this.get<FocusSummaryResponse>("plugins/focus/summary", undefined, signal);
   }
 
   mutateFocusFrame(request: FocusFrameActionRequest): Promise<FocusRoomStateResponse> {
-    return this.post<FocusRoomStateResponse>("/api/plugins/focus/frames", request);
+    return this.post<FocusRoomStateResponse>("plugins/focus/frames", request);
   }
 
   mutateFocusStep(request: FocusStepMutationRequest): Promise<FocusRoomStateResponse> {
-    return this.post<FocusRoomStateResponse>("/api/plugins/focus/steps", request);
+    return this.post<FocusRoomStateResponse>("plugins/focus/steps", request);
   }
 
   /** Turns Focus on or off; answers with its reading status. */
   setFocusConfig(update: FocusConfigUpdate): Promise<FocusConfigView> {
-    return this.put<FocusConfigView>("/api/plugins/focus/config", update);
+    return this.put<FocusConfigView>("plugins/focus/config", update);
   }
 
   /** What stays on this computer: local-only chats, sources and rooms. A server a release behind answers 404. */
   getIntakePrivacy(signal?: AbortSignal): Promise<IntakePrivacyConfig> {
-    return this.get<IntakePrivacyConfig>("/api/privacy/intake", undefined, signal ? { signal } : undefined);
+    return this.get<IntakePrivacyConfig>("privacy/intake", undefined, signal);
   }
 
   /** Replaces the fields given (the rest stay as saved) and answers with the whole list. */
   setIntakePrivacy(update: IntakePrivacyUpdate): Promise<IntakePrivacyConfig> {
-    return this.put<IntakePrivacyConfig>("/api/privacy/intake", update);
+    return this.put<IntakePrivacyConfig>("privacy/intake", update);
   }
 
   /** How the built-in services (Focus, Memory, Guided Setup) run. */
   getBuiltinAi(): Promise<BuiltinAiView> {
-    return this.get<BuiltinAiView>("/api/settings/builtin-ai");
+    return this.get<BuiltinAiView>("settings/builtin-ai");
   }
 
   setBuiltinAi(update: BuiltinAiUpdate): Promise<BuiltinAiView> {
-    return this.put<BuiltinAiView>("/api/settings/builtin-ai", update);
+    return this.put<BuiltinAiView>("settings/builtin-ai", update);
   }
 
   /** Tests `update` when given (unsaved values), else the saved setting. */
   testBuiltinAi(update?: BuiltinAiUpdate): Promise<BuiltinAiTestResult> {
-    return this.post<BuiltinAiTestResult>("/api/settings/builtin-ai/test", update, { timeoutMs: 45_000 });
+    return this.post<BuiltinAiTestResult>("settings/builtin-ai/test", update, { timeoutMs: 45_000 });
   }
 
   /** Hands the hut the account sign-in token for Ember Lite (`null` on sign-out); the hut keeps it in memory. */
   putLiteToken(token: string | null): Promise<{ signedIn: boolean }> {
-    return this.put<{ signedIn: boolean }>("/api/account/lite-token", { token });
+    return this.put<{ signedIn: boolean }>("account/lite-token", { token });
   }
 
   startEngineSetup(machine: string, input: SetupEngine | EngineSetupRequest): Promise<EngineSetupJob> {
     const body = typeof input === "string" ? { engine: input } : input;
-    return this.post<EngineSetupJob>(`/api/runners/${encodeURIComponent(machine)}/setup-engine`, body);
+    return this.post<EngineSetupJob>(`runners/${enc(machine)}/setup-engine`, body);
   }
 
   getEngineSetup(machine: string, jobId: string, signal?: AbortSignal): Promise<EngineSetupJob> {
-    return this.get<EngineSetupJob>(
-      `/api/runners/${encodeURIComponent(machine)}/setup-engine/${encodeURIComponent(jobId)}`,
-      undefined,
-      signal ? { signal } : undefined,
-    );
+    return this.get<EngineSetupJob>(`runners/${enc(machine)}/setup-engine/${enc(jobId)}`, undefined, signal);
   }
 
   getBriefingsSummary(signal?: AbortSignal): Promise<BriefingsSummaryResponse> {
-    return this.get<BriefingsSummaryResponse>("/api/plugins/briefings/summary", undefined, signal ? { signal } : undefined);
+    return this.get<BriefingsSummaryResponse>("plugins/briefings/summary", undefined, signal);
   }
 
   updateBriefingsConfig(request: BriefingsConfigUpdateRequest): Promise<BriefingsConfigView> {
-    return this.post<BriefingsConfigView>("/api/plugins/briefings/config", request);
+    return this.post<BriefingsConfigView>("plugins/briefings/config", request);
   }
 
   generateBriefingsDigest(request: BriefingsDigestGenerateRequest): Promise<BriefingsDigestResponse> {
-    return this.post<BriefingsDigestResponse>("/api/plugins/briefings/digests", request);
+    return this.post<BriefingsDigestResponse>("plugins/briefings/digests", request);
   }
 
   getMemorySummary(signal?: AbortSignal): Promise<MemorySummaryResponse> {
-    return this.get<MemorySummaryResponse>("/api/plugins/memory/summary", undefined, signal ? { signal } : undefined);
+    return this.get<MemorySummaryResponse>("plugins/memory/summary", undefined, signal);
   }
 
   getMemoryProfile(params?: MemoryProfileQuery, signal?: AbortSignal): Promise<MemoryProfileResponse> {
-    return this.get<MemoryProfileResponse>("/api/plugins/memory/profile", params && { ...params }, signal && { signal });
+    return this.get<MemoryProfileResponse>("plugins/memory/profile", params && { ...params }, signal && { signal });
   }
 
   updateMemoryConfig(request: MemoryConfigUpdateRequest): Promise<MemoryConfigView> {
-    return this.post<MemoryConfigView>("/api/plugins/memory/config", request);
+    return this.post<MemoryConfigView>("plugins/memory/config", request);
   }
 
   searchMemoryRecall(request: MemoryRecallSearchRequest, signal?: AbortSignal): Promise<MemoryRecallSearchResponse> {
-    return this.post<MemoryRecallSearchResponse>("/api/plugins/memory/search", request, signal && { signal });
+    return this.post<MemoryRecallSearchResponse>("plugins/memory/search", request, signal && { signal });
   }
 
   mutateMemoryCue(request: MemoryCueActionRequest): Promise<MemorySummaryResponse> {
-    return this.post<MemorySummaryResponse>("/api/plugins/memory/cues", request);
+    return this.post<MemorySummaryResponse>("plugins/memory/cues", request);
   }
 
   getMemoryObservations(query?: MemoryObservationsQuery, signal?: AbortSignal): Promise<MemoryObservationsResponse> {
-    return this.get<MemoryObservationsResponse>("/api/plugins/memory/observations", query && { ...query }, signal && { signal });
+    return this.get<MemoryObservationsResponse>("plugins/memory/observations", query && { ...query }, signal && { signal });
   }
 
   getMemoryGrounding(query?: MemoryGroundingQuery, signal?: AbortSignal): Promise<MemoryGroundingResponse> {
-    return this.get<MemoryGroundingResponse>("/api/plugins/memory/grounding", query && { ...query }, signal && { signal });
+    return this.get<MemoryGroundingResponse>("plugins/memory/grounding", query && { ...query }, signal && { signal });
   }
 
   getMemoryRevisions(query?: MemoryRevisionsQuery, signal?: AbortSignal): Promise<MemoryRevisionsResponse> {
-    return this.get<MemoryRevisionsResponse>("/api/plugins/memory/revisions", query && { ...query }, signal && { signal });
+    return this.get<MemoryRevisionsResponse>("plugins/memory/revisions", query && { ...query }, signal && { signal });
   }
 
   resolveMemoryConflict(request: MemoryConflictResolveRequest): Promise<MemoryRevisionReceiptView> {
-    return this.post<MemoryRevisionReceiptView>("/api/plugins/memory/conflicts/resolve", request);
+    return this.post<MemoryRevisionReceiptView>("plugins/memory/conflicts/resolve", request);
   }
 
   getMemoryGraph(query?: MemoryGraphQuery, signal?: AbortSignal): Promise<MemoryGraphResponse> {
-    return this.get<MemoryGraphResponse>("/api/plugins/memory/graph", query && { ...query }, signal && { signal });
+    return this.get<MemoryGraphResponse>("plugins/memory/graph", query && { ...query }, signal && { signal });
   }
 
   upsertMemoryGraphLink(request: MemoryGraphLinkRequest): Promise<MemoryConceptLinkView> {
-    return this.post<MemoryConceptLinkView>("/api/plugins/memory/graph/links", request);
+    return this.post<MemoryConceptLinkView>("plugins/memory/graph/links", request);
   }
 
   getMemoryRetention(query?: MemoryRetentionQuery, signal?: AbortSignal): Promise<MemoryRetentionResponse> {
-    return this.get<MemoryRetentionResponse>("/api/plugins/memory/retention", query && { ...query }, signal && { signal });
+    return this.get<MemoryRetentionResponse>("plugins/memory/retention", query && { ...query }, signal && { signal });
   }
 
   reviewMemoryRetention(itemId: string, request: MemoryRetentionReviewRequest): Promise<MemoryRetentionReviewResponse> {
-    return this.post<MemoryRetentionReviewResponse>(`/api/plugins/memory/retention/${encodeURIComponent(itemId)}/review`, request);
+    return this.post<MemoryRetentionReviewResponse>(`plugins/memory/retention/${enc(itemId)}/review`, request);
   }
 
   getHealthPluginSummary(signal?: AbortSignal): Promise<HealthPluginSummaryResponse> {
-    return this.get<HealthPluginSummaryResponse>("/api/plugins/health/summary", undefined, signal ? { signal } : undefined);
+    return this.get<HealthPluginSummaryResponse>("plugins/health/summary", undefined, signal);
   }
 
   updateHealthPluginConfig(request: HealthConfigUpdateRequest): Promise<HealthConfigView> {
-    return this.post<HealthConfigView>("/api/plugins/health/config", request);
+    return this.post<HealthConfigView>("plugins/health/config", request);
   }
 
   getDarkPluginSummary(signal?: AbortSignal): Promise<DarkSummaryResponse> {
-    return this.get<DarkSummaryResponse>("/api/plugins/dark/summary", undefined, signal ? { signal } : undefined);
+    return this.get<DarkSummaryResponse>("plugins/dark/summary", undefined, signal);
   }
 
   updateDarkPluginConfig(request: DarkConfigUpdateRequest): Promise<DarkConfigView> {
-    return this.post<DarkConfigView>("/api/plugins/dark/config", request);
+    return this.post<DarkConfigView>("plugins/dark/config", request);
   }
 
   /** Developer mode's Lab: the gates' receipts in the window (`GET /api/lab/trace`). */
   getLabTrace(query: LabTraceQuery = {}, signal?: AbortSignal): Promise<LabTrace> {
-    return this.get<LabTrace>("/api/lab/trace", { ...query }, signal && { signal });
+    return this.get<LabTrace>("lab/trace", { ...query }, signal && { signal });
   }
 
   labelLabReceipt(request: LabLabelRequest): Promise<LabLabel> {
-    return this.post<LabLabel>("/api/lab/labels", request);
+    return this.post<LabLabel>("lab/labels", request);
   }
 
   getLabScoreboard(days?: number, signal?: AbortSignal): Promise<LabScoreboard> {
-    return this.get<LabScoreboard>("/api/lab/scoreboard", { days }, signal && { signal });
+    return this.get<LabScoreboard>("lab/scoreboard", { days }, signal && { signal });
   }
 
   /** Re-decides the window under candidate thresholds; nothing live changes. */
   replayLab(request: LabReplayRequest): Promise<LabReplay> {
-    return this.post<LabReplay>("/api/lab/replay", request);
+    return this.post<LabReplay>("lab/replay", request);
   }
 
   getPerceivePluginSummary(signal?: AbortSignal): Promise<PerceiveSummaryResponse> {
-    return this.get<PerceiveSummaryResponse>("/api/plugins/perceive/summary", undefined, signal && { signal });
+    return this.get<PerceiveSummaryResponse>("plugins/perceive/summary", undefined, signal && { signal });
   }
 
   updatePerceivePluginConfig(request: PerceiveConfigUpdateRequest): Promise<PerceiveConfigView> {
-    return this.post<PerceiveConfigView>("/api/plugins/perceive/config", request);
+    return this.post<PerceiveConfigView>("plugins/perceive/config", request);
   }
 
   probePerceivePlugin(signal?: AbortSignal): Promise<PerceiveProbeResponse> {
-    return this.get<PerceiveProbeResponse>("/api/plugins/perceive/probe", undefined, signal && { signal });
+    return this.get<PerceiveProbeResponse>("plugins/perceive/probe", undefined, signal && { signal });
   }
 
   reloadPerceiveCalibration(request: PerceiveCalibrationReloadRequest = {}): Promise<PerceiveCalibrationReloadResponse> {
-    return this.post<PerceiveCalibrationReloadResponse>("/api/plugins/perceive/calibration/reload", request);
+    return this.post<PerceiveCalibrationReloadResponse>("plugins/perceive/calibration/reload", request);
   }
 
   getPerceiveDecisions(query?: PerceiveDecisionsQuery, signal?: AbortSignal): Promise<PerceiveDecisionsResponse> {
-    return this.get<PerceiveDecisionsResponse>("/api/plugins/perceive/decisions", query && { ...query }, signal && { signal });
+    return this.get<PerceiveDecisionsResponse>("plugins/perceive/decisions", query && { ...query }, signal && { signal });
   }
 
   analyzePerceive(request: PerceiveAnalyzeRequest): Promise<PerceiveAnalyzeResponse> {
-    return this.post<PerceiveAnalyzeResponse>("/api/plugins/perceive/analyze", request);
+    return this.post<PerceiveAnalyzeResponse>("plugins/perceive/analyze", request);
   }
 
   submitPerceiveFeedback(request: PerceiveFeedbackRequest): Promise<PerceiveFeedbackResponse> {
-    return this.post<PerceiveFeedbackResponse>("/api/plugins/perceive/feedback", request);
+    return this.post<PerceiveFeedbackResponse>("plugins/perceive/feedback", request);
   }
 
   getPerceiveGrammar(signal?: AbortSignal): Promise<PerceiveGrammarResponse> {
-    return this.get<PerceiveGrammarResponse>("/api/plugins/perceive/grammar", undefined, signal && { signal });
+    return this.get<PerceiveGrammarResponse>("plugins/perceive/grammar", undefined, signal && { signal });
   }
 
   getWakeSummary(query?: WakeWindowQuery, signal?: AbortSignal): Promise<WakeSummaryResponse> {
-    return this.get<WakeSummaryResponse>("/api/plugins/wake/summary", query && { ...query }, signal && { signal });
+    return this.get<WakeSummaryResponse>("plugins/wake/summary", query && { ...query }, signal && { signal });
   }
 
   getWakeReceipts(query?: WakeWindowQuery, signal?: AbortSignal): Promise<WakeReceiptsResponse> {
-    return this.get<WakeReceiptsResponse>("/api/plugins/wake/receipts", query && { ...query }, signal && { signal });
+    return this.get<WakeReceiptsResponse>("plugins/wake/receipts", query && { ...query }, signal && { signal });
   }
 
   getWakeFit(query?: WakeWindowQuery, signal?: AbortSignal): Promise<WakeFitResponse> {
-    return this.get<WakeFitResponse>("/api/plugins/wake/fit", query && { ...query }, signal && { signal });
+    return this.get<WakeFitResponse>("plugins/wake/fit", query && { ...query }, signal && { signal });
   }
 
   applyWakeFit(request: WakeFitApplyRequest = {}): Promise<WakeFitApplyResponse> {
-    return this.post<WakeFitApplyResponse>("/api/plugins/wake/fit/apply", request);
+    return this.post<WakeFitApplyResponse>("plugins/wake/fit/apply", request);
   }
 
   updateWakeConfig(request: WakeConfigUpdate): Promise<WakeConfigView> {
-    return this.post<WakeConfigView>("/api/plugins/wake/config", request);
+    return this.post<WakeConfigView>("plugins/wake/config", request);
   }
 
   getJisrPluginStatus(signal?: AbortSignal): Promise<JisrStatusResponse> {
-    return this.get<JisrStatusResponse>("/api/plugins/jisr/status", undefined, signal && { signal });
+    return this.get<JisrStatusResponse>("plugins/jisr/status", undefined, signal && { signal });
   }
 
   updateJisrPluginConfig(request: JisrConfigUpdateRequest): Promise<JisrConfigView> {
-    return this.post<JisrConfigView>("/api/plugins/jisr/config", request);
+    return this.post<JisrConfigView>("plugins/jisr/config", request);
   }
 
   getExternalPlugins(signal?: AbortSignal): Promise<ExternalPluginsPage> {
-    return this.get<ExternalPluginsPage>("/api/plugins/external", undefined, signal && { signal });
+    return this.get<ExternalPluginsPage>("plugins/external", undefined, signal && { signal });
   }
 
   installExternalPlugin(request: InstallExternalPluginRequest): Promise<InstallExternalPluginResponse> {
-    return this.post<InstallExternalPluginResponse>("/api/plugins/external/install", request);
+    return this.post<InstallExternalPluginResponse>("plugins/external/install", request);
   }
 
   approveExternalPlugin(id: string, request: ApproveExternalPluginRequest = {}): Promise<ExternalPluginRecord> {
-    return this.post<ExternalPluginRecord>(`/api/plugins/external/${encodeURIComponent(id)}/approve`, request);
+    return this.post<ExternalPluginRecord>(`plugins/external/${enc(id)}/approve`, request);
   }
 
   updateExternalPlugin(id: string, request: UpdateExternalPluginRequest): Promise<ExternalPluginRecord> {
-    return this.patch<ExternalPluginRecord>(`/api/plugins/external/${encodeURIComponent(id)}`, request);
+    return this.patch<ExternalPluginRecord>(`plugins/external/${enc(id)}`, request);
   }
 
   probeExternalPlugin(id: string): Promise<ProbeExternalPluginResponse> {
-    return this.post<ProbeExternalPluginResponse>(`/api/plugins/external/${encodeURIComponent(id)}/probe`);
+    return this.post<ProbeExternalPluginResponse>(`plugins/external/${enc(id)}/probe`);
   }
 
   deleteExternalPlugin(id: string): Promise<DeleteExternalPluginResponse> {
-    return this.del<DeleteExternalPluginResponse>(`/api/plugins/external/${encodeURIComponent(id)}`);
+    return this.del<DeleteExternalPluginResponse>(`plugins/external/${enc(id)}`);
   }
 
   proxyExternalPlugin(id: string, request: ExternalPluginProxyRequest): Promise<ExternalPluginProxyResponse> {
-    return this.post<ExternalPluginProxyResponse>(`/api/plugins/external/${encodeURIComponent(id)}/proxy`, request);
+    return this.post<ExternalPluginProxyResponse>(`plugins/external/${enc(id)}/proxy`, request);
   }
 
   postTheme(change: ThemeChange): Promise<ThemePage> {
-    return this.post<ThemePage>("/api/theme", change);
+    return this.post<ThemePage>("theme", change);
   }
 
   async followRoomLive(options: FollowRoomLiveOptions): Promise<void> {
@@ -1104,69 +1113,65 @@ export class OpenSecondApiClient {
   // ---------------------------------------------------------------------------
 
   history(room: number, page: { before: number } | { after: number }, signal?: AbortSignal): Promise<ChatPage> {
-    return this.get<ChatPage>("/api/history", { room, ...page }, { signal, timeoutMs: 30_000 });
+    return this.get<ChatPage>("history", { room, ...page }, { signal, ...T30 });
   }
 
   postTalk(body: TalkRequest): Promise<TalkResult> {
-    return this.jsonRequest<TalkResult>("/api/talk", {
+    return this.jsonRequest<TalkResult>("talk", {
       method: "POST",
-      timeoutMs: 30_000,
-      body: JSON.stringify({ ...body, files: body.files.map(fileForSend) }),
+      ...T30,
+      body: JSON.stringify({ ...body, files: filesFor(body.files) }),
       ...(this.liteToken ? { headers: { "X-Ember-Lite-Token": this.liteToken } } : {}),
     });
   }
 
   steerThread(roomId: number, request: ThreadSteerRequest): Promise<ThreadSteerReply> {
-    return this.post<ThreadSteerReply>(
-      `/api/rooms/${roomId}/steer`,
-      { ...request, files: request.files.map(fileForSend) },
-      { timeoutMs: 30_000 },
-    );
+    return this.post<ThreadSteerReply>(`rooms/${roomId}/steer`, { ...request, files: filesFor(request.files) }, T30);
   }
 
   branchMessage(messageId: number, request: BranchTaskRequest): Promise<BranchTaskReply> {
-    return this.post<BranchTaskReply>(`/api/messages/${messageId}/branch`, request, { timeoutMs: 30_000 });
+    return this.post<BranchTaskReply>(`messages/${messageId}/branch`, request, T30);
   }
 
   /** Starts (`start`) or sets aside (`dismiss`) a task the assistant proposed in a room. */
   settleProposal(roomId: number, proposalId: number, action: "start" | "dismiss"): Promise<ProposalReply> {
-    return this.post<ProposalReply>(`/api/rooms/${roomId}/proposals/${proposalId}/${action}`, {}, { timeoutMs: 30_000 });
+    return this.post<ProposalReply>(`rooms/${roomId}/proposals/${proposalId}/${action}`, {}, T30);
   }
 
   pinMessage(messageId: number): Promise<PinMessageReply> {
-    return this.post<PinMessageReply>(`/api/messages/${messageId}/pin`, {});
+    return this.post<PinMessageReply>(`messages/${messageId}/pin`, {});
   }
 
   unpinMessage(messageId: number): Promise<PinMessageReply> {
-    return this.del<PinMessageReply>(`/api/messages/${messageId}/pin`);
+    return this.del<PinMessageReply>(`messages/${messageId}/pin`);
   }
 
   markSeen(room: number): Promise<Reply> {
-    return this.post<Reply>("/api/seen", { room });
+    return this.post<Reply>("seen", { room });
   }
 
   messageTrace(messageId: number, signal?: AbortSignal): Promise<MessageTrace> {
-    return this.get<MessageTrace>(`/api/messages/${messageId}/trace`, undefined, { signal });
+    return this.get<MessageTrace>(`messages/${messageId}/trace`, undefined, { signal });
   }
 
   roomCard(room: number): Promise<NodeCardResponse> {
-    return this.get<NodeCardResponse>(`/api/rooms/${room}/card`);
+    return this.get<NodeCardResponse>(`rooms/${room}/card`);
   }
 
   setRoomCard(room: number, request: SetNodeCardRequest): Promise<NodeCard> {
-    return this.put<NodeCard>(`/api/rooms/${room}/card`, request);
+    return this.put<NodeCard>(`rooms/${room}/card`, request);
   }
 
   roomLinks(room: number): Promise<NodeLinksResponse> {
-    return this.get<NodeLinksResponse>(`/api/rooms/${room}/links`);
+    return this.get<NodeLinksResponse>(`rooms/${room}/links`);
   }
 
   setRoomLink(room: number, request: SetNodeLinkRequest): Promise<SetNodeLinkReply> {
-    return this.post<SetNodeLinkReply>(`/api/rooms/${room}/links`, request);
+    return this.post<SetNodeLinkReply>(`rooms/${room}/links`, request);
   }
 
   dropRoomLink(room: number, linkId: number): Promise<DropNodeLinkReply> {
-    return this.del<DropNodeLinkReply>(`/api/rooms/${room}/links/${linkId}`);
+    return this.del<DropNodeLinkReply>(`rooms/${room}/links/${linkId}`);
   }
 
   // ---------------------------------------------------------------------------
@@ -1176,47 +1181,47 @@ export class OpenSecondApiClient {
 
   /** Makes a `#` public or `🔒` private Channel with its first Agents and their modes. */
   createChannel(request: NewChannel): Promise<ScopeView> {
-    return this.post<ScopeView>("/api/channels", request);
+    return this.post<ScopeView>("channels", request);
   }
 
   /** A room as a Scope: its visibility, roster, star and external connections. */
   roomScope(room: number, signal?: AbortSignal): Promise<ScopeView> {
-    return this.get<ScopeView>(`/api/rooms/${room}/scope`, undefined, { signal });
+    return this.get<ScopeView>(`rooms/${room}/scope`, undefined, { signal });
   }
 
   /** Replaces a Scope's whole roster of Agents and their modes (and, with `visibility`, makes it `#` or `🔒`). */
   setRoomAgents(room: number, change: RosterChange): Promise<ScopeView> {
-    return this.put<ScopeView>(`/api/rooms/${room}/agents`, change);
+    return this.put<ScopeView>(`rooms/${room}/agents`, change);
   }
 
   /** Replaces a Scope's roster with strict Space and principal isolation (`PUT /api/rooms/{id}/roster`). */
   setRoomRoster(room: number, change: RosterChange): Promise<ScopeView> {
-    return this.put<ScopeView>(`/api/rooms/${room}/roster`, change);
+    return this.put<ScopeView>(`rooms/${room}/roster`, change);
   }
 
   /** Invites an Agent into a bounded Thread or Task as an isolated `thread_guest` (`POST /api/rooms/{id}/guests`). */
   inviteRoomGuest(room: number, request: NewThreadGuest): Promise<ScopeView> {
-    return this.post<ScopeView>(`/api/rooms/${room}/guests`, request);
+    return this.post<ScopeView>(`rooms/${room}/guests`, request);
   }
 
   /** Stars (or unstars) a Scope for the person. */
   starRoom(room: number, starred: boolean): Promise<ScopeView> {
-    return starred ? this.put<ScopeView>(`/api/rooms/${room}/star`, {}) : this.del<ScopeView>(`/api/rooms/${room}/star`);
+    return starred ? this.put<ScopeView>(`rooms/${room}/star`, {}) : this.del<ScopeView>(`rooms/${room}/star`);
   }
 
   /** Lets someone from outside the Space into a Scope: a guest in a Thread or a Task, or a member of a Channel. */
   addExternalConnection(room: number, request: NewExternalConnection): Promise<ScopeView> {
-    return this.post<ScopeView>(`/api/rooms/${room}/external`, request);
+    return this.post<ScopeView>(`rooms/${room}/external`, request);
   }
 
   /** Takes an external connection back. */
   removeExternalConnection(id: number): Promise<Reply> {
-    return this.del<Reply>(`/api/external/${id}`);
+    return this.del<Reply>(`external/${id}`);
   }
 
   /** Permanently deletes a channel and its bounded child task threads (`DELETE /api/rooms/{id}`). */
   deleteRoom(room: number): Promise<Reply> {
-    return this.del<Reply>(`/api/rooms/${room}`);
+    return this.del<Reply>(`rooms/${room}`);
   }
 
   // ---------------------------------------------------------------------------
@@ -1268,7 +1273,7 @@ export class OpenSecondApiClient {
         "Content-Type": contentType,
       },
       body: body as BodyInit,
-      timeoutMs: 60_000,
+      ...T60,
     });
     if (!res.ok) throw await this.readError(res);
     const reply = (await res.json()) as { text?: string };
@@ -1276,13 +1281,13 @@ export class OpenSecondApiClient {
   }
 
   async fetchBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-    const res = await this.request(path, { method: "GET", signal, timeoutMs: 60_000 });
+    const res = await this.request(path, { method: "GET", signal, ...T60 });
     if (!res.ok) throw await this.readError(res);
     return res.arrayBuffer();
   }
 
   async fetchText(path: string, signal?: AbortSignal): Promise<string> {
-    const res = await this.request(path, { method: "GET", signal, timeoutMs: 60_000 });
+    const res = await this.request(path, { method: "GET", signal, ...T60 });
     if (!res.ok) throw await this.readError(res);
     return res.text();
   }
@@ -1292,77 +1297,101 @@ export class OpenSecondApiClient {
   // ---------------------------------------------------------------------------
 
   applySettings(change: SettingsChange): Promise<Reply & OpenSecondState> {
-    return this.post<Reply & OpenSecondState>("/api/settings", change, { timeoutMs: 30_000 });
+    return this.post<Reply & OpenSecondState>("settings", change, T30);
   }
 
   getEmberName(signal?: AbortSignal): Promise<EmberName> {
-    return this.get<EmberName>("/api/ember/name", undefined, { signal });
+    return this.get<EmberName>("ember/name", undefined, { signal });
   }
 
   renameEmber(name: string | null): Promise<EmberNameReply> {
-    return this.post<EmberNameReply>("/api/ember/name", { name });
+    return this.post<EmberNameReply>("ember/name", { name });
   }
 
   getRoomTarget(room: number, signal?: AbortSignal): Promise<RoomTargetPage> {
-    return this.get<RoomTargetPage>(`/api/rooms/${room}/target`, undefined, { signal });
+    return this.get<RoomTargetPage>(`rooms/${room}/target`, undefined, { signal });
   }
 
   setRoomTarget(room: number, change: RoomTargetChange): Promise<RoomTargetPage> {
-    return this.post<RoomTargetPage>(`/api/rooms/${room}/target`, change);
+    return this.post<RoomTargetPage>(`rooms/${room}/target`, change);
   }
 
   getRoomNotifications(room: number, signal?: AbortSignal): Promise<RoomNotificationPage> {
-    return this.get<RoomNotificationPage>(`/api/rooms/${room}/notifications`, undefined, { signal });
+    return this.get<RoomNotificationPage>(`rooms/${room}/notifications`, undefined, { signal });
   }
 
   patchRoomNotifications(room: number, patch: RoomNotificationPatch): Promise<RoomNotificationPage> {
-    return this.patch<RoomNotificationPage>(`/api/rooms/${room}/notifications`, patch);
+    return this.patch<RoomNotificationPage>(`rooms/${room}/notifications`, patch);
   }
 
   getFacts(queryOrSignal?: { spaceId?: number } | AbortSignal, maybeSignal?: AbortSignal): Promise<FactsPage> {
     const signal = queryOrSignal && "aborted" in queryOrSignal ? queryOrSignal : maybeSignal;
     const query = queryOrSignal && !("aborted" in queryOrSignal) ? queryOrSignal : undefined;
-    return this.get<FactsPage>(
-      "/api/facts",
-      query?.spaceId !== undefined ? { spaceId: query.spaceId } : undefined,
-      signal ? { signal } : undefined,
-    );
+    return this.get<FactsPage>("facts", query?.spaceId !== undefined ? { spaceId: query.spaceId } : undefined, signal);
   }
 
   getSwitches(signal?: AbortSignal): Promise<SwitchPage> {
-    return this.get<SwitchPage>("/api/switches", undefined, { signal });
+    return this.get<SwitchPage>("switches", undefined, { signal });
   }
 
   setSwitch(action: SwitchAction): Promise<SwitchPage> {
-    return this.post<SwitchPage>("/api/switches", action, { timeoutMs: 30_000 });
+    return this.post<SwitchPage>("switches", action, T30);
   }
 
   getEnvironments(signal?: AbortSignal): Promise<EnvironmentsPage> {
-    return this.get<EnvironmentsPage>("/api/environments", undefined, { signal, timeoutMs: 30_000 });
+    return this.get<EnvironmentsPage>("environments", undefined, { signal, ...T30 });
   }
 
   checkEnvironment(id: string, kind: string): Promise<EnvironmentsPage> {
-    return this.post<EnvironmentsPage>("/api/environments/check", { id, kind }, { timeoutMs: 60_000 });
+    return this.post<EnvironmentsPage>("environments/check", { id, kind }, T60);
   }
 
   chromeAction(action: ChromeAction): Promise<ChromeReply> {
-    return this.post<ChromeReply>("/api/chrome", action);
+    return this.post<ChromeReply>("chrome", action);
   }
 
   getMacStatus(signal?: AbortSignal): Promise<MacStatus> {
-    return this.get<MacStatus>("/api/mac", undefined, { signal, timeoutMs: 10_000 });
+    return this.get<MacStatus>("mac", undefined, { signal, timeoutMs: 10_000 });
   }
 
   lockMac(): Promise<Reply> {
-    return this.post<Reply>("/api/mac/lock", {}, { timeoutMs: 15_000 });
+    return this.post<Reply>("mac/lock", {}, { timeoutMs: 15_000 });
   }
 
   getWhatsApp(signal?: AbortSignal): Promise<WhatsAppState> {
-    return this.get<WhatsAppState>("/api/whatsapp", undefined, { signal });
+    return this.get<WhatsAppState>("whatsapp", undefined, { signal });
   }
 
   whatsappAction(request: WhatsAppRequest): Promise<WhatsAppLink | WhatsAppSwitched | WhatsAppState> {
-    return this.post<WhatsAppLink | WhatsAppSwitched | WhatsAppState>("/api/whatsapp", request, { timeoutMs: 30_000 });
+    return this.post<WhatsAppLink | WhatsAppSwitched | WhatsAppState>("whatsapp", request, T30);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Canonical Threads (`/api/threads/*`)
+  // ---------------------------------------------------------------------------
+
+  listThreads(query: ThreadListQuery = {}, signal?: AbortSignal): Promise<ThreadListResponse> {
+    return this.get<ThreadListResponse>("threads", query as QueryParams, signal);
+  }
+
+  createThread(request: CreateThreadRequest): Promise<ThreadDetail> {
+    return this.post<ThreadDetail>("threads", request);
+  }
+
+  getThread(id: string | number, signal?: AbortSignal): Promise<ThreadDetail> {
+    return this.get<ThreadDetail>(`threads/${enc(id)}`, undefined, signal);
+  }
+
+  updateThread(id: string | number, patch: UpdateThreadRequest): Promise<ThreadDetail> {
+    return this.patch<ThreadDetail>(`threads/${enc(id)}`, patch);
+  }
+
+  sendThreadMessage(id: string | number, request: SendThreadMessageRequest): Promise<SendThreadMessageReply> {
+    return this.post<SendThreadMessageReply>(`threads/${enc(id)}/messages`, { ...request, files: filesFor(request.files) }, T30);
+  }
+
+  updateThreadWork(id: string | number, patch: UpdateThreadWorkRequest): Promise<ThreadDetail> {
+    return this.patch<ThreadDetail>(`threads/${enc(id)}/work`, patch);
   }
 
   // ---------------------------------------------------------------------------
@@ -1370,7 +1399,7 @@ export class OpenSecondApiClient {
   // ---------------------------------------------------------------------------
 
   async listTasks(query: TasksQuery = {}): Promise<Issue[]> {
-    const page = await this.get<TasksPage>("/api/tasks", {
+    const page = await this.get<TasksPage>("tasks", {
       q: query.q ?? "",
       limit: query.limit,
       project: query.project,
@@ -1386,7 +1415,7 @@ export class OpenSecondApiClient {
   }
 
   createTask(request: NewTaskRequest): Promise<NewTaskReply> {
-    return this.post<NewTaskReply>("/api/tasks", request);
+    return this.post<NewTaskReply>("tasks", request);
   }
 
   patchTask(id: number, patch: TaskPatch): Promise<Issue> {
@@ -1394,7 +1423,7 @@ export class OpenSecondApiClient {
   }
 
   getTask(id: number, signal?: AbortSignal): Promise<TaskPage> {
-    return this.get<TaskPage>(`/api/tasks/${id}`, undefined, { signal });
+    return this.get<TaskPage>(`tasks/${id}`, undefined, { signal });
   }
 
   renameTask(id: number, title: string): Promise<Issue> {
@@ -1406,42 +1435,38 @@ export class OpenSecondApiClient {
   // ---------------------------------------------------------------------------
 
   getGoalsCompass(signal?: AbortSignal): Promise<GoalCompass> {
-    return this.get<GoalCompass>("/api/goals/compass", undefined, signal ? { signal } : undefined);
+    return this.get<GoalCompass>("goals/compass", undefined, signal);
   }
 
   patchGoal(id: number, patch: GoalPatch): Promise<Goal> {
-    return this.patch<Goal>(`/api/goals/${encodeURIComponent(String(id))}`, patch);
+    return this.patch<Goal>(`goals/${enc(id)}`, patch);
   }
 
   getGoalLinks(id: number, signal?: AbortSignal): Promise<GoalLinks> {
-    return this.get<GoalLinks>(`/api/goals/${encodeURIComponent(String(id))}/links`, undefined, signal ? { signal } : undefined);
+    return this.get<GoalLinks>(`goals/${enc(id)}/links`, undefined, signal);
   }
 
   putGoalLinks(id: number, links: GoalLinkWrite[]): Promise<GoalLinks> {
-    return this.put<GoalLinks>(`/api/goals/${encodeURIComponent(String(id))}/links`, { links });
+    return this.put<GoalLinks>(`goals/${enc(id)}/links`, { links });
   }
 
   addGoalLink(id: number, link: GoalLinkWrite): Promise<GoalLinks> {
-    return this.post<GoalLinks>(`/api/goals/${encodeURIComponent(String(id))}/links`, link);
+    return this.post<GoalLinks>(`goals/${enc(id)}/links`, link);
   }
 
   deleteGoalLink(id: number, link: GoalLinkWrite): Promise<GoalLinks> {
-    return this.del<GoalLinks>(`/api/goals/${encodeURIComponent(String(id))}/links`, {
+    return this.del<GoalLinks>(`goals/${enc(id)}/links`, {
       targetKind: link.targetKind,
       targetId: link.targetId,
     });
   }
 
   snoozeGoalNudge(id: number, body?: SnoozeNudge): Promise<Goal> {
-    return this.post<Goal>(`/api/goals/${encodeURIComponent(String(id))}/nudge/snooze`, body ?? {});
+    return this.post<Goal>(`goals/${enc(id)}/nudge/snooze`, body ?? {});
   }
 
   messageTask(id: number, request: TaskMessageRequest): Promise<TaskMessageResult> {
-    return this.post<TaskMessageResult>(
-      `/api/tasks/${id}/message`,
-      { text: request.text, files: request.files.map(fileForSend) },
-      { timeoutMs: 30_000 },
-    );
+    return this.post<TaskMessageResult>(`tasks/${id}/message`, { text: request.text, files: filesFor(request.files) }, T30);
   }
 
   // ---------------------------------------------------------------------------
@@ -1449,7 +1474,7 @@ export class OpenSecondApiClient {
   // ---------------------------------------------------------------------------
 
   async listSessions(filter: { task?: number; room?: number; direct?: boolean } = {}): Promise<RunnerSession[]> {
-    const page = await this.get<{ sessions: RunnerSession[] }>("/api/runner/sessions", {
+    const page = await this.get<{ sessions: RunnerSession[] }>("runner/sessions", {
       task: filter.task,
       room: filter.room,
       direct: filter.direct ? 1 : undefined,
@@ -1458,65 +1483,57 @@ export class OpenSecondApiClient {
   }
 
   startSession(request: NewSessionRequest): Promise<NewSessionResult> {
-    return this.post<NewSessionResult>(
-      "/api/runner/sessions",
-      { ...request, files: request.files.map(fileForSend) },
-      { timeoutMs: 60_000 },
-    );
+    return this.post<NewSessionResult>("runner/sessions", { ...request, files: filesFor(request.files) }, T60);
   }
 
   sessionTranscript(id: string, page: { after: number; limit?: number; agent?: string }): Promise<SessionTranscript> {
-    return this.get<SessionTranscript>(`/api/runner/sessions/${encodeURIComponent(id)}/transcript`, page, { timeoutMs: 30_000 });
+    return this.get<SessionTranscript>(`runner/sessions/${enc(id)}/transcript`, page, T30);
   }
 
   sendToSession(id: string, text: string, files: ChatFile[] = []): Promise<SessionSendResult> {
-    return this.post<SessionSendResult>(
-      `/api/runner/sessions/${encodeURIComponent(id)}/send`,
-      { text, files: files.map(fileForSend) },
-      { timeoutMs: 30_000 },
-    );
+    return this.post<SessionSendResult>(`runner/sessions/${enc(id)}/send`, { text, files: filesFor(files) }, T30);
   }
 
   interruptSession(id: string): Promise<Reply & { running?: boolean }> {
-    return this.post(`/api/runner/sessions/${encodeURIComponent(id)}/interrupt`, {});
+    return this.post(`runner/sessions/${enc(id)}/interrupt`, {});
   }
 
   stopSession(id: string): Promise<Reply & { running?: boolean }> {
-    return this.post(`/api/runner/sessions/${encodeURIComponent(id)}/stop`, {});
+    return this.post(`runner/sessions/${enc(id)}/stop`, {});
   }
 
   sessionSettings(id: string, settings: SessionSettings): Promise<Reply & { session: SessionHead }> {
-    return this.post(`/api/runner/sessions/${encodeURIComponent(id)}/settings`, settings);
+    return this.post(`runner/sessions/${enc(id)}/settings`, settings);
   }
 
   moveSessionToTask(id: string, task: number): Promise<SessionMoved> {
-    return this.post<SessionMoved>(`/api/runner/sessions/${encodeURIComponent(id)}/${SESSION_TASK_ROUTE}`, { task });
+    return this.post<SessionMoved>(`runner/sessions/${enc(id)}/${SESSION_TASK_ROUTE}`, { task });
   }
 
   trackSession(id: string, request: TrackSessionRequest): Promise<TrackSessionReply> {
-    return this.post<TrackSessionReply>(`/api/runner/sessions/${encodeURIComponent(id)}/track`, request, { timeoutMs: 30_000 });
+    return this.post<TrackSessionReply>(`runner/sessions/${enc(id)}/track`, request, T30);
   }
 
   listFolders<P extends string | undefined>(machine: RunnerMachine, path?: P): Promise<P extends string ? FolderListing : FolderRoots> {
-    return this.get("/api/runner/folders", { machine, path }, { timeoutMs: 30_000 });
+    return this.get("runner/folders", { machine, path }, T30);
   }
 
   listBranches(machine: RunnerMachine, cwd: string): Promise<Branches> {
-    return this.get<Branches>("/api/runner/branches", { machine, cwd }, { timeoutMs: 30_000 });
+    return this.get<Branches>("runner/branches", { machine, cwd }, T30);
   }
 
   async listApprovals(query: ApprovalsQuery = {}, signal?: AbortSignal): Promise<Approval[]> {
-    const page = await this.get<ApprovalsPage>("/api/approvals", { state: query.state, agent: query.agent }, { signal });
+    const page = await this.get<ApprovalsPage>("approvals", { state: query.state, agent: query.agent }, { signal });
     return page.approvals;
   }
 
   async getApproval(id: number, signal?: AbortSignal): Promise<Approval> {
-    const reply = await this.get<ApprovalReply>(`/api/approvals/${id}`, undefined, { signal });
+    const reply = await this.get<ApprovalReply>(`approvals/${id}`, undefined, { signal });
     return reply.approval;
   }
 
   async decideApproval(id: number, decision: ApprovalDecision, payloadHash: string, reason?: string): Promise<Approval> {
-    const reply = await this.post<ApprovalReply>(`/api/approvals/${id}/decision`, {
+    const reply = await this.post<ApprovalReply>(`approvals/${id}/decision`, {
       decision,
       payloadHash,
       ...(reason ? { reason } : {}),
@@ -1525,13 +1542,13 @@ export class OpenSecondApiClient {
   }
 
   async withdrawApproval(id: number, reason?: string): Promise<Approval> {
-    const reply = await this.post<ApprovalReply>(`/api/approvals/${id}/withdraw`, reason ? { reason } : {});
+    const reply = await this.post<ApprovalReply>(`approvals/${id}/withdraw`, reason ? { reason } : {});
     return reply.approval;
   }
 
   /** Adds a ready-made teammate by its name (`product-friend`); servers without teammates answer 404 or 405. */
   importTeammate(slug: string): Promise<TeammateImportResult> {
-    return this.post<TeammateImportResult>("/api/teammates/import", { slug } satisfies TeammateImportRequest, { timeoutMs: 30_000 });
+    return this.post<TeammateImportResult>("teammates/import", { slug } satisfies TeammateImportRequest, T30);
   }
 
   // ---------------------------------------------------------------------------
@@ -1539,32 +1556,32 @@ export class OpenSecondApiClient {
   // ---------------------------------------------------------------------------
 
   listMachines(signal?: AbortSignal, options: { history?: boolean } = {}): Promise<MachinesPage> {
-    return this.get<MachinesPage>("/api/machines", options.history === false ? { history: 0 } : undefined, { signal });
+    return this.get<MachinesPage>("machines", options.history === false ? { history: 0 } : undefined, { signal });
   }
 
   listJobs(signal?: AbortSignal, options: { fresh?: boolean } = {}): Promise<JobsPage> {
-    return this.get<JobsPage>("/api/jobs", options.fresh ? { fresh: 1 } : undefined, { signal });
+    return this.get<JobsPage>("jobs", options.fresh ? { fresh: 1 } : undefined, { signal });
   }
 
   stopJob(action: JobAction | { id: string }): Promise<JobsPage | Reply> {
-    return this.post<JobsPage | Reply>("/api/jobs/stop", { id: action.id }, { timeoutMs: 30_000 });
+    return this.post<JobsPage | Reply>("jobs/stop", { id: action.id }, T30);
   }
 
   clearJob(id: string): Promise<JobsPage | Reply> {
-    return this.post<JobsPage | Reply>("/api/jobs/clear", { id }, { timeoutMs: 30_000 });
+    return this.post<JobsPage | Reply>("jobs/clear", { id }, T30);
   }
 
   listRunners(signal?: AbortSignal): Promise<RunnersPage> {
-    return this.get<RunnersPage>("/api/runners", undefined, { signal });
+    return this.get<RunnersPage>("runners", undefined, { signal });
   }
 
   createRunnerCode(server?: string | null): Promise<RunnerCode> {
-    return this.post<RunnerCode>("/api/runners/codes", server ? { server } : {});
+    return this.post<RunnerCode>("runners/codes", server ? { server } : {});
   }
 
   /** Every provider instance on every device, with its health, and the drivers the server knows. */
   getProviders(signal?: AbortSignal): Promise<ProvidersPage> {
-    return this.get<ProvidersPage>("/api/providers", undefined, { signal });
+    return this.get<ProvidersPage>("providers", undefined, { signal });
   }
 
   /** Changes an instance's label, accent (`""` clears it) or whether it may be picked; returns the instance as stored. */
@@ -1574,7 +1591,7 @@ export class OpenSecondApiClient {
 
   /** Adds an instance on a device; returns it as stored. */
   createProvider(create: ProviderCreate): Promise<ProviderInstance> {
-    return this.post<ProviderInstance>("/api/providers", create);
+    return this.post<ProviderInstance>("providers", create);
   }
 
   /** Rewrites an instance's settings: a key left out keeps its value. */
@@ -1591,52 +1608,52 @@ export class OpenSecondApiClient {
     params?: { q?: string; device?: string; limit?: number; refresh?: boolean },
     signal?: AbortSignal,
   ): Promise<AcpRegistryPage> {
-    return this.get<AcpRegistryPage>("/api/acp-registry", params, signal && { signal });
+    return this.get<AcpRegistryPage>("acp-registry", params, signal && { signal });
   }
 
   /** Installs an ACP Registry agent on `device` (202 approval_required or 201 installed). */
   installRegistryProvider(device: string, body: RegistryInstallRequest): Promise<RegistryInstallReply> {
-    return this.post<RegistryInstallReply>(providerPath(device, "registry"), body, { timeoutMs: 120_000 });
+    return this.post<RegistryInstallReply>(providerPath(device, "registry"), body, T120);
   }
 
   /** Updates an installed ACP Registry agent on `device` (202 approval_required or 200 installed). */
   updateRegistryProvider(device: string, id: string, body: RegistryUpdateRequest): Promise<RegistryInstallReply> {
-    return this.post<RegistryInstallReply>(`${providerPath(device, id)}/update`, body, { timeoutMs: 120_000 });
+    return this.post<RegistryInstallReply>(`${providerPath(device, id)}/update`, body, T120);
   }
 
   /** The composer's model picker for a room: instances, their models, favourites and the selection. */
   getPicker(room: number, signal?: AbortSignal): Promise<PickerPage> {
-    return this.get<PickerPage>(`/api/rooms/${room}/picker`, undefined, { signal });
+    return this.get<PickerPage>(`rooms/${room}/picker`, undefined, { signal });
   }
 
   /** Changes a room's selection or favourites; returns the page as the server checked it. */
   putPicker(room: number, change: PickerChange): Promise<PickerPage> {
-    return this.put<PickerPage>(`/api/rooms/${room}/picker`, change);
+    return this.put<PickerPage>(`rooms/${room}/picker`, change);
   }
 
   getPools(signal?: AbortSignal): Promise<PoolsPage> {
-    return this.get<PoolsPage>("/api/pools", undefined, { signal });
+    return this.get<PoolsPage>("pools", undefined, { signal });
   }
 
   getPool(id: string, signal?: AbortSignal): Promise<PoolView> {
-    return this.get<PoolView>(`/api/pools/${encodeURIComponent(id)}`, undefined, { signal });
+    return this.get<PoolView>(`pools/${enc(id)}`, undefined, { signal });
   }
 
   createPool(body: PoolWrite): Promise<PoolView> {
-    return this.post<PoolView>("/api/pools", body);
+    return this.post<PoolView>("pools", body);
   }
 
   updatePool(id: string, body: PoolWrite): Promise<PoolView> {
-    return this.put<PoolView>(`/api/pools/${encodeURIComponent(id)}`, body);
+    return this.put<PoolView>(`pools/${enc(id)}`, body);
   }
 
   deletePool(id: string): Promise<void> {
-    return this.del<void>(`/api/pools/${encodeURIComponent(id)}`);
+    return this.del<void>(`pools/${enc(id)}`);
   }
 
   getFailoverHistory(query: FailoverHistoryQuery = {}, signal?: AbortSignal): Promise<FailoverHistoryPage> {
     return this.get<FailoverHistoryPage>(
-      "/api/pools/failover-history",
+      "pools/failover-history",
       {
         pool: query.pool || undefined,
         instance: query.instance || undefined,
@@ -1650,15 +1667,15 @@ export class OpenSecondApiClient {
   }
 
   getProviderPreferences(signal?: AbortSignal): Promise<ProviderPreferences> {
-    return this.get<ProviderPreferences>("/api/providers/preferences", undefined, { signal });
+    return this.get<ProviderPreferences>("providers/preferences", undefined, { signal });
   }
 
   saveProviderPreferences(prefs: ProviderPreferences): Promise<ProviderPreferences> {
-    return this.put<ProviderPreferences>("/api/providers/preferences", prefs);
+    return this.put<ProviderPreferences>("providers/preferences", prefs);
   }
 
   getFactForgetPreview(id: string, signal?: AbortSignal): Promise<ForgetPreview> {
-    return this.get<ForgetPreview>("/api/facts/forget", { id }, { signal });
+    return this.get<ForgetPreview>("facts/forget", { id }, { signal });
   }
 
   async exportMemory(signal?: AbortSignal): Promise<ArrayBuffer> {
@@ -1666,19 +1683,19 @@ export class OpenSecondApiClient {
   }
 
   joinWaitlist(list: string): Promise<WaitlistEntry> {
-    return this.put<WaitlistEntry>(`/api/waitlist/${encodeURIComponent(list)}`, undefined);
+    return this.put<WaitlistEntry>(`waitlist/${enc(list)}`, undefined);
   }
 
   getLoopReport(signal?: AbortSignal): Promise<LoopReport> {
-    return this.get<LoopReport>("/api/loop", undefined, { signal });
+    return this.get<LoopReport>("loop", undefined, { signal });
   }
 
   createAgent(request: NewAgentRequest): Promise<AgentPage> {
-    return this.post<AgentPage>("/api/agents", request);
+    return this.post<AgentPage>("agents", request);
   }
 
   deleteAgent(id: string): Promise<AgentsPage> {
-    return this.del<AgentsPage>(`/api/agents/${encodeURIComponent(id)}`);
+    return this.del<AgentsPage>(`agents/${enc(id)}`);
   }
 
   async streamDarkMessage(text: string, options: { signal?: AbortSignal; onEvent: (evt: DarkEvent) => void }): Promise<void> {
@@ -1715,35 +1732,35 @@ export class OpenSecondApiClient {
   }
 
   listScheduled(signal?: AbortSignal): Promise<ScheduledPage> {
-    return this.get<ScheduledPage>("/api/scheduled", undefined, { signal });
+    return this.get<ScheduledPage>("scheduled", undefined, { signal });
   }
 
   getCalendar(from: string, to: string, signal?: AbortSignal): Promise<CalendarPage> {
-    return this.get<CalendarPage>("/api/calendar", { from, to }, { signal, timeoutMs: 30_000 });
+    return this.get<CalendarPage>("calendar", { from, to }, { signal, ...T30 });
   }
 
   listNotes(signal?: AbortSignal): Promise<NotesPage> {
-    return this.get<NotesPage>("/api/notes", undefined, { signal });
+    return this.get<NotesPage>("notes", undefined, { signal });
   }
 
   saveNote(note: NoteSave): Promise<NoteSaved> {
-    return this.post<NoteSaved>("/api/notes", note);
+    return this.post<NoteSaved>("notes", note);
   }
 
   getDarkRoom(signal?: AbortSignal): Promise<DarkRoom> {
-    return this.get<DarkRoom>("/api/dark", undefined, { signal });
+    return this.get<DarkRoom>("dark", undefined, { signal });
   }
 
   clearDarkRoom(): Promise<Reply> {
-    return this.del<Reply>("/api/dark");
+    return this.del<Reply>("dark");
   }
 
   browserSession(device: string): Promise<BrowserSession> {
-    return this.get<BrowserSession>("/api/browser/session", { device });
+    return this.get<BrowserSession>("browser/session", { device });
   }
 
   browserInput(input: BrowserInput): Promise<BrowserInfo> {
-    return this.post<BrowserInfo>("/api/browser/input", input);
+    return this.post<BrowserInfo>("browser/input", input);
   }
 
   async browserUpload(data: Blob | Uint8Array | ArrayBuffer, name: string): Promise<BrowserInfo> {
@@ -1770,84 +1787,84 @@ export class OpenSecondApiClient {
           includeDisabled: query.includeDisabled,
         }
       : undefined;
-    const page = await this.get<AgentsPage>("/api/agents", params, signal ? { signal } : undefined);
+    const page = await this.get<AgentsPage>("agents", params, signal);
     return page.agents;
   }
 
   getAgent(id: string, signal?: AbortSignal): Promise<AgentPage> {
-    return this.get<AgentPage>(`/api/agents/${encodeURIComponent(id)}`, undefined, { signal });
+    return this.get<AgentPage>(`agents/${enc(id)}`, undefined, { signal });
   }
 
   updateAgent(id: string, change: AgentChange): Promise<AgentPage> {
-    return this.patch<AgentPage>(`/api/agents/${encodeURIComponent(id)}`, change);
+    return this.patch<AgentPage>(`agents/${enc(id)}`, change);
   }
 
   replaceAgentPolicies(id: string, request: PoliciesRequest): Promise<AgentPage> {
-    return this.put<AgentPage>(`/api/agents/${encodeURIComponent(id)}/policies`, request);
+    return this.put<AgentPage>(`agents/${enc(id)}/policies`, request);
   }
 
   updateAgentSupervision(id: string, change: AgentSupervisionChange): Promise<AgentPage> {
-    return this.patch<AgentPage>(`/api/agents/${encodeURIComponent(id)}/supervision`, change);
+    return this.patch<AgentPage>(`agents/${enc(id)}/supervision`, change);
   }
 
   agentSupervisionAction(id: string, request: AgentSupervisionActionRequest): Promise<AgentSupervisionActionResponse> {
-    return this.post<AgentSupervisionActionResponse>(`/api/agents/${encodeURIComponent(id)}/supervision/action`, request);
+    return this.post<AgentSupervisionActionResponse>(`agents/${enc(id)}/supervision/action`, request);
   }
 
   async listApprovers(signal?: AbortSignal): Promise<Approver[]> {
-    const page = await this.get<ApproversPage>("/api/approvers", undefined, { signal });
+    const page = await this.get<ApproversPage>("approvers", undefined, { signal });
     return page.approvers;
   }
 
   createApprover(approver: Approver): Promise<Approver> {
-    return this.post<Approver>("/api/approvers", approver);
+    return this.post<Approver>("approvers", approver);
   }
 
   async deleteApprover(id: string): Promise<Approver[]> {
-    const page = await this.del<ApproversPage>(`/api/approvers/${encodeURIComponent(id)}`);
+    const page = await this.del<ApproversPage>(`approvers/${enc(id)}`);
     return page.approvers;
   }
 
   getTrustedRequesters(signal?: AbortSignal): Promise<TrustedRequestersPage> {
-    return this.get<TrustedRequestersPage>("/api/trusted-requesters", undefined, { signal });
+    return this.get<TrustedRequestersPage>("trusted-requesters", undefined, { signal });
   }
 
   replaceTrustedRequesters(request: TrustedRequestersPage): Promise<TrustedRequestersPage> {
-    return this.put<TrustedRequestersPage>("/api/trusted-requesters", request);
+    return this.put<TrustedRequestersPage>("trusted-requesters", request);
   }
 
   getClaudeCliStatus(query?: { binaryPath?: string; configDir?: string }, signal?: AbortSignal): Promise<ClaudeCliStatus> {
     const params: Record<string, string> = {};
     if (query?.binaryPath?.trim()) params.binaryPath = query.binaryPath.trim();
     if (query?.configDir?.trim()) params.configDir = query.configDir.trim();
-    return this.get<ClaudeCliStatus>("/api/agent/provider/claude", Object.keys(params).length > 0 ? params : undefined, {
+    return this.get<ClaudeCliStatus>("agent/provider/claude", Object.keys(params).length > 0 ? params : undefined, {
       signal,
       timeoutMs: 15_000,
     });
   }
 
   getAgentProvider(signal?: AbortSignal): Promise<AgentProvider> {
-    return this.get<AgentProvider>("/api/agent/provider", undefined, { signal });
+    return this.get<AgentProvider>("agent/provider", undefined, { signal });
   }
 
   saveAgentProvider(request: ProviderRequest): Promise<AgentProvider> {
-    return this.put<AgentProvider>("/api/agent/provider", request, { timeoutMs: 30_000 });
+    return this.put<AgentProvider>("agent/provider", request, T30);
   }
 
   forgetAgentProvider(): Promise<AgentProvider> {
-    return this.del<AgentProvider>("/api/agent/provider");
+    return this.del<AgentProvider>("agent/provider");
   }
 
   testAgentProvider(request: ProviderRequest, timeoutMs = 30_000): Promise<ProviderTest> {
-    return this.post<ProviderTest>("/api/agent/provider/test", request, { timeoutMs });
+    return this.post<ProviderTest>("agent/provider/test", request, { timeoutMs });
   }
 
   getAgentPermissions(signal?: AbortSignal): Promise<AgentPermissions> {
-    return this.get<AgentPermissions>("/api/agent/permissions", undefined, { signal });
+    return this.get<AgentPermissions>("agent/permissions", undefined, { signal });
   }
 
   setAgentPermissions(request: AgentPermissionsRequest): Promise<AgentPermissions> {
-    return this.put<AgentPermissions>("/api/agent/permissions", request);
+    return this.put<AgentPermissions>("agent/permissions", request);
   }
 
   // ---------------------------------------------------------------------------
@@ -1855,19 +1872,19 @@ export class OpenSecondApiClient {
   // ---------------------------------------------------------------------------
 
   listSpaces(signal?: AbortSignal): Promise<SpacesPage> {
-    return this.get<SpacesPage>("/api/spaces", undefined, signal ? { signal } : undefined);
+    return this.get<SpacesPage>("spaces", undefined, signal);
   }
 
   createSpace(request: SpaceWrite): Promise<SpaceView> {
-    return this.post<SpaceView>("/api/spaces", request);
+    return this.post<SpaceView>("spaces", request);
   }
 
   patchSpace(id: number, patch: SpacePatch): Promise<SpaceView> {
-    return this.patch<SpaceView>(`/api/spaces/${encodeURIComponent(String(id))}`, patch);
+    return this.patch<SpaceView>(`spaces/${enc(id)}`, patch);
   }
 
   deleteSpace(id: number): Promise<void> {
-    return this.del<void>(`/api/spaces/${encodeURIComponent(String(id))}`);
+    return this.del<void>(`spaces/${enc(id)}`);
   }
 
   // ---------------------------------------------------------------------------
@@ -1875,43 +1892,39 @@ export class OpenSecondApiClient {
   // ---------------------------------------------------------------------------
 
   listComputePolicies(signal?: AbortSignal): Promise<ComputePoliciesPage> {
-    return this.get<ComputePoliciesPage>("/api/compute/policies", undefined, signal ? { signal } : undefined);
+    return this.get<ComputePoliciesPage>("compute/policies", undefined, signal);
   }
 
   createComputePolicy(policy: ComputePolicyWrite): Promise<ComputePolicyView> {
-    return this.post<ComputePolicyView>("/api/compute/policies", policy);
+    return this.post<ComputePolicyView>("compute/policies", policy);
   }
 
   upsertComputePolicy(id: string, policy: ComputePolicyWrite): Promise<ComputePolicyView> {
-    return this.put<ComputePolicyView>(`/api/compute/policies/${encodeURIComponent(id)}`, policy);
+    return this.put<ComputePolicyView>(`compute/policies/${enc(id)}`, policy);
   }
 
   deleteComputePolicy(id: string): Promise<void> {
-    return this.del<void>(`/api/compute/policies/${encodeURIComponent(id)}`);
+    return this.del<void>(`compute/policies/${enc(id)}`);
   }
 
   previewCompute(request: ComputePreviewRequest, signal?: AbortSignal): Promise<ComputePreviewResponse> {
-    return this.post<ComputePreviewResponse>("/api/compute/preview", request, signal ? { signal } : undefined);
+    return this.post<ComputePreviewResponse>("compute/preview", request, signal);
   }
 
   getSpaceCompute(spaceId: number, signal?: AbortSignal): Promise<SpaceComputeView> {
-    return this.get<SpaceComputeView>(
-      `/api/spaces/${encodeURIComponent(String(spaceId))}/compute`,
-      undefined,
-      signal ? { signal } : undefined,
-    );
+    return this.get<SpaceComputeView>(`spaces/${enc(spaceId)}/compute`, undefined, signal);
   }
 
   putSpaceCompute(spaceId: number, body: SpaceComputeWrite): Promise<SpaceComputeView> {
-    return this.put<SpaceComputeView>(`/api/spaces/${encodeURIComponent(String(spaceId))}/compute`, body);
+    return this.put<SpaceComputeView>(`spaces/${enc(spaceId)}/compute`, body);
   }
 
   getAgentBrain(agentId: string, signal?: AbortSignal): Promise<AgentBrainView> {
-    return this.get<AgentBrainView>(`/api/agents/${encodeURIComponent(agentId)}/brain`, undefined, signal ? { signal } : undefined);
+    return this.get<AgentBrainView>(`agents/${enc(agentId)}/brain`, undefined, signal);
   }
 
   putAgentBrain(agentId: string, body: AgentBrainWrite): Promise<AgentBrainView> {
-    return this.put<AgentBrainView>(`/api/agents/${encodeURIComponent(agentId)}/brain`, body);
+    return this.put<AgentBrainView>(`agents/${enc(agentId)}/brain`, body);
   }
 
   // ---------------------------------------------------------------------------
@@ -1919,55 +1932,47 @@ export class OpenSecondApiClient {
   // ---------------------------------------------------------------------------
 
   listConnections(query?: ConnectionsQuery, signal?: AbortSignal): Promise<ConnectionsPage> {
-    return this.get<ConnectionsPage>(
-      "/api/connections",
-      query ? { space: query.space, kind: query.kind } : undefined,
-      signal ? { signal } : undefined,
-    );
+    return this.get<ConnectionsPage>("connections", query ? { space: query.space, kind: query.kind } : undefined, signal);
   }
 
   getConnection(id: string, signal?: AbortSignal): Promise<ConnectionView> {
-    return this.get<ConnectionView>(`/api/connections/${encodeURIComponent(id)}`, undefined, signal ? { signal } : undefined);
+    return this.get<ConnectionView>(`connections/${enc(id)}`, undefined, signal);
   }
 
   patchConnection(id: string, patch: ConnectionPatch): Promise<ConnectionView> {
-    return this.patch<ConnectionView>(`/api/connections/${encodeURIComponent(id)}`, patch);
+    return this.patch<ConnectionView>(`connections/${enc(id)}`, patch);
   }
 
   deleteConnection(id: string): Promise<void> {
-    return this.del<void>(`/api/connections/${encodeURIComponent(id)}`);
+    return this.del<void>(`connections/${enc(id)}`);
   }
 
   getConnectionActivity(id: string, query?: ConnectionActivityQuery, signal?: AbortSignal): Promise<ConnectionActivityPage> {
     return this.get<ConnectionActivityPage>(
-      `/api/connections/${encodeURIComponent(id)}/activity`,
+      `connections/${enc(id)}/activity`,
       query?.before !== undefined ? { before: query.before } : undefined,
-      signal ? { signal } : undefined,
+      signal,
     );
   }
 
   getConnectionDependencies(id: string, signal?: AbortSignal): Promise<ConnectionDependenciesPage> {
-    return this.get<ConnectionDependenciesPage>(
-      `/api/connections/${encodeURIComponent(id)}/dependencies`,
-      undefined,
-      signal ? { signal } : undefined,
-    );
+    return this.get<ConnectionDependenciesPage>(`connections/${enc(id)}/dependencies`, undefined, signal);
   }
 
   reauthConnection(id: string): Promise<ConnectionFlow> {
-    return this.post<ConnectionFlow>(`/api/connections/${encodeURIComponent(id)}/reauth`);
+    return this.post<ConnectionFlow>(`connections/${enc(id)}/reauth`);
   }
 
   startOAuthConnection(start: ConnectionStart): Promise<ConnectionFlow> {
-    return this.post<ConnectionFlow>("/api/connections/oauth/start", start);
+    return this.post<ConnectionFlow>("connections/oauth/start", start);
   }
 
   getConnectionFlow(flowId: string, signal?: AbortSignal): Promise<ConnectionFlow> {
-    return this.get<ConnectionFlow>(`/api/connections/flows/${encodeURIComponent(flowId)}`, undefined, signal ? { signal } : undefined);
+    return this.get<ConnectionFlow>(`connections/flows/${enc(flowId)}`, undefined, signal);
   }
 
   probeMcpServer(request: McpProbeRequest, signal?: AbortSignal): Promise<McpProbe> {
-    return this.post<McpProbe>("/api/connections/mcp/probe", request, { signal, timeoutMs: 30_000 });
+    return this.post<McpProbe>("connections/mcp/probe", request, { signal, ...T30 });
   }
 
   async addMcpConnection(request: McpAddRequest): Promise<McpAddResult> {
@@ -1978,7 +1983,7 @@ export class OpenSecondApiClient {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(request),
-      timeoutMs: 30_000,
+      ...T30,
     });
     if (!res.ok) {
       throw await this.readError(res);
@@ -1990,75 +1995,67 @@ export class OpenSecondApiClient {
   }
 
   connectImap(request: ImapConnectRequest): Promise<ConnectionView> {
-    return this.post<ConnectionView>("/api/connections/imap", request, { timeoutMs: 30_000 });
+    return this.post<ConnectionView>("connections/imap", request, T30);
   }
 
   getConnectionsCatalog(query?: CatalogQuery, signal?: AbortSignal): Promise<CatalogPage> {
     return this.get<CatalogPage>(
-      "/api/connections/catalog",
+      "connections/catalog",
       query ? { category: query.category, q: query.q, space: query.space } : undefined,
-      signal ? { signal } : undefined,
+      signal,
     );
   }
 
   getConnectionsSuggestions(query?: SuggestionsQuery, signal?: AbortSignal): Promise<SuggestionsPage> {
-    return this.get<SuggestionsPage>(
-      "/api/connections/suggestions",
-      query?.space !== undefined ? { space: query.space } : undefined,
-      signal ? { signal } : undefined,
-    );
+    return this.get<SuggestionsPage>("connections/suggestions", query?.space !== undefined ? { space: query.space } : undefined, signal);
   }
 
   listConnectorRequests(signal?: AbortSignal): Promise<ConnectorRequestsPage> {
-    return this.get<ConnectorRequestsPage>("/api/connections/requests", undefined, signal ? { signal } : undefined);
+    return this.get<ConnectorRequestsPage>("connections/requests", undefined, signal);
   }
 
   createConnectorRequest(request: ConnectorRequestWrite): Promise<ConnectorRequestView> {
-    return this.post<ConnectorRequestView>("/api/connections/requests", request);
+    return this.post<ConnectorRequestView>("connections/requests", request);
   }
 
   deleteConnectorRequest(id: number): Promise<void> {
-    return this.del<void>(`/api/connections/requests/${encodeURIComponent(String(id))}`);
+    return this.del<void>(`connections/requests/${enc(id)}`);
   }
 
   getConnectorRouting(connector: string, signal?: AbortSignal): Promise<ConnectorRoutingView> {
-    return this.get<ConnectorRoutingView>(
-      `/api/connections/connectors/${encodeURIComponent(connector)}/routing`,
-      undefined,
-      signal ? { signal } : undefined,
-    );
+    return this.get<ConnectorRoutingView>(`connections/connectors/${enc(connector)}/routing`, undefined, signal);
   }
 
   putConnectorRouting(connector: string, body: ConnectorRoutingWrite): Promise<ConnectorRoutingView> {
-    return this.put<ConnectorRoutingView>(`/api/connections/connectors/${encodeURIComponent(connector)}/routing`, body);
+    return this.put<ConnectorRoutingView>(`connections/connectors/${enc(connector)}/routing`, body);
   }
 
   patchConnectorRouting(connector: string, body: ConnectorRoutingPatch): Promise<ConnectorRoutingView> {
-    return this.patch<ConnectorRoutingView>(`/api/connections/connectors/${encodeURIComponent(connector)}/routing`, body);
+    return this.patch<ConnectorRoutingView>(`connections/connectors/${enc(connector)}/routing`, body);
   }
 
   listInboundClients(signal?: AbortSignal): Promise<InboundClientsPage> {
-    return this.get<InboundClientsPage>("/api/connections/inbound", undefined, signal ? { signal } : undefined);
+    return this.get<InboundClientsPage>("connections/inbound", undefined, signal);
   }
 
   createInboundClient(request: InboundClientCreate): Promise<InboundClientCreated> {
-    return this.post<InboundClientCreated>("/api/connections/inbound", request);
+    return this.post<InboundClientCreated>("connections/inbound", request);
   }
 
   revokeInboundClient(id: number): Promise<void> {
-    return this.del<void>(`/api/connections/inbound/${encodeURIComponent(String(id))}`);
+    return this.del<void>(`connections/inbound/${enc(id)}`);
   }
 
   getInboundMemoryConfig(signal?: AbortSignal): Promise<InboundMemoryConfig> {
-    return this.get<InboundMemoryConfig>("/api/connections/inbound/memory", undefined, signal ? { signal } : undefined);
+    return this.get<InboundMemoryConfig>("connections/inbound/memory", undefined, signal);
   }
 
   updateInboundMemoryConfig(config: InboundMemoryConfig): Promise<InboundMemoryConfig> {
-    return this.put<InboundMemoryConfig>("/api/connections/inbound/memory", config);
+    return this.put<InboundMemoryConfig>("connections/inbound/memory", config);
   }
 
   listDiscoveredChromeProfiles(signal?: AbortSignal): Promise<DiscoveredChromeProfilesPage> {
-    return this.get<DiscoveredChromeProfilesPage>("/api/chrome/discovered", undefined, signal ? { signal } : undefined);
+    return this.get<DiscoveredChromeProfilesPage>("chrome/discovered", undefined, signal);
   }
 
   async followConnectionEvents(options: FollowConnectionEventsOptions): Promise<void> {
@@ -2133,23 +2130,23 @@ export class OpenSecondApiClient {
   // ---------------------------------------------------------------------------
 
   getOnboarding(signal?: AbortSignal): Promise<OnboardingStateResponse> {
-    return this.get<OnboardingStateResponse>("/api/onboarding", undefined, signal ? { signal } : undefined);
+    return this.get<OnboardingStateResponse>("onboarding", undefined, signal);
   }
 
   seedOnboarding(): Promise<OnboardingSeedResponse> {
-    return this.post<OnboardingSeedResponse>("/api/onboarding/seed");
+    return this.post<OnboardingSeedResponse>("onboarding/seed");
   }
 
   openOnboardingStep(stepId: OnboardingStepId): Promise<OnboardingOpenStepResponse> {
-    return this.post<OnboardingOpenStepResponse>(`/api/onboarding/steps/${encodeURIComponent(stepId)}/open`);
+    return this.post<OnboardingOpenStepResponse>(`onboarding/steps/${enc(stepId)}/open`);
   }
 
   applyOnboardingStepAction(stepId: OnboardingStepId, action: OnboardingStepAction): Promise<OnboardingStateResponse> {
-    return this.post<OnboardingStateResponse>(`/api/onboarding/steps/${encodeURIComponent(stepId)}`, { action });
+    return this.post<OnboardingStateResponse>(`onboarding/steps/${enc(stepId)}`, { action });
   }
 
   dismissOnboarding(): Promise<OnboardingStateResponse> {
-    return this.post<OnboardingStateResponse>("/api/onboarding/dismiss");
+    return this.post<OnboardingStateResponse>("onboarding/dismiss");
   }
 
   // ---------------------------------------------------------------------------
@@ -2157,7 +2154,7 @@ export class OpenSecondApiClient {
   // ---------------------------------------------------------------------------
 
   createWorkspaceTransferCode(request: TransferCodeRequest = {}): Promise<TransferCodeResponse> {
-    return this.post<TransferCodeResponse>("/api/workspace/transfer-code", request);
+    return this.post<TransferCodeResponse>("workspace/transfer-code", request);
   }
 
   async exportWorkspaceBundle(request: WorkspaceExportRequest, signal?: AbortSignal): Promise<WorkspaceExportResult> {
@@ -2207,23 +2204,19 @@ export class OpenSecondApiClient {
   }
 
   workspaceHandover(request: WorkspaceHandoverRequest): Promise<WorkspaceHandoverResponse> {
-    return this.post<WorkspaceHandoverResponse>("/api/workspace/handover", request);
+    return this.post<WorkspaceHandoverResponse>("workspace/handover", request);
   }
 
   startWorkspaceMigration(request: StartMigrationRequest): Promise<WorkspaceMigrationJob> {
-    return this.post<WorkspaceMigrationJob>("/api/workspace/migrations", request, { timeoutMs: 30_000 });
+    return this.post<WorkspaceMigrationJob>("workspace/migrations", request, T30);
   }
 
   getWorkspaceMigration(id: string, signal?: AbortSignal): Promise<WorkspaceMigrationJob> {
-    return this.get<WorkspaceMigrationJob>(
-      `/api/workspace/migrations/${encodeURIComponent(id)}`,
-      undefined,
-      signal ? { signal } : undefined,
-    );
+    return this.get<WorkspaceMigrationJob>(`workspace/migrations/${enc(id)}`, undefined, signal);
   }
 
   followWorkspaceMigration(id: string, options: FollowWorkspaceMigrationOptions): Promise<void> {
-    return this.followTerminalSse<WorkspaceMigrationEvent>(`/api/workspace/migrations/${encodeURIComponent(id)}/events`, options, {
+    return this.followTerminalSse<WorkspaceMigrationEvent>(`/api/workspace/migrations/${enc(id)}/events`, options, {
       eventName: WORKSPACE_MIGRATION_SSE_EVENT,
       decode: decodeWorkspaceMigrationEvent,
       seqOf: (ev) => ev.seq,
@@ -2236,27 +2229,27 @@ export class OpenSecondApiClient {
   // ---------------------------------------------------------------------------
 
   getProvisionProviders(signal?: AbortSignal): Promise<ProvisionProvidersResponse> {
-    return this.get<ProvisionProvidersResponse>("/api/provisioning/providers", undefined, signal ? { signal } : undefined);
+    return this.get<ProvisionProvidersResponse>("provisioning/providers", undefined, signal);
   }
 
   renderProvisionTemplate(request: RenderProvisionRequest): Promise<RenderProvisionResponse> {
-    return this.post<RenderProvisionResponse>("/api/provisioning/render", request, { timeoutMs: 30_000 });
+    return this.post<RenderProvisionResponse>("provisioning/render", request, T30);
   }
 
   startProvisionRun(request: CreateProvisionRunRequest): Promise<ProvisionRunSnapshot> {
-    return this.post<ProvisionRunSnapshot>("/api/provisioning/runs", request, { timeoutMs: 30_000 });
+    return this.post<ProvisionRunSnapshot>("provisioning/runs", request, T30);
   }
 
   listProvisionRuns(signal?: AbortSignal): Promise<ProvisionRunsPage> {
-    return this.get<ProvisionRunsPage>("/api/provisioning/runs", undefined, signal ? { signal } : undefined);
+    return this.get<ProvisionRunsPage>("provisioning/runs", undefined, signal);
   }
 
   getProvisionRun(id: string, signal?: AbortSignal): Promise<ProvisionRunSnapshot> {
-    return this.get<ProvisionRunSnapshot>(`/api/provisioning/runs/${encodeURIComponent(id)}`, undefined, signal ? { signal } : undefined);
+    return this.get<ProvisionRunSnapshot>(`provisioning/runs/${enc(id)}`, undefined, signal);
   }
 
   followProvisionRun(id: string, options: FollowProvisionRunOptions): Promise<void> {
-    return this.followTerminalSse<ProvisionProgressEvent>(`/api/provisioning/runs/${encodeURIComponent(id)}/events`, options, {
+    return this.followTerminalSse<ProvisionProgressEvent>(`/api/provisioning/runs/${enc(id)}/events`, options, {
       eventName: SSE_EVENTS.PROVISION,
       decode: decodeProvisionProgressEvent,
       seqOf: (ev) => ev.sequence,
@@ -2265,8 +2258,8 @@ export class OpenSecondApiClient {
   }
 
   destroyProvisionRun(id: string, request: DestroyProvisionRunRequest = {}): Promise<DestroyProvisionRunResponse> {
-    return this.post<DestroyProvisionRunResponse>(`/api/provisioning/runs/${encodeURIComponent(id)}/destroy`, request, {
-      timeoutMs: 60_000,
+    return this.post<DestroyProvisionRunResponse>(`provisioning/runs/${enc(id)}/destroy`, request, {
+      ...T60,
     });
   }
 
@@ -2275,10 +2268,10 @@ export class OpenSecondApiClient {
     if (options?.apiToken?.trim()) {
       headers[PROVIDER_API_TOKEN_HEADER] = options.apiToken.trim();
     }
-    const res = await this.request(`/api/provisioning/runs/${encodeURIComponent(id)}`, {
+    const res = await this.request(`/api/provisioning/runs/${enc(id)}`, {
       method: "DELETE",
       headers,
-      timeoutMs: 60_000,
+      ...T60,
     });
     if (!res.ok) {
       throw await this.readError(res);
@@ -2291,59 +2284,59 @@ export class OpenSecondApiClient {
   // ---------------------------------------------------------------------------
 
   listCloudVms(signal?: AbortSignal): Promise<CloudVmsPage> {
-    return this.get<CloudVmsPage>("/api/cloud/vms", undefined, signal ? { signal } : undefined);
+    return this.get<CloudVmsPage>("cloud/vms", undefined, signal);
   }
 
   createCloudVm(request: CreateCloudVmRequest): Promise<CloudVmSnapshot> {
-    return this.post<CloudVmSnapshot>("/api/cloud/vms", request);
+    return this.post<CloudVmSnapshot>("cloud/vms", request);
   }
 
   getCloudVm(id: string, signal?: AbortSignal): Promise<CloudVmSnapshot> {
-    return this.get<CloudVmSnapshot>(`/api/cloud/vms/${encodeURIComponent(id)}`, undefined, signal ? { signal } : undefined);
+    return this.get<CloudVmSnapshot>(`cloud/vms/${enc(id)}`, undefined, signal);
   }
 
   wakeCloudVm(id: string, request: CloudVmWakeRequest = {}): Promise<CloudVmActionResponse> {
-    return this.post<CloudVmActionResponse>(`/api/cloud/vms/${encodeURIComponent(id)}/wake`, request);
+    return this.post<CloudVmActionResponse>(`cloud/vms/${enc(id)}/wake`, request);
   }
 
   sleepCloudVm(id: string, request: CloudVmSleepRequest = {}): Promise<CloudVmActionResponse> {
-    return this.post<CloudVmActionResponse>(`/api/cloud/vms/${encodeURIComponent(id)}/sleep`, request);
+    return this.post<CloudVmActionResponse>(`cloud/vms/${enc(id)}/sleep`, request);
   }
 
   cloudVmActivity(id: string, request: CloudVmActivityRequest): Promise<CloudVmActionResponse> {
-    return this.post<CloudVmActionResponse>(`/api/cloud/vms/${encodeURIComponent(id)}/activity`, request);
+    return this.post<CloudVmActionResponse>(`cloud/vms/${enc(id)}/activity`, request);
   }
 
   deleteCloudVm(id: string): Promise<DeleteCloudVmResponse> {
-    return this.del<DeleteCloudVmResponse>(`/api/cloud/vms/${encodeURIComponent(id)}`);
+    return this.del<DeleteCloudVmResponse>(`cloud/vms/${enc(id)}`);
   }
 
   listScreenSessions(signal?: AbortSignal): Promise<ScreenSessionsPage> {
-    return this.get<ScreenSessionsPage>("/api/screen/sessions", undefined, signal ? { signal } : undefined);
+    return this.get<ScreenSessionsPage>("screen/sessions", undefined, signal);
   }
 
   createScreenSession(request: CreateScreenSessionRequest): Promise<CreateScreenSessionResponse> {
-    return this.post<CreateScreenSessionResponse>("/api/screen/sessions", request);
+    return this.post<CreateScreenSessionResponse>("screen/sessions", request);
   }
 
   getScreenSession(id: string, signal?: AbortSignal): Promise<ScreenSessionSnapshot> {
-    return this.get<ScreenSessionSnapshot>(`/api/screen/sessions/${encodeURIComponent(id)}`, undefined, signal ? { signal } : undefined);
+    return this.get<ScreenSessionSnapshot>(`screen/sessions/${enc(id)}`, undefined, signal);
   }
 
   sendScreenSignal(id: string, request: ScreenSignalRequest): Promise<ScreenSignalResponse> {
-    return this.post<ScreenSignalResponse>(`/api/screen/sessions/${encodeURIComponent(id)}/signal`, request);
+    return this.post<ScreenSignalResponse>(`screen/sessions/${enc(id)}/signal`, request);
   }
 
   takeoverScreenSession(id: string, request: ScreenControlActionRequest): Promise<ScreenControlActionResponse> {
-    return this.post<ScreenControlActionResponse>(`/api/screen/sessions/${encodeURIComponent(id)}/takeover`, request);
+    return this.post<ScreenControlActionResponse>(`screen/sessions/${enc(id)}/takeover`, request);
   }
 
   handbackScreenSession(id: string, request: ScreenControlActionRequest): Promise<ScreenControlActionResponse> {
-    return this.post<ScreenControlActionResponse>(`/api/screen/sessions/${encodeURIComponent(id)}/handback`, request);
+    return this.post<ScreenControlActionResponse>(`screen/sessions/${enc(id)}/handback`, request);
   }
 
   closeScreenSession(id: string): Promise<CloseScreenSessionResponse> {
-    return this.del<CloseScreenSessionResponse>(`/api/screen/sessions/${encodeURIComponent(id)}`);
+    return this.del<CloseScreenSessionResponse>(`screen/sessions/${enc(id)}`);
   }
 
   private async followTerminalSse<T>(

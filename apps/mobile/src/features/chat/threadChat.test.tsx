@@ -91,6 +91,7 @@ vi.mock("@/state/queries", () => {
     useRoomOpenRefresh: vi.fn(),
     useSetRoomTarget: change,
     useTask: () => ({ data: undefined, isLoading: false, refetch: vi.fn() }),
+    useThread: () => ({ data: undefined, isLoading: false, refetch: vi.fn() }),
   };
 });
 vi.mock("@/services", () => ({

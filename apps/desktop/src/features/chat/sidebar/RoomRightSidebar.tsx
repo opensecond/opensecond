@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import type { Issue, RunnerSession } from "@/api/types.ts";
+import type { Issue, RunnerSession, ThreadSummary } from "@/api/types.ts";
 import { Icon, IconButton, cn } from "@/design-system/index.ts";
 import { clampFixedPaneWidth } from "@/design-system/primitives/splitPaneMath.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -24,6 +24,7 @@ import {
 import { ThreadPane } from "./ThreadPane.tsx";
 import { TeamRoutinesPanel } from "./TeamRoutinesPanel.tsx";
 import { ThreadsListView } from "./ThreadsListView.tsx";
+import { tryThreadRoute } from "./sendToThread.ts";
 import { collectChannelThreads, filterAndGroupThreads, synthesizeActiveThread } from "./threadModel.ts";
 
 const EMPTY_ISSUES: readonly Issue[] = [];
@@ -41,6 +42,7 @@ function useRoomCollectedThreads(
   roomId: number,
   extraTasks?: readonly Issue[],
   extraSessions?: readonly RunnerSession[],
+  canonicalThreads?: readonly ThreadSummary[] | null,
   edits?: ReturnType<typeof useRoomPreviewEdits>,
 ) {
   const state = useWorkspace((s) => s.state);
@@ -59,9 +61,10 @@ function useRoomCollectedThreads(
         taskLiveById,
         extraTasks,
         extraSessions,
+        canonicalThreads,
         edits,
       }),
-    [edits, extraSessions, extraTasks, roomId, roomMessages, state, taskLiveById],
+    [canonicalThreads, edits, extraSessions, extraTasks, roomId, roomMessages, state, taskLiveById],
   );
   return { state, threads };
 }
@@ -107,11 +110,12 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
   const [creatingThread, setCreatingThread] = useState(false);
   const [extraTasks, setExtraTasks] = useState<Issue[]>([]);
   const [extraSessions, setExtraSessions] = useState<RunnerSession[]>([]);
+  const [canonicalThreads, setCanonicalThreads] = useState<ThreadSummary[] | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
   const isPreview = connectionMode === "preview";
   const isDemo = isPreview && isRightSidebarDemo(demoVariant);
-  const { state, threads: collectedThreads } = useRoomCollectedThreads(roomId, extraTasks, extraSessions, edits);
+  const { state, threads: collectedThreads } = useRoomCollectedThreads(roomId, extraTasks, extraSessions, canonicalThreads, edits);
   const roomName = state?.rooms?.find((r) => r.id === roomId)?.name ?? (roomId === 1 ? "OpenSecond" : `Channel ${roomId}`);
 
   useEffect(() => {
@@ -126,21 +130,28 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
     return () => ro.disconnect();
   }, []);
 
-  // Hydrate room tasks and coding sessions when live.
+  // Hydrate room threads via canonical `/api/threads`, falling back cleanly on older servers.
   useEffect(() => {
     const client = store.getState().getClient();
     if (!client || isPreview) return undefined;
     let cancelled = false;
-    Promise.all([
-      client.listTasks({ channelId: roomId, closed: true }).catch(() => null),
-      client.listSessions({ room: roomId }).catch(() => null),
-    ])
-      .then(([tasks, sessions]) => {
-        if (cancelled) return;
-        if (Array.isArray(tasks)) setExtraTasks(tasks);
-        if (Array.isArray(sessions)) setExtraSessions(sessions);
-      })
-      .catch(() => undefined);
+    tryThreadRoute(
+      "list",
+      client.listThreads &&
+        (() =>
+          client.listThreads({ channelId: roomId, includeArchived: true }).then((page) => {
+            if (!cancelled && Array.isArray(page.threads)) setCanonicalThreads(page.threads);
+          })),
+      () =>
+        Promise.all([
+          client.listTasks({ channelId: roomId, closed: true }).catch(() => null),
+          client.listSessions({ room: roomId }).catch(() => null),
+        ]).then(([tasks, sessions]) => {
+          if (cancelled) return;
+          if (Array.isArray(tasks)) setExtraTasks(tasks);
+          if (Array.isArray(sessions)) setExtraSessions(sessions);
+        }),
+    ).catch(() => undefined);
     return () => {
       cancelled = true;
     };

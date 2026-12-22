@@ -15,6 +15,9 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::canonical_threads::{
+    ThreadDetail, ThreadExecutionLease, ThreadSummary, ThreadWorkFacet,
+};
 use crate::ids::{MachineId, RoomId, TaskId};
 use crate::serde_util::is_false;
 use crate::time::Timestamp;

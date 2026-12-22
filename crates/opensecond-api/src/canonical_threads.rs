@@ -1,0 +1,725 @@
+//! Canonical unified Thread HTTP API contract (`/api/threads/*`).
+//!
+//! Every conversation thread, delegated worker job, and linked runner session is modeled through
+//! one primary primitive ([`ThreadSummary`] / [`ThreadDetail`]) keyed by its bounded Thread room
+//! id. Scheduling, priority, goals, plan, and decision fields attach as an optional
+//! [`ThreadWorkFacet`]; runtime runner/worker details attach as an optional
+//! [`ThreadExecutionLease`].
+//!
+//! Legacy `/api/tasks/*` and `/api/runner/sessions/*` routes remain available as thin
+//! compatibility adapters during the transition window.
+
+use serde::{Deserialize, Serialize};
+
+use crate::approvals::Approval;
+use crate::chat::{ChatFile, ChatMessage};
+use crate::execution::{
+    AttentionSurface, ExecutionActivity, ExecutionPolicy, SuperviseWorkState, ThreadGroup,
+    ThreadState, ThreadStatus,
+};
+use crate::ids::{GoalId, MachineId, MessageId, ProjectId, RoomId, SessionId, TaskId};
+use crate::live::Live;
+use crate::patch::Patch;
+use crate::query::push_encoded;
+use crate::room_target::RoomTarget;
+use crate::serde_util::is_false;
+use crate::talk::QuoteInput;
+use crate::task_page::{Moment, Run, TaskLink};
+use crate::task_plan::{Plan, PlanSummary};
+use crate::tasks::{Artifact, Decision, TaskStatus};
+use crate::time::{Day, Timestamp};
+
+/// Optional Work facet attached 1:1 to a unified Thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors independent persisted task boolean facets (hard, today, tracked, ultra)"
+)]
+pub struct ThreadWorkFacet {
+    /// Backing task identifier.
+    pub task_id: TaskId,
+    /// Legacy key preserved during the compatibility window.
+    pub key: String,
+    /// Optional brief describing what done looks like.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
+    /// Responsible owner (`assistant` or the person's id).
+    pub owner: String,
+    /// Priority (`0` none, `1` urgent .. `4` low).
+    #[serde(default)]
+    pub priority: i32,
+    /// Rough effort size (`S`, `M`, `L`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
+    /// Own due date, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<Day>,
+    /// Whether the deadline is an external hard constraint.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hard: bool,
+    /// Effective deadline (own or inherited).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline: Option<Day>,
+    /// Linked goal id, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<GoalId>,
+    /// Linked legacy project id, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
+    /// Whether pinned to Today.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub today: bool,
+    /// Parked/snoozed date or timestamp, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked_until: Option<String>,
+    /// Estimated completion in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eta: Option<String>,
+    /// Model override for this thread's work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Whether tracked outside OpenSecond without launching a worker.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub tracked: bool,
+    /// Whether runs may split work across helper sub-agents.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ultra: bool,
+    /// Numeric progress counter so far.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u32>,
+    /// Numeric progress target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
+    /// Progress unit label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// Underlying task status word preserved for legacy compatibility.
+    pub task_status: TaskStatus,
+    /// Required action text when waiting on the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// Pending decision card, when asking the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<Decision>,
+    /// Plan progress summary, when plans are enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<PlanSummary>,
+}
+
+/// Optional active execution lease attached to a unified Thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ThreadExecutionLease {
+    /// Active runner or worker session id (`r-...` or `w-...`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<SessionId>,
+    /// Execution policy governing tools and gating.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<ExecutionPolicy>,
+    /// Machine hosting the active lease.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<MachineId>,
+    /// Human-readable machine label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// Whether the active lease is a server-managed guarded worker.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub worker: bool,
+    /// Short live activity line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doing: Option<String>,
+    /// Non-turn runner marker (`unit:<name>`, `watch:<id>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<String>,
+    /// Timestamp when the active execution started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Timestamp>,
+    /// Optional active Live Screen target label (`browser` or `cloud_vm:<id>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_screen: Option<String>,
+}
+
+/// Canonical summary row returned by `GET /api/threads` and flattened into [`ThreadDetail`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ThreadSummary {
+    /// Canonical Thread identifier (bounded room id).
+    pub id: RoomId,
+    /// Canonical human/tool handle (`thread-<id>`).
+    pub handle: String,
+    /// Thread title.
+    pub title: String,
+    /// Owning Space id.
+    pub space_id: i64,
+    /// Host Channel room id.
+    pub channel_id: RoomId,
+    /// Parent Thread room id for nested sub-threads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_thread_id: Option<RoomId>,
+    /// Anchor message id in the host Channel or parent Thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_message_id: Option<MessageId>,
+    /// Short preview of the anchor message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_preview: Option<String>,
+    /// Canonical Thread lifecycle status.
+    pub status: ThreadStatus,
+    /// Canonical live execution activity indicator.
+    pub activity: ExecutionActivity,
+    /// Canonical `opensecond-supervise` contract state, when projected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_state: Option<SuperviseWorkState>,
+    /// Canonical room-threads list group.
+    pub thread_group: ThreadGroup,
+    /// Canonical thread badge state.
+    pub thread_state: ThreadState,
+    /// Canonical attention surface computed from the supervision tree.
+    pub surface: AttentionSurface,
+    /// Branch lead whose team drawer hosts this thread when tucked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawer_lead: Option<String>,
+    /// Short canonical status badge label.
+    pub status_label: String,
+    /// Single-line canonical status summary.
+    pub status_summary: String,
+    /// Owning configured agent id, when not the default coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// Whether the owner starred/pinned this thread.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pinned: bool,
+    /// Unread assistant replies inside the thread.
+    #[serde(default)]
+    pub unread: u32,
+    /// Non-event reply count inside the thread.
+    #[serde(default)]
+    pub replies: u32,
+    /// Preview of the newest message in the thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message: Option<String>,
+    /// Timestamp of the newest message in the thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_at: Option<Timestamp>,
+    /// When the thread was created.
+    pub created_at: Timestamp,
+    /// When the thread or its work facet last changed.
+    pub updated_at: Timestamp,
+    /// Optional Work facet attached 1:1 to this thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<ThreadWorkFacet>,
+    /// Optional active execution lease.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<ThreadExecutionLease>,
+}
+
+/// Full canonical detail returned by `GET /api/threads/{id}`, `POST /api/threads`,
+/// `PATCH /api/threads/{id}`, and `PATCH /api/threads/{id}/work`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ThreadDetail {
+    /// Canonical thread summary fields flattened at the top level.
+    #[serde(flatten)]
+    pub summary: ThreadSummary,
+    /// Recent messages in the thread's unified timeline (oldest first).
+    #[serde(default)]
+    pub messages: Vec<ChatMessage>,
+    /// Whether earlier messages exist before `messages`.
+    #[serde(default)]
+    pub earlier: bool,
+    /// Active streaming state of the room turn or relayed runner turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<Live>,
+    /// Full live plan checklist, when plans are enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Plan>,
+    /// Approval requests attached to this thread's work.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvals: Vec<Approval>,
+    /// Artifacts produced by this thread's work.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<Artifact>,
+    /// External links (PRs, tickets, linked runner threads).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<TaskLink>,
+    /// Execution run history, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<Run>,
+    /// Child sub-threads under this thread.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sub_threads: Vec<ThreadSummary>,
+    /// Legacy work event history retained during the transition window.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<Moment>,
+}
+
+/// Query parameters for `GET /api/threads`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(
+    feature = "openapi",
+    derive(utoipa::ToSchema, utoipa::IntoParams),
+    into_params(parameter_in = Query)
+)]
+pub struct ThreadListQuery {
+    /// Filter to threads belonging to this Space id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<i64>,
+    /// Filter to threads anchored under this Channel room id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<i64>,
+    /// Comma-separated canonical statuses (`active`, `needs_you`, `done`, `parked`, `archived`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Comma-separated canonical execution activities (`idle`, `thinking`, `running_tools`, `waiting_input`, `error`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+    /// Case-insensitive substring search across title, handle, key, brief, and summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub q: Option<String>,
+    /// Include archived threads (default `false` unless explicitly filtered via `status=archived`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_archived: Option<bool>,
+    /// Maximum rows to return (default 100, clamped to 1..=200).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+impl ThreadListQuery {
+    /// Encodes the populated filters into a URL query string without a leading `?`.
+    #[must_use]
+    pub fn to_query(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(space_id) = self.space_id {
+            parts.push(format!("spaceId={space_id}"));
+        }
+        if let Some(channel_id) = self.channel_id {
+            parts.push(format!("channelId={channel_id}"));
+        }
+        if let Some(status) = self.status.as_deref().filter(|s| !s.is_empty()) {
+            let mut out = String::from("status=");
+            push_encoded(&mut out, status);
+            parts.push(out);
+        }
+        if let Some(activity) = self.activity.as_deref().filter(|s| !s.is_empty()) {
+            let mut out = String::from("activity=");
+            push_encoded(&mut out, activity);
+            parts.push(out);
+        }
+        if let Some(q) = self.q.as_deref().filter(|s| !s.is_empty()) {
+            let mut out = String::from("q=");
+            push_encoded(&mut out, q);
+            parts.push(out);
+        }
+        if let Some(include_archived) = self.include_archived {
+            parts.push(format!("includeArchived={include_archived}"));
+        }
+        if let Some(limit) = self.limit {
+            parts.push(format!("limit={limit}"));
+        }
+        parts.join("&")
+    }
+}
+
+/// Response body for `GET /api/threads`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ThreadListResponse {
+    /// Matching threads in canonical priority order.
+    pub threads: Vec<ThreadSummary>,
+    /// Total matching count before `limit` truncation.
+    pub total: usize,
+}
+
+/// Request body for `POST /api/threads`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct CreateThreadRequest {
+    /// Thread title (1 to 500 characters).
+    #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 500)))]
+    pub title: String,
+    /// Host Channel room id (defaults to Main).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub channel_id: Option<RoomId>,
+    /// Expected Space id; must match `channelId`'s Space when both are supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub space_id: Option<i64>,
+    /// Optional parent Thread room id for nested sub-threads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub parent_thread_id: Option<RoomId>,
+    /// Optional anchor message id to branch from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub anchor_message_id: Option<MessageId>,
+    /// Optional work brief describing what done looks like.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 20_000)))]
+    pub brief: Option<String>,
+    /// Optional opening message posted into the new thread right after creation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 100_000)))]
+    pub initial_message: Option<String>,
+    /// Files attached to `initialMessage`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub files: Vec<ChatFile>,
+    /// Owner (`assistant` by default, or the owner's id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 64)))]
+    pub owner: Option<String>,
+    /// Optional model override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 128)))]
+    pub model: Option<String>,
+    /// Optional execution target override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub target: Option<RoomTarget>,
+    /// Optional priority (`0` none, `1` urgent .. `4` low).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(range(min = 0, max = 4)))]
+    pub priority: Option<i32>,
+    /// Optional deadline day (`YYYY-MM-DD`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub deadline: Option<Day>,
+    /// Whether `deadline` is a hard external deadline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub hard: Option<bool>,
+    /// Optional linked goal id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub goal: Option<GoalId>,
+    /// Optional rough size (`S`, `M`, `L`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 16)))]
+    pub size: Option<String>,
+    /// Whether to pin to Today.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub today: Option<bool>,
+    /// Optional parked/snoozed date (`YYYY-MM-DD` or RFC 3339 timestamp).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 64)))]
+    pub parked_until: Option<String>,
+    /// Whether to dispatch a background worker immediately when a brief is provided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub start: Option<bool>,
+    /// Optional configured agent id to validate and assign to the thread's roster.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 64)))]
+    pub agent_id: Option<String>,
+}
+
+/// Request body for `PATCH /api/threads/{id}`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct UpdateThreadRequest {
+    /// Updated title (1 to 500 characters).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 500)))]
+    pub title: Option<String>,
+    /// Updated canonical lifecycle status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub status: Option<ThreadStatus>,
+    /// Star/pin state on the owner's workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub pinned: Option<bool>,
+    /// Keep, clear (`null`), or set the parked-until date/timestamp.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub parked_until: Patch<String>,
+    /// Keep, clear (`null`), or set the work brief.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub brief: Patch<String>,
+    /// When `true`, stops any active worker or runner session attached to this thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub stop: Option<bool>,
+    /// When `true`, starts or resumes the thread's background worker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub start: Option<bool>,
+}
+
+/// Request body for `PATCH /api/threads/{id}/work`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct UpdateThreadWorkRequest {
+    /// Keep, clear (`null`), or set the work brief.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub brief: Patch<String>,
+    /// Updated priority (`0` none, `1` urgent .. `4` low).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(range(min = 0, max = 4)))]
+    pub priority: Option<i32>,
+    /// Keep, clear (`null`), or set the deadline day.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<Day>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub deadline: Patch<Day>,
+    /// Whether the deadline is hard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub hard: Option<bool>,
+    /// Keep, clear (`null`), or set the linked goal id.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<i64>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub goal: Patch<GoalId>,
+    /// Keep, clear (`null`), or set the rough size.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub size: Patch<String>,
+    /// Pin or unpin from Today.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub today: Option<bool>,
+    /// Keep, clear (`null`), or set the parked-until date/timestamp.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub parked_until: Patch<String>,
+    /// Keep, clear (`null`), or set ETA words.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub eta: Patch<String>,
+    /// Keep, clear (`null`), or set the model override.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub model: Patch<String>,
+    /// Reassign owner (`assistant` or the person's id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 64)))]
+    pub owner: Option<String>,
+    /// Canonical lifecycle status transition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub status: Option<ThreadStatus>,
+    /// Fine-grained task status transition (legacy compatibility).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub task_status: Option<TaskStatus>,
+    /// Whether tracked outside OpenSecond without launching a worker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub tracked: Option<bool>,
+    /// Whether runs split across sub-agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub ultra: Option<bool>,
+    /// Updated progress count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub progress: Option<u32>,
+    /// Updated target count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub total: Option<u32>,
+    /// Updated progress unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub unit: Option<String>,
+    /// Keep, clear (`null`), or set waiting action text.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub action: Patch<String>,
+    /// Answer an open decision card inline with the selected option label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 500)))]
+    pub decide_choice: Option<String>,
+}
+
+/// Request body for `POST /api/threads/{id}/messages`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct SendThreadMessageRequest {
+    /// Message text (not blank unless files are attached or a quote carries a comment).
+    #[serde(default)]
+    #[cfg_attr(feature = "validate", garde(custom(crate::rules::text_files_or_comments(&self.files, &self.quotes)), length(utf16, max = 100_000)))]
+    pub text: String,
+    /// Uploaded files attached to this message.
+    #[serde(default)]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub files: Vec<ChatFile>,
+    /// Optional message id this reply references.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub reply_to: Option<MessageId>,
+    /// Optional quoted excerpt from `replyTo`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "validate",
+        garde(length(chars, max = crate::talk::REPLY_QUOTE_MAX))
+    )]
+    pub reply_quote: Option<String>,
+    /// Multiple quoted excerpts/comments (at most 8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "validate",
+        garde(length(max = crate::talk::MAX_REPLY_QUOTES), dive)
+    )]
+    pub quotes: Vec<QuoteInput>,
+    /// When `true`, interrupt any running room turn instead of queueing behind it.
+    #[serde(default)]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub send_now: bool,
+}
+
+/// Response body for `POST /api/threads/{id}/messages`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SendThreadMessageReply {
+    /// Always `true`; refusals return [`crate::error::ErrorBody`].
+    pub ok: bool,
+    /// Canonical thread room id, when backed by a room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<RoomId>,
+    /// Canonical thread handle (`thread-<id>`), when backed by a room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+    /// Stored chat message id, when persisted in a room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<MessageId>,
+    /// Backing task id, when the thread carries a Work facet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<TaskId>,
+    /// Runner or worker session id that received the message, when steered directly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<SessionId>,
+    /// Server-selected delivery path (`room_turn`, `queued`, `worker`, or `runner_session`).
+    pub delivery: String,
+    /// Whether the message was queued behind an active turn.
+    #[serde(default)]
+    pub queued: bool,
+    /// Whether execution started or resumed immediately.
+    #[serde(default)]
+    pub started: bool,
+    /// Updated canonical thread lifecycle status after dispatch.
+    pub status: ThreadStatus,
+    /// Updated canonical execution activity after dispatch.
+    pub activity: ExecutionActivity,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thread_summary_and_patch_round_trip_in_camel_case() {
+        let json = r#"{
+            "id": 42,
+            "handle": "thread-42",
+            "title": "Converge API",
+            "spaceId": 1,
+            "channelId": 2,
+            "status": "active",
+            "activity": "running_tools",
+            "threadGroup": "working",
+            "threadState": "running",
+            "surface": "home_direct",
+            "statusLabel": "Working",
+            "statusSummary": "Running tests",
+            "createdAt": "2026-12-22T10:00:00Z",
+            "updatedAt": "2026-12-22T10:05:00Z",
+            "work": {
+                "taskId": 9,
+                "key": "T-9",
+                "owner": "assistant",
+                "taskStatus": "working"
+            }
+        }"#;
+        let summary: ThreadSummary = serde_json::from_str(json).unwrap();
+        assert_eq!(summary.id.get(), 42);
+        assert_eq!(summary.status, ThreadStatus::Active);
+        assert_eq!(summary.activity, ExecutionActivity::RunningTools);
+        assert_eq!(summary.work.as_ref().map(|w| w.task_id.get()), Some(9));
+
+        let patch_req: UpdateThreadWorkRequest =
+            serde_json::from_str(r#"{"brief":null,"priority":2}"#).unwrap();
+        assert_eq!(patch_req.brief, Patch::Clear);
+        assert_eq!(patch_req.deadline, Patch::Keep);
+        assert_eq!(patch_req.priority, Some(2));
+        let back = serde_json::to_value(&patch_req).unwrap();
+        assert_eq!(back, serde_json::json!({"brief": null, "priority": 2}));
+
+        let query = ThreadListQuery {
+            space_id: Some(1),
+            channel_id: Some(2),
+            status: Some("active,needs_you".to_owned()),
+            activity: Some("running_tools".to_owned()),
+            q: Some("api sync".to_owned()),
+            include_archived: Some(false),
+            limit: Some(25),
+        };
+        assert_eq!(
+            query.to_query(),
+            "spaceId=1&channelId=2&status=active%2Cneeds_you&activity=running_tools&q=api%20sync&includeArchived=false&limit=25"
+        );
+    }
+
+    #[test]
+    fn thread_detail_flattens_summary_and_tolerates_future_words() {
+        let json = r#"{
+            "id": 7,
+            "handle": "thread-7",
+            "title": "Plan rollout",
+            "spaceId": 1,
+            "channelId": 1,
+            "status": "scheduled_future",
+            "activity": "streaming_future",
+            "threadGroup": "working",
+            "threadState": "running",
+            "surface": "home_direct",
+            "statusLabel": "Working",
+            "statusSummary": "Rolling out",
+            "createdAt": "2026-12-22T10:00:00Z",
+            "updatedAt": "2026-12-22T10:05:00Z",
+            "messages": [],
+            "earlier": false
+        }"#;
+        let detail: ThreadDetail = serde_json::from_str(json).unwrap();
+        assert_eq!(detail.summary.id.get(), 7);
+        assert_eq!(
+            detail.summary.status,
+            ThreadStatus::Other("scheduled_future".to_owned())
+        );
+        assert_eq!(
+            detail.summary.activity,
+            ExecutionActivity::Other("streaming_future".to_owned())
+        );
+        let back = serde_json::to_value(&detail).unwrap();
+        assert_eq!(back["handle"], "thread-7");
+        assert!(back.get("summary").is_none());
+    }
+}

@@ -50,6 +50,10 @@ pub const FEATURE_CLOUD_VM: &str = "cloud_vm";
 /// (`/api/screen/sessions/*`, [`crate::live_screen`]).
 pub const FEATURE_LIVE_SCREEN: &str = "live_screen";
 
+/// Canonical `/api/threads/*` HTTP API and converged `ThreadStatus` / `ExecutionActivity`
+/// projection fields ([`crate::canonical_threads`]).
+pub const FEATURE_CANONICAL_THREADS: &str = "canonical_threads";
+
 /// Every capability this version of the server has, as the state's `features` lists them.
 pub const FEATURES: &[&str] = &[
     FEATURE_SCOPE_ROSTERS,
@@ -59,6 +63,7 @@ pub const FEATURES: &[&str] = &[
     FEATURE_LIVE_ACTIVITIES,
     FEATURE_CLOUD_VM,
     FEATURE_LIVE_SCREEN,
+    FEATURE_CANONICAL_THREADS,
 ];
 
 /// [`FEATURES`], as the state carries them.

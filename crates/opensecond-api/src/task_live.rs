@@ -204,6 +204,12 @@ pub struct TaskLive {
     /// Canonical single-line status summary. Left out by older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_summary: Option<String>,
+    /// Canonical Thread lifecycle status. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_status: Option<crate::execution::ThreadStatus>,
+    /// Canonical live execution activity indicator. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_activity: Option<crate::execution::ExecutionActivity>,
 }
 
 /// The run open on a task.

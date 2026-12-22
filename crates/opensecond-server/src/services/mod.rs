@@ -18,6 +18,7 @@ pub mod browser;
 pub mod builtin_ai;
 pub mod calendar;
 pub mod calls;
+pub mod canonical_threads;
 pub mod chat;
 pub mod chat_model;
 pub mod chrome;

@@ -75,6 +75,38 @@ open_enum! {
 }
 
 open_enum! {
+    /// Canonical top-level lifecycle status of a unified Thread.
+    pub enum ThreadStatus {
+        /// Open and active (running or ready for the next turn).
+        Active = "active",
+        /// Waiting on a human decision, approval, or reply.
+        NeedsYou = "needs_you",
+        /// Completed successfully.
+        Done = "done",
+        /// Snoozed or deferred until a future date.
+        Parked = "parked",
+        /// Closed, canceled, or archived out of the active workspace.
+        Archived = "archived",
+    }
+}
+
+open_enum! {
+    /// Canonical live execution activity indicator for a unified Thread.
+    pub enum ExecutionActivity {
+        /// No active turn, runner, or pending prompt.
+        Idle = "idle",
+        /// Active turn or model generation without an explicit tool step.
+        Thinking = "thinking",
+        /// Actively executing tool calls, shell commands, watches, or detached runners.
+        RunningTools = "running_tools",
+        /// Blocked waiting for user input, decision, or approval.
+        WaitingInput = "waiting_input",
+        /// Most recent live execution attempt failed or crashed.
+        Error = "error",
+    }
+}
+
+open_enum! {
     /// Canonical task-thread badge state.
     pub enum ThreadState {
         /// Actively running, queued, or carried by an active runner.
@@ -168,6 +200,15 @@ pub struct Execution {
     /// Canonical single-line status summary. Left out by older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_summary: Option<String>,
+    /// Canonical bounded Thread room id backing this execution, when known. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<RoomId>,
+    /// Canonical Thread lifecycle status (`active`, `needs_you`, `done`, `parked`, `archived`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_status: Option<ThreadStatus>,
+    /// Canonical live execution activity (`idle`, `thinking`, `running_tools`, `waiting_input`, `error`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_activity: Option<ExecutionActivity>,
 }
 
 #[cfg(test)]

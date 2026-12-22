@@ -60,11 +60,8 @@ export function resolveSessionTarget(
   const matched = [...(state?.sessions ?? []), ...(state?.mySessions ?? [])].find((s) => s.id === sessionId);
   const rooms = state?.rooms ?? [];
 
-  const linkedTask =
-    matched?.tasks?.[0] ??
-    state?.executions?.find((e) => e.session === sessionId)?.task ??
-    state?.issues?.find((i) => i.live?.run?.session === sessionId)?.id ??
-    null;
+  const execMatch = state?.executions?.find((e) => e.session === sessionId);
+  const linkedTask = matched?.tasks?.[0] ?? execMatch?.task ?? state?.issues?.find((i) => i.live?.run?.session === sessionId)?.id ?? null;
 
   if (linkedTask != null) {
     return {
@@ -74,10 +71,10 @@ export function resolveSessionTarget(
     };
   }
 
-  const candidateRoom = matched?.threadRoom ?? matched?.room ?? fallbackRoomId;
+  const candidateRoom = execMatch?.threadId ?? matched?.threadRoom ?? matched?.room ?? fallbackRoomId;
   return {
     hostRoomId: rooms.some((r) => r.id === candidateRoom) ? walkHostRoom(candidateRoom, rooms) : candidateRoom,
-    threadId: `session:${sessionId}`,
+    threadId: execMatch?.threadId != null ? `room:${execMatch.threadId}` : `session:${sessionId}`,
     taskId: null,
   };
 }

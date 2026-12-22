@@ -11101,6 +11101,541 @@
         ]
       }
     },
+    "/api/threads": {
+      "get": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Lists unified Threads with optional Space, Channel, status, activity, archive, and search facets.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "query",
+            "description": "Filter to threads belonging to this Space id.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "channelId",
+            "in": "query",
+            "description": "Filter to threads anchored under this Channel room id.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Comma-separated canonical statuses (`active`, `needs_you`, `done`, `parked`, `archived`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "activity",
+            "in": "query",
+            "description": "Comma-separated canonical execution activities (`idle`, `thinking`, `running_tools`, `waiting_input`, `error`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Case-insensitive substring search across title, handle, key, brief, and summary.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "includeArchived",
+            "in": "query",
+            "description": "Include archived threads (default `false` unless explicitly filtered via `status=archived`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum rows to return (default 100, clamped to 1..=200).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching threads in canonical order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filter or scope header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Space or channel isolation denied access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Opens a unified Thread anchored to a Channel/Space, with optional Work facet and dispatch.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateThreadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The newly created unified Thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request body or rule refusal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Space, channel, or agent isolation denied creation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Referenced channel, parent thread, or anchor message not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}": {
+      "get": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Reads one unified Thread detail (`<roomId>`, `thread-<id>`, `task:<id>`, `T-<id>`, or linked session).",
+        "operationId": "detail",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task/session ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unified thread detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread reference or ongoing channel id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied by scope containment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Updates a unified Thread's title, canonical status, pin, parked date, brief, or execution state.",
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task/session ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateThreadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated unified thread detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread id or patch body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied by scope containment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/messages": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Sends a message or steering instruction to a unified Thread, auto-routing on the server side.",
+        "operationId": "send_message",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task/session ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendThreadMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Message dispatched to room turn, worker, or runner session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendThreadMessageReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread id or empty message without files",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied by scope containment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/work": {
+      "patch": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Updates a unified Thread's attached Work facet (priority, deadline, goal, status, size, parkedUntil).",
+        "operationId": "update_work",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task/session ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateThreadWorkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated unified thread detail with updated work facet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid work facet patch or thread has no work facet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied by scope containment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/tasks": {
       "get": {
         "tags": [
@@ -25977,6 +26512,28 @@
               "null"
             ],
             "description": "Canonical single-line status summary. Left out by older servers."
+          },
+          "threadStatus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadStatus",
+                "description": "Canonical Thread lifecycle status. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "executionActivity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExecutionActivity",
+                "description": "Canonical live execution activity indicator. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -33291,6 +33848,178 @@
           }
         }
       },
+      "CreateThreadRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/threads`.",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Thread title (1 to 500 characters)."
+          },
+          "channelId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Host Channel room id (defaults to Main)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Expected Space id; must match `channelId`'s Space when both are supplied."
+          },
+          "parentThreadId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Optional parent Thread room id for nested sub-threads."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "anchorMessageId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageId",
+                "description": "Optional anchor message id to branch from."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "brief": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional work brief describing what done looks like."
+          },
+          "initialMessage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional opening message posted into the new thread right after creation."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatFile"
+            },
+            "description": "Files attached to `initialMessage`."
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Owner (`assistant` by default, or the owner's id)."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional model override."
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomTarget",
+                "description": "Optional execution target override."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Optional priority (`0` none, `1` urgent .. `4` low)."
+          },
+          "deadline": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Day",
+                "description": "Optional deadline day (`YYYY-MM-DD`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hard": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether `deadline` is a hard external deadline."
+          },
+          "goal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GoalId",
+                "description": "Optional linked goal id."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "size": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional rough size (`S`, `M`, `L`, ...)."
+          },
+          "today": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to pin to Today."
+          },
+          "parkedUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional parked/snoozed date (`YYYY-MM-DD` or RFC 3339 timestamp)."
+          },
+          "start": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to dispatch a background worker immediately when a brief is provided."
+          },
+          "agentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional configured agent id to validate and assign to the thread's roster."
+          }
+        }
+      },
       "CurrentStep": {
         "type": "object",
         "description": "The step a task is on: the first one being worked on, else the first not started.",
@@ -35546,8 +36275,52 @@
               "null"
             ],
             "description": "Canonical single-line status summary. Left out by older servers."
+          },
+          "threadId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Canonical bounded Thread room id backing this execution, when known. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threadStatus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadStatus",
+                "description": "Canonical Thread lifecycle status (`active`, `needs_you`, `done`, `parked`, `archived`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "executionActivity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExecutionActivity",
+                "description": "Canonical live execution activity (`idle`, `thinking`, `running_tools`, `waiting_input`, `error`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
+      },
+      "ExecutionActivity": {
+        "type": "string",
+        "description": "One of: idle, thinking, running_tools, waiting_input, error. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "idle",
+          "thinking",
+          "running_tools",
+          "waiting_input",
+          "error"
+        ]
       },
       "ExecutionPolicy": {
         "type": "string",
@@ -57139,6 +57912,139 @@
           }
         }
       },
+      "SendThreadMessageReply": {
+        "type": "object",
+        "description": "Response body for `POST /api/threads/{id}/messages`.",
+        "required": [
+          "ok",
+          "delivery",
+          "status",
+          "activity"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "Always `true`; refusals return [`crate::error::ErrorBody`]."
+          },
+          "threadId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Canonical thread room id, when backed by a room."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "handle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Canonical thread handle (`thread-<id>`), when backed by a room."
+          },
+          "messageId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageId",
+                "description": "Stored chat message id, when persisted in a room."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taskId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskId",
+                "description": "Backing task id, when the thread carries a Work facet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessionId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionId",
+                "description": "Runner or worker session id that received the message, when steered directly."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delivery": {
+            "type": "string",
+            "description": "Server-selected delivery path (`room_turn`, `queued`, `worker`, or `runner_session`)."
+          },
+          "queued": {
+            "type": "boolean",
+            "description": "Whether the message was queued behind an active turn."
+          },
+          "started": {
+            "type": "boolean",
+            "description": "Whether execution started or resumed immediately."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ThreadStatus",
+            "description": "Updated canonical thread lifecycle status after dispatch."
+          },
+          "activity": {
+            "$ref": "#/components/schemas/ExecutionActivity",
+            "description": "Updated canonical execution activity after dispatch."
+          }
+        }
+      },
+      "SendThreadMessageRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/threads/{id}/messages`.",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Message text (not blank unless files are attached or a quote carries a comment)."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatFile"
+            },
+            "description": "Uploaded files attached to this message."
+          },
+          "replyTo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageId",
+                "description": "Optional message id this reply references."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replyQuote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional quoted excerpt from `replyTo`."
+          },
+          "quotes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuoteInput"
+            },
+            "description": "Multiple quoted excerpts/comments (at most 8)."
+          },
+          "sendNow": {
+            "type": "boolean",
+            "description": "When `true`, interrupt any running room turn instead of queueing behind it."
+          }
+        }
+      },
       "SendToSession": {
         "type": "object",
         "description": "`POST /api/runner/sessions/{id}/send`: the person's next message in a session.\n\nThe server relays it as the runner sends it; [`crate::runner::actions::SendToSession`] describes the same wire.",
@@ -60293,6 +61199,28 @@
               "null"
             ],
             "description": "Canonical single-line status summary. Left out by older servers."
+          },
+          "threadStatus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadStatus",
+                "description": "Canonical Thread lifecycle status. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "executionActivity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExecutionActivity",
+                "description": "Canonical live execution activity indicator. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -61176,6 +62104,177 @@
           }
         }
       },
+      "ThreadDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ThreadSummary",
+            "description": "Canonical thread summary fields flattened at the top level."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "messages": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChatMessage"
+                },
+                "description": "Recent messages in the thread's unified timeline (oldest first)."
+              },
+              "earlier": {
+                "type": "boolean",
+                "description": "Whether earlier messages exist before `messages`."
+              },
+              "live": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Live",
+                    "description": "Active streaming state of the room turn or relayed runner turn."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "plan": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Plan",
+                    "description": "Full live plan checklist, when plans are enabled."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "approvals": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Approval"
+                },
+                "description": "Approval requests attached to this thread's work."
+              },
+              "artifacts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Artifact"
+                },
+                "description": "Artifacts produced by this thread's work."
+              },
+              "links": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TaskLink"
+                },
+                "description": "External links (PRs, tickets, linked runner threads)."
+              },
+              "runs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Run"
+                },
+                "description": "Execution run history, newest first."
+              },
+              "subThreads": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ThreadSummary"
+                },
+                "description": "Child sub-threads under this thread."
+              },
+              "history": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Moment"
+                },
+                "description": "Legacy work event history retained during the transition window."
+              }
+            }
+          }
+        ],
+        "description": "Full canonical detail returned by `GET /api/threads/{id}`, `POST /api/threads`,\n`PATCH /api/threads/{id}`, and `PATCH /api/threads/{id}/work`."
+      },
+      "ThreadExecutionLease": {
+        "type": "object",
+        "description": "Optional active execution lease attached to a unified Thread.",
+        "properties": {
+          "sessionId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionId",
+                "description": "Active runner or worker session id (`r-...` or `w-...`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "policy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExecutionPolicy",
+                "description": "Execution policy governing tools and gating."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "machine": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MachineId",
+                "description": "Machine hosting the active lease."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "place": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Human-readable machine label."
+          },
+          "worker": {
+            "type": "boolean",
+            "description": "Whether the active lease is a server-managed guarded worker."
+          },
+          "doing": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Short live activity line."
+          },
+          "runner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Non-turn runner marker (`unit:<name>`, `watch:<id>`)."
+          },
+          "since": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when the active execution started."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "liveScreen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional active Live Screen target label (`browser` or `cloud_vm:<id>`)."
+          }
+        }
+      },
       "ThreadGroup": {
         "type": "string",
         "description": "One of: working, waiting, idle, resolved. A newer server may send another word; clients keep it as it is.",
@@ -61185,6 +62284,28 @@
           "idle",
           "resolved"
         ]
+      },
+      "ThreadListResponse": {
+        "type": "object",
+        "description": "Response body for `GET /api/threads`.",
+        "required": [
+          "threads",
+          "total"
+        ],
+        "properties": {
+          "threads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ThreadSummary"
+            },
+            "description": "Matching threads in canonical priority order."
+          },
+          "total": {
+            "type": "integer",
+            "description": "Total matching count before `limit` truncation.",
+            "minimum": 0
+          }
+        }
       },
       "ThreadMeta": {
         "type": "object",
@@ -61245,6 +62366,17 @@
           "ready",
           "done",
           "failed"
+        ]
+      },
+      "ThreadStatus": {
+        "type": "string",
+        "description": "One of: active, needs_you, done, parked, archived. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "active",
+          "needs_you",
+          "done",
+          "parked",
+          "archived"
         ]
       },
       "ThreadSteerReply": {
@@ -61337,6 +62469,377 @@
               "$ref": "#/components/schemas/QuoteInput"
             },
             "description": "Quoted messages and excerpts attached to this reply (at most 8, in order)."
+          }
+        }
+      },
+      "ThreadSummary": {
+        "type": "object",
+        "description": "Canonical summary row returned by `GET /api/threads` and flattened into [`ThreadDetail`].",
+        "required": [
+          "id",
+          "handle",
+          "title",
+          "spaceId",
+          "channelId",
+          "status",
+          "activity",
+          "threadGroup",
+          "threadState",
+          "surface",
+          "statusLabel",
+          "statusSummary",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Canonical Thread identifier (bounded room id)."
+          },
+          "handle": {
+            "type": "string",
+            "description": "Canonical human/tool handle (`thread-<id>`)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Thread title."
+          },
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Owning Space id."
+          },
+          "channelId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Host Channel room id."
+          },
+          "parentThreadId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Parent Thread room id for nested sub-threads."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "anchorMessageId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageId",
+                "description": "Anchor message id in the host Channel or parent Thread."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "anchorPreview": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Short preview of the anchor message."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ThreadStatus",
+            "description": "Canonical Thread lifecycle status."
+          },
+          "activity": {
+            "$ref": "#/components/schemas/ExecutionActivity",
+            "description": "Canonical live execution activity indicator."
+          },
+          "workState": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SuperviseWorkState",
+                "description": "Canonical `opensecond-supervise` contract state, when projected."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threadGroup": {
+            "$ref": "#/components/schemas/ThreadGroup",
+            "description": "Canonical room-threads list group."
+          },
+          "threadState": {
+            "$ref": "#/components/schemas/ThreadState",
+            "description": "Canonical thread badge state."
+          },
+          "surface": {
+            "$ref": "#/components/schemas/AttentionSurface",
+            "description": "Canonical attention surface computed from the supervision tree."
+          },
+          "drawerLead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Branch lead whose team drawer hosts this thread when tucked."
+          },
+          "statusLabel": {
+            "type": "string",
+            "description": "Short canonical status badge label."
+          },
+          "statusSummary": {
+            "type": "string",
+            "description": "Single-line canonical status summary."
+          },
+          "agentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Owning configured agent id, when not the default coordinator."
+          },
+          "pinned": {
+            "type": "boolean",
+            "description": "Whether the owner starred/pinned this thread."
+          },
+          "unread": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Unread assistant replies inside the thread.",
+            "minimum": 0
+          },
+          "replies": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Non-event reply count inside the thread.",
+            "minimum": 0
+          },
+          "lastMessage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Preview of the newest message in the thread."
+          },
+          "lastAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp of the newest message in the thread."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When the thread was created."
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When the thread or its work facet last changed."
+          },
+          "work": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadWorkFacet",
+                "description": "Optional Work facet attached 1:1 to this thread."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "execution": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadExecutionLease",
+                "description": "Optional active execution lease."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ThreadWorkFacet": {
+        "type": "object",
+        "description": "Optional Work facet attached 1:1 to a unified Thread.",
+        "required": [
+          "taskId",
+          "key",
+          "owner",
+          "taskStatus"
+        ],
+        "properties": {
+          "taskId": {
+            "$ref": "#/components/schemas/TaskId",
+            "description": "Backing task identifier."
+          },
+          "key": {
+            "type": "string",
+            "description": "Legacy key preserved during the compatibility window."
+          },
+          "brief": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional brief describing what done looks like."
+          },
+          "owner": {
+            "type": "string",
+            "description": "Responsible owner (`assistant` or the person's id)."
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Priority (`0` none, `1` urgent .. `4` low)."
+          },
+          "size": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Rough effort size (`S`, `M`, `L`, ...)."
+          },
+          "due": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Day",
+                "description": "Own due date, when set."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hard": {
+            "type": "boolean",
+            "description": "Whether the deadline is an external hard constraint."
+          },
+          "deadline": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Day",
+                "description": "Effective deadline (own or inherited)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GoalId",
+                "description": "Linked goal id, when set."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId",
+                "description": "Linked legacy project id, when set."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "today": {
+            "type": "boolean",
+            "description": "Whether pinned to Today."
+          },
+          "parkedUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Parked/snoozed date or timestamp, when set."
+          },
+          "eta": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Estimated completion in words."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Model override for this thread's work."
+          },
+          "tracked": {
+            "type": "boolean",
+            "description": "Whether tracked outside OpenSecond without launching a worker."
+          },
+          "ultra": {
+            "type": "boolean",
+            "description": "Whether runs may split work across helper sub-agents."
+          },
+          "progress": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Numeric progress counter so far.",
+            "minimum": 0
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Numeric progress target.",
+            "minimum": 0
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Progress unit label."
+          },
+          "taskStatus": {
+            "$ref": "#/components/schemas/TaskStatus",
+            "description": "Underlying task status word preserved for legacy compatibility."
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Required action text when waiting on the person."
+          },
+          "decision": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Decision",
+                "description": "Pending decision card, when asking the person."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanSummary",
+                "description": "Plan progress summary, when plans are enabled."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -62695,6 +64198,229 @@
           },
           "config": {
             "description": "Replacement JSON object configuration for the plugin."
+          }
+        }
+      },
+      "UpdateThreadRequest": {
+        "type": "object",
+        "description": "Request body for `PATCH /api/threads/{id}`.",
+        "properties": {
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Updated title (1 to 500 characters)."
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadStatus",
+                "description": "Updated canonical lifecycle status."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pinned": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Star/pin state on the owner's workspace."
+          },
+          "parkedUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keep, clear (`null`), or set the parked-until date/timestamp."
+          },
+          "brief": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keep, clear (`null`), or set the work brief."
+          },
+          "stop": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "When `true`, stops any active worker or runner session attached to this thread."
+          },
+          "start": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "When `true`, starts or resumes the thread's background worker."
+          }
+        }
+      },
+      "UpdateThreadWorkRequest": {
+        "type": "object",
+        "description": "Request body for `PATCH /api/threads/{id}/work`.",
+        "properties": {
+          "brief": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keep, clear (`null`), or set the work brief."
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Updated priority (`0` none, `1` urgent .. `4` low)."
+          },
+          "deadline": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Day",
+                "description": "Keep, clear (`null`), or set the deadline day."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hard": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the deadline is hard."
+          },
+          "goal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Keep, clear (`null`), or set the linked goal id."
+          },
+          "size": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keep, clear (`null`), or set the rough size."
+          },
+          "today": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Pin or unpin from Today."
+          },
+          "parkedUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keep, clear (`null`), or set the parked-until date/timestamp."
+          },
+          "eta": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keep, clear (`null`), or set ETA words."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keep, clear (`null`), or set the model override."
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Reassign owner (`assistant` or the person's id)."
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadStatus",
+                "description": "Canonical lifecycle status transition."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taskStatus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskStatus",
+                "description": "Fine-grained task status transition (legacy compatibility)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tracked": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether tracked outside OpenSecond without launching a worker."
+          },
+          "ultra": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether runs split across sub-agents."
+          },
+          "progress": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Updated progress count.",
+            "minimum": 0
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Updated target count.",
+            "minimum": 0
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Updated progress unit."
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keep, clear (`null`), or set waiting action text."
+          },
+          "decideChoice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Answer an open decision card inline with the selected option label."
           }
         }
       },

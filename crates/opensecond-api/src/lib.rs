@@ -51,6 +51,7 @@ pub mod builds;
 pub mod builtin_ai;
 pub mod calendar;
 pub mod calls;
+pub mod canonical_threads;
 pub mod chat;
 pub mod choices;
 pub mod chrome;

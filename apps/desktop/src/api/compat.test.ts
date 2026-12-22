@@ -58,6 +58,7 @@ describe("hasFeature", () => {
       browser_handback_unclaimed: true,
       cloud_vm: true,
       live_screen: true,
+      canonical_threads: true,
     };
     for (const feature of Object.keys(asked) as Feature[]) expect(hasFeature(today, feature), feature).toBe(true);
   });

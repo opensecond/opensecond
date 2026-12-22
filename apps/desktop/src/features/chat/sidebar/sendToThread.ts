@@ -5,7 +5,7 @@ export interface ThreadSendTarget {
   threadRoomId?: number | null;
   /** Parent Channel room id used only when neither a thread room, task, nor session exists. */
   parentRoomId: number;
-  /** Legacy backing task id during the Phase 2 compatibility window. */
+  /** Legacy backing task id during the compatibility window. */
   taskId?: number | null;
   /** Linked runner/worker session id when available. */
   sessionId?: string | null;
@@ -18,7 +18,7 @@ export interface ThreadSendPayload {
   files: ChatFile[];
 }
 
-export type ThreadSendTransport = "steer_thread" | "talk_room" | "message_task" | "session_send" | "steer_parent";
+export type ThreadSendTransport = "thread_messages" | "steer_thread" | "talk_room" | "message_task" | "session_send" | "steer_parent";
 
 export type ResolvedThreadSend =
   | { transport: "steer_thread"; roomId: number }
@@ -28,15 +28,46 @@ export type ResolvedThreadSend =
   | { transport: "steer_parent"; roomId: number };
 
 export interface ThreadSendClient {
+  sendThreadMessage?(id: string | number, request: { text: string; files: ChatFile[] }): Promise<unknown>;
   steerThread(roomId: number, request: { text: string; files: ChatFile[] }): Promise<unknown>;
   postTalk(body: { room: number; text: string; files: ChatFile[] }): Promise<unknown>;
   messageTask(taskId: number, request: { text: string; files: ChatFile[] }): Promise<unknown>;
   sendToSession(sessionId: string, text: string, files?: ChatFile[]): Promise<unknown>;
 }
 
+/** Runs a canonical `/api/threads/*` call, falling back on older servers (404/405/501). */
+export async function tryThreadRoute<T, F = T>(
+  ref: string | null,
+  run: ((id: string) => Promise<T>) | undefined,
+  fallback: () => Promise<F>,
+): Promise<T | F> {
+  if (ref && run) {
+    try {
+      return await run(ref);
+    } catch (err) {
+      if (!isUnsupportedThreadRoute(err)) throw err;
+    }
+  }
+  return fallback();
+}
+
+/** True when an error indicates an older server lacking the canonical `/api/threads/*` endpoint. */
+export function isUnsupportedThreadRoute(err: unknown): boolean {
+  const status = (err as { status?: number } | null)?.status;
+  return status === 404 || status === 405 || status === 501;
+}
+
+/** Returns the best canonical `/api/threads/{id}` reference for a send target, or null if none exists. */
+export function canonicalThreadRef(target: Pick<ThreadSendTarget, "threadRoomId" | "taskId" | "sessionId">): string | null {
+  if (target.threadRoomId != null) return String(target.threadRoomId);
+  if (target.taskId != null) return `task:${target.taskId}`;
+  if (target.sessionId) return `session:${target.sessionId}`;
+  return null;
+}
+
 /**
- * Resolves the single best transport for sending a message into a Thread while keeping
- * full backward compatibility with the current server API (before `/api/threads/{id}/messages`).
+ * Resolves the legacy fallback transport when communicating with an older server before
+ * `/api/threads/{id}/messages`.
  */
 export function resolveThreadSendTarget(target: ThreadSendTarget): ResolvedThreadSend {
   if (target.threadRoomId != null) {
@@ -54,12 +85,21 @@ export function resolveThreadSendTarget(target: ThreadSendTarget): ResolvedThrea
   return { transport: "steer_parent", roomId: target.parentRoomId };
 }
 
-/** Unified dispatcher replacing ad-hoc send branching across ThreadPane and NeedsYou. */
+/** Unified dispatcher preferring `POST /api/threads/{id}/messages` with graceful fallback for older servers. */
 export async function sendToThread(
   client: ThreadSendClient,
   target: ThreadSendTarget,
   payload: ThreadSendPayload,
 ): Promise<{ transport: ThreadSendTransport }> {
+  const ref = canonicalThreadRef(target);
+  if (ref && typeof client.sendThreadMessage === "function") {
+    try {
+      await client.sendThreadMessage(ref, payload);
+      return { transport: "thread_messages" };
+    } catch (err) {
+      if (!isUnsupportedThreadRoute(err)) throw err;
+    }
+  }
   const route = resolveThreadSendTarget(target);
   switch (route.transport) {
     case "steer_thread":

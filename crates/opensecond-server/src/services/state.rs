@@ -1133,6 +1133,8 @@ mod tests {
             thread_group: None,
             surface: None,
             status_summary: None,
+            thread_status: None,
+            execution_activity: None,
         };
         let mut threads: Vec<_> = (1..=1_000)
             .rev()

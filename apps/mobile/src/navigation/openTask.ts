@@ -44,6 +44,9 @@ export function resolveSessionThread(
     return { threadRoom: resolveThreadRoom(state, explicitTask), taskId: explicitTask };
   }
   const matchedExec = state?.executions?.find((e) => e.session === sessionId);
+  if (matchedExec?.threadId != null) {
+    return { threadRoom: matchedExec.threadId, taskId: matchedExec.task ?? null };
+  }
   if (matchedExec?.task != null) {
     return { threadRoom: resolveThreadRoom(state, matchedExec.task), taskId: matchedExec.task };
   }

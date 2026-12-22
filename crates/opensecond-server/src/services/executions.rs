@@ -8,8 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::Timestamp;
 use opensecond_api as api;
 use opensecond_api::execution::{
-    AttentionSurface as ApiAttentionSurface, Execution, SuperviseWorkState as ApiWorkState,
-    ThreadGroup as ApiThreadGroup, ThreadState as ApiThreadState,
+    AttentionSurface as ApiAttentionSurface, Execution, ExecutionActivity as ApiExecutionActivity,
+    SuperviseWorkState as ApiWorkState, ThreadGroup as ApiThreadGroup,
+    ThreadState as ApiThreadState, ThreadStatus as ApiThreadStatus,
 };
 use opensecond_api::task_filter::TaskState;
 use opensecond_api::tasks::Issue;
@@ -19,8 +20,9 @@ use opensecond_core::agents::Agent;
 use opensecond_core::execution::{self as rule, ExecutionState, SessionWork, TaskFacts, TaskWork};
 use opensecond_core::room::Room;
 use opensecond_core::supervise::{
-    self, ExecutionProjectionContext, LiveWorkProjection, SupervisedAgentInput, SupervisionTree,
-    TaskProjectionInput, VisibilityOverride,
+    self, ExecutionProjectionContext, LiveWorkProjection, SessionProjectionInput,
+    SupervisedAgentInput, SupervisionTree, TaskProjectionInput, ThreadProjectionInput,
+    VisibilityOverride,
 };
 use opensecond_core::task::TaskId;
 use opensecond_core::task::wire::ASSISTANT;
@@ -81,6 +83,157 @@ fn api_surface(surface: supervise::AttentionSurface) -> ApiAttentionSurface {
     ApiAttentionSurface::from(surface.as_str())
 }
 
+fn api_thread_status(status: supervise::ThreadStatus) -> ApiThreadStatus {
+    ApiThreadStatus::from(status.as_str())
+}
+
+fn api_execution_activity(activity: supervise::ExecutionActivity) -> ApiExecutionActivity {
+    ApiExecutionActivity::from(activity.as_str())
+}
+
+fn is_issue_parked(issue: &Issue, now: Timestamp) -> bool {
+    let Some(raw) = issue.parked_until.as_deref() else {
+        return false;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Ok(ts) = trimmed.parse::<Timestamp>() {
+        return ts > now;
+    }
+    // Compare calendar days (`YYYY-MM-DD`) lexicographically against UTC date of `now`.
+    let today = now.to_string();
+    let today_day = today.get(..10).unwrap_or(today.as_str());
+    trimmed.get(..10).unwrap_or(trimmed) > today_day
+}
+
+/// Projects a bounded Thread room (with optional Work facet and/or execution lease) into one
+/// canonical [`LiveWorkProjection`] using `opensecond-supervise`.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "combines bounded room, optional work/session facets, live state, and supervision tree"
+)]
+pub(crate) fn project_bounded_thread(
+    tree: &SupervisionTree,
+    name_to_id: &BTreeMap<String, String>,
+    room: &Room,
+    issue: Option<&Issue>,
+    session: Option<&RunnerSession>,
+    has_pending_approval: bool,
+    room_busy: bool,
+    has_tool_step: bool,
+    room_doing: Option<&str>,
+    last_message: Option<&str>,
+    replies: u32,
+    now: Timestamp,
+) -> LiveWorkProjection {
+    let agent_id = issue.and_then(|i| resolve_agent_id(i.agent.as_deref(), name_to_id));
+    let task_input = issue.map(|i| {
+        let live = i.live.as_ref();
+        let run = live.and_then(|l| l.run.as_ref());
+        let plan = i.plan.as_ref().map(|p| (p.done, p.total));
+        let has_run = run.is_some();
+        let active_runner = is_issue_active_runner(i);
+        let waiting_children = i
+            .sub
+            .as_ref()
+            .map_or_default(|s| s.waiting.iter().copied().map(task_from_api).collect());
+        let policy = if run.is_some_and(|r| r.worker) {
+            Some(rule::ExecutionPolicy::Guarded)
+        } else if run.and_then(|r| r.session.as_ref()).is_some_and(|s| {
+            s.as_ref()
+                .starts_with(opensecond_core::task::wire::RUNNER_SESSION_PREFIX)
+        }) {
+            Some(rule::ExecutionPolicy::Coding)
+        } else if i.owner == ASSISTANT {
+            Some(rule::ExecutionPolicy::Guarded)
+        } else {
+            Some(rule::ExecutionPolicy::Direct)
+        };
+        let since = live
+            .and_then(|l| {
+                l.since
+                    .as_ref()
+                    .or_else(|| run.and_then(|r| r.started.as_ref()))
+            })
+            .and_then(instant);
+        TaskProjectionInput {
+            task_id: task_from_api(i.id),
+            parent_task_id: i.parent.map(task_from_api),
+            status: i.status.as_str(),
+            live_state: live.map(|l| l.state.as_str()),
+            archived: room.archived_at.is_some() || i.section == Some(TaskState::Archived),
+            parked: is_issue_parked(i, now),
+            has_pending_approval,
+            room_busy,
+            has_tool_step,
+            assistant: i.owner == ASSISTANT,
+            agent_id,
+            plan,
+            plan_step: i
+                .plan
+                .as_ref()
+                .and_then(|p| p.current.as_ref())
+                .map(|c| c.title.as_str()),
+            doing: live.and_then(|l| l.doing.as_deref()),
+            runner: live.and_then(|l| l.runner.as_deref()),
+            has_watch: live.is_some_and(|l| l.watch.is_some()),
+            has_run,
+            active_runner,
+            policy,
+            place: run.and_then(|r| r.place.as_deref()),
+            action: i.action.as_deref(),
+            decision_question: i.decision.as_ref().map(|d| d.question.as_str()),
+            last: i.last.as_deref(),
+            replies: Some(replies),
+            waiting_children,
+            done_at: i.done_at.as_ref().and_then(instant),
+            since,
+            updated: instant(&i.updated).unwrap_or(room.created_at),
+        }
+    });
+    let session_input = session.map(|s| SessionProjectionInput {
+        session_id: s.id.as_ref(),
+        status: s.status.as_str(),
+        question: s.question.as_deref(),
+        direct: s.direct,
+        doing: s.doing.as_deref().or(s.status_line.as_deref()),
+        place: Some(s.place.as_str()).filter(|p| !p.is_empty()),
+        since: s.since.as_ref().and_then(instant),
+        updated: instant(&s.updated_at).unwrap_or(now),
+    });
+    let updated = issue
+        .and_then(|i| instant(&i.updated))
+        .into_iter()
+        .chain(session.and_then(|s| instant(&s.updated_at)))
+        .chain(std::iter::once(room.created_at))
+        .max()
+        .unwrap_or(now);
+    let parked = issue.is_some_and(|i| is_issue_parked(i, now));
+    supervise::project_thread(
+        tree,
+        &ThreadProjectionInput {
+            room_id: room.id,
+            task: task_input,
+            session: session_input,
+            agent_id,
+            archived: room.archived_at.is_some()
+                || issue.is_some_and(|i| i.section == Some(TaskState::Archived)),
+            parked,
+            has_pending_approval,
+            room_busy,
+            has_tool_step,
+            doing: room_doing,
+            last_message,
+            replies,
+            updated,
+        },
+        now,
+    )
+}
+
 fn is_issue_active_runner(issue: &Issue) -> bool {
     let Some(live) = issue.live.as_ref() else {
         return false;
@@ -134,6 +287,10 @@ pub(crate) fn project_issue(
         status: issue.status.as_str(),
         live_state: live.map(|l| l.state.as_str()),
         archived: issue.section == Some(TaskState::Archived),
+        parked: is_issue_parked(issue, now),
+        has_pending_approval: false,
+        room_busy: false,
+        has_tool_step: false,
         assistant: issue.owner == ASSISTANT,
         agent_id,
         plan,
@@ -181,6 +338,8 @@ pub(crate) fn apply_issue_projection(
         live.drawer_lead = projection.drawer_lead;
         live.status_label = Some(projection.status_label);
         live.status_summary = Some(projection.status_summary);
+        live.thread_status = Some(api_thread_status(projection.thread_status));
+        live.execution_activity = Some(api_execution_activity(projection.execution_activity));
     }
 }
 
@@ -197,10 +356,16 @@ pub(crate) fn apply_anchor_projection(
         && live.thread_group.is_some()
         && live.surface.is_some()
         && live.status_summary.is_some()
+        && live.thread_status.is_some()
+        && live.execution_activity.is_some()
     {
         anchor.thread_group.clone_from(&live.thread_group);
         anchor.surface.clone_from(&live.surface);
         anchor.status_summary.clone_from(&live.status_summary);
+        anchor.thread_status.clone_from(&live.thread_status);
+        anchor
+            .execution_activity
+            .clone_from(&live.execution_activity);
         return;
     }
     let projection = if let Some(issue) = issue {
@@ -217,6 +382,10 @@ pub(crate) fn apply_anchor_projection(
             status: anchor.status.as_str(),
             live_state: anchor.live.as_ref().map(api::task_live::LiveState::as_str),
             archived: false,
+            parked: false,
+            has_pending_approval: false,
+            room_busy: false,
+            has_tool_step: false,
             assistant: true,
             agent_id: None,
             plan,
@@ -242,6 +411,8 @@ pub(crate) fn apply_anchor_projection(
     anchor.thread_group = Some(api_thread_group(projection.thread_group));
     anchor.surface = Some(api_surface(projection.surface));
     anchor.status_summary = Some(projection.status_summary);
+    anchor.thread_status = Some(api_thread_status(projection.thread_status));
+    anchor.execution_activity = Some(api_execution_activity(projection.execution_activity));
 }
 
 /// An instant the contract wrote.
@@ -319,6 +490,7 @@ fn task_work(issue: &Issue, tree: &RoomTree, rooms: &[Room], now: Timestamp) -> 
             issue.channel_id.map(room_from_api),
             project_room(rooms, issue.pid.map(api::ids::ProjectId::get)),
         ),
+        thread_room: issue.thread_room.map(room_from_api),
         state: rule::task_state(&facts, now),
         assistant: facts.assistant,
         worker: run.is_some_and(|r| r.worker),
@@ -350,6 +522,7 @@ fn session_work(session: &RunnerSession, tree: &RoomTree, now: Timestamp) -> Ses
         place: session.place.clone(),
         title: session.title.clone(),
         room: tree.root_room(room),
+        thread_room: session.thread_room.map(room_from_api),
         tasks: session.tasks.iter().copied().map(task_from_api).collect(),
         direct: session.direct,
         state: session_state(session),
@@ -387,6 +560,9 @@ fn to_api(e: rule::Execution, projection: LiveWorkProjection) -> Execution {
         drawer_lead: projection.drawer_lead,
         status_label: Some(projection.status_label),
         status_summary: Some(projection.status_summary),
+        thread_id: e.thread_room.map(room_to_api),
+        thread_status: Some(api_thread_status(projection.thread_status)),
+        execution_activity: Some(api_execution_activity(projection.execution_activity)),
     }
 }
 
@@ -763,6 +939,8 @@ mod tests {
             thread_group: None,
             surface: None,
             status_summary: None,
+            thread_status: None,
+            execution_activity: None,
         };
         apply_anchor_projection(&tree, &name_to_id, &mut anchor, Some(&waiting), now());
         assert_eq!(anchor.thread_group, Some(ThreadGroup::Waiting));

@@ -492,6 +492,8 @@ fn bare_task_live(state: api::task_live::LiveState) -> api::task_live::TaskLive 
         drawer_lead: None,
         status_label: None,
         status_summary: None,
+        thread_status: None,
+        execution_activity: None,
     }
 }
 
@@ -2006,6 +2008,50 @@ impl TaskService {
     /// [`TaskError`].
     pub async fn ensure_all_scopes(&self) -> Result<usize, TaskError> {
         Ok(self.tasks.ensure_all_threads(self.now()).await?)
+    }
+
+    /// Ensures task `id` owns a bounded Thread room, returning it when present.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskError::Refused`] or [`TaskError::Db`].
+    pub(crate) async fn ensure_thread_room(
+        &self,
+        id: TaskId,
+    ) -> Result<Option<opensecond_core::room::Room>, TaskError> {
+        self.tasks.ensure_thread(id, self.now()).await?;
+        Ok(self.rooms.of_task(id).await?)
+    }
+
+    /// Reads the raw domain [`Task`] record for `id`, if it exists.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskError::Db`].
+    pub(crate) async fn get_task_row(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
+        Ok(self.tasks.get(id).await?)
+    }
+
+    /// Underlying task store for atomic thread creation inside `CanonicalThreadService`.
+    pub(crate) fn store(&self) -> &TaskStore {
+        &self.tasks
+    }
+
+    /// Shapes the given tasks (by id) into [`api::tasks::Issue`] rows.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskError::Db`].
+    pub(crate) async fn issues_for(
+        &self,
+        ids: &[TaskId],
+    ) -> Result<Vec<api::tasks::Issue>, TaskError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = self.tasks.many(ids).await?;
+        let family = self.tasks.family().await?;
+        self.shape_with(&rows, None, &family).await
     }
 
     /// A task with everything its page shows.

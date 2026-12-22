@@ -91,6 +91,7 @@ mod session;
 mod setup;
 pub mod sse;
 mod task_views;
+mod threads;
 pub mod transport;
 mod upload;
 mod working;

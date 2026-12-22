@@ -153,6 +153,8 @@ fn message_and_room_wire_shapes_stay_compatible() {
         thread_group: None,
         surface: None,
         status_summary: None,
+        thread_status: None,
+        execution_activity: None,
     };
     assert_eq!(summary.summary_line(), "↳ Empty plan · todo · 0 replies");
 

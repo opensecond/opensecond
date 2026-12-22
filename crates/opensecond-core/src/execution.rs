@@ -12,6 +12,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::RoomId;
 pub use crate::durable::{FencedTaskClaim, TaskClaimRegistry};
+pub use crate::supervise::{ExecutionActivity, ThreadStatus};
 use crate::task::TaskId;
 use crate::task::wire::{RUNNER_SESSION_PREFIX, WORKER_SESSION_PREFIX};
 use crate::tree::RoomTree;
@@ -288,6 +289,8 @@ pub struct TaskWork {
     pub parent: Option<TaskId>,
     /// The room it belongs to ([`task_room`]).
     pub room: RoomId,
+    /// The bounded Thread room backing this task, when one exists.
+    pub thread_room: Option<RoomId>,
     /// Where its work stands ([`task_state`]); `None`: nothing live, kept so a session linked
     /// to it is shown under its title.
     pub state: Option<ExecutionState>,
@@ -326,6 +329,8 @@ pub struct SessionWork {
     pub title: String,
     /// The room it belongs to (its thread's host room, else its own).
     pub room: RoomId,
+    /// The bounded Thread room this lease is attached to, when known.
+    pub thread_room: Option<RoomId>,
     /// The tasks it works on.
     pub tasks: Vec<TaskId>,
     /// The person's own.
@@ -335,6 +340,45 @@ pub struct SessionWork {
     /// What it is doing now.
     pub doing: Option<String>,
     /// Since when its turn runs.
+    pub since: Option<Timestamp>,
+    /// When it last changed.
+    pub updated: Timestamp,
+}
+
+/// A bounded Thread room entry, for [`unify_threads`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoundedThreadWork {
+    /// Its bounded Thread room id.
+    pub room_id: RoomId,
+    /// Its host Channel room id.
+    pub host_room: RoomId,
+    /// Optional attached backing task id.
+    pub task: Option<TaskId>,
+    /// Optional legacy task key.
+    pub key: Option<String>,
+    /// Optional parent task id for family folding.
+    pub parent: Option<TaskId>,
+    /// Its title.
+    pub title: String,
+    /// Where its work stands; `None`: nothing live unless an active lease folds in.
+    pub state: Option<ExecutionState>,
+    /// Whether the thread belongs to the assistant.
+    pub assistant: bool,
+    /// Whether its live run is a worker's.
+    pub worker: bool,
+    /// The session of its live run (`r-…`, `w-…`).
+    pub session: Option<String>,
+    /// The machine of its live run.
+    pub machine: Option<String>,
+    /// That machine in words.
+    pub place: Option<String>,
+    /// Its plan's current step.
+    pub step: Option<String>,
+    /// What its run is doing now.
+    pub doing: Option<String>,
+    /// Its plan's steps done and counted.
+    pub plan: Option<(u32, u32)>,
+    /// Since when its state holds.
     pub since: Option<Timestamp>,
     /// When it last changed.
     pub updated: Timestamp,
@@ -353,6 +397,8 @@ pub struct Execution {
     pub task: Option<TaskId>,
     /// Its task's key.
     pub key: Option<String>,
+    /// The bounded Thread room backing this entry, when known.
+    pub thread_room: Option<RoomId>,
     /// The session doing it (`r-…`, `w-…`), when one is.
     pub session: Option<String>,
     /// The room it belongs to.
@@ -392,6 +438,44 @@ fn task_policy(task: &TaskWork) -> ExecutionPolicy {
     }
 }
 
+/// A bounded Thread entry, and whether it shows on its own (a thread with no live state shows
+/// only once an active lease folds into it).
+fn bounded_thread_entry(t: BoundedThreadWork) -> (Execution, bool) {
+    let policy = match t.session.as_deref() {
+        _ if t.worker => ExecutionPolicy::Guarded,
+        Some(session) if session.starts_with(RUNNER_SESSION_PREFIX) => ExecutionPolicy::Coding,
+        Some(session) if session.starts_with(WORKER_SESSION_PREFIX) => ExecutionPolicy::Guarded,
+        _ if t.assistant => ExecutionPolicy::Guarded,
+        _ => ExecutionPolicy::Direct,
+    };
+    let shown = t.state.is_some();
+    let step = some_text(t.step.as_deref()).or_else(|| some_text(t.doing.as_deref()));
+    let id = t.task.map_or_else(
+        || format!("thread:{}", t.room_id.get()),
+        |task| format!("task:{}", task.get()),
+    );
+    (
+        Execution {
+            id,
+            policy,
+            state: t.state.unwrap_or(ExecutionState::Finished),
+            task: t.task,
+            key: t.key,
+            thread_room: Some(t.room_id),
+            session: t.session,
+            room: t.host_room,
+            title: t.title,
+            step,
+            machine: t.machine,
+            place: t.place,
+            plan: t.plan.filter(|(_, total)| *total > 0),
+            since: t.since,
+            updated: t.updated,
+        },
+        shown,
+    )
+}
+
 /// A task's entry, and whether it shows on its own (a task with no live state shows only once a
 /// session folds into it).
 fn task_entry(t: TaskWork) -> (Execution, bool) {
@@ -405,6 +489,7 @@ fn task_entry(t: TaskWork) -> (Execution, bool) {
             state: t.state.unwrap_or(ExecutionState::Finished),
             task: Some(t.task),
             key: Some(t.key),
+            thread_room: t.thread_room,
             session: t.session,
             room: t.room,
             title: t.title,
@@ -455,6 +540,7 @@ fn session_entry(s: SessionWork, state: ExecutionState) -> Execution {
         state,
         task: s.tasks.first().copied(),
         key: None,
+        thread_room: s.thread_room,
         step: some_text(s.doing.as_deref()),
         session: Some(s.id),
         room: s.room,
@@ -465,6 +551,63 @@ fn session_entry(s: SessionWork, state: ExecutionState) -> Execution {
         since: s.since,
         updated: s.updated,
     }
+}
+
+fn fold_and_sort(mut out: Vec<(Execution, bool)>, leases: Vec<SessionWork>) -> Vec<Execution> {
+    let mut seen: Vec<String> = Vec::new();
+    for s in leases {
+        let Some(state) = s.state else { continue };
+        if seen.contains(&s.id) {
+            continue;
+        }
+        seen.push(s.id.clone());
+        let at = s
+            .thread_room
+            .and_then(|room| out.iter().position(|(e, _)| e.thread_room == Some(room)))
+            .or_else(|| {
+                s.tasks
+                    .iter()
+                    .find_map(|task| out.iter().position(|(e, _)| e.task == Some(*task)))
+            });
+        match at.and_then(|at| out.get_mut(at)) {
+            Some((entry, shown)) => fold(entry, shown, s, state),
+            None => out.push((session_entry(s, state), true)),
+        }
+    }
+    let mut out: Vec<Execution> = out
+        .into_iter()
+        .filter_map(|(e, shown)| shown.then_some(e))
+        .collect();
+    out.sort_by(|a, b| {
+        a.state
+            .rank()
+            .cmp(&b.state.rank())
+            .then(b.updated.cmp(&a.updated))
+    });
+    out
+}
+
+/// Converged projection over bounded Thread `rooms` and active execution leases.
+///
+/// Matches each lease to a Thread first by `thread_room`, falling back to linked `tasks` during
+/// the compatibility window. Keeps parent/child family folding and canonical sort order.
+#[must_use]
+pub fn unify_threads(threads: Vec<BoundedThreadWork>, leases: Vec<SessionWork>) -> Vec<Execution> {
+    let listed: Vec<(TaskId, ExecutionState)> =
+        threads.iter().filter_map(|t| t.task.zip(t.state)).collect();
+    let folded = |t: &BoundedThreadWork| {
+        t.parent.is_some_and(|p| {
+            listed.iter().any(|(id, parent)| {
+                *id == p && (parent.is_live() || !t.state.is_some_and(ExecutionState::is_live))
+            })
+        })
+    };
+    let out: Vec<(Execution, bool)> = threads
+        .into_iter()
+        .filter(|t| !folded(t))
+        .map(bounded_thread_entry)
+        .collect();
+    fold_and_sort(out, leases)
 }
 
 /// Everything going on, one entry per piece of work: each task with a live state
@@ -487,38 +630,12 @@ pub fn unify(tasks: Vec<TaskWork>, sessions: Vec<SessionWork>) -> Vec<Execution>
             })
         })
     };
-    let mut out: Vec<(Execution, bool)> = tasks
+    let out: Vec<(Execution, bool)> = tasks
         .into_iter()
         .filter(|t| !folded(t))
         .map(task_entry)
         .collect();
-    let mut seen: Vec<String> = Vec::new();
-    for s in sessions {
-        let Some(state) = s.state else { continue };
-        if seen.contains(&s.id) {
-            continue;
-        }
-        seen.push(s.id.clone());
-        let at = s
-            .tasks
-            .iter()
-            .find_map(|task| out.iter().position(|(e, _)| e.task == Some(*task)));
-        match at.and_then(|at| out.get_mut(at)) {
-            Some((entry, shown)) => fold(entry, shown, s, state),
-            None => out.push((session_entry(s, state), true)),
-        }
-    }
-    let mut out: Vec<Execution> = out
-        .into_iter()
-        .filter_map(|(e, shown)| shown.then_some(e))
-        .collect();
-    out.sort_by(|a, b| {
-        a.state
-            .rank()
-            .cmp(&b.state.rank())
-            .then(b.updated.cmp(&a.updated))
-    });
-    out
+    fold_and_sort(out, sessions)
 }
 
 #[cfg(test)]
@@ -551,6 +668,7 @@ mod tests {
             title: format!("Task {id}"),
             parent: None,
             room: RoomId::MAIN,
+            thread_room: None,
             state,
             assistant: true,
             worker: false,
@@ -572,6 +690,7 @@ mod tests {
             place: "Linux PC".to_owned(),
             title: format!("Session {id}"),
             room: RoomId::new(7),
+            thread_room: None,
             tasks: tasks.iter().copied().map(TaskId::new).collect(),
             direct: false,
             state,
@@ -851,5 +970,63 @@ mod tests {
             "a subtask at work under a parent that only waits shows"
         );
         assert_eq!(list[0].id, "task:8");
+    }
+
+    #[test]
+    fn unify_threads_matches_by_room_id_first_then_task_fallback() {
+        let room_thread = BoundedThreadWork {
+            room_id: RoomId::new(40),
+            host_room: RoomId::new(2),
+            task: None,
+            key: None,
+            parent: None,
+            title: "Design discussion".to_owned(),
+            state: None,
+            assistant: true,
+            worker: false,
+            session: None,
+            machine: None,
+            place: None,
+            step: None,
+            doing: None,
+            plan: None,
+            since: None,
+            updated: at(10),
+        };
+        let task_thread = BoundedThreadWork {
+            room_id: RoomId::new(41),
+            host_room: RoomId::new(2),
+            task: Some(TaskId::new(9)),
+            key: Some("T-9".to_owned()),
+            parent: None,
+            title: "Build API".to_owned(),
+            state: Some(ExecutionState::Waiting),
+            assistant: true,
+            worker: false,
+            session: None,
+            machine: None,
+            place: None,
+            step: None,
+            doing: None,
+            plan: Some((1, 3)),
+            since: None,
+            updated: at(20),
+        };
+        let mut by_room = session("r-room", &[], Some(ExecutionState::Running));
+        by_room.thread_room = Some(RoomId::new(40));
+        let by_task = session("r-task", &[9], Some(ExecutionState::Running));
+
+        let list = unify_threads(vec![room_thread, task_thread], vec![by_room, by_task]);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].id, "thread:40");
+        assert_eq!(list[0].thread_room, Some(RoomId::new(40)));
+        assert_eq!(list[0].room, RoomId::new(2));
+        assert_eq!(list[0].state, ExecutionState::Running);
+        assert_eq!(list[0].policy, ExecutionPolicy::Coding);
+
+        assert_eq!(list[1].id, "task:9");
+        assert_eq!(list[1].thread_room, Some(RoomId::new(41)));
+        assert_eq!(list[1].state, ExecutionState::Waiting);
+        assert_eq!(list[1].session.as_deref(), Some("r-task"));
     }
 }

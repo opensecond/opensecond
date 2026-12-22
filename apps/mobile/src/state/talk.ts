@@ -1,6 +1,6 @@
 import { createStore } from "zustand/vanilla";
 import type { ChatFile, ChatMsg, ChatQuote, OpenSecondApi } from "@/api";
-import { ApiError } from "@/api";
+import { ApiError, isUnsupportedThreadRoute } from "@/api";
 import { MAX_REPLY_QUOTES, quotesToWire } from "@/features/chat/quoteSelection";
 
 /** Your message on its way, until the room's chat has it, with the line under it. */
@@ -88,11 +88,23 @@ export function createTalkStore({ api, chat, onSent, lostMs = 45_000 }: TalkDeps
         }, lostMs);
         try {
           const quoteWire = quotesToWire(sent.quotes);
-          // A Task's or Thread's Scope too: the server routes it (its Scope's own turn, or the task's run or worker),
-          // so the message lands in its conversation like any Channel's.
-          const reply = await api.chat.talk({ text, files: sent.files, room, ...quoteWire });
-          // Queued behind the running turn, it shows in the tray, not as a bubble, until its turn starts.
-          const started = reply.started && reply.queued === undefined;
+          // A Task's or Thread's Scope goes through `/api/threads/{id}/messages` so the server routes
+          // room turn vs active worker vs runner session seamlessly; falls back to `/api/talk` on older servers.
+          let started = false;
+          if (draft.isThread && typeof api.threads?.sendMessage === "function") {
+            try {
+              const threadReply = await api.threads.sendMessage(room, { text, files: sent.files, ...quoteWire });
+              started = threadReply.started && !threadReply.queued;
+            } catch (cause) {
+              if (!isUnsupportedThreadRoute(cause)) throw cause;
+              const reply = await api.chat.talk({ text, files: sent.files, room, ...quoteWire });
+              started = reply.started && reply.queued === undefined;
+            }
+          } else {
+            const reply = await api.chat.talk({ text, files: sent.files, room, ...quoteWire });
+            // Queued behind the running turn, it shows in the tray, not as a bubble, until its turn starts.
+            started = reply.started && reply.queued === undefined;
+          }
           if (!started) update(room, sent, null);
         } catch (cause) {
           const reason = cause instanceof ApiError && !cause.unreachable ? cause.message : "can't reach OpenSecond";

@@ -898,6 +898,27 @@ pub const SCREEN_SESSION_TAKEOVER: &str = "/api/screen/sessions/{id}/takeover";
 /// [`crate::live_screen::ScreenControlActionResponse`]). A signed-in device only.
 pub const SCREEN_SESSION_HANDBACK: &str = "/api/screen/sessions/{id}/handback";
 
+/// `GET`: list unified Threads with Space/Channel/status/activity filters
+/// ([`crate::canonical_threads::ThreadListQuery`] →
+/// [`crate::canonical_threads::ThreadListResponse`]);
+/// `POST`: open a new unified Thread anchored to a Channel/Space
+/// ([`crate::canonical_threads::CreateThreadRequest`] →
+/// [`crate::canonical_threads::ThreadDetail`]).
+pub const THREADS: &str = "/api/threads";
+/// `GET`: read one unified Thread detail ([`crate::canonical_threads::ThreadDetail`]);
+/// `PATCH`: update title, status, pin, parked date, brief, or start/stop execution
+/// ([`crate::canonical_threads::UpdateThreadRequest`] →
+/// [`crate::canonical_threads::ThreadDetail`]).
+pub const THREAD: &str = "/api/threads/{id}";
+/// `POST`: send a message or steering instruction to a unified Thread
+/// ([`crate::canonical_threads::SendThreadMessageRequest`] →
+/// [`crate::canonical_threads::SendThreadMessageReply`]).
+pub const THREAD_MESSAGES: &str = "/api/threads/{id}/messages";
+/// `PATCH`: update a Thread's attached work facet
+/// ([`crate::canonical_threads::UpdateThreadWorkRequest`] →
+/// [`crate::canonical_threads::ThreadDetail`]).
+pub const THREAD_WORK: &str = "/api/threads/{id}/work";
+
 /// [`AGENT`] for agent `id`.
 #[must_use]
 pub fn agent(id: &crate::ids::ConfiguredAgentId) -> String {
@@ -1104,4 +1125,22 @@ pub fn screen_session_takeover(id: &str) -> String {
 #[must_use]
 pub fn screen_session_handback(id: &str) -> String {
     format!("{SCREEN_SESSIONS}/{id}/handback")
+}
+
+/// [`THREAD`] for thread reference `id`.
+#[must_use]
+pub fn thread(id: &str) -> String {
+    format!("{THREADS}/{id}")
+}
+
+/// [`THREAD_MESSAGES`] for thread reference `id`.
+#[must_use]
+pub fn thread_messages(id: &str) -> String {
+    format!("{THREADS}/{id}/messages")
+}
+
+/// [`THREAD_WORK`] for thread reference `id`.
+#[must_use]
+pub fn thread_work(id: &str) -> String {
+    format!("{THREADS}/{id}/work")
 }

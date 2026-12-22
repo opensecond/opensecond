@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Approval, Issue, OpenSecondState, TaskPage, ThreadMeta } from "@/api";
-import { buildThreadPillSummary, resolveThreadLiveScreen, threadWaitingApproval } from "./threadSecondScreen";
+import type { Approval, Issue, OpenSecondState, TaskPage, ThreadDetail, ThreadMeta } from "@/api";
+import { buildThreadPillSummary, resolveThreadLiveScreen, threadDetailToTaskPage, threadWaitingApproval } from "./threadSecondScreen";
 
 const thread: ThreadMeta = { room: 40, task: 12, parent: 2, parentName: "Launch", anchor: 9, running: true };
 
@@ -118,5 +118,60 @@ describe("buildThreadPillSummary", () => {
     expect(summary.prLinks).toHaveLength(1);
     expect(summary.waitingDecision?.question).toBe("Ship now?");
     expect(summary.liveScreen).toEqual({ kind: "browser", label: "Live screen" });
+  });
+
+  it("hydrates canonical ThreadDetail into pill summary and TaskPage metadata", () => {
+    const detail = {
+      id: 40,
+      handle: "thread-40",
+      title: "Canonical thread",
+      spaceId: 1,
+      channelId: 2,
+      status: "needs_you",
+      activity: "waiting_input",
+      threadGroup: "waiting",
+      threadState: "waiting",
+      surface: "needs_you",
+      statusLabel: "Needs you",
+      statusSummary: "Waiting on your choice",
+      unread: 0,
+      replies: 2,
+      createdAt: "2026-12-22T09:00:00Z",
+      updatedAt: "2026-12-22T10:00:00Z",
+      messages: [],
+      earlier: false,
+      work: {
+        taskId: 12,
+        key: "E-12",
+        brief: "Ship it cleanly",
+        owner: "assistant",
+        priority: 1,
+        taskStatus: "waiting",
+        decision: { question: "Pick target?", options: ["Prod", "Stage"] },
+      },
+      plan: {
+        summary: { done: 1, total: 2 },
+        steps: [
+          { id: 1, title: "Draft", state: "done", updated: "2026-12-22T09:10:00Z" },
+          { id: 2, title: "Deploy", state: "doing", updated: "2026-12-22T09:20:00Z" },
+        ],
+      },
+      links: [{ kind: "pr", ref: "https://github.com/opensecond/opensecond/pull/102", title: "PR #102" }],
+      approvals: [{ id: 9, state: "pending", waitsOnOwner: true, task: 12, agent: "main", createdAt: "2026-12-22T10:00:00Z" }],
+    } as unknown as ThreadDetail;
+
+    const page = threadDetailToTaskPage(detail);
+    expect(page.id).toBe(12);
+    expect(page.body).toBe("Ship it cleanly");
+    expect(page.live?.threadStatus).toBe("needs_you");
+    expect(page.live?.executionActivity).toBe("waiting_input");
+
+    const summary = buildThreadPillSummary({ thread, detail, handoff: null });
+    expect(summary.state).toBe("waiting");
+    expect(summary.planDone).toBe(1);
+    expect(summary.planTotal).toBe(2);
+    expect(summary.prLinks).toHaveLength(1);
+    expect(summary.waitingDecision?.question).toBe("Pick target?");
+    expect(summary.waitingApproval?.id).toBe(9);
   });
 });

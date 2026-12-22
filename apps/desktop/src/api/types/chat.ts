@@ -23,6 +23,7 @@ export interface RollupMeta {
 }
 
 import type { AttentionSurface, CanonicalThreadGroup } from "./sessions.ts";
+import type { ExecutionActivity, ThreadStatus } from "./threads.ts";
 
 export interface AnchorThread {
   room: number;
@@ -39,6 +40,8 @@ export interface AnchorThread {
   threadGroup?: CanonicalThreadGroup | null;
   surface?: AttentionSurface | null;
   statusSummary?: string | null;
+  threadStatus?: ThreadStatus | null;
+  executionActivity?: ExecutionActivity | null;
 }
 
 export interface ThreadMeta {

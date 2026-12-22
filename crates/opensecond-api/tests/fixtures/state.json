@@ -356,7 +356,7 @@
   ],
   "apiVersion": 1,
   "minApiVersion": 1,
-  "features": ["scope_rosters", "intake_privacy", "browser_handback_unclaimed", "agent_brain_roles", "live_activities", "cloud_vm", "live_screen"],
+  "features": ["scope_rosters", "intake_privacy", "browser_handback_unclaimed", "agent_brain_roles", "live_activities", "cloud_vm", "live_screen", "canonical_threads"],
   "cloudVms": {
     "total": 1,
     "running": 1,

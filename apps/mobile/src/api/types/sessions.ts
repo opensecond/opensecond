@@ -69,6 +69,10 @@ export type CanonicalThreadState = "running" | "waiting" | "ready" | "done" | "f
 
 export type AttentionSurface = "needs_you" | "home_direct" | "team_drawer" | (string & {});
 
+export type ThreadStatus = "active" | "needs_you" | "done" | "parked" | "archived" | (string & {});
+
+export type ExecutionActivity = "idle" | "thinking" | "running_tools" | "waiting_input" | "error" | (string & {});
+
 /** One piece of work going on, waiting on you, or just finished (state.executions, ADR 0044). */
 export interface Execution {
   /** `task:<id>`, or `session:<id>` for a session no listed task covers. */
@@ -104,6 +108,12 @@ export interface Execution {
   statusLabel?: string | null;
   /** Canonical single-line status summary. Absent on older servers. */
   statusSummary?: string | null;
+  /** Canonical thread room id when tracked. Absent on older servers. */
+  threadId?: number | null;
+  /** Canonical unified thread lifecycle status. Absent on older servers. */
+  threadStatus?: ThreadStatus | null;
+  /** Canonical runtime execution activity. Absent on older servers. */
+  executionActivity?: ExecutionActivity | null;
 }
 
 export interface AgentNow {
