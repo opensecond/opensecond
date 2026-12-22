@@ -30,7 +30,12 @@ pub mod tools;
 pub use asks::{AskResolver, TaskClosed, WaitingAsk};
 pub use context::{PluginContext, PluginContextBuilder};
 pub use error::PluginError;
-pub use events::{EventPublisher, KernelEventPublisher, PluginEvent};
+pub use events::{
+    BudgetBrakeEvent, DelegationRolledUpEvent, DelegationTerminalCounts, EventPublisher,
+    KERNEL_PLUGIN_ID, KernelEventPublisher, PluginEvent, TOPIC_BUDGET_BRAKE,
+    TOPIC_DELEGATION_ROLLED_UP, TOPIC_THREAD_ASSIGNED, TOPIC_THREAD_DELEGATED, ThreadAssignedEvent,
+    ThreadDelegatedEvent,
+};
 pub use grounding::{
     GroundingClaim, GroundingKey, GroundingMention, GroundingPacket, GroundingPolarity,
     GroundingSource, Speaker,

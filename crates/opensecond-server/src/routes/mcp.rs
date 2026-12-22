@@ -259,6 +259,11 @@ pub(super) async fn reply_flat(body: &[u8], tools: &ToolSet, ctx: &ToolContext) 
             (StatusCode::OK, Json(reply)).into_response()
         }
         Answer::Unreadable(reply) => (StatusCode::BAD_REQUEST, Json(reply)).into_response(),
+        Answer::Forbidden { code, message } => (
+            StatusCode::FORBIDDEN,
+            Json(ErrorBody::with_code(message, code)),
+        )
+            .into_response(),
         Answer::Accepted => StatusCode::ACCEPTED.into_response(),
     }
 }
@@ -604,6 +609,11 @@ async fn reply(body: &[u8], tools: &ToolSet, ctx: &ToolContext) -> Response {
     match mcp::answer(body, tools, ctx).await {
         Answer::Reply(reply) => (StatusCode::OK, Json(reply)).into_response(),
         Answer::Unreadable(reply) => (StatusCode::BAD_REQUEST, Json(reply)).into_response(),
+        Answer::Forbidden { code, message } => (
+            StatusCode::FORBIDDEN,
+            Json(ErrorBody::with_code(message, code)),
+        )
+            .into_response(),
         Answer::Accepted => StatusCode::ACCEPTED.into_response(),
     }
 }

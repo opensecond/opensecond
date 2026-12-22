@@ -3,10 +3,6 @@
     clippy::unused_async_trait_impl,
     reason = "SeaORM's model macro writes loaders that await nothing for a table without relations"
 )]
-#![expect(
-    dead_code,
-    reason = "schema entity added with the PR 1 migration; consumed by the delegation budget ledger"
-)]
 
 use sea_orm::entity::prelude::*;
 

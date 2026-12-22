@@ -21,6 +21,7 @@ mod clock;
 pub mod cloud_vm;
 pub mod compute;
 pub mod dark;
+pub mod delegation;
 mod device;
 pub mod durable;
 mod etag;

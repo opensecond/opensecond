@@ -5,6 +5,10 @@ use opensecond_api::canonical_threads::{
     SendThreadMessageRequest, ThreadDetail, ThreadListQuery, ThreadListResponse,
     UpdateThreadRequest, UpdateThreadWorkRequest,
 };
+use opensecond_api::delegation::{
+    CancelDelegationRequest, CancelDelegationResponse, DelegateThreadRequest,
+    DelegateThreadResponse, DelegationGroupListResponse,
+};
 use opensecond_api::paths;
 
 use crate::exchange;
@@ -94,5 +98,41 @@ impl Client {
         request: &AssignThreadRequest,
     ) -> Result<AssignThreadResponse, Error> {
         exchange::json(self.post(&paths::thread_assign(id), request)?)
+    }
+
+    /// Fans out delegated child Threads under `id` (`POST /api/threads/{id}/delegate`).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Status`] 400/403/404/409/422; [`Error::SignInRequired`], the transport's and
+    /// decoding errors.
+    pub fn thread_delegate(
+        &self,
+        id: &str,
+        request: &DelegateThreadRequest,
+    ) -> Result<DelegateThreadResponse, Error> {
+        exchange::json(self.post(&paths::thread_delegate(id), request)?)
+    }
+
+    /// Lists delegation groups created under `id` (`GET /api/threads/{id}/delegations`).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Status`] 400/404; [`Error::SignInRequired`], the transport's and decoding errors.
+    pub fn list_delegations(&self, id: &str) -> Result<DelegationGroupListResponse, Error> {
+        exchange::json(self.get(&paths::thread_delegations(id), "")?)
+    }
+
+    /// Cancels delegated work under `id` (`POST /api/threads/{id}/delegation/cancel`).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Status`] 400/404; [`Error::SignInRequired`], the transport's and decoding errors.
+    pub fn cancel_delegation(
+        &self,
+        id: &str,
+        request: &CancelDelegationRequest,
+    ) -> Result<CancelDelegationResponse, Error> {
+        exchange::json(self.post(&paths::thread_cancel_delegation(id), request)?)
     }
 }

@@ -232,6 +232,9 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     if let Err(err) = state.execution_tokens().hydrate_from_db().await {
         tracing::warn!(%err, "failed to hydrate execution token leases");
     }
+    if let Err(err) = state.delegation().sweep_recovery().await {
+        tracing::warn!(%err, "initial delegation recovery sweep failed");
+    }
     state.plugins().boot().await?;
     let bridging = bridge.map(|bridge| {
         let stopping = state.stopping().clone();
@@ -326,6 +329,12 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
             .approvals()
             .clone()
             .keep_expiring(APPROVALS_TICK, state.stopping().clone()),
+    );
+    let sweeping_delegations = tokio::spawn(
+        state
+            .delegation()
+            .clone()
+            .keep_sweeping(Duration::from_secs(15), state.stopping().clone()),
     );
     let live_ticks = tokio::spawn(
         state
@@ -448,6 +457,7 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     live_activities.abort();
     keeping_folder.abort();
     expiring.abort();
+    sweeping_delegations.abort();
     working.abort();
     collecting.abort();
     huts_reconnect.abort();

@@ -147,6 +147,11 @@ pub(super) async fn mcp_external(
             (StatusCode::OK, Json(reply)).into_response()
         }
         Answer::Unreadable(reply) => (StatusCode::BAD_REQUEST, Json(reply)).into_response(),
+        Answer::Forbidden { code, message } => (
+            StatusCode::FORBIDDEN,
+            Json(ErrorBody::with_code(message, code)),
+        )
+            .into_response(),
         Answer::Accepted => StatusCode::ACCEPTED.into_response(),
     }
 }

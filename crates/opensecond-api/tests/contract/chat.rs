@@ -178,6 +178,10 @@ fn sample_decision_block() -> opensecond_api::chat::DecisionCardBlock {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "declarative fixture listing every MessageBlock variant"
+)]
 fn sample_message_blocks() -> Vec<opensecond_api::chat::MessageBlock> {
     use opensecond_api::chat::MessageBlock;
     use opensecond_api::ids::TaskId;
@@ -275,6 +279,26 @@ fn sample_message_blocks() -> Vec<opensecond_api::chat::MessageBlock> {
         }),
         MessageBlock::AccountPicker(Box::new(sample_account_picker_block())),
         MessageBlock::Decision(Box::new(sample_decision_block())),
+        MessageBlock::DelegationGroup(Box::new(opensecond_api::delegation::DelegationGroupBlock {
+            group_id: "grp-1".to_owned(),
+            parent_thread_id: RoomId::new(10),
+            summary_title: Some("Parallel batch".to_owned()),
+            rollup_policy: opensecond_api::delegation::RollupPolicy::OnAllSiblingsTerminal,
+            completed: 1,
+            failed: 0,
+            canceled: 0,
+            total: 1,
+            children: vec![opensecond_api::delegation::DelegationGroupBlockChild {
+                thread_id: RoomId::new(11),
+                title: "Child A".to_owned(),
+                assignee_agent_id: Some(opensecond_api::ids::ConfiguredAgentId::new("coder")),
+                state: opensecond_api::delegation::DelegationState::Completed,
+                depth: 1,
+                fence_token: 1,
+                budget_allocated_cents: Some(250),
+                budget_spent_cents: 120,
+            }],
+        })),
         MessageBlock::Unknown {
             kind: "future_card".to_owned(),
             payload: json!({ "version": 2, "items": [1, 2] }),
@@ -314,6 +338,6 @@ fn chat_message_blocks_round_trip_all_variants_and_unknown_fallback() {
         ..msg_empty
     };
     let encoded = serde_json::to_value(&msg_with_blocks).unwrap();
-    assert_eq!(encoded["blocks"].as_array().unwrap().len(), 10);
+    assert_eq!(encoded["blocks"].as_array().unwrap().len(), 11);
     assert_eq!(from_value::<ChatMessage>(encoded), msg_with_blocks);
 }

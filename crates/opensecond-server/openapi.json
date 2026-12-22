@@ -11793,6 +11793,257 @@
         ]
       }
     },
+    "/api/threads/{id}/delegate": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Fans out delegated child Threads under a bounded parent Thread (human-owner HTTP call,\npermitting `allowReentry: true`).",
+        "operationId": "delegate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical parent thread id, handle, or legacy task ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DelegateThreadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Delegated child Threads created atomically",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelegateThreadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread ref, empty batch, or invalid dependsOn index",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Target agent disabled, principal boundary denied, or roster containment denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Parent thread or target agent not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Delegation cycle or illegal parent transition",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Fan-out, depth, direct-children, subtree, or budget limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/delegations": {
+      "get": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Lists all delegation groups created under a bounded parent Thread.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical parent thread id, handle, or legacy task ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Delegation groups for this thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelegationGroupListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/delegation/cancel": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Cancels delegated work (`single` or reverse-topological `cascade`), bumping fences,\nwithdrawing open approvals on old fences, refunding holds, and invoking `LeaseRevoker`s.",
+        "operationId": "cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical target thread id, handle, or legacy task ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelDelegationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Delegated work canceled atomically",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelDelegationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread id or request payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/tasks": {
       "get": {
         "tags": [
@@ -29785,6 +30036,64 @@
           }
         }
       },
+      "CancelDelegationRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/threads/{id}/delegation/cancel`.",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/CancelMode",
+            "description": "Cancellation mode (`single` or `cascade`, default `cascade`)."
+          }
+        }
+      },
+      "CancelDelegationResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/threads/{id}/delegation/cancel`.",
+        "required": [
+          "threadId",
+          "mode",
+          "canceledThreadIds",
+          "withdrawnApprovals",
+          "refundedCents"
+        ],
+        "properties": {
+          "threadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Target Thread room id."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/CancelMode",
+            "description": "Mode executed."
+          },
+          "canceledThreadIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoomId"
+            },
+            "description": "Every canceled Thread room id in execution order (leaves/dependents first)."
+          },
+          "withdrawnApprovals": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total open approval requests withdrawn atomically.",
+            "minimum": 0
+          },
+          "refundedCents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total reserved USD cents refunded atomically.",
+            "minimum": 0
+          }
+        }
+      },
+      "CancelMode": {
+        "type": "string",
+        "description": "Cancellation scope for `POST /api/threads/{id}/delegation/cancel`.",
+        "enum": [
+          "single",
+          "cascade"
+        ]
+      },
       "Cap": {
         "type": "object",
         "description": "A memory cap (a cgroup's), in bytes.",
@@ -35268,6 +35577,474 @@
           }
         }
       },
+      "DelegateChildSpec": {
+        "type": "object",
+        "description": "One child Thread specification inside [`DelegateThreadRequest`].",
+        "required": [
+          "title",
+          "assigneeAgentId"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Concise child Thread title."
+          },
+          "brief": {
+            "type": "string",
+            "description": "Brief instructions describing what done looks like."
+          },
+          "assigneeAgentId": {
+            "$ref": "#/components/schemas/ConfiguredAgentId",
+            "description": "Target Agent id responsible for executing this child Thread."
+          },
+          "dependsOnIndices": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Zero-based sibling indices in this request that must complete before this child runs."
+          },
+          "budgetAllocatedCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional allocated USD execution budget in cents.",
+            "minimum": 0
+          },
+          "guest": {
+            "type": "boolean",
+            "description": "Whether the target Agent joins as an isolated `thread_guest`."
+          },
+          "runtimeKind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional runtime kind (`\"chat_turn\"`, `\"guarded_worker\"`, `\"coding_runner\"`, `\"cloud_vm\"`)."
+          }
+        }
+      },
+      "DelegateThreadRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/threads/{id}/delegate`.",
+        "required": [
+          "children"
+        ],
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DelegateChildSpec"
+            },
+            "description": "Child Threads to create in this fan-out batch (`1..=6`)."
+          },
+          "summaryTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise group title shown in rollup cards."
+          },
+          "rollupPolicy": {
+            "$ref": "#/components/schemas/RollupPolicy",
+            "description": "Rollup delivery policy."
+          },
+          "dependencyFailurePolicy": {
+            "$ref": "#/components/schemas/DependencyFailurePolicy",
+            "description": "Dependency failure propagation policy."
+          },
+          "failFast": {
+            "type": "boolean",
+            "description": "Whether first child failure cancels remaining non-terminal siblings."
+          },
+          "suspendParent": {
+            "type": "boolean",
+            "description": "Whether to transition the parent Thread into `waiting_children` (releases its slot)."
+          },
+          "allowReentry": {
+            "type": "boolean",
+            "description": "Human-owner-only override permitting delegation back to an Agent already in the chain."
+          }
+        }
+      },
+      "DelegateThreadResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/threads/{id}/delegate`.",
+        "required": [
+          "groupId",
+          "parentThreadId",
+          "rootThreadId",
+          "parentState",
+          "totalReservedCents",
+          "children"
+        ],
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "description": "Created delegation group id."
+          },
+          "parentThreadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Parent bounded Thread room id."
+          },
+          "rootThreadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Root bounded Thread room id."
+          },
+          "parentState": {
+            "$ref": "#/components/schemas/DelegationState",
+            "description": "Parent Thread's delegation state after batch creation."
+          },
+          "totalReservedCents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total reserved USD cents across child delegation holds.",
+            "minimum": 0
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DelegatedChildSummary"
+            },
+            "description": "Created child Thread summaries."
+          }
+        }
+      },
+      "DelegatedChildSummary": {
+        "type": "object",
+        "description": "Created child Thread summary returned in [`DelegateThreadResponse`].",
+        "required": [
+          "index",
+          "threadId",
+          "handle",
+          "taskId",
+          "title",
+          "assigneeAgentId",
+          "state",
+          "depth",
+          "rootThreadId",
+          "fenceToken"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "description": "Zero-based index inside the request batch.",
+            "minimum": 0
+          },
+          "threadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Created bounded Thread room id."
+          },
+          "handle": {
+            "type": "string",
+            "description": "Canonical handle (`thread-<id>`)."
+          },
+          "taskId": {
+            "$ref": "#/components/schemas/TaskId",
+            "description": "Paired legacy task id."
+          },
+          "title": {
+            "type": "string",
+            "description": "Child title."
+          },
+          "assigneeAgentId": {
+            "$ref": "#/components/schemas/ConfiguredAgentId",
+            "description": "Assigned Agent id."
+          },
+          "state": {
+            "$ref": "#/components/schemas/DelegationState",
+            "description": "Current lifecycle state."
+          },
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Delegation nesting depth.",
+            "minimum": 0
+          },
+          "rootThreadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Root bounded Thread room id."
+          },
+          "fenceToken": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bound fence token.",
+            "minimum": 0
+          },
+          "budgetAllocatedCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional allocated USD execution budget in cents.",
+            "minimum": 0
+          },
+          "dependsOnThreadIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoomId"
+            },
+            "description": "Resolved upstream `depends_on` Thread room ids."
+          },
+          "worktreePath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Deterministic relative worktree path when `runtime_kind == \"coding_runner\"`."
+          },
+          "worktreeBranch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Deterministic git branch when `runtime_kind == \"coding_runner\"`."
+          }
+        }
+      },
+      "DelegationGroupBlock": {
+        "type": "object",
+        "description": "Inline structured rollup card payload for [`crate::chat::MessageBlock::DelegationGroup`].",
+        "required": [
+          "groupId",
+          "parentThreadId",
+          "rollupPolicy",
+          "completed",
+          "failed",
+          "canceled",
+          "total",
+          "children"
+        ],
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "description": "Delegation group id."
+          },
+          "parentThreadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Parent bounded Thread room id."
+          },
+          "summaryTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional group summary title."
+          },
+          "rollupPolicy": {
+            "$ref": "#/components/schemas/RollupPolicy",
+            "description": "Rollup policy configured for this group."
+          },
+          "completed": {
+            "type": "integer",
+            "description": "Number of completed children.",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "description": "Number of failed children.",
+            "minimum": 0
+          },
+          "canceled": {
+            "type": "integer",
+            "description": "Number of canceled children.",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "description": "Total children in group.",
+            "minimum": 0
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DelegationGroupBlockChild"
+            },
+            "description": "Per-child summaries."
+          }
+        }
+      },
+      "DelegationGroupBlockChild": {
+        "type": "object",
+        "description": "One child entry inside [`DelegationGroupBlock`] and [`DelegationGroupSummary`].",
+        "required": [
+          "threadId",
+          "title",
+          "state",
+          "depth",
+          "fenceToken"
+        ],
+        "properties": {
+          "threadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Child Thread room id."
+          },
+          "title": {
+            "type": "string",
+            "description": "Child title."
+          },
+          "assigneeAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Assigned Agent id, when assigned to an Agent."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/DelegationState",
+            "description": "Child lifecycle state."
+          },
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Delegation nesting depth.",
+            "minimum": 0
+          },
+          "fenceToken": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Current fence token.",
+            "minimum": 0
+          },
+          "budgetAllocatedCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional allocated USD cents.",
+            "minimum": 0
+          },
+          "budgetSpentCents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Accumulated USD cents spent.",
+            "minimum": 0
+          }
+        }
+      },
+      "DelegationGroupListResponse": {
+        "type": "object",
+        "description": "Response body for `GET /api/threads/{id}/delegations`.",
+        "required": [
+          "threadId",
+          "groups"
+        ],
+        "properties": {
+          "threadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Parent bounded Thread room id."
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DelegationGroupSummary"
+            },
+            "description": "Delegation groups under this Thread."
+          }
+        }
+      },
+      "DelegationGroupSummary": {
+        "type": "object",
+        "description": "Full delegation group view returned by `GET /api/threads/{id}/delegations`.",
+        "required": [
+          "groupId",
+          "parentThreadId",
+          "delegatedByAgentId",
+          "rollupPolicy",
+          "dependencyFailurePolicy",
+          "failFast",
+          "expectedCount",
+          "totalReservedCents",
+          "wakeAcked",
+          "children"
+        ],
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "description": "Group id."
+          },
+          "parentThreadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Parent bounded Thread room id."
+          },
+          "delegatedByAgentId": {
+            "$ref": "#/components/schemas/ConfiguredAgentId",
+            "description": "Initiating Agent id."
+          },
+          "rollupPolicy": {
+            "$ref": "#/components/schemas/RollupPolicy",
+            "description": "Rollup policy."
+          },
+          "dependencyFailurePolicy": {
+            "$ref": "#/components/schemas/DependencyFailurePolicy",
+            "description": "Dependency failure policy."
+          },
+          "failFast": {
+            "type": "boolean",
+            "description": "Fail-fast setting."
+          },
+          "expectedCount": {
+            "type": "integer",
+            "description": "Expected child count.",
+            "minimum": 0
+          },
+          "summaryTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional group title."
+          },
+          "totalReservedCents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total reserved budget hold cents.",
+            "minimum": 0
+          },
+          "rollupMessageId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Rollup message id once Phase 1 claimed delivery."
+          },
+          "wakeAcked": {
+            "type": "boolean",
+            "description": "Whether Phase-2 parent wake was acknowledged."
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DelegationGroupBlockChild"
+            },
+            "description": "Child Thread summaries."
+          }
+        }
+      },
+      "DelegationState": {
+        "type": "string",
+        "description": "Wire representation of the formal 8-state delegation lifecycle.",
+        "enum": [
+          "queued",
+          "running",
+          "waiting_approval",
+          "waiting_children",
+          "blocked",
+          "completed",
+          "failed",
+          "canceled"
+        ]
+      },
       "DeleteCloudVmResponse": {
         "type": "object",
         "description": "Response for `DELETE /api/cloud/vms/{id}`.",
@@ -35341,6 +36118,14 @@
           "compact",
           "comfortable",
           "spacious"
+        ]
+      },
+      "DependencyFailurePolicy": {
+        "type": "string",
+        "description": "Reaction of transitive `Queued` dependents when an upstream sibling fails or cancels.",
+        "enum": [
+          "cancel_dependents",
+          "block_dependents"
         ]
       },
       "DependencyLinkView": {
@@ -48297,6 +49082,24 @@
             ],
             "properties": {
               "kind": {
+                "type": "string",
+                "enum": [
+                  "delegation_group"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/DelegationGroupBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
                 "type": "string"
               },
               "payload": {}
@@ -55986,6 +56789,15 @@
             "description": "Trigger that produced this roll-up."
           }
         }
+      },
+      "RollupPolicy": {
+        "type": "string",
+        "description": "When a delegation group wakes its parent Thread.",
+        "enum": [
+          "on_all_siblings_terminal",
+          "on_each_terminal",
+          "manual"
+        ]
       },
       "RollupTrigger": {
         "type": "string",

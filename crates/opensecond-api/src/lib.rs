@@ -62,6 +62,7 @@ pub mod connect;
 pub mod connection_catalog;
 pub mod connections;
 pub mod dark;
+pub mod delegation;
 pub mod directory;
 pub mod ember_name;
 pub mod engine_setup;
