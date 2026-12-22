@@ -361,7 +361,7 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     let (st, body) = get_json(&router, paths::PLUGINS, &bearer).await;
     assert_eq!(st, 200);
     let page: PluginsPage = serde_json::from_str(&body).unwrap();
-    assert_eq!(page.plugins.len(), 13);
+    assert_eq!(page.plugins.len(), 17);
     for id in [
         "focus",
         "briefings",
@@ -376,6 +376,10 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         "onboarding",
         "calendar",
         "voice",
+        "routines",
+        "notes",
+        "family",
+        "theme",
     ] {
         let p = page
             .plugins
@@ -416,11 +420,36 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     assert_eq!(voice.route_prefix.as_deref(), Some("/api/voice"));
     assert_eq!(voice.ui_slots.len(), 1);
 
+    let routines = page.plugins.iter().find(|p| p.id == "routines").unwrap();
+    assert_eq!(routines.route_prefix, None);
+    assert_eq!(routines.ui_slots.len(), 1);
+
+    let notes = page.plugins.iter().find(|p| p.id == "notes").unwrap();
+    assert_eq!(notes.route_prefix.as_deref(), Some("/api/notes"));
+    assert_eq!(notes.ui_slots.len(), 1);
+
+    let family = page.plugins.iter().find(|p| p.id == "family").unwrap();
+    assert_eq!(family.route_prefix.as_deref(), Some("/family"));
+    assert_eq!(family.ui_slots.len(), 1);
+
+    let theme = page.plugins.iter().find(|p| p.id == "theme").unwrap();
+    assert_eq!(theme.route_prefix.as_deref(), Some("/api/theme"));
+    assert_eq!(theme.ui_slots.len(), 1);
+
     h.state.plugins().shutdown(Duration::from_secs(2)).await;
 
     // Disabling each vertical plugin independently disables only that plugin while leaving
     // sibling plugins and legacy endpoints operational.
-    for disabled_id in [HEALTH_PLUGIN_ID, DARK_PLUGIN_ID, "calendar", "voice"] {
+    for disabled_id in [
+        HEALTH_PLUGIN_ID,
+        DARK_PLUGIN_ID,
+        "calendar",
+        "voice",
+        "routines",
+        "notes",
+        "family",
+        "theme",
+    ] {
         let disabled = setup_app_with(&[disabled_id]).await;
         let tok = sign_in_bearer(&disabled.state).await;
         let r = opensecond_server::app::router(disabled.state.clone(), Duration::from_secs(10));
@@ -460,6 +489,15 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
                 transcribe_st, 404,
                 "disabled voice transcribe route must not mount"
             );
+        } else if disabled_id == "notes" {
+            let (notes_st, _) = get_json(&r, paths::NOTES, &tok).await;
+            assert_eq!(notes_st, 404, "disabled notes route must not mount");
+        } else if disabled_id == "family" {
+            let (fam_st, _) = get_json(&r, "/family/state", &tok).await;
+            assert_eq!(fam_st, 404, "disabled family route must not mount");
+        } else if disabled_id == "theme" {
+            let (theme_st, _) = get_json(&r, paths::THEME, &tok).await;
+            assert_eq!(theme_st, 404, "disabled theme route must not mount");
         }
 
         let room_tok = disabled
@@ -495,6 +533,37 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
             for tool in ["calendar", "reminders", "add_event", "add_reminder"] {
                 assert!(names.contains(&tool), "{tool} must stay mounted");
             }
+        }
+        if disabled_id == "routines" {
+            assert!(
+                !names.contains(&"set_routines"),
+                "set_routines must not mount when routines disabled"
+            );
+        } else {
+            assert!(
+                names.contains(&"set_routines"),
+                "set_routines must stay mounted"
+            );
+        }
+        if disabled_id == "notes" {
+            for tool in ["notes", "note_search", "diary_write"] {
+                assert!(
+                    !names.contains(&tool),
+                    "{tool} must not mount when notes disabled"
+                );
+            }
+        } else {
+            for tool in ["notes", "note_search", "diary_write"] {
+                assert!(names.contains(&tool), "{tool} must stay mounted");
+            }
+        }
+        if disabled_id == "theme" {
+            assert!(
+                !names.contains(&"theme"),
+                "theme must not mount when theme disabled"
+            );
+        } else {
+            assert!(names.contains(&"theme"), "theme must stay mounted");
         }
 
         let (legacy_health_st, _) = get_json(&r, paths::HEALTH, &tok).await;

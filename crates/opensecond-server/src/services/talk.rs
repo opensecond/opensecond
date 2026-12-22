@@ -463,6 +463,9 @@ pub enum TalkError {
     /// The database failed.
     #[error("database error")]
     Database(#[from] DbError),
+    /// The routine service failed.
+    #[error("routines failed: {0}")]
+    Routines(#[from] crate::services::routines::RoutineStorageError),
 }
 
 /// What became of a message the person sent.

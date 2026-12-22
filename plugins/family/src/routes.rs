@@ -1,15 +1,15 @@
 //! `/family/...`: a family member's own way in, passed on by the household server on this
-//! machine with the device's key as the bearer. Their state, history, live stream, talking,
-//! their phone, marking their room read, and their own theme. A request from another machine
-//! is refused (403); a key the household server doesn't say is a family member's is 401.
+//! machine with the device's key as the bearer.
 //!
-//! While family rooms are off ([`FAMILY_ROOMS`]) none of these routes is served: every
-//! `/family/...` request is 501, before its caller or key is looked at.
+//! While family rooms are off ([`FAMILY_ROOMS`]), none of these routes is served: every
+//! `/family/...` request answers `501`, before its caller or key is inspected.
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
 use axum::Json;
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
 use axum::extract::{ConnectInfo, FromRequestParts, RawQuery, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
@@ -20,22 +20,21 @@ use opensecond_api::family::{
     FamilyDevice, FamilyHistory, FamilyLine, FamilyReminder, FamilyRoom, FamilySeenReply,
     FamilyState, FamilyTalk, FamilyTalkReply,
 };
+use opensecond_api::ids::{MessageId as ApiMessageId, RoomId as ApiRoomId};
 use opensecond_api::live::{LiveEvent, PING_INTERVAL_SECS};
 use opensecond_api::theme::{ThemeChange, ThemePage, ThemeSetReply};
-use opensecond_core::message::Message;
+use opensecond_core::message::{Author, Message};
 use opensecond_core::{ETag, MessageId, RoomId};
-use serde_json::Value;
+use opensecond_plugin_sdk::timestamp_to_api;
+use serde_json::{Map, Value};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::app::AppState;
-use crate::convert::{message_to_api, room_to_api, timestamp_to_api};
-use crate::error::ApiError;
-use crate::extract::JsonBody;
-use crate::services::family::{FAMILY_ROOMS, FamilyError, NOT_AVAILABLE};
-use crate::services::theme::{ThemeError, page};
+use crate::FamilyPluginState;
+use crate::host::{FamilyTalkError, FamilyThemeError};
+use crate::service::{FAMILY_ROOMS, FamilyError, NOT_AVAILABLE};
 
-/// Asks proxies (nginx) not to buffer the stream.
+/// Asks proxies not to buffer the SSE stream.
 const NO_BUFFERING: (HeaderName, &str) = (HeaderName::from_static("x-accel-buffering"), "no");
 
 /// How many lines the state and a history page hold.
@@ -44,20 +43,17 @@ const PAGE: u64 = 60;
 /// The longest message kept, in characters.
 const MAX_TALK: usize = 8000;
 
-/// A family member, by the household server's word, calling from this machine.
+/// A family member, verified by the household server on this machine.
 #[derive(Clone, Debug)]
-pub(super) struct FamilyMember(String);
+struct FamilyMember(String);
 
-impl FromRequestParts<AppState> for FamilyMember {
-    type Rejection = FamilyFailure;
+impl FromRequestParts<FamilyPluginState> for FamilyMember {
+    type Rejection = Response;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, FamilyFailure> {
-        // Served on a socket, the peer is known: only this machine (the household server)
-        // passes family requests on, over IPv4 or IPv6 (`::ffff:127.0.0.1` is this machine
-        // too).
+        state: &FamilyPluginState,
+    ) -> Result<Self, Response> {
         let remote = parts
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
@@ -79,7 +75,10 @@ impl FromRequestParts<AppState> for FamilyMember {
                     .filter(|scheme| scheme.eq_ignore_ascii_case("bearer "))
                     .map_or(value, |_| value[7..].trim_start())
             });
-        match state.family().who_is(key).await {
+        let Some(service) = state.service() else {
+            return Err(internal_error());
+        };
+        match service.who_is(key).await {
             Some(person) => Ok(Self(person)),
             None => Err(refuse(
                 StatusCode::UNAUTHORIZED,
@@ -89,12 +88,10 @@ impl FromRequestParts<AppState> for FamilyMember {
     }
 }
 
-/// The family routes: each of them while family rooms are on; else one refusal for any of
-/// their paths.
-pub(super) fn routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
-    if FAMILY_ROOMS {
-        router
-            .routes(routes!(state))
+pub(crate) fn router(state: FamilyPluginState) -> OpenApiRouter<()> {
+    let base = OpenApiRouter::new();
+    let built = if FAMILY_ROOMS {
+        base.routes(routes!(state_route))
             .routes(routes!(history))
             .routes(routes!(live))
             .routes(routes!(talk))
@@ -102,8 +99,9 @@ pub(super) fn routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState>
             .routes(routes!(seen))
             .routes(routes!(theme, set_theme))
     } else {
-        router.routes(routes!(not_available, not_available_to_post))
-    }
+        base.routes(routes!(not_available, not_available_to_post))
+    };
+    built.with_state(state)
 }
 
 /// Family rooms are not available yet: any `/family/...` read is 501.
@@ -117,7 +115,7 @@ pub(super) fn routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState>
         (status = 501, description = "Family rooms are not available yet", body = ErrorBody),
     )
 )]
-pub(super) async fn not_available() -> FamilyFailure {
+async fn not_available() -> Response {
     unavailable()
 }
 
@@ -133,55 +131,62 @@ pub(super) async fn not_available() -> FamilyFailure {
         (status = 501, description = "Family rooms are not available yet", body = ErrorBody),
     )
 )]
-pub(super) async fn not_available_to_post() -> FamilyFailure {
+async fn not_available_to_post() -> Response {
     unavailable()
 }
 
-/// The refusal while family rooms are off.
-fn unavailable() -> FamilyFailure {
+fn unavailable() -> Response {
     refuse(StatusCode::NOT_IMPLEMENTED, NOT_AVAILABLE)
 }
 
-/// A family request that was not done: refused as `error` says, or failed.
-fn failed(error: FamilyError) -> FamilyFailure {
+fn refuse(status: StatusCode, error: &str) -> Response {
+    (status, Json(ErrorBody::new(error.to_owned()))).into_response()
+}
+
+fn internal_error() -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(ErrorBody::new("Something went wrong on the server.")),
+    )
+        .into_response()
+}
+
+fn failed(error: FamilyError) -> Response {
     match error {
         FamilyError::NotAvailable => unavailable(),
         FamilyError::Token(error) => refuse(StatusCode::BAD_REQUEST, &error.to_string()),
-        FamilyError::Database(error) => fault(error),
-    }
-}
-
-fn refuse(status: StatusCode, error: &str) -> FamilyFailure {
-    FamilyFailure::Refused(status, error.to_owned())
-}
-
-fn fault(error: impl Into<crate::services::state::StateError>) -> FamilyFailure {
-    FamilyFailure::Api(ApiError::State(error.into()))
-}
-
-/// A family request refused (`{ error }`) or failed.
-#[derive(Debug)]
-pub(super) enum FamilyFailure {
-    Refused(StatusCode, String),
-    Api(ApiError),
-}
-
-impl From<ApiError> for FamilyFailure {
-    fn from(error: ApiError) -> Self {
-        Self::Api(error)
-    }
-}
-
-impl IntoResponse for FamilyFailure {
-    fn into_response(self) -> Response {
-        match self {
-            Self::Refused(status, error) => (status, Json(ErrorBody::new(error))).into_response(),
-            Self::Api(error) => error.into_response(),
+        FamilyError::Storage(error) => {
+            tracing::error!(%error, "family storage error");
+            internal_error()
         }
     }
 }
 
-/// `?room=` and `?before=` as numbers, read leniently (anything else is none).
+fn parse_json_body(raw: Result<Bytes, BytesRejection>) -> Result<Value, Box<Response>> {
+    let bytes = raw.map_err(|rejection| {
+        if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            Box::new(refuse(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "The request is too large.",
+            ))
+        } else {
+            Box::new(refuse(
+                StatusCode::BAD_REQUEST,
+                "The request body could not be read.",
+            ))
+        }
+    })?;
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Value::Object(Map::new()));
+    }
+    serde_json::from_slice(&bytes).map_err(|err| {
+        Box::new(refuse(
+            StatusCode::BAD_REQUEST,
+            &format!("Not a request this route takes: {err}"),
+        ))
+    })
+}
+
 fn query_number(query: Option<&str>, name: &str) -> Option<i64> {
     let query = query?;
     form_urlencoded::parse(query.as_bytes())
@@ -199,23 +204,28 @@ fn query_number(query: Option<&str>, name: &str) -> Option<i64> {
 }
 
 async fn room_of(
-    app: &AppState,
+    state: &FamilyPluginState,
     person: &str,
     query: Option<&str>,
-) -> Result<RoomId, FamilyFailure> {
+) -> Result<RoomId, Box<Response>> {
+    let Some(service) = state.service() else {
+        return Err(Box::new(internal_error()));
+    };
     let asked = query_number(query, "room").map(RoomId::new);
-    let (room, _) = app.family().rooms(person, asked).await.map_err(failed)?;
+    let (room, _) = service
+        .rooms(person, asked)
+        .await
+        .map_err(|err| Box::new(failed(err)))?;
     if room.id == RoomId::MAIN {
-        // Never: their rooms are made with their name on them.
-        return Err(refuse(StatusCode::FORBIDDEN, "not their room"));
+        return Err(Box::new(refuse(StatusCode::FORBIDDEN, "not their room")));
     }
     Ok(room.id)
 }
 
 fn line(message: &Message) -> FamilyLine {
     FamilyLine {
-        id: message_to_api(message.id),
-        mine: message.author == opensecond_core::message::Author::User,
+        id: ApiMessageId::new(message.id.get()),
+        mine: message.author == Author::User,
         text: message.text.clone(),
         at: timestamp_to_api(message.created_at),
     }
@@ -236,43 +246,53 @@ fn line(message: &Message) -> FamilyLine {
         (status = 403, description = "Not from this machine", body = ErrorBody),
     )
 )]
-pub(super) async fn state(
-    State(app): State<AppState>,
+async fn state_route(
+    State(state): State<FamilyPluginState>,
     FamilyMember(person): FamilyMember,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
-) -> Result<Response, FamilyFailure> {
-    let room = room_of(&app, &person, query.as_deref()).await?;
-    // They have it open: its answers skip their phone's push.
-    app.presence().looking(room);
-    let (_, rooms) = app
-        .family()
-        .rooms(&person, Some(room))
-        .await
-        .map_err(failed)?;
-    let chat = app
-        .family()
-        .store()
-        .conversation(room, None, PAGE)
-        .await
-        .map_err(fault)?;
-    let theme = app.family().theme(&person).choice().await.map_err(fault)?;
-    let live = app.live().now(room);
+) -> Response {
+    let (Some(service), Some(host)) = (state.service(), state.host()) else {
+        return internal_error();
+    };
+    let room = match room_of(&state, &person, query.as_deref()).await {
+        Ok(room) => room,
+        Err(resp) => return *resp,
+    };
+    host.presence_looking(room);
+    let (_, rooms) = match service.rooms(&person, Some(room)).await {
+        Ok(pair) => pair,
+        Err(err) => return failed(err),
+    };
+    let chat = match service.store().conversation(room, None, PAGE).await {
+        Ok(chat) => chat,
+        Err(err) => {
+            tracing::error!(%err, "family conversation read failed");
+            return internal_error();
+        }
+    };
+    let theme = match service.theme_choice(&person).await {
+        Ok(theme) => theme,
+        Err(err) => {
+            tracing::error!(%err, "family theme read failed");
+            return internal_error();
+        }
+    };
+    let live = host.live_now(room);
     let body = FamilyState {
         me: person,
-        room: room_to_api(room),
+        room: ApiRoomId::new(room.get()),
         rooms: rooms
             .iter()
             .map(|r| FamilyRoom {
-                id: room_to_api(r.id),
+                id: ApiRoomId::new(r.id.get()),
                 name: r.name.clone(),
             })
             .collect(),
         chat: chat.iter().map(line).collect(),
         working: live.is_some(),
         live,
-        reminders: app
-            .family()
+        reminders: service
             .reminders(room)
             .await
             .into_iter()
@@ -285,17 +305,21 @@ pub(super) async fn state(
             .collect(),
         theme,
     };
-    let bytes = serde_json::to_vec(&body).map_err(ApiError::Encode)?;
+    let Ok(bytes) = serde_json::to_vec(&body) else {
+        return internal_error();
+    };
     let tag = ETag::of(&bytes);
-    let tag_value = HeaderValue::from_str(tag.as_str()).map_err(|_| ApiError::Internal)?;
+    let Ok(tag_value) = HeaderValue::from_str(tag.as_str()) else {
+        return internal_error();
+    };
     let unchanged = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| tag.matches_if_none_match(value));
     if unchanged {
-        return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, tag_value)]).into_response());
+        return (StatusCode::NOT_MODIFIED, [(header::ETAG, tag_value)]).into_response();
     }
-    Ok((
+    (
         [
             (
                 header::CONTENT_TYPE,
@@ -306,7 +330,7 @@ pub(super) async fn state(
         ],
         bytes,
     )
-        .into_response())
+        .into_response()
 }
 
 /// An older page of their conversation: the 60 lines before `before`, oldest first.
@@ -325,22 +349,29 @@ pub(super) async fn state(
         (status = 403, description = "Not from this machine", body = ErrorBody),
     )
 )]
-pub(super) async fn history(
-    State(app): State<AppState>,
+async fn history(
+    State(state): State<FamilyPluginState>,
     FamilyMember(person): FamilyMember,
     RawQuery(query): RawQuery,
-) -> Result<Json<FamilyHistory>, FamilyFailure> {
-    let room = room_of(&app, &person, query.as_deref()).await?;
+) -> Response {
+    let Some(service) = state.service() else {
+        return internal_error();
+    };
+    let room = match room_of(&state, &person, query.as_deref()).await {
+        Ok(room) => room,
+        Err(resp) => return *resp,
+    };
     let before = query_number(query.as_deref(), "before").map(MessageId::new);
-    let chat = app
-        .family()
-        .store()
-        .conversation(room, before, PAGE)
-        .await
-        .map_err(fault)?;
-    Ok(Json(FamilyHistory {
-        chat: chat.iter().map(line).collect(),
-    }))
+    match service.store().conversation(room, before, PAGE).await {
+        Ok(chat) => Json(FamilyHistory {
+            chat: chat.iter().map(line).collect(),
+        })
+        .into_response(),
+        Err(err) => {
+            tracing::error!(%err, "family history read failed");
+            internal_error()
+        }
+    }
 }
 
 /// What the assistant is doing in their room, as server-sent events: as it is now, then each
@@ -362,17 +393,23 @@ pub(super) async fn history(
         (status = 403, description = "Not from this machine", body = ErrorBody),
     )
 )]
-pub(super) async fn live(
-    State(app): State<AppState>,
+async fn live(
+    State(state): State<FamilyPluginState>,
     FamilyMember(person): FamilyMember,
     RawQuery(query): RawQuery,
-) -> Result<impl IntoResponse, FamilyFailure> {
-    let room = room_of(&app, &person, query.as_deref()).await?;
-    let events = super::live::events(app.live().subscribe(room), app.stopping().clone());
+) -> Response {
+    let Some(host) = state.host() else {
+        return internal_error();
+    };
+    let room = match room_of(&state, &person, query.as_deref()).await {
+        Ok(room) => room,
+        Err(resp) => return *resp,
+    };
+    let events = host.live_stream(room);
     let keep_alive = KeepAlive::new()
         .interval(Duration::from_secs(PING_INTERVAL_SECS))
         .text("ping");
-    Ok(([NO_BUFFERING], Sse::new(events).keep_alive(keep_alive)))
+    ([NO_BUFFERING], Sse::new(events).keep_alive(keep_alive)).into_response()
 }
 
 /// What they say, to the assistant in their room.
@@ -392,13 +429,23 @@ pub(super) async fn live(
         (status = 429, description = "Too many messages wait in the room", body = ErrorBody),
     )
 )]
-pub(super) async fn talk(
-    State(app): State<AppState>,
+async fn talk(
+    State(state): State<FamilyPluginState>,
     FamilyMember(person): FamilyMember,
     RawQuery(query): RawQuery,
-    JsonBody(body): JsonBody,
-) -> Result<Json<FamilyTalkReply>, FamilyFailure> {
-    let room = room_of(&app, &person, query.as_deref()).await?;
+    raw: Result<Bytes, BytesRejection>,
+) -> Response {
+    let Some(host) = state.host() else {
+        return internal_error();
+    };
+    let room = match room_of(&state, &person, query.as_deref()).await {
+        Ok(room) => room,
+        Err(resp) => return *resp,
+    };
+    let body = match parse_json_body(raw) {
+        Ok(body) => body,
+        Err(resp) => return *resp,
+    };
     let text: String = body
         .get("text")
         .and_then(Value::as_str)
@@ -408,22 +455,17 @@ pub(super) async fn talk(
         .take(MAX_TALK)
         .collect();
     if text.is_empty() {
-        return Err(refuse(StatusCode::BAD_REQUEST, "say something"));
+        return refuse(StatusCode::BAD_REQUEST, "say something");
     }
-    let said = app
-        .talk()
-        .talk(room, text, None)
-        .await
-        .map_err(ApiError::from)?;
-    // A message held behind a running turn gets its message id when its turn starts: until
-    // then its queued id stands for it.
-    let id = match said {
-        crate::services::talk::Said::Posted(message) => message_to_api(message.id),
-        crate::services::talk::Said::Queued(queued) => {
-            opensecond_api::ids::MessageId::new(queued.get())
+    match host.talk(room, text).await {
+        Ok(id) => Json(FamilyTalkReply { ok: true, id }).into_response(),
+        Err(FamilyTalkError::TooManyWaiting(msg)) => refuse(StatusCode::TOO_MANY_REQUESTS, &msg),
+        Err(FamilyTalkError::Draining(msg)) => refuse(StatusCode::SERVICE_UNAVAILABLE, &msg),
+        Err(FamilyTalkError::Failed(msg)) => {
+            tracing::error!(error = %msg, "family talk failed");
+            internal_error()
         }
-    };
-    Ok(Json(FamilyTalkReply { ok: true, id }))
+    }
 }
 
 /// Their iPhone's push address. Kept apart from the owner's phones: the owner's alerts never
@@ -442,21 +484,27 @@ pub(super) async fn talk(
         (status = 413, description = "The body is over the server's limit", body = ErrorBody),
     )
 )]
-pub(super) async fn devices(
-    State(app): State<AppState>,
+async fn devices(
+    State(state): State<FamilyPluginState>,
     FamilyMember(person): FamilyMember,
-    JsonBody(body): JsonBody,
-) -> Result<Json<OkReply>, FamilyFailure> {
+    raw: Result<Bytes, BytesRejection>,
+) -> Response {
+    let Some(service) = state.service() else {
+        return internal_error();
+    };
+    let body = match parse_json_body(raw) {
+        Ok(body) => body,
+        Err(resp) => return *resp,
+    };
     let token = body
         .get("token")
         .and_then(Value::as_str)
         .unwrap_or_default();
     let env = body.get("env").and_then(Value::as_str);
-    app.family()
-        .register_device(&person, token, env)
-        .await
-        .map_err(failed)?;
-    Ok(Json(OkReply::OK))
+    match service.register_device(&person, token, env).await {
+        Ok(()) => Json(OkReply::OK).into_response(),
+        Err(err) => failed(err),
+    }
 }
 
 /// Marks their room read.
@@ -472,17 +520,29 @@ pub(super) async fn devices(
         (status = 403, description = "Not from this machine", body = ErrorBody),
     )
 )]
-pub(super) async fn seen(
-    State(app): State<AppState>,
+async fn seen(
+    State(state): State<FamilyPluginState>,
     FamilyMember(person): FamilyMember,
     RawQuery(query): RawQuery,
-) -> Result<Json<FamilySeenReply>, FamilyFailure> {
-    let room = room_of(&app, &person, query.as_deref()).await?;
-    app.talk().seen(room).await.map_err(ApiError::from)?;
-    Ok(Json(FamilySeenReply {
-        ok: true,
-        at: timestamp_to_api(app.family().now()),
-    }))
+) -> Response {
+    let (Some(service), Some(host)) = (state.service(), state.host()) else {
+        return internal_error();
+    };
+    let room = match room_of(&state, &person, query.as_deref()).await {
+        Ok(room) => room,
+        Err(resp) => return *resp,
+    };
+    match host.seen(room).await {
+        Ok(()) => Json(FamilySeenReply {
+            ok: true,
+            at: timestamp_to_api(service.now()),
+        })
+        .into_response(),
+        Err(err) => {
+            tracing::error!(%err, "family seen failed");
+            internal_error()
+        }
+    }
 }
 
 /// Their own theme: the choice, its colours in both appearances, and every preset's.
@@ -497,13 +557,20 @@ pub(super) async fn seen(
         (status = 403, description = "Not from this machine", body = ErrorBody),
     )
 )]
-pub(super) async fn theme(
-    State(app): State<AppState>,
+async fn theme(
+    State(state): State<FamilyPluginState>,
     FamilyMember(person): FamilyMember,
-) -> Result<Json<ThemePage>, FamilyFailure> {
-    Ok(Json(
-        app.family().theme(&person).page().await.map_err(fault)?,
-    ))
+) -> Response {
+    let Some(service) = state.service() else {
+        return internal_error();
+    };
+    match service.theme_page(&person).await {
+        Ok(page) => Json(page).into_response(),
+        Err(err) => {
+            tracing::error!(%err, "family theme page failed");
+            internal_error()
+        }
+    }
 }
 
 /// Changes their own theme (as `POST /api/theme`), and answers its page.
@@ -521,27 +588,28 @@ pub(super) async fn theme(
         (status = 413, description = "The body is over the server's limit", body = ErrorBody),
     )
 )]
-pub(super) async fn set_theme(
-    State(app): State<AppState>,
+async fn set_theme(
+    State(state): State<FamilyPluginState>,
     FamilyMember(person): FamilyMember,
-    JsonBody(body): JsonBody,
-) -> Result<Json<ThemeSetReply>, FamilyFailure> {
-    let change = body;
+    raw: Result<Bytes, BytesRejection>,
+) -> Response {
+    let Some(service) = state.service() else {
+        return internal_error();
+    };
+    let change = match parse_json_body(raw) {
+        Ok(change) => change,
+        Err(resp) => return *resp,
+    };
     let preview = change
         .get("preview")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let choice = app
-        .family()
-        .theme(&person)
-        .change(&change, preview)
-        .await
-        .map_err(|error| match error {
-            ThemeError::Refused(refusal) => refuse(StatusCode::BAD_REQUEST, &refusal.to_string()),
-            ThemeError::Database(error) => fault(error),
-        })?;
-    Ok(Json(ThemeSetReply {
-        ok: true,
-        page: page(&choice),
-    }))
+    match service.theme_change(&person, &change, preview).await {
+        Ok(page) => Json(ThemeSetReply { ok: true, page }).into_response(),
+        Err(FamilyThemeError::Refused(msg)) => refuse(StatusCode::BAD_REQUEST, &msg),
+        Err(FamilyThemeError::Storage(err)) => {
+            tracing::error!(%err, "family theme change failed");
+            internal_error()
+        }
+    }
 }

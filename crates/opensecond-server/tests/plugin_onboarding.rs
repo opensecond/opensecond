@@ -298,7 +298,7 @@ async fn fresh_workspace_evaluates_9_steps_and_live_truth_overrides_skip() {
     let (st, raw) = get_json(&h.router, paths::PLUGINS, &h.bearer).await;
     assert_eq!(st, 200);
     let plugins: PluginsPage = serde_json::from_str(&raw).unwrap();
-    assert_eq!(plugins.plugins.len(), 13);
+    assert_eq!(plugins.plugins.len(), 17);
     let ob = plugins
         .plugins
         .iter()

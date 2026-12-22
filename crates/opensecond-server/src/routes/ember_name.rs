@@ -13,7 +13,7 @@ use crate::error::ApiError;
 use crate::extract::{JsonBody, Viewer};
 use crate::services::ember_name::EmberNameError;
 
-use super::theme::fault;
+use super::fault;
 
 /// The ember's name: the owner's, or "Your ember" (`custom: false`).
 #[utoipa::path(

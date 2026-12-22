@@ -3806,6 +3806,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-plugin-family"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "form_urlencoded",
+ "futures-util",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-plugin-sdk",
+ "reqwest",
+ "ring",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+]
+
+[[package]]
 name = "opensecond-plugin-focus"
 version = "0.1.0"
 dependencies = [
@@ -3868,6 +3889,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-plugin-notes"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "garde",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+]
+
+[[package]]
 name = "opensecond-plugin-onboarding"
 version = "0.1.0"
 dependencies = [
@@ -3916,6 +3957,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-plugin-routines"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "garde",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "utoipa",
+]
+
+[[package]]
 name = "opensecond-plugin-sdk"
 version = "0.1.0"
 dependencies = [
@@ -3928,6 +3987,26 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tokio",
+ "utoipa",
+ "utoipa-axum",
+]
+
+[[package]]
+name = "opensecond-plugin-theme"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "garde",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
  "utoipa",
  "utoipa-axum",
 ]
@@ -4188,12 +4267,16 @@ dependencies = [
  "opensecond-plugin-compact",
  "opensecond-plugin-connectors",
  "opensecond-plugin-dark",
+ "opensecond-plugin-family",
  "opensecond-plugin-focus",
  "opensecond-plugin-health",
  "opensecond-plugin-memory",
+ "opensecond-plugin-notes",
  "opensecond-plugin-onboarding",
  "opensecond-plugin-perceive",
+ "opensecond-plugin-routines",
  "opensecond-plugin-sdk",
+ "opensecond-plugin-theme",
  "opensecond-plugin-voice",
  "opensecond-plugin-wake",
  "opensecond-provisioner",

@@ -15,7 +15,7 @@ use crate::error::ApiError;
 use crate::extract::{JsonBody, SignedIn, Viewer};
 use crate::services::room_target::RoomTargetError;
 
-use super::theme::fault;
+use super::fault;
 
 /// Returns a room's target preference, what it resolves to right now, available runner huts,
 /// and any models unavailable on the chosen target.

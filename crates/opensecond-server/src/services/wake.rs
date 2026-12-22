@@ -92,6 +92,9 @@ pub enum WakeError {
     /// The coding threads could not be looked at.
     #[error("the coding threads could not be looked at")]
     Threads(#[source] crate::services::threads::ThreadError),
+    /// The routine service failed.
+    #[error("routines failed: {0}")]
+    Routines(#[from] crate::services::routines::RoutineStorageError),
 }
 
 /// A new watch: what to keep an eye on, how often, for how long.

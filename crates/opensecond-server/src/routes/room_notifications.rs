@@ -15,7 +15,7 @@ use crate::error::ApiError;
 use crate::extract::{JsonBody, SignedIn, Viewer};
 use crate::services::room_notifications::RoomNotificationError;
 
-use super::theme::fault;
+use super::fault;
 
 /// Returns a room's notification preferences, effective mode, and last update timestamp.
 #[utoipa::path(

@@ -857,17 +857,17 @@ async fn plugin_registry_rejects_bad_ddl_undeclared_capabilities_and_duplicate_t
         }
     ));
 
-    // Colliding with a built-in core tool name ("theme") fails deterministically at boot.
+    // Colliding with a built-in core tool name ("rooms") fails deterministically at boot.
     let err = PluginRegistry::new(
         db.clone(),
         live.clone(),
         Arc::clone(&clk),
-        vec![Arc::new(DuplicateToolPlugin { tool_name: "theme" })],
+        vec![Arc::new(DuplicateToolPlugin { tool_name: "rooms" })],
     )
     .boot()
     .await
     .unwrap_err();
-    assert!(matches!(err, PluginError::DuplicateTool(ref name) if name == "theme"));
+    assert!(matches!(err, PluginError::DuplicateTool(ref name) if name == "rooms"));
 
     // Colliding with another plugin's tool ("demo_echo") fails deterministically at boot.
     let err = PluginRegistry::new(

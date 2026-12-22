@@ -1,0 +1,30 @@
+[package]
+name = "opensecond-plugin-routines"
+description = "Built-in Routines & Quiet Hours microkernel plugin: daily/weekly routines, quiet-hours policy, schedule-source item projection, set_routines MCP tool, and bounded run telemetry."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures-util = { workspace = true, features = ["alloc"] }
+garde = { workspace = true, features = ["derive"] }
+jiff = { workspace = true, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+opensecond-api = { workspace = true, features = ["openapi", "validate"] }
+opensecond-core = { workspace = true }
+opensecond-plugin-sdk = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+utoipa = { workspace = true, features = ["macros"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

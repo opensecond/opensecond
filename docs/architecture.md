@@ -51,11 +51,15 @@ opensecond/
 │   ├── compact/                observation masking and session compaction trigger
 │   ├── connectors/             inbound external connector bridge
 │   ├── dark/                   off-the-record room orchestration and routing policy
+│   ├── family/                 shared-home member directory, room reminders, and family endpoints
 │   ├── focus/                  attention stack, turn routing, and task-plan DAG
 │   ├── health/                 health and screen-time ingestion and cues
 │   ├── memory/                 retrieval, profile synthesis, and learning observations
+│   ├── notes/                  owner quick notes, daily diary entries, and diary search bridge
 │   ├── onboarding/             guided First Steps checklist and cards
 │   ├── perceive/               local/hosted relevance perception gate
+│   ├── routines/               daily/weekly routines, quiet hours, and schedule-source projection
+│   ├── theme/                  cross-device colour/typography theme preferences and contrast checks
 │   ├── voice/                  realtime voice calls, voice asks, and dictation transcription
 │   └── wake/                   Value of Computation gate on event wakes
 ├── packages/             TypeScript packages, one pnpm workspace
@@ -203,7 +207,7 @@ directly, transitively, in dev-dependencies, or in build-dependencies on `opense
 - **Sealed Relay Uplink & Connections Gate:** `uplink/`, `sealed/`, OAuth/vault token handling,
   Space-scoped connection routing, and dependency outage tracking.
 
-### Built-in Plugins (`plugins/*`, 13 crates)
+### Built-in Plugins (`plugins/*`, 17 crates)
 
 | Plugin | Crate | Owned Domain | Route Prefix / Surface |
 | --- | --- | --- | --- |
@@ -213,32 +217,29 @@ directly, transitively, in dev-dependencies, or in build-dependencies on `opense
 | `compact` | `opensecond-plugin-compact` | Observation masking and session compaction trigger | `/api/plugins/compact`, `before_turn_compact` |
 | `connectors` | `opensecond-plugin-connectors` | Inbound external connector bridge | `/api/plugins/jisr`, webhooks, MCP tools |
 | `dark` | `opensecond-plugin-dark` | Off-the-record room orchestration and routing policy | `/api/plugins/dark` (zero tools/hooks) |
+| `family` | `opensecond-plugin-family` | Shared-home member directory, room reminders, family endpoints | `/family` (`/family/*`, currently `501` while gated off) |
 | `focus` | `opensecond-plugin-focus` | Attention stack, turn routing, task-plan DAG | `/api/plugins/focus`, hooks, MCP tools |
 | `health` | `opensecond-plugin-health` | Health and screen-time ingestion and cues | `/api/plugins/health`, hooks, MCP tools |
 | `memory` | `opensecond-plugin-memory` | Retrieval, profile synthesis, learning observations | `/api/plugins/memory`, hooks, MCP tools |
+| `notes` | `opensecond-plugin-notes` | Owner quick notes, daily diary entries, note search bridge | `/api/notes`, MCP tools (`notes`, `note_search`, `diary_write`) |
 | `onboarding` | `opensecond-plugin-onboarding` | Guided First Steps checklist and chat cards | `/api/onboarding`, hooks, `show_onboarding_card` |
 | `perceive` | `opensecond-plugin-perceive` | Local/hosted relevance perception gate | `/api/plugins/perceive`, hooks, MCP tools |
+| `routines` | `opensecond-plugin-routines` | Daily/weekly routine schedules, quiet hours, schedule-source projection | MCP tool (`set_routines`), `AssistantSchedule` |
+| `theme` | `opensecond-plugin-theme` | Cross-device colour/typography theme preferences, contrast validation | `/api/theme`, MCP tool (`theme`) |
 | `voice` | `opensecond-plugin-voice` | Realtime voice calls, voice asks, streaming dictation transcription | `/api/voice` (`/api/voice/*`, `/api/transcribe`) |
 | `wake` | `opensecond-plugin-wake` | Value of Computation gate on event wakes | `/api/plugins/wake`, `wake_gate` |
 
 ### Remaining Extraction Roadmap
 
-Verticals still embedded in `crates/opensecond-server` and slated for future `plugins/*`
+Verticals still embedded in `crates/opensecond-server` and slated for Round 2B `plugins/*`
 extraction:
 
 1. **Calls & Live Transcription** (`calls`, `live_call`, `transcripts`): recorded-call pipelines,
    live rolling transcripts, copilot hints, and `mac_record` / `call_transcribe` tools.
-2. **Routines & Quiet Hours** (`routines`, `schedule_sources`): daily/weekly routine schedules,
-   quiet-hours policy, and `set_routines` tool.
-3. **Browser & Desktop Hands Automation** (`browser/*`, `hands`, `mac`, `chrome`): CDP/desk
+2. **Browser & Desktop Hands Automation** (`browser/*`, `hands`, `mac`, `chrome`): CDP/desk
    automation, Chrome profile discovery, Mac helper integration, and `browser_*` / `mac_*` tools.
-4. **Notes & Diary** (`notes`): owner quick notes, daily diary entries, and `notes` /
-   `note_search` / `diary_write` tools.
-5. **Messaging Channels** (`messaging/*`): Slack, Gmail, IMAP, WhatsApp, and voice-note channel
+3. **Messaging Channels** (`messaging/*`): Slack, Gmail, IMAP, WhatsApp, and voice-note channel
    adapters behind the kernel event and guardrail seams.
-6. **Family Rooms** (`family`): shared-home member directory, room reminders, and family endpoints.
-7. **Theme & Appearance** (`theme`): cross-device colour/typography theme preferences and `theme`
-   tool.
 
 ## Status
 

@@ -1,143 +1,158 @@
-//! Quick notes and the diary (`opensecond_core::memory::notes`): the app's saves, the notes tools,
-//! and the owner's new notes riding along with what next wakes Main's assistant.
+//! Kernel adapter bridging `opensecond-plugin-notes` to `opensecond-db` stores and recall.
 
 use std::sync::Arc;
 
+use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use opensecond_core::Clock;
-use opensecond_core::memory::notes::{
-    Note, NoteRefusal, check_day, check_uid, checked_text, day_of, news, written_at,
+use opensecond_core::memory::notes::Note;
+use opensecond_core::memory::recall::{Filter, Found, source};
+use opensecond_db::{NoteStore, OwnerNote, SettingKey, SettingStore};
+pub use opensecond_plugin_notes::{
+    MemoryNoteStorage, NOTES_SEEN_KEY, NoNoteRecall, NoteError, NoteRecallBridge, NoteService,
+    NoteStorage, NoteStorageError, OwnerNoteSave, note_to_api,
 };
-use opensecond_db::{DbError, NoteStore, OwnerNote, SettingKey, SettingStore};
 
-/// When Main's assistant last took the owner's new notes.
-const NOTES_SEEN: SettingKey<String> = SettingKey::new("notesSeen");
+use crate::services::recall::RecallService;
 
-/// Why a note was not saved.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum NoteError {
-    /// The note is not one the diary takes.
-    #[error(transparent)]
-    Refused(#[from] NoteRefusal),
-    /// The database failed.
-    #[error(transparent)]
-    Database(#[from] DbError),
-}
-
-/// Keeps the notes.
-#[derive(Clone, Debug)]
-pub struct NoteService {
+/// Builds a [`NoteService`] backed by the kernel `NoteStore` and `SettingStore`.
+#[must_use]
+pub fn build_note_service(
     notes: NoteStore,
     settings: SettingStore,
     clock: Arc<dyn Clock>,
     zone: TimeZone,
+) -> NoteService {
+    NoteService::new(Arc::new(KernelNoteStorage { notes, settings }), clock, zone)
 }
 
-impl NoteService {
-    /// A service over `notes`, whose days are `zone`'s.
-    #[must_use]
-    pub fn new(
-        notes: NoteStore,
-        settings: SettingStore,
-        clock: Arc<dyn Clock>,
-        zone: TimeZone,
-    ) -> Self {
-        Self {
-            notes,
-            settings,
-            clock,
-            zone,
-        }
-    }
+#[derive(Clone, Debug)]
+struct KernelNoteStorage {
+    notes: NoteStore,
+    settings: SettingStore,
+}
 
-    /// The time zone notes' days are in.
-    #[must_use]
-    pub fn zone(&self) -> &TimeZone {
-        &self.zone
-    }
-
-    /// Today, in the notes' time zone.
-    #[must_use]
-    pub fn today(&self) -> String {
-        day_of(self.clock.now(), &self.zone)
-    }
-
-    /// The notes of the days `from` to `to` (none: no bound), newest first.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn list(&self, from: Option<&str>, to: Option<&str>) -> Result<Vec<Note>, DbError> {
-        self.notes.list(from, to).await
-    }
-
-    /// The app's save: a new note or an edit (by `uid`); an empty `text` deletes it. The
-    /// note as it is now; none when it was deleted (or there was nothing to delete).
-    ///
-    /// # Errors
-    ///
-    /// [`NoteError::Refused`] for an id or a text the diary doesn't take; [`NoteError::Database`].
-    pub async fn save(
+impl NoteStorage for KernelNoteStorage {
+    fn list(
         &self,
-        uid: &str,
-        text: &str,
-        at: Option<&str>,
-    ) -> Result<Option<Note>, NoteError> {
-        check_uid(uid)?;
-        let text = checked_text(text)?;
-        if text.is_empty() {
-            self.notes.delete_owners(uid).await?;
-            return Ok(None);
-        }
-        let now = self.clock.now();
-        let at = written_at(at, now);
-        let day = day_of(at, &self.zone);
-        let note = OwnerNote {
-            uid,
-            text,
-            at,
-            day: &day,
-        };
-        Ok(Some(self.notes.save_owners(&note, now).await?))
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> BoxFuture<'_, Result<Vec<Note>, NoteStorageError>> {
+        let from = from.map(ToOwned::to_owned);
+        let to = to.map(ToOwned::to_owned);
+        Box::pin(async move {
+            self.notes
+                .list(from.as_deref(), to.as_deref())
+                .await
+                .map_err(|err| NoteStorageError(err.to_string()))
+        })
     }
 
-    /// The assistant's entry for `day` (none: today), in place of the one it had.
-    ///
-    /// # Errors
-    ///
-    /// [`NoteError::Refused`] for a day that isn't one, or is after today; [`NoteError::Database`].
-    pub async fn write(&self, text: &str, day: Option<&str>) -> Result<Note, NoteError> {
-        let today = self.today();
-        let day = day.filter(|day| !day.is_empty()).unwrap_or(&today);
-        check_day(day, &today)?;
-        Ok(self
-            .notes
-            .write_assistants(day, text.trim(), self.clock.now())
-            .await?)
+    fn delete_owners(&self, uid: &str) -> BoxFuture<'_, Result<(), NoteStorageError>> {
+        let uid = uid.to_owned();
+        Box::pin(async move {
+            self.notes
+                .delete_owners(&uid)
+                .await
+                .map(|_| ())
+                .map_err(|err| NoteStorageError(err.to_string()))
+        })
     }
 
-    /// The owner's notes new or edited since Main's assistant last took them, as a paragraph
-    /// for what next wakes it (empty when there are none). Taken once: the next call has only
-    /// what changes after this one.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn take_new(&self) -> Result<String, DbError> {
-        let seen = self
-            .settings
-            .get(&NOTES_SEEN)
-            .await?
-            .and_then(|seen| seen.parse::<Timestamp>().ok());
-        let fresh = self.notes.owners_changed_after(seen).await?;
-        let Some(newest) = fresh.iter().map(|note| note.updated).max() else {
-            return Ok(String::new());
-        };
-        self.settings
-            .set(&NOTES_SEEN, &opensecond_core::memory::iso(newest))
-            .await?;
-        Ok(news(&fresh, seen, &self.today(), &self.zone))
+    fn save_owners(
+        &self,
+        note: OwnerNoteSave,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Note, NoteStorageError>> {
+        Box::pin(async move {
+            let db_note = OwnerNote {
+                uid: &note.uid,
+                text: &note.text,
+                at: note.at,
+                day: &note.day,
+            };
+            self.notes
+                .save_owners(&db_note, now)
+                .await
+                .map_err(|err| NoteStorageError(err.to_string()))
+        })
+    }
+
+    fn write_assistants(
+        &self,
+        day: String,
+        text: String,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Note, NoteStorageError>> {
+        Box::pin(async move {
+            self.notes
+                .write_assistants(&day, &text, now)
+                .await
+                .map_err(|err| NoteStorageError(err.to_string()))
+        })
+    }
+
+    fn owners_changed_after(
+        &self,
+        seen: Option<Timestamp>,
+    ) -> BoxFuture<'_, Result<Vec<Note>, NoteStorageError>> {
+        Box::pin(async move {
+            self.notes
+                .owners_changed_after(seen)
+                .await
+                .map_err(|err| NoteStorageError(err.to_string()))
+        })
+    }
+
+    fn get_notes_seen(&self) -> BoxFuture<'_, Result<Option<String>, NoteStorageError>> {
+        let key: SettingKey<String> = SettingKey::new(NOTES_SEEN_KEY);
+        Box::pin(async move {
+            self.settings
+                .get(&key)
+                .await
+                .map_err(|err| NoteStorageError(err.to_string()))
+        })
+    }
+
+    fn set_notes_seen(&self, iso: String) -> BoxFuture<'_, Result<(), NoteStorageError>> {
+        let key: SettingKey<String> = SettingKey::new(NOTES_SEEN_KEY);
+        Box::pin(async move {
+            self.settings
+                .set(&key, &iso)
+                .await
+                .map_err(|err| NoteStorageError(err.to_string()))
+        })
+    }
+}
+
+/// Kernel recall bridge restricting `note_search` queries to the `note` source.
+#[derive(Clone, Debug)]
+pub(crate) struct KernelNoteRecall {
+    recall: RecallService,
+}
+
+impl KernelNoteRecall {
+    pub(crate) fn new(recall: RecallService) -> Self {
+        Self { recall }
+    }
+}
+
+impl NoteRecallBridge for KernelNoteRecall {
+    fn search_notes<'a>(
+        &'a self,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Found, NoteStorageError>> {
+        Box::pin(async move {
+            let filter = Filter {
+                source: Some(source::NOTE.to_owned()),
+                ..Filter::default()
+            };
+            self.recall
+                .search(query, limit, &filter)
+                .await
+                .map_err(|err| NoteStorageError(err.to_string()))
+        })
     }
 }
