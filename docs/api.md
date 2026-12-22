@@ -546,7 +546,7 @@ comparing release numbers (`opensecond_api::compat`):
 - `RoomRow`: `id`, `name`, `project` (null for Main), `goal`, `active`, `status` (`active`,
   `paused`, `archived`, `done`; Main `active`), `pausedUntil`, `unread` (0 while paused or
   archived), `needs`, `ask`, `askId`, `busy`, `doing`, `last` (one line; `Sent a file` for a file
-  alone), `lastAt`, `lastMine`, and optional conversation-tree fields `parent`, `task`, `anchor`
+  alone), `lastAt`, `lastMine`, `lastId` (optional id of the last non-event message), and optional conversation-tree fields `parent`, `task`, `anchor`
   (omitted on top-level rooms). The switcher shows Main and the active rooms, folds the paused and
   done ones, lists archived ones apart, and skips task threads (`task` set,
   `opensecond_api::rooms::Switcher`).

@@ -4,7 +4,7 @@
     {
       "id": 1, "name": "Main", "project": null, "goal": null, "active": true, "status": "active", "pausedUntil": null,
       "unread": 0, "needs": 1, "ask": "Pick a name for the example report", "askId": 12, "busy": false, "doing": null,
-      "last": "Done: the example report is in your files.", "lastAt": "2026-11-24T21:57:53.410Z", "lastMine": false,
+      "last": "Done: the example report is in your files.", "lastAt": "2026-11-24T21:57:53.410Z", "lastMine": false, "lastId": 50,
       "space": 1, "visibility": "private", "kind": "ongoing", "starred": true,
       "agents": [{ "agent": "main", "name": "Main", "mode": "active", "lanePolicy": "per_channel", "role": "member", "homeSpace": 1, "principalKind": "internal_specialist" }],
       "externalConnections": [{ "id": 1, "room": 1, "address": "guest@example.com", "name": "Guest", "role": "member", "createdAt": "2026-11-24T21:57:53.410Z" }]
@@ -12,7 +12,7 @@
     {
       "id": 2, "name": "Room 2", "project": 2, "goal": 1, "active": true, "status": "active", "pausedUntil": null,
       "unread": 2, "needs": 0, "ask": null, "askId": null, "busy": true, "doing": "Reading the example files", "working": ["main"],
-      "last": "Can you look at the example?", "lastAt": "2026-11-24T21:50:00.000Z", "lastMine": true
+      "last": "Can you look at the example?", "lastAt": "2026-11-24T21:50:00.000Z", "lastMine": true, "lastId": 40
     },
     {
       "id": 3, "name": "Room 3", "project": 3, "goal": null, "active": false, "status": "paused", "pausedUntil": "2026-12-01",
@@ -22,7 +22,7 @@
     {
       "id": 4, "name": "Room 4", "project": 4, "goal": null, "active": false, "status": "archived", "pausedUntil": null,
       "unread": 0, "needs": 0, "ask": null, "askId": null, "busy": false, "doing": null,
-      "last": "Sent a file", "lastAt": "2026-10-02T08:00:00.000Z", "lastMine": true
+      "last": "Sent a file", "lastAt": "2026-10-02T08:00:00.000Z", "lastMine": true, "lastId": 10
     }
   ],
   "starred": [1],

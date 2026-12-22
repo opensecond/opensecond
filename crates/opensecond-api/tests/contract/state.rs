@@ -46,6 +46,10 @@ fn reads_the_state_fixture() {
     assert_eq!(state.rooms[0].working, Vec::<String>::new());
     assert_eq!(room.unread, 2);
     assert_eq!(state.rooms[0].ask_id, Some(TaskId::new(12)));
+    assert_eq!(state.rooms[0].last_id, Some(MessageId::new(50)));
+    assert_eq!(room.last_id, Some(MessageId::new(40)));
+    assert_eq!(state.rooms[2].last_id, None);
+    assert_eq!(state.rooms[3].last_id, Some(MessageId::new(10)));
     assert!(state.rooms[2].is_paused());
     assert_eq!(
         state.rooms[2].paused_until.as_ref().unwrap().as_str(),
@@ -219,7 +223,12 @@ fn reads_an_older_server() {
     let state: State = read("state_older.json");
     let main = &state.rooms[0];
     assert_eq!(main.status, ProjectStatus::Active);
-    assert!(main.ask_id.is_none() && !main.last_mine && main.paused_until.is_none());
+    assert!(
+        main.ask_id.is_none()
+            && !main.last_mine
+            && main.last_id.is_none()
+            && main.paused_until.is_none()
+    );
     assert_eq!(state.chat[0].files, []);
     assert!(state.issues.is_empty() && state.working.is_empty() && state.sessions.is_empty());
     assert!(
