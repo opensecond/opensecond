@@ -24,9 +24,9 @@ export function hasActiveRun(task: Pick<Issue, "live">): boolean {
 export function hasActiveRunner(task: Pick<Issue, "status" | "live">): boolean {
   if (task.status !== "working") return false;
   if (task.live?.watch) return true;
-  const runner = task.live?.runner ?? "";
-  if (/^unit:.+/.test(runner)) return true;
-  return /^watch:.+/.test(runner) && (task.live?.state === "running" || task.live?.state === "scheduled");
+  const r = task.live?.runner ?? "";
+  if (r.startsWith("unit:") && r.length > 5) return true;
+  return r.startsWith("watch:") && r.length > 6 && (task.live?.state === "running" || task.live?.state === "scheduled");
 }
 
 /**

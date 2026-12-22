@@ -132,16 +132,16 @@ function runnerStep(issue: Issue): string | null {
   if (watch) {
     const title = text(watch.title);
     const note = text(watch.note);
-    if (title && note) return `Watching: ${title} · ${note}`;
-    if (title) return `Watching: ${title}`;
-    if (note) return `Watching #${watch.id}: ${note}`;
-    return `Watching #${watch.id}`;
+    return title ? `Watching: ${title}${note ? ` · ${note}` : ""}` : `Watching #${watch.id}${note ? `: ${note}` : ""}`;
   }
   const runner = text(issue.live?.runner);
-  if (!runner) return null;
-  if (runner.startsWith("unit:")) return `Unit: ${runner.slice(5)}`;
-  if (runner.startsWith("watch:")) return `Watching #${runner.slice(6)}`;
-  return runner;
+  return runner
+    ? runner.startsWith("unit:")
+      ? `Unit: ${runner.slice(5)}`
+      : runner.startsWith("watch:")
+        ? `Watching #${runner.slice(6)}`
+        : runner
+    : null;
 }
 
 function sessionState(session: RunnerSession): WorkState | null {
