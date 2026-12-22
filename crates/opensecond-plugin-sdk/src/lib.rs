@@ -19,6 +19,7 @@ pub mod error;
 pub mod events;
 pub mod grounding;
 pub mod hooks;
+pub mod mac;
 pub mod manifest;
 pub mod plugin;
 pub mod readers;
@@ -40,6 +41,7 @@ pub use hooks::{
     SignalUrgency, TaskLifecycleEvent, TaskLifecycleKind, TurnCompletedEvent, TurnContextInput,
     TurnOutcome, WakeGateAction, WakeGateEvent, WakeGateHook, WakeGateInput, WakePostedEvent,
 };
+pub use mac::{MacError, MacHealth, RecorderCommand};
 pub use manifest::{
     Capability, HookKind, MAX_PLUGIN_ID_LEN, MigrationMeta, PluginHealth, PluginHealthStatus,
     PluginManifest, PluginMigration, PluginSlotKind, UiSlotDecl, is_valid_plugin_id, table_prefix,

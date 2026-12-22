@@ -16,10 +16,13 @@ use crate::services::calendar::{
     CalendarItems, CalendarParts, CalendarProvider, CalendarService, NoCalendar,
     build_calendar_service,
 };
-use crate::services::calls::{CallParts, CallService, CallTranscriber, CallsConfig, NoTranscriber};
+use crate::services::calls::{
+    CallService, CallTranscriber, CallsConfig, KernelCallParams, KernelLiveCallParams,
+    NoTranscriber, build_call_service, build_live_call_service,
+};
 use crate::services::health_data::{HealthDataService, HealthParts, WalkTasks};
 use crate::services::live_call::{
-    Copilot, LiveCallParts, LiveCallService, LiveTranscriber, NoCopilot, NoLiveTranscriber,
+    Copilot, LiveCallService, LiveTranscriber, NoCopilot, NoLiveTranscriber,
 };
 use crate::services::mac::{MacHelper, MacService};
 use crate::services::personal_tasks::PersonalTasks;
@@ -123,7 +126,7 @@ impl PersonalServices {
         let own = || Arc::new(PersonalTasks::new(tasks.clone()));
         let calendar_items = calendar_items.unwrap_or_else(|| own() as _);
         let walk_tasks = walk_tasks.unwrap_or_else(|| own() as _);
-        let calls = CallService::new(CallParts {
+        let calls = build_call_service(KernelCallParams {
             calls: db.calls(),
             rooms: db.rooms(),
             events: db.events(),
@@ -135,7 +138,7 @@ impl PersonalServices {
             uploads_dir: UploadService::folder_beside(db.path()),
             config,
         });
-        let live_calls = LiveCallService::new(LiveCallParts {
+        let live_calls = build_live_call_service(KernelLiveCallParams {
             calls: db.calls(),
             rooms: db.rooms(),
             messages: db.messages(),

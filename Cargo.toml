@@ -25,13 +25,16 @@ opensecond-identity = { path = "crates/opensecond-identity" }
 opensecond-plugin-beliefs = { path = "plugins/beliefs" }
 opensecond-plugin-briefings = { path = "plugins/briefings" }
 opensecond-plugin-calendar = { path = "plugins/calendar" }
+opensecond-plugin-calls = { path = "plugins/calls" }
 opensecond-plugin-compact = { path = "plugins/compact" }
 opensecond-plugin-connectors = { path = "plugins/connectors" }
 opensecond-plugin-dark = { path = "plugins/dark" }
 opensecond-plugin-family = { path = "plugins/family" }
 opensecond-plugin-focus = { path = "plugins/focus" }
+opensecond-plugin-hands = { path = "plugins/hands" }
 opensecond-plugin-health = { path = "plugins/health" }
 opensecond-plugin-memory = { path = "plugins/memory" }
+opensecond-plugin-messaging = { path = "plugins/messaging" }
 opensecond-plugin-notes = { path = "plugins/notes" }
 opensecond-plugin-onboarding = { path = "plugins/onboarding" }
 opensecond-plugin-perceive = { path = "plugins/perceive" }

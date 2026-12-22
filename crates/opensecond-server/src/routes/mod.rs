@@ -28,20 +28,17 @@ mod approvals;
 mod approve;
 mod auth;
 mod backup;
-mod browser;
 mod builtin_ai;
-mod calls;
 mod cloud_vm;
 mod compute;
 mod connect;
-mod connections;
+pub(crate) mod connections;
 mod connections_browse;
 mod dark;
 mod document;
 mod ember_name;
 mod engine_setup;
 mod events;
-mod gmail;
 mod goals;
 mod health;
 mod health_data;
@@ -53,7 +50,6 @@ mod lab;
 mod link;
 pub(crate) mod live;
 mod live_screen;
-mod mac;
 mod mcp;
 mod memory;
 mod nodes;
@@ -86,7 +82,6 @@ mod threads;
 mod trace;
 mod uploads;
 mod waitlist;
-mod whatsapp;
 mod workers;
 mod workspace;
 
@@ -404,8 +399,6 @@ fn provider_and_compute_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter
             push::remove_live_activity
         ))
         .routes(routes!(secret_links::page, secret_links::save))
-        .routes(routes!(mac::mac))
-        .routes(routes!(mac::lock))
         .routes(routes!(backup::backup))
 }
 
@@ -473,34 +466,13 @@ fn runner_and_media_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
         .routes(routes!(settings_pages::switches, settings_pages::switch))
         .routes(routes!(settings_pages::environments))
         .routes(routes!(settings_pages::check))
-        .routes(routes!(calls::record))
-        .routes(routes!(calls::track))
-        .routes(routes!(calls::chunk))
-        .routes(routes!(calls::calls))
-        .routes(routes!(calls::transcript))
-        .routes(routes!(calls::live))
         .routes(routes!(health_data::health))
         .routes(routes!(health_data::screentime))
-        .routes(routes!(whatsapp::state, whatsapp::change))
-        .routes(routes!(whatsapp::take))
-        .routes(routes!(whatsapp::qr))
-        .routes(routes!(gmail::callback))
         .routes({
             let (schemas, paths, method) = routes!(workers::mcp_worker);
             (schemas, paths, method.fallback(mcp::post_only))
         })
         .routes(routes!(workers::ultra_gate))
-        .routes(routes!(browser::session))
-        .routes(routes!(browser::frame))
-        .routes(routes!(browser::input))
-        .routes(routes!(browser::upload))
-        .routes(routes!(browser::chrome))
-        .routes(routes!(browser::chrome_discovered))
-        .routes(routes!(browser::chrome_ws))
-        .routes(routes!(browser::pair_page))
-        .routes(routes!(browser::pair_status))
-        .routes(routes!(browser::opensecond_extension_zip))
-        .routes(routes!(browser::emberhut_extension_zip))
 }
 
 #[inline(never)]
@@ -578,23 +550,64 @@ fn is_family_plugin_route(plugin_id: &str, path: &str) -> bool {
         && (path == "/family" || path.starts_with("/family/"))
 }
 
+fn is_custom_auth_plugin_route(plugin_id: &str, path: &str) -> bool {
+    match plugin_id {
+        opensecond_plugin_hands::HANDS_PLUGIN_ID => matches!(
+            path,
+            "/api/chrome/ws"
+                | "/chrome/pair"
+                | "/chrome/pair/status"
+                | "/chrome/opensecond-extension.zip"
+                | "/chrome/emberhut-extension.zip"
+        ),
+        opensecond_plugin_messaging::MESSAGING_PLUGIN_ID => {
+            matches!(path, "/api/whatsapp/in" | "/gmail/callback") || path.starts_with("/wa/")
+        }
+        _ => false,
+    }
+}
+
+fn requires_acting_on_get(plugin_id: &str, path: &str) -> bool {
+    match plugin_id {
+        opensecond_plugin_hands::HANDS_PLUGIN_ID => {
+            matches!(path, "/api/browser/session" | "/api/chrome/discovered")
+        }
+        opensecond_plugin_messaging::MESSAGING_PLUGIN_ID => path == "/api/whatsapp",
+        _ => false,
+    }
+}
+
+fn allows_viewer_on_post(plugin_id: &str, method: &Method, path: &str) -> bool {
+    plugin_id == opensecond_plugin_hands::HANDS_PLUGIN_ID
+        && method == Method::POST
+        && path == "/api/mac/lock"
+}
+
 async fn plugin_route_auth(
     State((app, plugin_id)): State<(AppState, String)>,
     request: Request<Body>,
     next: Next,
 ) -> Response {
-    if is_hmac_signed_plugin_webhook(&plugin_id, request.method(), request.uri().path())
-        || is_family_plugin_route(&plugin_id, request.uri().path())
+    let method = request.method();
+    let path = request.uri().path();
+    if is_hmac_signed_plugin_webhook(&plugin_id, method, path)
+        || is_family_plugin_route(&plugin_id, path)
+        || is_custom_auth_plugin_route(&plugin_id, path)
     {
         return next.run(request).await;
     }
+    let require_acting = if matches!(*method, Method::GET | Method::HEAD) {
+        requires_acting_on_get(&plugin_id, path)
+    } else {
+        !allows_viewer_on_post(&plugin_id, method, path)
+    };
     let (mut parts, body) = request.into_parts();
-    let auth_result = if matches!(parts.method, Method::GET | Method::HEAD) {
+    let auth_result = if require_acting {
+        acting(SignedIn::from_request_parts(&mut parts, &app).await).map(|_| ())
+    } else {
         Viewer::from_request_parts(&mut parts, &app)
             .await
             .map(|_| ())
-    } else {
-        acting(SignedIn::from_request_parts(&mut parts, &app).await).map(|_| ())
     };
     if let Err(err) = auth_result {
         return err.into_response();

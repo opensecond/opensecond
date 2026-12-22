@@ -127,6 +127,9 @@ fn builtin_plugins_around(
         Arc::new(opensecond_plugin_notes::NotesPlugin::new()),
         Arc::new(opensecond_plugin_family::FamilyPlugin::new()),
         Arc::new(opensecond_plugin_theme::ThemePlugin::new()),
+        Arc::new(opensecond_plugin_calls::CallsPlugin::new()),
+        Arc::new(opensecond_plugin_hands::HandsPlugin::new()),
+        Arc::new(opensecond_plugin_messaging::MessagingPlugin::new()),
     ]
 }
 

@@ -621,12 +621,23 @@ impl StateService {
                 .last_call()
                 .await
                 .map_err(StateError::section)?,
-            recording: self.sections.calls.recording().await?,
+            recording: self
+                .sections
+                .calls
+                .recording()
+                .await
+                .map_err(StateError::section)?,
             health_at: self.sections.health_data.health_at().await?,
             health: Some(self.health_now().await?),
             screentime_at: self.sections.health_data.screentime_at().await?,
             browser: Some(self.sections.browser.summary().await),
-            chrome: self.sections.browser.chrome().summary().await?,
+            chrome: self
+                .sections
+                .browser
+                .chrome()
+                .summary()
+                .await
+                .map_err(StateError::section)?,
             chrome_pairing: self.sections.browser.chrome().pairings(),
             chrome_latest: Some(self.sections.browser.chrome().latest()),
             agents,

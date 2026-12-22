@@ -1205,7 +1205,12 @@ impl ConnectionService {
         }
 
         // Devices: Chrome profiles and the Mac.
-        for profile in app.chrome().summary().await? {
+        for profile in app
+            .chrome()
+            .summary()
+            .await
+            .map_err(|err| ConnectionError::Store(err.to_string()))?
+        {
             let source = Source::Chrome(profile.id.get());
             let mut entry = Entry::new(source.clone(), "chrome", profile.label.clone())
                 .with_state(kept(&source));

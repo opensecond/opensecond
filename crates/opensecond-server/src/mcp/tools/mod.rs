@@ -31,19 +31,13 @@ mod agent_tasks;
 mod agents;
 mod alerts;
 mod approvals;
-mod browser;
-mod calls;
 mod external_memory;
 mod facts;
 mod files;
 mod gdrive;
-mod gmail;
 mod health_data;
-mod imap;
 mod learning;
-mod mac;
 mod mcp_servers;
-mod messages;
 mod nodes;
 mod plan;
 mod proposals;
@@ -52,20 +46,17 @@ mod rooms;
 mod runner_tasks;
 mod runners;
 mod secret_links;
-mod slack;
 mod suggested_replies;
 mod task_plan;
 mod tasks;
 mod threads;
 mod ultra;
 mod wake;
-mod whatsapp;
 mod workers;
 
 /// The tools a room's agent session gets, in the order `tools/list` gives them.
-#[expect(clippy::too_many_lines, reason = "every room tool, a line each")]
 pub(crate) fn room_tools() -> ToolSet {
-    let mut tools = vec![
+    let tools = vec![
         tool(secret_links::SecretLink),
         tool(threads::Threads),
         tool(threads::ThreadSend),
@@ -137,22 +128,8 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(runners::SessionMove),
         tool(runners::Machines),
         tool(runners::AssistantAccount),
-        tool(calls::MacRecord),
-        tool(calls::CallTranscribe),
         tool(health_data::Health),
         tool(health_data::ScreenTime),
-        tool(messages::MessagesChats),
-        tool(messages::MessagesRead),
-        tool(messages::MessagesSearch),
-        tool(messages::RepliedTool),
-        tool(slack::SlackFileTool),
-        tool(slack::SlackSend),
-        tool(gmail::GmailConnect),
-        tool(imap::ImapListFolders),
-        tool(imap::ImapRead),
-        tool(imap::ImapSearch),
-        tool(imap::ImapDraft),
-        tool(imap::ImapSend),
         tool(gdrive::GdriveList),
         tool(gdrive::GdriveSearch),
         tool(gdrive::GdriveRead),
@@ -160,18 +137,8 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(gdrive::GdriveUpdateDoc),
         tool(gdrive::GdriveShare),
         tool(gdrive::GdriveTrash),
-        tool(whatsapp::WaGroupReply),
-        tool(whatsapp::WaGroups),
-        tool(whatsapp::WaChatSet),
-        tool(whatsapp::WaLink),
-        tool(whatsapp::WaSwitch),
-        tool(whatsapp::WhatsAppSendTool),
         tool(mcp_servers::McpTools),
         tool(mcp_servers::McpCall),
-    ];
-    tools.extend(browser::tools());
-    tools.extend(mac::tools());
-    tools.extend([
         tool(approvals::ApprovalRequest),
         tool(approvals::ApprovalStatus),
         tool(approvals::ApprovalWithdraw),
@@ -179,22 +146,18 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(agents::AgentReply),
         tool(agents::AgentThread),
         tool(agents::Agents),
-    ]);
+    ];
     ToolSet::new(tools)
 }
 
-/// The room tools a worker reads with: what the owner's messages, facts, plan and tasks say,
-/// nothing that acts.
-const WORKER_READS: [&str; 17] = [
+/// The room tools a worker reads with: what the owner's facts, plan and tasks say, nothing that
+/// acts. Messaging read tools and browser/Mac execution tools are supplied by the `messaging` and
+/// `hands` plugins under [`ToolScope::Worker`](opensecond_plugin_sdk::ToolScope::Worker).
+const WORKER_READS: [&str; 12] = [
     "threads",
     "machines",
     "health",
     "screen_time",
-    "messages_chats",
-    "messages_read",
-    "messages_search",
-    "slack_file",
-    "replied",
     "context",
     "corrections",
     "chat_log",
@@ -205,9 +168,9 @@ const WORKER_READS: [&str; 17] = [
     "projects",
 ];
 
-/// The tools a worker's session gets, in order: the room's read tools, its own task's tools,
-/// browser (`browser_*`, `chrome_pair`) and Mac (`mac_*`) execution tools (scoped to its task),
-/// and an ultra run's lead's when it is one.
+/// The core tools a worker's session gets, in order: the room's read tools, its own task's tools,
+/// and an ultra run's lead's when it is one. Plugin-contributed worker tools (browser, Mac, and
+/// messaging read tools) are attached by [`crate::plugins::ToolRegistry::worker_tools`].
 pub(crate) fn worker_tools(ultra: bool) -> ToolSet {
     let mut tools: Vec<Box<dyn AnyTool>> = room_tools()
         .tools
@@ -229,8 +192,6 @@ pub(crate) fn worker_tools(ultra: bool) -> ToolSet {
         tool(nodes::LinkDrop),
         tool(nodes::NodeRead),
     ]);
-    tools.extend(browser::tools());
-    tools.extend(mac::tools());
     if ultra {
         tools.extend([
             tool(ultra::UltraPlan),
@@ -645,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn worker_tools_include_browser_and_mac_tools_without_outward_room_tools() {
+    fn worker_tools_exclude_outward_room_tools() {
         for ultra in [false, true] {
             let tools = worker_tools(ultra);
             let mut names: Vec<&str> = tools.iter().map(AnyTool::name).collect();
@@ -653,12 +614,6 @@ mod tests {
             names.sort_unstable();
             names.dedup();
             assert_eq!(names.len(), count);
-            for name in browser::TOOL_NAMES.iter().chain(mac::TOOL_NAMES.iter()) {
-                assert!(
-                    tools.get(name).is_some(),
-                    "{name} missing from worker_tools"
-                );
-            }
             for excluded in [
                 "task_create",
                 "slack_send",
@@ -716,16 +671,16 @@ mod tests {
     #[test]
     fn a_named_type_an_argument_uses_is_in_the_schemas_own_defs() {
         let schema = room_tools()
-            .get("mac_record")
+            .get("recall")
             .map_or(Value::Null, AnyTool::input_schema);
         assert!(
-            schema["properties"]["action"]
+            schema["properties"]["source"]
                 .to_string()
-                .contains(r##""$ref":"#/$defs/RecordWhat""##),
+                .contains(r##""$ref":"#/$defs/RecallSource""##),
             "{schema}"
         );
-        assert!(schema["$defs"]["RecordWhat"]["enum"].is_array());
-        assert_refs_resolve("mac_record", &schema, &schema);
+        assert!(schema["$defs"]["RecallSource"]["enum"].is_array());
+        assert_refs_resolve("recall", &schema, &schema);
     }
 
     #[test]
