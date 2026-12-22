@@ -393,11 +393,11 @@ pub(super) async fn oauth_callback(
 }
 
 /// The page the owner's browser lands on after a provider's consent screen.
-pub(super) async fn callback_page(app: &AppState, query: &OAuthCallbackQuery) -> Response {
+pub(crate) async fn callback_page(app: &AppState, query: &OAuthCallbackQuery) -> Response {
     match app.connections().callback(app, query).await {
         Ok(id) => {
             app.notify_onboarding_changed().await;
-            super::gmail::html(
+            html(
                 200,
                 &format!(
                     "<h2>Signed in</h2><p>{} is connected. You can close this page.</p>",
@@ -417,12 +417,41 @@ pub(super) async fn callback_page(app: &AppState, query: &OAuthCallbackQuery) ->
             } else {
                 error.to_string()
             };
-            super::gmail::html(
+            html(
                 status,
                 &format!("<h2>Not signed in</h2><p>{}</p>", escape(&words)),
             )
         }
     }
+}
+
+/// An HTML response page in the server's frame, never cached or forwarded as a referrer.
+fn html(status: u16, body: &str) -> Response {
+    use axum::http::{HeaderValue, StatusCode, header};
+    use axum::response::IntoResponse as _;
+
+    let page = format!(
+        "<!doctype html><meta name=viewport content=\"width=device-width\"><title>OpenSecond</title>\
+         <body style=\"font:17px system-ui,-apple-system,sans-serif;max-width:520px;\
+         margin:40px auto;padding:0 16px;text-align:center\">{body}"
+    );
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut response = (status, page).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
 }
 
 fn escape(text: &str) -> String {

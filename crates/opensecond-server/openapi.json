@@ -11041,88 +11041,6 @@
         }
       }
     },
-    "/api/mac": {
-      "get": {
-        "tags": [
-          "mac"
-        ],
-        "summary": "The Mac's row: whether its helper answers (within 5 s), and then whether the screen is\nlocked and how long the Mac has been idle.",
-        "operationId": "mac",
-        "responses": {
-          "200": {
-            "description": "The Mac's row; `{ online: false }` alone when its helper doesn't answer or none is set up",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MacStatus"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/mac/lock": {
-      "post": {
-        "tags": [
-          "mac"
-        ],
-        "summary": "Locks the Mac's screen now. Nothing unlocks it.",
-        "operationId": "lock",
-        "responses": {
-          "200": {
-            "description": "Locked",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OkReply"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Not locked: no Mac helper is set up, it doesn't answer (within 10 s), or it refused, as `error` says",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
     "/api/backup": {
       "get": {
         "tags": [
@@ -15022,430 +14940,6 @@
         ]
       }
     },
-    "/api/calls/record": {
-      "post": {
-        "tags": [
-          "calls"
-        ],
-        "summary": "Starts recording a call on the owner's Mac (`action` anything but `stop`), or stops it. The\ntranscript goes to `room`. Always 200: `ok: false` with\n`error` when the Mac didn't do it or the call couldn't be kept.",
-        "operationId": "record",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RecordCallRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "What the Mac's recorder said, or why it (or the server) didn't",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RecordCallReply"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "A body the route refuses",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/calls/in": {
-      "post": {
-        "tags": [
-          "calls"
-        ],
-        "summary": "One track of a call the Mac recorded, its audio (m4a) as the body; `last` queues the call\nto be transcribed (and ends its live copilot).",
-        "operationId": "track",
-        "parameters": [
-          {
-            "name": "call",
-            "in": "query",
-            "description": "The call's id: 6 to 40 letters, digits, `_` and `-`. A call the server doesn't know\n(started on the Mac itself) is made, in Main.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "track",
-            "in": "query",
-            "description": "`mic` (the owner) or `sys` (the Mac's sound: the other side).",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "last",
-            "in": "query",
-            "description": "Not empty: this is the call's last track; it is queued to be transcribed.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "seconds",
-            "in": "query",
-            "description": "The call's length in seconds.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "title",
-            "in": "query",
-            "description": "The title of a call the server doesn't know yet.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "description": "The track's audio, raw",
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                }
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Kept",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReceivedTrack"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "No usable call id or track, or the audio didn't arrive whole",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/calls/live": {
-      "post": {
-        "tags": [
-          "calls"
-        ],
-        "summary": "About ten seconds of a track of a call being recorded, as the body (WAV): heard in the\nbackground for the call's live transcript.",
-        "operationId": "chunk",
-        "parameters": [
-          {
-            "name": "call",
-            "in": "query",
-            "description": "The call's id, as for a track.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "track",
-            "in": "query",
-            "description": "`mic` or `sys`.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "t",
-            "in": "query",
-            "description": "Seconds from the call's start the chunk begins at.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "title",
-            "in": "query",
-            "description": "The title of a call the server doesn't know yet.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "copilot",
-            "in": "query",
-            "description": "`0`: the owner turned the live copilot off on the Mac; `1`: back on.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "description": "The chunk's audio, raw",
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                }
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Taken",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OkReply"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "No usable call id, track or time, or the audio didn't arrive whole",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/calls": {
-      "get": {
-        "tags": [
-          "calls"
-        ],
-        "summary": "The latest 8 calls, newest first (the Mac's menu lists them).",
-        "operationId": "calls",
-        "responses": {
-          "200": {
-            "description": "The latest calls",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CallList"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/calls/{id}/transcript": {
-      "get": {
-        "tags": [
-          "calls"
-        ],
-        "summary": "A call's transcript, as Markdown.",
-        "operationId": "transcript",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The call's id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The transcript",
-            "content": {
-              "text/markdown": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No transcript (yet) for this call",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/calls/{id}/live": {
-      "get": {
-        "tags": [
-          "calls"
-        ],
-        "summary": "A call's last lines (the microphone's echo of the other side left out) and the copilot's\nhints, for the panel on the Mac.",
-        "operationId": "live",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The call's id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The live lines and hints",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CallLive"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not a call's id",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
     "/api/health": {
       "post": {
         "tags": [
@@ -15556,283 +15050,6 @@
             "bearer": []
           }
         ]
-      }
-    },
-    "/api/whatsapp": {
-      "get": {
-        "tags": [
-          "messaging"
-        ],
-        "summary": "The number's state: the switch, the connection, the chats and the last messages sent.",
-        "operationId": "state",
-        "responses": {
-          "200": {
-            "description": "The state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WhatsAppState"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "messaging"
-        ],
-        "summary": "The kill switch (`on`, `off`), linking (`link`, `qr`, `link-task`), or the state.",
-        "operationId": "change",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WhatsAppRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Done, as `kind` asked",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WhatsAppAnswer"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Not a request this route takes",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/whatsapp/in": {
-      "post": {
-        "tags": [
-          "messaging"
-        ],
-        "summary": "What the daemon's number sees: its state, groups, messages.",
-        "operationId": "take",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WhatsAppEvent"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Taken",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WhatsAppInReply"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Not an event the server knows",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not the daemon's token",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/wa/{token}": {
-      "get": {
-        "tags": [
-          "messaging"
-        ],
-        "summary": "The one-time page with the live QR that links the number.",
-        "operationId": "qr",
-        "parameters": [
-          {
-            "name": "token",
-            "in": "path",
-            "description": "The page's token: the link is the key",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The QR (it refreshes by itself), or that it is linked or expired",
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The page expired, or never existed",
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/gmail/callback": {
-      "get": {
-        "tags": [
-          "messaging"
-        ],
-        "summary": "Google's way back with the code, for the server's own Google client.",
-        "operationId": "callback",
-        "parameters": [
-          {
-            "name": "code",
-            "in": "query",
-            "description": "The authorization code.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "state",
-            "in": "query",
-            "description": "The flow's state token.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "error",
-            "in": "query",
-            "description": "The provider's refusal (`access_denied`).",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "error_description",
-            "in": "query",
-            "description": "The provider's words for it.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Signed in: the tokens are sealed in the vault",
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Nothing was saved: Google refused, or the flow waited too long",
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No sign-in this server started has that state",
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Google's token endpoint refused the code",
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/mcp/worker": {
@@ -15989,481 +15206,6 @@
             "bearer": []
           }
         ]
-      }
-    },
-    "/api/browser/session": {
-      "get": {
-        "tags": [
-          "browser"
-        ],
-        "summary": "The live view's address and password: the control one when this device took over, else\nthe view one.",
-        "operationId": "session",
-        "parameters": [
-          {
-            "name": "device",
-            "in": "query",
-            "description": "This device.",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/BrowserDeviceId"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "How to reach the live view",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BrowserSessionReply"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "The live view isn't set up on this server",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/browser/frame.jpg": {
-      "get": {
-        "tags": [
-          "browser"
-        ],
-        "summary": "The latest picture of the browser's tab, for a card; none while the owner drives.",
-        "operationId": "frame",
-        "responses": {
-          "200": {
-            "description": "The picture",
-            "content": {
-              "image/jpeg": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No picture now: no browser, or the owner drives",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/browser/input": {
-      "post": {
-        "tags": [
-          "browser"
-        ],
-        "summary": "Take over, hand back, and while the owner drives, the live view's toolbar.",
-        "operationId": "input",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BrowserInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Done: the browser now",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BrowserReply"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Not done: not taken over first, or not an input",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/browser/upload": {
-      "post": {
-        "tags": [
-          "browser"
-        ],
-        "summary": "The file the page asked for (`fileRequest`), as the body: into the page's file field.",
-        "operationId": "upload",
-        "parameters": [
-          {
-            "name": "name",
-            "in": "query",
-            "description": "The file's name, extension included (`photo.png`): it decides the file's kind. Any text:\nnone is refused.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "description": "The file itself, raw",
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                }
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The page has it: the browser now",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BrowserReply"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Not taken: the page isn't asking for a file, or it is over 100 MB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/chrome": {
-      "post": {
-        "tags": [
-          "browser"
-        ],
-        "summary": "The owner's Chrome profiles: add (a pairing link), repair, rename, unpair, cancel a link,\nhand back, pause the assistant there.",
-        "operationId": "chrome",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChromeAction"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Done: the profiles now",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChromeReply"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Not done, as `error` says",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/chrome/discovered": {
-      "get": {
-        "tags": [
-          "browser"
-        ],
-        "summary": "Locally discovered Chrome/Chromium/Brave/Arc browser profiles from `Local State`,\ncross-referenced with already-paired Chrome extension profiles.",
-        "operationId": "chrome_discovered",
-        "responses": {
-          "200": {
-            "description": "Locally discovered profiles on host and connected runners",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DiscoveredChromeProfilesPage"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/chrome/ws": {
-      "get": {
-        "tags": [
-          "browser"
-        ],
-        "summary": "The browser extension's WebSocket: its first message pairs it (a link's code) or says hello\n(its own token); then it relays the browser tools' commands.",
-        "operationId": "chrome_ws",
-        "responses": {
-          "400": {
-            "description": "Not a WebSocket upgrade (an upgrade switches protocols, 101)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/chrome/pair": {
-      "get": {
-        "tags": [
-          "browser"
-        ],
-        "summary": "The page a Chrome profile opens to pair: it waits for the extension there, or shows how to\nadd it, then says it paired.",
-        "operationId": "pair_page",
-        "responses": {
-          "200": {
-            "description": "The pairing page (its code after `#`)",
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/chrome/pair/status": {
-      "get": {
-        "tags": [
-          "browser"
-        ],
-        "summary": "How a pairing link stands: waiting, paired (as what), or expired.",
-        "operationId": "pair_status",
-        "parameters": [
-          {
-            "name": "code",
-            "in": "query",
-            "description": "The pairing code.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The link's state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChromePairStatus"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/chrome/opensecond-extension.zip": {
-      "get": {
-        "tags": [
-          "browser"
-        ],
-        "summary": "The browser extension, as a zip to load unpacked (`opensecond-extension-<version>.zip`).",
-        "operationId": "opensecond_extension_zip",
-        "responses": {
-          "200": {
-            "description": "The extension",
-            "content": {
-              "application/zip": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No extension build is set up on this server",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/chrome/emberhut-extension.zip": {
-      "get": {
-        "tags": [
-          "browser"
-        ],
-        "summary": "[`opensecond_extension_zip`] at its pre-rename path\n(`opensecond_api::paths::CHROME_EXTENSION_ZIPS`).",
-        "operationId": "emberhut_extension_zip",
-        "responses": {
-          "200": {
-            "description": "The extension",
-            "content": {
-              "application/zip": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No extension build is set up on this server",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/api/dark": {
@@ -23852,6 +22594,1264 @@
             "bearer": []
           }
         ]
+      }
+    },
+    "/api/calls/record": {
+      "post": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "Starts recording a call on the owner's Mac (`action` anything but `stop`), or stops it. The\ntranscript goes to `room`. Always 200: `ok: false` with\n`error` when the Mac didn't do it or the call couldn't be kept.",
+        "operationId": "record",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordCallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the Mac's recorder said, or why it (or the server) didn't",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordCallReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A body the route refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/calls/in": {
+      "post": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "One track of a call the Mac recorded, its audio (m4a) as the body; `last` queues the call\nto be transcribed (and ends its live copilot).",
+        "operationId": "track",
+        "parameters": [
+          {
+            "name": "call",
+            "in": "query",
+            "description": "The call's id: 6 to 40 letters, digits, `_` and `-`. A call the server doesn't know\n(started on the Mac itself) is made, in Main.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "track",
+            "in": "query",
+            "description": "`mic` (the owner) or `sys` (the Mac's sound: the other side).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "last",
+            "in": "query",
+            "description": "Not empty: this is the call's last track; it is queued to be transcribed.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "seconds",
+            "in": "query",
+            "description": "The call's length in seconds.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "description": "The title of a call the server doesn't know yet.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The track's audio, raw",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivedTrack"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No usable call id or track, or the audio didn't arrive whole",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/calls/live": {
+      "post": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "About ten seconds of a track of a call being recorded, as the body (WAV): heard in the\nbackground for the call's live transcript.",
+        "operationId": "chunk",
+        "parameters": [
+          {
+            "name": "call",
+            "in": "query",
+            "description": "The call's id, as for a track.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "track",
+            "in": "query",
+            "description": "`mic` or `sys`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "t",
+            "in": "query",
+            "description": "Seconds from the call's start the chunk begins at.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "description": "The title of a call the server doesn't know yet.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "copilot",
+            "in": "query",
+            "description": "`0`: the owner turned the live copilot off on the Mac; `1`: back on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The chunk's audio, raw",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No usable call id, track or time, or the audio didn't arrive whole",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/calls": {
+      "get": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "The latest 8 calls, newest first (the Mac's menu lists them).",
+        "operationId": "calls",
+        "responses": {
+          "200": {
+            "description": "The latest calls",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/calls/{id}/transcript": {
+      "get": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "A call's transcript, as Markdown.",
+        "operationId": "transcript",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The call's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The transcript",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No transcript (yet) for this call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/calls/{id}/live": {
+      "get": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "A call's last lines (the microphone's echo of the other side left out) and the copilot's\nhints, for the panel on the Mac.",
+        "operationId": "live",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The call's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The live lines and hints",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallLive"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a call's id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/mac": {
+      "get": {
+        "tags": [
+          "mac"
+        ],
+        "summary": "The Mac's row: whether its helper answers (within 5 s), and then whether the screen is\nlocked and how long the Mac has been idle.",
+        "operationId": "mac",
+        "responses": {
+          "200": {
+            "description": "The Mac's row; `{ online: false }` alone when its helper doesn't answer or none is set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MacStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/mac/lock": {
+      "post": {
+        "tags": [
+          "mac"
+        ],
+        "summary": "Locks the Mac's screen now. Nothing unlocks it.",
+        "operationId": "lock",
+        "responses": {
+          "200": {
+            "description": "Locked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not locked: no Mac helper is set up, it doesn't answer (within 10 s), or it refused, as `error` says",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/browser/session": {
+      "get": {
+        "tags": [
+          "browser"
+        ],
+        "summary": "The live view's address and password: the control one when this device took over, else\nthe view one.",
+        "operationId": "session",
+        "parameters": [
+          {
+            "name": "device",
+            "in": "query",
+            "description": "This device.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BrowserDeviceId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "How to reach the live view",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserSessionReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The live view isn't set up on this server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/browser/frame.jpg": {
+      "get": {
+        "tags": [
+          "browser"
+        ],
+        "summary": "The latest picture of the browser's tab, for a card; none while the owner drives.",
+        "operationId": "frame",
+        "responses": {
+          "200": {
+            "description": "The picture",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No picture now: no browser, or the owner drives",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/browser/input": {
+      "post": {
+        "tags": [
+          "browser"
+        ],
+        "summary": "Take over, hand back, and while the owner drives, the live view's toolbar.",
+        "operationId": "input",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowserInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done: the browser now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not done: not taken over first, or not an input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/browser/upload": {
+      "post": {
+        "tags": [
+          "browser"
+        ],
+        "summary": "The file the page asked for (`fileRequest`), as the body: into the page's file field.",
+        "operationId": "upload",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "The file's name, extension included (`photo.png`): it decides the file's kind. Any text:\nnone is refused.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The file itself, raw",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The page has it: the browser now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not taken: the page isn't asking for a file, or it is over 100 MB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/chrome": {
+      "post": {
+        "tags": [
+          "browser"
+        ],
+        "summary": "The owner's Chrome profiles: add (a pairing link), repair, rename, unpair, cancel a link,\nhand back, pause the assistant there.",
+        "operationId": "chrome",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChromeAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done: the profiles now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChromeReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not done, as `error` says",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/chrome/discovered": {
+      "get": {
+        "tags": [
+          "browser"
+        ],
+        "summary": "Locally discovered Chrome/Chromium/Brave/Arc browser profiles from `Local State`,\ncross-referenced with already-paired Chrome extension profiles.",
+        "operationId": "chrome_discovered",
+        "responses": {
+          "200": {
+            "description": "Locally discovered profiles on host and connected runners",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveredChromeProfilesPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/chrome/ws": {
+      "get": {
+        "tags": [
+          "browser"
+        ],
+        "summary": "The browser extension's WebSocket: its first message pairs it (a link's code) or says hello\n(its own token); then it relays the browser tools' commands.",
+        "operationId": "chrome_ws",
+        "responses": {
+          "400": {
+            "description": "Not a WebSocket upgrade (an upgrade switches protocols, 101)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chrome/pair": {
+      "get": {
+        "tags": [
+          "browser"
+        ],
+        "summary": "The page a Chrome profile opens to pair: it waits for the extension there, or shows how to\nadd it, then says it paired.",
+        "operationId": "pair_page",
+        "responses": {
+          "200": {
+            "description": "The pairing page (its code after `#`)",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chrome/pair/status": {
+      "get": {
+        "tags": [
+          "browser"
+        ],
+        "summary": "How a pairing link stands: waiting, paired (as what), or expired.",
+        "operationId": "pair_status",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "description": "The pairing code.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link's state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChromePairStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chrome/opensecond-extension.zip": {
+      "get": {
+        "tags": [
+          "browser"
+        ],
+        "summary": "The browser extension, as a zip to load unpacked (`opensecond-extension-<version>.zip`).",
+        "operationId": "opensecond_extension_zip",
+        "responses": {
+          "200": {
+            "description": "The extension",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No extension build is set up on this server",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chrome/emberhut-extension.zip": {
+      "get": {
+        "tags": [
+          "browser"
+        ],
+        "summary": "[`opensecond_extension_zip`] at its pre-rename path\n(`opensecond_api::paths::CHROME_EXTENSION_ZIPS`).",
+        "operationId": "emberhut_extension_zip",
+        "responses": {
+          "200": {
+            "description": "The extension",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No extension build is set up on this server",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/whatsapp": {
+      "get": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "The number's state: the switch, the connection, the chats and the last messages sent.",
+        "operationId": "state",
+        "responses": {
+          "200": {
+            "description": "The state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsAppState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "The kill switch (`on`, `off`), linking (`link`, `qr`, `link-task`), or the state.",
+        "operationId": "change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhatsAppRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done, as `kind` asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsAppAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a request this route takes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/whatsapp/in": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "What the daemon's number sees: its state, groups, messages.",
+        "operationId": "take",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhatsAppEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsAppInReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an event the server knows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not the daemon's token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/wa/{token}": {
+      "get": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "The one-time page with the live QR that links the number.",
+        "operationId": "qr",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The page's token: the link is the key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The QR (it refreshes by itself), or that it is linked or expired",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The page expired, or never existed",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/gmail/callback": {
+      "get": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Google's way back with the code, for the server's own Google client.",
+        "operationId": "callback",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "description": "The authorization code.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "The flow's state token.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "description": "The provider's refusal (`access_denied`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error_description",
+            "in": "query",
+            "description": "The provider's words for it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed in: the tokens are sealed in the vault",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nothing was saved: Google refused, or the flow waited too long",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No sign-in this server started has that state",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Google's token endpoint refused the code",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },

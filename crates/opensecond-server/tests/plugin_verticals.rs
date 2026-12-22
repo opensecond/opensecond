@@ -361,7 +361,7 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     let (st, body) = get_json(&router, paths::PLUGINS, &bearer).await;
     assert_eq!(st, 200);
     let page: PluginsPage = serde_json::from_str(&body).unwrap();
-    assert_eq!(page.plugins.len(), 17);
+    assert_eq!(page.plugins.len(), 20);
     for id in [
         "focus",
         "briefings",
@@ -380,6 +380,9 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         "notes",
         "family",
         "theme",
+        "calls",
+        "hands",
+        "messaging",
     ] {
         let p = page
             .plugins
@@ -436,6 +439,77 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     assert_eq!(theme.route_prefix.as_deref(), Some("/api/theme"));
     assert_eq!(theme.ui_slots.len(), 1);
 
+    let calls = page.plugins.iter().find(|p| p.id == "calls").unwrap();
+    assert_eq!(calls.route_prefix.as_deref(), Some("/api/calls"));
+    assert_eq!(calls.ui_slots.len(), 1);
+
+    let hands = page.plugins.iter().find(|p| p.id == "hands").unwrap();
+    assert_eq!(hands.route_prefix.as_deref(), Some("/api/browser"));
+    assert_eq!(hands.ui_slots.len(), 1);
+
+    let messaging = page.plugins.iter().find(|p| p.id == "messaging").unwrap();
+    assert_eq!(messaging.route_prefix.as_deref(), Some("/api/whatsapp"));
+    assert_eq!(messaging.ui_slots.len(), 1);
+
+    // Owner workers receive all 25 hands tools and the 5 messaging read tools via ToolScope::Worker,
+    // while outward messaging tools stay excluded.
+    let scope_task = h
+        .state
+        .tasks()
+        .create(
+            opensecond_db::NewTask {
+                title: "Worker tool scope check".to_owned(),
+                ..opensecond_db::NewTask::default()
+            },
+            opensecond_core::task::Who::Person,
+        )
+        .await
+        .unwrap();
+    let worker_tok = h.state.worker_tokens().for_task(scope_task.id).unwrap();
+    let worker_bearer = format!("Bearer {}", worker_tok.as_str());
+    let worker_list: ToolsList = serde_json::from_value(
+        mcp_call_at(
+            &router,
+            paths::MCP_WORKER,
+            &worker_bearer,
+            1,
+            "tools/list",
+            json!({}),
+        )
+        .await,
+    )
+    .unwrap();
+    let worker_names: BTreeSet<&str> = worker_list.tools.iter().map(|t| t.name.as_str()).collect();
+    for name in [
+        "browser_open",
+        "browser_click",
+        "browser_handoff",
+        "chrome_pair",
+        "mac_apps",
+        "mac_screen",
+        "messages_chats",
+        "messages_read",
+        "messages_search",
+        "slack_file",
+        "replied",
+    ] {
+        assert!(
+            worker_names.contains(name),
+            "expected {name} in worker_tools via PluginRegistry"
+        );
+    }
+    for excluded in [
+        "slack_send",
+        "whatsapp_send",
+        "gmail_connect",
+        "wa_group_reply",
+    ] {
+        assert!(
+            !worker_names.contains(excluded),
+            "expected {excluded} excluded from worker_tools"
+        );
+    }
+
     h.state.plugins().shutdown(Duration::from_secs(2)).await;
 
     // Disabling each vertical plugin independently disables only that plugin while leaving
@@ -449,6 +523,9 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         "notes",
         "family",
         "theme",
+        "calls",
+        "hands",
+        "messaging",
     ] {
         let disabled = setup_app_with(&[disabled_id]).await;
         let tok = sign_in_bearer(&disabled.state).await;
@@ -498,6 +575,20 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         } else if disabled_id == "theme" {
             let (theme_st, _) = get_json(&r, paths::THEME, &tok).await;
             assert_eq!(theme_st, 404, "disabled theme route must not mount");
+        } else if disabled_id == "calls" {
+            let (calls_st, _) = get_json(&r, paths::CALLS, &tok).await;
+            assert_eq!(calls_st, 404, "disabled calls route must not mount");
+        } else if disabled_id == "hands" {
+            let (mac_st, _) = get_json(&r, paths::MAC, &tok).await;
+            assert_eq!(mac_st, 404, "disabled hands mac route must not mount");
+            let (browser_st, _) = get_json(&r, paths::BROWSER_SESSION, &tok).await;
+            assert_eq!(
+                browser_st, 404,
+                "disabled hands browser route must not mount"
+            );
+        } else if disabled_id == "messaging" {
+            let (wa_st, _) = get_json(&r, "/api/whatsapp", &tok).await;
+            assert_eq!(wa_st, 404, "disabled messaging route must not mount");
         }
 
         let room_tok = disabled
@@ -564,6 +655,52 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
             );
         } else {
             assert!(names.contains(&"theme"), "theme must stay mounted");
+        }
+        if disabled_id == "calls" {
+            for tool in ["mac_record", "call_transcribe"] {
+                assert!(
+                    !names.contains(&tool),
+                    "{tool} must not mount when calls disabled"
+                );
+            }
+        } else {
+            for tool in ["mac_record", "call_transcribe"] {
+                assert!(names.contains(&tool), "{tool} must stay mounted");
+            }
+        }
+        if disabled_id == "hands" {
+            for tool in ["browser_open", "chrome_pair", "mac_screen"] {
+                assert!(
+                    !names.contains(&tool),
+                    "{tool} must not mount when hands disabled"
+                );
+            }
+        } else {
+            for tool in ["browser_open", "chrome_pair", "mac_screen"] {
+                assert!(names.contains(&tool), "{tool} must stay mounted");
+            }
+        }
+        if disabled_id == "messaging" {
+            for tool in [
+                "messages_chats",
+                "slack_send",
+                "whatsapp_send",
+                "gmail_connect",
+            ] {
+                assert!(
+                    !names.contains(&tool),
+                    "{tool} must not mount when messaging disabled"
+                );
+            }
+        } else {
+            for tool in [
+                "messages_chats",
+                "slack_send",
+                "whatsapp_send",
+                "gmail_connect",
+            ] {
+                assert!(names.contains(&tool), "{tool} must stay mounted");
+            }
         }
 
         let (legacy_health_st, _) = get_json(&r, paths::HEALTH, &tok).await;

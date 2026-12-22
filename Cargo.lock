@@ -3744,6 +3744,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-plugin-calls"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "garde",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-plugin-sdk",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+]
+
+[[package]]
 name = "opensecond-plugin-compact"
 version = "0.1.0"
 dependencies = [
@@ -3850,6 +3874,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-plugin-hands"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "flate2",
+ "futures-util",
+ "garde",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-plugin-sdk",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "url",
+ "utoipa",
+ "utoipa-axum",
+ "webpki-roots",
+]
+
+[[package]]
 name = "opensecond-plugin-health"
 version = "0.1.0"
 dependencies = [
@@ -3888,6 +3942,39 @@ dependencies = [
  "tracing",
  "utoipa",
  "utoipa-axum",
+]
+
+[[package]]
+name = "opensecond-plugin-messaging"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "form_urlencoded",
+ "futures-util",
+ "garde",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-plugin-sdk",
+ "opensecond-route",
+ "qrcode",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite 0.30.0",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -4279,13 +4366,16 @@ dependencies = [
  "opensecond-plugin-beliefs",
  "opensecond-plugin-briefings",
  "opensecond-plugin-calendar",
+ "opensecond-plugin-calls",
  "opensecond-plugin-compact",
  "opensecond-plugin-connectors",
  "opensecond-plugin-dark",
  "opensecond-plugin-family",
  "opensecond-plugin-focus",
+ "opensecond-plugin-hands",
  "opensecond-plugin-health",
  "opensecond-plugin-memory",
+ "opensecond-plugin-messaging",
  "opensecond-plugin-notes",
  "opensecond-plugin-onboarding",
  "opensecond-plugin-perceive",

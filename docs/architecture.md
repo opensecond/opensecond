@@ -48,13 +48,16 @@ opensecond/
 │   ├── beliefs/                grounding and belief revision plugin
 │   ├── briefings/              meeting prep, nightly rollups, and report digests
 │   ├── calendar/               calendar day/week/month view, reminders, and cloud/Mac bridge
+│   ├── calls/                  recorded-call pipelines, live rolling transcripts, and copilot hints
 │   ├── compact/                observation masking and session compaction trigger
 │   ├── connectors/             inbound external connector bridge
 │   ├── dark/                   off-the-record room orchestration and routing policy
 │   ├── family/                 shared-home member directory, room reminders, and family endpoints
 │   ├── focus/                  attention stack, turn routing, and task-plan DAG
+│   ├── hands/                  browser CDP/desk automation, Chrome relay, and Mac helper integration
 │   ├── health/                 health and screen-time ingestion and cues
 │   ├── memory/                 retrieval, profile synthesis, and learning observations
+│   ├── messaging/              Slack, Gmail, IMAP, WhatsApp, voice notes, routing, and send guardrails
 │   ├── notes/                  owner quick notes, daily diary entries, and diary search bridge
 │   ├── onboarding/             guided First Steps checklist and cards
 │   ├── perceive/               local/hosted relevance perception gate
@@ -207,20 +210,23 @@ directly, transitively, in dev-dependencies, or in build-dependencies on `opense
 - **Sealed Relay Uplink & Connections Gate:** `uplink/`, `sealed/`, OAuth/vault token handling,
   Space-scoped connection routing, and dependency outage tracking.
 
-### Built-in Plugins (`plugins/*`, 17 crates)
+### Built-in Plugins (`plugins/*`, 20 crates)
 
 | Plugin | Crate | Owned Domain | Route Prefix / Surface |
 | --- | --- | --- | --- |
 | `beliefs` | `opensecond-plugin-beliefs` | Grounding and belief revision | `/api/plugins/beliefs` |
 | `briefings` | `opensecond-plugin-briefings` | Meeting prep, nightly rollups, report digests | `/api/plugins/briefings`, hooks, MCP tools |
 | `calendar` | `opensecond-plugin-calendar` | Calendar day/week/month view, reminders, focus blocks, cloud/Mac bridge | `/api/calendar`, MCP tools (`calendar`, `reminders`, `add_event`, `add_reminder`) |
+| `calls` | `opensecond-plugin-calls` | Recorded-call pipelines, live rolling transcripts, copilot hints, transcript parsing | `/api/calls` (`/api/calls/*`), MCP tools (`mac_record`, `call_transcribe`) |
 | `compact` | `opensecond-plugin-compact` | Observation masking and session compaction trigger | `/api/plugins/compact`, `before_turn_compact` |
 | `connectors` | `opensecond-plugin-connectors` | Inbound external connector bridge | `/api/plugins/jisr`, webhooks, MCP tools |
 | `dark` | `opensecond-plugin-dark` | Off-the-record room orchestration and routing policy | `/api/plugins/dark` (zero tools/hooks) |
 | `family` | `opensecond-plugin-family` | Shared-home member directory, room reminders, family endpoints | `/family` (`/family/*`, currently `501` while gated off) |
 | `focus` | `opensecond-plugin-focus` | Attention stack, turn routing, task-plan DAG | `/api/plugins/focus`, hooks, MCP tools |
+| `hands` | `opensecond-plugin-hands` | CDP/desk browser automation, Chrome profile discovery and relay, Mac helper | `/api/browser` (`/api/browser/*`, `/api/chrome/*`, `/chrome/*`, `/api/mac/*`), 25 `browser_*`/`chrome_pair`/`mac_*` MCP tools |
 | `health` | `opensecond-plugin-health` | Health and screen-time ingestion and cues | `/api/plugins/health`, hooks, MCP tools |
 | `memory` | `opensecond-plugin-memory` | Retrieval, profile synthesis, learning observations | `/api/plugins/memory`, hooks, MCP tools |
+| `messaging` | `opensecond-plugin-messaging` | Slack, Gmail, IMAP, WhatsApp, voice notes, intake routing, send guardrails | `/api/whatsapp` (`/api/whatsapp`, `/api/whatsapp/in`, `/wa/{token}`, `/gmail/callback`), 18 messaging MCP tools |
 | `notes` | `opensecond-plugin-notes` | Owner quick notes, daily diary entries, note search bridge | `/api/notes`, MCP tools (`notes`, `note_search`, `diary_write`) |
 | `onboarding` | `opensecond-plugin-onboarding` | Guided First Steps checklist and chat cards | `/api/onboarding`, hooks, `show_onboarding_card` |
 | `perceive` | `opensecond-plugin-perceive` | Local/hosted relevance perception gate | `/api/plugins/perceive`, hooks, MCP tools |
@@ -229,17 +235,11 @@ directly, transitively, in dev-dependencies, or in build-dependencies on `opense
 | `voice` | `opensecond-plugin-voice` | Realtime voice calls, voice asks, streaming dictation transcription | `/api/voice` (`/api/voice/*`, `/api/transcribe`) |
 | `wake` | `opensecond-plugin-wake` | Value of Computation gate on event wakes | `/api/plugins/wake`, `wake_gate` |
 
-### Remaining Extraction Roadmap
+### Vertical Extraction Roadmap Status
 
-Verticals still embedded in `crates/opensecond-server` and slated for Round 2B `plugins/*`
-extraction:
-
-1. **Calls & Live Transcription** (`calls`, `live_call`, `transcripts`): recorded-call pipelines,
-   live rolling transcripts, copilot hints, and `mac_record` / `call_transcribe` tools.
-2. **Browser & Desktop Hands Automation** (`browser/*`, `hands`, `mac`, `chrome`): CDP/desk
-   automation, Chrome profile discovery, Mac helper integration, and `browser_*` / `mac_*` tools.
-3. **Messaging Channels** (`messaging/*`): Slack, Gmail, IMAP, WhatsApp, and voice-note channel
-   adapters behind the kernel event and guardrail seams.
+Complete: all 20 built-in microkernel plugins live in isolated crates under `plugins/*` with zero
+dependency on `opensecond-server`, `opensecond-db`, or sibling plugins. `crates/opensecond-server`
+now acts strictly as a thin microkernel host and adapter layer for every vertical domain.
 
 ## Status
 

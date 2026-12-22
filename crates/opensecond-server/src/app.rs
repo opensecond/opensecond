@@ -50,16 +50,14 @@ use crate::services::approvals::{ApprovalParts, ApprovalService};
 use crate::services::auth::AuthService;
 use crate::services::awareness::AwarenessService;
 use crate::services::backup::BackupService;
+use crate::services::browser::BrowserService;
 use crate::services::browser::desk::{CardGate, NoDesk, StepGate, TaskDesk};
 use crate::services::browser::engine::{BrowserEngine, NoBrowser};
 use crate::services::browser::files::Places;
-use crate::services::browser::surface::{BrowserLog, Kit};
-use crate::services::browser::{BrowserParts, BrowserService};
+use crate::services::browser::surface::Kit;
 use crate::services::calendar::CalendarService;
 use crate::services::calls::CallService;
-use crate::services::chrome::{
-    ChromeParts, ChromeProfileDiscoverer, ChromeService, LocalChromeDiscoverer,
-};
+use crate::services::chrome::{ChromeProfileDiscoverer, ChromeService, LocalChromeDiscoverer};
 use crate::services::coding_app::{CodingThreadApp, NoCodingApp};
 use crate::services::compute::{ComputeError, ComputeParts, ComputeService};
 use crate::services::context::ContextService;
@@ -84,7 +82,7 @@ use crate::services::live_call::LiveCallService;
 use crate::services::mac::{MacHelper, MacService, NoMacHelper};
 use crate::services::machines::MachineService;
 use crate::services::messaging::hooks::{ServerTasks, WhatsAppAnswers};
-use crate::services::messaging::{Messaging, MessagingDeps, MessagingParts};
+use crate::services::messaging::{Messaging, MessagingDeps};
 use crate::services::nodes::NodeService;
 use crate::services::notes::NoteService;
 use crate::services::paired_runners::PairedRunners;
@@ -796,17 +794,22 @@ impl AppState {
                 mac: Arc::clone(&mac),
                 chrome_discoverer,
             },
-            Kit {
-                desk: Arc::new(NoDesk),
-                gate: Arc::new(CardGate::new(Arc::new(NoDesk), Arc::clone(&clock))),
-                push: Some(push.clone()),
-                activity: activity.clone(),
-                clock: Arc::clone(&clock),
-                logs: BrowserLog::new(&data_dir_of(db)),
-            },
+            crate::services::browser::build_kit(
+                Arc::new(NoDesk),
+                Arc::new(CardGate::new(Arc::new(NoDesk), Arc::clone(&clock))),
+                Some(push.clone()),
+                activity.clone(),
+                Arc::clone(&clock),
+                &data_dir_of(db),
+            ),
             &random,
         );
-        let hands = HandsService::new(Arc::clone(&mac), kit, db.settings(), &data_dir_of(db));
+        let hands = crate::services::hands::build_hands_service(
+            Arc::clone(&mac),
+            kit,
+            db.settings(),
+            &data_dir_of(db),
+        );
         let threads = ThreadService::new(db.threads(), Arc::clone(&clock), coding_app);
         let stopping = CancellationToken::new();
         let routines = crate::services::routines::build_routine_service(
@@ -1244,10 +1247,10 @@ impl AppState {
             );
         }
         connections.set_whatsapp_web(messaging.wa_web.available());
-        let messaging = Messaging::new(
+        let messaging = crate::services::messaging::build_messaging(
             db,
             messaging,
-            MessagingParts {
+            crate::services::messaging::KernelMessagingParams {
                 card_oks_only: auth_mode == AuthMode::Report,
                 clock: Arc::clone(&clock),
                 random: Arc::clone(&random),
@@ -1358,6 +1361,7 @@ impl AppState {
                 Some(runtime) => AgentLogin::Accounts(runtime.config.accounts.len()),
             },
         });
+        let mac_service = MacService::new(Arc::clone(&mac));
         let setup = SetupService::new(SetupParts {
             agent: worker_runtime.is_some(),
             provider: agent_provider.clone(),
@@ -1366,12 +1370,12 @@ impl AppState {
             accounts: accounts.clone(),
             runners: runner_service.clone(),
             push: push.clone(),
-            mac: MacService::new(Arc::clone(&mac)),
+            mac: mac_service.clone(),
             chrome: browser.chrome().clone(),
             messaging: messaging.clone(),
         });
         guard.use_messaging(messaging.clone());
-        messaging.use_hooks(plugins.hooks().clone());
+        crate::services::messaging::attach_hooks(&messaging, plugins.hooks().clone());
         let (dark, family) = side_apps(
             db,
             &clock,
@@ -1453,6 +1457,38 @@ impl AppState {
         ) {
             plugin.bind_service(theme.clone());
         }
+        if let Some(plugin) = plugins.plugin_as::<opensecond_plugin_calls::CallsPlugin>(
+            opensecond_plugin_calls::CALLS_PLUGIN_ID,
+        ) {
+            plugin.bind_services(personal.calls.clone(), personal.live_calls.clone());
+        }
+        if let Some(plugin) = plugins.plugin_as::<opensecond_plugin_hands::HandsPlugin>(
+            opensecond_plugin_hands::HANDS_PLUGIN_ID,
+        ) {
+            plugin.bind_services(
+                browser.clone(),
+                browser.chrome().clone(),
+                hands.clone(),
+                mac_service.clone(),
+                Arc::new(crate::services::chrome::KernelRemoteChromeDiscovery::new(
+                    runner_service.clone(),
+                )),
+                Arc::new(crate::services::hands::KernelBrowserGateControl::new(
+                    guard.clone(),
+                )),
+            );
+        }
+        let messaging_connection_host = Arc::new(
+            crate::services::messaging::KernelMessagingConnectionHost::new(connections.clone()),
+        );
+        if let Some(plugin) = plugins.plugin_as::<opensecond_plugin_messaging::MessagingPlugin>(
+            opensecond_plugin_messaging::MESSAGING_PLUGIN_ID,
+        ) {
+            plugin.bind_services(
+                messaging.clone(),
+                Arc::clone(&messaging_connection_host) as _,
+            );
+        }
         let report_log = match briefings {
             Some(plugin) => ReportLog::with_tracker(Arc::clone(&clock), plugin.report_tracker()),
             None => ReportLog::new(Arc::clone(&clock)),
@@ -1499,7 +1535,7 @@ impl AppState {
             clock,
             auth_mode,
             stopping,
-            mac: MacService::new(mac),
+            mac: mac_service,
             backups,
             workspace_transfer,
             provisioning,
@@ -1576,6 +1612,7 @@ impl AppState {
         });
         readiness_reader.bind(Arc::downgrade(&inner));
         onboarding_host.bind(Arc::downgrade(&inner));
+        messaging_connection_host.bind(Arc::downgrade(&inner));
         Self { inner }
     }
 
@@ -2530,27 +2567,29 @@ fn browser_service(
     let discoverer = wiring
         .chrome_discoverer
         .unwrap_or_else(|| Arc::new(LocalChromeDiscoverer::new(wiring.home.clone())));
-    let chrome = ChromeService::new(ChromeParts {
-        store: db.chrome(),
-        kit: kit.clone(),
-        random: Arc::clone(random),
-        base_url: wiring.chrome_url.trim_end_matches('/').to_owned(),
-        extension_zip: wiring.extension_zip,
-        mac: wiring.mac,
-        discoverer,
-    });
-    let browser = BrowserService::new(BrowserParts {
-        engine: wiring.engine,
-        kit: kit.clone(),
-        settings: db.settings(),
-        places: Places {
+    let chrome = crate::services::chrome::build_chrome_service(
+        crate::services::chrome::KernelChromeParams {
+            store: db.chrome(),
+            kit: kit.clone(),
+            random: Arc::clone(random),
+            base_url: wiring.chrome_url.trim_end_matches('/').to_owned(),
+            extension_zip: wiring.extension_zip,
+            mac: wiring.mac,
+            discoverer,
+        },
+    );
+    let browser = crate::services::browser::build_browser_service(
+        wiring.engine,
+        kit.clone(),
+        db.settings(),
+        Places {
             home: wiring.home,
             data_dir: data_dir_of(db),
             secrets_dir: wiring.secrets_dir,
         },
-        live_view: wiring.live_view,
+        wiring.live_view,
         chrome,
-    });
+    );
     (browser, kit)
 }
 

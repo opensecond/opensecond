@@ -423,7 +423,15 @@ fn workspace_plugin_boundaries_hold() {
         layout.plugin_dirs.contains("voice"),
         "expected `plugins/voice` to be discovered as a workspace plugin"
     );
-    for plugin in ["routines", "notes", "family", "theme"] {
+    for plugin in [
+        "routines",
+        "notes",
+        "family",
+        "theme",
+        "calls",
+        "hands",
+        "messaging",
+    ] {
         assert!(
             layout.plugin_dirs.contains(plugin),
             "expected `plugins/{plugin}` to be discovered as a workspace plugin"

@@ -36,6 +36,9 @@ pub enum SetupError {
     /// A table couldn't be read.
     #[error(transparent)]
     Database(#[from] DbError),
+    /// A hands/Chrome store couldn't be read.
+    #[error(transparent)]
+    Hands(#[from] opensecond_plugin_hands::HandsStorageError),
 }
 
 /// What the checklist is read from.
