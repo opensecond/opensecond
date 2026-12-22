@@ -1,6 +1,6 @@
 import { ASSISTANT, type OpenSecondState, type Execution, type Issue, type RoomRow, type RunnerSession } from "@/api";
 import { parseInstant } from "@/format/time";
-import { planComplete, threadState } from "@/features/tasks/threadState";
+import { hasActiveRun, hasActiveRunner, planComplete, threadState } from "@/features/tasks/threadState";
 
 // Every piece of your ember's work, wherever it runs (a worker, a coding session on a device, your own session), as one
 // list: each room's Threads page and its button's dot read it (ADR 0044). A session working on a task is that
@@ -61,12 +61,13 @@ export function threadRoomOf(task: Issue, state: OpenSecondState): number | null
   );
 }
 
-/** The room a task's work belongs to: the room its thread sits in, else its project's room, else the main room. */
+/** The room a task's work belongs to: the room its thread sits in, else its channel, else its project's room, else the main room. */
 export function taskRoom(task: Issue, state: OpenSecondState): number {
   const rooms = state.rooms ?? [];
   const byId = new Map(rooms.map((r) => [r.id, r]));
   const thread = threadRoomOf(task, state);
   if (thread != null && byId.has(thread)) return hostRoom(thread, byId);
+  if (task.channelId != null && byId.has(task.channelId)) return hostRoom(task.channelId, byId);
   const main = mainRoom(rooms);
   const project = task.pid == null ? undefined : rooms.find((r) => !r.task && r.id !== main && r.project === task.pid);
   return project?.id ?? main;
@@ -81,10 +82,31 @@ function taskState(task: Issue, now: Date): WorkState | null {
     return assistant && at && now.getTime() - at.getTime() < FINISHED_MS ? "finished" : null;
   }
   if (task.status === "waiting" || task.live?.state === "waiting") return assistant ? "waiting" : null;
+  if (hasActiveRunner(task)) return "running";
   const complete = planComplete(task);
-  if (threadState(task) === "running" || (task.section === "running" && !complete)) return "running";
-  if (task.live?.state === "queued" && !complete) return "queued";
+  const activeRun = hasActiveRun(task);
+  if (threadState(task) === "running" || (task.section === "running" && (!complete || activeRun))) return "running";
+  if (task.live?.state === "queued" && (!complete || activeRun)) return "queued";
   return complete && assistant ? "finished" : null;
+}
+
+function runnerStep(task: Issue): string | null {
+  const doing = text(task.live?.doing);
+  if (doing) return doing;
+  const watch = task.live?.watch;
+  if (watch) {
+    const title = text(watch.title);
+    const note = text(watch.note);
+    if (title && note) return `Watching: ${title} · ${note}`;
+    if (title) return `Watching: ${title}`;
+    if (note) return `Watching #${watch.id}: ${note}`;
+    return `Watching #${watch.id}`;
+  }
+  const runner = text(task.live?.runner);
+  if (!runner) return null;
+  if (runner.startsWith("unit:")) return `Unit: ${runner.slice(5)}`;
+  if (runner.startsWith("watch:")) return `Watching #${runner.slice(6)}`;
+  return runner;
 }
 
 function sessionState(s: RunnerSession): WorkState | null {
@@ -123,7 +145,10 @@ function build(state: OpenSecondState, now: Date): AgentWork[] {
         threadRoom: threadRoomOf(t, state),
         planDone: plan?.done ?? null,
         planTotal: plan?.total ?? null,
-        step: text(t.plan?.current?.title) ?? text(t.live?.doing) ?? text(run?.title),
+        step:
+          hasActiveRunner(t) && !run
+            ? (runnerStep(t) ?? text(t.plan?.current?.title))
+            : (text(t.plan?.current?.title) ?? text(t.live?.doing) ?? text(run?.title)),
         place: text(run?.place),
         since: parseInstant(run?.started ?? t.live?.since ?? null),
         updated: parseInstant(t.updated),

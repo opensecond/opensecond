@@ -21,6 +21,7 @@ import type {
   RoomsEvent,
   RoomStreamEvent,
   SessionLiveEvent,
+  TaskLiveEvent,
 } from "./types";
 
 export interface StreamOptions {
@@ -116,6 +117,9 @@ export const ROOM_CONTEXT_EVENT = "room_context";
 /** The room stream's event when a room is created, updated, archived, restored, or deleted. */
 export const ROOMS_EVENT = "rooms";
 
+/** The room stream's event when a task's live state updates (`task_live` event). */
+export const TASK_LIVE_EVENT = "task_live";
+
 export interface RoomLiveOptions extends FollowOptions {
   /** An approval request changed (an `approvals` event): what shows approvals should be fetched again. */
   onApprovals?: (event: ApprovalsEvent) => void;
@@ -125,6 +129,8 @@ export interface RoomLiveOptions extends FollowOptions {
   onRoomContext?: (event: RoomContextEvent) => void;
   /** A room was created, updated, archived, restored, or deleted (`rooms` event). */
   onRooms?: (event: RoomsEvent) => void;
+  /** A task's live state changed (`task_live` event). */
+  onTaskLive?: (event: TaskLiveEvent) => void;
   /** A typed v2 live stream event (`snapshot`, `delta`, `think`, `step`, `chat_message`, `turn_end`, `queue`). */
   onStreamEvent?: (event: RoomStreamEvent) => void;
 }
@@ -246,6 +252,13 @@ export function followRoomLive(
           typeof event.name === "string"
         ) {
           options.onRooms?.(event);
+        }
+        return;
+      }
+      if (message.event === TASK_LIVE_EVENT) {
+        const event = parseJson<TaskLiveEvent>(http, message.data);
+        if (typeof event === "object" && event !== null && typeof event.taskId === "number" && typeof event.state === "string") {
+          options.onTaskLive?.(event);
         }
         return;
       }

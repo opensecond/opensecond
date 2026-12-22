@@ -136,6 +136,38 @@ describe("followRoomLive", () => {
     });
     expect(events[1]).toEqual({ kind: "queue", payload: { queued: [] } });
   });
+
+  it("dispatches task_live events to onTaskLive and ignores malformed payloads", async () => {
+    const { server, http } = fakeApi();
+    const streams: ReturnType<typeof streamBody>[] = [];
+    server.on("GET", "/api/live", () => {
+      const s = streamBody();
+      streams.push(s);
+      return sse(s.body);
+    });
+    const taskEvents: unknown[] = [];
+    const controller = new AbortController();
+    const done = followRoomLive(http, 3, () => undefined, {
+      signal: controller.signal,
+      retryMs: 5,
+      onTaskLive: (e) => taskEvents.push(e),
+    });
+    await until(() => streams.length === 1);
+    streams[0]!.write('event: task_live\ndata: {"bad":true}\n\n');
+    streams[0]!.write(
+      'event: task_live\ndata: {"taskId":42,"status":"working","state":"running","doing":"Starting","updatedAt":"2026-12-10T08:00:00Z"}\n\n',
+    );
+    await until(() => taskEvents.length === 1);
+    controller.abort();
+    await done;
+    expect(taskEvents[0]).toEqual({
+      taskId: 42,
+      status: "working",
+      state: "running",
+      doing: "Starting",
+      updatedAt: "2026-12-10T08:00:00Z",
+    });
+  });
 });
 
 describe("a quiet stream", () => {

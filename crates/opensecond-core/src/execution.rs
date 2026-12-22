@@ -187,6 +187,10 @@ pub const FINISHED_SHOWN: SignedDuration = SignedDuration::from_mins(30);
 
 /// What a task says of itself, for [`task_state`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent fact projected from the task's live snapshot"
+)]
 pub struct TaskFacts<'a> {
     /// Its status word (`todo`, `working`, `waiting`, `done`, `canceled`).
     pub status: &'a str,
@@ -200,13 +204,18 @@ pub struct TaskFacts<'a> {
     pub plan: Option<(u32, u32)>,
     /// When it was closed as done.
     pub done_at: Option<Timestamp>,
+    /// An active turn or worker run is attached (`live.run.is_some()`).
+    pub has_run: bool,
+    /// An active watch or detached unit runner carries this working task.
+    pub active_runner: bool,
 }
 
 /// Where a task's work stands, or `None` when nothing about it is live: running or queued while
-/// a turn of its own runs (a plan all done is finished, ready for review, not running); waiting
-/// when the assistant's task asks the person; finished when the assistant's task's plan is all
-/// done, or it was done less than [`FINISHED_SHOWN`] ago. Never the backlog: a task not
-/// started, parked or stalled is not work going on.
+/// a turn of its own runs (a complete plan stays running when an active run or runner is
+/// attached, and otherwise shows finished to suppress stale overlays); waiting when the
+/// assistant's task asks the person; finished when the assistant's task's plan is all done, or it
+/// was done less than [`FINISHED_SHOWN`] ago. Never the backlog: a task not started, parked or
+/// stalled is not work going on.
 #[must_use]
 pub fn task_state(facts: &TaskFacts<'_>, now: Timestamp) -> Option<ExecutionState> {
     if facts.status == "canceled" || facts.archived {
@@ -224,9 +233,12 @@ pub fn task_state(facts: &TaskFacts<'_>, now: Timestamp) -> Option<ExecutionStat
     if facts.status == "waiting" || facts.live == Some("waiting") {
         return facts.assistant.then_some(ExecutionState::Waiting);
     }
+    if facts.status == "working" && facts.active_runner {
+        return Some(ExecutionState::Running);
+    }
     match facts.live {
-        Some("running") if !complete => Some(ExecutionState::Running),
-        Some("queued") if !complete => Some(ExecutionState::Queued),
+        Some("running") if !complete || facts.has_run => Some(ExecutionState::Running),
+        Some("queued") if !complete || facts.has_run => Some(ExecutionState::Queued),
         _ if complete && facts.assistant => Some(ExecutionState::Finished),
         _ => None,
     }
@@ -238,10 +250,29 @@ pub fn task_state(facts: &TaskFacts<'_>, now: Timestamp) -> Option<ExecutionStat
 /// work lives.
 #[must_use]
 pub fn task_room(tree: &RoomTree, thread: Option<RoomId>, project_room: Option<RoomId>) -> RoomId {
-    match thread {
-        Some(thread) if tree.get(thread).is_some() => tree.root_room(thread),
-        _ => project_room.unwrap_or(RoomId::MAIN),
+    task_room_with_channel(tree, thread, None, project_room)
+}
+
+/// Like [`task_room`], checking the task's owning `channel` after its thread and before its
+/// project's room. A room the tree doesn't know says nothing about where the work lives.
+#[must_use]
+pub fn task_room_with_channel(
+    tree: &RoomTree,
+    thread: Option<RoomId>,
+    channel: Option<RoomId>,
+    project_room: Option<RoomId>,
+) -> RoomId {
+    if let Some(thread) = thread
+        && tree.get(thread).is_some()
+    {
+        return tree.root_room(thread);
     }
+    if let Some(channel) = channel
+        && tree.get(channel).is_some()
+    {
+        return tree.root_room(channel);
+    }
+    project_room.unwrap_or(RoomId::MAIN)
 }
 
 /// A task, for [`unify`].
@@ -508,6 +539,8 @@ mod tests {
             assistant: true,
             plan: None,
             done_at: None,
+            has_run: false,
+            active_runner: false,
         }
     }
 
@@ -618,7 +651,36 @@ mod tests {
         assert_eq!(
             task_state(&complete, now),
             Some(ExecutionState::Finished),
-            "a plan all done is ready for review, not running"
+            "a complete plan without an active run stays finished to guard against stale overlays"
+        );
+        let complete_running = TaskFacts {
+            plan: Some((6, 6)),
+            has_run: true,
+            ..facts("working", Some("running"))
+        };
+        assert_eq!(
+            task_state(&complete_running, now),
+            Some(ExecutionState::Running),
+            "a complete plan with an active run stays running until the run ends"
+        );
+        let complete_queued = TaskFacts {
+            plan: Some((6, 6)),
+            has_run: true,
+            ..facts("working", Some("queued"))
+        };
+        assert_eq!(
+            task_state(&complete_queued, now),
+            Some(ExecutionState::Queued)
+        );
+        let active_runner = TaskFacts {
+            plan: Some((6, 6)),
+            active_runner: true,
+            ..facts("working", Some("scheduled"))
+        };
+        assert_eq!(
+            task_state(&active_runner, now),
+            Some(ExecutionState::Running),
+            "a working task carried by an active watch or detached unit stays running"
         );
         let done = TaskFacts {
             done_at: Some(at(80)),
@@ -660,6 +722,7 @@ mod tests {
         let tree = RoomTree::new([
             node(1, None, None),
             node(14, Some(1), None),
+            node(15, Some(1), None),
             node(17, Some(14), Some(5348)),
             node(18, Some(17), Some(5349)),
         ]);
@@ -672,9 +735,14 @@ mod tests {
             RoomId::new(14)
         );
         assert_eq!(
+            task_room_with_channel(&tree, None, Some(RoomId::new(15)), Some(RoomId::new(14))),
+            RoomId::new(15),
+            "no thread: its channel beats its project's room"
+        );
+        assert_eq!(
             task_room(&tree, None, Some(RoomId::new(14))),
             RoomId::new(14),
-            "no thread: its project's room"
+            "no thread or channel: its project's room"
         );
         assert_eq!(
             task_room(&tree, Some(RoomId::new(99)), Some(RoomId::new(14))),

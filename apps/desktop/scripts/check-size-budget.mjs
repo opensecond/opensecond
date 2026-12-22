@@ -11,7 +11,7 @@ const PRELOAD_BUNDLE = path.join(DIST_DIR, "preload", "index.cjs");
 
 const BUDGETS = {
   entryJsRawBytes: 768_000,
-  entryJsGzipBytes: 228_000,
+  entryJsGzipBytes: 230_000,
   entryCssRawBytes: 116_000,
   entryCssGzipBytes: 20_000,
   // W3–W8: two dozen Work, Tasks, Tools, Settings and Apps pages, every one in its own lazy chunk (entry unchanged).

@@ -421,15 +421,6 @@ export function deriveTaskIdleDiagnostic(issue: Issue, emberName: string): TaskI
     }
   }
 
-  if (!issue.body || !issue.body.trim()) {
-    return {
-      code: "no_brief",
-      title: "Brief needed",
-      message: "Add a short brief so the assistant knows what to do.",
-      actionLabel: "Add brief",
-      actionKind: "add_brief",
-    };
-  }
   const parkedUntil = issue.parkedUntil ?? issue.live?.until;
   if (liveState === "parked" || Boolean(parkedUntil)) {
     return {
@@ -438,6 +429,23 @@ export function deriveTaskIdleDiagnostic(issue: Issue, emberName: string): TaskI
       message: parkedUntil ? `Parked until ${parkedUntil}.` : "This task is parked.",
       actionLabel: "Start now",
       actionKind: "start_now",
+    };
+  }
+  const ranViaSession =
+    Boolean(issue.live?.last) ||
+    Boolean(issue.live?.runner) ||
+    (issue.runs?.length ?? 0) > 0 ||
+    (issue.links ?? []).some((l) => l.kind === "thread");
+  if (ranViaSession) {
+    return null;
+  }
+  if (!issue.body || !issue.body.trim()) {
+    return {
+      code: "no_brief",
+      title: "Brief needed",
+      message: "Add a short brief so the assistant knows what to do.",
+      actionLabel: "Add brief",
+      actionKind: "add_brief",
     };
   }
   if (issue.status === "working") {

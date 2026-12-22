@@ -27,8 +27,8 @@ use opensecond_core::{Clock, RoomId};
 use opensecond_db::{
     AgentStore, AreaStore, AreaStoreError, ArtifactStore, Database, DbError, EventStore,
     GoalLinkStore, LineKind, LinkStore, MessageStore, NewArtifact, NewTask, ProjectStore,
-    ProjectStoreError, RoomStore, RunStore, SettingStore, SpaceStore, TaskStore, TaskStoreError,
-    TaskViewStore, ThreadStore, UsageStore,
+    ProjectStoreError, RoomStore, RunStore, SettingKey, SettingStore, SpaceStore, TaskStore,
+    TaskStoreError, TaskViewStore, ThreadStore, UsageStore,
 };
 
 use crate::convert::{message_to_api, room_to_api, timestamp_to_api};
@@ -428,6 +428,111 @@ struct RunNow {
     account: Option<String>,
 }
 
+/// Setting key storing scheduled watches (shared with `services::wake`).
+const WATCHES: SettingKey<Vec<api::wake::Watch>> = SettingKey::new("watches");
+
+/// Maximum character length of a watch status line surfaced on a task.
+const WATCH_DOING_MAX: usize = 140;
+
+fn clip_doing(text: String) -> String {
+    if text.chars().count() <= WATCH_DOING_MAX {
+        return text;
+    }
+    let cut: String = text.chars().take(WATCH_DOING_MAX - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+fn watch_doing_line(watch: &api::wake::Watch) -> String {
+    let title = watch
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| watch.what.lines().map(str::trim).find(|s| !s.is_empty()));
+    let note = watch.note.lines().map(str::trim).find(|s| !s.is_empty());
+    let line = match (title, note) {
+        (Some(title), Some(note)) => format!("Watching: {title} · {note}"),
+        (Some(title), None) => format!("Watching: {title}"),
+        (None, Some(note)) => format!("Watching #{}: {note}", watch.id),
+        (None, None) => format!("Watching #{}", watch.id),
+    };
+    clip_doing(line)
+}
+
+fn unit_doing_line(unit: &str) -> String {
+    format!("Unit: {}", unit.trim())
+}
+
+fn bare_task_live(state: api::task_live::LiveState) -> api::task_live::TaskLive {
+    api::task_live::TaskLive {
+        state,
+        since: None,
+        alarm: false,
+        inferred: None,
+        run: None,
+        runner: None,
+        until: None,
+        by: None,
+        watch: None,
+        checkin: None,
+        checking: None,
+        last: None,
+        waiting_on: None,
+        blocked: false,
+        doing: None,
+        idle: None,
+    }
+}
+
+fn apply_active_runner(
+    t: &Task,
+    issue: &mut api::tasks::Issue,
+    active_watches: &BTreeMap<i64, api::wake::Watch>,
+) {
+    let Some(runner) = t.runner.as_deref() else {
+        return;
+    };
+    if let Some(watch_id) = runner
+        .strip_prefix("watch:")
+        .and_then(|id| id.parse::<i64>().ok())
+        && let Some(watch) = active_watches.get(&watch_id)
+    {
+        let live = issue
+            .live
+            .get_or_insert_with(|| bare_task_live(api::task_live::LiveState::Scheduled));
+        live.state = api::task_live::LiveState::Scheduled;
+        live.runner = Some(runner.to_owned());
+        live.watch = Some(api::task_live::LiveWatch {
+            id: api::ids::WatchId::new(watch.id),
+            title: watch.title.clone(),
+            next_at: watch.next_at.clone(),
+            every: watch.every,
+            note: Some(watch.note.clone()).filter(|n| !n.trim().is_empty()),
+            note_at: watch.note_at.clone(),
+        });
+        live.doing = Some(watch_doing_line(watch));
+        live.alarm = false;
+        live.idle = None;
+        issue.section = Some(filter::state_of(issue));
+        return;
+    }
+    if let Some(unit) = runner
+        .strip_prefix("unit:")
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+    {
+        let live = issue
+            .live
+            .get_or_insert_with(|| bare_task_live(api::task_live::LiveState::Running));
+        live.state = api::task_live::LiveState::Running;
+        live.runner = Some(runner.to_owned());
+        live.doing = Some(unit_doing_line(unit));
+        live.alarm = false;
+        live.idle = None;
+        issue.section = Some(filter::state_of(issue));
+    }
+}
+
 /// The days of the weekly report's chart.
 const REPORT_WEEKS: i64 = 8;
 
@@ -798,6 +903,47 @@ impl TaskService {
         self.tell_in_as(room, kind, text, key, false).await
     }
 
+    /// Resolves `start` (a channel or task thread room) up through task thread parents to the
+    /// hosting owner channel, if that channel exists, is unarchived, and is not owned by a
+    /// configured agent.
+    async fn resolve_owner_channel(&self, start: RoomId) -> Result<Option<RoomId>, DbError> {
+        let mut current = start;
+        for _ in 0..8 {
+            let Some(room) = self.rooms.get(current).await? else {
+                return Ok(None);
+            };
+            if room.task.is_none() {
+                return Ok((room.archived_at.is_none()
+                    && self.agents.by_room(room.id).await?.id.is_main())
+                .then_some(room.id));
+            }
+            let Some(parent) = room.parent else {
+                return Ok(None);
+            };
+            current = parent;
+        }
+        Ok(None)
+    }
+
+    /// The owner room that should receive wakes for `task`: its channel (`task.room`), else its
+    /// task thread's hosting channel, else its project's room, else Main.
+    pub(super) async fn owner_task_room(&self, task: &Task) -> Result<RoomId, DbError> {
+        if let Some(room) = task.room
+            && let Some(channel) = self.resolve_owner_channel(room).await?
+        {
+            return Ok(channel);
+        }
+        if let Some(thread) = self.rooms.of_task(task.id).await?
+            && let Some(channel) = self.resolve_owner_channel(thread.id).await?
+        {
+            return Ok(channel);
+        }
+        match task.pid {
+            Some(project) => self.project_room(project).await,
+            None => Ok(RoomId::MAIN),
+        }
+    }
+
     /// [`Self::tell_in`], the event stored as already read when `handled`.
     async fn tell_in_as(
         &self,
@@ -829,6 +975,29 @@ impl TaskService {
     ) -> Result<Vec<api::tasks::Issue>, TaskError> {
         let family = self.tasks.family().await?;
         self.shape_with(tasks, board, &family).await
+    }
+
+    async fn load_active_watches(
+        &self,
+        tasks: &[Task],
+    ) -> Result<BTreeMap<i64, api::wake::Watch>, DbError> {
+        let needs_watches = tasks.iter().any(|t| {
+            t.status == Status::Working
+                && t.runner.as_deref().is_some_and(|r| r.starts_with("watch:"))
+        });
+        if !needs_watches {
+            return Ok(BTreeMap::new());
+        }
+        let now_iso = timestamp_to_api(self.now());
+        Ok(self
+            .settings
+            .get(&WATCHES)
+            .await?
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|w| w.until.as_str() > now_iso.as_str())
+            .map(|w| (w.id, w))
+            .collect())
     }
 
     async fn shape_with(
@@ -889,6 +1058,7 @@ impl TaskService {
             .tasks
             .made_in(&agent_rooms.keys().copied().collect::<Vec<_>>())
             .await?;
+        let active_watches = self.load_active_watches(tasks).await?;
         let mut issues = Vec::with_capacity(tasks.len());
         for t in tasks {
             let (requested, requested_by) = asked.get(&t.id).cloned().unwrap_or_default();
@@ -921,36 +1091,26 @@ impl TaskService {
                         .cloned(),
                 },
             );
-            self.enrich_issue_live(t, &mut issue).await;
+            self.enrich_issue_live(t, &mut issue, &active_watches).await;
             issues.push(issue);
         }
         Ok(issues)
     }
 
-    async fn enrich_issue_live(&self, t: &Task, issue: &mut api::tasks::Issue) {
+    async fn enrich_issue_live(
+        &self,
+        t: &Task,
+        issue: &mut api::tasks::Issue,
+        active_watches: &BTreeMap<i64, api::wake::Watch>,
+    ) {
         if self.workers.is_starting(t.id) {
             let doing = self
                 .workers
                 .doing(t.id)
                 .or_else(|| Some("Starting worker…".to_owned()));
-            let live = issue.live.get_or_insert(api::task_live::TaskLive {
-                state: api::task_live::LiveState::Running,
-                since: None,
-                alarm: false,
-                inferred: None,
-                run: None,
-                runner: None,
-                until: None,
-                by: None,
-                watch: None,
-                checkin: None,
-                checking: None,
-                last: None,
-                waiting_on: None,
-                blocked: false,
-                doing: None,
-                idle: None,
-            });
+            let live = issue
+                .live
+                .get_or_insert_with(|| bare_task_live(api::task_live::LiveState::Running));
             live.state = api::task_live::LiveState::Running;
             live.doing = doing;
             live.idle = None;
@@ -971,6 +1131,11 @@ impl TaskService {
                 None => None,
             };
             live.doing = self.workers.doing(t.id).or(session_doing);
+        } else if t.status == Status::Working
+            && issue.live.as_ref().is_none_or(|l| l.run.is_none())
+            && t.runner.is_some()
+        {
+            apply_active_runner(t, issue, active_watches);
         } else if t.owner == Owner::Assistant
             && !t.tracked
             && !t.finding
@@ -989,7 +1154,21 @@ impl TaskService {
                     && (l.waiting_on.is_some() || l.blocked))
             })
         {
-            let idle = self.workers.idle_reason(t).await;
+            let mut idle = self.workers.idle_reason(t).await;
+            if idle
+                .as_ref()
+                .is_some_and(|reason| reason.code == api::task_live::IdleCode::NoBrief)
+            {
+                let has_run_history = issue.live.as_ref().is_some_and(|l| l.last.is_some());
+                let has_linked_session = !self
+                    .linked_sessions(t.id)
+                    .await
+                    .unwrap_or_default()
+                    .is_empty();
+                if has_run_history || has_linked_session {
+                    idle = None;
+                }
+            }
             if let Some(live) = issue.live.as_mut() {
                 live.idle = idle;
             }

@@ -149,6 +149,7 @@ export {
   SNAPSHOT_EVENT,
   STEP_EVENT,
   SUBAGENT_EVENT,
+  TASK_LIVE_EVENT,
   THINK_EVENT,
   TURN_END_EVENT,
   decodeRoomStreamEvent,

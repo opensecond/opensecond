@@ -824,6 +824,9 @@ impl RunnerService {
                     if let Some(&task) = tasks.first() {
                         self.keep_turn(machine, &id, &thread, task, first_seen, &kind, turn)
                             .await;
+                        if kind == "activity" && thread.doing.is_some() {
+                            self.parts.tasks.emit_task_live_snapshot(task).await;
+                        }
                         self.mirror_session_turn(machine, &id, &thread, task, &kind, turn, at)
                             .await;
                     }
@@ -846,10 +849,14 @@ impl RunnerService {
             // are the task's runs, so the task shows running while it works (ADR 0044).
             self.keep_turn(machine, &id, &thread, task, false, &kind, turn)
                 .await;
+            if kind == "activity" && thread.doing.is_some() {
+                self.parts.tasks.emit_task_live_snapshot(task).await;
+            }
             if self.threads.get().is_some() {
                 self.mirror_session_turn(machine, &id, &thread, task, &kind, turn, at)
                     .await;
             }
+            working_on = linked;
         }
         if let Some(end) = end {
             self.tell_end(&end, &working_on).await;
@@ -1972,6 +1979,35 @@ impl RunnerService {
             .await
             .map_err(|error| SessionError::Malformed(error.to_string()))?;
         let field = |key: &str| opened.get(key).and_then(Value::as_str).map(str::to_owned);
+        let now = self.parts.clock.now();
+        let mut initial = CodingThread::new(
+            &ask.machine,
+            id.clone(),
+            ask.title.clone(),
+            ThreadStatus::Running,
+            now,
+        );
+        initial.project = ask.project.clone().unwrap_or_default();
+        initial.doing = Some("Starting".to_owned());
+        initial.since = Some(now);
+        let ask_preview = asked(&ask.message);
+        if !ask_preview.is_empty() {
+            initial.ask = Some(ask_preview.clone());
+            initial.last_ask = Some(ask_preview);
+        }
+        initial.account = field("account").or_else(|| ask.account.clone());
+        initial.cwd = field("cwd").or_else(|| Some(ask.cwd.clone()));
+        initial.branch = field("branch");
+        initial.model = field("model").or_else(|| ask.model.clone());
+        initial.effort = ask.effort.clone();
+        if let Err(error) = self.parts.threads.record(&initial).await {
+            tracing::warn!(
+                machine = %ask.machine,
+                session = %id,
+                %error,
+                "could not record initial runner session state"
+            );
+        }
         Ok(Opened {
             turn: field("turn"),
             account: field("account"),

@@ -1,7 +1,7 @@
 import { ASSISTANT, type AnchorThread, type Issue, type OpenSecondState, type TaskStatus } from "@/api";
 import { parseInstant } from "@/format/time";
 import { agentWork, hostRoom, taskRoom } from "@/features/liveWork/agentWork";
-import { isLogArtifact, isSystemMoment, planComplete, threadState } from "@/features/tasks/threadState";
+import { hasActiveRunner, isLogArtifact, isSystemMoment, planComplete, threadState } from "@/features/tasks/threadState";
 import { plainText } from "@/ui/markdownParse";
 
 // A room's threads, as its Threads page lists them: the agent work going on there now (whatever runs it: a worker, a coding
@@ -124,14 +124,15 @@ function lastWord(issue: Issue | undefined): string | null {
 }
 
 /**
- * Where a thread stands. Waiting on you comes first, as it blocks the thread; a run counts only while its plan has steps
- * left (a finished one a stale run still claims is at rest); a finished plan nobody closed is at rest too, not resolved,
- * so what is ready for your review isn't tucked away.
+ * Where a thread stands. Waiting on you comes first, as it blocks the thread; otherwise trust
+ * the canonical live projection (`agentWork` / `state.executions`) so active runs and active
+ * watch/unit runners stay in Working even after the last plan step is ticked. A finished plan
+ * nobody closed stays in Idle, not Resolved, so what is ready for review isn't tucked away.
  */
 function groupOf(t: RoomThread, issue: Issue | undefined): ThreadGroup {
   if (t.waiting) return "waiting";
   if (issue ? isClosed(issue) : t.status === "done" || t.status === "canceled") return "resolved";
-  if (t.running && !(t.planTotal && (t.planDone ?? 0) >= t.planTotal)) return "working";
+  if (t.running) return "working";
   // A session with no task has nothing to review: once it ends, it is over.
   return t.finished && t.task === null ? "resolved" : "idle";
 }
@@ -176,7 +177,10 @@ function restingThread(anchor: AnchorThread | undefined, issue: Issue | undefine
     running: issue ? threadState(issue) === "running" : anchor?.live === "running" && !complete,
     waiting: status === "waiting" && (issue === undefined || issue.owner === ASSISTANT),
     finished: complete && status !== "done" && status !== "canceled",
-    step: plan?.current?.title ?? issue?.live?.doing ?? null,
+    step:
+      issue && hasActiveRunner(issue)
+        ? (issue.live?.doing ?? plan?.current?.title ?? null)
+        : (plan?.current?.title ?? issue?.live?.doing ?? null),
     planDone: plan?.done ?? anchor?.planDone ?? null,
     planTotal: plan?.total ?? (anchor?.planTotal || null),
     place: null,

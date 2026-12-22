@@ -476,3 +476,157 @@ async fn the_owner_talking_never_holds_a_rooms_news_back() {
     );
     assert_eq!(thread_events(&app, blog).await, Vec::new(), "read");
 }
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers owner channel wakes with/without project alongside orphaned task and child"
+)]
+#[tokio::test]
+async fn owner_channel_tasks_wake_their_channel_and_orphaned_tasks_stay_silent() {
+    let app = app().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let (channel, project) = project_room(&app, "Runtime").await;
+    let other_channel = db
+        .rooms()
+        .create("Standalone", jiff::Timestamp::now())
+        .await
+        .unwrap()
+        .id;
+
+    // Owner task created inside a channel with a project and no external requester.
+    let with_project = app
+        .state
+        .tasks()
+        .create(
+            NewTask {
+                title: "Channel task with project".to_owned(),
+                owner: Some(Owner::Assistant),
+                pid: Some(project),
+                room: Some(channel),
+                ..NewTask::default()
+            },
+            Who::Assistant,
+        )
+        .await
+        .unwrap()
+        .id;
+    // Owner task created inside a channel without a project and no external requester.
+    let without_project = app
+        .state
+        .tasks()
+        .create(
+            NewTask {
+                title: "Channel task without project".to_owned(),
+                owner: Some(Owner::Assistant),
+                room: Some(other_channel),
+                ..NewTask::default()
+            },
+            Who::Assistant,
+        )
+        .await
+        .unwrap()
+        .id;
+
+    // Orphaned task (no configured agent in room, external requester recorded) and its subtask.
+    let orphan_room = db
+        .rooms()
+        .create("Former helper", jiff::Timestamp::now())
+        .await
+        .unwrap()
+        .id;
+    let orphan = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Orphaned job".to_owned(),
+                owner: Some(Owner::Assistant),
+                room: Some(orphan_room),
+                requested_by: Some(
+                    json!({ "who": "Example requester", "at": "2026-12-09T01:00:00Z",
+                        "how": "asked former helper in its room" })
+                    .to_string(),
+                ),
+                ..NewTask::default()
+            },
+            Who::Assistant,
+            jiff::Timestamp::now(),
+        )
+        .await
+        .unwrap()
+        .id;
+    let orphan_child = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Orphaned child".to_owned(),
+                owner: Some(Owner::Assistant),
+                parent: Some(orphan),
+                ..NewTask::default()
+            },
+            Who::Assistant,
+            jiff::Timestamp::now(),
+        )
+        .await
+        .unwrap()
+        .id;
+
+    app.runners.answer(
+        "build",
+        "/sessions",
+        json!({ "id": "r-ch1", "turn": "r-ch1:1", "cwd": "/work/runtime" }),
+    );
+    let started_one = app
+        .call_tool(
+            "thread_start",
+            json!({ "task_id": with_project.get(), "title": "Runtime crate",
+                    "message": "Implement the crate.", "cwd": "/work/runtime" }),
+        )
+        .await;
+    assert!(
+        text(&started_one).starts_with("Session r-ch1 started"),
+        "{}",
+        text(&started_one)
+    );
+    ends(&app, with_project, "r-ch1", "Runtime crate", 1, 10).await;
+
+    app.runners.answer(
+        "build",
+        "/sessions",
+        json!({ "id": "r-ch2", "turn": "r-ch2:1", "cwd": "/work/standalone" }),
+    );
+    let started_two = app
+        .call_tool(
+            "thread_start",
+            json!({ "task_id": without_project.get(), "title": "Standalone task",
+                    "message": "Run standalone check.", "cwd": "/work/standalone" }),
+        )
+        .await;
+    assert!(
+        text(&started_two).starts_with("Session r-ch2 started"),
+        "{}",
+        text(&started_two)
+    );
+    ends(&app, without_project, "r-ch2", "Standalone task", 1, 20).await;
+
+    // Orphaned task and its subtask must still fail closed and drop completion wakes.
+    app.state
+        .threads()
+        .follow("build", "r-orph1", "orphaned job")
+        .await
+        .unwrap();
+    starts(&app, orphan, "r-orph1", "Orphaned job", 1, 30).await;
+    ends(&app, orphan, "r-orph1", "Orphaned job", 1, 40).await;
+
+    app.state
+        .threads()
+        .follow("build", "r-orph2", "orphaned child")
+        .await
+        .unwrap();
+    starts(&app, orphan_child, "r-orph2", "Orphaned child", 1, 50).await;
+    ends(&app, orphan_child, "r-orph2", "Orphaned child", 1, 60).await;
+
+    assert_eq!(thread_events(&app, channel).await.len(), 1);
+    assert_eq!(thread_events(&app, other_channel).await.len(), 1);
+    assert_eq!(thread_events(&app, orphan_room).await, Vec::new());
+    assert_eq!(thread_events(&app, RoomId::MAIN).await, Vec::new());
+}

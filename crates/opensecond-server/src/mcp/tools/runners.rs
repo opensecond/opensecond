@@ -577,6 +577,7 @@ impl Tool for ThreadStart {
             Err(why) => return Ok(ToolOutput::text(why)),
         };
         let why: String = args.title.chars().take(80).collect();
+        let ask_preview = opensecond_core::runner::asked(&args.message);
         // No worker takes the task while its session is being opened, and the link is made
         // as soon as it is, not when the runner's first event comes back.
         let starting = runners.starting_for(work.task());
@@ -606,7 +607,7 @@ impl Tool for ThreadStart {
             Ok(opened) => opened,
             Err(error) => return Ok(ToolOutput::text(format!("Not started: {error}"))),
         };
-        link_now(ctx, plans, work.task(), &opened.id, &machine).await?;
+        link_now(ctx, work.task(), &opened.id, &machine, &ask_preview).await?;
         drop(starting);
         started_line(ctx, &machine, &args.title, &opened, work).await
     }
@@ -773,22 +774,31 @@ fn worktree_of(worktree: Option<Value>) -> Option<Value> {
     }
 }
 
-/// Links the session `id` on `machine`, just opened, to `task` (on a server that keeps
-/// plans), before the runner's first event about it comes back.
+/// Links the session `id` on `machine`, just opened, to `task` and opens its running turn
+/// right away so live state and SSE updates reflect it before the runner's first event arrives.
 async fn link_now(
     ctx: &ToolContext,
-    plans: bool,
     task: TaskId,
     id: &str,
     machine: &str,
+    ask_preview: &str,
 ) -> Result<(), ToolError> {
-    if plans {
-        ctx.app
-            .tasks()
-            .link_session(&[task], id, machine)
-            .await
-            .map_err(ToolError::failed)?;
-    }
+    let tasks = ctx.app.tasks();
+    tasks
+        .link_session(&[task], id, machine)
+        .await
+        .map_err(ToolError::failed)?;
+    let asked_ref = (!ask_preview.is_empty()).then_some(ask_preview);
+    tasks
+        .session_turn(
+            task,
+            machine,
+            id,
+            crate::services::tasks::SessionTurn::Running { asked: asked_ref },
+            false,
+        )
+        .await
+        .map_err(ToolError::failed)?;
     Ok(())
 }
 

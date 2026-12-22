@@ -1,7 +1,9 @@
 import { OWNER, type Issue, type TaskArtifact, type TaskMoment } from "@/api";
 
-// One honest state for a task's thread, read the same way everywhere on its page: a run is only "running" while it really
-// runs and has steps left, so the page never says "Starting…" or offers Stop over a finished plan.
+// One honest state for a task's thread, read the same way everywhere on its page: a run stays
+// "running" while a live run or active watch/unit runner is attached (even after the last plan
+// step is ticked), while a stale "Starting…" overlay with no active run over a finished plan is
+// treated as ready for review.
 
 export type ThreadState = "running" | "waiting" | "ready" | "done" | "failed";
 
@@ -15,13 +17,34 @@ export function planComplete(task: Pick<Issue, "plan">): boolean {
   return total > 0 && (task.plan?.done ?? 0) >= total;
 }
 
+/** Whether the task currently has an attached live session or worker run. */
+export function hasActiveRun(task: Pick<Issue, "live">): boolean {
+  return Boolean(task.live?.run);
+}
+
+/** Whether a working task is actively carried by a watch or detached unit runner. */
+export function hasActiveRunner(task: Pick<Issue, "status" | "live">): boolean {
+  if (task.status !== "working") return false;
+  if (task.live?.watch) return true;
+  const runner = task.live?.runner ?? "";
+  if (/^unit:.+/.test(runner)) return true;
+  return /^watch:.+/.test(runner) && (task.live?.state === "running" || task.live?.state === "scheduled");
+}
+
 /** The task thread's one state. */
 export function threadState(task: ThreadTask): ThreadState {
   if (task.status === "done") return "done";
   const live = task.live?.state ?? "";
   if (failedLive.has(live)) return "failed";
   if (task.status === "waiting") return "waiting";
-  if (live === "running" && (task.status === "todo" || task.status === "working") && !planComplete(task)) return "running";
+  if (hasActiveRunner(task)) return "running";
+  if (
+    (live === "running" || live === "queued") &&
+    (task.status === "todo" || task.status === "working") &&
+    (!planComplete(task) || hasActiveRun(task))
+  ) {
+    return "running";
+  }
   return "ready";
 }
 

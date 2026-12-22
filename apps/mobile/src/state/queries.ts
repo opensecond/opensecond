@@ -1394,6 +1394,10 @@ export function useRoomLive(room: number) {
               inBackground(client.invalidateQueries({ queryKey: queryKeys.allStates }), "queries: rooms changed");
             }
           },
+          onTaskLive: (event) => {
+            refresh();
+            inBackground(client.invalidateQueries({ queryKey: queryKeys.task(event.taskId) }), "queries: invalidateTask");
+          },
         },
       ),
       "useRoomLive: follow",

@@ -47,6 +47,7 @@ import {
   composerPlaceholder,
   conversation,
   elapsedWords,
+  hasActiveRunner,
   planComplete,
   resultCallouts,
   resultText,
@@ -161,7 +162,9 @@ export function TaskScreen({ route, navigation }: RootScreenProps<"Task">) {
   const headline =
     live === "waiting"
       ? (task.action ?? decision?.question ?? summary?.current?.title ?? "Waiting on you")
-      : (summary?.current?.title ?? task.live?.run?.title ?? "Working on it");
+      : live === "running" && hasActiveRunner(task) && !task.live?.run
+        ? (task.live?.doing ?? summary?.current?.title ?? "Working on it")
+        : (summary?.current?.title ?? task.live?.doing ?? task.live?.run?.title ?? "Working on it");
   // Room › Parent › Task: where it sits in the conversation tree.
   const crumbs = taskCrumbs({ ...task, thread: full?.thread }, state.data?.issues ?? [], state.data?.rooms ?? []);
   const openCrumb = (i: number) => {

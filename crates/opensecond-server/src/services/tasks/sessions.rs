@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use opensecond_core::RoomId;
 use opensecond_core::task::live::{NewRun, RunKind};
-use opensecond_core::task::{ProjectId, Task, TaskId};
+use opensecond_core::task::{ProjectId, Status, Task, TaskChange, TaskId, Who};
 use opensecond_core::thread::Ending;
 use opensecond_db::DbError;
 
@@ -73,10 +73,10 @@ impl TaskService {
         turn: SessionTurn<'_>,
         link: bool,
     ) -> Result<(), TaskError> {
-        if self.tasks.get(task).await?.is_none() {
+        let Some(existing) = self.tasks.get(task).await? else {
             tracing::debug!(task = %task.key(), session, "a session names a task that isn't there");
             return Ok(());
-        }
+        };
         if link {
             self.links
                 .link(task, THREAD_LINK, session, Some(machine))
@@ -109,18 +109,41 @@ impl TaskService {
                 if started && !opened {
                     self.runs.start(run.id, now).await?;
                 }
+                let mut transitioned = false;
+                if existing.status == Status::Todo {
+                    self.tasks
+                        .update(
+                            task,
+                            TaskChange::status(Status::Working),
+                            Who::Assistant,
+                            None,
+                            now,
+                        )
+                        .await?;
+                    transitioned = true;
+                }
+                if opened || started || transitioned {
+                    self.emit_task_live_snapshot(task).await;
+                }
             }
             SessionTurn::Finished { outcome, last } => {
                 if let Some(run) = self.runs.open_thread(machine, session).await? {
                     self.runs.close(run.id, outcome, last, now).await?;
                 }
                 self.turn_ended(task).await?;
+                self.emit_task_live_snapshot(task).await;
             }
             SessionTurn::Stopped { status, last } => {
-                if let Some(run) = self.runs.open_thread(machine, session).await? {
+                let closed = if let Some(run) = self.runs.open_thread(machine, session).await? {
                     self.runs.close(run.id, status, last, now).await?;
-                }
+                    true
+                } else {
+                    false
+                };
                 self.tasks.reconcile_plan_parents(task, now).await?;
+                if closed {
+                    self.emit_task_live_snapshot(task).await;
+                }
             }
             SessionTurn::Unknown => {}
         }
@@ -200,11 +223,11 @@ impl TaskService {
     /// Tells whoever the tasks `tasks` (a followed session's, the one its turns run for first)
     /// are for that the session came to an end, or waits for an answer: the `thread` event of
     /// `end` ([`FollowedEnd::event`]), once per look of the session, routed as a stall's news
-    /// is. The owner's assistant hears it in the room of the first task's
-    /// project, or in Main when that project has no room of the owner's (or the session works
-    /// on no task), naming the owner's tasks; a configured agent hears of its own task in its
-    /// room, a neutral line naming only the task; nobody hears of a task no one owns. Whether
-    /// anyone was told now (`false`: told of this look already, or nobody to tell).
+    /// is. The owner's assistant hears it in the first task's channel, its thread's hosting
+    /// channel, its project's room, or Main (when none applies or the session works on no task),
+    /// naming the owner's tasks; a configured agent hears of its own task in its room, a neutral
+    /// line naming only the task; nobody hears of a task no one owns. Whether anyone was told
+    /// now (`false`: told of this look already, or nobody to tell).
     ///
     /// # Errors
     ///
@@ -245,8 +268,8 @@ impl TaskService {
                 TaskOwner::Agent(_) | TaskOwner::Orphaned => {}
             }
         }
-        let room = match owners.first().and_then(|task| task.pid) {
-            Some(project) => self.project_room(project).await?,
+        let room = match owners.first() {
+            Some(task) => self.owner_task_room(task).await?,
             None => RoomId::MAIN,
         };
         Ok(self

@@ -17,6 +17,7 @@ import { TaskLauncherHost } from "./TaskLauncherHost.tsx";
 import {
   buildProjectAreaHierarchy,
   computePlanBreakdown,
+  deriveTaskIdleDiagnostic,
   filterWantsClosedTasks,
   isTaskLiveRunning,
   taskBreadcrumb,
@@ -1050,7 +1051,7 @@ describe("Task Thread hierarchy (ADR 0038)", () => {
 });
 
 describe("Task Thread: one honest state, live activity and result first", () => {
-  it("derives one state, and a run whose steps are all done is ready for review, never running", () => {
+  it("derives one state, keeping active runs and watch/unit runners working past plan completion while guarding stale overlays", () => {
     const running = { status: "working" as const, live: { state: "running", alarm: false }, plan: { done: 3, total: 5 } };
     expect(threadState(running)).toMatchObject({ state: "running", label: "Working" });
     expect(threadState({ ...running, plan: { done: 5, total: 5 } })).toMatchObject({
@@ -1058,6 +1059,67 @@ describe("Task Thread: one honest state, live activity and result first", () => 
       label: "Ready for review",
       complete: true,
     });
+    expect(
+      threadState({
+        status: "working",
+        live: { state: "running", alarm: false, run: { machine: "runner", thread: "r-5", worker: false } },
+        plan: { done: 5, total: 5 },
+      }),
+    ).toMatchObject({ state: "running", label: "Working", complete: true });
+    expect(
+      threadState({
+        status: "working",
+        live: {
+          state: "scheduled",
+          alarm: false,
+          runner: "watch:4",
+          watch: { id: 4, title: "CI checks", nextAt: "2026-12-09T12:05:00Z", every: 5 },
+        },
+        plan: { done: 5, total: 5 },
+      }),
+    ).toMatchObject({ state: "running", label: "Working", complete: true });
+    expect(
+      threadState({
+        status: "working",
+        live: { state: "running", alarm: false, runner: "unit:deploy-job" },
+        plan: { done: 5, total: 5 },
+      }),
+    ).toMatchObject({ state: "running", label: "Working", complete: true });
+    expect(
+      deriveTaskIdleDiagnostic(
+        {
+          id: 99,
+          key: "E-99",
+          title: "Ran via session",
+          owner: "assistant",
+          status: "todo",
+          priority: 2,
+          today: false,
+          body: null,
+          updated: "2026-12-09T12:00:00Z",
+          live: { state: "todo", alarm: false, last: { ended: "2026-12-09T11:55:00Z", line: "Completed cleanly." } },
+        },
+        "Assistant",
+      ),
+    ).toBeNull();
+    expect(
+      deriveTaskIdleDiagnostic(
+        {
+          id: 100,
+          key: "E-100",
+          title: "Linked session task",
+          owner: "assistant",
+          status: "todo",
+          priority: 2,
+          today: false,
+          body: null,
+          updated: "2026-12-09T12:00:00Z",
+          live: { state: "todo", alarm: false },
+          links: [{ kind: "thread", ref: "r-100" }],
+        },
+        "Assistant",
+      ),
+    ).toBeNull();
     expect(threadState({ ...running, status: "waiting" as const })).toMatchObject({ state: "waiting", label: "Needs you" });
     expect(threadState({ ...running, status: "done" as const })).toMatchObject({ state: "done", label: "Done" });
     expect(threadState({ ...running, live: { state: "failed", alarm: true } })).toMatchObject({ state: "failed" });

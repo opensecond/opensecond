@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import type { AnchorThread, Execution, Issue, RoomRow, RunnerSession, TaskLiveEvent } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
 import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
-import { threadState } from "@/features/tasks/threadState.ts";
+import { hasActiveRun, hasActiveRunner, threadState } from "@/features/tasks/threadState.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
 
 const EMPTY_ISSUES: readonly Issue[] = [];
@@ -81,9 +81,9 @@ function mainRoomId(rooms: readonly RoomRow[]): number {
   return rooms.find((r) => r.id === 1)?.id ?? rooms.find((r) => !r.task && r.parent == null)?.id ?? 1;
 }
 
-/** The room a task belongs to: the room its thread sits in, else its project's room, else the main room. */
+/** The room a task belongs to: the room its thread sits in, else its channel, else its project's room, else the main room. */
 export function agentTaskRoomId(
-  issue: Pick<Issue, "id" | "pid" | "threadRoom">,
+  issue: Pick<Issue, "id" | "pid" | "threadRoom" | "channelId">,
   rooms: readonly RoomRow[],
   taskThreads?: readonly AnchorThread[] | null,
 ): number {
@@ -91,6 +91,7 @@ export function agentTaskRoomId(
   const threadRoom = issue.threadRoom ?? taskThreads?.find((t) => t.task === issue.id)?.room ?? rooms.find((r) => r.task === issue.id)?.id;
   // A thread room the state knows: the room it sits in. One it doesn't list says nothing about where it lives.
   if (threadRoom != null && roomsById.has(threadRoom)) return hostRoomId(threadRoom, roomsById);
+  if (issue.channelId != null && roomsById.has(issue.channelId)) return hostRoomId(issue.channelId, roomsById);
   const main = mainRoomId(rooms);
   if (issue.pid != null) {
     const projectRoom = rooms.find((r) => !r.task && r.id !== main && r.project === issue.pid);
@@ -118,9 +119,29 @@ function taskState(issue: Issue, nowMs: number): WorkState | null {
     return assistant && Number.isFinite(doneAt) && nowMs - doneAt < FINISHED_SHOWN_MS ? "finished" : null;
   }
   if (state === "waiting" || issue.live?.state === "waiting") return assistant ? "waiting" : null;
+  if (hasActiveRunner(issue)) return "running";
   if (state === "running") return "running";
-  if (issue.live?.state === "queued" && !complete) return "queued";
+  if (issue.live?.state === "queued" && (!complete || hasActiveRun(issue))) return "queued";
   return complete && assistant ? "finished" : null;
+}
+
+function runnerStep(issue: Issue): string | null {
+  const doing = text(issue.live?.doing);
+  if (doing) return doing;
+  const watch = issue.live?.watch;
+  if (watch) {
+    const title = text(watch.title);
+    const note = text(watch.note);
+    return title ? `Watching: ${title}${note ? ` · ${note}` : ""}` : `Watching #${watch.id}${note ? `: ${note}` : ""}`;
+  }
+  const runner = text(issue.live?.runner);
+  return runner
+    ? runner.startsWith("unit:")
+      ? `Unit: ${runner.slice(5)}`
+      : runner.startsWith("watch:")
+        ? `Watching #${runner.slice(6)}`
+        : runner
+    : null;
 }
 
 function sessionState(session: RunnerSession): WorkState | null {
@@ -167,7 +188,10 @@ function buildWork(input: LiveWorkInput, nowMs: number): LiveAgentWorkItem[] {
         state: state ?? "finished",
         planDone: total > 0 ? (issue.plan?.done ?? 0) : null,
         planTotal: total > 0 ? total : null,
-        step: text(issue.plan?.current?.title) ?? text(issue.live?.doing),
+        step:
+          hasActiveRunner(issue) && !run
+            ? (runnerStep(issue) ?? text(issue.plan?.current?.title))
+            : (text(issue.plan?.current?.title) ?? text(issue.live?.doing)),
         place: run?.place ?? null,
         since: issue.live?.since ?? run?.started ?? null,
         updated: issue.updated,

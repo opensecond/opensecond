@@ -2,9 +2,11 @@
 //! configured agent's, or nobody's now), and the folders the agent's files may come from.
 //!
 //! - A task is a configured agent's when it was made in that agent's room (the room is written
-//!   with the task, in one insert). A task made in a room no agent owns any more is
-//!   [`TaskOwner::Orphaned`]: it is no one's, and everything about it fails closed (no tools,
-//!   no steps); it never becomes the owner's.
+//!   with the task, in one insert). A task in a room no agent owns any more (a dangling room, or
+//!   a task carrying an external requester on itself or an ancestor) is [`TaskOwner::Orphaned`]:
+//!   it is no one's, and everything about it fails closed (no tools, no steps); it never becomes
+//!   the owner's. A task created in or moved to an owner's channel with no external requester is
+//!   [`TaskOwner::Owner`].
 //! - An agent's roots are its own folder (`<data dir>/agents/<id>`, made for the server's user
 //!   only on first use, its room session's working folder) and the work folders of the tasks
 //!   made in its room. A file it sends, attaches or touches must resolve, as a real path, under
@@ -37,6 +39,28 @@ pub enum TaskOwner {
     Orphaned,
 }
 
+/// Maximum ancestor hops inspected when checking for an external requester on a task.
+const MAX_REQUESTER_ANCESTOR_HOPS: usize = 8;
+
+/// Whether `start` or one of its ancestors records an external requester (`requested_by` or
+/// `verified_requester`), indicating the task originated from a configured agent channel.
+async fn has_external_requester(tasks: &TaskStore, start: TaskId) -> Result<bool, DbError> {
+    let mut current = Some(start);
+    for _ in 0..=MAX_REQUESTER_ANCESTOR_HOPS {
+        let Some(id) = current else {
+            return Ok(false);
+        };
+        let Some(task) = tasks.get(id).await? else {
+            return Ok(false);
+        };
+        if task.requested_by.is_some() || task.verified_requester.is_some() {
+            return Ok(true);
+        }
+        current = task.parent;
+    }
+    Ok(false)
+}
+
 /// Whose the task `task` is.
 ///
 /// # Errors
@@ -51,11 +75,13 @@ pub async fn task_owner(
         return Ok(TaskOwner::Owner);
     };
     let agent = agents.by_room(room).await?;
-    Ok(if agent.id.is_main() {
-        TaskOwner::Orphaned
-    } else {
-        TaskOwner::Agent(Box::new(agent))
-    })
+    if !agent.id.is_main() {
+        return Ok(TaskOwner::Agent(Box::new(agent)));
+    }
+    if tasks.space_of_room(room).await?.is_none() || has_external_requester(tasks, task).await? {
+        return Ok(TaskOwner::Orphaned);
+    }
+    Ok(TaskOwner::Owner)
 }
 
 /// The agent `id`'s own folder in `data_dir`.
