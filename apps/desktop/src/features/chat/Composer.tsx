@@ -1,7 +1,21 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type Ref } from "react";
 import type { BusySendMode, ChatFile } from "@/api/types.ts";
-import { Button, Chip, DropdownMenu, IconButton, Textarea, Tooltip, cn, useToast, Icon, type IconName } from "@/design-system/index.ts";
+import {
+  BotIconMark,
+  Button,
+  Chip,
+  DropdownMenu,
+  IconButton,
+  Textarea,
+  Tooltip,
+  cn,
+  useToast,
+  Icon,
+  type IconName,
+} from "@/design-system/index.ts";
 import { isHeicFile } from "@/features/fileViewer/heicClient.ts";
+import { castRoleFor } from "@/features/shell/castRole.ts";
+import { clearTeammateChatContext, useTeammateChatContext } from "@/features/teammates/teammateChatContext.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import type { ComposerAttachment, ReplyTarget } from "@/state/workspaceStore.ts";
@@ -206,6 +220,8 @@ export function Composer({
   const roomAttachments = useWorkspace((s) => s.attachments[roomKey] ?? EMPTY_ATTACHMENTS);
   const roomSending = useWorkspace((s) => Boolean(s.sendingRooms[roomKey]));
   const busySendMode = useWorkspace((s) => s.busySendMode);
+  const teammateCtx = useTeammateChatContext(roomKey);
+  const activeTeammateCtx = target ? null : teammateCtx;
 
   // One adapter for both: the room's own chat state, or the page's target.
   const draft = target ? target.draft : roomDraft;
@@ -237,6 +253,14 @@ export function Composer({
   useEffect(() => {
     latestDraftRef.current = draft;
   }, [draft]);
+
+  useEffect(() => {
+    if (!activeTeammateCtx) return;
+    const el = textareaRef.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [activeTeammateCtx]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -437,13 +461,17 @@ export function Composer({
   const stacked = variant === "stacked";
   const resolvedPlaceholder =
     placeholder ??
-    (isWorking
-      ? "Add a follow-up…"
-      : stacked
-        ? "Work on anything"
-        : mentions.to
-          ? `Message ${roomName} · type @ to bring someone in`
-          : `Message ${roomName}`);
+    (activeTeammateCtx
+      ? activeTeammateCtx.kind === "adjust"
+        ? `Tell ${roomName} what to adjust…`
+        : `Tell ${roomName} who you need…`
+      : isWorking
+        ? "Add a follow-up…"
+        : stacked
+          ? "Work on anything"
+          : mentions.to
+            ? `Message ${roomName} · type @ to bring someone in`
+            : `Message ${roomName}`);
   // A target without a way to stop keeps Send while its work runs.
   const canStop = isWorking && (!target || Boolean(target.onStop));
 
@@ -769,6 +797,36 @@ export function Composer({
                 Clear
               </button>
             )}
+          </div>
+        )}
+
+        {activeTeammateCtx && (
+          <div
+            data-testid="composer-teammate-context"
+            className="flex items-center gap-1.5 px-4 pt-2.5 text-caption text-[var(--eh-text-faint)]"
+          >
+            {activeTeammateCtx.kind === "adjust" ? (
+              <>
+                Adjusting
+                <BotIconMark
+                  role={castRoleFor({ id: activeTeammateCtx.agentId ?? "", name: activeTeammateCtx.agentName ?? "" })}
+                  size={15}
+                />
+                <b className="text-[var(--eh-text)]">{activeTeammateCtx.agentName ?? "Teammate"}</b>
+              </>
+            ) : (
+              <b className="text-[var(--eh-text)]">New teammate</b>
+            )}
+            <span className="truncate">· {activeTeammateCtx.spaceName}</span>
+            <button
+              type="button"
+              data-testid="composer-teammate-context-dismiss"
+              aria-label="Clear teammate context"
+              onClick={() => clearTeammateChatContext(roomKey)}
+              className="ml-auto p-1 hover:text-[var(--eh-text)]"
+            >
+              <Icon name="x" className="h-3 w-3" aria-hidden="true" />
+            </button>
           </div>
         )}
 

@@ -1,247 +1,102 @@
-/* Teammates (W4.2): the roster beside the Add a teammate panel. W1 tokens and type roles only. */
-
+.tm-w {
+  --wk-raise: var(--eh-card-bg);
+  --wk-card: var(--eh-surface-raised);
+  --wk-card2: var(--eh-selected-bg);
+  --wk-line: var(--eh-border-subtle);
+  --wk-line2: var(--eh-border);
+  --wk-line3: var(--eh-border-heavy);
+}
 .tm-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 404px;
-  gap: 24px;
-  margin-top: 20px;
+  grid-template-columns: 1fr minmax(320px, 420px);
+  gap: 20px;
   align-items: start;
 }
-.tm-grid.solo {
-  grid-template-columns: minmax(0, 1fr);
-}
-.tm-cards {
+.tm-split {
+  flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-  align-content: start;
+  grid-template-columns: minmax(340px, 410px) 1fr;
 }
-.tm-grid.solo .tm-cards {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.tm-left,
+.tm-right {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
-
-.tm-card {
-  padding: 16px 18px;
-  display: grid;
-  gap: 12px;
-  align-content: start;
+.tm-left {
+  border-right: 1px solid var(--wk-line);
+  background: var(--eh-sidebar-bg);
 }
-.tm-who {
+.tm-right {
+  position: relative;
+  overflow-y: auto;
+  align-items: center;
+  padding: 44px 28px 36px;
+}
+.tm-right::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 360px;
+  pointer-events: none;
+}
+:root[data-scheme="light"] .tm-right::before {
+  background: radial-gradient(75% 58% at 50% 0, #ffd6924d, #ffeccc14 54%, transparent 80%);
+}
+:root[data-scheme="dark"] .tm-right::before {
+  background: radial-gradient(72% 54% at 50% 0, #a88a6024, #6e60960f 52%, transparent 80%);
+}
+.tm-row {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-width: 0;
+  padding: 11px 13px;
+  border-radius: 16px;
+  border: 1px solid transparent;
+  cursor: pointer;
 }
-.tm-name {
-  font-size: var(--text-section-title);
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  line-height: 1.35;
+.tm-row:hover {
+  background: var(--eh-hover);
 }
-.tm-line {
-  font-size: var(--text-caption);
-  color: var(--eh-text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.tm-row.on {
+  background: var(--eh-card-bg);
+  border-color: var(--eh-border);
+  box-shadow: var(--eh-shadow-xs);
 }
-.tm-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--text-list);
-  min-width: 0;
-}
-.tm-status > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.tm-status.sun {
-  font-weight: 500;
-}
-.tm-status.quiet,
-.tm-status.ok {
-  color: var(--eh-text-muted);
-}
-.tm-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border-top: 1px solid var(--wk-line);
-  padding-top: 10px;
-  font-size: var(--text-caption);
-}
-.tm-foot > span {
-  color: var(--eh-text-faint);
-}
-.wk .tm-foot > button {
-  font-size: var(--text-caption);
-}
-
-.wk .tm-new {
-  border: 1.5px dashed var(--wk-line2);
-  border-radius: 18px;
+.tm-star {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 99px;
+  background: var(--eh-text);
+  border: 2px solid var(--eh-sidebar-bg);
   display: grid;
   place-items: center;
-  text-align: center;
+  color: var(--eh-sun);
+}
+.tm-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--eh-border);
+  background: var(--eh-surface-raised);
   padding: 16px;
-  min-height: 150px;
-  color: var(--eh-text-muted);
-  font-size: var(--text-caption);
-  white-space: normal;
 }
-.wk .tm-new:hover {
-  border-color: var(--wk-line3);
-  background: var(--eh-hover);
+.tm-sw [aria-checked="true"] {
+  background: var(--eh-success);
+  border-color: var(--eh-success);
 }
-.tm-new-ic {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  border: 1px solid var(--wk-line2);
-  display: grid;
-  place-items: center;
-  margin: 0 auto;
-  color: var(--eh-text);
-}
-.tm-new b {
-  display: block;
-  font-size: var(--text-list);
-  color: var(--eh-text);
-  margin-top: 8px;
-}
-
-/* The Add a teammate panel. */
-.tm-add {
-  padding: 18px 20px;
-}
-.tm-add-h {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.tm-add-h > b {
-  font-size: var(--text-section-title);
-  letter-spacing: -0.015em;
-}
-.wk .tm-x {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  color: var(--eh-text-muted);
-}
-.wk .tm-x:hover {
-  background: var(--eh-hover);
-  color: var(--eh-text);
-}
-.tm-add .wk-seg {
-  display: flex;
-  width: 100%;
-  margin-top: 12px;
-}
-.tm-add .wk-seg > button {
-  flex: 1 1 0%;
-}
-.tm-desc {
-  margin-top: 12px;
-  display: block;
-  width: 100%;
-  border: 1px solid var(--wk-line2);
-  border-radius: 14px;
-  background: var(--wk-raise);
-  padding: 12px 14px;
-  min-height: 84px;
-  font: inherit;
-  font-size: var(--text-row);
-  line-height: 1.5;
-  color: var(--eh-text);
-  resize: none;
-  outline: none;
-}
-.tm-desc:focus {
-  border-color: var(--wk-line3);
-}
-.tm-desc::placeholder {
-  color: var(--eh-text-faint);
-}
-.tm-by {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 14px;
-  font-size: var(--text-caption);
-  color: var(--eh-text-muted);
-}
-.tm-draft {
-  margin-top: 8px;
-  padding: 14px 16px;
-}
-.tm-draft-name {
-  font-size: var(--text-body-lg);
-  font-weight: 600;
-}
-.tm-draft-name input {
-  font: inherit;
-  font-weight: 600;
-  color: var(--eh-text);
-  background: transparent;
-  border: 0;
-  border-bottom: 1px dashed var(--wk-line2);
-  outline: none;
-  width: 100%;
-  padding: 0;
-}
-.tm-draft-name input:focus {
-  border-bottom-color: var(--wk-line3);
-}
-.tm-kv {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  padding: 5px 0;
-  font-size: var(--text-list);
-}
-.tm-kv > span:first-child {
-  width: 70px;
-  flex: none;
-  font-size: var(--text-caption);
-  color: var(--eh-text-faint);
-}
-.tm-acts {
-  display: flex;
-  gap: 8px;
-  margin-top: 14px;
-}
-.wk .tm-drop {
-  margin-top: 16px;
-  border: 1.5px dashed var(--wk-line2);
-  border-radius: 14px;
-  padding: 12px 14px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--eh-text-muted);
-  font-size: var(--text-caption);
-  text-align: left;
-  width: 100%;
-  white-space: normal;
-}
-.wk .tm-drop:hover,
-.wk .tm-drop.over {
-  border-color: var(--wk-line3);
-  color: var(--eh-text);
-}
-.tm-tpls {
-  display: grid;
-  gap: 8px;
-  margin-top: 12px;
-}
-.tm-import {
-  margin-top: 12px;
-  display: grid;
-  gap: 10px;
+@media (max-width: 860px) {
+  .tm-split {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .tm-left {
+    border: 0;
+    border-bottom: 1px solid var(--wk-line);
+  }
 }

@@ -30,7 +30,7 @@ function agent(id: string, name: string, roomId: number, patch: Partial<AgentRow
   };
 }
 
-describe("Calm Home filtering and TeamDrawer", () => {
+describe("Calm Home filtering and Space-native TeamDrawer", () => {
   it("hides tucked specialists from unified Home rows and surfaces escalated or hard-brake agents", () => {
     const rooms = [room(1, "Main"), room(2, "Eng Lead"), room(3, "QA Bot"), room(4, "Lint Bot")];
     const agents = [
@@ -68,31 +68,54 @@ describe("Calm Home filtering and TeamDrawer", () => {
     expect(leadRow.subtitle).toContain("2 reports · 1 active");
   });
 
-  it("renders org hierarchy, budget gauges, and dispatches supervision updates and actions", async () => {
-    const updateAgentSupervision = vi.fn(() => Promise.resolve({ agent: { id: "qa-bot" }, policies: [] }));
-    const agentSupervisionAction = vi.fn(() =>
-      Promise.resolve({ agent: { agent: { id: "qa-bot" }, policies: [] }, wakesHuman: true, lineage: [] }),
+  it("renders Space-native list, calm profile, monthly limit, and advanced supervision actions", async () => {
+    const updateAgentSupervision = vi.fn(() =>
+      Promise.resolve({
+        agent: { id: "qa-bot", name: "QA Bot", room: 3, reportsTo: "main", enabled: true, pendingApprovals: 0, principal: "owner" },
+        policies: [],
+      }),
     );
+    const agentSupervisionAction = vi.fn(() =>
+      Promise.resolve({
+        agent: {
+          agent: { id: "qa-bot", name: "QA Bot", room: 3, reportsTo: "main", enabled: false, pendingApprovals: 0, principal: "owner" },
+          policies: [],
+        },
+        wakesHuman: true,
+        lineage: [],
+      }),
+    );
+    const onOpenChange = vi.fn();
     const store = createWorkspaceStore({ demoMode: "preview" });
-    const fakeClient = { updateAgentSupervision, agentSupervisionAction };
+    const fakeClient = {
+      listAgents: vi.fn(() =>
+        Promise.resolve([
+          agent("main", "Ember", 1, { surface: "home_direct", roleTier: "chief" }),
+          agent("qa-bot", "QA Bot", 3, {
+            reportsTo: "main",
+            surface: "team_drawer",
+            budgetLimitCents: 600,
+            budgetSpentCents: 600,
+            budget: { limitCents: 600, ownSpentCents: 600, subtreeSpentCents: 600, utilizationPct: 100, brake: "hard_brake" },
+          }),
+        ]),
+      ),
+      getAgent: vi.fn(() => Promise.resolve({ agent: agent("qa-bot", "QA Bot", 3), policies: [] })),
+      updateAgentSupervision,
+      agentSupervisionAction,
+    };
     store.setState((s) => ({
+      connectionMode: "live",
+      activeSpaceId: 1,
       getClient: () => fakeClient as never,
       refreshRoomState: vi.fn(() => Promise.resolve(undefined)),
       state: {
         ...s.state!,
         agents: [
-          agent("main", "Main", 1, { surface: "home_direct", roleTier: "chief" }),
-          agent("eng-lead", "Eng Lead", 2, {
-            surface: "home_direct",
-            roleTier: "lead",
-            budgetLimitCents: 1000,
-            budgetSpentCents: 200,
-            budget: { limitCents: 1000, ownSpentCents: 200, subtreeSpentCents: 800, utilizationPct: 80, brake: "soft_warn" },
-          }),
+          agent("main", "Ember", 1, { surface: "home_direct", roleTier: "chief" }),
           agent("qa-bot", "QA Bot", 3, {
-            reportsTo: "eng-lead",
+            reportsTo: "main",
             surface: "team_drawer",
-            drawerLead: "eng-lead",
             budgetLimitCents: 600,
             budgetSpentCents: 600,
             budget: { limitCents: 600, ownSpentCents: 600, subtreeSpentCents: 600, utilizationPct: 100, brake: "hard_brake" },
@@ -105,21 +128,26 @@ describe("Calm Home filtering and TeamDrawer", () => {
       <ThemeProvider>
         <ToastProvider>
           <WorkspaceStoreProvider value={store}>
-            <TeamDrawer open onOpenChange={vi.fn()} />
+            <TeamDrawer open onOpenChange={onOpenChange} />
           </WorkspaceStoreProvider>
         </ToastProvider>
       </ThemeProvider>,
     );
 
-    expect(screen.getByTestId("org-budget-eng-lead")).toHaveTextContent("$8.00 / $10.00 (80%)");
-    expect(screen.getByTestId("org-budget-qa-bot")).toHaveTextContent("$6.00 / $6.00 (100%)");
+    const row = await screen.findByTestId("teammate-row-qa-bot");
+    expect(row).toHaveTextContent("Monthly limit reached");
+    expect(screen.queryByTestId("org-budget-qa-bot")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("org-manage-qa-bot"));
-    fireEvent.change(screen.getByTestId("org-budget-input-qa-bot"), { target: { value: "12.50" } });
-    fireEvent.click(screen.getByTestId("org-budget-save-qa-bot"));
-    await waitFor(() => expect(updateAgentSupervision).toHaveBeenCalledWith("qa-bot", { budgetLimitCents: 1250 }));
+    fireEvent.click(row);
+    expect(screen.getByTestId("teammate-profile")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("org-vis-qa-bot-home_direct"));
+    fireEvent.click(screen.getByTestId("teammate-open-limit"));
+    fireEvent.click(screen.getByTestId("limit-preset-2500"));
+    fireEvent.click(screen.getByTestId("teammate-limit-save"));
+    await waitFor(() => expect(updateAgentSupervision).toHaveBeenCalledWith("qa-bot", { budgetLimitCents: 2500 }));
+
+    fireEvent.click(screen.getByTestId("teammate-open-advanced"));
+    fireEvent.click(await screen.findByTestId("org-vis-qa-bot-home_direct"));
     await waitFor(() => expect(updateAgentSupervision).toHaveBeenCalledWith("qa-bot", { visibilityMode: "home_direct" }));
 
     fireEvent.click(screen.getByTestId("org-toggle-qa-bot"));
@@ -127,5 +155,10 @@ describe("Calm Home filtering and TeamDrawer", () => {
 
     fireEvent.click(screen.getByTestId("org-takeover-qa-bot"));
     await waitFor(() => expect(agentSupervisionAction).toHaveBeenCalledWith("qa-bot", { action: "takeover" }));
+
+    fireEvent.click(screen.getByRole("button", { name: /Back to QA Bot/ }));
+    fireEvent.click(screen.getByTestId("teammate-adjust-btn"));
+    expect(store.getState().drafts[1]).toBe("Adjust QA Bot: ");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });

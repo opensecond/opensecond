@@ -1,14 +1,17 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { Composer } from "@/features/chat/Composer.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
+import { resetTeammateChatContexts, setTeammateChatContext, useTeammateChatContext } from "./teammateChatContext.ts";
 import { TeammatesPage } from "./TeammatesPage.tsx";
 import { DEMO_TEAMMATES, liveTeammates, teammateIdFor } from "./teammatesModel.ts";
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  resetTeammateChatContexts();
 });
 
 function renderPage() {
@@ -46,48 +49,89 @@ describe("teammates model", () => {
   });
 });
 
-describe("Teammates page", () => {
-  it("lists the workspace's teammates and opens each one's setup", () => {
+describe("Space-native W11.4 Teammates page", () => {
+  it("renders editorial Your teammates heading, Space groups, and dashed 1-click Ask-Chief bar", () => {
     const store = renderPage();
-    const roster = screen.getByTestId("teammates-roster");
-    expect(within(roster).getByTestId("teammate-card-main")).toBeInTheDocument();
-    expect(within(roster).getByTestId("teammate-card-proof")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("teammate-setup-proof"));
-    expect(store.getState().route).toMatchObject({ kind: "settings", pane: "agents", agentId: "proof" });
+    const list = screen.getByTestId("space-teammate-list");
+    expect(list).toHaveTextContent("Your teammates");
+    expect(within(list).getByTestId("space-group-1")).toBeInTheDocument();
+    expect(within(list).getByTestId("teammate-row-main")).toBeInTheDocument();
+    expect(within(list).getByTestId("teammate-row-proof")).toBeInTheDocument();
+    expect(list).toHaveTextContent("Main assistant");
+    expect(list).not.toHaveTextContent("Reports to Owner");
+    expect(list).not.toHaveTextContent("TEAM HIERARCHY");
+
+    fireEvent.click(screen.getByTestId("space-teammates-ask-new"));
+    expect(store.getState().drafts[1]).toBe("Create a new teammate in Personal: ");
+    expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });
+    const { result } = renderHook(() => useTeammateChatContext(1));
+    expect(result.current).toEqual({ kind: "create", spaceName: "Personal" });
   });
 
-  it("Import opens the Import teammate window", () => {
+  it("shows calm profile with waiting banner, footer whisper, and Ask-Chief adjust context", () => {
+    const store = renderPage();
+    fireEvent.click(screen.getByTestId("teammate-row-proof"));
+    const profile = screen.getByTestId("teammate-profile");
+    expect(within(profile).getByTestId("teammate-space-pill")).toBeInTheDocument();
+    expect(within(profile).getByTestId("teammate-message-btn")).toBeInTheDocument();
+    expect(within(profile).getByTestId("teammate-open-approvals")).toBeInTheDocument();
+    expect(within(profile).getByTestId("teammate-open-limit")).toBeInTheDocument();
+    expect(within(profile).getByTestId("teammate-open-advanced")).toBeInTheDocument();
+    expect(profile).toHaveTextContent(/Prefer plain English\? Just ask .* to change how Proof works\./);
+    expect(profile).not.toHaveTextContent("System prompt");
+    expect(profile).not.toHaveTextContent("Trusted senders");
+
+    fireEvent.click(screen.getByTestId("teammate-adjust-btn"));
+    expect(store.getState().drafts[1]).toBe("Adjust Proof: ");
+    expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });
+    const { result } = renderHook(() => useTeammateChatContext(1));
+    expect(result.current).toEqual({ kind: "adjust", agentId: "proof", agentName: "Proof", spaceName: "Personal" });
+  });
+
+  it("opens NewTeammatePanel from header New teammate button for ask/manual/import", () => {
+    const store = renderPage();
+    fireEvent.click(screen.getByTestId("space-teammates-new"));
+    expect(screen.getByTestId("new-teammate-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("new-teammate-manual-toggle")).toBeInTheDocument();
+    expect(screen.getByTestId("new-teammate-import")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("new-teammate-ask-chief"));
+    expect(store.getState().drafts[1]).toBe("Create a new teammate in Personal: ");
+    expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });
+  });
+
+  it("supports manual teammate creation and Import", () => {
     const store = renderPage();
     fireEvent.click(screen.getByTestId("teammates-import"));
     expect(store.getState().teammateImport).toEqual({ code: "" });
+
+    fireEvent.click(screen.getByTestId("space-teammates-new"));
+    fireEvent.click(screen.getByTestId("new-teammate-manual-toggle"));
+    fireEvent.change(screen.getByPlaceholderText("e.g. Scout"), { target: { value: "Nest" } });
+    fireEvent.change(screen.getByPlaceholderText("What should they handle?"), { target: { value: "Watches Seattle rentals." } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(screen.getByTestId("teammate-row-nest")).toHaveTextContent("Watches Seattle rentals.");
   });
 
-  it("adds a described teammate, and a template fills the description", () => {
-    renderPage();
-    expect(screen.queryByTestId("add-teammate-description")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("teammates-new-card"));
+  it("shows and clears W11.3 teammate context bar and placeholder inside Composer", () => {
+    const store = createWorkspaceStore({ demoMode: "preview" });
+    setTeammateChatContext(1, { kind: "adjust", agentId: "proof", agentName: "Proof", spaceName: "Personal" });
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={store}>
+            <Composer roomId={1} roomName="Ember" isWorking={false} voiceSupported={false} />
+          </WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>,
+    );
 
-    fireEvent.click(screen.getByTestId("add-teammate-tab-template"));
-    fireEvent.click(screen.getByTestId("teammate-template-guard"));
-    fireEvent.click(screen.getByTestId("add-teammate-tab-describe"));
-    expect(screen.getByTestId<HTMLTextAreaElement>("add-teammate-description").value).not.toBe("");
-    expect(screen.getByTestId("teammate-draft-name")).toHaveValue("Guard");
-    fireEvent.change(screen.getByTestId("teammate-draft-name"), { target: { value: "" } });
+    expect(screen.getByTestId("composer-teammate-context")).toHaveTextContent("Adjusting");
+    expect(screen.getByTestId("composer-teammate-context")).toHaveTextContent("Proof");
+    expect(screen.getByTestId("composer-teammate-context")).toHaveTextContent("Personal");
+    expect(screen.getByTestId("composer-input")).toHaveAttribute("placeholder", "Tell Ember what to adjust…");
 
-    fireEvent.change(screen.getByTestId("add-teammate-description"), { target: { value: "Watches Seattle rentals under $2,400." } });
-    expect(screen.getByTestId("add-teammate-yes")).toBeDisabled();
-    fireEvent.change(screen.getByTestId("teammate-draft-name"), { target: { value: "Nest" } });
-    fireEvent.click(screen.getByTestId("add-teammate-yes"));
-    expect(screen.getByTestId("teammate-card-nest")).toHaveTextContent("Watches Seattle rentals under $2,400.");
-    expect(screen.queryByTestId("add-teammate-description")).not.toBeInTheDocument();
-  });
-
-  it("imports a teammate from a pasted code", () => {
-    const store = renderPage();
-    fireEvent.click(screen.getByTestId("teammates-new"));
-    fireEvent.click(screen.getByTestId("add-teammate-tab-import"));
-    fireEvent.change(screen.getByTestId("add-teammate-code"), { target: { value: "rentals-watcher" } });
-    fireEvent.click(screen.getByTestId("add-teammate-import"));
-    expect(store.getState().teammateImport?.code).toBeTruthy();
+    fireEvent.click(screen.getByTestId("composer-teammate-context-dismiss"));
+    expect(screen.queryByTestId("composer-teammate-context")).not.toBeInTheDocument();
   });
 });

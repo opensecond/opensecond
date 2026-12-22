@@ -32,6 +32,10 @@ export interface AgentRow {
   principal: string;
   /** Its own room. */
   room: number;
+  /** Space this agent belongs to (`1` is Personal Space). Absent on older servers. */
+  homeSpace?: number | null;
+  /** Principal boundary (`internal_specialist` or `external_principal`). Absent on older servers. */
+  principalKind?: string | null;
   /** A disabled agent's room takes no turns and its approvals aren't routed. */
   enabled: boolean;
   /** How many of its requests wait on an answer, the owner's or an approver's. */
@@ -84,6 +88,16 @@ export interface PoliciesRequest {
 export interface AgentPage {
   agent: Agent;
   policies: Policy[];
+}
+
+export interface NewAgentRequest {
+  id: string;
+  name: string;
+  principal: string;
+  persona?: string | null;
+  homeSpace?: number | null;
+  principalKind?: string | null;
+  enabled?: boolean;
 }
 
 export interface AgentChange {

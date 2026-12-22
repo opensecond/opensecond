@@ -5,6 +5,14 @@ import { WarmButton, WarmLabel, WarmPage, WarmSelect, WarmSettingRow, WarmSwitch
 import { connectionSourceKeys } from "@/features/privacy/intakePrivacy.ts";
 import { useIntakePrivacy } from "@/features/privacy/useIntakePrivacy.ts";
 import { WarmPageHeader } from "@/features/shell/WarmPageHeader.tsx";
+import { castRoleFor } from "@/features/shell/castRole.ts";
+import {
+  chiefOfStaffOf,
+  humanRoleSummary,
+  newTeammatePrompt,
+  openChiefWithDraft,
+  resolveAgentSpaceId,
+} from "@/features/teammates/spaceTeammates.ts";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { AppTile } from "./AppsBrowse.tsx";
@@ -247,6 +255,19 @@ export function SpacePage({ spaceId }: { spaceId?: number }) {
   };
 
   const name = model ? (draft ?? model.name) : "";
+  const allRooms = useWorkspace((s) => s.state?.rooms ?? []);
+  const allAgents = useWorkspace((s) => s.state?.agents ?? []);
+  const workspaceState = useWorkspace((s) => s.state);
+  const spaceTeammates = useMemo(
+    () =>
+      model
+        ? allAgents
+            .filter((a) => resolveAgentSpaceId(a, allRooms) === model.id)
+            .sort((a, b) => Number(b.id === "main") - Number(a.id === "main") || a.name.localeCompare(b.name))
+        : [],
+    [allAgents, allRooms, model],
+  );
+  const chief = useMemo(() => chiefOfStaffOf(workspaceState, allAgents), [allAgents, workspaceState]);
 
   return (
     <WarmPage testId="space-page" look={`w7.4-${spaceId ?? "active"}`}>
@@ -317,6 +338,46 @@ export function SpacePage({ spaceId }: { spaceId?: number }) {
                   >
                     Add an account
                   </WarmButton>
+                </div>
+
+                <div className="mb-2 flex items-baseline justify-between">
+                  <WarmLabel>Teammates in this space</WarmLabel>
+                  <button
+                    type="button"
+                    className="wk-lnk text-caption font-semibold"
+                    data-testid="space-add-teammate"
+                    onClick={() => openChiefWithDraft(store, chief, newTeammatePrompt(model.name))}
+                  >
+                    + New teammate
+                  </button>
+                </div>
+                <div className="wk-card wk-rows mb-5" data-testid="space-teammates">
+                  {spaceTeammates.length === 0 ? (
+                    <p className="py-4 text-list text-[var(--eh-text-muted)]">
+                      No teammates in {model.name} yet. Tell {chief.name} who you need.
+                    </p>
+                  ) : (
+                    spaceTeammates.map((ag) => (
+                      <WarmSettingRow
+                        key={ag.id}
+                        testId={`space-teammate-${ag.id}`}
+                        lead={
+                          <TeammateAvatar
+                            role={ag.id === "main" ? "lead" : castRoleFor({ id: ag.id, name: ag.name })}
+                            size={32}
+                            decorative
+                          />
+                        }
+                        title={ag.id === "main" ? `${ag.name} · Main assistant` : ag.name}
+                        detail={humanRoleSummary(ag, model.name)}
+                        control={
+                          <button type="button" className="wk-lnk font-semibold" onClick={() => store.getState().selectRoom(ag.room)}>
+                            Chat
+                          </button>
+                        }
+                      />
+                    ))
+                  )}
                 </div>
 
                 <div className="mb-2 flex items-baseline justify-between">

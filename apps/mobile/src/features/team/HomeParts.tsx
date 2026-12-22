@@ -40,7 +40,7 @@ export function WaitingPill({ count, summary, onPress }: { count: number; summar
   );
 }
 
-/** Calm pill on Home opening the Team drawer (org tree, rolled-up budgets, and quick controls). */
+/** Calm pill on Home opening the Space-native Teammates view. */
 export function TeamDrawerPill({
   total,
   tucked,
@@ -56,7 +56,7 @@ export function TeamDrawerPill({
 }) {
   const { colors, warm } = useTheme();
   if (tucked <= 0 && total <= 1) return null;
-  const label = tucked > 0 ? `Team · ${tucked} in drawer` : `Team · ${total} agents`;
+  const label = `Teammates · ${total}`;
   const dotColor = brakes > 0 ? colors.danger : warnings > 0 ? warm.sun : null;
   return (
     <Pressable

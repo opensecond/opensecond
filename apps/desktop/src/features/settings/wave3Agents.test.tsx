@@ -105,24 +105,27 @@ describe("Wave 3 Space-scoped Team Lead Agents & Brain editor", () => {
 
     wrap(<SettingsAgentsPane />, store);
 
+    await screen.findByTestId("teammate-row-main");
+    expect(listAgents).toHaveBeenCalled();
+
+    // Space pills group/filter teammates cleanly by Space
+    fireEvent.click(screen.getByTestId("teammate-space-pill-2"));
+    expect(screen.getByTestId("space-group-2")).toBeInTheDocument();
+    expect(screen.queryByTestId("space-group-1")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("teammate-space-pill-all"));
+
+    // Select main and open Manual & advanced settings for AgentBrainEditor
+    fireEvent.click(screen.getByTestId("teammate-row-main"));
+    fireEvent.click(screen.getByTestId("teammate-open-advanced"));
     await screen.findByTestId("agent-brain-editor");
-    expect(listAgents).toHaveBeenCalledWith(undefined);
     await waitFor(() => {
       expect(screen.getByTestId("agent-brain-low-effort-events")).toBeChecked();
       expect(screen.getByTestId("agent-brain-strict-provider")).toBeChecked();
     });
 
-    // Space filter triggers ?space=2 and includeGuests toggle
-    fireEvent.click(within(screen.getByTestId("agents-space-filter")).getByRole("combobox"));
-    fireEvent.click(await screen.findByRole("option", { name: "Northwind" }));
-    await waitFor(() => expect(listAgents).toHaveBeenCalledWith({ space: 2, includeGuests: false, includeDisabled: true }));
-
-    fireEvent.click(within(screen.getByTestId("agents-include-guests")).getByRole("checkbox"));
-    await waitFor(() => expect(listAgents).toHaveBeenCalledWith({ space: 2, includeGuests: true, includeDisabled: true }));
-
     // Brain save surfaces 403 space_compute_denied cleanly, then succeeds with two-role toggles
     fireEvent.click(screen.getByTestId("agent-brain-save"));
-    expect(await screen.findByTestId("agent-brain-error")).toHaveTextContent("not granted to Personal Space");
+    expect(await screen.findByTestId("agent-brain-error")).toHaveTextContent("not granted to Personal");
     fireEvent.click(screen.getByTestId("agent-brain-save"));
     await waitFor(() => expect(putAgentBrain).toHaveBeenCalledTimes(2));
     expect(putAgentBrain).toHaveBeenLastCalledWith(
@@ -135,9 +138,10 @@ describe("Wave 3 Space-scoped Team Lead Agents & Brain editor", () => {
       }),
     );
 
-    // Create Agent blocks external_principal in Personal Space
-    fireEvent.click(screen.getByRole("button", { name: "New teammate" }));
-    fireEvent.change(screen.getByPlaceholderText("e.g. Triage Bot"), { target: { value: "Client Bot" } });
+    // Create Agent via "+ New teammate" -> "Or set up manually" blocks external_principal in Personal Space
+    fireEvent.click(screen.getByTestId("space-teammates-new"));
+    fireEvent.click(screen.getByTestId("new-teammate-manual-toggle"));
+    fireEvent.change(screen.getByPlaceholderText("e.g. Scout"), { target: { value: "Client Bot" } });
     fireEvent.click(within(screen.getByTestId("new-agent-space")).getByRole("combobox"));
     fireEvent.click(await screen.findByRole("option", { name: "Personal Space" }));
     fireEvent.click(within(screen.getByTestId("new-agent-principal-kind")).getByRole("combobox"));
