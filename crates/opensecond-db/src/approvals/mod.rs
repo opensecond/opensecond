@@ -186,6 +186,35 @@ impl ApprovalStore {
         Ok((request, made))
     }
 
+    /// Binds an approval request to its originating execution metadata (`run_id`, `runtime_kind`,
+    /// `fence_token`).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn bind_execution(
+        &self,
+        id: ApprovalId,
+        run_id: Option<i64>,
+        runtime_kind: Option<opensecond_core::execution::RuntimeKind>,
+        fence_token: Option<u64>,
+    ) -> Result<(), DbError> {
+        approval_request::Entity::update_many()
+            .col_expr(approval_request::Column::RunId, Expr::value(run_id))
+            .col_expr(
+                approval_request::Column::RuntimeKind,
+                Expr::value(runtime_kind.map(|k| k.as_str().to_owned())),
+            )
+            .col_expr(
+                approval_request::Column::FenceToken,
+                Expr::value(fence_token.map(|f| i64::try_from(f).unwrap_or(i64::MAX))),
+            )
+            .filter(approval_request::Column::Id.eq(id.get()))
+            .exec(&self.conn)
+            .await?;
+        Ok(())
+    }
+
     /// Stores a request from an earlier installation's history, as it ended: it never waits
     /// for an answer, has no link, and (its hash under the import tag, its source set) can never
     /// be used.

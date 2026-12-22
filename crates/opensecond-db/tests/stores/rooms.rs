@@ -654,19 +654,20 @@ async fn delete_channel_cascades_cleanly_and_protects_special_rooms() {
             &Agent {
                 id: AgentId::parse("helper").unwrap(),
                 name: "Helper".to_owned(),
-                room: RoomId::MAIN,
+                dm_room_id: None,
                 ..Agent::main()
             },
             at(1),
         )
         .await
         .unwrap();
+    let agent_room = agent.dm_room_id.unwrap();
     assert!(matches!(
-        rooms.check_deletable(agent.room).await,
+        rooms.check_deletable(agent_room).await,
         Err(RoomStoreError::AgentRoomProtected)
     ));
     assert!(matches!(
-        rooms.delete_channel(agent.room).await,
+        rooms.delete_channel(agent_room).await,
         Err(RoomStoreError::AgentRoomProtected)
     ));
 

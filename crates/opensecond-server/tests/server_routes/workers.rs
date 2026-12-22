@@ -31,8 +31,14 @@ async fn a_worker_runs_its_task_on_the_worker_endpoint_and_its_stream_is_its_tra
         mcp.contains("${OPENSECOND_MCP_TOKEN}"),
         "the token stays off the command line"
     );
-    let token = app.state.worker_tokens().for_task(task).unwrap();
-    assert_eq!(launch.var("OPENSECOND_MCP_TOKEN"), Some(token.as_str()));
+    let token = launch
+        .var("OPENSECOND_MCP_TOKEN")
+        .expect("OPENSECOND_MCP_TOKEN env var");
+    assert!(!token.is_empty(), "worker token must be non-empty");
+    assert!(
+        launch.args.iter().all(|a| !a.contains(token)),
+        "the token stays off the command line"
+    );
     assert_eq!(launch.flag("--permission-mode"), Some("bypassPermissions"));
     assert!(
         launch.args.iter().any(|a| a == "Bash(git push:*)"),
@@ -232,7 +238,7 @@ async fn the_state_shows_the_work_in_flight_waiting_first() {
 pub(crate) async fn the_worker_endpoint_reads_its_messages_as_the_room_s_does() {
     let app = worker_app(&answering_cli("done")).await;
     let task = assistant_task(&app, "a job", false).await;
-    let token = app.state.worker_tokens().for_task(task).unwrap();
+    let token = app.issue_worker_token(task).await;
     let bearer = format!("Bearer {}", token.as_str());
     let notified = app
         .call(
@@ -465,5 +471,195 @@ async fn stale_fence_from_superseded_worker_is_rejected_and_cannot_clobber_recla
             .iter()
             .any(|h| h.text.contains("zombie overwrite") || h.text.contains("zombie completion")),
         "{history:?}"
+    );
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercises 403/409 gate statuses across /mcp/runner, /mcp/worker, and /mcp/hut"
+)]
+pub(crate) async fn mcp_runner_worker_and_hut_enforce_gate_statuses() {
+    use crate::common::TestApp;
+    use opensecond_api::paths;
+    use opensecond_core::agents::AgentId;
+    use opensecond_core::execution::{
+        EndpointKind, ExecutionIdentity, ExecutionLaneKey, ExecutionPolicy, RuntimeKind,
+    };
+    use opensecond_core::task::Who;
+    use opensecond_db::{Database, NewTask};
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+
+    assert_eq!(
+        app.call(Call::post(paths::AGENTS).token(&session).json(&json!({
+            "id": "gate-bot",
+            "name": "Gate Bot",
+            "principal": "owner",
+            "createDmRoom": false
+        })))
+        .await
+        .status,
+        200
+    );
+    let agent_id = AgentId::parse("gate-bot").unwrap();
+    let task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Gate status check".to_owned(),
+                ..NewTask::default()
+            },
+            Who::Person,
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    let thread_room = db.rooms().of_task(task.id).await.unwrap().unwrap().id;
+    let sid = "r-deadbeef00112233";
+
+    let runner_tok = app
+        .state
+        .execution_tokens()
+        .issue(
+            ExecutionIdentity {
+                actor_agent_id: agent_id.clone(),
+                space_id: opensecond_core::SpaceId::PERSONAL,
+                scope_id: thread_room,
+                thread_id: Some(thread_room),
+                run_id: None,
+                session_id: Some(sid.to_owned()),
+                runtime_kind: RuntimeKind::CodingRunner,
+                policy: ExecutionPolicy::Coding,
+                lane: ExecutionLaneKey::ThreadWork {
+                    thread_id: thread_room,
+                    agent_id: agent_id.clone(),
+                },
+                fence_token: 1,
+                delegation: None,
+            },
+            EndpointKind::Runner,
+            Some(task.id),
+            Some("box".to_owned()),
+            None,
+        )
+        .await
+        .unwrap();
+    let worker_tok = app
+        .state
+        .execution_tokens()
+        .issue_in_memory(
+            ExecutionIdentity {
+                actor_agent_id: agent_id.clone(),
+                space_id: opensecond_core::SpaceId::PERSONAL,
+                scope_id: thread_room,
+                thread_id: Some(thread_room),
+                run_id: None,
+                session_id: None,
+                runtime_kind: RuntimeKind::GuardedWorker,
+                policy: ExecutionPolicy::Guarded,
+                lane: ExecutionLaneKey::ThreadWork {
+                    thread_id: thread_room,
+                    agent_id: agent_id.clone(),
+                },
+                fence_token: 1,
+                delegation: None,
+            },
+            EndpointKind::Worker,
+            Some(task.id),
+            None,
+        )
+        .unwrap();
+    let hut_tok = app
+        .state
+        .execution_tokens()
+        .issue_in_memory(
+            ExecutionIdentity {
+                actor_agent_id: agent_id.clone(),
+                space_id: opensecond_core::SpaceId::PERSONAL,
+                scope_id: thread_room,
+                thread_id: Some(thread_room),
+                run_id: None,
+                session_id: None,
+                runtime_kind: RuntimeKind::ChatTurn,
+                policy: ExecutionPolicy::Interactive,
+                lane: ExecutionLaneKey::ThreadWork {
+                    thread_id: thread_room,
+                    agent_id: agent_id.clone(),
+                },
+                fence_token: 1,
+                delegation: None,
+            },
+            EndpointKind::Hut,
+            Some(task.id),
+            Some("box".to_owned()),
+        )
+        .unwrap();
+
+    // /mcp/runner 403 on missing session header.
+    assert_eq!(
+        app.call(
+            Call::post(paths::MCP_RUNNER)
+                .header("authorization", &format!("Bearer {}", runner_tok.as_str()))
+                .json(&ping),
+        )
+        .await
+        .status,
+        403
+    );
+
+    // Disable agent -> 403 on /mcp/worker and /mcp/hut.
+    let mut agent = db.agents().get(&agent_id).await.unwrap().unwrap();
+    agent.enabled = false;
+    db.agents().update(&agent, app.clock_now()).await.unwrap();
+    assert_eq!(
+        app.call(
+            Call::post(paths::MCP_WORKER)
+                .header("authorization", &format!("Bearer {}", worker_tok.as_str()))
+                .json(&ping),
+        )
+        .await
+        .status,
+        403
+    );
+    assert_eq!(
+        app.call(
+            Call::post(paths::MCP_HUT)
+                .header("authorization", &format!("Bearer {}", hut_tok.as_str()))
+                .json(&ping),
+        )
+        .await
+        .status,
+        403
+    );
+
+    // Re-enable agent and bump DB fence -> 409 on /mcp/runner and /mcp/hut.
+    agent.enabled = true;
+    db.agents().update(&agent, app.clock_now()).await.unwrap();
+    db.tasks().bump_fence_token_for_task(task.id).await.unwrap();
+    assert_eq!(
+        app.call(
+            Call::post(paths::MCP_RUNNER)
+                .header("authorization", &format!("Bearer {}", runner_tok.as_str()))
+                .header("x-opensecond-session", sid)
+                .header("x-opensecond-thread", &thread_room.get().to_string())
+                .json(&ping),
+        )
+        .await
+        .status,
+        409
+    );
+    assert_eq!(
+        app.call(
+            Call::post(paths::MCP_HUT)
+                .header("authorization", &format!("Bearer {}", hut_tok.as_str()))
+                .json(&ping),
+        )
+        .await
+        .status,
+        409
     );
 }

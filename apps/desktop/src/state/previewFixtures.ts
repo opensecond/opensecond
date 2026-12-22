@@ -583,7 +583,7 @@ function buildBasePreviewState(roomId: number, demoMode: string | null): OpenSec
       id: a.id,
       name: a.name,
       principal: a.principal,
-      room: a.room,
+      room: a.room ?? 1,
       enabled: a.enabled,
       pendingApprovals: a.pendingApprovals,
     })),

@@ -149,6 +149,8 @@ export interface ChatMsg {
   xReplies?: TaskArtifact[] | null;
   /** Tasks the assistant proposed with this answer. */
   proposals?: TaskProposal[] | null;
+  /** Originating Agent principal id for multi-agent attribution. */
+  authorAgentId?: string | null;
   /** One-tap answers offered with this answer; shown only while it is the room's latest message. */
   suggestedReplies?: SuggestedReply[] | null;
   /** Structured interactive cards attached to this message. */

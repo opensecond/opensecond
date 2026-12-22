@@ -931,7 +931,14 @@ impl TaskService {
                     task.key(),
                     task.title
                 );
-                self.tell_in_as(agent.room, kind, news, key, handled).await
+                self.tell_in_as(
+                    agent.dm_room_id.unwrap_or(RoomId::MAIN),
+                    kind,
+                    news,
+                    key,
+                    handled,
+                )
+                .await
             }
             TaskOwner::Orphaned => {
                 tracing::info!(task = %task.key(), "a task no one owns: nobody is told");
@@ -962,9 +969,12 @@ impl TaskService {
                 return Ok(None);
             };
             if room.task.is_none() {
-                return Ok((room.archived_at.is_none()
-                    && self.agents.by_room(room.id).await?.id.is_main())
-                .then_some(room.id));
+                let is_main = self
+                    .agents
+                    .by_dm_room(room.id)
+                    .await?
+                    .is_none_or(|a| a.id.is_main());
+                return Ok((room.archived_at.is_none() && is_main).then_some(room.id));
             }
             let Some(parent) = room.parent else {
                 return Ok(None);
@@ -1105,7 +1115,7 @@ impl TaskService {
         let agent_rooms: BTreeMap<RoomId, String> = all_agents
             .into_iter()
             .filter(|agent| !agent.id.is_main())
-            .map(|agent| (agent.room, agent.name))
+            .filter_map(|agent| agent.dm_room_id.map(|r| (r, agent.name)))
             .collect();
         let made_in = self
             .tasks

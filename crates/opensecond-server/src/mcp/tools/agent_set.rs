@@ -19,7 +19,7 @@ use super::{
 };
 
 /// Every configured agent's own tools, whatever it lists.
-pub(crate) const AGENT_TOOLS: [&str; 9] = [
+pub(crate) const AGENT_TOOLS: [&str; 11] = [
     "approval_request",
     "approval_status",
     "approval_withdraw",
@@ -29,6 +29,8 @@ pub(crate) const AGENT_TOOLS: [&str; 9] = [
     "facts",
     "fact_set",
     "fact_drop",
+    "agent_dm",
+    "thread_assign",
 ];
 
 /// The room tools an agent may list that act only in the room that called: its check-ins and
@@ -54,36 +56,44 @@ pub(crate) const ITS_TASKS: [&str; 5] = [
     "task_cancel",
 ];
 
-/// The agent whose room `ctx`'s token names: the default agent for a room no configured
-/// agent owns.
+/// Resolves the calling Agent strictly from `ctx.identity` (never inferred from `ctx.room`).
+/// `ctx.identity` is `None` only on legacy direct-human runner compatibility calls, which map to
+/// `Agent::main()`.
 pub(crate) async fn calling_agent(ctx: &ToolContext) -> Result<Agent, ToolError> {
+    let Some(identity) = ctx.identity.as_ref() else {
+        return Ok(Agent::main());
+    };
+    if identity.actor_agent_id.is_main() {
+        return Ok(Agent::main());
+    }
     ctx.app
         .agents()
         .store()
-        .by_room(ctx.room)
+        .get(&identity.actor_agent_id)
         .await
-        .map_err(ToolError::failed)
+        .map_err(ToolError::failed)?
+        .ok_or_else(|| ToolError::refused(format!("agent '{}' not found", identity.actor_agent_id)))
 }
 
-/// Fails unless the task `id` is `agent`'s own: made in its room (for the default agent, made
-/// in no configured agent's room).
+/// Fails unless task `id` is assigned to `agent` via `thread_work.assignee_agent_id`
+/// (human/main tasks belong to `AgentId::MAIN`).
 pub(crate) async fn own_task(
     ctx: &ToolContext,
     agent: &Agent,
     id: TaskId,
 ) -> Result<(), ToolError> {
-    let room = ctx.app.tasks().room_of(id).await?;
-    let owner = match room {
-        Some(room) => {
-            ctx.app
-                .agents()
-                .store()
-                .by_room(room)
-                .await
-                .map_err(ToolError::failed)?
-                .id
+    let owner = match ctx
+        .app
+        .tasks()
+        .store()
+        .assignee_of_task(id)
+        .await
+        .map_err(ToolError::failed)?
+    {
+        Some((_, opensecond_core::task::ThreadAssignee::Agent(a))) => a,
+        Some((_, opensecond_core::task::ThreadAssignee::Human)) | None => {
+            opensecond_core::agents::AgentId::MAIN
         }
-        None => opensecond_core::agents::AgentId::MAIN,
     };
     if owner == agent.id {
         Ok(())
@@ -107,6 +117,8 @@ fn own() -> Vec<Box<dyn AnyTool>> {
         tool(agent_memory::AgentFacts),
         tool(agent_memory::AgentFactSet),
         tool(agent_memory::AgentFactDrop),
+        tool(agents::AgentDm),
+        tool(thread_ops::ThreadAssign),
     ]
 }
 
@@ -193,7 +205,7 @@ mod tests {
             id: AgentId::parse("client-a").unwrap(),
             name: "Example helper".to_owned(),
             principal: "Example Ltd".to_owned(),
-            room: RoomId::new(5),
+            dm_room_id: Some(RoomId::new(5)),
             ..Agent::main()
         }
     }

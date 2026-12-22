@@ -160,7 +160,7 @@ async fn as_room(
     name: &str,
     arguments: Value,
 ) -> CallToolResult {
-    let token = app.state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let token = app.issue_room_token(RoomId::MAIN).await;
     let body = json!({
         "jsonrpc": "2.0", "id": 3, "method": "tools/call",
         "params": { "name": name, "arguments": arguments },
@@ -563,7 +563,14 @@ pub(crate) async fn a_session_started_by_another_works_for_its_parents_tasks() {
         .unwrap()
         .body
         .unwrap();
-    assert_eq!(opened["meta"], json!({ "parent": "r-1" }));
+    assert_eq!(opened["meta"]["parent"], "r-1");
+    assert_eq!(opened["meta"]["mcp"]["opensecond"]["type"], "http");
+    assert!(
+        opened["meta"]["mcp"]["opensecond"]["headers"]["Authorization"]
+            .as_str()
+            .is_some_and(|v| v.starts_with("Bearer ") && v.len() > 7),
+        "{opened}"
+    );
     let lexer_handle = {
         let room = app.state.tasks().scope_of(lexer).await.unwrap();
         format!("thread-{}", room.get())
@@ -595,9 +602,14 @@ pub(crate) async fn a_session_started_by_another_works_for_its_parents_tasks() {
         .unwrap()
         .body
         .unwrap();
-    assert_eq!(
-        opened["meta"],
-        json!({ "task": lexer.get(), "parent": "r-2" })
+    assert_eq!(opened["meta"]["task"], lexer.get());
+    assert_eq!(opened["meta"]["parent"], "r-2");
+    assert_eq!(opened["meta"]["mcp"]["opensecond"]["type"], "http");
+    assert!(
+        opened["meta"]["mcp"]["opensecond"]["headers"]["Authorization"]
+            .as_str()
+            .is_some_and(|v| v.starts_with("Bearer ") && v.len() > 7),
+        "{opened}"
     );
     assert_eq!(all_tasks(&app).await, [lexer], "no task made");
 }
@@ -641,7 +653,14 @@ pub(crate) async fn a_session_the_assistant_starts_with_no_task_gets_one() {
         .body
         .clone()
         .unwrap();
-    assert_eq!(opened["meta"], json!({ "task": made.get() }));
+    assert_eq!(opened["meta"]["task"], made.get());
+    assert_eq!(opened["meta"]["mcp"]["opensecond"]["type"], "http");
+    assert!(
+        opened["meta"]["mcp"]["opensecond"]["headers"]["Authorization"]
+            .as_str()
+            .is_some_and(|v| v.starts_with("Bearer ") && v.len() > 7),
+        "{opened}"
+    );
     let made_handle = {
         let room = app.state.tasks().scope_of(made).await.unwrap();
         format!("thread-{}", room.get())

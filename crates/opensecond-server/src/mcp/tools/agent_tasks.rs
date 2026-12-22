@@ -55,7 +55,8 @@ impl Tool for AgentTasks {
             own_task(ctx, &agent, id).await?;
             return ToolOutput::json(&ctx.app.tasks().task_json(id).await?);
         }
-        let tasks = ctx.app.tasks().in_room(agent.room).await?;
+        let home_room = agent.dm_room_id.unwrap_or(ctx.room);
+        let tasks = ctx.app.tasks().in_room(home_room).await?;
         if tasks.is_empty() {
             return Ok(ToolOutput::text("No tasks yet."));
         }
@@ -115,12 +116,13 @@ impl Tool for AgentTaskCreate {
         args: AgentTaskCreateArgs,
     ) -> Result<ToolOutput, ToolError> {
         let agent = enabled(ctx).await?;
-        let verified_requester = ctx.app.talk().verified_sender(agent.room);
+        let home_room = agent.dm_room_id.unwrap_or(ctx.room);
+        let verified_requester = ctx.app.talk().verified_sender(home_room);
         let made = ctx
             .app
             .tasks()
             .create_in_room(RoomTask {
-                room: agent.room,
+                room: home_room,
                 agent: agent.name.clone(),
                 title: args.title,
                 brief: args.brief,

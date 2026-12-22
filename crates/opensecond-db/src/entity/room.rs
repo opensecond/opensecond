@@ -32,7 +32,7 @@ pub(crate) struct Model {
     pub(crate) space_id: i64,
     /// `public` (a `#` Channel) or `private` (a `🔒` one).
     pub(crate) visibility: String,
-    /// `ongoing` (a Channel) or `bounded` (a Thread or a Task).
+    /// `ongoing` (a Channel), `direct` (a private top-level 1:1 Agent DM), or `bounded` (a Thread).
     pub(crate) kind: String,
     /// What was said in it.
     #[sea_orm(has_many)]

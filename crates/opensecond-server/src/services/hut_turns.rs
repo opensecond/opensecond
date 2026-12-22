@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::convert::room_to_api;
-use crate::mcp::hut_tokens::HutTokens;
+use crate::mcp::execution_tokens::ExecutionTokenRegistry;
 use crate::services::claude::{KeptSession, kept_key};
 use crate::services::ember_model::{EmberModels, Provider};
 use crate::services::live::LiveHub;
@@ -58,8 +58,8 @@ pub struct HutParts {
     pub targets: RoomTargetService,
     /// Model catalog & per-room selection.
     pub models: EmberModels,
-    /// Per-(room, hut) `/mcp/hut` tokens.
-    pub hut_tokens: HutTokens,
+    /// Scoped execution token registry issuing `/mcp/hut` bearer tokens.
+    pub execution_tokens: ExecutionTokenRegistry,
     /// Uploads pushed into runner sessions.
     pub transfer: crate::services::transfer::TransferService,
     /// Persisted `agentSession:<room>` state.
@@ -110,6 +110,12 @@ enum HutError {
 pub(crate) struct HutWorkerTurn {
     /// Task thread room id (used for `/mcp/hut` token, live hub updates, and MCP context).
     pub room: RoomId,
+    /// Backing task id bound to this hut worker lease.
+    pub task_id: opensecond_core::task::TaskId,
+    /// Verified Agent principal executing this hut worker turn.
+    pub actor_agent_id: opensecond_core::agents::AgentId,
+    /// Authoritative DB fence token bound to this hut worker turn.
+    pub fence_token: u64,
     /// Runner machine hosting the turn.
     pub machine: String,
     /// Working directory on the runner machine.
@@ -462,6 +468,10 @@ impl HutAssistant {
         from_transcript_steps(events, turn_id, session_id, &self.parts.private)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "coordinates hut session lookup, execution token binding, prompt dispatch, and recovery"
+    )]
     async fn run_turn(&self, turn: Turn, live: LiveSink) -> Result<Option<String>, HutError> {
         let room = turn.room;
         let ResolvedTarget::Hut {
@@ -496,7 +506,20 @@ impl HutAssistant {
             None
         };
         let permission = self.turn_permission(&machine, turn.from_owner).await?;
-        let token = self.parts.hut_tokens.issue(room, &machine)?;
+        let identity = ExecutionTokenRegistry::chat_identity(
+            turn.lane.agent().clone(),
+            opensecond_core::SpaceId::PERSONAL,
+            room,
+            None,
+            1,
+            turn.lane.clone(),
+        );
+        let token = self.parts.execution_tokens.issue_or_reuse_chat(
+            identity,
+            opensecond_core::execution::EndpointKind::Hut,
+            None,
+            Some(machine.clone()),
+        )?;
         let prompt = self
             .build_turn_prompt(room, &turn, existing_id.is_some())
             .await?;
@@ -509,7 +532,7 @@ impl HutAssistant {
         let (session_id, turn_id, applied, started_fresh) = self
             .dispatch_turn(
                 room,
-                turn.lane.agent(),
+                Some(turn.lane.agent()),
                 turn.is_event,
                 &machine,
                 &pinned.cwd,
@@ -1342,10 +1365,31 @@ impl HutAssistant {
             .turn_permission(&req.machine, false)
             .await
             .map_err(|e| e.to_string())?;
+        let identity = opensecond_core::execution::ExecutionIdentity {
+            actor_agent_id: req.actor_agent_id.clone(),
+            space_id: opensecond_core::SpaceId::PERSONAL,
+            scope_id: req.room,
+            thread_id: Some(req.room),
+            run_id: None,
+            session_id: req.existing_session.clone(),
+            runtime_kind: opensecond_core::execution::RuntimeKind::GuardedWorker,
+            policy: opensecond_core::execution::ExecutionPolicy::Guarded,
+            lane: opensecond_core::execution::ExecutionLaneKey::ThreadWork {
+                thread_id: req.room,
+                agent_id: req.actor_agent_id.clone(),
+            },
+            fence_token: req.fence_token,
+            delegation: None,
+        };
         let token = self
             .parts
-            .hut_tokens
-            .issue(req.room, &req.machine)
+            .execution_tokens
+            .issue_or_reuse_chat(
+                identity,
+                opensecond_core::execution::EndpointKind::Hut,
+                Some(req.task_id),
+                Some(req.machine.clone()),
+            )
             .map_err(|e| e.to_string())?;
         let (session_id, turn_id) = match req.existing_session.as_deref() {
             Some(id) => {
@@ -2173,7 +2217,7 @@ mod tests {
             prefs: db.prefs(),
         });
         runners.tick_one("workstation").await;
-        let (targets, models, hut_tokens, room) =
+        let (targets, models, execution_tokens, room) =
             setup_pinned_room(db, runners.clone(), &dyn_clock, &random).await;
         let live = LiveHub::default();
         let pools = crate::services::pools::PoolService::new(crate::services::pools::PoolParts {
@@ -2220,7 +2264,7 @@ mod tests {
             api,
             targets: targets.clone(),
             models,
-            hut_tokens,
+            execution_tokens,
             transfer,
             settings: db.settings(),
             messages: db.messages(),
@@ -2250,7 +2294,12 @@ mod tests {
         runners: RunnerService,
         clock: &Arc<dyn Clock>,
         random: &Arc<dyn RandomSource>,
-    ) -> (RoomTargetService, EmberModels, HutTokens, RoomId) {
+    ) -> (
+        RoomTargetService,
+        EmberModels,
+        ExecutionTokenRegistry,
+        RoomId,
+    ) {
         let machines = MachineService::new(
             db.machines(),
             db.threads(),
@@ -2272,7 +2321,12 @@ mod tests {
             catalog,
             None,
         );
-        let hut_tokens = HutTokens::new(Arc::clone(random));
+        let execution_tokens = ExecutionTokenRegistry::new(
+            Arc::clone(random),
+            Arc::clone(clock),
+            db.token_leases(),
+            db.rooms(),
+        );
         let targets = RoomTargetService::new(RoomTargetParts {
             settings: db.settings(),
             rooms: db.rooms(),
@@ -2283,7 +2337,7 @@ mod tests {
             links: RunnerLinks::new(),
             machines,
             models: models.clone(),
-            hut_tokens: hut_tokens.clone(),
+            execution_tokens: execution_tokens.clone(),
             clock: Arc::clone(clock),
         });
         let room = db.rooms().create("api", clock.now()).await.unwrap().id;
@@ -2296,7 +2350,7 @@ mod tests {
             server_once: false,
         };
         targets.change(room, target).await.unwrap();
-        (targets, models, hut_tokens, room)
+        (targets, models, execution_tokens, room)
     }
 
     #[tokio::test]
@@ -2335,7 +2389,7 @@ mod tests {
             interrupt: CancellationToken::new(),
             agent_token: None,
             fresh_session: false,
-            lane: crate::services::agent_turns::SessionLane::own(room),
+            lane: crate::services::agent_turns::direct_dm_lane(room, AgentId::MAIN),
         };
         let reply = huts.respond(turn.clone(), sink.clone()).await.unwrap();
         assert_eq!(reply.as_deref(), Some("All fixed on workstation!"));
@@ -2429,7 +2483,7 @@ mod tests {
             interrupt: CancellationToken::new(),
             agent_token: None,
             fresh_session: false,
-            lane: crate::services::agent_turns::SessionLane::own(room),
+            lane: crate::services::agent_turns::direct_dm_lane(room, AgentId::MAIN),
         };
         let say = |text: &'static str| {
             let messages = db.messages();
@@ -2553,7 +2607,7 @@ mod tests {
             interrupt: CancellationToken::new(),
             agent_token: None,
             fresh_session: false,
-            lane: crate::services::agent_turns::SessionLane::own(room),
+            lane: crate::services::agent_turns::direct_dm_lane(room, AgentId::MAIN),
         };
         let reply = huts.respond(turn, LiveSink::new(live, room)).await.unwrap();
         assert_eq!(reply, None);
@@ -2687,7 +2741,7 @@ mod tests {
             interrupt: CancellationToken::new(),
             agent_token: None,
             fresh_session: false,
-            lane: crate::services::agent_turns::SessionLane::own(room),
+            lane: crate::services::agent_turns::direct_dm_lane(room, AgentId::MAIN),
         };
         assert_eq!(
             huts.respond(turn, LiveSink::new(live, room)).await.unwrap(),
@@ -2856,7 +2910,7 @@ mod tests {
                     interrupt: CancellationToken::new(),
                     agent_token: None,
                     fresh_session: false,
-                    lane: crate::services::agent_turns::SessionLane::own(room),
+                    lane: crate::services::agent_turns::direct_dm_lane(room, AgentId::MAIN),
                 }
             }
         };

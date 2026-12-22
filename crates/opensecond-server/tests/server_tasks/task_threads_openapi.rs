@@ -264,3 +264,138 @@ pub(crate) async fn task_thread_routes_cover_branch_steer_and_track_statuses() {
         400
     );
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercises all documented 200/400/401/403/404/409 statuses for POST /api/threads/{id}/assign"
+)]
+pub(crate) async fn thread_assign_covers_all_documented_statuses() {
+    use opensecond_core::agents::AgentId;
+    use opensecond_core::task::Who;
+    use opensecond_db::{Database, NewTask};
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+
+    for (id, name) in [("lead-a", "Lead A"), ("lead-b", "Lead B")] {
+        assert_eq!(
+            app.call(Call::post(paths::AGENTS).token(&session).json(&json!({
+                "id": id,
+                "name": name,
+                "principal": "owner",
+                "createDmRoom": false
+            })))
+            .await
+            .status,
+            200
+        );
+    }
+    let parent_task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Parent assign".to_owned(),
+                ..NewTask::default()
+            },
+            Who::Person,
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    let parent_room = db
+        .rooms()
+        .of_task(parent_task.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let child_task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Child assign".to_owned(),
+                parent: Some(parent_task.id),
+                ..NewTask::default()
+            },
+            Who::Person,
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    let child_room = db.rooms().of_task(child_task.id).await.unwrap().unwrap().id;
+    let parent_path = paths::thread_assign(&format!("thread-{}", parent_room.get()));
+    let child_path = paths::thread_assign(&format!("thread-{}", child_room.get()));
+
+    // 401 unauthenticated.
+    assert_eq!(
+        app.call(Call::post(&parent_path).json(&json!({ "assigneeKind": "human" })))
+            .await
+            .status,
+        401
+    );
+    // 404 missing thread.
+    assert_eq!(
+        app.call(
+            Call::post(&paths::thread_assign("thread-999999"))
+                .token(&session)
+                .json(&json!({ "assigneeKind": "human" }))
+        )
+        .await
+        .status,
+        404
+    );
+    // 400 invalid assignee payload (human with agent id).
+    assert_eq!(
+        app.call(
+            Call::post(&parent_path)
+                .token(&session)
+                .json(&json!({ "assigneeKind": "human", "assigneeAgentId": "lead-a" }))
+        )
+        .await
+        .status,
+        400
+    );
+    // 200 assign parent to lead-a.
+    assert_eq!(
+        app.call(
+            Call::post(&parent_path)
+                .token(&session)
+                .json(&json!({ "assigneeKind": "agent", "assigneeAgentId": "lead-a" }))
+        )
+        .await
+        .status,
+        200
+    );
+    // 409 cycle assigning child to lead-a.
+    assert_eq!(
+        app.call(
+            Call::post(&child_path)
+                .token(&session)
+                .json(&json!({ "assigneeKind": "agent", "assigneeAgentId": "lead-a" }))
+        )
+        .await
+        .status,
+        409
+    );
+    // 403 assigning child to disabled lead-b.
+    let mut lead_b = db
+        .agents()
+        .get(&AgentId::parse("lead-b").unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    lead_b.enabled = false;
+    db.agents().update(&lead_b, app.clock_now()).await.unwrap();
+    assert_eq!(
+        app.call(
+            Call::post(&child_path)
+                .token(&session)
+                .json(&json!({ "assigneeKind": "agent", "assigneeAgentId": "lead-b" }))
+        )
+        .await
+        .status,
+        403
+    );
+}

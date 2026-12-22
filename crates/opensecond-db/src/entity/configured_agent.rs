@@ -20,9 +20,9 @@ pub(crate) struct Model {
     pub(crate) persona: Option<String>,
     /// Who it works for, a display name.
     pub(crate) principal: String,
-    /// Its own room.
+    /// Its optional 1:1 private DM room (`rooms.kind = 'direct'`).
     #[sea_orm(unique)]
-    pub(crate) room_id: i64,
+    pub(crate) dm_room_id: Option<i64>,
     /// The project it is scoped to.
     pub(crate) project_id: Option<i64>,
     /// Its monthly spending cap, in cents; none: no spending.
@@ -33,8 +33,6 @@ pub(crate) struct Model {
     pub(crate) enabled: bool,
     /// Its tasks' workers may run shell commands.
     pub(crate) worker_shell: bool,
-    /// Its room was made with it, so it goes when the agent is deleted.
-    pub(crate) made_room: bool,
     /// When it was made.
     pub(crate) created_at: i64,
     /// When it last changed.
@@ -56,6 +54,8 @@ pub(crate) struct Model {
     pub(crate) escalation_policy: String,
     /// Optional concise escalation note while awaiting owner intervention.
     pub(crate) escalation_note: Option<String>,
+    /// Maximum bounded Threads simultaneously `running` for this Agent (`1..=32`).
+    pub(crate) max_concurrent_threads: i32,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

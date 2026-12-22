@@ -452,7 +452,9 @@ export function AdvancedTeammateSheet({
           </Section>
         ) : null}
 
-        <AgentModelsSection agentId={agent.id} room={agent.room} enabled={visible} />
+        {(agent.dmRoomId ?? agent.room) != null ? (
+          <AgentModelsSection agentId={agent.id} room={(agent.dmRoomId ?? agent.room)!} enabled={visible} />
+        ) : null}
 
         <Section title="Space & reporting" subtitle={`Space: ${spaceLabel}`}>
           <View style={{ padding: spacing.md, gap: spacing.sm }}>

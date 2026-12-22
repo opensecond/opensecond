@@ -36,6 +36,7 @@ pub mod ember_model;
 pub mod ember_name;
 pub mod engine_setup;
 pub mod environments;
+pub mod execution_gate;
 pub(crate) mod executions;
 pub mod export;
 pub mod facts;

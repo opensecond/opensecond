@@ -931,6 +931,13 @@ pub const AGENT_SUPERVISION: &str = "/api/agents/{id}/supervision";
 /// `POST`: perform a supervision action (`pause`, `resume`, `escalate`, `takeover`, `resolve`).
 pub const AGENT_SUPERVISION_ACTION: &str = "/api/agents/{id}/supervision/action";
 
+/// `GET`/`POST`: read or lazily open (and optionally message / spin out a Thread from) a
+/// 1:1 `direct` DM room with agent `id`.
+pub const AGENT_DM: &str = "/api/agents/{id}/dm";
+
+/// `POST`: explicitly transfer accountable Thread ownership and bump its fence token.
+pub const THREAD_ASSIGN: &str = "/api/threads/{id}/assign";
+
 /// [`AGENT_SUPERVISION`] for agent `id`.
 #[must_use]
 pub fn agent_supervision(id: &crate::ids::ConfiguredAgentId) -> String {
@@ -1139,8 +1146,20 @@ pub fn thread_messages(id: &str) -> String {
     format!("{THREADS}/{id}/messages")
 }
 
+/// [`AGENT_DM`] for agent `id`.
+#[must_use]
+pub fn agent_dm(id: &crate::ids::ConfiguredAgentId) -> String {
+    format!("{AGENTS}/{id}/dm")
+}
+
 /// [`THREAD_WORK`] for thread reference `id`.
 #[must_use]
 pub fn thread_work(id: &str) -> String {
     format!("{THREADS}/{id}/work")
+}
+
+/// [`THREAD_ASSIGN`] for thread reference `id`.
+#[must_use]
+pub fn thread_assign(id: &str) -> String {
+    format!("{THREADS}/{id}/assign")
 }

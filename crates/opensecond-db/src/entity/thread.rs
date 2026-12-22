@@ -60,6 +60,10 @@ pub(crate) struct Model {
     pub(crate) question: Option<String>,
     /// The bounded Thread room (`rooms.id`) hosting this session.
     pub(crate) thread_id: Option<i64>,
+    /// Agent principal owning this runner session (`None` for human direct sessions).
+    pub(crate) agent_id: Option<String>,
+    /// Monotonic fence token bound to this runner session.
+    pub(crate) fence_token: i64,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

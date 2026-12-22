@@ -32,7 +32,7 @@ async fn room_rpc(
     name: &str,
     arguments: Value,
 ) -> CallToolResult {
-    let token = app.state.agent_tokens().for_room(room).unwrap();
+    let token = app.issue_room_token(room).await;
     let mut call = Call::post(paths::MCP_ROOM)
         .header("authorization", &format!("Bearer {}", token.as_str()))
         .json(&json!({
@@ -455,7 +455,7 @@ async fn thread_mcp_contract_mirrors_checkpoints_asks_and_anchors_to_channel() {
     assert!(text(&plan_read).contains("Relay live SSE"));
 
     // Legacy x-emberhut-thread alias still scopes plan_read.
-    let token = app.state.agent_tokens().for_room(channel.id).unwrap();
+    let token = app.issue_room_token(channel.id).await;
     let legacy_hdr_res = app
         .call(
             Call::post(paths::MCP_ROOM)
@@ -597,7 +597,7 @@ async fn thread_mcp_contract_mirrors_checkpoints_asks_and_anchors_to_channel() {
         )
         .await
         .unwrap();
-    let worker_tok = app.state.worker_tokens().for_task(worker_task.id).unwrap();
+    let worker_tok = app.issue_worker_token(worker_task.id).await;
     let refused_owner = app
         .call(
             Call::post(paths::MCP_WORKER)

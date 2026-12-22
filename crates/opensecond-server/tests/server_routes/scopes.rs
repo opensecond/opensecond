@@ -36,7 +36,7 @@ async fn scribe(app: &TestApp, id: &str, name: &str) -> Agent {
             &Agent {
                 id: AgentId::parse(id).unwrap(),
                 name: name.to_owned(),
-                room: RoomId::MAIN,
+                dm_room_id: Some(RoomId::MAIN),
                 ..Agent::main()
             },
             app.clock_now(),
@@ -340,7 +340,14 @@ async fn every_task_has_a_scope_and_chats_in_it_like_a_channel() {
     assert_eq!(said.last().unwrap().text, "Booked the venue.");
     let turn = app.assistant.turns().into_iter().last().unwrap();
     assert_eq!(turn.room, scope);
-    assert_eq!(turn.lane, SessionLane::own(scope), "the Task's own lane");
+    assert_eq!(
+        turn.lane,
+        opensecond_core::execution::ExecutionLaneKey::ThreadWork {
+            thread_id: scope,
+            agent_id: AgentId::MAIN,
+        },
+        "the Task's own lane"
+    );
 
     // The chat in the Task's Scope is the same pipeline: `POST /api/talk` in the room.
     app.assistant.answers(&[], Some("And the catering."));
@@ -450,8 +457,8 @@ async fn a_mention_runs_only_that_agent_on_its_lane_and_agents_stop_at_the_hop_l
     assert_eq!(
         turns[0].lane,
         SessionLane::Channel {
-            room,
-            agent: AgentId::parse("scribe").unwrap(),
+            scope_id: room,
+            agent_id: AgentId::parse("scribe").unwrap(),
         }
     );
     assert!(turns[0].prompt.contains("Owner: @scribe take notes"));
@@ -733,7 +740,7 @@ async fn make_space_agent(
                 } else {
                     "owner".to_owned()
                 },
-                room: RoomId::MAIN,
+                dm_room_id: Some(RoomId::MAIN),
                 home_space,
                 principal_kind,
                 ..Agent::main()
@@ -1041,17 +1048,18 @@ pub(crate) async fn delete_channel_enforces_guards_stops_turns_and_cascades() {
 
     // Configured agent primary room cannot be deleted (403).
     let agent = scribe(&app, "reviewer", "Reviewer").await;
+    let agent_room = agent.dm_room_id.unwrap();
     let agent_refused = app
         .call(
             Call::delete(&paths::room(opensecond_api::ids::RoomId::new(
-                agent.room.get(),
+                agent_room.get(),
             )))
             .token(&session),
         )
         .await;
     assert_eq!(agent_refused.status, 403, "{}", agent_refused.text);
     assert_eq!(agent_refused.json()["code"], "agent_room_protected");
-    assert!(db.rooms().get(agent.room).await.unwrap().is_some());
+    assert!(db.rooms().get(agent_room).await.unwrap().is_some());
 
     // Family room cannot be deleted (403).
     let family = db.family().home_room("alex", now).await.unwrap();

@@ -225,12 +225,10 @@ impl Desk {
     }
 
     /// The agent's room token, as its session (and its MCP servers) carry it.
-    pub(crate) fn room_token(&self) -> String {
+    pub(crate) async fn room_token(&self) -> String {
         self.app
-            .state
-            .agent_tokens()
-            .for_room(self.room)
-            .unwrap()
+            .issue_room_token(self.room)
+            .await
             .as_str()
             .to_owned()
     }

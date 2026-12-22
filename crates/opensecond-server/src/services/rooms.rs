@@ -718,7 +718,7 @@ impl RoomsService {
                 .list()
                 .await?
                 .iter()
-                .any(|agent| !agent.id.is_main() && agent.room == room.id)
+                .any(|agent| !agent.id.is_main() && agent.dm_room_id == Some(room.id))
         {
             return Err(RoomManageError::Refused(
                 "Configured agent rooms cannot be modified with room management tools; manage them \

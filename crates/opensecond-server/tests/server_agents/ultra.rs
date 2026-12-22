@@ -2,10 +2,6 @@
 //! command (`POST /ultra/gate`), the sub-agents seen in the lead's stream and shown as the
 //! state's `agentsNow`, a part as its own lane (`ultra_lane`) and waiting for it
 //! (`ultra_wait`).
-#![expect(
-    clippy::unwrap_used,
-    reason = "test helpers: a failure here fails the test that called them"
-)]
 
 use std::sync::Arc;
 
@@ -20,7 +16,7 @@ use crate::worker_common::{
 
 /// The gate's answer to `hook` from `task`'s lead.
 async fn gate(app: &TestApp, task: TaskId, hook: &Value) -> Answer {
-    let token = app.state.worker_tokens().for_task(task).unwrap();
+    let token = app.issue_worker_token(task).await;
     app.call(
         Call::post(opensecond_api::paths::ULTRA_GATE)
             .header("authorization", &format!("Bearer {}", token.as_str()))
@@ -312,7 +308,7 @@ async fn a_worker_of_an_ultra_task_gets_the_gate_as_its_hook() {
 pub(crate) async fn the_gate_takes_a_hook_s_input_only() {
     let app = worker_app(&answering_cli("done")).await;
     let task = assistant_task(&app, "an ultra job", true).await;
-    let token = app.state.worker_tokens().for_task(task).unwrap();
+    let token = app.issue_worker_token(task).await;
     let answer = app
         .call(
             Call::post(opensecond_api::paths::ULTRA_GATE)
@@ -574,7 +570,7 @@ pub(crate) async fn ultra_gate_enforces_fence_tokens_and_swarm_budget() {
 
     let claim1 = app.state.workers().claim_fence(task, "unit-1").unwrap();
     let claim2 = app.state.workers().supersede_fence(task, "unit-2").unwrap();
-    let token = app.state.worker_tokens().for_task(task).unwrap();
+    let token = app.issue_worker_token(task).await;
 
     // Superseded fence token gets `409 stale_fence`.
     let stale = app
@@ -618,4 +614,128 @@ pub(crate) async fn ultra_gate_enforces_fence_tokens_and_swarm_budget() {
     assert_eq!(throttled.status, 429, "{}", throttled.text);
     let err: opensecond_api::error::ErrorBody = throttled.read_as();
     assert_eq!(err.code.as_deref(), Some("swarm_budget_exceeded"));
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercises GET/POST /api/agents/{id}/dm and /ultra/gate 403 OpenAPI statuses"
+)]
+pub(crate) async fn agent_dm_and_ultra_gate_disabled_statuses() {
+    use opensecond_api::ids::ConfiguredAgentId;
+    use opensecond_api::paths;
+    use opensecond_core::agents::AgentId;
+    use opensecond_core::execution::{
+        EndpointKind, ExecutionIdentity, ExecutionLaneKey, ExecutionPolicy, RuntimeKind,
+    };
+    use opensecond_core::task::Who;
+    use opensecond_db::{Database, NewTask};
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let dm_path = paths::agent_dm(&ConfiguredAgentId::new("dm-bot"));
+    let missing_path = paths::agent_dm(&ConfiguredAgentId::new("missing-bot"));
+
+    // 401 without session.
+    assert_eq!(app.call(Call::get(&dm_path)).await.status, 401);
+    assert_eq!(
+        app.call(Call::post(&dm_path).json(&json!({}))).await.status,
+        401
+    );
+    // 404 for unknown agent.
+    assert_eq!(
+        app.call(Call::get(&missing_path).token(&session))
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        app.call(Call::post(&missing_path).token(&session).json(&json!({})))
+            .await
+            .status,
+        404
+    );
+    // Create headless agent -> GET 200, invalid POST 400, valid POST 200.
+    assert_eq!(
+        app.call(Call::post(paths::AGENTS).token(&session).json(&json!({
+            "id": "dm-bot",
+            "name": "DM Bot",
+            "principal": "owner",
+            "createDmRoom": false
+        })))
+        .await
+        .status,
+        200
+    );
+    assert_eq!(
+        app.call(Call::get(&dm_path).token(&session)).await.status,
+        200
+    );
+    assert_eq!(
+        app.call(Call::post(&dm_path).token(&session).raw("{not-json"))
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        app.call(Call::post(&dm_path).token(&session).json(&json!({})))
+            .await
+            .status,
+        200
+    );
+
+    // /ultra/gate 403 for disabled agent.
+    let db = Database::connect(&app.url).await.unwrap();
+    let task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Ultra disabled agent".to_owned(),
+                ..NewTask::default()
+            },
+            Who::Person,
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    let thread_room = db.rooms().of_task(task.id).await.unwrap().unwrap().id;
+    let agent_id = AgentId::parse("dm-bot").unwrap();
+    let tok = app
+        .state
+        .execution_tokens()
+        .issue_in_memory(
+            ExecutionIdentity {
+                actor_agent_id: agent_id.clone(),
+                space_id: opensecond_core::SpaceId::PERSONAL,
+                scope_id: thread_room,
+                thread_id: Some(thread_room),
+                run_id: None,
+                session_id: None,
+                runtime_kind: RuntimeKind::GuardedWorker,
+                policy: ExecutionPolicy::Guarded,
+                lane: ExecutionLaneKey::ThreadWork {
+                    thread_id: thread_room,
+                    agent_id: agent_id.clone(),
+                },
+                fence_token: 1,
+                delegation: None,
+            },
+            EndpointKind::Worker,
+            Some(task.id),
+            None,
+        )
+        .unwrap();
+    let mut agent = db.agents().get(&agent_id).await.unwrap().unwrap();
+    agent.enabled = false;
+    db.agents().update(&agent, app.clock_now()).await.unwrap();
+    assert_eq!(
+        app.call(
+            Call::post(paths::ULTRA_GATE)
+                .header("authorization", &format!("Bearer {}", tok.as_str()))
+                .json(&json!({ "tool_name": "Bash", "tool_input": { "command": "echo hi" } })),
+        )
+        .await
+        .status,
+        403
+    );
 }

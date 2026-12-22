@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use crate::app::AppState;
 
-pub(crate) use agent_set::{agent_tools, agent_worker_tools};
+pub(crate) use agent_set::{AGENT_TOOLS, agent_tools, agent_worker_tools};
 pub(crate) use external_memory::tools as external_memory_tools;
 pub(crate) use mcp_servers::server_id as mcp_server_id;
 pub(crate) use runners::SESSION_MOVE;
@@ -56,6 +56,10 @@ mod wake;
 mod workers;
 
 /// The tools a room's agent session gets, in the order `tools/list` gives them.
+#[expect(
+    clippy::too_many_lines,
+    reason = "single declarative registry of room tools in canonical order"
+)]
 pub(crate) fn room_tools() -> ToolSet {
     let tools = vec![
         tool(thread_ops::ThreadOpen),
@@ -65,6 +69,8 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(thread_ops::ThreadRead),
         tool(thread_ops::ThreadList),
         tool(thread_ops::ThreadPropose),
+        tool(thread_ops::ThreadAssign),
+        tool(agents::AgentDm),
         tool(secret_links::SecretLink),
         tool(threads::Threads),
         tool(threads::ThreadSend),
@@ -280,6 +286,10 @@ pub(crate) struct ToolContext {
     /// The room whose agent session called: the room its token names; Main for a runner
     /// session on its own endpoint, as every runner session is Main's.
     pub(crate) room: RoomId,
+    /// Verified execution identity resolved strictly from `ExecutionTokenRegistry` (never inferred
+    /// from `room`). `None` only on legacy direct-human runner compatibility calls and inbound
+    /// external clients.
+    pub(crate) identity: Option<opensecond_core::execution::ExecutionIdentity>,
     /// The task whose worker called (the worker endpoint), when it was one.
     pub(crate) worker: Option<opensecond_core::task::TaskId>,
     /// The caller's Thread room id (`x-opensecond-thread` header or worker's thread room), when known.

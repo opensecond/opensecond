@@ -269,7 +269,7 @@ pub(crate) async fn a_room_on_gemini_is_answered_by_the_acp_agent_and_the_switch
         ]
     );
     let new = &lines[1]["params"];
-    let token = app.state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let token = app.issue_room_token(RoomId::MAIN).await;
     assert_eq!(
         new["mcpServers"],
         json!([{ "type": "http", "name": SERVER_NAME,

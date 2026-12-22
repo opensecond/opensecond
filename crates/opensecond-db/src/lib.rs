@@ -89,6 +89,7 @@ mod task_views;
 mod tasks;
 mod threads;
 mod time;
+mod token_leases;
 mod turn_usage;
 mod url;
 mod workers;
@@ -184,6 +185,7 @@ pub use tasks::{
     TrackedSessionCreated, TrackedSessionTask,
 };
 pub use threads::{Recorded, ThreadStore};
+pub use token_leases::{ExecutionTokenLeaseStore, TokenLeaseRecord};
 pub use turn_usage::{TurnUsageRow, TurnUsageStore};
 pub use url::{DatabaseUrl, InvalidDatabaseUrl};
 pub use workers::{Agent, AgentSeen, StreamPlace, WorkerStore, WorkingUnit};
@@ -731,6 +733,12 @@ impl Database {
         CallStore::new(self.conn.clone())
     }
 
+    /// The store of durable SHA-256 execution token leases.
+    #[must_use]
+    pub fn token_leases(&self) -> ExecutionTokenLeaseStore {
+        ExecutionTokenLeaseStore::new(self.conn.clone())
+    }
+
     /// The store of the calendar's days.
     #[must_use]
     pub fn calendar(&self) -> CalendarStore {
@@ -829,6 +837,59 @@ pub async fn migrate_pre_phase4_for_test(url: &DatabaseUrl) -> Result<(), DbErro
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
+    migration::Migrator::down(&txn, Some(2))
+        .await
+        .map_err(DbError::Migrate)?;
+    txn.commit().await.map_err(DbError::Migrate)?;
+    conn.close().await.map_err(DbError::Query)
+}
+
+/// Test helper: migrates `url` to the exact schema immediately preceding the agent-first
+/// architecture migration.
+///
+/// # Errors
+///
+/// [`DbError`].
+#[doc(hidden)]
+pub async fn migrate_pre_agent_first_for_test(url: &DatabaseUrl) -> Result<(), DbError> {
+    let conn = open(url, true, Timing::SERVER).await?;
+    let txn = begin_write(&conn).await.map_err(DbError::Migrate)?;
+    migration::Migrator::up(&txn, None)
+        .await
+        .map_err(DbError::Migrate)?;
+    migration::Migrator::down(&txn, Some(1))
+        .await
+        .map_err(DbError::Migrate)?;
+    txn.commit().await.map_err(DbError::Migrate)?;
+    conn.close().await.map_err(DbError::Query)
+}
+
+/// Test helper: invokes the agent-first architecture migration `up()` directly on `url`
+/// to verify idempotency on an already-migrated database.
+///
+/// # Errors
+///
+/// [`DbError`].
+#[doc(hidden)]
+pub async fn run_agent_first_up_again_for_test(url: &DatabaseUrl) -> Result<(), DbError> {
+    let conn = open(url, true, Timing::SERVER).await?;
+    let txn = begin_write(&conn).await.map_err(DbError::Migrate)?;
+    migration::run_agent_first_up(&txn)
+        .await
+        .map_err(DbError::Migrate)?;
+    txn.commit().await.map_err(DbError::Migrate)?;
+    conn.close().await.map_err(DbError::Query)
+}
+
+/// Test helper: rolls back only the agent-first architecture migration on `url`.
+///
+/// # Errors
+///
+/// [`DbError`].
+#[doc(hidden)]
+pub async fn run_agent_first_down_for_test(url: &DatabaseUrl) -> Result<(), DbError> {
+    let conn = open(url, true, Timing::SERVER).await?;
+    let txn = begin_write(&conn).await.map_err(DbError::Migrate)?;
     migration::Migrator::down(&txn, Some(1))
         .await
         .map_err(DbError::Migrate)?;

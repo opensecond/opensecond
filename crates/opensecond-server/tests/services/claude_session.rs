@@ -98,7 +98,7 @@ async fn a_message_is_answered_by_the_room_s_cli_session() {
     // The token is in the CLI's environment, which the configuration names: never on its
     // command line, where any local user could read it.
     let mcp: Value = serde_json::from_str(launch.flag("--mcp-config").unwrap()).unwrap();
-    let token = app.state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let token = app.issue_room_token(RoomId::MAIN).await;
     assert_eq!(
         mcp["mcpServers"][SERVER_NAME],
         json!({ "type": "http", "url": format!("http://127.0.0.1:18990{}", paths::MCP_ROOM),
@@ -110,7 +110,13 @@ async fn a_message_is_answered_by_the_room_s_cli_session() {
         "the token is not among the arguments"
     );
     assert_eq!(
-        app.state.agent_tokens().room_of(token.as_str()),
+        app.state
+            .execution_tokens()
+            .resolve(
+                token.as_str(),
+                opensecond_core::execution::EndpointKind::Room
+            )
+            .map(|g| g.grant.identity.scope_id),
         Some(RoomId::MAIN)
     );
 
@@ -244,6 +250,9 @@ async fn the_session_is_kept_between_turns_and_resumed_after_a_restart() {
             text: "three".to_owned(),
             created_at: app.clock_now(),
             reply_to: None,
+            author_agent_id: None,
+            hop: 0,
+            run_id: None,
         },
         history: Vec::new(),
         files: Vec::new(),
@@ -254,7 +263,10 @@ async fn the_session_is_kept_between_turns_and_resumed_after_a_restart() {
         interrupt: tokio_util::sync::CancellationToken::new(),
         agent_token: None,
         fresh_session: false,
-        lane: opensecond_server::services::agent_turns::SessionLane::own(RoomId::MAIN),
+        lane: opensecond_server::services::agent_turns::direct_dm_lane(
+            RoomId::MAIN,
+            opensecond_core::agents::AgentId::MAIN,
+        ),
     };
     let answer = opensecond_server::services::talk::Assistant::respond(
         &restarted,

@@ -881,8 +881,11 @@ async fn check_delete_guards<C: ConnectionTrait>(
     if id == RoomId::MAIN {
         return Err(RoomStoreError::MainProtected);
     }
+    if row.kind == opensecond_core::scope::ScopeLifetime::Direct.as_str() {
+        return Err(RoomStoreError::AgentRoomProtected);
+    }
     if configured_agent::Entity::find()
-        .filter(configured_agent::Column::RoomId.eq(id.get()))
+        .filter(configured_agent::Column::DmRoomId.eq(id.get()))
         .one(conn)
         .await?
         .is_some()
@@ -911,11 +914,13 @@ async fn collect_bounded_descendants<C: ConnectionTrait>(
 ) -> Result<Vec<i64>, DbError> {
     let agent_rooms: BTreeSet<i64> = configured_agent::Entity::find()
         .select_only()
-        .column(configured_agent::Column::RoomId)
-        .into_tuple::<i64>()
+        .column(configured_agent::Column::DmRoomId)
+        .filter(configured_agent::Column::DmRoomId.is_not_null())
+        .into_tuple::<Option<i64>>()
         .all(conn)
         .await?
         .into_iter()
+        .flatten()
         .collect();
     let family_rooms: BTreeSet<i64> = family_room::Entity::find()
         .select_only()
@@ -940,7 +945,12 @@ async fn collect_bounded_descendants<C: ConnectionTrait>(
                 continue;
             }
             let is_bounded = child.task.is_some() || child.kind == "bounded";
-            if !is_bounded || agent_rooms.contains(&child.id) || family_rooms.contains(&child.id) {
+            let is_direct = child.kind == opensecond_core::scope::ScopeLifetime::Direct.as_str();
+            if !is_bounded
+                || is_direct
+                || agent_rooms.contains(&child.id)
+                || family_rooms.contains(&child.id)
+            {
                 continue;
             }
             out.push(child.id);

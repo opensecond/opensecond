@@ -371,7 +371,14 @@ export function SpacePage({ spaceId }: { spaceId?: number }) {
                         title={ag.id === "main" ? `${ag.name} · Main assistant` : ag.name}
                         detail={humanRoleSummary(ag, model.name)}
                         control={
-                          <button type="button" className="wk-lnk font-semibold" onClick={() => store.getState().selectRoom(ag.room)}>
+                          <button
+                            type="button"
+                            className="wk-lnk font-semibold"
+                            onClick={() => {
+                              const dmId = ag.dmRoomId ?? ag.room;
+                              if (dmId != null) store.getState().selectRoom(dmId);
+                            }}
+                          >
                             Chat
                           </button>
                         }

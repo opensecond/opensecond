@@ -155,12 +155,12 @@ export function agentsHere(roster: readonly Pick<ScopeAgent, "agent">[], working
 /** Whether a room is a deletable channel (never Main, a configured agent's primary room, or a bounded task thread). */
 export function canDeleteChannel(
   room: Pick<RoomRow, "id" | "kind" | "task"> | null | undefined,
-  options: { mainId?: number; agents?: readonly Pick<AgentRow, "id" | "room">[] | null } = {},
+  options: { mainId?: number; agents?: readonly Pick<AgentRow, "id" | "room" | "dmRoomId">[] | null } = {},
 ): boolean {
   if (!room) return false;
   const mainId = options.mainId ?? 1;
   if (room.id === 1 || room.id === mainId) return false;
-  if (isBounded(room as RoomRow)) return false;
-  if ((options.agents ?? []).some((a) => a.room === room.id)) return false;
+  if (isBounded(room as RoomRow) || room.kind === "direct") return false;
+  if ((options.agents ?? []).some((a) => (a.dmRoomId ?? a.room) === room.id)) return false;
   return true;
 }

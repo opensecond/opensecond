@@ -235,7 +235,10 @@ pub(crate) async fn the_owner_decides_once_on_the_hash_shown() {
     let as_agent = app
         .call(
             Call::post(&path)
-                .header("authorization", &format!("Bearer {}", desk.room_token()))
+                .header(
+                    "authorization",
+                    &format!("Bearer {}", desk.room_token().await),
+                )
                 .json(&right),
         )
         .await;
@@ -960,11 +963,7 @@ pub(crate) async fn the_use_route_takes_an_agents_own_requests_only() {
         )
         .await;
     assert_eq!(device.status, 401, "a device is not an agent");
-    let main_token = app
-        .state
-        .agent_tokens()
-        .for_room(opensecond_core::RoomId::MAIN)
-        .unwrap();
+    let main_token = app.issue_room_token(opensecond_core::RoomId::MAIN).await;
     let other_agent = app
         .call(
             Call::post(&path)
@@ -976,7 +975,7 @@ pub(crate) async fn the_use_route_takes_an_agents_own_requests_only() {
         other_agent.status, 404,
         "another agent's request is not there for it"
     );
-    let own = desk.room_token();
+    let own = desk.room_token().await;
     let bad = app
         .call(
             Call::post(&path)
@@ -1207,12 +1206,14 @@ pub(crate) async fn a_disabled_agent_asks_for_and_uses_nothing() {
     let used = app
         .call(
             Call::post(&format!("/api/approvals/{}/use", request.id))
-                .header("authorization", &format!("Bearer {}", desk.room_token()))
+                .header(
+                    "authorization",
+                    &format!("Bearer {}", desk.room_token().await),
+                )
                 .json(&json!({ "text": "Hello" })),
         )
         .await;
-    assert_eq!(used.status, 200);
-    assert_eq!(used.json()["used"], false, "{}", used.text);
+    assert_eq!(used.status, 403, "{}", used.text);
     assert!(used.text.contains("disabled"), "{}", used.text);
 }
 
@@ -1339,7 +1340,7 @@ pub(crate) async fn delivery_failure_is_recorded_and_surfaced_without_naming_app
 
     let status_reply = crate::agent_desk::call_tool_as(
         &desk.app,
-        &desk.room_token(),
+        &desk.room_token().await,
         "approval_status",
         json!({ "id": asked.request.id.get() }),
     )

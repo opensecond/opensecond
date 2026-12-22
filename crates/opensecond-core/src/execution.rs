@@ -10,8 +10,9 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::RoomId;
+use crate::agents::AgentId;
 pub use crate::durable::{FencedTaskClaim, TaskClaimRegistry};
+use crate::ids::{RoomId, SpaceId};
 pub use crate::supervise::{ExecutionActivity, ThreadStatus};
 use crate::task::TaskId;
 use crate::task::wire::{RUNNER_SESSION_PREFIX, WORKER_SESSION_PREFIX};
@@ -20,6 +21,8 @@ use crate::tree::RoomTree;
 /// The rules a session runs under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ExecutionPolicy {
+    /// Conversational turn in a DM, Channel, or Thread.
+    Interactive,
     /// Unattended work for one of the assistant's tasks: the worker endpoint's tools
     /// (`POST /mcp/worker`), outward commands refused, and every shell command through the gate
     /// (`POST /ultra/gate`).
@@ -36,6 +39,7 @@ impl ExecutionPolicy {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Interactive => "interactive",
             Self::Guarded => "guarded",
             Self::Coding => "coding",
             Self::Direct => "direct",
@@ -46,6 +50,7 @@ impl ExecutionPolicy {
     #[must_use]
     pub fn parse(word: &str) -> Option<Self> {
         match word {
+            "interactive" => Some(Self::Interactive),
             "guarded" => Some(Self::Guarded),
             "coding" => Some(Self::Coding),
             "direct" => Some(Self::Direct),
@@ -63,10 +68,267 @@ impl ExecutionPolicy {
     #[must_use]
     pub const fn mcp_path(self) -> &'static str {
         match self {
+            Self::Interactive => "/mcp/opensecond",
             Self::Guarded => "/mcp/worker",
             Self::Coding | Self::Direct => "/mcp/runner",
         }
     }
+}
+
+/// The four execution runtimes governed by one [`ExecutionIdentity`] and execution gate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RuntimeKind {
+    /// Interactive turn inside a DM, Channel, or Thread conversation.
+    ChatTurn,
+    /// Server-supervised or local-runner unattended worker with shell/tool gate.
+    GuardedWorker,
+    /// Paired machine coding session operating inside an isolated git worktree.
+    CodingRunner,
+    /// Zero-open-ports ephemeral Cloud VM managed by a sleep machine.
+    CloudVm,
+}
+
+impl RuntimeKind {
+    /// Its canonical snake-case wire/storage word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ChatTurn => "chat_turn",
+            Self::GuardedWorker => "guarded_worker",
+            Self::CodingRunner => "coding_runner",
+            Self::CloudVm => "cloud_vm",
+        }
+    }
+
+    /// Parses a snake-case [`RuntimeKind`] wire/storage value.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "chat_turn" => Some(Self::ChatTurn),
+            "guarded_worker" => Some(Self::GuardedWorker),
+            "coding_runner" => Some(Self::CodingRunner),
+            "cloud_vm" => Some(Self::CloudVm),
+            _ => None,
+        }
+    }
+
+    /// Whether tokens issued for this runtime persist as SHA-256 leases across server restarts.
+    #[must_use]
+    pub const fn is_durable_lease(self) -> bool {
+        matches!(self, Self::CodingRunner | Self::CloudVm)
+    }
+}
+
+/// Logical MCP endpoint bound strictly to an issued bearer token grant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EndpointKind {
+    /// `POST /mcp/opensecond` (and pre-rename room alias).
+    Room,
+    /// `POST /mcp/worker`.
+    Worker,
+    /// `POST /mcp/runner`.
+    Runner,
+    /// `POST /mcp/hut`.
+    Hut,
+    /// `POST /mcp/vm`.
+    Vm,
+}
+
+impl EndpointKind {
+    /// Its canonical snake-case wire/storage word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Room => "room",
+            Self::Worker => "worker",
+            Self::Runner => "runner",
+            Self::Hut => "hut",
+            Self::Vm => "vm",
+        }
+    }
+
+    /// Parses a snake-case [`EndpointKind`] wire/storage value.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "room" => Some(Self::Room),
+            "worker" => Some(Self::Worker),
+            "runner" => Some(Self::Runner),
+            "hut" => Some(Self::Hut),
+            "vm" => Some(Self::Vm),
+            _ => None,
+        }
+    }
+
+    /// Canonical HTTP MCP path for this endpoint.
+    #[must_use]
+    pub const fn path(self) -> &'static str {
+        match self {
+            Self::Room => "/mcp/opensecond",
+            Self::Worker => "/mcp/worker",
+            Self::Runner => "/mcp/runner",
+            Self::Hut => "/mcp/hut",
+            Self::Vm => "/mcp/vm",
+        }
+    }
+}
+
+/// Symmetric session lane key replacing room-special-cased lanes.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ExecutionLaneKey {
+    /// A 1:1 DM room conversation with `agent_id` (preserves legacy `room:<id>` ledger key).
+    DirectDm {
+        /// The DM room id (`rooms.kind = 'direct'`).
+        room_id: RoomId,
+        /// The DM's Agent principal.
+        agent_id: AgentId,
+    },
+    /// A per-Channel lane for `agent_id`.
+    Channel {
+        /// The Channel room id.
+        scope_id: RoomId,
+        /// The roster Agent principal.
+        agent_id: AgentId,
+    },
+    /// One shared lane across a Space's public Channels for `agent_id`.
+    SharedSpaceAgent {
+        /// The owning Space id.
+        space_id: SpaceId,
+        /// The Agent principal.
+        agent_id: AgentId,
+    },
+    /// A lane bound to one bounded Work Thread for `agent_id`.
+    ThreadWork {
+        /// The bounded Thread room id.
+        thread_id: RoomId,
+        /// The Agent principal.
+        agent_id: AgentId,
+    },
+}
+
+impl ExecutionLaneKey {
+    /// The Agent principal executing on this lane.
+    #[must_use]
+    pub const fn agent(&self) -> &AgentId {
+        match self {
+            Self::DirectDm { agent_id, .. }
+            | Self::Channel { agent_id, .. }
+            | Self::SharedSpaceAgent { agent_id, .. }
+            | Self::ThreadWork { agent_id, .. } => agent_id,
+        }
+    }
+
+    /// The room holding this lane's kept session, or `None` for a Space-wide lane.
+    #[must_use]
+    pub const fn room(&self) -> Option<RoomId> {
+        match self {
+            Self::DirectDm { room_id, .. } => Some(*room_id),
+            Self::Channel { scope_id, .. } => Some(*scope_id),
+            Self::ThreadWork { thread_id, .. } => Some(*thread_id),
+            Self::SharedSpaceAgent { .. } => None,
+        }
+    }
+
+    /// The suffix appended to a kept-session storage key. Empty for `DirectDm` so existing DM
+    /// sessions (including `RoomId::MAIN`) remain warm across upgrades.
+    #[must_use]
+    pub fn kept_suffix(&self) -> String {
+        match self {
+            Self::DirectDm { .. } => String::new(),
+            Self::Channel { scope_id, agent_id } => {
+                format!("scope:{}:agent:{agent_id}", scope_id.get())
+            }
+            Self::SharedSpaceAgent { space_id, agent_id } => {
+                format!("space:{}:agent:{agent_id}", space_id.get())
+            }
+            Self::ThreadWork {
+                thread_id,
+                agent_id,
+            } => format!("task:{}:agent:{agent_id}", thread_id.get()),
+        }
+    }
+
+    /// Stable lane identifier for `prefix_ledger`. Formats `DirectDm` as `room:<id>` so existing
+    /// prompt caches stay warm across upgrade.
+    #[must_use]
+    pub fn ledger_lane(&self) -> String {
+        match self {
+            Self::DirectDm { room_id, .. } => format!("room:{}", room_id.get()),
+            Self::Channel { scope_id, agent_id } => {
+                format!("scope:{}/agent:{agent_id}", scope_id.get())
+            }
+            Self::SharedSpaceAgent { space_id, agent_id } => {
+                format!("space:{}/agent:{agent_id}", space_id.get())
+            }
+            Self::ThreadWork {
+                thread_id,
+                agent_id,
+            } => format!("task:{}/agent:{agent_id}", thread_id.get()),
+        }
+    }
+}
+
+impl std::fmt::Display for ExecutionLaneKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.ledger_lane())
+    }
+}
+
+/// Immutable delegation provenance carried through an execution chain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DelegationContext {
+    /// Root bounded Thread id for subtree accounting.
+    pub root_thread_id: RoomId,
+    /// Immediate parent Thread id, when delegated from a Thread.
+    pub parent_thread_id: Option<RoomId>,
+    /// Delegating Agent principal, when delegated by another Agent.
+    pub delegated_by: Option<AgentId>,
+    /// Optional fan-out group identifier.
+    pub fanout_group_id: Option<String>,
+    /// Delegation nesting depth (`0` for root work).
+    pub depth: u8,
+    /// Whether the executing Agent entered as a `thread_guest`.
+    pub is_guest: bool,
+}
+
+/// Single authoritative identity attached to every turn, worker, runner, and VM lease.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExecutionIdentity {
+    /// Verified calling Agent principal (never inferred from `rooms`).
+    pub actor_agent_id: AgentId,
+    /// Owning Space id.
+    pub space_id: SpaceId,
+    /// Scope room id hosting this execution.
+    pub scope_id: RoomId,
+    /// Bounded Work Thread room id, when executing on a Thread.
+    pub thread_id: Option<RoomId>,
+    /// Run record id (`runs.id`), when attached.
+    pub run_id: Option<i64>,
+    /// Bound runner/worker session id (`r-...` / `w-...`), when bound to one session.
+    pub session_id: Option<String>,
+    /// Runtime hosting this execution.
+    pub runtime_kind: RuntimeKind,
+    /// Governing security/tool policy.
+    pub policy: ExecutionPolicy,
+    /// Symmetric session lane key.
+    pub lane: ExecutionLaneKey,
+    /// Mandatory monotonic fence token bound at issuance.
+    pub fence_token: u64,
+    /// Optional delegation provenance.
+    pub delegation: Option<DelegationContext>,
+}
+
+/// Immutable grant record stored in the token registry keyed by SHA-256 of the bearer secret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IssuedTokenGrant {
+    /// Verified identity attached to this grant.
+    pub identity: ExecutionIdentity,
+    /// Exact MCP endpoint this bearer token may authenticate against.
+    pub allowed_endpoint: EndpointKind,
+    /// Issuance timestamp in Unix epoch milliseconds.
+    pub issued_at_ms: i64,
+    /// Optional expiration timestamp in Unix epoch milliseconds.
+    pub expires_at_ms: Option<i64>,
 }
 
 /// Where a session runs.
@@ -703,6 +965,7 @@ mod tests {
     #[test]
     fn each_policy_says_its_rules() {
         for policy in [
+            ExecutionPolicy::Interactive,
             ExecutionPolicy::Guarded,
             ExecutionPolicy::Coding,
             ExecutionPolicy::Direct,
@@ -711,9 +974,27 @@ mod tests {
         }
         assert_eq!(ExecutionPolicy::parse("ultra"), None);
         assert!(ExecutionPolicy::Guarded.gated());
+        assert!(!ExecutionPolicy::Interactive.gated());
         assert!(!ExecutionPolicy::Coding.gated());
+        assert_eq!(ExecutionPolicy::Interactive.mcp_path(), "/mcp/opensecond");
         assert_eq!(ExecutionPolicy::Guarded.mcp_path(), "/mcp/worker");
         assert_eq!(ExecutionPolicy::Direct.mcp_path(), "/mcp/runner");
+        assert!(RuntimeKind::CodingRunner.is_durable_lease());
+        assert!(RuntimeKind::CloudVm.is_durable_lease());
+        assert!(!RuntimeKind::ChatTurn.is_durable_lease());
+        assert!(!RuntimeKind::GuardedWorker.is_durable_lease());
+        let dm = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::MAIN,
+            agent_id: AgentId::MAIN,
+        };
+        assert_eq!(dm.ledger_lane(), "room:1");
+        assert_eq!(dm.kept_suffix(), "");
+        let chan = ExecutionLaneKey::Channel {
+            scope_id: RoomId::new(7),
+            agent_id: AgentId::parse("reviewer").unwrap(),
+        };
+        assert_eq!(chan.ledger_lane(), "scope:7/agent:reviewer");
+        assert_eq!(chan.kept_suffix(), "scope:7:agent:reviewer");
     }
 
     #[test]

@@ -26,6 +26,7 @@ pub mod durable;
 mod etag;
 pub mod event;
 pub mod execution;
+pub mod execution_gate;
 pub mod failover;
 pub mod fleet;
 pub mod guard;

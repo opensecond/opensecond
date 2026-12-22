@@ -302,19 +302,19 @@ impl AgentDesk {
     }
 
     /// The token of `room`'s session.
-    pub(crate) fn token_of(&self, room: RoomId) -> String {
-        self.app
-            .state
-            .agent_tokens()
-            .for_room(room)
-            .unwrap()
-            .as_str()
-            .to_owned()
+    pub(crate) async fn token_of(&self, room: RoomId) -> String {
+        self.app.issue_room_token(room).await.as_str().to_owned()
     }
 
     /// `tools/list` with the agent's room token: the tools' names.
     pub(crate) async fn tool_names(&self, room: RoomId) -> Vec<String> {
-        let listed = rpc_as(&self.app, &self.token_of(room), "tools/list", json!({})).await;
+        let listed = rpc_as(
+            &self.app,
+            &self.token_of(room).await,
+            "tools/list",
+            json!({}),
+        )
+        .await;
         assert_eq!(listed.status, 200, "{}", listed.text);
         listed.json()["result"]["tools"]
             .as_array()
@@ -331,7 +331,7 @@ impl AgentDesk {
         name: &str,
         arguments: Value,
     ) -> CallToolResult {
-        call_tool_as(&self.app, &self.token_of(room), name, arguments).await
+        call_tool_as(&self.app, &self.token_of(room).await, name, arguments).await
     }
 
     /// `tools/call` of `name` with `arguments`, from the agent's room.

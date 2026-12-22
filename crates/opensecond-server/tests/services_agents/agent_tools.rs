@@ -256,6 +256,7 @@ async fn an_agent_never_reaches_another_agents_approvals_and_a_disabled_one_asks
     assert_eq!(text(&main), "No such request of yours.");
 
     desk.enable(false).await;
+    let tok = desk.token_of(desk.room).await;
     for (tool, args) in [
         (
             "approval_request",
@@ -271,8 +272,26 @@ async fn an_agent_never_reaches_another_agents_approvals_and_a_disabled_one_asks
             json!({ "title": "A job", "brief": "Do the whole job end to end, please.", "requested_by": "Example person" }),
         ),
     ] {
-        let tried = desk.call(tool, args).await;
-        assert!(is_error(&tried), "{tool}: {tried:?}");
+        let tried = desk
+            .app
+            .call(
+                Call::post(opensecond_api::paths::MCP_ROOM)
+                    .header("authorization", &format!("Bearer {tok}"))
+                    .json(&json!({
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": { "name": tool, "arguments": args }
+                    })),
+            )
+            .await;
+        assert_eq!(tried.status, 403, "{tool}: {}", tried.text);
+        assert_eq!(
+            tried.json()["code"],
+            "agent_disabled",
+            "{tool}: {}",
+            tried.text
+        );
     }
     assert!(desk.slack.posts.lock().unwrap().is_empty());
 }
@@ -650,7 +669,7 @@ async fn an_agents_worker_gets_its_approvals_and_none_of_the_owners_reads() {
     )
     .await;
     let task = desk.app.state.tasks().in_room(desk.room).await.unwrap()[0].id;
-    let token = desk.app.state.worker_tokens().for_task(task).unwrap();
+    let token = desk.app.issue_worker_token(task).await;
     let listed = desk
         .app
         .call(

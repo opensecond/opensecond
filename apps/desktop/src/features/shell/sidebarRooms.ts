@@ -22,12 +22,16 @@ export const isTaskThread = (r: RoomRow): boolean => r.task != null;
 export const isArchived = (r: RoomRow): boolean => r.status === "archived";
 export const isPaused = (r: RoomRow): boolean => r.status === "paused";
 
-/** Open non-thread rooms (Main plus active project rooms in server order). */
-export const openRooms = (rooms: readonly RoomRow[]): RoomRow[] => rooms.filter((r) => !isTaskThread(r) && (r.active || isMain(r)));
+/** Open non-thread, non-direct rooms (Main plus active project channels in server order). */
+export const openRooms = (rooms: readonly RoomRow[]): RoomRow[] =>
+  rooms.filter((r) => !isTaskThread(r) && r.kind !== "direct" && (r.active || isMain(r)));
 
-/** Folded non-thread project rooms (paused/inactive, excluding archived rooms). */
+/** Folded non-thread, non-direct project rooms (paused/inactive, excluding archived rooms). */
 export const foldedRooms = (rooms: readonly RoomRow[]): RoomRow[] =>
-  rooms.filter((r) => !isTaskThread(r) && !r.active && !isMain(r) && !isArchived(r));
+  rooms.filter((r) => !isTaskThread(r) && r.kind !== "direct" && !r.active && !isMain(r) && !isArchived(r));
+
+/** The private 1:1 DM room id of an agent, or null when headless. */
+export const agentDmRoomId = (agent: Pick<AgentRow, "dmRoomId" | "room">): number | null => agent.dmRoomId ?? agent.room ?? null;
 
 /** The external agent a room belongs to: its own room, or any room under it. Null for the person's own rooms. */
 export function roomAgent(
@@ -38,7 +42,7 @@ export function roomAgent(
   let id = roomId;
   for (let hops = 0; id != null && hops < 5; hops += 1) {
     const at = id;
-    const agent = agents?.find((a) => a.id !== MAIN_AGENT_ID && a.room === at);
+    const agent = agents?.find((a) => a.id !== MAIN_AGENT_ID && agentDmRoomId(a) === at);
     if (agent) return agent;
     id = rooms.find((r) => r.id === at)?.parent;
   }
@@ -56,17 +60,20 @@ export function splitAgentRooms(
   const byRoom = new Map<number, AgentRow>();
   for (const agent of agents ?? []) {
     if (agent.id !== MAIN_AGENT_ID) {
-      byRoom.set(agent.room, agent);
+      const dmId = agentDmRoomId(agent);
+      if (dmId != null) {
+        byRoom.set(dmId, agent);
+      }
     }
   }
 
   const owners = new Map(byRoom.size > 0 ? rooms.map((r) => [r.id, roomAgent(r.id, rooms, agents)?.id]) : []);
-  const own: AgentRoom[] = [...byRoom.values()].map((agent) => {
-    const row = rooms.find((r) => r.id === agent.room);
+  const own: AgentRoom[] = [...byRoom.entries()].map(([dmId, agent]) => {
+    const row = rooms.find((r) => r.id === dmId);
     const room: RoomRow = row
       ? { ...row, name: agent.name }
-      : { id: agent.room, name: agent.name, unread: 0, needs: 0, busy: false, active: agent.enabled };
-    const channels = rooms.filter((r) => r.id !== agent.room && owners.get(r.id) === agent.id && !isTaskThread(r) && !isArchived(r));
+      : { id: dmId, name: agent.name, unread: 0, needs: 0, busy: false, active: agent.enabled };
+    const channels = rooms.filter((r) => r.id !== dmId && owners.get(r.id) === agent.id && !isTaskThread(r) && !isArchived(r));
     return { room, agent, channels };
   });
 

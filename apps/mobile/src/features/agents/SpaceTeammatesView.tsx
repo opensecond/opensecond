@@ -182,7 +182,8 @@ export function SpaceTeammatesContent({
                         testID={`teammate-chat-${agent.id}`}
                         onPress={(e) => {
                           e.stopPropagation();
-                          onOpenChat(agent.room);
+                          const dmId = agent.dmRoomId ?? agent.room;
+                          if (dmId != null) onOpenChat(dmId);
                         }}
                         accessibilityRole="button"
                         accessibilityLabel={`Chat with ${agent.name}`}

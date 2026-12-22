@@ -300,6 +300,7 @@ mod tests {
                 rollup: None,
                 pinned: false,
                 proposals: Vec::new(),
+                author_agent_id: None,
                 suggested_replies: Vec::new(),
                 blocks,
             }

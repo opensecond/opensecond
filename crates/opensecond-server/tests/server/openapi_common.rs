@@ -63,6 +63,7 @@ const TASKS_SHARD_PATHS: &[&str] = &[
     paths::THREAD,
     paths::THREAD_MESSAGES,
     paths::THREAD_WORK,
+    "/api/threads/{id}/assign",
     paths::TASK,
     paths::TASKS,
     paths::TASKS_PARSE,
@@ -89,6 +90,7 @@ const AGENTS_SHARD_PATHS: &[&str] = &[
     paths::AGENT_PROVIDER_CLAUDE,
     "/api/agents",
     "/api/agents/{id}",
+    "/api/agents/{id}/dm",
     "/api/agents/{id}/channels",
     "/api/agents/{id}/tools",
     "/api/agents/{id}/accounts",
@@ -317,7 +319,9 @@ fn run_each_once(rows: &[Covered]) {
     }
     let queue = std::sync::Mutex::new(tests);
     let failed = std::sync::Mutex::new(Vec::new());
-    let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let workers = std::thread::available_parallelism()
+        .map_or(4, std::num::NonZero::get)
+        .min(4);
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {

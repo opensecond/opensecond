@@ -1196,6 +1196,48 @@ const COVERED: &[Covered] = &[
         name: "canonical_threads_cover_crud_messages_work_and_rebac",
         test: crate::canonical_threads::canonical_threads_cover_crud_messages_work_and_rebac,
     },
+    Covered {
+        method: "POST",
+        path: "/api/threads/{id}/assign",
+        status: 200,
+        name: "thread_assign_covers_all_documented_statuses",
+        test: crate::task_threads_openapi::thread_assign_covers_all_documented_statuses,
+    },
+    Covered {
+        method: "POST",
+        path: "/api/threads/{id}/assign",
+        status: 400,
+        name: "thread_assign_covers_all_documented_statuses",
+        test: crate::task_threads_openapi::thread_assign_covers_all_documented_statuses,
+    },
+    Covered {
+        method: "POST",
+        path: "/api/threads/{id}/assign",
+        status: 401,
+        name: "thread_assign_covers_all_documented_statuses",
+        test: crate::task_threads_openapi::thread_assign_covers_all_documented_statuses,
+    },
+    Covered {
+        method: "POST",
+        path: "/api/threads/{id}/assign",
+        status: 403,
+        name: "thread_assign_covers_all_documented_statuses",
+        test: crate::task_threads_openapi::thread_assign_covers_all_documented_statuses,
+    },
+    Covered {
+        method: "POST",
+        path: "/api/threads/{id}/assign",
+        status: 404,
+        name: "thread_assign_covers_all_documented_statuses",
+        test: crate::task_threads_openapi::thread_assign_covers_all_documented_statuses,
+    },
+    Covered {
+        method: "POST",
+        path: "/api/threads/{id}/assign",
+        status: 409,
+        name: "thread_assign_covers_all_documented_statuses",
+        test: crate::task_threads_openapi::thread_assign_covers_all_documented_statuses,
+    },
 ];
 
 #[test]

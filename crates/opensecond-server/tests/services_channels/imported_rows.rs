@@ -68,13 +68,13 @@ async fn imported() -> TestApp {
         ),
         format!(
             "INSERT INTO thread_work (room_id, task_id, owner, status, pid, updated, requested, \
-             requested_by, action, decision, parent_thread_id) VALUES \
+             requested_by, action, decision, parent_thread_id, assignee_kind, assignee_agent_id) VALUES \
              (107, 7, '{person}', 'waiting', 3, {ms}, \
               '{{\"at\":\"{AT}\",\"msg\":10,\"room\":2}}', \
-              '{{\"who\":\"Someone\",\"at\":\"{AT}\",\"how\":\"named\"}}', 'Pick a spot', NULL, NULL), \
-             (108, 8, '{assistant}', 'todo', 3, {ms}, NULL, NULL, NULL, NULL, 107), \
+              '{{\"who\":\"Someone\",\"at\":\"{AT}\",\"how\":\"named\"}}', 'Pick a spot', NULL, NULL, 'human', NULL), \
+             (108, 8, '{assistant}', 'todo', 3, {ms}, NULL, NULL, NULL, NULL, 107, 'agent', 'main'), \
              (109, 9, '{person}', 'waiting', 4, {ms}, NULL, NULL, NULL, \
-              '{{\"question\":\"Keep it?\",\"options\":[\"Yes\",\"No\"]}}', NULL)"
+              '{{\"question\":\"Keep it?\",\"options\":[\"Yes\",\"No\"]}}', NULL, 'human', NULL)"
         ),
         "INSERT OR REPLACE INTO thread_work_seq (id, next_task_id) VALUES (1, 10)".to_owned(),
         format!(

@@ -41,8 +41,18 @@ wire_enum! {
     pub enum ScopeLifetime {
         /// A Channel: it has no end and sits directly under its Space.
         Ongoing = "ongoing",
+        /// A 1:1 private DM container bound to one Agent: top-level and always private.
+        Direct = "direct",
         /// A Thread or a Task: it exists to finish something, under a parent Scope.
         Bounded = "bounded",
+    }
+}
+
+impl ScopeLifetime {
+    /// Whether this Scope is a top-level container (`Ongoing` Channel or `Direct` 1:1 DM).
+    #[must_use]
+    pub const fn is_top_level(self) -> bool {
+        matches!(self, Self::Ongoing | Self::Direct)
     }
 }
 
@@ -267,10 +277,16 @@ pub struct ScopeMeta {
 }
 
 impl ScopeMeta {
-    /// Whether this is a Channel.
+    /// Whether this is an ongoing Channel.
     #[must_use]
     pub fn is_ongoing(&self) -> bool {
         self.lifetime == ScopeLifetime::Ongoing
+    }
+
+    /// Whether this is a top-level container (an ongoing Channel or a `direct` 1:1 Agent DM).
+    #[must_use]
+    pub const fn is_top_level(&self) -> bool {
+        self.lifetime.is_top_level()
     }
 }
 
@@ -385,9 +401,9 @@ impl ScopeRefusal {
 ///
 /// # Errors
 ///
-/// [`ScopeRefusal::GuestInChannel`] for a guest in an ongoing Scope.
+/// [`ScopeRefusal::GuestInChannel`] for a guest in a top-level Scope (`Ongoing` or `Direct`).
 pub fn check_role(lifetime: ScopeLifetime, role: ScopeRole) -> Result<(), ScopeRefusal> {
-    if lifetime == ScopeLifetime::Ongoing && role == ScopeRole::ThreadGuest {
+    if lifetime.is_top_level() && role == ScopeRole::ThreadGuest {
         return Err(ScopeRefusal::GuestInChannel);
     }
     Ok(())
@@ -818,7 +834,9 @@ fn collect_node_tuples(
                 rels.parent.clone(),
                 space.clone(),
             ));
-            if node.meta.visibility == Visibility::Public {
+            if node.meta.lifetime == ScopeLifetime::Ongoing
+                && node.meta.visibility == Visibility::Public
+            {
                 adds.push(TupleKey::new(scope.clone(), rels.public_in.clone(), space));
             }
         }
@@ -1089,7 +1107,7 @@ mod tests {
             name: id.to_owned(),
             persona: None,
             principal: "team".to_owned(),
-            room: RoomId::new(100 + home_space),
+            dm_room_id: Some(RoomId::new(100 + home_space)),
             project: None,
             spend_cap: None,
             enabled: true,
@@ -1102,6 +1120,7 @@ mod tests {
             visibility_mode: crate::agents::VisibilityMode::Auto,
             escalation_policy: crate::agents::EscalationPolicy::OneHop,
             escalation_note: None,
+            max_concurrent_threads: crate::agents::DEFAULT_MAX_CONCURRENT_THREADS,
         }
     }
 
@@ -1297,5 +1316,59 @@ mod tests {
         assert!(!scribe_visible.contains(&RoomId::new(1)));
         let stranger = SubjectRef::direct(TYPE_USER, "nobody").unwrap();
         assert_eq!(audience.visible_to(&stranger), Vec::new());
+    }
+
+    #[test]
+    fn direct_dm_rejects_thread_guest_and_never_emits_public_in() {
+        assert!(ScopeLifetime::Ongoing.is_top_level());
+        assert!(ScopeLifetime::Direct.is_top_level());
+        assert!(!ScopeLifetime::Bounded.is_top_level());
+
+        assert_eq!(
+            check_role(ScopeLifetime::Direct, ScopeRole::ThreadGuest),
+            Err(ScopeRefusal::GuestInChannel)
+        );
+        assert_eq!(check_role(ScopeLifetime::Direct, ScopeRole::Member), Ok(()));
+
+        let direct_misconfigured = ScopeNode {
+            meta: ScopeMeta {
+                room: RoomId::new(9),
+                space: SpaceId::PERSONAL,
+                visibility: Visibility::Public,
+                lifetime: ScopeLifetime::Direct,
+                parent: None,
+                task: None,
+            },
+            participants: vec![
+                Participant::Agent(AgentId::MAIN, ScopeRole::Member),
+                Participant::Agent(agent("guest-bot"), ScopeRole::ThreadGuest),
+            ],
+        };
+        let main = Agent::main();
+        let guest_bot = test_agent("guest-bot", 2, PrincipalKind::ExternalPrincipal);
+        let owner = owner_subject().unwrap();
+        let member = SubjectRef::direct(TYPE_USER, "space-member").unwrap();
+        let audience = Audience::build_with_agents(
+            [direct_misconfigured],
+            [
+                (SpaceId::PERSONAL, owner),
+                (SpaceId::PERSONAL, member.clone()),
+            ],
+            [&main, &guest_bot],
+        )
+        .unwrap();
+        // Neither a space member (via public_in) nor a thread_guest may view a Direct DM.
+        assert!(!audience.check(&member, ScopePermission::CanView, RoomId::new(9)));
+        assert!(!audience.check(
+            &agent_scope_subject(&guest_bot.id).unwrap(),
+            ScopePermission::CanView,
+            RoomId::new(9),
+        ));
+        assert!(audience.check(
+            &agent_scope_subject(&main.id).unwrap(),
+            ScopePermission::CanView,
+            RoomId::new(9),
+        ));
+        assert!(!audience.has_guests(RoomId::new(9)));
     }
 }

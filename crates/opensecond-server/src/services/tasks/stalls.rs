@@ -204,7 +204,7 @@ impl TaskService {
                     task.title
                 );
                 self.tell_in_as(
-                    agent.room,
+                    agent.dm_room_id.unwrap_or(opensecond_core::RoomId::MAIN),
                     STALLED,
                     news,
                     Some(key.as_str().to_owned()),

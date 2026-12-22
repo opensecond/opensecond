@@ -309,7 +309,10 @@ export function AgentDetailScreen({ route, navigation }: RootScreenProps<"AgentD
           policies={page.policies}
           busy={busy}
           onToggleEnabled={(enabled) => updateAgent.mutate({ enabled })}
-          onMessage={() => openChat(navigation, { room: page.agent.room })}
+          onMessage={() => {
+            const target = page.agent.dmRoomId ?? page.agent.room;
+            if (target != null) openChat(navigation, { room: target });
+          }}
           onAskChiefAdjust={(prompt) =>
             openChat(navigation, {
               room: chief.room,

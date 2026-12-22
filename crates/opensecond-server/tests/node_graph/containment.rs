@@ -28,7 +28,7 @@ async fn private_and_guest_scopes_never_leak_into_wider_audiences() {
             &Agent {
                 id: AgentId::parse("scribe").unwrap(),
                 name: "Scribe".to_owned(),
-                room: RoomId::MAIN,
+                dm_room_id: Some(RoomId::MAIN),
                 ..Agent::main()
             },
             now,
@@ -189,7 +189,7 @@ async fn seed_cross_space_guest_thread(app: &TestApp, db: &Database) -> (RoomId,
                 id: AgentId::parse("northwind-liaison").unwrap(),
                 name: "Northwind Liaison".to_owned(),
                 principal: "Northwind Corp".to_owned(),
-                room: RoomId::MAIN,
+                dm_room_id: Some(RoomId::MAIN),
                 home_space: northwind.id,
                 principal_kind: AgentPrincipalKind::ExternalPrincipal,
                 ..Agent::main()

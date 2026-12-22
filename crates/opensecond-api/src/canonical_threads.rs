@@ -142,6 +142,65 @@ pub struct ThreadExecutionLease {
     pub live_screen: Option<String>,
 }
 
+/// Accountable assignee kind of a bounded Work Thread (`human` or `agent`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum ThreadAssigneeKind {
+    /// Human owner.
+    Human,
+    /// Configured Agent principal.
+    Agent,
+}
+
+/// Request body for `POST /api/threads/{id}/assign`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct AssignThreadRequest {
+    /// Target assignee kind (`human` or `agent`).
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub assignee_kind: ThreadAssigneeKind,
+    /// Target Agent id (required when `assigneeKind == "agent"`, must be absent for `"human"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub assignee_agent_id: Option<crate::ids::ConfiguredAgentId>,
+    /// Invite a cross-Space Agent as an isolated `thread_guest` when `true`.
+    #[serde(default)]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub guest: bool,
+    /// Optional concise handoff note recorded on the Thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 4_000)))]
+    pub handoff_note: Option<String>,
+    /// Optional worktree transfer hint for coding sessions.
+    #[serde(default)]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub transfer_worktree: bool,
+}
+
+/// Response body for `POST /api/threads/{id}/assign`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AssignThreadResponse {
+    /// Bounded Thread room id.
+    pub thread_id: RoomId,
+    /// Resulting assignee kind (`human` or `agent`).
+    pub assignee_kind: ThreadAssigneeKind,
+    /// Resulting assigned Agent id, when `assigneeKind == "agent"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee_agent_id: Option<crate::ids::ConfiguredAgentId>,
+    /// Previous assigned Agent id, when one existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_agent_id: Option<crate::ids::ConfiguredAgentId>,
+    /// Newly minted monotonic fence token after reassignment.
+    pub fence_token: u64,
+    /// Number of open approvals bound to the superseded fence token that were withdrawn.
+    pub withdrawn_approvals: u64,
+}
+
 /// Canonical summary row returned by `GET /api/threads` and flattened into [`ThreadDetail`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -189,6 +248,15 @@ pub struct ThreadSummary {
     /// Owning configured agent id, when not the default coordinator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
+    /// Explicit assignee kind (`human` or `agent`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee_kind: Option<ThreadAssigneeKind>,
+    /// Explicit assigned Agent id, when `assigneeKind == "agent"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee_agent_id: Option<crate::ids::ConfiguredAgentId>,
+    /// Current monotonic lease fence token on this Thread's work facet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fence_token: Option<u64>,
     /// Whether the owner starred/pinned this thread.
     #[serde(default, skip_serializing_if = "is_false")]
     pub pinned: bool,

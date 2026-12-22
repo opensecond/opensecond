@@ -266,7 +266,6 @@ async fn a_task_on_a_gemini_model_runs_on_the_acp_agent_with_the_worker_tools() 
     let (open, prompt) = wire.start("session/new", NEON).await;
 
     // The worker endpoint, with the task's token and flat schemas, over the protocol only.
-    let token = app.state.worker_tokens().for_task(task).unwrap();
     let server = &open["mcpServers"][0];
     assert!(
         server["url"].as_str().unwrap().ends_with(WORKER),
@@ -274,11 +273,22 @@ async fn a_task_on_a_gemini_model_runs_on_the_acp_agent_with_the_worker_tools() 
     );
     let headers = server["headers"].as_array().unwrap();
     assert!(headers.contains(&json!({ "name": "x-opensecond-schemas", "value": "flat" })));
-    assert!(headers.contains(
-        &json!({ "name": "Authorization", "value": format!("Bearer {}", token.as_str()) })
-    ));
+    let auth_value = headers
+        .iter()
+        .find(|h| h["name"] == "Authorization")
+        .and_then(|h| h["value"].as_str())
+        .expect("Authorization header");
+    let token = auth_value
+        .strip_prefix("Bearer ")
+        .expect("Bearer token prefix");
+    let resolved = app
+        .state
+        .execution_tokens()
+        .resolve(token, opensecond_core::execution::EndpointKind::Worker)
+        .expect("worker token resolves");
+    assert_eq!(resolved.task_id, Some(task));
     assert!(
-        !wire.launch.args.iter().any(|a| a.contains(token.as_str())),
+        !wire.launch.args.iter().any(|a| a.contains(token)),
         "the token stays off the command line"
     );
     let rules = open["_meta"]["antigravity"]["systemPrompt"]["append"]
@@ -306,7 +316,7 @@ async fn a_task_on_a_gemini_model_runs_on_the_acp_agent_with_the_worker_tools() 
     let listed = app
         .call(
             Call::post(WORKER)
-                .header("authorization", &format!("Bearer {}", token.as_str()))
+                .header("authorization", &format!("Bearer {token}"))
                 .header("x-opensecond-schemas", "flat")
                 .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })),
         )

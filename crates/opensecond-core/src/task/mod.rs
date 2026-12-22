@@ -205,6 +205,66 @@ impl Status {
     }
 }
 
+/// Explicit accountable assignee of a bounded Work Thread (DRI), bijectively locked to legacy
+/// [`Owner`] (`human` <-> `owner`, `agent` <-> `assistant`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ThreadAssignee {
+    /// Owned directly by the human owner.
+    Human,
+    /// Assigned to a configured Agent principal.
+    Agent(crate::agents::AgentId),
+}
+
+impl ThreadAssignee {
+    /// Wire/storage value for `thread_work.assignee_kind`.
+    #[must_use]
+    pub const fn kind_str(&self) -> &'static str {
+        match self {
+            Self::Human => "human",
+            Self::Agent(_) => "agent",
+        }
+    }
+
+    /// Assigned Agent id, or `None` when human-owned.
+    #[must_use]
+    pub fn agent_id(&self) -> Option<&crate::agents::AgentId> {
+        match self {
+            Self::Human => None,
+            Self::Agent(id) => Some(id),
+        }
+    }
+
+    /// Bijective legacy [`Owner`] projection (`human -> owner`, `agent -> assistant`).
+    #[must_use]
+    pub const fn legacy_owner(&self) -> Owner {
+        match self {
+            Self::Human => Owner::Person,
+            Self::Agent(_) => Owner::Assistant,
+        }
+    }
+
+    /// Parses `(assignee_kind, assignee_agent_id, owner)` enforcing the strict bijection.
+    ///
+    /// # Errors
+    ///
+    /// Returns a descriptive error string when the triple violates the bijection or contains an
+    /// invalid agent id.
+    pub fn parse(kind: &str, agent_id: Option<&str>, owner: Owner) -> Result<Self, String> {
+        match (kind, agent_id, owner) {
+            ("human", None, Owner::Person) => Ok(Self::Human),
+            ("agent", Some(raw), Owner::Assistant) => {
+                let parsed = crate::agents::AgentId::parse(raw)
+                    .map_err(|err| format!("invalid assignee_agent_id `{raw}`: {err}"))?;
+                Ok(Self::Agent(parsed))
+            }
+            _ => Err(format!(
+                "thread_work assignee bijection violated: kind={kind:?}, agent_id={agent_id:?}, owner={}",
+                owner.as_str()
+            )),
+        }
+    }
+}
+
 /// Whose a task is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Owner {
@@ -481,6 +541,10 @@ pub struct Task {
     pub space: Option<SpaceId>,
     /// The Channel (room) it was made in or moved to, when it has one.
     pub room: Option<RoomId>,
+    /// Assigned Agent principal (`Some` iff `owner == Owner::Assistant`).
+    pub assignee_agent_id: Option<crate::agents::AgentId>,
+    /// Monotonic execution lease fence token for this Thread (starts at `1`).
+    pub fence_token: u64,
 }
 
 impl Task {
@@ -488,6 +552,16 @@ impl Task {
     #[must_use]
     pub fn key(&self) -> String {
         self.id.key()
+    }
+
+    /// Explicit accountable assignee derived from `owner` and `assignee_agent_id`.
+    #[must_use]
+    pub fn assignee(&self) -> ThreadAssignee {
+        match (self.owner, &self.assignee_agent_id) {
+            (Owner::Assistant, Some(id)) => ThreadAssignee::Agent(id.clone()),
+            (Owner::Assistant, None) => ThreadAssignee::Agent(crate::agents::AgentId::MAIN),
+            (Owner::Person, _) => ThreadAssignee::Human,
+        }
     }
 
     /// Its deadline as it counts, when it has its own: the day and whether it is hard.
@@ -829,6 +903,8 @@ pub(crate) mod tests {
             verified_requester: None,
             space: None,
             room: None,
+            assignee_agent_id: Some(crate::agents::AgentId::MAIN),
+            fence_token: 1,
         }
     }
 

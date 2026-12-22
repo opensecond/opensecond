@@ -75,6 +75,8 @@ export interface ChatMsg {
   pinned?: boolean | null;
   /** Tasks the assistant proposed with this answer: cards to start or set aside. */
   proposals?: TaskProposal[] | null;
+  /** Originating Agent principal id for multi-agent attribution. */
+  authorAgentId?: string | null;
   /** One-tap answers offered with this answer; shown only while it is the room's latest message. */
   suggestedReplies?: SuggestedReply[] | null;
 }

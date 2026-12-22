@@ -229,6 +229,9 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     );
     state.seed_pools().await?;
     state.migrate_compute().await?;
+    if let Err(err) = state.execution_tokens().hydrate_from_db().await {
+        tracing::warn!(%err, "failed to hydrate execution token leases");
+    }
     state.plugins().boot().await?;
     let bridging = bridge.map(|bridge| {
         let stopping = state.stopping().clone();

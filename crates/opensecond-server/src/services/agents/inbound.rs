@@ -117,7 +117,10 @@ impl AgentConversations {
             return Ok(skipped("not for the agent: no mention, not its thread"));
         }
         let verified = verified_sender(kind, message);
-        self.deliver(agent.room, channel_text(kind, message, in_thread), verified)
+        let dm_room = agent
+            .dm_room_id
+            .ok_or_else(|| InboundError::NoAgent(format!("agent '{}' has no DM room", agent.id)))?;
+        self.deliver(dm_room, channel_text(kind, message, in_thread), verified)
             .await?;
         // Remembered once the message is taken (a turn, or waiting), so a failed one leaves
         // no thread behind.
@@ -162,7 +165,10 @@ impl AgentConversations {
         if !agent.enabled {
             return Ok(skipped("the agent is disabled"));
         }
-        self.deliver(agent.room, note_text(note), None).await?;
+        let dm_room = agent
+            .dm_room_id
+            .ok_or_else(|| InboundError::NoAgent(format!("agent '{}' has no DM room", agent.id)))?;
+        self.deliver(dm_room, note_text(note), None).await?;
         Ok(InboundReply {
             turn: true,
             skipped: None,

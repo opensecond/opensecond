@@ -25,7 +25,7 @@ pub(crate) async fn agent_in_own_room(db: &Database, id: &str) -> Agent {
         name: "Example helper".to_owned(),
         persona: Some("You help the example team.".to_owned()),
         principal: "Example Ltd".to_owned(),
-        room: room.id,
+        dm_room_id: Some(room.id),
         home_space: SpaceId::PERSONAL,
         principal_kind: PrincipalKind::InternalSpecialist,
         project: None,
@@ -41,6 +41,7 @@ pub(crate) async fn agent_in_own_room(db: &Database, id: &str) -> Agent {
         visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
         escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
         escalation_note: None,
+        max_concurrent_threads: 4,
     };
     db.agents().create(&agent, at(0)).await.unwrap();
     agent
@@ -69,7 +70,10 @@ async fn the_default_agent_is_there_from_the_start() {
         agents.get(&AgentId::MAIN).await.unwrap(),
         Some(Agent::main())
     );
-    assert_eq!(agents.by_room(RoomId::MAIN).await.unwrap(), Agent::main());
+    assert_eq!(
+        agents.by_dm_room(RoomId::MAIN).await.unwrap(),
+        Some(Agent::main())
+    );
     assert!(matches!(
         agents.delete(&AgentId::MAIN).await,
         Err(AgentStoreError::Invalid(AgentError::DefaultAgent(_)))
@@ -82,12 +86,15 @@ async fn an_agent_is_made_changed_and_deleted() {
     let agents = db.agents();
     let mut agent = agent_in_own_room(&db, "client-a").await;
     assert_eq!(agents.get(&agent.id).await.unwrap(), Some(agent.clone()));
-    assert_eq!(agents.by_room(agent.room).await.unwrap(), agent);
+    assert_eq!(
+        agents.by_dm_room(agent.dm_room_id.unwrap()).await.unwrap(),
+        Some(agent.clone())
+    );
     let other_room = db.rooms().create("Room 3", at(0)).await.unwrap();
     assert_eq!(
-        agents.by_room(other_room.id).await.unwrap().id,
-        AgentId::MAIN,
-        "a room no agent owns is the default agent's"
+        agents.by_dm_room(other_room.id).await.unwrap(),
+        None,
+        "a room no agent owns has no dm_room_id owner"
     );
     let listed = agents.list().await.unwrap();
     assert_eq!(listed[0].id, AgentId::MAIN);
@@ -120,18 +127,18 @@ async fn rooms_and_projects_are_checked() {
         agents.create(&second, at(1)).await,
         Err(AgentStoreError::RoomTaken { agent, .. }) if agent == first.id
     ));
-    second.room = RoomId::new(99);
+    second.dm_room_id = Some(RoomId::new(99));
     assert!(matches!(
         agents.create(&second, at(1)).await,
         Err(AgentStoreError::NoRoom(_))
     ));
-    second.room = db.rooms().create("Room 3", at(0)).await.unwrap().id;
+    second.dm_room_id = Some(db.rooms().create("Room 3", at(0)).await.unwrap().id);
     second.project = Some(opensecond_core::task::ProjectId::new(42));
     assert!(matches!(
         agents.create(&second, at(1)).await,
         Err(AgentStoreError::NoProject(_))
     ));
-    second.room = RoomId::MAIN;
+    second.dm_room_id = Some(RoomId::MAIN);
     second.project = None;
     assert!(matches!(
         agents.create(&second, at(1)).await,
@@ -478,7 +485,7 @@ async fn an_agent_made_with_a_room_of_its_own_gets_one() {
         name: "Example desk".to_owned(),
         persona: None,
         principal: "Example Ltd".to_owned(),
-        room: RoomId::MAIN,
+        dm_room_id: Some(RoomId::MAIN),
         home_space: SpaceId::PERSONAL,
         principal_kind: PrincipalKind::InternalSpecialist,
         project: None,
@@ -491,11 +498,14 @@ async fn an_agent_made_with_a_room_of_its_own_gets_one() {
         visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
         escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
         escalation_note: None,
+        max_concurrent_threads: 4,
     };
     let made = agents.create_in_new_room(&asked, at(0)).await.unwrap();
-    assert_ne!(made.room, RoomId::MAIN);
-    let room = db.rooms().get(made.room).await.unwrap().unwrap();
+    let made_room = made.dm_room_id.unwrap();
+    assert_ne!(made_room, RoomId::MAIN);
+    let room = db.rooms().get(made_room).await.unwrap().unwrap();
     assert_eq!(room.name, "Example desk");
+    assert_eq!(room.parent, None);
     assert_eq!(agents.get(&made.id).await.unwrap(), Some(made.clone()));
     let rooms_before = db.rooms().list().await.unwrap().len();
     assert!(matches!(
@@ -523,12 +533,13 @@ async fn an_agent_that_did_anything_is_kept_and_its_empty_room_goes_with_it() {
     let (_dir, db) = database().await;
     let agents = db.agents();
     let busy = agent_in_own_room(&db, "client-a").await;
+    let busy_room = busy.dm_room_id.unwrap();
     let task = db
         .tasks()
         .create(
             opensecond_db::NewTask {
                 title: "Its job".to_owned(),
-                room: Some(busy.room),
+                room: Some(busy_room),
                 ..opensecond_db::NewTask::default()
             },
             opensecond_core::task::Who::Assistant,
@@ -536,16 +547,17 @@ async fn an_agent_that_did_anything_is_kept_and_its_empty_room_goes_with_it() {
         )
         .await
         .unwrap();
-    assert_eq!(db.tasks().room_of(task.id).await.unwrap(), Some(busy.room));
+    assert_eq!(db.tasks().room_of(task.id).await.unwrap(), Some(busy_room));
     assert!(matches!(
         agents.delete(&busy.id).await,
         Err(AgentStoreError::HasTasks(_))
     ));
     let talked = agent_in_own_room(&db, "client-b").await;
+    let talked_room = talked.dm_room_id.unwrap();
     db.messages()
         .append(
             opensecond_core::message::NewMessage {
-                room: talked.room,
+                room: talked_room,
                 author: opensecond_core::message::Author::Event,
                 text: "[Slack] Example person: hello".to_owned(),
                 reply_to: None,
@@ -568,13 +580,11 @@ async fn an_agent_that_did_anything_is_kept_and_its_empty_room_goes_with_it() {
         )
         .await
         .unwrap();
+    let idle_room = idle.dm_room_id.unwrap();
     assert!(agents.delete(&idle.id).await.unwrap());
-    assert_eq!(
-        db.rooms().get(idle.room).await.unwrap(),
-        None,
-        "the room made with it goes with it, never to the owner"
-    );
-    assert!(db.rooms().get(busy.room).await.unwrap().is_some());
+    // Decoupled DM rooms persist independently (FK ON DELETE SET NULL) instead of being deleted.
+    assert!(db.rooms().get(idle_room).await.unwrap().is_some());
+    assert!(db.rooms().get(busy_room).await.unwrap().is_some());
 }
 
 #[tokio::test]
@@ -582,9 +592,10 @@ async fn an_agent_given_an_existing_room_leaves_it_as_it_was() {
     let (_dir, db) = database().await;
     let agents = db.agents();
     let given = agent_in_own_room(&db, "client-a").await;
+    let given_room = given.dm_room_id.unwrap();
     assert!(agents.delete(&given.id).await.unwrap());
     assert!(
-        db.rooms().get(given.room).await.unwrap().is_some(),
+        db.rooms().get(given_room).await.unwrap().is_some(),
         "a room it was given, not made with it"
     );
     let mut moved = agents
@@ -597,12 +608,12 @@ async fn an_agent_given_an_existing_room_leaves_it_as_it_was() {
         )
         .await
         .unwrap();
-    let made = moved.room;
-    moved.room = given.room;
+    let made = moved.dm_room_id.unwrap();
+    moved.dm_room_id = Some(given_room);
     agents.update(&moved, at(2)).await.unwrap();
     assert!(agents.delete(&moved.id).await.unwrap());
     assert!(
-        db.rooms().get(given.room).await.unwrap().is_some(),
+        db.rooms().get(given_room).await.unwrap().is_some(),
         "moved to a room it was given"
     );
     assert!(db.rooms().get(made).await.unwrap().is_some());
@@ -613,11 +624,12 @@ async fn a_subtask_and_a_finding_of_an_agents_task_are_the_agents() {
     let (_dir, db) = database().await;
     let agent = agent_in_own_room(&db, "client-a").await;
     let tasks = db.tasks();
+    let agent_room = agent.dm_room_id.unwrap();
     let scan = tasks
         .create(
             opensecond_db::NewTask {
                 title: "Its scan".to_owned(),
-                room: Some(agent.room),
+                room: Some(agent_room),
                 ..opensecond_db::NewTask::default()
             },
             opensecond_core::task::Who::Assistant,
@@ -641,7 +653,7 @@ async fn a_subtask_and_a_finding_of_an_agents_task_are_the_agents() {
             .unwrap();
         assert_eq!(
             tasks.room_of(kid.id).await.unwrap(),
-            Some(agent.room),
+            Some(agent_room),
             "finding: {finding}"
         );
     }
@@ -683,7 +695,7 @@ fn scoped_agent(
         name: name.to_owned(),
         persona: None,
         principal: principal.to_owned(),
-        room: RoomId::MAIN,
+        dm_room_id: None,
         home_space,
         principal_kind,
         project: None,
@@ -696,6 +708,7 @@ fn scoped_agent(
         visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
         escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
         escalation_note: None,
+        max_concurrent_threads: 4,
     }
 }
 
@@ -754,7 +767,7 @@ async fn assert_invalid_scoped_agent_writes(db: &Database, eng_lead: &Agent, nor
                 &Agent {
                     id: AgentId::parse("mismatch").unwrap(),
                     name: "Mismatch".to_owned(),
-                    room: personal_room.id,
+                    dm_room_id: Some(personal_room.id),
                     ..eng_lead.clone()
                 },
                 at(6),
@@ -811,7 +824,7 @@ async fn space_scoped_agents_enforce_home_space_and_principal_kind() {
         .unwrap();
     assert_eq!(
         db.scopes()
-            .meta(eng_lead.room)
+            .meta(eng_lead.dm_room_id.unwrap())
             .await
             .unwrap()
             .unwrap()

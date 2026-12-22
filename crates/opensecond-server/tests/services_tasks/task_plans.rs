@@ -90,13 +90,13 @@ async fn as_room(
     name: &str,
     arguments: Value,
 ) -> CallToolResult {
-    let token = app.state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let token = app.issue_room_token(RoomId::MAIN).await;
     call(app, ROOM_PATH, token.as_str(), session, name, arguments).await
 }
 
 /// A tool call as `task`'s worker.
 async fn as_worker(app: &TestApp, task: TaskId, name: &str, arguments: Value) -> CallToolResult {
-    let token = app.state.worker_tokens().for_task(task).unwrap();
+    let token = app.issue_worker_token(task).await;
     call(app, "/mcp/worker", token.as_str(), None, name, arguments).await
 }
 

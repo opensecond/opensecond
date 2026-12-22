@@ -248,10 +248,8 @@ async fn hut_worker_refuses_offline_wakes_on_reconnect_and_uses_mcp_hut() {
     // `/mcp/hut` for a task thread room exposes worker tools (task_note, task_done, send_file)
     // scoped to `ctx.worker == Some(task)`.
     let hut_token = app
-        .state
-        .hut_tokens()
-        .issue(RoomId::new(branched.room.get()), "box")
-        .unwrap();
+        .issue_hut_token(RoomId::new(branched.room.get()), "box")
+        .await;
     let bearer = format!("Bearer {}", hut_token.as_str());
     let list_rpc: RpcResponse = app
         .call(

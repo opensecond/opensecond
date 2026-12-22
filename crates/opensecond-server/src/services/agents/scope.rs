@@ -39,29 +39,9 @@ pub enum TaskOwner {
     Orphaned,
 }
 
-/// Maximum ancestor hops inspected when checking for an external requester on a task.
-const MAX_REQUESTER_ANCESTOR_HOPS: usize = 8;
-
-/// Whether `start` or one of its ancestors records an external requester (`requested_by` or
-/// `verified_requester`), indicating the task originated from a configured agent channel.
-async fn has_external_requester(tasks: &TaskStore, start: TaskId) -> Result<bool, DbError> {
-    let mut current = Some(start);
-    for _ in 0..=MAX_REQUESTER_ANCESTOR_HOPS {
-        let Some(id) = current else {
-            return Ok(false);
-        };
-        let Some(task) = tasks.get(id).await? else {
-            return Ok(false);
-        };
-        if task.requested_by.is_some() || task.verified_requester.is_some() {
-            return Ok(true);
-        }
-        current = task.parent;
-    }
-    Ok(false)
-}
-
-/// Whose the task `task` is.
+/// Resolves whose `task` is directly from `thread_work.assignee_agent_id` (no room lookup, no
+/// 8-hop requester walk). Fails closed to [`TaskOwner::Orphaned`] for `legacy-orphaned` or missing
+/// specialist records.
 ///
 /// # Errors
 ///
@@ -71,17 +51,22 @@ pub async fn task_owner(
     agents: &AgentStore,
     task: TaskId,
 ) -> Result<TaskOwner, DbError> {
-    let Some(room) = tasks.room_of(task).await? else {
-        return Ok(TaskOwner::Owner);
-    };
-    let agent = agents.by_room(room).await?;
-    if !agent.id.is_main() {
-        return Ok(TaskOwner::Agent(Box::new(agent)));
+    match tasks.assignee_of_task(task).await? {
+        Some((_, opensecond_core::task::ThreadAssignee::Human)) | None => Ok(TaskOwner::Owner),
+        Some((_, opensecond_core::task::ThreadAssignee::Agent(id))) if id.is_main() => {
+            Ok(TaskOwner::Owner)
+        }
+        Some((_, opensecond_core::task::ThreadAssignee::Agent(id)))
+            if id.as_str() == "legacy-orphaned" =>
+        {
+            Ok(TaskOwner::Orphaned)
+        }
+        Some((_, opensecond_core::task::ThreadAssignee::Agent(id))) => match agents.get(&id).await?
+        {
+            Some(agent) => Ok(TaskOwner::Agent(Box::new(agent))),
+            None => Ok(TaskOwner::Orphaned),
+        },
     }
-    if tasks.space_of_room(room).await?.is_none() || has_external_requester(tasks, task).await? {
-        return Ok(TaskOwner::Orphaned);
-    }
-    Ok(TaskOwner::Owner)
 }
 
 /// The agent `id`'s own folder in `data_dir`.
@@ -147,13 +132,15 @@ impl AgentRoots {
             tracing::warn!(agent = %agent.id, %error, "an agent's folder couldn't be made");
         }
         let mut roots = vec![folder];
-        roots.extend(
-            self.tasks
-                .in_room(agent.room, ROOT_TASKS)
-                .await?
-                .iter()
-                .map(|task| self.work_dir.join(task.key())),
-        );
+        if let Some(dm_room) = agent.dm_room_id {
+            roots.extend(
+                self.tasks
+                    .in_room(dm_room, ROOT_TASKS)
+                    .await?
+                    .iter()
+                    .map(|task| self.work_dir.join(task.key())),
+            );
+        }
         Ok(roots)
     }
 }

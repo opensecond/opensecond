@@ -465,7 +465,53 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         )
         .await
         .unwrap();
-    let worker_tok = h.state.worker_tokens().for_task(scope_task.id).unwrap();
+    let worker_tok = {
+        let db = Database::connect(
+            &DatabaseUrl::from_path(&h.dir.path().join("opensecond.db")).unwrap(),
+        )
+        .await
+        .unwrap();
+        let (room_id, assignee) = db
+            .tasks()
+            .assignee_of_task(scope_task.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let actor_agent_id = match assignee {
+            opensecond_core::task::ThreadAssignee::Agent(id) => id,
+            opensecond_core::task::ThreadAssignee::Human => opensecond_core::agents::AgentId::MAIN,
+        };
+        let fence_token = db
+            .tasks()
+            .fence_token_of_task(scope_task.id)
+            .await
+            .unwrap()
+            .unwrap_or(1);
+        h.state
+            .execution_tokens()
+            .issue_in_memory(
+                opensecond_core::execution::ExecutionIdentity {
+                    actor_agent_id: actor_agent_id.clone(),
+                    space_id: opensecond_core::SpaceId::PERSONAL,
+                    scope_id: room_id,
+                    thread_id: Some(room_id),
+                    run_id: None,
+                    session_id: None,
+                    runtime_kind: opensecond_core::execution::RuntimeKind::GuardedWorker,
+                    policy: opensecond_core::execution::ExecutionPolicy::Guarded,
+                    lane: opensecond_core::execution::ExecutionLaneKey::ThreadWork {
+                        thread_id: room_id,
+                        agent_id: actor_agent_id,
+                    },
+                    fence_token,
+                    delegation: None,
+                },
+                opensecond_core::execution::EndpointKind::Worker,
+                Some(scope_task.id),
+                None,
+            )
+            .unwrap()
+    };
     let worker_bearer = format!("Bearer {}", worker_tok.as_str());
     let worker_list: ToolsList = serde_json::from_value(
         mcp_call_at(
@@ -593,8 +639,28 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
 
         let room_tok = disabled
             .state
-            .agent_tokens()
-            .for_room(RoomId::MAIN)
+            .execution_tokens()
+            .issue_or_reuse_chat(
+                opensecond_core::execution::ExecutionIdentity {
+                    actor_agent_id: opensecond_core::agents::AgentId::MAIN,
+                    space_id: opensecond_core::SpaceId::PERSONAL,
+                    scope_id: RoomId::MAIN,
+                    thread_id: Some(RoomId::MAIN),
+                    run_id: None,
+                    session_id: None,
+                    runtime_kind: opensecond_core::execution::RuntimeKind::ChatTurn,
+                    policy: opensecond_core::execution::ExecutionPolicy::Interactive,
+                    lane: opensecond_server::services::agent_turns::direct_dm_lane(
+                        RoomId::MAIN,
+                        opensecond_core::agents::AgentId::MAIN,
+                    ),
+                    fence_token: 1,
+                    delegation: None,
+                },
+                opensecond_core::execution::EndpointKind::Room,
+                None,
+                None,
+            )
             .unwrap();
         let room_bearer = format!("Bearer {}", room_tok.as_str());
         let list_val = mcp_call_at(
@@ -893,8 +959,28 @@ async fn health_plugin_e2e_separation_walks_hooks_mcp_and_sse() {
     let room_bearer = format!(
         "Bearer {}",
         h.state
-            .agent_tokens()
-            .for_room(RoomId::MAIN)
+            .execution_tokens()
+            .issue_or_reuse_chat(
+                opensecond_core::execution::ExecutionIdentity {
+                    actor_agent_id: opensecond_core::agents::AgentId::MAIN,
+                    space_id: opensecond_core::SpaceId::PERSONAL,
+                    scope_id: RoomId::MAIN,
+                    thread_id: Some(RoomId::MAIN),
+                    run_id: None,
+                    session_id: None,
+                    runtime_kind: opensecond_core::execution::RuntimeKind::ChatTurn,
+                    policy: opensecond_core::execution::ExecutionPolicy::Interactive,
+                    lane: opensecond_server::services::agent_turns::direct_dm_lane(
+                        RoomId::MAIN,
+                        opensecond_core::agents::AgentId::MAIN,
+                    ),
+                    fence_token: 1,
+                    delegation: None,
+                },
+                opensecond_core::execution::EndpointKind::Room,
+                None,
+                None,
+            )
             .unwrap()
             .as_str()
     );
@@ -949,8 +1035,28 @@ async fn dark_plugin_e2e_privacy_isolation_routing_policy_and_zero_tools() {
     let room_bearer = format!(
         "Bearer {}",
         h.state
-            .agent_tokens()
-            .for_room(RoomId::MAIN)
+            .execution_tokens()
+            .issue_or_reuse_chat(
+                opensecond_core::execution::ExecutionIdentity {
+                    actor_agent_id: opensecond_core::agents::AgentId::MAIN,
+                    space_id: opensecond_core::SpaceId::PERSONAL,
+                    scope_id: RoomId::MAIN,
+                    thread_id: Some(RoomId::MAIN),
+                    run_id: None,
+                    session_id: None,
+                    runtime_kind: opensecond_core::execution::RuntimeKind::ChatTurn,
+                    policy: opensecond_core::execution::ExecutionPolicy::Interactive,
+                    lane: opensecond_server::services::agent_turns::direct_dm_lane(
+                        RoomId::MAIN,
+                        opensecond_core::agents::AgentId::MAIN,
+                    ),
+                    fence_token: 1,
+                    delegation: None,
+                },
+                opensecond_core::execution::EndpointKind::Room,
+                None,
+                None,
+            )
             .unwrap()
             .as_str()
     );

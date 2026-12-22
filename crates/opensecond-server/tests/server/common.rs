@@ -912,9 +912,222 @@ impl Assistant for Scripted {
 const MCP: &str = opensecond_api::paths::MCP_ROOM;
 
 impl TestApp {
+    /// Issues a scoped chat-turn bearer token bound to `room`'s actual agent, space, and fence.
+    pub(crate) async fn issue_room_token(&self, room: RoomId) -> opensecond_core::Token {
+        use opensecond_core::agents::AgentId;
+        use opensecond_core::execution::{
+            EndpointKind, ExecutionIdentity, ExecutionLaneKey, ExecutionPolicy, RuntimeKind,
+        };
+        use opensecond_core::task::ThreadAssignee;
+        let db = Database::connect(&self.url).await.unwrap();
+        let space_id = db
+            .tasks()
+            .space_of_room(room)
+            .await
+            .unwrap()
+            .unwrap_or(opensecond_core::SpaceId::PERSONAL);
+        let dm_agent = db.agents().by_dm_room(room).await.unwrap();
+        let task_id = db.rooms().get(room).await.unwrap().and_then(|r| r.task);
+        let assignee = match task_id {
+            Some(tid) => db
+                .tasks()
+                .assignee_of_task(tid)
+                .await
+                .unwrap()
+                .map(|(_, a)| a),
+            None => None,
+        };
+        let fence_opt = db.tasks().fence_token_of(room).await.unwrap();
+        let thread_id = fence_opt.map(|_| room);
+        let fence_token = fence_opt.unwrap_or(1);
+        let (actor_agent_id, lane) = if room == RoomId::MAIN {
+            (
+                AgentId::MAIN,
+                opensecond_server::services::agent_turns::direct_dm_lane(
+                    RoomId::MAIN,
+                    AgentId::MAIN,
+                ),
+            )
+        } else if let Some(agent) = dm_agent {
+            let id = agent.id;
+            (
+                id.clone(),
+                opensecond_server::services::agent_turns::direct_dm_lane(room, id),
+            )
+        } else if task_id.is_some() {
+            let id = match assignee {
+                Some(ThreadAssignee::Agent(id)) => id,
+                Some(ThreadAssignee::Human) | None => AgentId::MAIN,
+            };
+            (
+                id.clone(),
+                ExecutionLaneKey::ThreadWork {
+                    thread_id: room,
+                    agent_id: id,
+                },
+            )
+        } else {
+            (
+                AgentId::MAIN,
+                ExecutionLaneKey::Channel {
+                    scope_id: room,
+                    agent_id: AgentId::MAIN,
+                },
+            )
+        };
+        self.state
+            .execution_tokens()
+            .issue_or_reuse_chat(
+                ExecutionIdentity {
+                    actor_agent_id,
+                    space_id,
+                    scope_id: room,
+                    thread_id,
+                    run_id: None,
+                    session_id: None,
+                    runtime_kind: RuntimeKind::ChatTurn,
+                    policy: ExecutionPolicy::Interactive,
+                    lane,
+                    fence_token,
+                    delegation: None,
+                },
+                EndpointKind::Room,
+                task_id,
+                None,
+            )
+            .unwrap()
+    }
+
+    /// Issues a scoped `/mcp/hut` bearer token bound to `room` and `machine`.
+    pub(crate) async fn issue_hut_token(
+        &self,
+        room: RoomId,
+        machine: &str,
+    ) -> opensecond_core::Token {
+        use opensecond_core::agents::AgentId;
+        use opensecond_core::execution::{
+            EndpointKind, ExecutionIdentity, ExecutionLaneKey, ExecutionPolicy, RuntimeKind,
+        };
+        use opensecond_core::task::ThreadAssignee;
+        let db = Database::connect(&self.url).await.unwrap();
+        let space_id = db
+            .tasks()
+            .space_of_room(room)
+            .await
+            .unwrap()
+            .unwrap_or(opensecond_core::SpaceId::PERSONAL);
+        let dm_agent = db.agents().by_dm_room(room).await.unwrap();
+        let task_id = db.rooms().get(room).await.unwrap().and_then(|r| r.task);
+        let actor_agent_id = if let Some(agent) = dm_agent {
+            agent.id
+        } else if let Some(tid) = task_id {
+            match db
+                .tasks()
+                .assignee_of_task(tid)
+                .await
+                .unwrap()
+                .map(|(_, a)| a)
+            {
+                Some(ThreadAssignee::Agent(id)) => id,
+                Some(ThreadAssignee::Human) | None => AgentId::MAIN,
+            }
+        } else {
+            AgentId::MAIN
+        };
+        let fence_token = db.tasks().fence_token_of(room).await.unwrap().unwrap_or(1);
+        let lane = if task_id.is_some() {
+            ExecutionLaneKey::ThreadWork {
+                thread_id: room,
+                agent_id: actor_agent_id.clone(),
+            }
+        } else {
+            opensecond_server::services::agent_turns::direct_dm_lane(room, actor_agent_id.clone())
+        };
+        self.state
+            .execution_tokens()
+            .issue_or_reuse_chat(
+                ExecutionIdentity {
+                    actor_agent_id,
+                    space_id,
+                    scope_id: room,
+                    thread_id: Some(room),
+                    run_id: None,
+                    session_id: None,
+                    runtime_kind: RuntimeKind::ChatTurn,
+                    policy: ExecutionPolicy::Interactive,
+                    lane,
+                    fence_token,
+                    delegation: None,
+                },
+                EndpointKind::Hut,
+                task_id,
+                Some(machine.to_owned()),
+            )
+            .unwrap()
+    }
+
+    /// Issues an ephemeral `/mcp/worker` bearer token bound to `task`'s room, agent, and fence.
+    pub(crate) async fn issue_worker_token(
+        &self,
+        task: opensecond_core::task::TaskId,
+    ) -> opensecond_core::Token {
+        use opensecond_core::agents::AgentId;
+        use opensecond_core::execution::{
+            EndpointKind, ExecutionIdentity, ExecutionLaneKey, ExecutionPolicy, RuntimeKind,
+        };
+        use opensecond_core::task::ThreadAssignee;
+        let db = Database::connect(&self.url).await.unwrap();
+        let (room, assignee) = db
+            .tasks()
+            .assignee_of_task(task)
+            .await
+            .unwrap()
+            .expect("task must exist");
+        let space_id = db
+            .tasks()
+            .space_of_room(room)
+            .await
+            .unwrap()
+            .unwrap_or(opensecond_core::SpaceId::PERSONAL);
+        let fence_token = db
+            .tasks()
+            .fence_token_of_task(task)
+            .await
+            .unwrap()
+            .unwrap_or(1);
+        let actor_agent_id = match assignee {
+            ThreadAssignee::Agent(id) => id,
+            ThreadAssignee::Human => AgentId::MAIN,
+        };
+        self.state
+            .execution_tokens()
+            .issue_in_memory(
+                ExecutionIdentity {
+                    actor_agent_id: actor_agent_id.clone(),
+                    space_id,
+                    scope_id: room,
+                    thread_id: Some(room),
+                    run_id: None,
+                    session_id: None,
+                    runtime_kind: RuntimeKind::GuardedWorker,
+                    policy: ExecutionPolicy::Guarded,
+                    lane: ExecutionLaneKey::ThreadWork {
+                        thread_id: room,
+                        agent_id: actor_agent_id,
+                    },
+                    fence_token,
+                    delegation: None,
+                },
+                EndpointKind::Worker,
+                Some(task),
+                None,
+            )
+            .unwrap()
+    }
+
     /// A JSON-RPC request to the endpoint as `room`'s agent session.
     pub(crate) async fn rpc_in(&self, room: RoomId, method: &str, params: Value) -> Answer {
-        let token = self.state.agent_tokens().for_room(room).unwrap();
+        let token = self.issue_room_token(room).await;
         let body = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
         self.call(
             Call::post(MCP)

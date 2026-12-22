@@ -172,7 +172,7 @@ async fn spaces_with_configured_agents_cannot_be_deleted() {
                 name: "Client Liaison".to_owned(),
                 persona: None,
                 principal: "Northwind".to_owned(),
-                room: RoomId::MAIN,
+                dm_room_id: None,
                 home_space: agent_space.id,
                 principal_kind: PrincipalKind::ExternalPrincipal,
                 project: None,
@@ -185,6 +185,7 @@ async fn spaces_with_configured_agents_cannot_be_deleted() {
                 visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
                 escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
                 escalation_note: None,
+                max_concurrent_threads: 4,
             },
             at(6),
         )
@@ -195,5 +196,9 @@ async fn spaces_with_configured_agents_cannot_be_deleted() {
         Err(SpaceRemoval::HasAgents(1))
     ));
     assert!(db.agents().delete(&liaison.id).await.unwrap());
-    assert!(spaces.delete(agent_space.id).await.unwrap());
+    // Decoupled `direct` DM room stays in `agent_space` and blocks deleting the Space.
+    assert!(matches!(
+        spaces.delete(agent_space.id).await,
+        Err(SpaceRemoval::HasRooms(1))
+    ));
 }

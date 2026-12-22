@@ -115,10 +115,11 @@ export function userSpaces(spaces: readonly SpaceView[]): SpaceView[] {
 }
 
 /** Resolves which Space a teammate belongs to (`main` always lives in Personal). */
-export function resolveAgentSpaceId(agent: Pick<AgentRow, "id" | "homeSpace" | "room">, rooms: readonly RoomRow[]): number {
+export function resolveAgentSpaceId(agent: Pick<AgentRow, "id" | "homeSpace" | "room" | "dmRoomId">, rooms: readonly RoomRow[]): number {
   if (agent.id === "main") return PERSONAL_SPACE_ID;
   if (agent.homeSpace != null && agent.homeSpace > 0) return agent.homeSpace;
-  const roomSpace = rooms.find((r) => r.id === agent.room)?.space;
+  const dmId = agent.dmRoomId ?? agent.room;
+  const roomSpace = dmId != null ? rooms.find((r) => r.id === dmId)?.space : undefined;
   return roomSpace != null && roomSpace > 0 ? roomSpace : PERSONAL_SPACE_ID;
 }
 

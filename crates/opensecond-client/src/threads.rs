@@ -1,8 +1,9 @@
 //! Canonical unified Thread HTTP endpoints (`/api/threads/*`).
 
 use opensecond_api::canonical_threads::{
-    CreateThreadRequest, SendThreadMessageReply, SendThreadMessageRequest, ThreadDetail,
-    ThreadListQuery, ThreadListResponse, UpdateThreadRequest, UpdateThreadWorkRequest,
+    AssignThreadRequest, AssignThreadResponse, CreateThreadRequest, SendThreadMessageReply,
+    SendThreadMessageRequest, ThreadDetail, ThreadListQuery, ThreadListResponse,
+    UpdateThreadRequest, UpdateThreadWorkRequest,
 };
 use opensecond_api::paths;
 
@@ -79,5 +80,19 @@ impl Client {
         request: &UpdateThreadWorkRequest,
     ) -> Result<ThreadDetail, Error> {
         exchange::json(self.patch(&paths::thread_work(id), request)?)
+    }
+
+    /// Explicitly transfers accountable ownership of a bounded Thread (`POST /api/threads/{id}/assign`).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Status`] 400/403/404/422; [`Error::SignInRequired`], the transport's and decoding
+    /// errors.
+    pub fn thread_assign(
+        &self,
+        id: &str,
+        request: &AssignThreadRequest,
+    ) -> Result<AssignThreadResponse, Error> {
+        exchange::json(self.post(&paths::thread_assign(id), request)?)
     }
 }

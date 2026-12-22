@@ -7,7 +7,7 @@
 //! body). There is no session to open first, and no stream: `initialize` is answered for the
 //! client's sake, and every request stands alone.
 //!
-//! - [`tokens`]: the room tokens a session calls with; the route checks them.
+//! - [`execution_tokens`]: the unified SHA-256 execution token registry; the routes check them.
 //! - [`runner_token`]: the one token the runners' sessions call their own endpoint with.
 //! - `tools`: the `Tool` trait and the one list of the room's tools.
 //! - here: reading a message and answering it.
@@ -19,12 +19,10 @@ use opensecond_api::mcp::{
 };
 use serde_json::{Map, Value};
 
+pub mod execution_tokens;
 pub mod flat;
-pub mod hut_tokens;
 pub mod runner_token;
-pub mod tokens;
 pub(crate) mod tools;
-pub mod worker_tokens;
 
 use crate::error::chain;
 use tools::{ToolContext, ToolError, ToolOutput, ToolSet};

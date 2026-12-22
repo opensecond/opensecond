@@ -41,6 +41,12 @@ pub const PRINCIPAL_MAX: usize = 120;
 pub const PERSONA_MAX: usize = 50_000;
 /// The longest escalation note, in characters.
 pub const ESCALATION_NOTE_MAX: usize = 500;
+/// Default cap on simultaneously running bounded Threads assigned to one Agent.
+pub const DEFAULT_MAX_CONCURRENT_THREADS: u8 = 4;
+/// Minimum allowed value for `max_concurrent_threads`.
+pub const MIN_CONCURRENT_THREADS: u8 = 1;
+/// Maximum allowed value for `max_concurrent_threads`.
+pub const MAX_CONCURRENT_THREADS_CAP: u8 = 32;
 
 /// Calm UI placement mode for a configured agent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -140,8 +146,8 @@ pub struct Agent {
     pub persona: Option<String>,
     /// Who it works for, a display name only: the policies decide, not this.
     pub principal: String,
-    /// Its own room.
-    pub room: RoomId,
+    /// Its optional 1:1 private DM room (`rooms.kind = 'direct'`); decoupled from work ownership.
+    pub dm_room_id: Option<RoomId>,
     /// The project it is scoped to: it reads that project's facts and never writes them.
     pub project: Option<ProjectId>,
     /// The most its approved spending may add up to in a calendar month; none: no spending.
@@ -168,6 +174,8 @@ pub struct Agent {
     pub escalation_policy: EscalationPolicy,
     /// Optional concise note when escalated for owner attention.
     pub escalation_note: Option<String>,
+    /// Maximum bounded Threads this Agent may hold in `running` simultaneously (`1..=32`).
+    pub max_concurrent_threads: u8,
 }
 
 impl Agent {
@@ -180,7 +188,7 @@ impl Agent {
             name: DEFAULT_NAME.to_owned(),
             persona: None,
             principal: DEFAULT_PRINCIPAL.to_owned(),
-            room: RoomId::MAIN,
+            dm_room_id: Some(RoomId::MAIN),
             project: None,
             spend_cap: None,
             enabled: true,
@@ -193,14 +201,16 @@ impl Agent {
             visibility_mode: VisibilityMode::Auto,
             escalation_policy: EscalationPolicy::OneHop,
             escalation_note: None,
+            max_concurrent_threads: DEFAULT_MAX_CONCURRENT_THREADS,
         }
     }
 
     /// Checks the agent as it would be stored: a name and a principal that say something and
-    /// are not too long, a persona (when given) that says something, a room of its own, and a
-    /// valid owning Space + principal classification.
-    /// The default agent stays as [`Agent::main`] makes it, but for its spending cap: it
-    /// cannot be renamed, given a persona, a project or another room, or disabled.
+    /// are not too long, a persona (when given) that says something, a valid optional DM room,
+    /// concurrency cap in `1..=32`, and a valid owning Space + principal classification.
+    /// The default agent stays as [`Agent::main`] makes it, but for its spending cap, budget,
+    /// escalation policy/note, and concurrency cap: it cannot be renamed, given a persona, a
+    /// project or another DM room, or disabled.
     ///
     /// # Errors
     ///
@@ -214,7 +224,7 @@ impl Agent {
         if let Some(persona) = &self.persona {
             text_field(persona, "persona", PERSONA_MAX)?;
         }
-        if self.room == RoomId::MAIN {
+        if self.dm_room_id == Some(RoomId::MAIN) {
             return Err(AgentError::MainRoom);
         }
         if self.home_space.get() <= 0 {
@@ -227,6 +237,13 @@ impl Agent {
         }
         if self.reports_to.as_ref() == Some(&self.id) {
             return Err(AgentError::SelfReport(self.id.clone()));
+        }
+        if !(MIN_CONCURRENT_THREADS..=MAX_CONCURRENT_THREADS_CAP)
+            .contains(&self.max_concurrent_threads)
+        {
+            return Err(AgentError::InvalidMaxConcurrentThreads(
+                self.max_concurrent_threads,
+            ));
         }
         if let Some(note) = &self.escalation_note {
             text_field(note, "escalation_note", ESCALATION_NOTE_MAX)?;
@@ -256,6 +273,7 @@ impl Agent {
             budget_spent_cents: self.budget_spent_cents,
             escalation_policy: self.escalation_policy,
             escalation_note: self.escalation_note.clone(),
+            max_concurrent_threads: self.max_concurrent_threads,
             ..Self::main()
         };
         let refused = if self.name != main.name {
@@ -264,7 +282,7 @@ impl Agent {
             Some("works for the owner")
         } else if self.persona.is_some() {
             Some("runs on the server's own rules, with no persona")
-        } else if self.room != main.room {
+        } else if self.dm_room_id != main.dm_room_id {
             Some("keeps Main as its room")
         } else if self.project.is_some() {
             Some("is not scoped to a project")
@@ -285,6 +303,13 @@ impl Agent {
         };
         if let Some(why) = refused {
             return Err(AgentError::DefaultAgent(why));
+        }
+        if !(MIN_CONCURRENT_THREADS..=MAX_CONCURRENT_THREADS_CAP)
+            .contains(&self.max_concurrent_threads)
+        {
+            return Err(AgentError::InvalidMaxConcurrentThreads(
+                self.max_concurrent_threads,
+            ));
         }
         if let Some(note) = &self.escalation_note {
             text_field(note, "escalation_note", ESCALATION_NOTE_MAX)?;
@@ -356,7 +381,7 @@ mod tests {
             name: "Example helper".to_owned(),
             persona: Some("You help the example team.".to_owned()),
             principal: "Example Ltd".to_owned(),
-            room: RoomId::new(5),
+            dm_room_id: Some(RoomId::new(5)),
             project: Some(ProjectId::new(2)),
             spend_cap: Some(SpendCap {
                 cents: 10_000,
@@ -372,6 +397,7 @@ mod tests {
             visibility_mode: VisibilityMode::Auto,
             escalation_policy: EscalationPolicy::OneHop,
             escalation_note: None,
+            max_concurrent_threads: DEFAULT_MAX_CONCURRENT_THREADS,
         }
     }
 
@@ -406,8 +432,20 @@ mod tests {
     #[test]
     fn another_agent_never_takes_main() {
         let mut a = agent();
-        a.room = RoomId::MAIN;
+        a.dm_room_id = Some(RoomId::MAIN);
         assert_eq!(a.validate(), Err(AgentError::MainRoom));
+        a.dm_room_id = None;
+        assert_eq!(a.validate(), Ok(()), "headless agents have no DM room yet");
+        a.max_concurrent_threads = 0;
+        assert_eq!(
+            a.validate(),
+            Err(AgentError::InvalidMaxConcurrentThreads(0))
+        );
+        a.max_concurrent_threads = 33;
+        assert_eq!(
+            a.validate(),
+            Err(AgentError::InvalidMaxConcurrentThreads(33))
+        );
     }
 
     /// A change to an agent, and why the default agent refuses it.
@@ -449,7 +487,10 @@ mod tests {
                 |a| a.persona = Some("Be terse.".to_owned()),
                 "runs on the server's own rules, with no persona",
             ),
-            (|a| a.room = RoomId::new(4), "keeps Main as its room"),
+            (
+                |a| a.dm_room_id = Some(RoomId::new(4)),
+                "keeps Main as its room",
+            ),
             (
                 |a| a.project = Some(ProjectId::new(1)),
                 "is not scoped to a project",

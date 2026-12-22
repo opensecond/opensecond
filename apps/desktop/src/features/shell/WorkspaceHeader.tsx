@@ -47,7 +47,7 @@ export function roomTeammates(
   mainRoomId: number,
 ): { id: string; name: string; role: TeammateRole }[] {
   const agents = state?.agents ?? [];
-  if (agents.some((a) => a.id !== MAIN_AGENT_ID && a.room === roomId)) return [];
+  if (agents.some((a) => a.id !== MAIN_AGENT_ID && (a.dmRoomId ?? a.room) === roomId)) return [];
   const room = state?.rooms?.find((r) => r.id === roomId);
   const ids =
     roomId === mainRoomId
@@ -132,7 +132,7 @@ export function WorkspaceHeader({
   // The room's work strip, when open above the card, already shows its live work.
   const stripOpen = useWorkStripState((s) => s.openRoom === activeRoom);
   // An external agent's own room goes by the agent's name, as in its Space.
-  const agentName = state?.agents?.find((a) => a.id !== MAIN_AGENT_ID && a.room === activeRoom)?.name;
+  const agentName = state?.agents?.find((a) => a.id !== MAIN_AGENT_ID && (a.dmRoomId ?? a.room) === activeRoom)?.name;
   const starred = isStarred(state, activeRoom);
   const scopeActions = useScopeActions();
   const titleText = isRoom
@@ -151,8 +151,9 @@ export function WorkspaceHeader({
   // A channel with only the Lead in it still shows its face, so its roster stays one click away.
   const isChannel =
     activeRoom !== mainRoomId &&
+    room?.kind !== "direct" &&
     (state?.rooms ?? []).some((r) => r.id === activeRoom) &&
-    !(state?.agents ?? []).some((a) => a.id !== MAIN_AGENT_ID && a.room === activeRoom);
+    !(state?.agents ?? []).some((a) => a.id !== MAIN_AGENT_ID && (a.dmRoomId ?? a.room) === activeRoom);
   const stackFaces = useMemo<{ id: string; name: string; role: TeammateRole }[]>(
     () => (teammates.length > 0 || !isChannel ? teammates : [{ id: MAIN_AGENT_ID, name: "Lead", role: "lead" }]),
     [teammates, isChannel],

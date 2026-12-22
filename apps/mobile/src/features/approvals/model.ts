@@ -189,7 +189,14 @@ export function waitingWords(count: number): string {
 
 /** The agents with a room of their own, by room: every agent but the default one, whose room is Main. */
 export function agentsByRoom(agents: readonly AgentRow[] | null | undefined): Map<number, AgentRow> {
-  return new Map((agents ?? []).filter((a) => a.id !== mainAgent).map((a) => [a.room, a]));
+  const out = new Map<number, AgentRow>();
+  for (const a of agents ?? []) {
+    if (a.id !== mainAgent) {
+      const dmId = a.dmRoomId ?? a.room;
+      if (dmId != null) out.set(dmId, a);
+    }
+  }
+  return out;
 }
 
 /** The line under an agent's name: who it works for, and Off while disabled. */

@@ -272,7 +272,7 @@ pub(crate) async fn the_runner_sessions_token_reaches_only_its_task_s_tools() {
     let old = RunnerToken::new(std::sync::Arc::new(OsRandom))
         .get()
         .unwrap();
-    let room = app.state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let room = app.issue_room_token(RoomId::MAIN).await;
     for stranger in ["not a token", old.as_str(), room.as_str()] {
         let answer = rpc(&app, paths::MCP_RUNNER, stranger, None, "ping", json!({})).await;
         assert_eq!(answer.status, 401, "{stranger}");
@@ -402,7 +402,7 @@ pub(crate) async fn a_runner_session_writes_its_linked_task_s_plan_or_the_one_it
     assert!(error(&not_its).starts_with(&format!("You work on {}", mine.key())));
 
     // The room's token is as before: with no session it writes any task's plan.
-    let room = app.state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let room = app.issue_room_token(RoomId::MAIN).await;
     let answer = rpc(
         &app,
         paths::MCP_ROOM,

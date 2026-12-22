@@ -655,6 +655,84 @@ const fn vm_state_to_api(state: VmState) -> CloudVmState {
     }
 }
 
+impl crate::services::execution_gate::LeaseRevoker for CloudVmService {
+    fn revoke_for_agent(
+        &self,
+        agent_id: &opensecond_core::agents::AgentId,
+    ) -> futures_util::future::BoxFuture<'_, ()> {
+        let agent = agent_id.as_str().to_owned();
+        let svc = self.clone();
+        Box::pin(async move {
+            let prefix = format!("{agent}-");
+            let victims: Vec<String> = {
+                let guard = svc.lock();
+                guard
+                    .vms
+                    .values()
+                    .filter(|entry| {
+                        entry.stored.id == agent
+                            || entry.stored.id.starts_with(&prefix)
+                            || entry.stored.profile.claim.claim_id.starts_with(&prefix)
+                    })
+                    .filter(|entry| entry.stored.machine.state() == VmState::Running)
+                    .map(|entry| entry.stored.id.clone())
+                    .collect()
+            };
+            for vm_id in victims {
+                if let Err(err) = svc
+                    .sleep(
+                        &vm_id,
+                        CloudVmSleepRequest {
+                            mode: CloudVmSleepMode::Hibernate,
+                            complete_immediately: false,
+                        },
+                    )
+                    .await
+                {
+                    tracing::debug!(vm_id, agent = %agent, %err, "cloud VM hibernate hook skipped");
+                }
+            }
+        })
+    }
+
+    fn revoke_for_thread(
+        &self,
+        thread_id: opensecond_core::RoomId,
+    ) -> futures_util::future::BoxFuture<'_, ()> {
+        let svc = self.clone();
+        Box::pin(async move {
+            let marker = format!("thread-{}", thread_id.get());
+            let victims: Vec<String> = {
+                let guard = svc.lock();
+                guard
+                    .vms
+                    .values()
+                    .filter(|entry| {
+                        entry.stored.id.contains(&marker)
+                            || entry.stored.profile.claim.claim_id.contains(&marker)
+                    })
+                    .filter(|entry| entry.stored.machine.state() == VmState::Running)
+                    .map(|entry| entry.stored.id.clone())
+                    .collect()
+            };
+            for vm_id in victims {
+                if let Err(err) = svc
+                    .sleep(
+                        &vm_id,
+                        CloudVmSleepRequest {
+                            mode: CloudVmSleepMode::Hibernate,
+                            complete_immediately: false,
+                        },
+                    )
+                    .await
+                {
+                    tracing::debug!(vm_id, thread = thread_id.get(), %err, "cloud VM thread hibernate hook skipped");
+                }
+            }
+        })
+    }
+}
+
 fn to_snapshot(stored: &StoredCloudVm, now: Duration) -> CloudVmSnapshot {
     let state = stored.machine.state();
     let cfg = stored.machine.config();

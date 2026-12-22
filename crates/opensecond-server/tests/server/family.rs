@@ -76,7 +76,7 @@ pub(crate) async fn family_rooms_are_off_and_every_way_into_one_refuses() {
         .register_device(&phone, ApnsEnv::Production, "sam", now)
         .await
         .unwrap();
-    let token = app.state.agent_tokens().for_room(home.id).unwrap();
+    let token = app.issue_room_token(home.id).await;
     let listed = app
         .call(
             Call::post(opensecond_api::paths::MCP_ROOM)
@@ -395,7 +395,7 @@ pub(crate) async fn a_family_room_has_its_own_tools_stays_off_the_owner_s_list_a
     assert!(!rooms.contains(&i64::from(home)), "{rooms:?}");
     assert!(rooms.contains(&1));
 
-    let token = app.state.agent_tokens().for_room(home).unwrap();
+    let token = app.issue_room_token(home).await;
     let listed = app
         .call(
             Call::post(opensecond_api::paths::MCP_ROOM)

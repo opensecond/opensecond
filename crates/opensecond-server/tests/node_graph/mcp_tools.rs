@@ -46,7 +46,7 @@ async fn mcp_node_tools_enforce_read_permissions_resolve_refs_and_respect_around
     let unrelated = append_user_message(&app, other.id, "belongs to other room").await;
 
     // `/mcp/opensecond` for a room exposes all 4 node tools; family room gets none.
-    let main_tok = app.state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let main_tok = app.issue_room_token(RoomId::MAIN).await;
     let tools = mcp_tool_names(&app, paths::MCP_ROOM, main_tok.as_str()).await;
     for tool in ["card_set", "link_set", "link_drop", "node_read"] {
         assert!(tools.iter().any(|t| t == tool), "missing {tool}: {tools:?}");
@@ -58,7 +58,7 @@ async fn mcp_node_tools_enforce_read_permissions_resolve_refs_and_respect_around
         .home_room("sam", app.clock_now())
         .await
         .unwrap();
-    let fam_tok = app.state.agent_tokens().for_room(family_room.id).unwrap();
+    let fam_tok = app.issue_room_token(family_room.id).await;
     let fam_res = app
         .call(
             Call::post(paths::MCP_ROOM)
@@ -201,7 +201,7 @@ async fn worker_mcp_exposes_node_tools_and_blocks_legacy_task_from_mutating_main
     .await;
     let threaded_task = TaskId::new(branched.task.get());
     crate::fake_cli::until(|| app.state.workers().is_running(threaded_task)).await;
-    let worker_tok = app.state.worker_tokens().for_task(threaded_task).unwrap();
+    let worker_tok = app.issue_worker_token(threaded_task).await;
     let names = mcp_tool_names(&app, WORKER, worker_tok.as_str()).await;
     for tool in ["card_set", "link_set", "link_drop", "node_read"] {
         assert!(names.iter().any(|t| t == tool), "missing {tool}: {names:?}");

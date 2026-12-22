@@ -65,7 +65,14 @@ async fn thread_start_starts_a_followed_session_on_a_runner_with_room() {
         .clone()
         .unwrap();
     assert_eq!(opened["prompt"], "The build fails on main.");
-    assert_eq!(opened["meta"], json!({ "task": 12 }));
+    assert_eq!(opened["meta"]["task"], 12);
+    assert_eq!(opened["meta"]["mcp"]["opensecond"]["type"], "http");
+    assert!(
+        opened["meta"]["mcp"]["opensecond"]["headers"]["Authorization"]
+            .as_str()
+            .is_some_and(|v| v.starts_with("Bearer ") && v.len() > 7),
+        "{opened}"
+    );
     assert_eq!(opened["effort"], "high");
     assert_eq!(opened["worktree"], json!({ "branch": "fix" }));
     let followed = app.state.threads().followed().await.unwrap();

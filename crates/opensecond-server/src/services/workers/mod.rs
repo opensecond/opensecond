@@ -51,7 +51,7 @@ use serde_json::{Map, Value, json};
 use tokio::io::AsyncWriteExt as _;
 use tokio_util::sync::CancellationToken;
 
-use crate::mcp::worker_tokens::WorkerTokens;
+use crate::mcp::execution_tokens::ExecutionTokenRegistry;
 use crate::services::acp::worker::AcpWorkers;
 use crate::services::activity::ActivityLog;
 use crate::services::agent_provider::{AgentLogin, ThinksWith};
@@ -131,8 +131,8 @@ pub struct WorkerParts {
     pub activity: ActivityLog,
     /// What time it is.
     pub clock: Arc<dyn Clock>,
-    /// The workers' tokens.
-    pub tokens: WorkerTokens,
+    /// Scoped execution token registry issuing worker tokens.
+    pub tokens: ExecutionTokenRegistry,
     /// Where the tasks' folders are.
     pub work_dir: PathBuf,
     /// The CLI; none: this server runs no workers.
@@ -278,6 +278,10 @@ impl WorkerService {
     }
 
     /// Validates an HTTP `X-Opensecond-Fence` token presented on `/mcp/worker` or `/ultra/gate`.
+    pub(crate) fn has_active_claim(&self, task: TaskId) -> bool {
+        self.live().claims.current_fence(task).is_some()
+    }
+
     pub(crate) fn verify_fence(&self, task: TaskId, presented: &str) -> Result<(), String> {
         let parsed = presented
             .trim()
@@ -598,7 +602,7 @@ impl WorkerService {
     ) -> Result<(), DbError> {
         let (room, text) = match self.guard().task_owner(task).await? {
             TaskOwner::Owner => (RoomId::MAIN, text),
-            TaskOwner::Agent(agent) => (agent.room, agent_text()),
+            TaskOwner::Agent(agent) => (agent.dm_room_id.unwrap_or(RoomId::MAIN), agent_text()),
             TaskOwner::Orphaned => {
                 tracing::info!(task = %task.key(), "a task no one owns: nobody is told");
                 return Ok(());
@@ -1006,6 +1010,10 @@ How you work:
         clippy::too_many_arguments,
         reason = "pinned hut machine, cwd, worktree, thread room, and capacity flag"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "starts fenced hut worker with DB fence bump, attribution, and scoped token"
+    )]
     async fn start_on_hut(
         &self,
         t: &Task,
@@ -1074,7 +1082,17 @@ How you work:
         );
         self.record_started(t, &unit, kept_session.clone(), &asked, &note_line)
             .await?;
-        let claim = self.claim_for_start(id, &unit)?;
+        let db_fence = self
+            .inner
+            .store
+            .bump_fence_token_for_task(id)
+            .await?
+            .map_or(1, |(_, f)| f);
+        let claim = self
+            .live()
+            .claims
+            .supersede_claim_with_fence(id, &unit, db_fence, self.now())
+            .map_err(|error| WorkerError::Refused(error.to_string()))?;
         let stop = CancellationToken::new();
         slot.run(Running {
             stop: stop.clone(),
@@ -1085,6 +1103,15 @@ How you work:
             claim: claim.clone(),
         });
         self.emit_starting(id);
+        let actor_agent_id = match self.guard().task_owner(id).await? {
+            TaskOwner::Agent(a) => a.id,
+            TaskOwner::Owner => opensecond_core::agents::AgentId::MAIN,
+            TaskOwner::Orphaned => {
+                return Err(WorkerError::Refused(
+                    "orphaned task cannot run a hut worker".to_owned(),
+                ));
+            }
+        };
         let me = self.clone();
         let machine = machine.to_owned();
         let cwd = cwd.to_owned();
@@ -1096,6 +1123,9 @@ How you work:
                 claim,
                 HutWorkerTurn {
                     room: thread_room,
+                    task_id: id,
+                    actor_agent_id,
+                    fence_token: db_fence,
                     machine,
                     cwd,
                     worktree,
@@ -1431,11 +1461,54 @@ How you work:
             brief.push_str("\n\n");
             brief.push_str(&render_swarm_budget_block(sw_decision, budget));
         }
+        let ms = self.now().as_millisecond();
+        let unit = format!("worker-{}-{ms}", id.get());
+        let db_fence = self
+            .inner
+            .store
+            .bump_fence_token_for_task(id)
+            .await?
+            .map_or(1, |(_, f)| f);
+        let actor_agent_id = match self.guard().task_owner(id).await? {
+            TaskOwner::Agent(a) => a.id,
+            TaskOwner::Owner => opensecond_core::agents::AgentId::MAIN,
+            TaskOwner::Orphaned => {
+                return Err(WorkerError::Refused(
+                    "orphaned task cannot start a worker".to_owned(),
+                ));
+            }
+        };
+        let scope_id = thread_room.unwrap_or(RoomId::MAIN);
+        let space_id = match self.inner.store.space_of_room(scope_id).await? {
+            Some(s) => s,
+            None => opensecond_core::SpaceId::PERSONAL,
+        };
+        let worker_identity = opensecond_core::execution::ExecutionIdentity {
+            actor_agent_id: actor_agent_id.clone(),
+            space_id,
+            scope_id,
+            thread_id: thread_room,
+            run_id: None,
+            session_id: Some(unit.clone()),
+            runtime_kind: opensecond_core::execution::RuntimeKind::GuardedWorker,
+            policy: opensecond_core::execution::ExecutionPolicy::Guarded,
+            lane: opensecond_core::execution::ExecutionLaneKey::ThreadWork {
+                thread_id: scope_id,
+                agent_id: actor_agent_id,
+            },
+            fence_token: db_fence,
+            delegation: None,
+        };
         let token = self
             .inner
             .parts
             .tokens
-            .for_task(id)
+            .issue_in_memory(
+                worker_identity,
+                opensecond_core::execution::EndpointKind::Worker,
+                Some(id),
+                None,
+            )
             .map_err(|error| WorkerError::Refused(error.to_string()))?;
         // The owner's commands a worker may not run without their OK. Not on an agent's task:
         // no OK of the owner's ever covers one, and its gate decides every shell command by
@@ -1448,9 +1521,7 @@ How you work:
                 "its folder couldn't be made: {error}"
             )));
         }
-        let ms = self.now().as_millisecond();
         let file = folder.join(format!("turn-{ms}.json"));
-        let unit = format!("worker-{}-{ms}", id.get());
         let session = if resume { t.session.clone() } else { None };
         let launch_route = match &route {
             Route::Cli { model, account } => {
@@ -1484,7 +1555,11 @@ How you work:
                 model: model.clone(),
             },
         };
-        let claim = self.claim_for_start(id, &unit)?;
+        let claim = self
+            .live()
+            .claims
+            .supersede_claim_with_fence(id, &unit, db_fence, self.now())
+            .map_err(|error| WorkerError::Refused(error.to_string()))?;
         let spawn_ask = SpawnRunAsk {
             task_id: id,
             route: &launch_route,

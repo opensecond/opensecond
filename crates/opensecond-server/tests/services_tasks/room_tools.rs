@@ -1103,7 +1103,7 @@ async fn room_management_refuses_family_thread_and_agent_rooms() {
             &Agent {
                 id: AgentId::parse("helper").unwrap(),
                 name: "Helper".to_owned(),
-                room: RoomId::MAIN,
+                dm_room_id: Some(RoomId::MAIN),
                 ..Agent::main()
             },
             app.clock_now(),
@@ -1114,7 +1114,7 @@ async fn room_management_refuses_family_thread_and_agent_rooms() {
     for (room_id, expected_err) in [
         (family_room.id, "Family rooms"),
         (thread_room.id, "Task threads"),
-        (agent.room, "Configured agent rooms"),
+        (agent.dm_room_id.unwrap(), "Configured agent rooms"),
     ] {
         let arc_refused = app
             .call_tool("room_archive", json!({ "room": room_id.get() }))
@@ -1258,7 +1258,7 @@ async fn room_management_tools_are_listed_in_standard_and_flat_modes_and_exclude
     }
 
     // Flat tools/list (`x-opensecond-schemas: flat`)
-    let token = app.state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let token = app.issue_room_token(RoomId::MAIN).await;
     let flat_reply = app
         .call(
             Call::post(paths::MCP_ROOM)
@@ -1291,7 +1291,7 @@ async fn room_management_tools_are_listed_in_standard_and_flat_modes_and_exclude
             &Agent {
                 id: AgentId::parse("support").unwrap(),
                 name: "Support".to_owned(),
-                room: RoomId::MAIN,
+                dm_room_id: Some(RoomId::MAIN),
                 ..Agent::main()
             },
             app.clock_now(),
@@ -1299,7 +1299,7 @@ async fn room_management_tools_are_listed_in_standard_and_flat_modes_and_exclude
         .await
         .unwrap();
     let agent_list: ToolsList = serde_json::from_value(
-        app.rpc_in(agent.room, "tools/list", json!({}))
+        app.rpc_in(agent.dm_room_id.unwrap(), "tools/list", json!({}))
             .await
             .read_as::<RpcResponse>()
             .result
@@ -1311,7 +1311,9 @@ async fn room_management_tools_are_listed_in_standard_and_flat_modes_and_exclude
             !agent_list.tools.iter().any(|t| t.name == tool_name),
             "{tool_name} leaked to agent room"
         );
-        let denied = app.call_tool_in(agent.room, tool_name, json!({})).await;
+        let denied = app
+            .call_tool_in(agent.dm_room_id.unwrap(), tool_name, json!({}))
+            .await;
         assert_eq!(denied.is_error, Some(true), "{tool_name}");
     }
 }

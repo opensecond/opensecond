@@ -53,7 +53,10 @@ impl EngineSwitch {
         let room = turn.room;
         // Another Agent's lane in the room (ADR 0045) runs on the CLI engine, as that Agent:
         // the room's pinned machine and model pick are its own Agent's.
-        if !turn.lane.is_own() {
+        if !matches!(
+            turn.lane,
+            opensecond_core::execution::ExecutionLaneKey::DirectDm { .. }
+        ) {
             live.set_executed_target(crate::services::talk::ExecutedTarget::Local);
             return Assistant::respond(&*self.cli, turn, live).await;
         }
@@ -72,7 +75,7 @@ impl EngineSwitch {
         live.set_executed_target(crate::services::talk::ExecutedTarget::Local);
         let turn_model = match self
             .models
-            .of_turn(room, turn.lane.agent(), turn.is_event)
+            .of_turn(room, Some(turn.lane.agent()), turn.is_event)
             .await
         {
             Ok(model) => model,

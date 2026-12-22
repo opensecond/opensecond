@@ -34,7 +34,7 @@ async fn exec_all(conn: &DatabaseConnection, statements: &[&str]) {
 }
 
 async fn room_mcp(app: &TestApp, room: RoomId, thread: &str, tool: &str, args: Value) -> Value {
-    let token = app.state.agent_tokens().for_room(room).unwrap();
+    let token = app.issue_room_token(room).await;
     let res = app
         .call(
             Call::post(paths::MCP_ROOM)

@@ -419,10 +419,14 @@ pub(super) async fn home_room<C: sea_orm::ConnectionTrait>(
     if let Some(pid) = pid {
         let agent_rooms: Vec<i64> = crate::entity::configured_agent::Entity::find()
             .select_only()
-            .column(crate::entity::configured_agent::Column::RoomId)
-            .into_tuple()
+            .column(crate::entity::configured_agent::Column::DmRoomId)
+            .filter(crate::entity::configured_agent::Column::DmRoomId.is_not_null())
+            .into_tuple::<Option<i64>>()
             .all(conn)
-            .await?;
+            .await?
+            .into_iter()
+            .flatten()
+            .collect();
         if let Some(row) = crate::rooms::owners_rows(conn)
             .await?
             .into_iter()

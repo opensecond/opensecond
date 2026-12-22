@@ -1,6 +1,10 @@
-//! `POST` [`opensecond_api::paths::MCP_ROOM`]: the MCP endpoint a room's agent session calls, with the
-//! room's token; `POST` [`opensecond_api::paths::MCP_RUNNER`]: the one the runners' sessions call,
-//! with the runner sessions' token. Any other method on either is 405.
+//! `POST` [`opensecond_api::paths::MCP_ROOM`]: the MCP endpoint a room's agent session calls,
+//! authenticated by a scoped token from [`ExecutionTokenRegistry`];
+//! `POST` [`opensecond_api::paths::MCP_RUNNER`]: the endpoint coding runner sessions call;
+//! `POST /mcp/hut`: the endpoint hut-pinned sessions call.
+//!
+//! Every agent principal (`actor_agent_id`) is resolved strictly from the verified token grant in
+//! [`ExecutionTokenRegistry`] — never from `store.by_room(room)`.
 
 use axum::Json;
 use axum::body::Bytes;
@@ -10,15 +14,40 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::mcp::{RpcRequest, RpcResponse, codes};
+use opensecond_core::agents::AgentId;
+use opensecond_core::execution::EndpointKind;
+use opensecond_core::execution_gate::GUEST_STRIPPED_TOOLS;
 
 use crate::app::AppState;
 use crate::mcp::tools::{PLAN_TOOLS, SESSION_MOVE, ToolContext, ToolSet};
 use crate::mcp::{self, Answer};
+use crate::services::execution_gate::ExecutionGateError;
 use crate::services::family::{FAMILY_ROOMS, NOT_AVAILABLE};
 use crate::services::runners::SessionId;
 
+/// Maps an [`ExecutionGateError`] into its canonical HTTP response.
+pub(super) fn gate_error_response(error: &ExecutionGateError) -> Response {
+    let status = match error {
+        ExecutionGateError::AgentDisabled(_) | ExecutionGateError::ToolDenied(_) => {
+            StatusCode::FORBIDDEN
+        }
+        ExecutionGateError::StaleFence(_) => StatusCode::CONFLICT,
+        ExecutionGateError::BudgetExceeded(_) => StatusCode::TOO_MANY_REQUESTS,
+        ExecutionGateError::Db(_) => {
+            tracing::error!(%error, "execution gate database error");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ErrorBody::new("Something went wrong on the server.")),
+            )
+                .into_response();
+        }
+    };
+    let code = error.code();
+    (status, Json(ErrorBody::with_code(error.to_string(), code))).into_response()
+}
+
 /// One MCP message (JSON-RPC 2.0) from a room's agent session: `initialize`, `ping`,
-/// `tools/list` or `tools/call`. The bearer is the room's agent token, not a device's.
+/// `tools/list` or `tools/call`. The bearer is the scoped agent execution token.
 #[utoipa::path(
     post,
     // `opensecond_api::wire::mcp::ROOM_PATH`; the macro takes only a literal path, and a test
@@ -51,6 +80,16 @@ use crate::services::runners::SessionId;
             body = ErrorBody
         ),
         (
+            status = 403,
+            description = "Agent is disabled (`agent_disabled`)",
+            body = ErrorBody
+        ),
+        (
+            status = 409,
+            description = "Token fence token is stale (`stale_fence`)",
+            body = ErrorBody
+        ),
+        (
             status = 501,
             description = "The session is in a family member's room, or whose room it is can't \
                 be told: family rooms are not available yet",
@@ -63,13 +102,25 @@ pub(super) async fn mcp_room(
     request: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let Some(room) = bearer(&request).and_then(|token| app.agent_tokens().room_of(token)) else {
+    let Some(registered) = bearer(&request)
+        .and_then(|token| app.execution_tokens().resolve(token, EndpointKind::Room))
+    else {
         return unknown();
     };
+    if let Err(error) = app
+        .execution_gate()
+        .check_request(&registered, "", None)
+        .await
+    {
+        return gate_error_response(&error);
+    }
     let body = match body {
         Ok(body) => body,
         Err(rejection) => return too_big(&rejection),
     };
+    let identity = registered.grant.identity;
+    let room = identity.scope_id;
+    let is_guest = identity.delegation.as_ref().is_some_and(|d| d.is_guest);
     // A family member's room gets their short list; when it can't be told whose room it is,
     // the short list too.
     let family = match app.family().store().person_of(room).await {
@@ -80,7 +131,7 @@ pub(super) async fn mcp_room(
         }
     };
     let tools = match (family, FAMILY_ROOMS) {
-        (false, _) => tools_of(&app, room).await,
+        (false, _) => tools_of_agent(&app, &identity.actor_agent_id, is_guest).await,
         (true, true) => app.plugins().tools().family_tools(),
         // Their tools reach the whole installation: none until they are scoped to the room.
         (true, false) => {
@@ -99,6 +150,7 @@ pub(super) async fn mcp_room(
     let ctx = ToolContext {
         app,
         room,
+        identity: Some(identity),
         worker: None,
         thread: calling_thread(&request),
         session: calling_session(&request),
@@ -212,10 +264,10 @@ pub(super) async fn reply_flat(body: &[u8], tools: &ToolSet, ctx: &ToolContext) 
 }
 
 /// One MCP message (JSON-RPC 2.0) from a runner's session: `initialize`, `ping`, `tools/list`
-/// or `tools/call`, with the task in full, its plan, its notes, its ask and its end as its only
-/// tools. The bearer is the runner sessions' token, which the runners' shared MCP list hands
-/// out (`GET /api/runner/mcp`); the session header names the calling session: one linked to
-/// tasks writes only those, and a call naming none writes the task it names.
+/// or `tools/call`. Scoped `CodingRunner` tokens enforce strict header binding
+/// (`x-opensecond-session` / `x-opensecond-thread`) and mandatory fencing. The legacy shared
+/// `RunnerToken` stays accepted only as a `DirectHumanSession` compatibility shim for unleased
+/// sessions.
 #[utoipa::path(
     post,
     // `opensecond_api::wire::mcp::RUNNER_PATH`; the macro takes only a literal path, and a test
@@ -244,38 +296,157 @@ pub(super) async fn reply_flat(body: &[u8], tools: &ToolSet, ctx: &ToolContext) 
         ),
         (
             status = 401,
-            description = "Not the runner sessions' token this server process handed out (a \
-                token from before a restart is a stranger's)",
+            description = "No valid runner token",
+            body = ErrorBody
+        ),
+        (
+            status = 403,
+            description = "Session/thread header mismatch or disabled agent (`identity_mismatch` / `agent_disabled`)",
+            body = ErrorBody
+        ),
+        (
+            status = 409,
+            description = "Stale or superseded execution fence token (`stale_fence`)",
             body = ErrorBody
         ),
     )
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "validates scoped CodingRunner header bindings, mandatory fence, and legacy shim before dispatch"
 )]
 pub(super) async fn mcp_runner(
     State(app): State<AppState>,
     request: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    if !bearer(&request).is_some_and(|token| app.runner_token().is(token)) {
+    let Some(token) = bearer(&request) else {
         return unknown();
-    }
+    };
+    let req_session = calling_session(&request);
+    let req_thread = calling_thread(&request);
+
+    let (room, identity, thread, session, is_guest) =
+        if let Some(registered) = app.execution_tokens().resolve(token, EndpointKind::Runner) {
+            let grant_identity = &registered.grant.identity;
+            if let Some(bound_sid) = grant_identity.session_id.as_deref()
+                && req_session.as_deref() != Some(bound_sid)
+            {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(ErrorBody::with_code(
+                        "session header does not match bound execution token",
+                        "identity_mismatch",
+                    )),
+                )
+                    .into_response();
+            }
+            if let Some(bound_tid) = grant_identity.thread_id
+                && req_thread != Some(bound_tid)
+            {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(ErrorBody::with_code(
+                        "thread header does not match bound execution token",
+                        "identity_mismatch",
+                    )),
+                )
+                    .into_response();
+            }
+            if let Some(raw_fence) = request
+                .get("x-opensecond-fence")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                && raw_fence.parse::<u64>().ok() != Some(grant_identity.fence_token)
+            {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(ErrorBody::with_code(
+                        format!("stale fence header `{raw_fence}`"),
+                        "stale_fence",
+                    )),
+                )
+                    .into_response();
+            }
+            if let Err(error) = app
+                .execution_gate()
+                .check_request(&registered, "", None)
+                .await
+            {
+                return gate_error_response(&error);
+            }
+            let id = registered.grant.identity;
+            let is_guest = id.delegation.as_ref().is_some_and(|d| d.is_guest);
+            let thread = id.thread_id.or(req_thread);
+            let session = id.session_id.clone().or(req_session);
+            (id.scope_id, Some(id), thread, session, is_guest)
+        } else if app.runner_token().is(token) {
+            // Legacy shared token is strictly downgraded to DirectHumanSession and cannot spoof
+            // any leased or agent-attributed session/thread.
+            if let Some(sid) = req_session.as_deref() {
+                let leased = app.execution_tokens().has_active_session_lease(sid);
+                let agent_bound = app
+                    .threads()
+                    .agent_id_of(sid)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some();
+                if leased || agent_bound {
+                    return (
+                        StatusCode::FORBIDDEN,
+                        Json(ErrorBody::with_code(
+                            "scoped execution token required for this session",
+                            "identity_mismatch",
+                        )),
+                    )
+                        .into_response();
+                }
+            }
+            if let Some(tid) = req_thread
+                && app.execution_tokens().has_active_thread_lease(tid)
+            {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(ErrorBody::with_code(
+                        "scoped execution token required for this thread",
+                        "identity_mismatch",
+                    )),
+                )
+                    .into_response();
+            }
+            (
+                opensecond_core::RoomId::MAIN,
+                None,
+                req_thread,
+                req_session,
+                false,
+            )
+        } else {
+            return unknown();
+        };
+
     let body = match body {
         Ok(body) => body,
         Err(rejection) => return too_big(&rejection),
     };
-    // The token is handed out only by a server that keeps plans, so its tools always have them.
-    let tools = app.plugins().tools().runner_tools();
+    let mut tools = app.plugins().tools().runner_tools();
+    if is_guest {
+        tools = tools.without(GUEST_STRIPPED_TOOLS);
+    }
     let ctx = ToolContext {
         app,
-        room: opensecond_core::RoomId::MAIN,
+        room,
+        identity,
         worker: None,
-        thread: calling_thread(&request),
-        session: calling_session(&request),
+        thread,
+        session,
         runner: true,
         hut: None,
         inbound: None,
         inbound_space: None,
     };
-    // A session on an ACP agent asks for flat tool schemas, as a room's does.
     if wants_flat(&request) {
         return reply_flat(&body, &tools, &ctx).await;
     }
@@ -283,7 +454,7 @@ pub(super) async fn mcp_runner(
 }
 
 /// One MCP message (JSON-RPC 2.0) from a room's agent session running on a hut (`POST /mcp/hut`):
-/// authenticated by the scoped `(room, hut)` bearer token issued by [`HutTokens`].
+/// authenticated by a scoped token from [`ExecutionTokenRegistry`].
 #[utoipa::path(
     post,
     path = "/mcp/hut",
@@ -310,7 +481,17 @@ pub(super) async fn mcp_runner(
         ),
         (
             status = 401,
-            description = "No hut token, or one that was revoked (target changed, runner forgotten, or server restarted)",
+            description = "No hut token, or one that was revoked",
+            body = ErrorBody
+        ),
+        (
+            status = 403,
+            description = "Agent is disabled (`agent_disabled`)",
+            body = ErrorBody
+        ),
+        (
+            status = 409,
+            description = "Stale or superseded execution fence token (`stale_fence`)",
             body = ErrorBody
         ),
     )
@@ -320,34 +501,53 @@ pub(super) async fn mcp_hut(
     request: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let Some((room, machine)) = bearer(&request).and_then(|token| app.hut_tokens().verify(token))
+    let Some(registered) =
+        bearer(&request).and_then(|token| app.execution_tokens().resolve(token, EndpointKind::Hut))
     else {
         return unknown();
     };
+    if let Err(error) = app
+        .execution_gate()
+        .check_request(&registered, "", None)
+        .await
+    {
+        return gate_error_response(&error);
+    }
     let body = match body {
         Ok(body) => body,
         Err(rejection) => return too_big(&rejection),
     };
-    let (worker, tools) = match app.rooms().store().get(room).await {
-        Ok(Some(row)) => match row.task {
-            Some(task) => {
-                let ultra = app
-                    .tasks()
-                    .detail(task)
-                    .await
-                    .ok()
-                    .flatten()
-                    .is_some_and(|d| d.task.ultra);
-                let (_, set) = super::workers::worker_tools_of(&app, task, ultra).await;
-                (Some(task), set.with_send_file())
+    let identity = registered.grant.identity;
+    let room = identity.scope_id;
+    let machine = registered.machine.unwrap_or_default();
+    let is_guest = identity.delegation.as_ref().is_some_and(|d| d.is_guest);
+    let task = match registered.task_id {
+        Some(t) => Some(t),
+        None => match app.rooms().store().get(room).await {
+            Ok(Some(row)) => row.task,
+            Ok(None) => None,
+            Err(error) => {
+                tracing::error!(%room, %error, "could not inspect room for hut mcp");
+                None
             }
-            None => (None, tools_of(&app, room).await),
         },
-        Ok(None) => (None, tools_of(&app, room).await),
-        Err(error) => {
-            tracing::error!(%room, %error, "could not inspect room for hut mcp");
-            (None, tools_of(&app, room).await)
+    };
+    let (worker, tools) = match task {
+        Some(task_id) => {
+            let ultra = app
+                .tasks()
+                .detail(task_id)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|d| d.task.ultra);
+            let set = super::workers::worker_tools_for_agent(&app, &identity.actor_agent_id, ultra);
+            (Some(task_id), set.with_send_file())
         }
+        None => (
+            None,
+            tools_of_agent(&app, &identity.actor_agent_id, is_guest).await,
+        ),
     };
     let tools = if app.task_plans() {
         tools
@@ -356,9 +556,15 @@ pub(super) async fn mcp_hut(
     } else {
         tools.without(&PLAN_TOOLS).without(&[SESSION_MOVE])
     };
+    let tools = if is_guest {
+        tools.without(GUEST_STRIPPED_TOOLS)
+    } else {
+        tools
+    };
     let ctx = ToolContext {
         app,
         room,
+        identity: Some(identity),
         worker,
         thread: calling_thread(&request).or_else(|| (worker.is_some()).then_some(room)),
         session: calling_session(&request),
@@ -433,26 +639,32 @@ pub(super) fn calling_thread(request: &HeaderMap) -> Option<opensecond_core::Roo
     Some(opensecond_core::RoomId::new(id))
 }
 
-/// The tools `room`'s session gets: the default agent's room tools, or a configured agent's
-/// own set. When whose room it is can't be read, none.
-async fn tools_of(app: &AppState, room: opensecond_core::RoomId) -> ToolSet {
-    let store = app.agents().store();
-    let agent = match store.by_room(room).await {
-        Ok(agent) => agent,
-        Err(error) => {
-            tracing::error!(%room, %error, "could not read whose agent a room is");
-            return ToolSet::new(Vec::new());
+/// Resolves the MCP tool set strictly for `agent_id` (never via `by_room`).
+async fn tools_of_agent(app: &AppState, agent_id: &AgentId, is_guest: bool) -> ToolSet {
+    let set = if agent_id.is_main() {
+        app.plugins().tools().room_tools()
+    } else {
+        let store = app.agents().store();
+        let agent = match store.get(agent_id).await {
+            Ok(Some(agent)) if agent.enabled => agent,
+            Ok(_) => return ToolSet::new(Vec::new()),
+            Err(error) => {
+                tracing::error!(agent = %agent_id, %error, "could not read agent for mcp tools");
+                return ToolSet::new(Vec::new());
+            }
+        };
+        match store.tools(&agent.id).await {
+            Ok(listed) => app.plugins().tools().agent_tools(&agent, &listed),
+            Err(error) => {
+                tracing::error!(agent = %agent_id, %error, "could not read an agent's tools");
+                app.plugins().tools().agent_tools(&agent, &[])
+            }
         }
     };
-    if agent.id.is_main() {
-        return app.plugins().tools().room_tools();
-    }
-    match store.tools(&agent.id).await {
-        Ok(listed) => app.plugins().tools().agent_tools(&agent, &listed),
-        Err(error) => {
-            tracing::error!(%room, %error, "could not read an agent's tools");
-            app.plugins().tools().agent_tools(&agent, &[])
-        }
+    if is_guest {
+        set.without(GUEST_STRIPPED_TOOLS)
+    } else {
+        set
     }
 }
 

@@ -44,6 +44,12 @@ pub(crate) struct Model {
     pub(crate) inferred: bool,
     /// Its end was applied to its task.
     pub(crate) applied: bool,
+    /// Agent principal that executed this run.
+    pub(crate) agent_id: Option<String>,
+    /// Runtime kind (`chat_turn`, `guarded_worker`, `coding_runner`, `cloud_vm`).
+    pub(crate) runtime_kind: String,
+    /// Monotonic fence token bound to this run.
+    pub(crate) fence_token: i64,
 }
 
 impl ActiveModelBehavior for ActiveModel {}
