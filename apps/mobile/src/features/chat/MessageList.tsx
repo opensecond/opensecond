@@ -23,7 +23,7 @@ import { AssistantBubble, Stamp, UserBubble } from "./Bubbles";
 import { SCROLL_TO_BOTTOM_GAP } from "./composerSurface";
 import { EventBatch } from "./EventBatch";
 import { isMessagePinned } from "./pinnedMessages";
-import { fromNewest, isAway, isNewSend, newestOffset } from "./pinning";
+import { createPinController, isNewSend, newestFollowSignature, newestOffset, type PinAction, type ScrollPhase } from "./pinning";
 import { ProposalCards } from "./ProposalCards";
 import { QuickReplies } from "./QuickReplies";
 import { quickRepliesOf } from "./quickReplyChips";
@@ -187,67 +187,80 @@ export function MessageList(props: MessageListProps) {
     nextSkip.add(handedOffId);
     setSeenChat({ room, skipIds: nextSkip });
   }
-  // The keyboard's share of the list's end (its inset there), and how far up from the newest you last were.
+  // The keyboard's share of the list's end (its inset there), and the scroll pinning state machine.
   const keyboardInset = useRef(0);
-  const distance = useRef(0);
+  const pin = useRef<ReturnType<typeof createPinController> | null>(null);
+  const getPin = useCallback(() => (pin.current ??= createPinController()), []);
+  const pinTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const keyboardTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const toNewest = useCallback(
     (animated = true) => list.current?.scrollToOffset({ offset: newestOffset(Platform.OS, keyboardInset.current), animated }),
     [],
   );
 
-  // Away or at the newest, from where you scrolled. Not from what the keyboard does: it moves the list by its height and
-  // back (on Android by scrolling it, and the last of those scroll events can be dropped by the throttle), but it keeps
-  // the newest where it was, so where you were before it moved is still where you are. Not from the way down to the
-  // newest either: that ends at the newest.
-  const held = useRef(false);
-  const release = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const judge = useCallback(() => {
-    const now = isAway(distance.current);
-    setAway(now);
-    if (!now) setUnseen(false);
-  }, []);
-  const settle = useCallback(() => {
-    clearTimeout(release.current);
-    held.current = false;
-    judge();
-  }, [judge]);
-  const hold = useCallback(
-    (ms: number) => {
-      held.current = true;
-      clearTimeout(release.current);
-      release.current = setTimeout(settle, ms);
+  // Away or at the newest, driven by `createPinController`: tracks synchronous native iOS inset on scroll events,
+  // re-pins when newly arrived content grows after initial mount, and settles short animated scrolls without fighting
+  // user drag gestures or keyboard transitions.
+  const applyAction = useCallback(
+    function apply(action: PinAction) {
+      if (action.syncedInset !== undefined) keyboardInset.current = action.syncedInset;
+      setAway(action.away);
+      if (action.clearUnseen) setUnseen(false);
+      if (action.pinTimerMs === null) {
+        clearTimeout(pinTimer.current);
+        pinTimer.current = undefined;
+      } else if (action.pinTimerMs !== undefined) {
+        clearTimeout(pinTimer.current);
+        pinTimer.current = setTimeout(() => apply(getPin().onPinTimeout()), action.pinTimerMs);
+      }
+      if (action.keyboardTimerMs === null) {
+        clearTimeout(keyboardTimer.current);
+        keyboardTimer.current = undefined;
+      } else if (action.keyboardTimerMs !== undefined) {
+        clearTimeout(keyboardTimer.current);
+        keyboardTimer.current = setTimeout(() => apply(getPin().onKeyboardSettled()), action.keyboardTimerMs);
+      }
+      if (action.scroll) toNewest(action.scroll.animated);
     },
-    [settle],
+    [getPin, toNewest],
   );
-  const onScrolled = useCallback(
-    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (held.current) return;
-      distance.current = fromNewest(Platform.OS, e.nativeEvent.contentOffset.y, keyboardInset.current);
-      judge();
+  const handleScroll = useCallback(
+    (phase: ScrollPhase) => (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      applyAction(
+        getPin().onScroll(Platform.OS, e.nativeEvent.contentOffset.y, keyboardInset.current, phase, e.nativeEvent.contentInset?.top),
+      );
     },
-    [judge],
+    [applyAction, getPin],
   );
+  const onScroll = useMemo(() => handleScroll("scroll"), [handleScroll]);
+  const onScrollEndDrag = useMemo(() => handleScroll("endDrag"), [handleScroll]);
+  const onMomentumScrollEnd = useMemo(() => handleScroll("momentumEnd"), [handleScroll]);
+  const onScrollBeginDrag = useCallback(() => applyAction(getPin().onBeginDrag()), [applyAction, getPin]);
+  const onMomentumScrollBegin = useCallback(() => applyAction(getPin().onMomentumBegin()), [applyAction, getPin]);
+  const onContentSizeChange = useCallback((_w: number, h: number) => applyAction(getPin().onContentSizeChange(h)), [applyAction, getPin]);
   useEffect(() => {
-    const moving = () => hold(1000);
+    const moving = () => applyAction(getPin().onKeyboardMoving());
+    const settled = () => applyAction(getPin().onKeyboardSettled());
     const subs = [
       KeyboardEvents.addListener("keyboardWillShow", moving),
       KeyboardEvents.addListener("keyboardWillHide", moving),
-      KeyboardEvents.addListener("keyboardDidShow", settle),
-      KeyboardEvents.addListener("keyboardDidHide", settle),
+      KeyboardEvents.addListener("keyboardDidShow", settled),
+      KeyboardEvents.addListener("keyboardDidHide", settled),
     ];
     return () => {
-      clearTimeout(release.current);
+      clearTimeout(pinTimer.current);
+      clearTimeout(keyboardTimer.current);
       for (const sub of subs) sub.remove();
     };
-  }, [hold, settle]);
+  }, [applyAction, getPin]);
 
   // Down to the newest, at once: it counts as there from this render on, so what this render adds (your message on its
   // way) is laid out at the newest instead of held where you were reading.
-  const [toGo, setToGo] = useState<{ animated: boolean } | null>(null);
-  const goNewest = (animated: boolean) => {
+  const [toGo, setToGo] = useState<{ animated: boolean; roomReset?: boolean } | null>(null);
+  const goNewest = (animated: boolean, roomReset = false) => {
     setAway(false);
     setUnseen(false);
-    setToGo({ animated });
+    setToGo({ animated, roomReset });
   };
   const [sentFor, setSentFor] = useState(pending);
   if (pending !== sentFor) {
@@ -259,7 +272,7 @@ export function MessageList(props: MessageListProps) {
     setShownRoom(room);
     setPendingJump(null);
     setHighlightedId(null);
-    goNewest(false);
+    goNewest(false, true);
   }
   useEffect(() => {
     pagingJump.current = false;
@@ -270,12 +283,6 @@ export function MessageList(props: MessageListProps) {
       clearTimeout(retryScrollTimer.current);
     };
   }, []);
-  useEffect(() => {
-    if (!toGo) return;
-    distance.current = 0;
-    hold(toGo.animated ? 600 : 100);
-    toNewest(toGo.animated);
-  }, [toGo, hold, toNewest]);
 
   const rows = useMemo(() => buildRows(chat ?? []), [chat]);
   const mentionHandles = props.mentionHandles;
@@ -359,20 +366,51 @@ export function MessageList(props: MessageListProps) {
     return [...top, ...[...rows].reverse()];
   }, [rows, pending, delivered, working, hasStreamText, lanes.length]);
 
+  // The list is there from the first frame, empty while the chat is on its way: react-native-screens applies the chat
+  // screen's scroll-edge settings to the scroll view it finds when the screen attaches, and finds none if a loading
+  // view stands in its place (a cold start opens straight into the chat).
+  const opening = chat === undefined;
+  // One-tap answers show only under the newest message, and hide the moment something of yours is on its way.
+  const quickId = quickRepliesOf(chat, pending !== undefined && !delivered)?.id ?? null;
+
   const latest = useMemo(() => chat?.findLast((m) => !m.mine && !m.event)?.id, [chat]);
   const seenLatest = useRef(latest);
   useEffect(() => {
     if (latest !== seenLatest.current && away) setUnseen(true);
     seenLatest.current = latest;
   }, [latest, away]);
-  // At the newest, what arrives (a reply, OpenSecond's step while it works) keeps the newest in view; away, it doesn't move.
-  const newest = items[0]?.key;
-  const followed = useRef(newest);
+  // At the newest, what arrives (a reply, even behind the working row, or quick replies/proposals) keeps the newest in
+  // view; away, it doesn't move.
+  const latestMsg = chat?.at(-1);
+  const latestRow = rows.at(-1);
+  const followSignature = useMemo(
+    () =>
+      newestFollowSignature({
+        topItemKey: opening ? undefined : items[0]?.key,
+        latestRowKey: latestRow?.key,
+        latestMessageId: latestMsg?.id,
+        quickReplyMessageId: quickId,
+        latestProposalCount: latestMsg && !latestMsg.mine ? (latestMsg.proposals?.length ?? 0) : 0,
+        hasStreamText,
+      }),
+    [opening, items, latestRow?.key, latestMsg, quickId, hasStreamText],
+  );
+  const handledToGo = useRef(toGo);
+  const followed = useRef<string | null>(followSignature);
   useEffect(() => {
-    if (newest === followed.current) return;
-    followed.current = newest;
-    if (newest !== undefined && !away && !held.current) toNewest();
-  }, [newest, away, toNewest]);
+    if (toGo && toGo !== handledToGo.current) {
+      handledToGo.current = toGo;
+      followed.current = followSignature;
+      applyAction(toGo.roomReset ? getPin().resetForRoom() : getPin().beginPin(toGo.animated));
+      return;
+    }
+    if (followSignature === followed.current) return;
+    const hadPrevious = followed.current !== null;
+    followed.current = followSignature;
+    if (followSignature !== null) {
+      applyAction(getPin().onArrival(hadPrevious));
+    }
+  }, [toGo, followSignature, applyAction, getPin]);
 
   const earlier = useCallback(async () => {
     setLoading(true);
@@ -416,13 +454,14 @@ export function MessageList(props: MessageListProps) {
 
   useEffect(() => {
     if (!scrollRequest) return;
+    applyAction(getPin().cancelPin());
     list.current?.scrollToIndex({ index: scrollRequest.index, viewPosition: 0.5, animated: true });
     const targetId = scrollRequest.id;
     clearTimeout(highlightTimer.current);
     highlightTimer.current = setTimeout(() => {
       setHighlightedId((prev) => (prev === targetId ? null : prev));
     }, 1600);
-  }, [scrollRequest]);
+  }, [scrollRequest, applyAction, getPin]);
 
   useEffect(() => {
     if (!pendingJump || !hasEarlier || pendingJump.attempts >= 10 || pagingJump.current) return;
@@ -440,9 +479,6 @@ export function MessageList(props: MessageListProps) {
       "MessageList: jumpEarlier",
     );
   }, [pendingJump, jumpIndexOf, hasEarlier, onLoadEarlier]);
-
-  // One-tap answers show only under the newest message, and hide the moment something of yours is on its way.
-  const quickId = quickRepliesOf(chat, pending !== undefined && !delivered)?.id ?? null;
 
   const renderItem = ({ item }: { item: Item }) => {
     switch (item.kind) {
@@ -525,16 +561,15 @@ export function MessageList(props: MessageListProps) {
         {...scroll}
         inverted
         offset={keyboardOffset}
-        onContentInsetChange={(inset) => (keyboardInset.current = inset.top)}
+        onContentInsetChange={(inset) => {
+          const prev = keyboardInset.current;
+          keyboardInset.current = inset.top;
+          applyAction(getPin().onContentInsetChange(Platform.OS, prev, inset.top));
+        }}
       />
     ),
-    [keyboardOffset],
+    [keyboardOffset, applyAction, getPin],
   );
-
-  // The list is there from the first frame, empty while the chat is on its way: react-native-screens applies the chat
-  // screen's scroll-edge settings to the scroll view it finds when the screen attaches, and finds none if a loading
-  // view stands in its place (a cold start opens straight into the chat).
-  const opening = chat === undefined;
 
   const actions: SheetAction[] = menu
     ? [
@@ -590,9 +625,12 @@ export function MessageList(props: MessageListProps) {
         scrollIndicatorInsets={{ top: insets.bottom, bottom: insets.top }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
-        onScroll={onScrolled}
-        onScrollEndDrag={onScrolled}
-        onMomentumScrollEnd={onScrolled}
+        onScroll={onScroll}
+        onScrollBeginDrag={onScrollBeginDrag}
+        onScrollEndDrag={onScrollEndDrag}
+        onMomentumScrollBegin={onMomentumScrollBegin}
+        onMomentumScrollEnd={onMomentumScrollEnd}
+        onContentSizeChange={onContentSizeChange}
         scrollEventThrottle={100}
         onScrollToIndexFailed={(info) => {
           list.current?.scrollToOffset({
