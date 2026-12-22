@@ -926,10 +926,11 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
           const curState = store.getState();
           const prevEvt = curState.taskLiveById[evt.taskId];
           const seenInStore = Boolean(curState.state?.issues?.some((iss) => iss.id === evt.taskId));
+          const seenInExecutions = Boolean(curState.state?.executions?.some((e) => e.task === evt.taskId));
           const prevRunning = prevEvt ? prevEvt.state === "running" || prevEvt.state === "queued" : false;
           const nextRunning = evt.state === "running" || evt.state === "queued";
           store.getState().applyTaskLiveEvent(evt);
-          if (!seenInStore || (prevRunning && !nextRunning)) {
+          if (!seenInStore || prevRunning !== nextRunning || (nextRunning && !seenInExecutions)) {
             store
               .getState()
               .refreshRoomState(room)

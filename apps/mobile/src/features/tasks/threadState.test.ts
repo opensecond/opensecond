@@ -22,14 +22,51 @@ type T = Pick<Issue, "status" | "live" | "plan" | "decision">;
 const running = { state: "running", alarm: false };
 
 describe("a task thread's one state", () => {
-  it("never calls a run with every step done running: it's ready for review", () => {
+  it("treats a stale overlay without an active run over a complete plan as ready for review", () => {
     const finished: T = { status: "working", live: running, plan: { done: 5, total: 5 } };
     expect(threadState(finished)).toBe("ready");
     expect(threadStateLabel(finished)).toBe("Ready for review");
     expect(threadPrimary(finished)).toBe("markDone");
   });
 
-  it("runs only while live, open and with steps left; Stop is offered only then", () => {
+  it("keeps an actively running session or worker in working even after the last plan step is ticked", () => {
+    const activeRun: T = {
+      status: "working",
+      live: {
+        state: "running",
+        alarm: false,
+        run: { machine: "runner", thread: "r-1234", worker: false },
+      },
+      plan: { done: 5, total: 5 },
+    };
+    expect(threadState(activeRun)).toBe("running");
+    expect(threadStateLabel(activeRun)).toBe("Working");
+    expect(threadPrimary(activeRun)).toBe("stop");
+  });
+
+  it("treats active watch and detached unit runners as working even when the plan is complete", () => {
+    const watched: T = {
+      status: "working",
+      live: {
+        state: "scheduled",
+        alarm: false,
+        runner: "watch:9",
+        watch: { id: 9, title: "CI checks", nextAt: "2026-12-09T12:05:00Z", every: 5 },
+      },
+      plan: { done: 4, total: 4 },
+    };
+    const unit: T = {
+      status: "working",
+      live: { state: "running", alarm: false, runner: "unit:deploy-job" },
+      plan: { done: 3, total: 3 },
+    };
+    expect(threadState(watched)).toBe("running");
+    expect(threadStateLabel(watched)).toBe("Working");
+    expect(threadState(unit)).toBe("running");
+    expect(threadStateLabel(unit)).toBe("Working");
+  });
+
+  it("runs while live and open (with steps left or an active run); Stop is offered only then", () => {
     const live: T = { status: "working", live: running, plan: { done: 3, total: 5 } };
     expect(threadState(live)).toBe("running");
     expect(threadStateLabel(live)).toBe("Working");

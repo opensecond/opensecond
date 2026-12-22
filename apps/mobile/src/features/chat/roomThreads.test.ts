@@ -226,7 +226,7 @@ describe("the Threads page's list", () => {
     expect(searchThreads(threads, "nothing like it")).toEqual([]);
   });
 
-  it("puts a run whose plan is finished at rest, and a session of its own that ended with the resolved", () => {
+  it("keeps a server-confirmed running execution in working even when its plan is complete, and groups finished items cleanly", () => {
     const work = (id: string, st: string, extra: object = {}) => ({
       id,
       policy: "coding",
@@ -237,18 +237,28 @@ describe("the Threads page's list", () => {
       ...extra,
     });
     const executions = [
-      work("task:1", "running", { task: 1, planDone: 7, planTotal: 7 }),
+      work("task:1", "running", { task: 1, planDone: 7, planTotal: 7, step: "Verifying final checks" }),
       work("task:2", "queued", { task: 2, planDone: 0, planTotal: 2 }),
+      work("task:3", "finished", { task: 3, planDone: 5, planTotal: 5 }),
+      work("task:4", "running", { task: 4, policy: "guarded", step: "Watching: CI checks · pending" }),
+      work("task:5", "running", { task: 5, policy: "guarded", step: "Unit: deploy-job" }),
       work("session:r-1", "finished", { session: "r-1" }),
       work("session:r-2", "running", { session: "r-2", step: "Editing", place: "MacBook Pro" }),
     ];
     const live = listedThreads({ rooms: [room(5)], issues: [], executions } as unknown as OpenSecondState, 5, now);
     expect(Object.fromEntries(live.map((t) => [t.id, t.group]))).toEqual({
-      "task:1": "idle",
+      "task:1": "working",
       "task:2": "working",
+      "task:3": "idle",
+      "task:4": "working",
+      "task:5": "working",
       "session:r-1": "resolved",
       "session:r-2": "working",
     });
+    expect(live.find((t) => t.id === "task:1")!.line).toBe("Verifying final checks · 7/7");
+    expect(live.find((t) => t.id === "task:3")!.line).toBe("Ready for review");
+    expect(live.find((t) => t.id === "task:4")!.line).toBe("Watching: CI checks · pending");
+    expect(live.find((t) => t.id === "task:5")!.line).toBe("Unit: deploy-job");
     expect(live.find((t) => t.id === "session:r-2")!.line).toBe("Editing · MacBook Pro");
   });
 

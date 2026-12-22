@@ -1881,6 +1881,9 @@ How you work:
         {
             return None;
         }
+        if self.session_owns(t.id).await.unwrap_or(false) || t.runner.is_some() {
+            return None;
+        }
         if t.body.as_deref().is_none_or(|b| b.trim().is_empty()) {
             return Some(TaskIdle {
                 code: IdleCode::NoBrief,
@@ -1893,9 +1896,6 @@ How you work:
                 code: IdleCode::Parked,
                 message: format!("Parked until {until}."),
             });
-        }
-        if self.session_owns(t.id).await.unwrap_or(false) {
-            return None;
         }
         if let Ok(owner) = self.guard().task_owner(t.id).await {
             match owner {

@@ -56,6 +56,16 @@ fn task_work(issue: &Issue, tree: &RoomTree, rooms: &[Room], now: Timestamp) -> 
     let live = issue.live.as_ref();
     let run = live.and_then(|l| l.run.as_ref());
     let plan = issue.plan.as_ref().map(|p| (p.done, p.total));
+    let has_run = run.is_some();
+    let active_runner = issue.status == api::tasks::TaskStatus::Working
+        && !has_run
+        && live.is_some_and(|l| {
+            l.watch.is_some()
+                || l.runner.as_deref().is_some_and(|r| {
+                    r.strip_prefix("unit:")
+                        .is_some_and(|u| !u.trim().is_empty())
+                })
+        });
     let facts = TaskFacts {
         status: issue.status.as_str(),
         live: live.map(|l| l.state.as_str()),
@@ -63,15 +73,29 @@ fn task_work(issue: &Issue, tree: &RoomTree, rooms: &[Room], now: Timestamp) -> 
         assistant: issue.owner == ASSISTANT,
         plan,
         done_at: issue.done_at.as_ref().and_then(instant),
+        has_run,
+        active_runner,
+    };
+    let doing = live.and_then(|l| l.doing.clone());
+    let plan_step = issue
+        .plan
+        .as_ref()
+        .and_then(|p| p.current.as_ref())
+        .map(|c| c.title.clone());
+    let step = if active_runner {
+        doing.clone().or(plan_step)
+    } else {
+        plan_step
     };
     TaskWork {
         task: task_from_api(issue.id),
         key: issue.key.clone(),
         title: issue.title.clone(),
         parent: issue.parent.map(task_from_api),
-        room: rule::task_room(
+        room: rule::task_room_with_channel(
             tree,
             issue.thread_room.map(room_from_api),
+            issue.channel_id.map(room_from_api),
             project_room(rooms, issue.pid.map(api::ids::ProjectId::get)),
         ),
         state: rule::task_state(&facts, now),
@@ -82,12 +106,8 @@ fn task_work(issue: &Issue, tree: &RoomTree, rooms: &[Room], now: Timestamp) -> 
             .map(|s| s.as_ref().to_owned()),
         machine: run.map(|r| r.machine.as_str().to_owned()),
         place: run.and_then(|r| r.place.clone()),
-        step: issue
-            .plan
-            .as_ref()
-            .and_then(|p| p.current.as_ref())
-            .map(|c| c.title.clone()),
-        doing: live.and_then(|l| l.doing.clone()),
+        step,
+        doing,
         plan,
         since: live
             .and_then(|l| {
@@ -310,5 +330,71 @@ mod tests {
         let ids: Vec<&str> = list.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(ids, ["task:3"]);
         assert_eq!(list[0].state, ExecutionState::Waiting);
+    }
+
+    #[test]
+    fn active_runs_and_active_watch_or_unit_runners_stay_running_past_plan_completion() {
+        let mut active_complete = running_on("r-complete");
+        active_complete["plan"] = json!({ "done": 6, "total": 6, "current": null });
+        active_complete["live"]["doing"] = json!("Running: final verification");
+
+        let stale_complete = json!({
+            "plan": { "done": 5, "total": 5, "current": null },
+            "live": { "state": "running", "alarm": false, "doing": "Starting worker…" },
+        });
+
+        let watched = json!({
+            "channelId": 14,
+            "plan": { "done": 6, "total": 6, "current": null },
+            "live": {
+                "state": "scheduled",
+                "alarm": false,
+                "runner": "watch:12",
+                "doing": "Watching: CI pipeline · waiting on checks",
+                "watch": {
+                    "id": 12,
+                    "title": "CI pipeline",
+                    "nextAt": "2026-12-09T10:35:00Z",
+                    "every": 5.0,
+                    "note": "waiting on checks",
+                },
+            },
+        });
+
+        let unit = json!({
+            "channelId": 14,
+            "live": {
+                "state": "running",
+                "alarm": false,
+                "runner": "unit:deploy-job",
+                "doing": "Unit: deploy-job",
+            },
+        });
+
+        let issues = [
+            issue(10, &active_complete),
+            issue(11, &stale_complete),
+            issue(12, &watched),
+            issue(13, &unit),
+        ];
+        let list = executions(&issues, [], &rooms(), now());
+        let by_id: std::collections::BTreeMap<_, _> =
+            list.iter().map(|e| (e.id.as_str(), e)).collect();
+
+        assert_eq!(by_id["task:10"].state, ExecutionState::Running);
+        assert_eq!(
+            by_id["task:10"].step.as_deref(),
+            Some("Running: final verification")
+        );
+        assert_eq!(by_id["task:11"].state, ExecutionState::Finished);
+        assert_eq!(by_id["task:12"].state, ExecutionState::Running);
+        assert_eq!(by_id["task:12"].room.get(), 14);
+        assert_eq!(
+            by_id["task:12"].step.as_deref(),
+            Some("Watching: CI pipeline · waiting on checks")
+        );
+        assert_eq!(by_id["task:13"].state, ExecutionState::Running);
+        assert_eq!(by_id["task:13"].room.get(), 14);
+        assert_eq!(by_id["task:13"].step.as_deref(), Some("Unit: deploy-job"));
     }
 }

@@ -295,6 +295,11 @@ async fn an_agent_that_did_anything_is_kept_and_a_task_no_one_owns_runs_nothing(
                 title: "Left behind".to_owned(),
                 body: Some("Do the job.".to_owned()),
                 room: Some(empty.id),
+                requested_by: Some(
+                    json!({ "who": "Example requester", "at": "2026-11-01T09:00:00Z",
+                        "how": "asked former helper in its room" })
+                    .to_string(),
+                ),
                 ..opensecond_db::NewTask::default()
             },
             Who::Assistant,

@@ -15,9 +15,24 @@ export interface ThreadStatus {
 
 const FAILED_LIVE = new Set(["failed", "error", "crashed"]);
 
+/** Whether the task currently has an attached live session or worker run. */
+export function hasActiveRun(task: Pick<Issue, "live">): boolean {
+  return Boolean(task.live?.run);
+}
+
+/** Whether a working task is actively carried by a watch or detached unit runner. */
+export function hasActiveRunner(task: Pick<Issue, "status" | "live">): boolean {
+  if (task.status !== "working") return false;
+  if (task.live?.watch) return true;
+  const runner = task.live?.runner ?? "";
+  if (/^unit:.+/.test(runner)) return true;
+  return /^watch:.+/.test(runner) && (task.live?.state === "running" || task.live?.state === "scheduled");
+}
+
 /**
- * One honest state from everything the task says about itself. A run whose plan is complete is never "running" (it is
- * ready for review), so the page can't say "Starting…" beside 5/5.
+ * One honest state from everything the task says about itself. A run stays "running" while a live
+ * run or active watch/unit runner is attached (even after every plan step is ticked), while a stale
+ * "Starting…" overlay with no active run over a complete plan shows as ready for review.
  */
 export function threadState(task: Pick<Issue, "status" | "live" | "plan" | "section">): ThreadStatus {
   const planTotal = task.plan?.total ?? 0;
@@ -25,12 +40,15 @@ export function threadState(task: Pick<Issue, "status" | "live" | "plan" | "sect
   const complete = planTotal > 0 && planDone >= planTotal;
   const liveState = task.live?.state ?? "";
   const open = task.status === "todo" || task.status === "working";
+  const activeRun = hasActiveRun(task);
+  const activeRunner = hasActiveRunner(task);
 
   let state: ThreadState;
   if (task.status === "done") state = "done";
   else if (task.status === "canceled" || task.section === "archived") state = "done";
   else if (task.status === "waiting") state = "waiting";
-  else if (open && liveState === "running" && !complete) state = "running";
+  else if (activeRunner) state = "running";
+  else if (open && (liveState === "running" || liveState === "queued") && (!complete || activeRun)) state = "running";
   else if (FAILED_LIVE.has(liveState)) state = "failed";
   else state = "ready";
 

@@ -12,7 +12,7 @@ import type {
 } from "@/api/types.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
 import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
-import { threadState } from "@/features/tasks/threadState.ts";
+import { hasActiveRunner, threadState } from "@/features/tasks/threadState.ts";
 import type { RoomPreviewEdits, ThreadFilterMode } from "./roomSidebarStore.ts";
 
 export type ThreadGroupKey = "waiting" | "working" | "idle" | "resolved";
@@ -190,13 +190,16 @@ function linkLabelFromUrl(url: string): string {
   return tail ? tail.slice(0, 18) : "link";
 }
 
-function taskGroup(issue: Issue): ThreadGroupKey {
+function taskGroup(issue: Issue, exec?: Execution): ThreadGroupKey {
   const ts = threadState(issue);
   if (issue.status === "done" || issue.status === "canceled" || issue.section === "done" || issue.section === "archived") {
     return "resolved";
   }
   if (ts.state === "waiting" || issue.status === "waiting" || issue.section === "needs_you" || issue.decision != null) {
     return "waiting";
+  }
+  if (exec && (exec.state === "running" || exec.state === "queued")) {
+    return "working";
   }
   if (ts.state === "running" || issue.status === "working" || issue.section === "running") {
     return "working";
@@ -250,6 +253,11 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
   const coveredTaskIds = new Set<number>();
   const coveredRoomIds = new Set<number>();
 
+  const execByTaskId = new Map<number, Execution>();
+  for (const exec of input.executions ?? []) {
+    if (exec.task != null && !execByTaskId.has(exec.task)) execByTaskId.set(exec.task, exec);
+  }
+
   // 1. Issues / tasks attached to this channel.
   const mergedIssues = new Map<number, Issue>();
   for (const issue of input.issues) mergedIssues.set(issue.id, issue);
@@ -260,18 +268,24 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
       raw.channelId === input.roomId || (raw.channelId == null && agentTaskRoomId(raw, input.rooms, input.taskThreads) === input.roomId);
     if (!belongs) continue;
     const issue = input.taskLiveById?.[raw.id] ? applyTaskLiveOverlay(raw, input.taskLiveById[raw.id]) : raw;
-    const group = taskGroup(issue);
+    const exec = execByTaskId.get(issue.id);
+    const group = taskGroup(issue, exec);
     const planDone = issue.plan?.done ?? null;
     const planTotal = issue.plan?.total ?? null;
     const prNumber = extractPrNumber(issue.title, ...(issue.links ?? []).map((l) => `${l.ref} ${l.title ?? ""}`));
     const extLink = (issue.links ?? []).find((l) => /^https?:\/\//i.test(l.ref))?.ref ?? null;
+    const activeLine = issue.live?.doing ?? exec?.step ?? null;
     const subtitle =
       group === "waiting"
         ? (issue.decision?.question ?? issue.action ?? issue.last ?? "Waiting for your decision")
         : group === "working"
-          ? planTotal && planTotal > 0
-            ? `Step ${Math.min((planDone ?? 0) + 1, planTotal)} of ${planTotal}${issue.plan?.current?.title ? ` · ${issue.plan.current.title}` : issue.live?.doing ? ` · ${issue.live.doing}` : ""}`
-            : (issue.live?.doing ?? issue.last ?? "Working…")
+          ? hasActiveRunner(issue) && !issue.live?.run
+            ? (activeLine ?? "Working…")
+            : planTotal && planTotal > 0 && (planDone ?? 0) >= planTotal
+              ? [activeLine ?? "Working…", `${planDone}/${planTotal}`].filter(Boolean).join(" · ")
+              : planTotal && planTotal > 0
+                ? `Step ${Math.min((planDone ?? 0) + 1, planTotal)} of ${planTotal}${issue.plan?.current?.title ? ` · ${issue.plan.current.title}` : activeLine ? ` · ${activeLine}` : ""}`
+                : (activeLine ?? issue.last ?? "Working…")
           : (issue.last ?? issue.action ?? (group === "resolved" ? "Completed" : "Ready"));
     coveredTaskIds.add(issue.id);
     if (issue.threadRoom != null) coveredRoomIds.add(issue.threadRoom);

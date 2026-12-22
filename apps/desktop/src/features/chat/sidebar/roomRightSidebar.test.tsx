@@ -14,6 +14,7 @@ import {
   SIDEBAR_LIST_DEFAULT_PX,
   SIDEBAR_THREAD_DEFAULT_PX,
 } from "./roomSidebarStore.ts";
+import { collectChannelThreads } from "./threadModel.ts";
 
 beforeEach(() => {
   localStorage.clear();
@@ -596,5 +597,106 @@ describe("Center channel inline thread anchor", () => {
       expect(screen.getByTestId("room-right-sidebar")).toHaveAttribute("data-mode", "thread");
       expect(screen.getByTestId("room-right-sidebar")).toHaveAttribute("data-width-px", "600");
     });
+  });
+
+  it("keeps active runs at 6/6 and active watch or unit runners in working with their live status line", () => {
+    const items = collectChannelThreads({
+      roomId: 14,
+      rooms: [{ id: 14, name: "Runtime", unread: 0, needs: 0, busy: false, active: true }],
+      sessions: [],
+      issues: [
+        {
+          id: 501,
+          key: "E-501",
+          title: "Complete plan still running",
+          owner: "assistant",
+          status: "working",
+          priority: 1,
+          today: false,
+          updated: "2026-12-09T12:00:00Z",
+          channelId: 14,
+          plan: { done: 6, total: 6 },
+          live: {
+            state: "running",
+            alarm: false,
+            doing: "Verifying final checks",
+            run: { machine: "runner", thread: "r-501", worker: false },
+          },
+        },
+        {
+          id: 502,
+          key: "E-502",
+          title: "Waiting on CI",
+          owner: "assistant",
+          status: "working",
+          priority: 1,
+          today: false,
+          updated: "2026-12-09T12:00:00Z",
+          channelId: 14,
+          live: {
+            state: "scheduled",
+            alarm: false,
+            runner: "watch:12",
+            doing: "Watching: CI checks · running",
+            watch: { id: 12, title: "CI checks", nextAt: "2026-12-09T12:05:00Z", every: 5, note: "running" },
+          },
+        },
+        {
+          id: 503,
+          key: "E-503",
+          title: "Detached deploy unit",
+          owner: "assistant",
+          status: "working",
+          priority: 1,
+          today: false,
+          updated: "2026-12-09T12:00:00Z",
+          channelId: 14,
+          live: {
+            state: "running",
+            alarm: false,
+            runner: "unit:deploy-job",
+            doing: "Unit: deploy-job",
+          },
+        },
+      ],
+      executions: [
+        {
+          id: "task:501",
+          policy: "coding",
+          state: "running",
+          task: 501,
+          room: 14,
+          title: "Complete plan still running",
+          step: "Verifying final checks",
+          planDone: 6,
+          planTotal: 6,
+          updated: "2026-12-09T12:00:00Z",
+        },
+        {
+          id: "task:502",
+          policy: "guarded",
+          state: "running",
+          task: 502,
+          room: 14,
+          title: "Waiting on CI",
+          step: "Watching: CI checks · running",
+          updated: "2026-12-09T12:00:00Z",
+        },
+        {
+          id: "task:503",
+          policy: "guarded",
+          state: "running",
+          task: 503,
+          room: 14,
+          title: "Detached deploy unit",
+          step: "Unit: deploy-job",
+          updated: "2026-12-09T12:00:00Z",
+        },
+      ],
+    });
+    const byId = Object.fromEntries(items.map((item) => [item.id, item]));
+    expect(byId["task:501"]).toMatchObject({ group: "working", subtitle: "Verifying final checks · 6/6" });
+    expect(byId["task:502"]).toMatchObject({ group: "working", subtitle: "Watching: CI checks · running" });
+    expect(byId["task:503"]).toMatchObject({ group: "working", subtitle: "Unit: deploy-job" });
   });
 });

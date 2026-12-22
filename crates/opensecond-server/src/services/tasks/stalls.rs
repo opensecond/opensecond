@@ -11,7 +11,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use opensecond_core::RoomId;
 use opensecond_core::durable::{
     DEFAULT_WORKER_LEASE_TTL_SECS, TaskDurableView, stall_idempotency_key, task_has_brief,
     task_to_work_item, timestamp_secs,
@@ -183,10 +182,7 @@ impl TaskService {
     ) -> Result<bool, TaskError> {
         match scope::task_owner(&self.tasks, &self.agents, task.id).await? {
             TaskOwner::Owner => {
-                let room = match task.pid {
-                    Some(project) => self.project_room(project).await?,
-                    None => RoomId::MAIN,
-                };
+                let room = self.owner_task_room(task).await?;
                 self.tell_in_as(room, STALLED, text, Some(key.as_str().to_owned()), false)
                     .await
             }

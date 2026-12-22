@@ -705,6 +705,7 @@ pub fn live_of(
     }
     if task.status == Status::Todo {
         return Live {
+            last: last_out,
             runner: task.runner.clone(),
             ..Live::bare(LiveState::Todo)
         };

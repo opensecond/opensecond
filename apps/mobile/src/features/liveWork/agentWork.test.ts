@@ -108,4 +108,45 @@ describe("one list of agent work (ADR 0044)", () => {
     expect(work.find((w) => w.id === "session:r-me")).toMatchObject({ room: 14, policy: "direct" });
     expect(roomThreads(state, 14, now)).toHaveLength(2);
   });
+
+  it("keeps active runs at 6/6 and active watch/unit runners in running, routes channelId tasks, and guards stale overlays", () => {
+    const state = {
+      rooms,
+      issues: [
+        issue(801, {
+          channelId: 14,
+          plan: { done: 6, total: 6 },
+          live: { state: "running", alarm: false, doing: "Running tests", run: { machine: "pc", thread: "r-801", worker: false } },
+        }),
+        issue(802, {
+          channelId: 14,
+          plan: { done: 6, total: 6 },
+          live: { state: "running", alarm: false, doing: "Starting worker…" },
+        }),
+        issue(803, {
+          channelId: 14,
+          live: {
+            state: "scheduled",
+            alarm: false,
+            runner: "watch:7",
+            doing: "Watching: CI checks · pending",
+            watch: { id: 7, title: "CI checks", nextAt: "2026-12-09T12:05:00Z", every: 5, note: "pending" },
+          },
+        }),
+        issue(804, {
+          channelId: 14,
+          live: { state: "running", alarm: false, runner: "unit:deploy-job", doing: "Unit: deploy-job" },
+        }),
+      ],
+      sessions: [],
+      mySessions: [],
+    } as unknown as OpenSecondState;
+
+    const work = agentWork(state, now);
+    const byId = Object.fromEntries(work.map((w) => [w.id, w]));
+    expect(byId["task:801"]).toMatchObject({ state: "running", room: 14 });
+    expect(byId["task:802"]).toMatchObject({ state: "finished", room: 14 });
+    expect(byId["task:803"]).toMatchObject({ state: "running", room: 14, step: "Watching: CI checks · pending" });
+    expect(byId["task:804"]).toMatchObject({ state: "running", room: 14, step: "Unit: deploy-job" });
+  });
 });

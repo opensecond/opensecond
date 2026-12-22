@@ -11,6 +11,32 @@ export type TaskStatus = "todo" | "working" | "waiting" | "done" | "canceled";
 /** What a need costs you: a yes or no, read and pick, or something only you can do. */
 export type NeedKind = "approve" | "choose" | "do";
 
+export type TaskIdleCode =
+  | "no_brief"
+  | "no_agent"
+  | "provider_not_ready"
+  | "slots_busy"
+  | "hut_offline"
+  | "agent_disabled"
+  | "parked"
+  | "ready_to_start"
+  | (string & {});
+
+export interface TaskIdle {
+  code: TaskIdleCode;
+  message: string;
+}
+
+export interface TaskLiveEvent {
+  taskId: number;
+  status: TaskStatus;
+  state: string;
+  doing?: string | null;
+  idle?: TaskIdle | null;
+  planStep?: string | null;
+  updatedAt: Instant;
+}
+
 /** What is actually happening on a task, from the server's runs; the label comes from this, not from status. */
 export interface TaskLive {
   /**
@@ -20,6 +46,8 @@ export interface TaskLive {
   state: string;
   /** What its run is doing right now, when known (a worker's line, or its session's). */
   doing?: string | null;
+  /** Plain-English explanation when an open assistant task is idle. */
+  idle?: TaskIdle | null;
   since?: Instant | null;
   /** OpenSecond was woken twice and changed nothing. */
   alarm: boolean;
