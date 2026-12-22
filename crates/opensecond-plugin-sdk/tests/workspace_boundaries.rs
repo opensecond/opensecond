@@ -1,0 +1,665 @@
+//! Architecture boundary checks enforcing microkernel and plugin workspace isolation.
+//!
+//! Verifies via `cargo metadata` and the on-disk `plugins/` directory that:
+//! - every crate under `plugins/` is an `opensecond-plugin-<short-name>` crate matching its
+//!   directory name, with no stray files or un-membered directories under `plugins/`;
+//! - `opensecond-plugin-sdk` remains at `crates/opensecond-plugin-sdk` and no other
+//!   `opensecond-plugin-*` crate lives outside `plugins/`;
+//! - no plugin crate (nor `opensecond-plugin-sdk`) depends directly or transitively on
+//!   `opensecond-server`, `opensecond-db`, or a sibling plugin crate.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::env;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
+use serde::Deserialize;
+
+const PLUGIN_PREFIX: &str = "opensecond-plugin-";
+const SDK_PACKAGE: &str = "opensecond-plugin-sdk";
+const FORBIDDEN_CORE_CRATES: &[&str] = &["opensecond-server", "opensecond-db"];
+const EXPECTED_PLUGINS: &[&str] = &[
+    "beliefs",
+    "briefings",
+    "compact",
+    "connectors",
+    "dark",
+    "focus",
+    "health",
+    "memory",
+    "onboarding",
+    "perceive",
+    "wake",
+];
+
+#[derive(Debug, Deserialize)]
+struct Metadata {
+    workspace_root: String,
+    workspace_members: Vec<String>,
+    packages: Vec<Package>,
+    resolve: Option<Resolve>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Package {
+    id: String,
+    name: String,
+    manifest_path: String,
+    #[serde(default)]
+    dependencies: Vec<DeclaredDep>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DeclaredDep {
+    name: String,
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Resolve {
+    nodes: Vec<ResolveNode>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResolveNode {
+    id: String,
+    #[serde(default)]
+    dependencies: Vec<String>,
+    #[serde(default)]
+    deps: Vec<NodeDep>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NodeDep {
+    pkg: String,
+}
+
+#[derive(Debug)]
+struct LayoutClassification<'a> {
+    plugin_crates: Vec<&'a Package>,
+    plugin_dirs: BTreeSet<String>,
+    sdk_crate: Option<&'a Package>,
+}
+
+fn relative_components(workspace_root: &Path, manifest_path: &Path) -> Option<Vec<String>> {
+    let relative = manifest_path.strip_prefix(workspace_root).ok()?;
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        let Component::Normal(segment) = component else {
+            return None;
+        };
+        parts.push(segment.to_str()?.to_owned());
+    }
+    Some(parts)
+}
+
+fn is_plugin_impl_name(name: &str) -> bool {
+    name.starts_with(PLUGIN_PREFIX) && name != SDK_PACKAGE
+}
+
+fn is_forbidden_target(source_name: &str, target_name: &str) -> bool {
+    FORBIDDEN_CORE_CRATES.contains(&target_name)
+        || (is_plugin_impl_name(target_name) && target_name != source_name)
+}
+
+fn classify_members<'a>(
+    workspace_root: &Path,
+    metadata: &'a Metadata,
+    violations: &mut Vec<String>,
+) -> LayoutClassification<'a> {
+    let packages_by_id: BTreeMap<&str, &'a Package> = metadata
+        .packages
+        .iter()
+        .map(|pkg| (pkg.id.as_str(), pkg))
+        .collect();
+
+    let mut plugin_crates = Vec::new();
+    let mut plugin_dirs = BTreeSet::new();
+    let mut sdk_crate = None;
+
+    for member_id in &metadata.workspace_members {
+        let Some(pkg) = packages_by_id.get(member_id.as_str()).copied() else {
+            violations.push(format!(
+                "workspace member `{member_id}` missing from metadata packages"
+            ));
+            continue;
+        };
+        let Some(parts) = relative_components(workspace_root, Path::new(&pkg.manifest_path)) else {
+            violations.push(format!(
+                "package `{}` manifest `{}` is not inside workspace root `{}`",
+                pkg.name,
+                pkg.manifest_path,
+                workspace_root.display()
+            ));
+            continue;
+        };
+
+        let part_refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+        if part_refs.first() == Some(&"plugins") {
+            match part_refs.as_slice() {
+                ["plugins", short_name, "Cargo.toml"] => {
+                    plugin_dirs.insert((*short_name).to_owned());
+                    let expected_name = format!("{PLUGIN_PREFIX}{short_name}");
+                    if pkg.name == SDK_PACKAGE {
+                        violations.push(format!(
+                            "`{SDK_PACKAGE}` must stay at `crates/{SDK_PACKAGE}`, not `plugins/{short_name}`"
+                        ));
+                    } else if !pkg.name.starts_with(PLUGIN_PREFIX) {
+                        violations.push(format!(
+                            "crate `{}` under `plugins/{short_name}` must be named `{PLUGIN_PREFIX}*`",
+                            pkg.name
+                        ));
+                    } else if pkg.name != expected_name {
+                        violations.push(format!(
+                            "crate `{}` under `plugins/{short_name}` must match directory name (`{expected_name}`)",
+                            pkg.name
+                        ));
+                    }
+                    plugin_crates.push(pkg);
+                }
+                _ => {
+                    violations.push(format!(
+                        "crate `{}` under `plugins/` must live at `plugins/<short-name>/Cargo.toml`, found `{}`",
+                        pkg.name,
+                        part_refs.join("/")
+                    ));
+                }
+            }
+            continue;
+        }
+
+        if pkg.name == SDK_PACKAGE {
+            if part_refs.as_slice() != ["crates", SDK_PACKAGE, "Cargo.toml"] {
+                violations.push(format!(
+                    "`{SDK_PACKAGE}` must live at `crates/{SDK_PACKAGE}/Cargo.toml`, found `{}`",
+                    part_refs.join("/")
+                ));
+            }
+            sdk_crate = Some(pkg);
+        } else if is_plugin_impl_name(&pkg.name) {
+            violations.push(format!(
+                "plugin crate `{}` must live under `plugins/`, found `{}`",
+                pkg.name,
+                part_refs.join("/")
+            ));
+        }
+    }
+
+    if plugin_crates.is_empty() {
+        violations.push("expected at least one workspace member under `plugins/`".to_owned());
+    }
+    if sdk_crate.is_none() {
+        violations.push(format!(
+            "missing `{SDK_PACKAGE}` workspace member at `crates/{SDK_PACKAGE}/Cargo.toml`"
+        ));
+    }
+
+    LayoutClassification {
+        plugin_crates,
+        plugin_dirs,
+        sdk_crate,
+    }
+}
+
+fn build_adjacency(resolve: &Resolve) -> BTreeMap<&str, BTreeSet<&str>> {
+    let mut adjacency: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for node in &resolve.nodes {
+        let edges = adjacency.entry(node.id.as_str()).or_default();
+        for dep_id in &node.dependencies {
+            edges.insert(dep_id.as_str());
+        }
+        for dep in &node.deps {
+            edges.insert(dep.pkg.as_str());
+        }
+    }
+    adjacency
+}
+
+fn dependency_chain<'a>(
+    target: &'a str,
+    parents: &BTreeMap<&'a str, &'a str>,
+    packages_by_id: &BTreeMap<&str, &Package>,
+) -> String {
+    let mut chain = vec![target];
+    let mut cursor = target;
+    while let Some(prev) = parents.get(cursor).copied() {
+        chain.push(prev);
+        cursor = prev;
+    }
+    chain.reverse();
+    chain
+        .into_iter()
+        .map(|id| packages_by_id.get(id).map_or(id, |pkg| pkg.name.as_str()))
+        .collect::<Vec<_>>()
+        .join(" -> ")
+}
+
+fn check_source_crate_dependencies(
+    source: &Package,
+    packages_by_id: &BTreeMap<&str, &Package>,
+    adjacency: &BTreeMap<&str, BTreeSet<&str>>,
+    violations: &mut Vec<String>,
+) {
+    for dep in &source.dependencies {
+        if is_forbidden_target(&source.name, &dep.name) {
+            let kind = dep.kind.as_deref().unwrap_or("normal");
+            violations.push(format!(
+                "`{}` declares forbidden {kind} dependency `{}`",
+                source.name, dep.name
+            ));
+        }
+    }
+
+    if !adjacency.contains_key(source.id.as_str()) {
+        violations.push(format!(
+            "`{}` missing from `cargo metadata` resolve graph",
+            source.name
+        ));
+        return;
+    }
+
+    let mut queue = VecDeque::new();
+    let mut visited = BTreeSet::new();
+    let mut parents: BTreeMap<&str, &str> = BTreeMap::new();
+    visited.insert(source.id.as_str());
+    queue.push_back(source.id.as_str());
+
+    while let Some(current) = queue.pop_front() {
+        let Some(neighbors) = adjacency.get(current) else {
+            continue;
+        };
+        for &next in neighbors {
+            if !visited.insert(next) {
+                continue;
+            }
+            parents.insert(next, current);
+            if let Some(pkg) = packages_by_id.get(next)
+                && is_forbidden_target(&source.name, &pkg.name)
+            {
+                let chain = dependency_chain(next, &parents, packages_by_id);
+                violations.push(format!(
+                    "`{}` reaches forbidden crate `{}`: {chain}",
+                    source.name, pkg.name
+                ));
+            }
+            queue.push_back(next);
+        }
+    }
+}
+
+fn check_workspace_boundaries(metadata: &Metadata) -> Vec<String> {
+    let mut violations = Vec::new();
+    let workspace_root = Path::new(&metadata.workspace_root);
+    let layout = classify_members(workspace_root, metadata, &mut violations);
+
+    let Some(resolve) = metadata.resolve.as_ref() else {
+        violations.push("`cargo metadata` output missing `resolve` graph".to_owned());
+        return violations;
+    };
+
+    let packages_by_id: BTreeMap<&str, &Package> = metadata
+        .packages
+        .iter()
+        .map(|pkg| (pkg.id.as_str(), pkg))
+        .collect();
+    let adjacency = build_adjacency(resolve);
+
+    let mut guarded_crates = layout.plugin_crates;
+    if let Some(sdk) = layout.sdk_crate {
+        guarded_crates.push(sdk);
+    }
+    guarded_crates.sort_by(|a, b| a.name.cmp(&b.name));
+
+    for pkg in guarded_crates {
+        check_source_crate_dependencies(pkg, &packages_by_id, &adjacency, &mut violations);
+    }
+
+    violations
+}
+
+fn check_plugins_directory_layout(workspace_root: &Path, metadata: &Metadata) -> Vec<String> {
+    let mut violations = Vec::new();
+    let plugins_dir = workspace_root.join("plugins");
+    let entries = match fs::read_dir(&plugins_dir) {
+        Ok(entries) => entries,
+        Err(err) => {
+            violations.push(format!("failed to read `{}`: {err}", plugins_dir.display()));
+            return violations;
+        }
+    };
+
+    let mut disk_dirs = BTreeSet::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                violations.push(format!(
+                    "failed to read entry under `{}`: {err}",
+                    plugins_dir.display()
+                ));
+                continue;
+            }
+        };
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !path.is_dir() {
+            violations.push(format!(
+                "non-directory entry `plugins/{name}` is not allowed under `plugins/`"
+            ));
+            continue;
+        }
+        if !path.join("Cargo.toml").is_file() {
+            violations.push(format!(
+                "directory `plugins/{name}` is missing `Cargo.toml`"
+            ));
+            continue;
+        }
+        disk_dirs.insert(name);
+    }
+
+    let mut layout_violations = Vec::new();
+    let layout = classify_members(workspace_root, metadata, &mut layout_violations);
+    for dir in disk_dirs.difference(&layout.plugin_dirs) {
+        violations.push(format!(
+            "directory `plugins/{dir}` is not a workspace member"
+        ));
+    }
+    for dir in layout.plugin_dirs.difference(&disk_dirs) {
+        violations.push(format!(
+            "workspace member directory `plugins/{dir}` does not exist on disk"
+        ));
+    }
+
+    violations
+}
+
+fn workspace_root_dir() -> Option<PathBuf> {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+}
+
+fn load_workspace_metadata(workspace_root: &Path) -> Result<Metadata, String> {
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--locked",
+            "--manifest-path",
+        ])
+        .arg(workspace_root.join("Cargo.toml"))
+        .output()
+        .map_err(|err| format!("failed to run `cargo metadata`: {err}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "`cargo metadata` exited with {}: {stderr}",
+            output.status
+        ));
+    }
+
+    serde_json::from_slice(&output.stdout)
+        .map_err(|err| format!("failed to parse `cargo metadata` JSON: {err}"))
+}
+
+#[test]
+fn workspace_plugin_boundaries_hold() {
+    let root = workspace_root_dir().expect("SDK crate must live under crates/<pkg>");
+    let metadata = load_workspace_metadata(&root).expect("load workspace metadata");
+
+    let mut violations = check_workspace_boundaries(&metadata);
+    violations.extend(check_plugins_directory_layout(&root, &metadata));
+    assert!(
+        violations.is_empty(),
+        "workspace plugin boundary violations:\n- {}",
+        violations.join("\n- ")
+    );
+
+    let mut layout_violations = Vec::new();
+    let layout = classify_members(&root, &metadata, &mut layout_violations);
+    assert!(
+        layout_violations.is_empty(),
+        "unexpected layout violations: {layout_violations:?}"
+    );
+
+    let expected: BTreeSet<String> = EXPECTED_PLUGINS.iter().map(|s| (*s).to_owned()).collect();
+    assert_eq!(layout.plugin_dirs, expected);
+    println!(
+        "verified {} plugin crates under plugins/ and opensecond-plugin-sdk under crates/: zero forbidden dependencies",
+        layout.plugin_dirs.len()
+    );
+}
+
+#[cfg(test)]
+mod synthetic_checks {
+    use serde_json::json;
+
+    use super::{Metadata, check_workspace_boundaries};
+
+    fn parse_metadata(value: &serde_json::Value) -> Metadata {
+        serde_json::from_value(value.clone()).expect("valid synthetic metadata JSON")
+    }
+
+    fn base_metadata() -> serde_json::Value {
+        json!({
+            "workspace_root": "/ws",
+            "workspace_members": [
+                "sdk",
+                "alpha",
+                "beta",
+                "helper",
+                "server",
+                "db"
+            ],
+            "packages": [
+                {
+                    "id": "sdk",
+                    "name": "opensecond-plugin-sdk",
+                    "manifest_path": "/ws/crates/opensecond-plugin-sdk/Cargo.toml",
+                    "dependencies": []
+                },
+                {
+                    "id": "alpha",
+                    "name": "opensecond-plugin-alpha",
+                    "manifest_path": "/ws/plugins/alpha/Cargo.toml",
+                    "dependencies": [
+                        { "name": "opensecond-plugin-sdk", "kind": null }
+                    ]
+                },
+                {
+                    "id": "beta",
+                    "name": "opensecond-plugin-beta",
+                    "manifest_path": "/ws/plugins/beta/Cargo.toml",
+                    "dependencies": [
+                        { "name": "opensecond-plugin-sdk", "kind": null }
+                    ]
+                },
+                {
+                    "id": "helper",
+                    "name": "opensecond-helper",
+                    "manifest_path": "/ws/crates/opensecond-helper/Cargo.toml",
+                    "dependencies": []
+                },
+                {
+                    "id": "server",
+                    "name": "opensecond-server",
+                    "manifest_path": "/ws/crates/opensecond-server/Cargo.toml",
+                    "dependencies": []
+                },
+                {
+                    "id": "db",
+                    "name": "opensecond-db",
+                    "manifest_path": "/ws/crates/opensecond-db/Cargo.toml",
+                    "dependencies": []
+                }
+            ],
+            "resolve": {
+                "nodes": [
+                    { "id": "sdk", "dependencies": [], "deps": [] },
+                    { "id": "alpha", "dependencies": ["sdk"], "deps": [{ "pkg": "sdk" }] },
+                    { "id": "beta", "dependencies": ["sdk"], "deps": [{ "pkg": "sdk" }] },
+                    { "id": "helper", "dependencies": [], "deps": [] },
+                    { "id": "server", "dependencies": [], "deps": [] },
+                    { "id": "db", "dependencies": [], "deps": [] }
+                ]
+            }
+        })
+    }
+
+    #[test]
+    fn clean_synthetic_workspace_passes() {
+        let violations = check_workspace_boundaries(&parse_metadata(&base_metadata()));
+        assert!(violations.is_empty(), "{violations:?}");
+    }
+
+    #[test]
+    fn rejects_direct_dependency_on_server() {
+        let mut value = base_metadata();
+        value["packages"][1]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "name": "opensecond-server", "kind": null }));
+        value["resolve"]["nodes"][1]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("server"));
+        value["resolve"]["nodes"][1]["deps"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "pkg": "server" }));
+
+        let violations = check_workspace_boundaries(&parse_metadata(&value));
+        assert!(
+            violations
+                .iter()
+                .any(|msg| msg.contains("opensecond-plugin-alpha -> opensecond-server")),
+            "expected direct server violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_transitive_dependency_on_server() {
+        let mut value = base_metadata();
+        value["resolve"]["nodes"][1]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("helper"));
+        value["resolve"]["nodes"][3]["deps"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "pkg": "server" }));
+
+        let violations = check_workspace_boundaries(&parse_metadata(&value));
+        assert!(
+            violations.iter().any(|msg| msg
+                .contains("opensecond-plugin-alpha -> opensecond-helper -> opensecond-server")),
+            "expected transitive server chain, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_declared_dev_or_target_dependency_on_server() {
+        let mut value = base_metadata();
+        value["packages"][1]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "name": "opensecond-server", "kind": "dev" }));
+
+        let violations = check_workspace_boundaries(&parse_metadata(&value));
+        assert!(
+            violations
+                .iter()
+                .any(|msg| msg.contains("declares forbidden dev dependency `opensecond-server`")),
+            "expected declared dev dependency violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_dependency_on_core_db_and_sibling_plugin() {
+        let mut value = base_metadata();
+        value["resolve"]["nodes"][1]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("db"));
+        value["resolve"]["nodes"][1]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("beta"));
+
+        let violations = check_workspace_boundaries(&parse_metadata(&value));
+        assert!(
+            violations
+                .iter()
+                .any(|msg| msg.contains("opensecond-plugin-alpha -> opensecond-db")),
+            "expected opensecond-db violation, got: {violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|msg| msg.contains("opensecond-plugin-alpha -> opensecond-plugin-beta")),
+            "expected sibling plugin violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_non_plugin_crate_under_plugins_dir() {
+        let mut value = base_metadata();
+        value["packages"][3]["manifest_path"] = json!("/ws/plugins/helper/Cargo.toml");
+
+        let violations = check_workspace_boundaries(&parse_metadata(&value));
+        assert!(
+            violations
+                .iter()
+                .any(|msg| msg.contains("must be named `opensecond-plugin-*`")),
+            "expected non-plugin crate violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_sdk_placed_under_plugins_dir() {
+        let mut value = base_metadata();
+        value["packages"][0]["manifest_path"] = json!("/ws/plugins/sdk/Cargo.toml");
+
+        let violations = check_workspace_boundaries(&parse_metadata(&value));
+        assert!(
+            violations
+                .iter()
+                .any(|msg| msg.contains("must stay at `crates/opensecond-plugin-sdk`")),
+            "expected SDK placement violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_plugin_crate_placed_under_crates_dir() {
+        let mut value = base_metadata();
+        value["packages"][1]["manifest_path"] =
+            json!("/ws/crates/opensecond-plugin-alpha/Cargo.toml");
+
+        let violations = check_workspace_boundaries(&parse_metadata(&value));
+        assert!(
+            violations.iter().any(|msg| msg
+                .contains("plugin crate `opensecond-plugin-alpha` must live under `plugins/`")),
+            "expected crates/ placement violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_mismatched_plugin_directory_name() {
+        let mut value = base_metadata();
+        value["packages"][1]["manifest_path"] = json!("/ws/plugins/other/Cargo.toml");
+
+        let violations = check_workspace_boundaries(&parse_metadata(&value));
+        assert!(
+            violations
+                .iter()
+                .any(|msg| msg.contains("must match directory name (`opensecond-plugin-other`)")),
+            "expected mismatched directory violation, got: {violations:?}"
+        );
+    }
+}

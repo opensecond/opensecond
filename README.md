@@ -56,7 +56,7 @@ pinned by commit in [`Cargo.toml`](Cargo.toml):
 ## Build
 
 ```sh
-cargo build --workspace                                      # Rust server, core, CLI, and xtask
+cargo build --workspace                                      # Rust server, core, plugins, CLI, and xtask
 cargo run -p opensecond-server                                 # the server
 pnpm install --frozen-lockfile
 pnpm --filter @opensecond/desktop run dev:electron    # the desktop app

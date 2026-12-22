@@ -42,7 +42,20 @@ opensecond/
 │   ├── opensecond-relay/       the relay and the account directory: one binary (the directory so far)
 │   ├── opensecond-sealed/      sealed sessions: the Noise handshake, records and CPace pairing, no I/O
 │   ├── opensecond-runner/      the runner: runs coding-agent sessions on each machine for the server
-│   └── opensecond-acp/         one Agent Client Protocol client: an agent process over stdio
+│   ├── opensecond-acp/         one Agent Client Protocol client: an agent process over stdio
+│   └── opensecond-plugin-sdk/  narrow SDK contracts between the server microkernel and built-in plugins
+├── plugins/                    built-in microkernel plugins (opensecond-plugin-*, workspace glob plugins/*)
+│   ├── beliefs/                grounding and belief revision plugin
+│   ├── briefings/              meeting prep, nightly rollups, and report digests
+│   ├── compact/                observation masking and session compaction trigger
+│   ├── connectors/             inbound external connector bridge
+│   ├── dark/                   off-the-record room orchestration and routing policy
+│   ├── focus/                  attention stack, turn routing, and task-plan DAG
+│   ├── health/                 health and screen-time ingestion and cues
+│   ├── memory/                 retrieval, profile synthesis, and learning observations
+│   ├── onboarding/             guided First Steps checklist and cards
+│   ├── perceive/               local/hosted relevance perception gate
+│   └── wake/                   Value of Computation gate on event wakes
 ├── packages/             TypeScript packages, one pnpm workspace
 │   ├── api-client/       TS client generated from the server's OpenAPI document
 │   ├── connect/          (planned) TS route rules and statements, on the shared vectors
@@ -66,7 +79,7 @@ opensecond/
 | `apps/desktop` | The macOS, Windows, and Linux desktop app, built with Electron, React, and TypeScript ([ADR 0040](adr/0040-electron-desktop-and-design-system.md)), speaking HTTP/SSE to `opensecond-server`. It can run the server on its own computer, the built-in server ([ADR 0030](adr/0030-the-hut-inside-the-app.md)): the binary ships in the bundle and is driven as a process, never linked. |
 | `apps/mobile` | The iOS and Android app, in React Native, one codebase for both phones. |
 | `apps/web` | The browser app, in TypeScript and React, sharing the generated client with mobile. |
-| `crates/` | Every Rust library and the server, so `crates/*` is the Rust workspace's member glob. |
+| `crates/` | Core Rust libraries, the server microkernel, and `opensecond-plugin-sdk`, so `crates/*` is part of the Rust workspace's member glob. |
 | `crates/opensecond-server` | The HTTP/SSE server: routing, middleware, wiring. It is the only place that serves the API, so it owns `openapi.json`. |
 | `crates/opensecond-core` | Domain rules (pairing, sessions, rooms, ETags, agents and approvals) with no I/O, so they're unit-tested without a database or network; shared across the Rust crates. |
 | `crates/opensecond-db` | SeaORM entities, migrations and repositories in one place, the only crate that knows the server's schema. |
@@ -78,6 +91,8 @@ opensecond/
 | `crates/opensecond-sealed` | Sealed sessions between a device and a machine ([ADR 0008](adr/0008-end-to-end-encryption.md), [sealed.md](sealed.md)): the `Noise_XX_25519_ChaChaPoly_SHA256` handshake on snow, with a 25519 that refuses an all-zero key agreement, the hellos and static statements, records, rekeying and close codes, and the CPace pairing exchange on ristretto255, as state machines over bytes. It does no I/O: opensecond-client and opensecond-server drive it; the relay never depends on it. Its tests write and check the vectors in `crates/opensecond-api/tests/fixtures/connect/sealed/`. |
 | `crates/opensecond-runner` | The runner on each machine, the other side of the runner protocol ([ADR 0017](adr/0017-runners-machines-and-accounts.md), [ADR 0033](adr/0033-the-runner-in-rust.md)): Claude Code sessions through its command line, accounts and their limits, machine samples, and the service it installs as. Its own SQLite file, as the relay has. |
 | `crates/opensecond-acp` | One client for the Agent Client Protocol: an agent's process over its standard input and output (JSON-RPC 2.0, one message per line), the version handshake (offers 2, takes 1 or 2), sign-in, sessions new, loaded or resumed, prompts and their updates, cancel, and the agent's permission requests for the caller to answer. The runner's ACP engine drives its sessions on it. |
+| `crates/opensecond-plugin-sdk` | Public contracts between the `opensecond-server` microkernel and built-in plugins: manifests, lifecycle hooks, storage handles, tool/router registrars, and reader traits ([ADR 0042](adr/0042-microkernel-plugin-architecture.md)). |
+| `plugins/` | Built-in microkernel plugins, laid out as `plugins/<short-name>` with package name `opensecond-plugin-<short-name>` (workspace glob `plugins/*`). Only plugin crates belong directly under `plugins/`; `crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs` enforces the layout and dependency boundary. |
 | `packages/` | TypeScript shared by mobile and web, kept in one pnpm workspace. |
 | `packages/api-client` | The TS client generated from the server's OpenAPI document, so mobile and web share one checked contract. |
 | `packages/connect` | (planned) The route rules and the statement encoding in TypeScript for mobile and web, held to the Rust ones by the shared test vectors in `crates/opensecond-api/tests/fixtures/connect/`. |
@@ -95,6 +110,7 @@ opensecond/
 ```
 apps/desktop ──► HTTP/SSE ──► opensecond-server ──► opensecond-api, opensecond-core, opensecond-db
        └── sidecar process (ADR 0030) ──► opensecond-server
+opensecond-server ──► opensecond-plugin-* ──► opensecond-plugin-sdk, opensecond-api, opensecond-core
 opensecond-cli ──► opensecond-client, opensecond-api, opensecond-identity
 opensecond-relay ──► opensecond-api, opensecond-identity
 opensecond-sealed ──► opensecond-identity
@@ -122,6 +138,12 @@ mobile, web ──► packages/connect ◄── crates/opensecond-api/tests/fix
   contains no SQL: the schema is defined in migrations.
 - `opensecond-server` wires everything once, in `main`, into axum `State`. It uses constructor
   injection with no container.
+- Built-in plugins live in `plugins/<short-name>` (`opensecond-plugin-<short-name>`) while
+  `opensecond-plugin-sdk` stays in `crates/opensecond-plugin-sdk`. An automated test
+  (`crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs`) inspects `cargo metadata` and the
+  `plugins/` directory to guarantee every crate under `plugins/` is an `opensecond-plugin-*`
+  crate and that no plugin crate (nor the SDK) depends directly or transitively on
+  `opensecond-server`, `opensecond-db`, or sibling plugins.
 - `apps/desktop` doesn't link `opensecond-server`: the built-in server it runs is the server's binary,
   bundled beside the app and started as a process (its `serve`, `pair --json`, `id` and
   `--version`), and spoken to over HTTP like any server.

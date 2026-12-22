@@ -242,6 +242,9 @@ jobs:
         run: cat "${CARGO_TARGET_DIR:-target}"/tmp/memory-eval/*.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
       - if: matrix.shard == 1
         run: cargo test --workspace --all-features --doc --locked
+      - name: plugin workspace boundary check
+        if: matrix.shard == 1
+        run: cargo test -p opensecond-plugin-sdk --test workspace_boundaries --all-features --locked
       # The command line end to end (crates/opensecond-cli/tests/end_to_end.rs): the built
       # `opensecond` against a real opensecond-server on a throwaway database, a scripted agent
       # answering. Linux only: the scripted agent is a shell script.

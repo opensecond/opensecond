@@ -8,7 +8,7 @@
 
 OpenSecond needs a vendor-neutral, durable bridge for ingesting external signals (starting with GitHub issues, pull requests, issue comments, check/workflow updates, and notifications) into the microkernel event stream and operator views without bloating `opensecond-server`'s core service graph or coupling external provider protocols directly into `AppState`.
 
-To keep protocol normalization, retry semantics, lease fencing, and cursor checkpoints reusable across standalone CLI tools, workers, and embedded apps, the connector runtime lives in the external `jisr` library family (`opensecond-connector-core`, `opensecond-connector-runtime`, and `opensecond-connector-github`). Wrapping those libraries in a dedicated built-in microkernel plugin (`crates/opensecond-plugin-connectors`) with an async `sqlx` SQLite storage adapter completes [ADR 0042](0042-microkernel-plugin-architecture.md) Phase 2e while upholding strict safety boundaries:
+To keep protocol normalization, retry semantics, lease fencing, and cursor checkpoints reusable across standalone CLI tools, workers, and embedded apps, the connector runtime lives in the external `jisr` library family (`opensecond-connector-core`, `opensecond-connector-runtime`, and `opensecond-connector-github`). Wrapping those libraries in a dedicated built-in microkernel plugin (`plugins/connectors`, package `opensecond-plugin-connectors`) with an async `sqlx` SQLite storage adapter completes [ADR 0042](0042-microkernel-plugin-architecture.md) Phase 2e while upholding strict safety boundaries:
 
 1. **Strictly inbound-only isolation.** External bridge connectors must never execute outbound mutations, post comments, modify tickets, or dispatch actions back to upstream providers.
 2. **Fail-open fresh installs.** Unconfigured servers, developer checkouts, and CI runs must boot cleanly with zero network traffic, zero required credentials, and `PluginHealthStatus::Healthy`.
@@ -17,7 +17,7 @@ To keep protocol normalization, retry semantics, lease fencing, and cursor check
 
 ## Decision
 
-We introduce `crates/opensecond-plugin-connectors` as the 8th built-in microkernel plugin (`plugin_id = "jisr"`), bridging `opensecond-connector-core`, `opensecond-connector-runtime`, and `opensecond-connector-github` into OpenSecond's microkernel alongside an async `sqlx` `StateStore`/`EventSink` adapter (`JisrSqliteStore`) using the canonical `opensecond-connector-sqlite` v1 schema.
+We introduce `plugins/connectors` (`opensecond-plugin-connectors`) as the 8th built-in microkernel plugin (`plugin_id = "jisr"`), bridging `opensecond-connector-core`, `opensecond-connector-runtime`, and `opensecond-connector-github` into OpenSecond's microkernel alongside an async `sqlx` `StateStore`/`EventSink` adapter (`JisrSqliteStore`) using the canonical `opensecond-connector-sqlite` v1 schema.
 
 ### 1. Layered Architecture & Crate Dependencies
 
@@ -102,7 +102,7 @@ On fresh installs and in tests:
 
 ### Positive
 
-- **Clean microkernel isolation:** External connector protocols, HTTP retry state, and SQLite cursor tables stay isolated inside `crates/opensecond-plugin-connectors` and `jisr-*` without modifying `AppState` fields, core migrations, or `room_tools()`.
+- **Clean microkernel isolation:** External connector protocols, HTTP retry state, and SQLite cursor tables stay isolated inside `plugins/connectors` (`opensecond-plugin-connectors`) and `jisr-*` without modifying `AppState` fields, core migrations, or `room_tools()`.
 - **Crash-safe, low-bandwidth ingestion:** Conditional `ETag`/`If-Modified-Since` requests (`304 Not Modified`), `X-RateLimit-*`/`Retry-After` deferral, lease fencing, and commit-after-persist deduplication prevent duplicate event storms and quota exhaustion.
 - **Observable live updates:** Ingested external signals and manual sync completions flow uniformly into `KernelEventBus` / `LiveHub` SSE and `GET /api/plugins` health telemetry.
 
