@@ -176,6 +176,100 @@ struct ScriptedAcp {
     next_session: Arc<std::sync::atomic::AtomicUsize>,
 }
 
+fn scripted_acp_prompt(id: Value, sid: &str, text: &str, slow: &mut Option<Value>) -> Vec<Value> {
+    let update = |u: Value| json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": sid, "update": u } });
+    if text.contains("SLOW") {
+        *slow = Some(id);
+        return vec![update(
+            json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Starting." } }),
+        )];
+    }
+    if text.contains("NOT_FOUND_ALWAYS") || (text.contains("NOT_FOUND_ONCE") && sid == "acp-1") {
+        let mut say = Vec::new();
+        if text.contains("NOT_FOUND_ONCE") {
+            say.push(update(json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call-nf",
+                "name": "edit_file",
+                "kind": "edit",
+                "status": "completed",
+                "title": "Cargo.toml",
+                "rawInput": { "TargetFile": "Cargo.toml" }
+            })));
+        }
+        say.extend([
+            update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n" } })),
+            json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }),
+        ]);
+        return say;
+    }
+    if text.contains("NOT_FOUND_ONCE") {
+        return vec![
+            update(
+                json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Recovered cleanly.\n" } }),
+            ),
+            update(
+                json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "STATUS: done" } }),
+            ),
+            json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn", "usage": { "inputTokens": 12, "outputTokens": 7 } } }),
+        ];
+    }
+    if text.contains("INVALID_ARG_ALWAYS") || (text.contains("INVALID_ARG_TWICE") && sid == "acp-1")
+    {
+        let mut say = Vec::new();
+        if text.contains("INVALID_ARG_TWICE") && text.contains("second") {
+            say.push(update(json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call-ia",
+                "name": "edit_file",
+                "kind": "edit",
+                "status": "completed",
+                "title": "config.toml",
+                "rawInput": { "TargetFile": "config.toml" }
+            })));
+        }
+        say.extend([
+            update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n" } })),
+            json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }),
+        ]);
+        return say;
+    }
+    if text.contains("INVALID_ARG_TWICE") {
+        return vec![
+            update(
+                json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Recovered from 400.\n" } }),
+            ),
+            update(
+                json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "STATUS: done" } }),
+            ),
+            json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn", "usage": { "inputTokens": 12, "outputTokens": 7 } } }),
+        ];
+    }
+    vec![
+        update(
+            json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "Looking at it." } }),
+        ),
+        update(
+            json!({ "sessionUpdate": "tool_call", "toolCallId": "call-1", "name": "run_command", "kind": "execute", "status": "in_progress",
+            "title": "cargo test", "rawInput": { "CommandLine": "cargo test" } }),
+        ),
+        update(
+            json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed",
+            "content": [{ "type": "content", "content": { "type": "text", "text": "test result: ok" } }] }),
+        ),
+        update(
+            json!({ "sessionUpdate": "plan", "entries": [{ "content": "Run the tests", "status": "completed", "priority": "high" }] }),
+        ),
+        update(
+            json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "All green.\n" } }),
+        ),
+        update(
+            json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "STATUS: done" } }),
+        ),
+        json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn", "usage": { "inputTokens": 10, "outputTokens": 9 } } }),
+    ]
+}
+
 impl Engine for ScriptedAcp {
     fn start(
         &self,
@@ -223,48 +317,11 @@ impl Engine for ScriptedAcp {
                             .as_str()
                             .unwrap_or(&active_session)
                             .to_owned();
-                        let update = |u: Value| json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": sid, "update": u } });
-                        let text = m["params"]["prompt"][0]["text"].as_str().unwrap_or_default().to_owned();
-                        if text.contains("SLOW") {
-                            say.push(update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Starting." } })));
-                            slow = Some(id);
-                        } else if text.contains("NOT_FOUND_ALWAYS")
-                            || (text.contains("NOT_FOUND_ONCE") && sid == "acp-1")
-                        {
-                            if text.contains("NOT_FOUND_ONCE") {
-                                say.push(update(json!({
-                                    "sessionUpdate": "tool_call",
-                                    "toolCallId": "call-nf",
-                                    "name": "edit_file",
-                                    "kind": "edit",
-                                    "status": "completed",
-                                    "title": "Cargo.toml",
-                                    "rawInput": { "TargetFile": "Cargo.toml" }
-                                })));
-                            }
-                            say.extend([
-                                update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n" } })),
-                                json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }),
-                            ]);
-                        } else if text.contains("NOT_FOUND_ONCE") {
-                            say.extend([
-                                update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Recovered cleanly.\n" } })),
-                                update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "STATUS: done" } })),
-                                json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn", "usage": { "inputTokens": 12, "outputTokens": 7 } } }),
-                            ]);
-                        } else {
-                            say.extend([
-                                update(json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "Looking at it." } })),
-                                update(json!({ "sessionUpdate": "tool_call", "toolCallId": "call-1", "name": "run_command", "kind": "execute", "status": "in_progress",
-                                    "title": "cargo test", "rawInput": { "CommandLine": "cargo test" } })),
-                                update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed",
-                                    "content": [{ "type": "content", "content": { "type": "text", "text": "test result: ok" } }] })),
-                                update(json!({ "sessionUpdate": "plan", "entries": [{ "content": "Run the tests", "status": "completed", "priority": "high" }] })),
-                                update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "All green.\n" } })),
-                                update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "STATUS: done" } })),
-                                json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn", "usage": { "inputTokens": 10, "outputTokens": 9 } } }),
-                            ]);
-                        }
+                        let text = m["params"]["prompt"][0]["text"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned();
+                        say.extend(scripted_acp_prompt(id, &sid, &text, &mut slow));
                     }
                     _ => {}
                 }
@@ -1722,6 +1779,176 @@ async fn acp_persistent_not_found_404_fails_cleanly_after_single_fresh_retry() {
     let launches = h.acp.launches.lock().unwrap().clone();
     assert_eq!(launches.len(), 2, "initial open + at most 1 fresh retry");
     assert!(matches!(&launches[1].session, SessionStart::Fresh));
+
+    h.close().await;
+}
+
+#[tokio::test]
+async fn acp_repeated_invalid_argument_400_recovers_in_fresh_session_with_handoff() {
+    let h = hut(false).await;
+    let (status, opened) = h
+        .call(
+            "POST",
+            "/sessions",
+            Some(json!({
+                "cwd": h.work,
+                "title": "Status check",
+                "prompt": "Warmup",
+                "model": "gemini-4-neon",
+                "effort": "high"
+            })),
+        )
+        .await;
+    assert_eq!(status, 200, "{opened}");
+    let id = opened["id"].as_str().unwrap().to_owned();
+    h.until("turn 1 finishes", |h| {
+        !events(&h.heard, "turn_finished").is_empty()
+    })
+    .await;
+    assert_eq!(
+        events(&h.heard, "turn_finished")[0]["session"]["meta"]["acpSession"],
+        "acp-1"
+    );
+
+    // First INVALID_ARGUMENT (400) keeps acp-1 for one resume attempt.
+    let (status, sent2) = h
+        .call(
+            "POST",
+            &format!("/sessions/{id}/send"),
+            Some(json!({ "prompt": "INVALID_ARG_TWICE first" })),
+        )
+        .await;
+    assert_eq!(status, 200, "{sent2}");
+    h.until("turn 2 fails with 400", |h| {
+        events(&h.heard, "turn_finished").len() >= 2
+    })
+    .await;
+    let turn2 = &events(&h.heard, "turn_finished")[1];
+    assert_eq!(turn2["turn"]["outcome"], "failed", "{turn2}");
+    let last2 = turn2["turn"]["last"].as_str().unwrap_or_default();
+    assert!(!last2.contains('⚠'), "{last2}");
+    assert!(last2.contains("INVALID_ARGUMENT, HTTP 400"), "{last2}");
+    assert_eq!(turn2["session"]["meta"]["acpSession"], "acp-1");
+
+    // Second consecutive INVALID_ARGUMENT (400) on acp-1 resets to fresh acp-2 with handoff.
+    let (status, sent3) = h
+        .call(
+            "POST",
+            &format!("/sessions/{id}/send"),
+            Some(json!({ "prompt": "INVALID_ARG_TWICE second" })),
+        )
+        .await;
+    assert_eq!(status, 200, "{sent3}");
+    h.until("turn 3 recovers on fresh session", |h| {
+        events(&h.heard, "turn_finished").len() >= 3
+    })
+    .await;
+
+    let turn3 = &events(&h.heard, "turn_finished")[2];
+    assert_eq!(turn3["turn"]["outcome"], "completed", "{turn3}");
+    assert_eq!(turn3["turn"]["last"], "Recovered from 400.\nSTATUS: done");
+    assert_eq!(turn3["session"]["meta"]["acpSession"], "acp-2");
+
+    let launches = h.acp.launches.lock().unwrap().clone();
+    assert_eq!(
+        launches.len(),
+        3,
+        "open + resumed after 1st 400 + fresh retry after 2nd 400"
+    );
+    assert!(matches!(&launches[1].session, SessionStart::Resume(k) if k == "acp-1"));
+    assert!(matches!(&launches[2].session, SessionStart::Fresh));
+
+    let calls = h.acp.calls.lock().unwrap().clone();
+    let retry_prompt = calls
+        .iter()
+        .find(|(method, params)| method == "session/prompt" && params["sessionId"] == "acp-2")
+        .map(|(_, params)| params["prompt"][0]["text"].as_str().unwrap().to_owned())
+        .expect("fresh retry prompt on acp-2");
+    assert!(
+        retry_prompt.contains("INVALID_ARGUMENT (code 400)"),
+        "{retry_prompt}"
+    );
+    assert!(retry_prompt.contains("Warmup"), "{retry_prompt}");
+    assert!(retry_prompt.contains("All green."), "{retry_prompt}");
+    assert!(retry_prompt.contains("config.toml"), "{retry_prompt}");
+    assert!(
+        retry_prompt.ends_with("INVALID_ARG_TWICE second"),
+        "{retry_prompt}"
+    );
+
+    h.close().await;
+}
+
+#[tokio::test]
+async fn acp_persistent_invalid_argument_400_fails_cleanly_after_single_fresh_retry() {
+    let h = hut(false).await;
+    let (status, opened) = h
+        .call(
+            "POST",
+            "/sessions",
+            Some(json!({
+                "cwd": h.work,
+                "title": "Persistent 400",
+                "prompt": "Warmup",
+                "model": "gemini-4-neon"
+            })),
+        )
+        .await;
+    assert_eq!(status, 200, "{opened}");
+    let id = opened["id"].as_str().unwrap().to_owned();
+    h.until("turn 1 finishes", |h| {
+        !events(&h.heard, "turn_finished").is_empty()
+    })
+    .await;
+
+    // First 400 keeps acp-1.
+    let (status, sent2) = h
+        .call(
+            "POST",
+            &format!("/sessions/{id}/send"),
+            Some(json!({ "prompt": "INVALID_ARG_ALWAYS one" })),
+        )
+        .await;
+    assert_eq!(status, 200, "{sent2}");
+    h.until("turn 2 fails with 400", |h| {
+        events(&h.heard, "turn_finished").len() >= 2
+    })
+    .await;
+    assert_eq!(
+        events(&h.heard, "turn_finished")[1]["session"]["meta"]["acpSession"],
+        "acp-1"
+    );
+
+    // Second 400 triggers 1 fresh retry, which also fails with 400 and clears acpSession.
+    let (status, sent3) = h
+        .call(
+            "POST",
+            &format!("/sessions/{id}/send"),
+            Some(json!({ "prompt": "INVALID_ARG_ALWAYS two" })),
+        )
+        .await;
+    assert_eq!(status, 200, "{sent3}");
+    h.until("turn 3 fails cleanly after single fresh retry", |h| {
+        events(&h.heard, "turn_finished").len() >= 3
+    })
+    .await;
+
+    let turn3 = &events(&h.heard, "turn_finished")[2];
+    assert_eq!(turn3["turn"]["outcome"], "failed", "{turn3}");
+    let last = turn3["turn"]["last"].as_str().unwrap_or_default();
+    assert!(!last.contains('⚠'), "{last}");
+    assert!(last.contains("INVALID_ARGUMENT, HTTP 400"), "{last}");
+    assert!(
+        turn3["session"]["meta"].get("acpSession").is_none()
+            || turn3["session"]["meta"]["acpSession"].is_null(),
+        "stale acpSession must be cleared: {}",
+        turn3["session"]["meta"]
+    );
+
+    let launches = h.acp.launches.lock().unwrap().clone();
+    assert_eq!(launches.len(), 3, "open + resumed + at most 1 fresh retry");
+    assert!(matches!(&launches[1].session, SessionStart::Resume(k) if k == "acp-1"));
+    assert!(matches!(&launches[2].session, SessionStart::Fresh));
 
     h.close().await;
 }

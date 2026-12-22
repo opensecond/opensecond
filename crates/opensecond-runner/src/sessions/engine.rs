@@ -33,7 +33,7 @@ use opensecond_core::providers::continuation::{
 };
 use opensecond_core::providers::{
     AcpModelError, CompactionPolicy, DriverKind, IdleCompactionMode, ProviderRecord, compaction,
-    continuation_family, is_not_found_error,
+    continuation_family, is_invalid_argument_error, is_not_found_error,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, mpsc};
@@ -151,6 +151,8 @@ struct Live {
     asked: bool,
     crashes: u32,
     acp_not_found_retries: u8,
+    acp_invalid_argument_retries: u8,
+    acp_invalid_argument_session: Option<String>,
     last_text: String,
     told_at: Option<Instant>,
     used_at: Instant,
@@ -191,6 +193,8 @@ impl Live {
             asked: false,
             crashes: 0,
             acp_not_found_retries: 0,
+            acp_invalid_argument_retries: 0,
+            acp_invalid_argument_session: None,
             last_text: String::new(),
             told_at: None,
             used_at: Instant::now(),
@@ -246,6 +250,7 @@ impl Live {
         self.interrupting = false;
         self.crashes = 0;
         self.acp_not_found_retries = 0;
+        self.acp_invalid_argument_retries = 0;
         self.doing.clear();
         self.partial.clear();
         self.asked = false;
@@ -255,6 +260,13 @@ impl Live {
         self.secret_calls.clear();
         self.context.begin_turn();
     }
+}
+
+/// What kind of ACP failure triggered a fresh-session recovery retry.
+#[derive(Clone, Copy)]
+enum AcpRecoveryKind {
+    NotFound,
+    InvalidArgument,
 }
 
 /// What the machine sample says of the sessions.
@@ -2207,37 +2219,16 @@ impl Sessions {
         if m.get("acp_model_error").is_some() {
             l.reopen = true;
         }
-        let has_structured_not_found = m
-            .pointer("/acp_model_error/not_found")
-            .and_then(Value::as_bool)
-            == Some(true);
-        let has_inline_not_found =
-            AcpModelError::split_from_text(&answer).is_some_and(|(err, _)| err.is_not_found());
-        let is_acp_not_found = has_structured_not_found
-            || has_inline_not_found
-            || (is_error && is_not_found_error(err_probe));
-        if is_acp_not_found
-            && !l.interrupting
-            && !l.stopping
-            && let Some(session_row) = self.session(&l.id).await
-            && self.session_driver(&session_row) == DriverKind::Acp
+        if self
+            .try_recover_acp_error(l, m, &answer, is_error, err_probe)
+            .await
         {
-            if l.acp_not_found_retries == 0 {
-                return Box::pin(self.recover_acp_not_found(l, &session_row, err_probe)).await;
-            }
-            self.close(l, "acp not found (404)").await;
-            self.clear_acp_session_meta(&session_row).await;
-            return self
-                .finish_turn(
-                    l,
-                    "failed",
-                    "Gemini lost its session entity (NOT_FOUND, HTTP 404) even after retrying in a fresh session.",
-                )
-                .await;
+            return;
         }
         let outcome = if l.interrupting || l.stopping {
             "interrupted"
         } else if m.get("subtype").and_then(Value::as_str) == Some("success") && !is_error {
+            l.acp_invalid_argument_session = None;
             "completed"
         } else {
             "failed"
@@ -2259,6 +2250,105 @@ impl Sessions {
             }
         };
         self.finish_turn(l, outcome, &last).await;
+    }
+
+    async fn try_recover_acp_error(
+        &self,
+        l: &mut Live,
+        m: &Value,
+        answer: &str,
+        is_error: bool,
+        err_probe: &str,
+    ) -> bool {
+        let has_structured_not_found = m
+            .pointer("/acp_model_error/not_found")
+            .and_then(Value::as_bool)
+            == Some(true);
+        let has_inline_not_found =
+            AcpModelError::split_from_text(answer).is_some_and(|(err, _)| err.is_not_found());
+        let is_acp_not_found = has_structured_not_found
+            || has_inline_not_found
+            || (is_error && is_not_found_error(err_probe));
+        if is_acp_not_found
+            && !l.interrupting
+            && !l.stopping
+            && let Some(session_row) = self.session(&l.id).await
+            && self.session_driver(&session_row) == DriverKind::Acp
+        {
+            if l.acp_not_found_retries == 0 {
+                Box::pin(self.recover_acp_session(
+                    l,
+                    &session_row,
+                    AcpRecoveryKind::NotFound,
+                    err_probe,
+                ))
+                .await;
+                return true;
+            }
+            self.close(l, "acp not found (404)").await;
+            self.clear_acp_session_meta(&session_row).await;
+            l.acp_invalid_argument_session = None;
+            self.finish_turn(
+                l,
+                "failed",
+                "Gemini lost its session entity (NOT_FOUND, HTTP 404) even after retrying in a fresh session.",
+            )
+            .await;
+            return true;
+        }
+        let has_structured_invalid_arg = m
+            .pointer("/acp_model_error/invalid_argument")
+            .and_then(Value::as_bool)
+            == Some(true);
+        let has_inline_invalid_arg = AcpModelError::split_from_text(answer)
+            .is_some_and(|(err, _)| err.is_invalid_argument());
+        let is_acp_invalid_argument = has_structured_invalid_arg
+            || has_inline_invalid_arg
+            || (is_error && is_invalid_argument_error(err_probe));
+        if is_acp_invalid_argument
+            && !l.interrupting
+            && !l.stopping
+            && let Some(session_row) = self.session(&l.id).await
+            && self.session_driver(&session_row) == DriverKind::Acp
+        {
+            if l.acp_invalid_argument_retries > 0 {
+                self.close(l, "acp invalid argument (400)").await;
+                self.clear_acp_session_meta(&session_row).await;
+                l.acp_invalid_argument_session = None;
+                self.finish_turn(
+                    l,
+                    "failed",
+                    "Gemini refused this request (INVALID_ARGUMENT, HTTP 400) even after retrying in a fresh session.",
+                )
+                .await;
+                return true;
+            }
+            let current_acp_sid = meta_of(&session_row)
+                .get(ACP_SESSION)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let repeated = current_acp_sid.is_some()
+                && (l.acp_invalid_argument_session == current_acp_sid
+                    || self
+                        .previous_turn_hit_invalid_argument(&l.id, l.turn.as_deref())
+                        .await);
+            if repeated {
+                l.acp_invalid_argument_retries = l.acp_invalid_argument_retries.saturating_add(1);
+                l.acp_invalid_argument_session = None;
+                Box::pin(self.recover_acp_session(
+                    l,
+                    &session_row,
+                    AcpRecoveryKind::InvalidArgument,
+                    err_probe,
+                ))
+                .await;
+                return true;
+            }
+            l.acp_invalid_argument_session = current_acp_sid;
+            l.reopen = true;
+        }
+        false
     }
 
     fn join_result_errors(m: &Value) -> String {
@@ -2287,10 +2377,27 @@ impl Sessions {
         }
     }
 
+    async fn previous_turn_hit_invalid_argument(
+        &self,
+        session_id: &str,
+        current_turn: Option<&str>,
+    ) -> bool {
+        let Ok(rows) = self.store.turns(session_id, 4).await else {
+            return false;
+        };
+        rows.into_iter()
+            .find(|row| Some(row.id.as_str()) != current_turn && row.ended.is_some())
+            .is_some_and(|row| {
+                row.outcome.as_deref() == Some("failed")
+                    && row.last.as_deref().is_some_and(is_invalid_argument_error)
+            })
+    }
+
     async fn acp_recovery_handoff(
         &self,
         l: &Live,
         session_row: &session::Model,
+        kind: AcpRecoveryKind,
         current_prompt: &str,
     ) -> String {
         let mut prior_turns = Vec::new();
@@ -2304,9 +2411,11 @@ impl Sessions {
                 if ask.is_empty() && ans.is_empty() {
                     continue;
                 }
-                let ans = if AcpModelError::split_from_text(ans)
-                    .is_some_and(|(err, before)| err.is_not_found() && before.is_empty())
-                {
+                let pure_refusal = AcpModelError::split_from_text(ans).is_some_and(|(e, b)| {
+                    (e.is_not_found() || e.is_invalid_argument()) && b.is_empty()
+                }) || (is_invalid_argument_error(ans)
+                    && ans.starts_with("Gemini refused this request:"));
+                let ans = if pure_refusal {
                     String::new()
                 } else {
                     clip(ans, 700)
@@ -2359,32 +2468,56 @@ impl Sessions {
                 current_turn_tools.drain(..keep_from);
             }
         }
-        prompts::acp_not_found_handoff(
-            session_row.title.as_deref(),
-            &prior_turns,
-            &current_turn_tools,
-            current_prompt,
-        )
+        match kind {
+            AcpRecoveryKind::NotFound => prompts::acp_not_found_handoff(
+                session_row.title.as_deref(),
+                &prior_turns,
+                &current_turn_tools,
+                current_prompt,
+            ),
+            AcpRecoveryKind::InvalidArgument => prompts::acp_invalid_argument_handoff(
+                session_row.title.as_deref(),
+                &prior_turns,
+                &current_turn_tools,
+                current_prompt,
+            ),
+        }
     }
 
-    async fn recover_acp_not_found(&self, l: &mut Live, session_row: &session::Model, why: &str) {
-        l.acp_not_found_retries = l.acp_not_found_retries.saturating_add(1);
+    async fn recover_acp_session(
+        &self,
+        l: &mut Live,
+        session_row: &session::Model,
+        kind: AcpRecoveryKind,
+        why: &str,
+    ) {
+        let (log_msg, note_msg, close_reason) = match kind {
+            AcpRecoveryKind::NotFound => {
+                l.acp_not_found_retries = l.acp_not_found_retries.saturating_add(1);
+                (
+                    "ACP turn hit NOT_FOUND (404); retrying in a fresh ACP session with context handoff",
+                    "ACP session hit NOT_FOUND (404); starting a fresh ACP session with recent context and retrying this turn",
+                    "acp not found (404)",
+                )
+            }
+            AcpRecoveryKind::InvalidArgument => (
+                "ACP turn repeatedly hit INVALID_ARGUMENT (400); retrying in a fresh ACP session with context handoff",
+                "ACP session repeatedly hit INVALID_ARGUMENT (400); starting a fresh ACP session with recent context and retrying this turn",
+                "acp invalid argument (400)",
+            ),
+        };
         tracing::warn!(
             session = %l.id,
             turn = ?l.turn,
             why = %clip(why, 160),
-            "ACP turn hit NOT_FOUND (404); retrying in a fresh ACP session with context handoff"
+            "{log_msg}"
         );
         let turn_id = l.turn.clone();
-        self.note(
-            l,
-            turn_id.as_deref(),
-            "system",
-            json!({ "text": "ACP session hit NOT_FOUND (404); starting a fresh ACP session with recent context and retrying this turn" }),
-        )
-        .await;
-        self.close(l, "acp not found (404)").await;
+        self.note(l, turn_id.as_deref(), "system", json!({ "text": note_msg }))
+            .await;
+        self.close(l, close_reason).await;
         self.clear_acp_session_meta(session_row).await;
+        l.acp_invalid_argument_session = None;
         l.context.clear();
         l.last_text.clear();
         l.partial.clear();
@@ -2402,7 +2535,7 @@ impl Sessions {
             .and_then(|t| t.prompt)
             .unwrap_or_default();
         let handoff = self
-            .acp_recovery_handoff(l, session_row, &current_prompt)
+            .acp_recovery_handoff(l, session_row, kind, &current_prompt)
             .await;
         match self.open_agent(l).await {
             Ok(_) => {
@@ -4226,6 +4359,7 @@ impl Sessions {
                 meta.remove(CODEX_THREAD);
                 meta.remove(OPENCODE_SESSION);
                 meta.remove(ACP_SESSION);
+                l.acp_invalid_argument_session = None;
             }
             let meta_key = match rec.driver {
                 DriverKind::Codex => CODEX_THREAD,

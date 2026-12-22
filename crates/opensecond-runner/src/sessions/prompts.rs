@@ -87,10 +87,8 @@ pub fn system_append(
     parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
-/// Builds a fresh-session recovery prompt after an ACP `NOT_FOUND (404)` error, carrying prior
-/// turn summaries and any tool steps already started in the current turn.
-#[must_use]
-pub fn acp_not_found_handoff(
+fn acp_reset_handoff(
+    lead: &str,
     title: Option<&str>,
     prior_turns: &[(i64, String, String)],
     current_turn_tools: &[String],
@@ -98,10 +96,7 @@ pub fn acp_not_found_handoff(
 ) -> String {
     use std::fmt::Write as _;
 
-    let mut out = String::from(
-        "(The previous ACP session hit NOT_FOUND (code 404): Requested entity was not found, so \
-         the runner started a fresh ACP session to carry on this turn.",
-    );
+    let mut out = String::from(lead);
     if let Some(title) = title.map(str::trim).filter(|t| !t.is_empty()) {
         write!(out, "\nSession: {title}").unwrap_or_default();
     }
@@ -126,6 +121,44 @@ pub fn acp_not_found_handoff(
     }
     write!(out, ")\n\n{current_prompt}").unwrap_or_default();
     out
+}
+
+/// Builds a fresh-session recovery prompt after an ACP `NOT_FOUND (404)` error, carrying prior
+/// turn summaries and any tool steps already started in the current turn.
+#[must_use]
+pub fn acp_not_found_handoff(
+    title: Option<&str>,
+    prior_turns: &[(i64, String, String)],
+    current_turn_tools: &[String],
+    current_prompt: &str,
+) -> String {
+    acp_reset_handoff(
+        "(The previous ACP session hit NOT_FOUND (code 404): Requested entity was not found, so \
+         the runner started a fresh ACP session to carry on this turn.",
+        title,
+        prior_turns,
+        current_turn_tools,
+        current_prompt,
+    )
+}
+
+/// Builds a fresh-session recovery prompt after repeated ACP `INVALID_ARGUMENT (400)` errors,
+/// carrying prior turn summaries and any tool steps already started in the current turn.
+#[must_use]
+pub fn acp_invalid_argument_handoff(
+    title: Option<&str>,
+    prior_turns: &[(i64, String, String)],
+    current_turn_tools: &[String],
+    current_prompt: &str,
+) -> String {
+    acp_reset_handoff(
+        "(The previous ACP session repeatedly hit INVALID_ARGUMENT (code 400): Request contains \
+         an invalid argument, so the runner started a fresh ACP session to carry on this work.",
+        title,
+        prior_turns,
+        current_turn_tools,
+        current_prompt,
+    )
 }
 
 #[cfg(test)]
@@ -196,6 +229,27 @@ mod tests {
         assert!(bare.contains("NOT_FOUND (code 404)"));
         assert!(!bare.contains("Recent completed turns:"));
         assert!(!bare.contains("Tools already run"));
+        assert!(bare.ends_with(")\n\nCarry on."));
+    }
+
+    #[test]
+    fn acp_invalid_argument_handoff_includes_prior_turns_and_in_flight_tools() {
+        let with_ctx = acp_invalid_argument_handoff(
+            Some("Check status"),
+            &[(2, "Inspect logs".to_owned(), "Logs read.".to_owned())],
+            &["Reading config.toml".to_owned()],
+            "Continue check.",
+        );
+        assert!(with_ctx.contains("INVALID_ARGUMENT (code 400)"));
+        assert!(with_ctx.contains("Session: Check status"));
+        assert!(with_ctx.contains("Turn 2 ask: Inspect logs"));
+        assert!(with_ctx.contains("Turn 2 answer: Logs read."));
+        assert!(with_ctx.contains("Reading config.toml"));
+        assert!(with_ctx.ends_with(")\n\nContinue check."));
+
+        let bare = acp_invalid_argument_handoff(None, &[], &[], "Carry on.");
+        assert!(bare.contains("INVALID_ARGUMENT (code 400)"));
+        assert!(!bare.contains("Recent completed turns:"));
         assert!(bare.ends_with(")\n\nCarry on."));
     }
 }

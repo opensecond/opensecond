@@ -42,7 +42,9 @@ use jiff::Timestamp;
 use opensecond_acp::{Client, Event, Events, PendingPrompt, PromptAnswer, StopReason};
 use opensecond_api::live::{LiveStepKind, StepDetail};
 use opensecond_core::message::Author;
-use opensecond_core::providers::{AcpModelError, STARTED_AFRESH_PREFACE, is_not_found_error};
+use opensecond_core::providers::{
+    AcpModelError, STARTED_AFRESH_PREFACE, is_invalid_argument_error, is_not_found_error,
+};
 use opensecond_core::room_context::fallback_context_window;
 use opensecond_core::upload::FileKind;
 use opensecond_core::{Clock, RoomId};
@@ -74,6 +76,11 @@ const START_WITHIN: Duration = Duration::from_secs(120);
 /// What the handover of a session that replaced one gone `NOT_FOUND (404)` starts with.
 const NOT_FOUND_PREFACE: &str = "(Your earlier Gemini session hit a NOT_FOUND (404) error and \
 was reset to a fresh session. This conversation's card and its latest messages:)";
+
+/// What the handover of a session that repeatedly hit `INVALID_ARGUMENT (400)` starts with.
+const INVALID_ARGUMENT_PREFACE: &str = "(Your earlier Gemini session repeatedly hit an \
+INVALID_ARGUMENT (400) error and was reset to a fresh session. This conversation's card and its \
+latest messages:)";
 
 /// The largest picture sent with a prompt; a larger one is only named in it.
 const IMAGE_BYTES: u64 = 8 * 1024 * 1024;
@@ -198,6 +205,7 @@ impl Session {
 struct Rooms {
     open: HashMap<SessionLane, Session>,
     busy: HashSet<SessionLane>,
+    invalid_argument_sessions: HashMap<RoomId, String>,
 }
 
 /// The room assistant on an ACP agent: a session per room.
@@ -344,9 +352,9 @@ impl AcpAssistant {
     /// Drops any open in-memory ACP session belonging to `room` (its own lane and any other
     /// agent lane scoped to it) so its next turn starts fresh.
     pub fn reset_room_session(&self, room: RoomId) {
-        self.state()
-            .open
-            .retain(|lane, _| lane.room() != Some(room));
+        let mut state = self.state();
+        state.open.retain(|lane, _| lane.room() != Some(room));
+        state.invalid_argument_sessions.remove(&room);
     }
 
     /// Overrides the directory scanned for local ACP subagent transcripts.
@@ -445,6 +453,7 @@ impl AcpAssistant {
             .map(str::to_owned)
             .or_else(|| self.config.model.clone());
         let mut retried_not_found = false;
+        let mut retried_invalid_argument = false;
         let mut acted_before_retry = false;
         loop {
             let cancelled = turn.interrupt.is_cancelled() || turn.stopping.is_cancelled();
@@ -470,9 +479,55 @@ impl AcpAssistant {
                                 acted: acted_before_retry,
                             })?;
                         (delivery, prompt_text) = self
-                            .not_found_handoff(turn, envelope, &session, &[], "")
+                            .recovery_handoff(turn, envelope, &session, &[], "", NOT_FOUND_PREFACE)
                             .await;
                         continue;
+                    }
+                    if is_invalid_argument_acp_error(&err) {
+                        if !retried_invalid_argument
+                            && !cancelled
+                            && self.is_repeated_invalid_argument(room, &session.id)
+                        {
+                            tracing::warn!(
+                                %room,
+                                session = %session.id,
+                                error = %err,
+                                "ACP session/set_model repeatedly hit INVALID_ARGUMENT (400); retrying in a fresh session"
+                            );
+                            retried_invalid_argument = true;
+                            session.close().await;
+                            session = self
+                                .restart_fresh_session(
+                                    room,
+                                    live,
+                                    prefix,
+                                    envelope,
+                                    token.as_deref(),
+                                )
+                                .await
+                                .map_err(|e| Failed {
+                                    error: e,
+                                    acted: acted_before_retry,
+                                })?;
+                            (delivery, prompt_text) = self
+                                .recovery_handoff(
+                                    turn,
+                                    envelope,
+                                    &session,
+                                    &[],
+                                    "",
+                                    INVALID_ARGUMENT_PREFACE,
+                                )
+                                .await;
+                            continue;
+                        }
+                        if retried_invalid_argument {
+                            self.clear_kept_session_best_effort(room, envelope).await;
+                        } else {
+                            self.state()
+                                .invalid_argument_sessions
+                                .insert(room, session.id.clone());
+                        }
                     }
                     if is_not_found_acp_error(&err) {
                         self.clear_kept_session_best_effort(room, envelope).await;
@@ -519,9 +574,67 @@ impl AcpAssistant {
                                     acted: acted_before_retry,
                                 })?;
                             (delivery, prompt_text) = self
-                                .not_found_handoff(turn, envelope, &session, &prior_tools, &before)
+                                .recovery_handoff(
+                                    turn,
+                                    envelope,
+                                    &session,
+                                    &prior_tools,
+                                    &before,
+                                    NOT_FOUND_PREFACE,
+                                )
                                 .await;
                             continue;
+                        }
+                        if refusal.is_invalid_argument() {
+                            if !retried_invalid_argument
+                                && !cancelled
+                                && self.is_repeated_invalid_argument(room, &session.id)
+                            {
+                                tracing::warn!(
+                                    %room,
+                                    session = %session.id,
+                                    status = %refusal.status,
+                                    code = refusal.code,
+                                    message = %refusal.message,
+                                    acted = did,
+                                    "ACP turn repeatedly hit INVALID_ARGUMENT (400); resetting to a fresh session with context handoff"
+                                );
+                                retried_invalid_argument = true;
+                                acted_before_retry |= did;
+                                let prior_tools = reading.tool_calls_seen.clone();
+                                session.close().await;
+                                session = self
+                                    .restart_fresh_session(
+                                        room,
+                                        live,
+                                        prefix,
+                                        envelope,
+                                        token.as_deref(),
+                                    )
+                                    .await
+                                    .map_err(|e| Failed {
+                                        error: e,
+                                        acted: acted_before_retry,
+                                    })?;
+                                (delivery, prompt_text) = self
+                                    .recovery_handoff(
+                                        turn,
+                                        envelope,
+                                        &session,
+                                        &prior_tools,
+                                        &before,
+                                        INVALID_ARGUMENT_PREFACE,
+                                    )
+                                    .await;
+                                continue;
+                            }
+                            if retried_invalid_argument {
+                                self.clear_kept_session_best_effort(room, envelope).await;
+                            } else {
+                                self.state()
+                                    .invalid_argument_sessions
+                                    .insert(room, session.id.clone());
+                            }
                         }
                         tracing::warn!(
                             %room,
@@ -553,7 +666,11 @@ impl AcpAssistant {
                         )
                         .await;
                     session.used_at = self.clock.now();
-                    self.state().open.insert(lane.clone(), session);
+                    {
+                        let mut state = self.state();
+                        state.invalid_argument_sessions.remove(&room);
+                        state.open.insert(lane.clone(), session);
+                    }
                     return Ok(reading.reply());
                 }
                 // Stopped: the turn ends without a reply.
@@ -599,15 +716,64 @@ impl AcpAssistant {
                                 acted: acted_before_retry,
                             })?;
                         (delivery, prompt_text) = self
-                            .not_found_handoff(
+                            .recovery_handoff(
                                 turn,
                                 envelope,
                                 &session,
                                 &failure.prior_tools,
                                 &failure.prior_text,
+                                NOT_FOUND_PREFACE,
                             )
                             .await;
                         continue;
+                    }
+                    if is_invalid_argument_acp_error(&failure.failed.error) {
+                        if !retried_invalid_argument
+                            && !cancelled
+                            && self.is_repeated_invalid_argument(room, &session.id)
+                        {
+                            tracing::warn!(
+                                %room,
+                                session = %session.id,
+                                error = %failure.failed.error,
+                                acted = failure.failed.acted,
+                                "ACP session/prompt repeatedly returned INVALID_ARGUMENT (400); resetting to a fresh session with context handoff"
+                            );
+                            retried_invalid_argument = true;
+                            acted_before_retry |= failure.failed.acted;
+                            session.close().await;
+                            session = self
+                                .restart_fresh_session(
+                                    room,
+                                    live,
+                                    prefix,
+                                    envelope,
+                                    token.as_deref(),
+                                )
+                                .await
+                                .map_err(|e| Failed {
+                                    error: e,
+                                    acted: acted_before_retry,
+                                })?;
+                            (delivery, prompt_text) = self
+                                .recovery_handoff(
+                                    turn,
+                                    envelope,
+                                    &session,
+                                    &failure.prior_tools,
+                                    &failure.prior_text,
+                                    INVALID_ARGUMENT_PREFACE,
+                                )
+                                .await;
+                            continue;
+                        }
+                        if retried_invalid_argument {
+                            self.clear_kept_session_best_effort(room, envelope).await;
+                        } else {
+                            self.state()
+                                .invalid_argument_sessions
+                                .insert(room, session.id.clone());
+                        }
                     }
                     if is_not_found_acp_error(&failure.failed.error) {
                         self.clear_kept_session_best_effort(room, envelope).await;
@@ -624,12 +790,20 @@ impl AcpAssistant {
         }
     }
 
+    fn is_repeated_invalid_argument(&self, room: RoomId, session_id: &str) -> bool {
+        self.state()
+            .invalid_argument_sessions
+            .get(&room)
+            .is_some_and(|sid| sid == session_id)
+    }
+
     /// Forgets `room`'s kept session (its id, its ledger row) and its context usage.
     async fn reset_kept_session_state(
         &self,
         room: RoomId,
         envelope: &SessionEnvelope,
     ) -> Result<(), AcpError> {
+        self.state().invalid_argument_sessions.remove(&room);
         if let Some(old) = self.settings.get(&kept_key(room)).await? {
             envelope.forget(&old).await;
         }
@@ -680,20 +854,21 @@ impl AcpAssistant {
         turn.prompt.clone()
     }
 
-    /// What the first turn of `session`, which replaced one that hit `NOT_FOUND (404)`, sends:
-    /// a boot envelope handing over the room's card and recent messages, what this turn had
-    /// already done, then the turn's text.
-    async fn not_found_handoff(
+    /// What the first turn of `session`, which replaced one that hit `NOT_FOUND (404)` or
+    /// repeated `INVALID_ARGUMENT (400)`, sends: a boot envelope handing over the room's card and
+    /// recent messages, what this turn had already done, then the turn's text.
+    async fn recovery_handoff(
         &self,
         turn: &Turn,
         envelope: &SessionEnvelope,
         session: &Session,
         prior_tools: &[String],
         prior_text: &str,
+        preface: &'static str,
     ) -> (Prepared, String) {
         use std::fmt::Write as _;
         let delivery = envelope
-            .prepare(turn.room, Some(&session.id), Some(NOT_FOUND_PREFACE))
+            .prepare(turn.room, Some(&session.id), Some(preface))
             .await;
         let mut out = String::new();
         let clean_prior = prior_text.trim();
@@ -1401,6 +1576,14 @@ fn is_not_found_acp_error(error: &AcpError) -> bool {
     }
 }
 
+fn is_invalid_argument_acp_error(error: &AcpError) -> bool {
+    match error {
+        AcpError::Refused { message, .. } => is_invalid_argument_error(message),
+        AcpError::Model(refusal) => refusal.is_invalid_argument(),
+        _ => false,
+    }
+}
+
 fn refusal_note(refusal: &AcpModelError) -> String {
     if refusal.is_limit() {
         format!("{refusal}. Switch this room to Claude from the model in its header to keep going.")
@@ -1443,10 +1626,11 @@ fn room_history_fallback(turn: &Turn) -> String {
             continue;
         }
         let trimmed = msg.text.trim();
-        if trimmed.is_empty()
-            || AcpModelError::split_from_text(trimmed)
-                .is_some_and(|(err, before)| err.is_not_found() && before.is_empty())
-        {
+        let pure_refusal = AcpModelError::split_from_text(trimmed).is_some_and(|(err, before)| {
+            (err.is_not_found() || err.is_invalid_argument()) && before.is_empty()
+        }) || (is_invalid_argument_error(trimmed)
+            && trimmed.starts_with("Gemini refused this request:"));
+        if trimmed.is_empty() || pure_refusal {
             continue;
         }
         let speaker = match msg.author {
