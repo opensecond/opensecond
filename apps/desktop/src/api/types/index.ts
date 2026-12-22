@@ -20,6 +20,8 @@ export * from "./providers.ts";
 export * from "./workspace.ts";
 export * from "./workspaceTransfer.ts";
 export * from "./provisioning.ts";
+export * from "./cloudVm.ts";
+export * from "./liveScreen.ts";
 export * from "./state.ts";
 export * from "./scopes.ts";
 export * from "./connections.ts";

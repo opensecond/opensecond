@@ -17,6 +17,7 @@ mod auth_routes;
 mod backup_route;
 mod builtin_ai_route;
 mod chrome_discovered;
+mod cloud_vm;
 #[expect(
     dead_code,
     reason = "shared harness across server, server_routes, and services test binaries"
@@ -82,6 +83,7 @@ mod intake_privacy_route;
 mod lab_route;
 mod live_activity;
 mod live_route;
+mod live_screen;
 mod machine_link;
 mod mcp;
 #[expect(

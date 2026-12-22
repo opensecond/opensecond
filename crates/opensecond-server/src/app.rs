@@ -186,6 +186,8 @@ pub(crate) struct Inner {
     backups: BackupService,
     workspace_transfer: crate::services::workspace_transfer::WorkspaceTransferService,
     provisioning: crate::services::provisioning::ProvisioningService,
+    cloud_vm: crate::services::cloud_vm::CloudVmService,
+    live_screen: crate::services::live_screen::LiveScreenService,
     builds: BuildService,
     activity: ActivityLog,
     plan: PlanService,
@@ -1140,6 +1142,13 @@ impl AppState {
         } else {
             worker_sessions
         };
+        let cloud_vm =
+            crate::services::cloud_vm::CloudVmService::new(db.settings(), Arc::clone(&clock));
+        let live_screen = crate::services::live_screen::LiveScreenService::new(
+            cloud_vm.clone(),
+            Arc::clone(&clock),
+            Arc::clone(&random),
+        );
         let state = StateService::new(
             db.rooms(),
             db.snapshots(),
@@ -1180,6 +1189,8 @@ impl AppState {
                 task_threads: task_threads.clone(),
                 nodes: node_service.clone(),
                 talk: talk.clone(),
+                cloud_vm: cloud_vm.clone(),
+                live_screen: live_screen.clone(),
             },
         )
         .with_push(push.clone());
@@ -1492,6 +1503,8 @@ impl AppState {
             backups,
             workspace_transfer,
             provisioning,
+            cloud_vm,
+            live_screen,
             builds,
             activity,
             plan,
@@ -2025,6 +2038,18 @@ impl AppState {
     #[must_use]
     pub fn provisioning(&self) -> &crate::services::provisioning::ProvisioningService {
         &self.inner.provisioning
+    }
+
+    /// Zero-open-ports managed cloud VM lifecycle service.
+    #[must_use]
+    pub fn cloud_vm(&self) -> &crate::services::cloud_vm::CloudVmService {
+        &self.inner.cloud_vm
+    }
+
+    /// Live-screen session, single-use token, and `Selkies` signaling service.
+    #[must_use]
+    pub fn live_screen(&self) -> &crate::services::live_screen::LiveScreenService {
+        &self.inner.live_screen
     }
 
     /// The newest builds of the app.

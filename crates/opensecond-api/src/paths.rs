@@ -859,6 +859,44 @@ pub const PROVISIONING_RUN_EVENTS: &str = "/api/provisioning/runs/{id}/events";
 /// ([`crate::provisioning::DestroyProvisionRunRequest`] →
 /// [`crate::provisioning::DestroyProvisionRunResponse`]). A signed-in device only.
 pub const PROVISIONING_RUN_DESTROY: &str = "/api/provisioning/runs/{id}/destroy";
+/// `GET`: list tracked zero-open-ports cloud VMs ([`crate::cloud_vm::CloudVmsPage`]);
+/// `POST`: register a validated cloud VM profile ([`crate::cloud_vm::CreateCloudVmRequest`] →
+/// [`crate::cloud_vm::CloudVmSnapshot`]). A signed-in device only.
+pub const CLOUD_VMS: &str = "/api/cloud/vms";
+/// `GET`: read one cloud VM snapshot ([`crate::cloud_vm::CloudVmSnapshot`]);
+/// `DELETE`: shut down and remove a cloud VM ([`crate::cloud_vm::DeleteCloudVmResponse`]).
+/// A signed-in device only.
+pub const CLOUD_VM: &str = "/api/cloud/vms/{id}";
+/// `POST`: wake a sleeping or hibernated cloud VM ([`crate::cloud_vm::CloudVmWakeRequest`] →
+/// [`crate::cloud_vm::CloudVmActionResponse`]). A signed-in device only.
+pub const CLOUD_VM_WAKE: &str = "/api/cloud/vms/{id}/wake";
+/// `POST`: trigger display sleep or VM hibernation ([`crate::cloud_vm::CloudVmSleepRequest`] →
+/// [`crate::cloud_vm::CloudVmActionResponse`]). A signed-in device only.
+pub const CLOUD_VM_SLEEP: &str = "/api/cloud/vms/{id}/sleep";
+/// `POST`: record activity or advance idle timers ([`crate::cloud_vm::CloudVmActivityRequest`] →
+/// [`crate::cloud_vm::CloudVmActionResponse`]). A signed-in device only.
+pub const CLOUD_VM_ACTIVITY: &str = "/api/cloud/vms/{id}/activity";
+/// `GET`: list live-screen sessions ([`crate::live_screen::ScreenSessionsPage`]);
+/// `POST`: open a live-screen session and mint a single-use viewer token
+/// ([`crate::live_screen::CreateScreenSessionRequest`] →
+/// [`crate::live_screen::CreateScreenSessionResponse`]). A signed-in device only.
+pub const SCREEN_SESSIONS: &str = "/api/screen/sessions";
+/// `GET`: read one live-screen session ([`crate::live_screen::ScreenSessionSnapshot`]);
+/// `DELETE`: close the session ([`crate::live_screen::CloseScreenSessionResponse`]).
+/// A signed-in device only.
+pub const SCREEN_SESSION: &str = "/api/screen/sessions/{id}";
+/// `POST`: redeem a single-use viewer token and exchange validated `Selkies` signaling messages
+/// ([`crate::live_screen::ScreenSignalRequest`] →
+/// [`crate::live_screen::ScreenSignalResponse`]). A signed-in device only.
+pub const SCREEN_SESSION_SIGNAL: &str = "/api/screen/sessions/{id}/signal";
+/// `POST`: instantly grant the human owner input control, preempting any agent controller
+/// ([`crate::live_screen::ScreenControlActionRequest`] →
+/// [`crate::live_screen::ScreenControlActionResponse`]). A signed-in device only.
+pub const SCREEN_SESSION_TAKEOVER: &str = "/api/screen/sessions/{id}/takeover";
+/// `POST`: release owner control and restore the previously preempted controller when eligible
+/// ([`crate::live_screen::ScreenControlActionRequest`] →
+/// [`crate::live_screen::ScreenControlActionResponse`]). A signed-in device only.
+pub const SCREEN_SESSION_HANDBACK: &str = "/api/screen/sessions/{id}/handback";
 
 /// [`AGENT`] for agent `id`.
 #[must_use]
@@ -1018,4 +1056,52 @@ pub fn provisioning_run_events(id: &str) -> String {
 #[must_use]
 pub fn provisioning_run_destroy(id: &str) -> String {
     format!("{PROVISIONING_RUNS}/{id}/destroy")
+}
+
+/// [`CLOUD_VM`] for VM `id`.
+#[must_use]
+pub fn cloud_vm(id: &str) -> String {
+    format!("{CLOUD_VMS}/{id}")
+}
+
+/// [`CLOUD_VM_WAKE`] for VM `id`.
+#[must_use]
+pub fn cloud_vm_wake(id: &str) -> String {
+    format!("{CLOUD_VMS}/{id}/wake")
+}
+
+/// [`CLOUD_VM_SLEEP`] for VM `id`.
+#[must_use]
+pub fn cloud_vm_sleep(id: &str) -> String {
+    format!("{CLOUD_VMS}/{id}/sleep")
+}
+
+/// [`CLOUD_VM_ACTIVITY`] for VM `id`.
+#[must_use]
+pub fn cloud_vm_activity(id: &str) -> String {
+    format!("{CLOUD_VMS}/{id}/activity")
+}
+
+/// [`SCREEN_SESSION`] for session `id`.
+#[must_use]
+pub fn screen_session(id: &str) -> String {
+    format!("{SCREEN_SESSIONS}/{id}")
+}
+
+/// [`SCREEN_SESSION_SIGNAL`] for session `id`.
+#[must_use]
+pub fn screen_session_signal(id: &str) -> String {
+    format!("{SCREEN_SESSIONS}/{id}/signal")
+}
+
+/// [`SCREEN_SESSION_TAKEOVER`] for session `id`.
+#[must_use]
+pub fn screen_session_takeover(id: &str) -> String {
+    format!("{SCREEN_SESSIONS}/{id}/takeover")
+}
+
+/// [`SCREEN_SESSION_HANDBACK`] for session `id`.
+#[must_use]
+pub fn screen_session_handback(id: &str) -> String {
+    format!("{SCREEN_SESSIONS}/{id}/handback")
 }

@@ -63,17 +63,18 @@ opensecond-connector-google-drive = { git = "https://github.com/opensecond/conne
 opensecond-connector-imap = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }
 opensecond-connector-slack = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }
 opensecond-connector-outlook = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }
-opensecond-runtime-identity = { git = "https://github.com/opensecond/runtime", rev = "4efad79bb69fda812a627cfa000c6ee663d4fdb8", default-features = false }
-opensecond-provisioner = { git = "https://github.com/opensecond/runtime", rev = "4efad79bb69fda812a627cfa000c6ee663d4fdb8", default-features = false }
-opensecond-install = { git = "https://github.com/opensecond/runtime", rev = "4efad79bb69fda812a627cfa000c6ee663d4fdb8", default-features = false }
-opensecond-agent-turn = { git = "https://github.com/opensecond/runtime", rev = "4efad79bb69fda812a627cfa000c6ee663d4fdb8", default-features = false }
-opensecond-capability = { git = "https://github.com/opensecond/runtime", rev = "4efad79bb69fda812a627cfa000c6ee663d4fdb8", default-features = false }
-opensecond-compute = { git = "https://github.com/opensecond/runtime", rev = "4efad79bb69fda812a627cfa000c6ee663d4fdb8", default-features = false }
-opensecond-durable = { git = "https://github.com/opensecond/runtime", rev = "4efad79bb69fda812a627cfa000c6ee663d4fdb8", default-features = false }
-opensecond-fleet = { git = "https://github.com/opensecond/runtime", rev = "4efad79bb69fda812a627cfa000c6ee663d4fdb8", default-features = false }
-opensecond-rebac = { git = "https://github.com/opensecond/runtime", rev = "4efad79bb69fda812a627cfa000c6ee663d4fdb8", default-features = false }
-opensecond-supervise = { git = "https://github.com/opensecond/runtime", rev = "4efad79bb69fda812a627cfa000c6ee663d4fdb8", default-features = false }
-opensecond-vault = { git = "https://github.com/opensecond/runtime", rev = "4efad79bb69fda812a627cfa000c6ee663d4fdb8", default-features = false }
+opensecond-runtime-identity = { git = "https://github.com/opensecond/runtime", rev = "4c941104d1561df266c0380bb4489c5a896f87e1", default-features = false }
+opensecond-provisioner = { git = "https://github.com/opensecond/runtime", rev = "4c941104d1561df266c0380bb4489c5a896f87e1", default-features = false }
+opensecond-install = { git = "https://github.com/opensecond/runtime", rev = "4c941104d1561df266c0380bb4489c5a896f87e1", default-features = false }
+opensecond-agent-turn = { git = "https://github.com/opensecond/runtime", rev = "4c941104d1561df266c0380bb4489c5a896f87e1", default-features = false }
+opensecond-capability = { git = "https://github.com/opensecond/runtime", rev = "4c941104d1561df266c0380bb4489c5a896f87e1", default-features = false }
+opensecond-compute = { git = "https://github.com/opensecond/runtime", rev = "4c941104d1561df266c0380bb4489c5a896f87e1", default-features = false }
+opensecond-durable = { git = "https://github.com/opensecond/runtime", rev = "4c941104d1561df266c0380bb4489c5a896f87e1", default-features = false }
+opensecond-fleet = { git = "https://github.com/opensecond/runtime", rev = "4c941104d1561df266c0380bb4489c5a896f87e1", default-features = false }
+opensecond-rebac = { git = "https://github.com/opensecond/runtime", rev = "4c941104d1561df266c0380bb4489c5a896f87e1", default-features = false }
+opensecond-screen = { git = "https://github.com/opensecond/runtime", rev = "4c941104d1561df266c0380bb4489c5a896f87e1", default-features = false }
+opensecond-supervise = { git = "https://github.com/opensecond/runtime", rev = "4c941104d1561df266c0380bb4489c5a896f87e1", default-features = false }
+opensecond-vault = { git = "https://github.com/opensecond/runtime", rev = "4c941104d1561df266c0380bb4489c5a896f87e1", default-features = false }
 anyhow = "1.0.100"
 axum = { version = "0.8.9", default-features = false }
 base64 = "0.23.1"

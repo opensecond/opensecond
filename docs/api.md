@@ -2356,6 +2356,48 @@ the first time.
 - `POST /family/seen`: `{ ok, at }`.
 - `GET` and `POST /family/theme`: their own theme, as `/api/theme`.
 
+## Cloud VMs and live screen
+
+Signed-in devices manage zero-open-ports cloud VMs (backed by `opensecond-provisioner`) and
+live-screen viewing sessions (backed by `opensecond-screen`). Servers supporting these routes
+include `cloud_vm` and `live_screen` in `GET /api/state`'s `features`, and emit optional
+`cloudVms` and `liveScreen` summaries on `GET /api/state` when at least one VM or open session
+exists.
+
+- `GET /api/cloud/vms` — list tracked cloud VMs (`CloudVmsPage`).
+- `POST /api/cloud/vms` — validate a zero-open-ports `CloudVmProfile`, render cloud-init YAML, and
+  register its `VmSleepMachine` (`201 CloudVmSnapshot`; `400` if any public inbound port is
+  requested or validation fails; `409` on duplicate `id`).
+- `GET /api/cloud/vms/{id}` — read one cloud VM (`CloudVmSnapshot`; `404`).
+- `POST /api/cloud/vms/{id}/wake` — wake a sleeping/hibernated VM or keep it warm
+  (`CloudVmActionResponse`; `400`, `404`).
+- `POST /api/cloud/vms/{id}/sleep` — request `display` sleep or `hibernate` (automatically
+  deferred when guarded by active tasks or viewers; `CloudVmActionResponse`; `400`, `404`).
+- `POST /api/cloud/vms/{id}/activity` — record `mutating`, `display_interaction`,
+  `background_poll`, or `tick` with optional `advanceSeconds` (`CloudVmActionResponse`; `400`,
+  `404`, `409`).
+- `DELETE /api/cloud/vms/{id}` — shut down, destroy, and remove a cloud VM
+  (`DeleteCloudVmResponse`; `404`).
+- `GET /api/screen/sessions` — list live-screen sessions after expiring stale leases
+  (`ScreenSessionsPage`).
+- `POST /api/screen/sessions` — open a session bound to a loopback TCP or internal Unix-socket
+  display target and mint a single-use `HMAC-SHA256` viewer token (`201 CreateScreenSessionResponse`;
+  `400` on unsafe bind, static `Basic` auth, or invalid policy).
+- `GET /api/screen/sessions/{id}` — read one live-screen session (`ScreenSessionSnapshot`; `400`,
+  `404`).
+- `POST /api/screen/sessions/{id}/signal` — redeem a single-use viewer token on attach and
+  exchange validated `Selkies` `WebRTC` signaling messages (`ScreenSignalResponse`; `400` on
+  invalid payload or sequence regression, `401` on bad/expired/scoped-out token, `404`, `409` on
+  replay or closed session).
+- `POST /api/screen/sessions/{id}/takeover` — immediately grant the human owner input control,
+  preempting any active agent controller (`ScreenControlActionResponse`; `400`, `401`, `403`,
+  `404`, `409`).
+- `POST /api/screen/sessions/{id}/handback` — release owner control and restore the previously
+  preempted controller when still attached and unexpired (`ScreenControlActionResponse`; `400`,
+  `401`, `403`, `404`, `409`).
+- `DELETE /api/screen/sessions/{id}` — close a live-screen session, revoke control, and stop the
+  display sidecar (`CloseScreenSessionResponse`; `400`, `404`).
+
 ## Not in this contract
 
 Sign in with Apple (`/api/auth/apple`; ADR 0011), and any route this page doesn't list.

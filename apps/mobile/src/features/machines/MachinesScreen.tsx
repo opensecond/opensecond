@@ -5,10 +5,11 @@ import { useAccountAuth } from "@/account/accountStatus";
 import { OPENSECOND_DOWNLOAD_URL } from "@/config";
 import { accountConfig } from "@/config/account";
 import { checkMobileEnvironmentSetup, ENVIRONMENT_SETUP_SIGN_IN_MESSAGE } from "@/features/account/onboardingGate";
+import { CloudVmCard } from "@/features/cloudVm/CloudVmCard";
 import { inBackground } from "@/log";
 import { prefsStore } from "@/services";
 import { useSession } from "@/state/hooks";
-import { useOpenSecondState, useMachines } from "@/state/queries";
+import { useCloudVms, useOpenSecondState, useMachines, useSleepCloudVm, useWakeCloudVm } from "@/state/queries";
 import { useTheme } from "@/theme";
 import { Button, Card, EmptyState, ErrorState, Icon, Loading, Screen, Text, usePullRefresh } from "@/ui";
 import { accountsOn, countLine, isHomeDevice, resolveHomeDeviceName, updatedLine } from "./huts";
@@ -25,6 +26,9 @@ export function MachinesScreen() {
   const homeMachineId = useSession((s) => s.machineId);
   const hasServer = serverUrl !== null;
   const page = useMachines(focused && hasServer);
+  const cloudVms = useCloudVms(focused && hasServer);
+  const wakeVm = useWakeCloudVm();
+  const sleepVm = useSleepCloudVm();
   const state = useOpenSecondState();
   const navigation = useNavigation();
   const accountAuth = useAccountAuth();
@@ -138,6 +142,23 @@ export function MachinesScreen() {
           isHome={isHomeDevice(m, { homeMachineId, serverHost: serverUrl, all: page.data.machines })}
         />
       ))}
+      {cloudVms.data && cloudVms.data.vms.length > 0 ? (
+        <View style={{ gap: spacing.sm }}>
+          <Text variant="footnote" tone="secondary">
+            Cloud VMs
+          </Text>
+          {cloudVms.data.vms.map((vm) => (
+            <CloudVmCard
+              key={vm.id}
+              vm={vm}
+              busy={wakeVm.isPending || sleepVm.isPending}
+              onWake={(id) => wakeVm.mutate({ id, request: { reason: "knock_to_wake", completeImmediately: true } })}
+              onSleep={(id) => sleepVm.mutate({ id, request: { mode: "hibernate", completeImmediately: true } })}
+              onOpenScreen={(selected) => navigation.navigate("LiveScreen", { vmId: selected.id, hostname: selected.hostname })}
+            />
+          ))}
+        </View>
+      ) : null}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Add a device: pair another computer"

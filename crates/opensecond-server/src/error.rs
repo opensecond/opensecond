@@ -122,6 +122,12 @@ pub enum ApiError {
     /// Self-hosted server provisioning validation, teardown, or provider failure.
     #[error(transparent)]
     Provisioning(#[from] crate::services::provisioning::ProvisioningError),
+    /// Zero-open-ports cloud VM lifecycle or validation failure.
+    #[error(transparent)]
+    CloudVm(#[from] crate::services::cloud_vm::CloudVmError),
+    /// Live-screen session, token, signaling, or control arbitration failure.
+    #[error(transparent)]
+    LiveScreen(#[from] crate::services::live_screen::LiveScreenError),
 }
 
 impl ApiError {
@@ -177,6 +183,8 @@ impl ApiError {
             | Self::Pin(_)
             | Self::WorkspaceTransfer(_)
             | Self::Provisioning(_)
+            | Self::CloudVm(_)
+            | Self::LiveScreen(_)
             | Self::ExternalPlugin(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -205,6 +213,30 @@ impl ApiError {
                 ProvisioningError::Conflict(_) => StatusCode::CONFLICT,
                 ProvisioningError::Upstream(_) => StatusCode::BAD_GATEWAY,
                 ProvisioningError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            },
+            Self::CloudVm(err) => match err {
+                crate::services::cloud_vm::CloudVmError::BadRequest(_) => StatusCode::BAD_REQUEST,
+                crate::services::cloud_vm::CloudVmError::NotFound => StatusCode::NOT_FOUND,
+                crate::services::cloud_vm::CloudVmError::Conflict(_) => StatusCode::CONFLICT,
+                crate::services::cloud_vm::CloudVmError::Internal(_) => {
+                    StatusCode::INTERNAL_SERVER_ERROR
+                }
+            },
+            Self::LiveScreen(err) => match err {
+                crate::services::live_screen::LiveScreenError::BadRequest(_) => {
+                    StatusCode::BAD_REQUEST
+                }
+                crate::services::live_screen::LiveScreenError::Unauthorized(_) => {
+                    StatusCode::UNAUTHORIZED
+                }
+                crate::services::live_screen::LiveScreenError::Forbidden(_) => {
+                    StatusCode::FORBIDDEN
+                }
+                crate::services::live_screen::LiveScreenError::NotFound => StatusCode::NOT_FOUND,
+                crate::services::live_screen::LiveScreenError::Conflict(_) => StatusCode::CONFLICT,
+                crate::services::live_screen::LiveScreenError::Internal(_) => {
+                    StatusCode::INTERNAL_SERVER_ERROR
+                }
             },
             Self::ExternalPlugin(err) => match err {
                 ExternalPluginError::InvalidUrl(_)
@@ -255,9 +287,9 @@ impl ApiError {
             | Self::WorkspaceTransfer(
                 crate::services::workspace_transfer::WorkspaceTransferError::Internal(_),
             )
-            | Self::Provisioning(crate::services::provisioning::ProvisioningError::Internal(_)) => {
-                FAULT
-            }
+            | Self::Provisioning(crate::services::provisioning::ProvisioningError::Internal(_))
+            | Self::CloudVm(crate::services::cloud_vm::CloudVmError::Internal(_))
+            | Self::LiveScreen(crate::services::live_screen::LiveScreenError::Internal(_)) => FAULT,
             Self::Upload(_) => "The file could not be stored.",
             Self::Talk(TalkError::Blank) => "Say something.",
             Self::Talk(TalkError::Busy) => {
@@ -289,6 +321,8 @@ impl ApiError {
             Self::ExternalPlugin(other) => return other.to_string().into(),
             Self::WorkspaceTransfer(other) => return other.to_string().into(),
             Self::Provisioning(other) => return other.to_string().into(),
+            Self::CloudVm(other) => return other.to_string().into(),
+            Self::LiveScreen(other) => return other.to_string().into(),
             Self::Provider(ProviderError::Unreachable { provider, .. }) => {
                 return format!(
                     "{provider} couldn't be reached to check it, so nothing was saved. Check \

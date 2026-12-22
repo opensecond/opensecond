@@ -2933,6 +2933,962 @@
         ]
       }
     },
+    "/api/cloud/vms": {
+      "get": {
+        "tags": [
+          "cloud-vm"
+        ],
+        "summary": "List all tracked zero-open-ports cloud VMs and their sleep/wake state.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "Tracked cloud VMs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudVmsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "cloud-vm"
+        ],
+        "summary": "Validate a zero-open-ports `CloudVmProfile`, render cloud-init YAML, and register its\n`VmSleepMachine`.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCloudVmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Cloud VM registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudVmSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid profile or requested inbound port",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cloud VM ID already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/cloud/vms/{id}": {
+      "get": {
+        "tags": [
+          "cloud-vm"
+        ],
+        "summary": "Read a single cloud VM snapshot.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Cloud VM identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cloud VM snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudVmSnapshot"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cloud VM not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "cloud-vm"
+        ],
+        "summary": "Shut down, destroy, and remove a cloud VM record.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Cloud VM identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cloud VM destroyed and removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteCloudVmResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cloud VM not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/cloud/vms/{id}/wake": {
+      "post": {
+        "tags": [
+          "cloud-vm"
+        ],
+        "summary": "Wake a sleeping or hibernated cloud VM (or keep an awake VM warm).",
+        "operationId": "wake",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Cloud VM identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloudVmWakeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Cloud VM wake transition applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudVmActionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cloud VM not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/cloud/vms/{id}/sleep": {
+      "post": {
+        "tags": [
+          "cloud-vm"
+        ],
+        "summary": "Trigger display sleep or VM hibernation (deferred automatically while guarded).",
+        "operationId": "sleep",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Cloud VM identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloudVmSleepRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Cloud VM sleep transition applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudVmActionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cloud VM not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/cloud/vms/{id}/activity": {
+      "post": {
+        "tags": [
+          "cloud-vm"
+        ],
+        "summary": "Record activity or advance idle timers on a cloud VM.",
+        "operationId": "activity",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Cloud VM identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloudVmActivityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Cloud VM activity transition applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudVmActionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cloud VM not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Activity invalid in current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/screen/sessions": {
+      "get": {
+        "tags": [
+          "live-screen"
+        ],
+        "summary": "List live-screen sessions after expiring stale viewer leases.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "Tracked live-screen sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenSessionsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "live-screen"
+        ],
+        "summary": "Open a live-screen session bound strictly to a loopback or Unix-socket display target and mint\na single-use `HMAC-SHA256` viewer token.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateScreenSessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Live-screen session created with single-use viewer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateScreenSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid identifier, endpoint bind, or token policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/screen/sessions/{id}": {
+      "get": {
+        "tags": [
+          "live-screen"
+        ],
+        "summary": "Read one live-screen session snapshot.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Live-screen session identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Live-screen session snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenSessionSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed session identifier",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Live-screen session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "live-screen"
+        ],
+        "summary": "Close a live-screen session, revoking input control and stopping the display sidecar.",
+        "operationId": "close",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Live-screen session identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Live-screen session closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloseScreenSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed session identifier",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Live-screen session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/screen/sessions/{id}/signal": {
+      "post": {
+        "tags": [
+          "live-screen"
+        ],
+        "summary": "Redeem a single-use viewer token and exchange validated `Selkies` `WebRTC` signaling messages.",
+        "operationId": "signal",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Live-screen session identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenSignalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Signaling message accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenSignalResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid signaling payload, forbidden mode action, or sequence regression",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing sign-in or invalid/expired viewer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Live-screen session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Replayed viewer token, unattached viewer, or closed session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/screen/sessions/{id}/takeover": {
+      "post": {
+        "tags": [
+          "live-screen"
+        ],
+        "summary": "Instantly grant the human owner input control, preempting any active agent controller.",
+        "operationId": "takeover",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Live-screen session identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenControlActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Owner took input control",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenControlActionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing sign-in or invalid/expired viewer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not the interactive human owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Live-screen session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Viewer not attached, replayed token, or closed session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/screen/sessions/{id}/handback": {
+      "post": {
+        "tags": [
+          "live-screen"
+        ],
+        "summary": "Release human-owner input control and restore the previously preempted controller if eligible.",
+        "operationId": "handback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Live-screen session identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenControlActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Owner handed input control back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenControlActionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not the human owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Live-screen session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Owner does not hold control or session closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/auth/pair/new": {
       "post": {
         "tags": [
@@ -29088,6 +30044,788 @@
           }
         }
       },
+      "CloseScreenSessionResponse": {
+        "type": "object",
+        "description": "Response for `DELETE /api/screen/sessions/{id}`.",
+        "required": [
+          "id",
+          "closed",
+          "session"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Closed session identifier."
+          },
+          "closed": {
+            "type": "boolean",
+            "description": "Whether the session is now closed."
+          },
+          "session": {
+            "$ref": "#/components/schemas/ScreenSessionSnapshot",
+            "description": "Final session snapshot."
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScreenControlNoticeDto"
+            },
+            "description": "Notices emitted while closing the session."
+          }
+        }
+      },
+      "CloudVmActionResponse": {
+        "type": "object",
+        "description": "Response for wake, sleep, and activity actions on a cloud VM.",
+        "required": [
+          "vm",
+          "transition"
+        ],
+        "properties": {
+          "vm": {
+            "$ref": "#/components/schemas/CloudVmSnapshot",
+            "description": "Updated VM snapshot."
+          },
+          "transition": {
+            "$ref": "#/components/schemas/CloudVmTransitionView",
+            "description": "Transition details produced by `VmSleepMachine`."
+          }
+        }
+      },
+      "CloudVmActivityKind": {
+        "type": "string",
+        "description": "Activity classification accepted by `POST /api/cloud/vms/{id}/activity`.",
+        "enum": [
+          "mutating",
+          "display_interaction",
+          "background_poll",
+          "tick"
+        ]
+      },
+      "CloudVmActivityRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/cloud/vms/{id}/activity`.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/CloudVmActivityKind",
+            "description": "Activity sample or clock tick."
+          },
+          "advanceSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional monotonic seconds to advance before applying the event.",
+            "minimum": 0
+          }
+        }
+      },
+      "CloudVmBrief": {
+        "type": "object",
+        "description": "Compact cloud VM line carried inside `GET /api/state`'s additive `cloudVms` field.",
+        "required": [
+          "id",
+          "hostname",
+          "state",
+          "hasDisplay",
+          "activeViewers",
+          "zeroOpenPorts",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable cloud VM identifier."
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Lowercase hostname."
+          },
+          "state": {
+            "$ref": "#/components/schemas/CloudVmState",
+            "description": "Current lifecycle state."
+          },
+          "hasDisplay": {
+            "type": "boolean",
+            "description": "Whether a local display sidecar is configured."
+          },
+          "activeViewers": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Attached live-screen viewer count.",
+            "minimum": 0
+          },
+          "zeroOpenPorts": {
+            "type": "boolean",
+            "description": "Always `true` for zero-open-ports profiles."
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Last update timestamp (RFC 3339)."
+          }
+        }
+      },
+      "CloudVmClaimConfig": {
+        "type": "object",
+        "description": "Non-secret bootstrap claim metadata (never carries reusable secrets).",
+        "required": [
+          "claimId",
+          "delivery"
+        ],
+        "properties": {
+          "claimId": {
+            "type": "string",
+            "description": "Single-use claim identifier (`[A-Za-z0-9_-]`, 8 to 128 bytes)."
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/CloudVmClaimDelivery",
+            "description": "Delivery channel feeding `stdin`."
+          },
+          "ttlSecs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Optional expiry window in seconds (`1..=3600`).",
+            "minimum": 0
+          }
+        }
+      },
+      "CloudVmClaimDelivery": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Reads the claim secret directly from process `stdin`.",
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "stdin"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Reads from an ephemeral root-only runtime file under `/run/` or `/var/run/`.",
+            "required": [
+              "path",
+              "mode"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Runtime secret file path."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "secret_file"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Fetches a single-use claim bundle over `HTTPS`.",
+            "required": [
+              "url",
+              "mode"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "Single-use `https://` endpoint URL."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "one_time_endpoint"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Delivery channel feeding the one-time bootstrap claim secret to `stdin`."
+      },
+      "CloudVmDisplayConfig": {
+        "type": "object",
+        "description": "Optional virtual display and `Selkies` sidecar settings.",
+        "required": [
+          "bind"
+        ],
+        "properties": {
+          "bind": {
+            "$ref": "#/components/schemas/CloudVmSidecarBind",
+            "description": "Strictly local or internal Unix-socket bind address."
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Virtual framebuffer width in pixels (`640..=3840`).",
+            "minimum": 0
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Virtual framebuffer height in pixels (`480..=2160`).",
+            "minimum": 0
+          },
+          "maxFps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Maximum encoded frame rate (`1..=60`).",
+            "minimum": 0
+          },
+          "enableWebrtc": {
+            "type": "boolean",
+            "description": "Prefer `WebRTC` (`DTLS-SRTP`) with signaling over the relay."
+          }
+        }
+      },
+      "CloudVmRelayUplink": {
+        "type": "object",
+        "description": "Outbound-only encrypted relay uplink configuration for a cloud VM.",
+        "required": [
+          "endpoint"
+        ],
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "description": "Secure WebSocket endpoint (`wss://relay.example.com/v1/uplink`)."
+          },
+          "relayPublicKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional pinned relay static public key (base64/base64url)."
+          },
+          "regionHint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional region routing hint (`[a-z0-9-]`)."
+          },
+          "keepaliveSecs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Keepalive interval in seconds (`5..=300`).",
+            "minimum": 0
+          },
+          "maxStreams": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Maximum concurrent multiplexed streams (`1..=1024`).",
+            "minimum": 0
+          }
+        }
+      },
+      "CloudVmSidecarBind": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Loopback TCP socket (`127.0.0.1`, `::1`, or `localhost`, port `>= 1024`).",
+            "required": [
+              "host",
+              "port",
+              "kind"
+            ],
+            "properties": {
+              "host": {
+                "type": "string",
+                "description": "Loopback host literal."
+              },
+              "port": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Unprivileged port (`>= 1024`).",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "loopback_tcp"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Internal Unix domain socket under `/run/opensecond/` or `/var/run/opensecond/`.",
+            "required": [
+              "path",
+              "kind"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Absolute socket path ending in `.sock`."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "unix_socket"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Local-only bind address for a cloud VM's optional `Selkies` display sidecar."
+      },
+      "CloudVmSleepMode": {
+        "type": "string",
+        "description": "Requested sleep stage for `POST /api/cloud/vms/{id}/sleep`.",
+        "enum": [
+          "display",
+          "hibernate"
+        ]
+      },
+      "CloudVmSleepPolicy": {
+        "type": "object",
+        "description": "Two-stage sleep timeout policy for a cloud VM.",
+        "properties": {
+          "displayIdleTimeoutSecs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds of viewer idle time before stopping display encoding (default 120).",
+            "minimum": 0
+          },
+          "trueIdleTimeoutSecs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds of true idle time before hibernating the VM (default 900).",
+            "minimum": 0
+          },
+          "preWakeLeadSecs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Pre-wake lead window before scheduled jobs in seconds (default 60).",
+            "minimum": 0
+          }
+        }
+      },
+      "CloudVmSleepRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/cloud/vms/{id}/sleep`.",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/CloudVmSleepMode",
+            "description": "Sleep stage to request (`display` or `hibernate`; defaults to `hibernate`)."
+          },
+          "completeImmediately": {
+            "type": "boolean",
+            "description": "Immediately mark `hibernation_completed` when entering `hibernating` (defaults to `true`)."
+          }
+        }
+      },
+      "CloudVmSnapshot": {
+        "type": "object",
+        "description": "Non-secret snapshot of one managed zero-open-ports cloud VM.",
+        "required": [
+          "id",
+          "hostname",
+          "state",
+          "openInboundPorts",
+          "zeroOpenPorts",
+          "sshDisabled",
+          "relayEndpoint",
+          "encryptionMode",
+          "hasDisplay",
+          "activeTasks",
+          "activeViewers",
+          "isBilledCompute",
+          "canHibernate",
+          "displayIdleTimeoutSecs",
+          "trueIdleTimeoutSecs",
+          "cloudInitBytes",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable cloud VM identifier."
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Lowercase RFC 1123 hostname."
+          },
+          "state": {
+            "$ref": "#/components/schemas/CloudVmState",
+            "description": "Current lifecycle state from `VmSleepMachine`."
+          },
+          "openInboundPorts": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Public inbound TCP ports opened on the VM (always empty)."
+          },
+          "zeroOpenPorts": {
+            "type": "boolean",
+            "description": "Always `true` for validated `CloudVmProfile` instances."
+          },
+          "sshDisabled": {
+            "type": "boolean",
+            "description": "Always `true`: SSH is disabled and masked."
+          },
+          "relayEndpoint": {
+            "type": "string",
+            "description": "Outbound-only `wss://` relay uplink endpoint."
+          },
+          "encryptionMode": {
+            "type": "string",
+            "description": "Encryption mode name (`kms_managed`, `luks2_kms_unwrap`, or `luks2_local_keyfile`)."
+          },
+          "hasDisplay": {
+            "type": "boolean",
+            "description": "Whether a local virtual display sidecar is configured."
+          },
+          "displayBind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Canonical local bind string (`127.0.0.1:8080` or `unix:///run/opensecond/...`), if any."
+          },
+          "displayWidth": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Virtual display width in pixels when configured.",
+            "minimum": 0
+          },
+          "displayHeight": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Virtual display height in pixels when configured.",
+            "minimum": 0
+          },
+          "displayMaxFps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Maximum frame rate when configured.",
+            "minimum": 0
+          },
+          "displayWebrtc": {
+            "type": "boolean",
+            "description": "Whether `WebRTC` (`DTLS-SRTP`) is enabled for the sidecar."
+          },
+          "activeTasks": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Active tasks guarding hibernation.",
+            "minimum": 0
+          },
+          "activeViewers": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Active live-screen viewers guarding display sleep and hibernation.",
+            "minimum": 0
+          },
+          "isBilledCompute": {
+            "type": "boolean",
+            "description": "Whether active compute billing applies in the current state."
+          },
+          "canHibernate": {
+            "type": "boolean",
+            "description": "Whether hibernation is currently permitted with no active guards."
+          },
+          "displayIdleTimeoutSecs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Configured display idle timeout in seconds.",
+            "minimum": 0
+          },
+          "trueIdleTimeoutSecs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Configured true-idle hibernation timeout in seconds.",
+            "minimum": 0
+          },
+          "cloudInitBytes": {
+            "type": "integer",
+            "description": "Size of the rendered zero-open-ports cloud-init YAML in bytes.",
+            "minimum": 0
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Creation timestamp (RFC 3339)."
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Last update timestamp (RFC 3339)."
+          }
+        }
+      },
+      "CloudVmState": {
+        "type": "string",
+        "description": "Lifecycle state of a managed cloud VM, mirroring `opensecond-provisioner`'s `VmState`.",
+        "enum": [
+          "provisioning",
+          "running",
+          "display_asleep",
+          "hibernating",
+          "hibernated",
+          "waking",
+          "stopping",
+          "destroyed"
+        ]
+      },
+      "CloudVmStateSummary": {
+        "type": "object",
+        "description": "Additive summary of managed cloud VMs carried optionally on `GET /api/state`.",
+        "required": [
+          "total",
+          "running",
+          "displayAsleep",
+          "hibernated",
+          "waking",
+          "zeroOpenPorts"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total tracked cloud VMs.",
+            "minimum": 0
+          },
+          "running": {
+            "type": "integer",
+            "format": "int32",
+            "description": "VMs in `running` state.",
+            "minimum": 0
+          },
+          "displayAsleep": {
+            "type": "integer",
+            "format": "int32",
+            "description": "VMs in `display_asleep` state.",
+            "minimum": 0
+          },
+          "hibernated": {
+            "type": "integer",
+            "format": "int32",
+            "description": "VMs in `hibernated` or `hibernating` state.",
+            "minimum": 0
+          },
+          "waking": {
+            "type": "integer",
+            "format": "int32",
+            "description": "VMs in `waking` or `provisioning` state.",
+            "minimum": 0
+          },
+          "zeroOpenPorts": {
+            "type": "boolean",
+            "description": "Whether every tracked VM enforces zero public inbound ports."
+          },
+          "vms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CloudVmBrief"
+            },
+            "description": "Compact status entries for display without extra polling."
+          }
+        }
+      },
+      "CloudVmTransitionView": {
+        "type": "object",
+        "description": "Transition summary returned after a `VmSleepMachine` event.",
+        "required": [
+          "previous",
+          "current",
+          "stateChanged",
+          "commands",
+          "notices"
+        ],
+        "properties": {
+          "previous": {
+            "$ref": "#/components/schemas/CloudVmState",
+            "description": "State before the transition."
+          },
+          "current": {
+            "$ref": "#/components/schemas/CloudVmState",
+            "description": "State after the transition."
+          },
+          "stateChanged": {
+            "type": "boolean",
+            "description": "Whether the lifecycle state changed."
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Structured command names emitted by `VmSleepMachine`."
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Structured notice names emitted by `VmSleepMachine`."
+          }
+        }
+      },
+      "CloudVmVolumeEncryption": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Platform-managed `KMS` encrypted block volume.",
+            "required": [
+              "keyRef",
+              "mode"
+            ],
+            "properties": {
+              "keyRef": {
+                "type": "string",
+                "description": "Opaque `KMS` key reference."
+              },
+              "requireBootVerification": {
+                "type": "boolean",
+                "description": "Require boot-time mount verification."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "kms_managed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "`LUKS2` mapper unlocked via `KMS` outside user data.",
+            "required": [
+              "keyRef",
+              "mountPath",
+              "mode"
+            ],
+            "properties": {
+              "keyRef": {
+                "type": "string",
+                "description": "Opaque `KMS` key reference."
+              },
+              "mountPath": {
+                "type": "string",
+                "description": "Expected mount path under `/var/lib/opensecond`."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "luks2_kms_unwrap"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Local `LUKS2` container unlocked with a root-only keyfile generated on first boot.",
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "luks2_local_keyfile"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Persistent volume encryption policy enforced at VM bootstrap."
+      },
+      "CloudVmWakeReason": {
+        "type": "string",
+        "description": "Trigger explaining why a cloud VM is waking or kept warm.",
+        "enum": [
+          "knock_to_wake",
+          "scheduled_pre_wake",
+          "active_task",
+          "viewer_attached"
+        ]
+      },
+      "CloudVmWakeRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/cloud/vms/{id}/wake`.",
+        "properties": {
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CloudVmWakeReason",
+                "description": "Why the VM is waking (defaults to `knock_to_wake`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completeImmediately": {
+            "type": "boolean",
+            "description": "Immediately mark `wake_completed` when the machine enters `waking` (defaults to `true`)."
+          }
+        }
+      },
+      "CloudVmsPage": {
+        "type": "object",
+        "description": "Response for `GET /api/cloud/vms`.",
+        "required": [
+          "vms"
+        ],
+        "properties": {
+          "vms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CloudVmSnapshot"
+            },
+            "description": "Registered cloud VMs ordered by identifier."
+          }
+        }
+      },
       "CodingThread": {
         "type": "object",
         "description": "A coding agent's thread on one machine, as last seen.",
@@ -31265,6 +33003,89 @@
           }
         }
       },
+      "CreateCloudVmRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/cloud/vms`.",
+        "required": [
+          "id",
+          "hostname",
+          "relayUplink",
+          "claim",
+          "volumeEncryption"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Validated cloud VM identifier (`[A-Za-z0-9._:/-]`, max 128 bytes)."
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Lowercase RFC 1123 hostname."
+          },
+          "relayUplink": {
+            "$ref": "#/components/schemas/CloudVmRelayUplink",
+            "description": "Outbound-only encrypted relay uplink."
+          },
+          "claim": {
+            "$ref": "#/components/schemas/CloudVmClaimConfig",
+            "description": "Single-use claim bootstrap metadata."
+          },
+          "volumeEncryption": {
+            "$ref": "#/components/schemas/CloudVmVolumeEncryption",
+            "description": "Persistent volume encryption expectation."
+          },
+          "displaySidecar": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CloudVmDisplayConfig",
+                "description": "Optional local-only display and `Selkies` streaming sidecar."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enableRunner": {
+            "type": "boolean",
+            "description": "Enable the companion runner unit on boot (defaults to `true`)."
+          },
+          "blockMetadataService": {
+            "type": "boolean",
+            "description": "Block outbound access to `169.254.169.254` (defaults to `true`)."
+          },
+          "opensecondVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional pinned server release version."
+          },
+          "publicInboundPorts": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Requested public inbound ports — must remain empty; any value fails validation."
+          },
+          "sleepPolicy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CloudVmSleepPolicy",
+                "description": "Optional sleep policy overrides."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startRunning": {
+            "type": "boolean",
+            "description": "Start the sleep machine in `running` state immediately (defaults to `true`)."
+          }
+        }
+      },
       "CreateProvisionRunRequest": {
         "type": "object",
         "description": "`POST /api/provisioning/runs`: request to create and bootstrap a cloud server.",
@@ -31349,6 +33170,124 @@
               "null"
             ],
             "description": "Automatically delete the server if any step after creation fails (defaults to `true`)."
+          }
+        }
+      },
+      "CreateScreenSessionRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/screen/sessions`.",
+        "required": [
+          "vmId"
+        ],
+        "properties": {
+          "vmId": {
+            "type": "string",
+            "description": "Target cloud VM identifier."
+          },
+          "viewerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional viewer identifier for the minted single-use owner token."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ScreenAccessMode",
+            "description": "Authority level granted to the minted token (defaults to `interactive`)."
+          },
+          "ttlSecs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Token lifetime in seconds (`1..=300`, defaults to `120`).",
+            "minimum": 0
+          },
+          "displayBind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Explicit local display bind string (`127.0.0.1:8080` or `unix:///run/opensecond/...`) when\nthe target VM is not registered with a display sidecar."
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Optional framebuffer width override (`640..=3840`).",
+            "minimum": 0
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Optional framebuffer height override (`480..=2160`).",
+            "minimum": 0
+          },
+          "maxFps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Optional frame rate ceiling override (`1..=60`).",
+            "minimum": 0
+          },
+          "enableWebrtc": {
+            "type": "boolean",
+            "description": "Whether `WebRTC` (`DTLS-SRTP`) is enabled (defaults to `true`)."
+          },
+          "maxConcurrentViewers": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Maximum concurrent viewers (`1..=32`, defaults to `4`).",
+            "minimum": 0
+          },
+          "attachAgentViewerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional agent viewer attached immediately (for observing or testing instant owner takeover)."
+          },
+          "agentStartsInControl": {
+            "type": "boolean",
+            "description": "Whether the optionally attached agent starts with active input control."
+          }
+        }
+      },
+      "CreateScreenSessionResponse": {
+        "type": "object",
+        "description": "Response for `POST /api/screen/sessions`.",
+        "required": [
+          "session",
+          "viewerToken",
+          "signalingEndpoint",
+          "transport"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/ScreenSessionSnapshot",
+            "description": "Created session snapshot."
+          },
+          "viewerToken": {
+            "$ref": "#/components/schemas/SignedViewerTokenDto",
+            "description": "Single-use, short-lived `HMAC-SHA256` viewer token bound to this session."
+          },
+          "signalingEndpoint": {
+            "type": "string",
+            "description": "Signaling endpoint path (`/api/screen/sessions/{id}/signal`)."
+          },
+          "transport": {
+            "type": "string",
+            "description": "Media transport identifier (`webrtc_selkies`)."
           }
         }
       },
@@ -31953,6 +33892,29 @@
               "null"
             ],
             "description": "Why, if the approver says."
+          }
+        }
+      },
+      "DeleteCloudVmResponse": {
+        "type": "object",
+        "description": "Response for `DELETE /api/cloud/vms/{id}`.",
+        "required": [
+          "id",
+          "deleted",
+          "finalState"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Deleted VM identifier."
+          },
+          "deleted": {
+            "type": "boolean",
+            "description": "Whether the VM record was destroyed and removed."
+          },
+          "finalState": {
+            "$ref": "#/components/schemas/CloudVmState",
+            "description": "Final VM state (`destroyed`)."
           }
         }
       },
@@ -41743,6 +43705,81 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "LiveScreenSessionBrief": {
+        "type": "object",
+        "description": "Compact live-screen session line carried inside `GET /api/state`'s additive `liveScreen` field.",
+        "required": [
+          "id",
+          "vmId",
+          "sidecarState",
+          "controlState",
+          "activeViewerCount",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Session identifier."
+          },
+          "vmId": {
+            "type": "string",
+            "description": "Target cloud VM identifier."
+          },
+          "sidecarState": {
+            "$ref": "#/components/schemas/ScreenSidecarState",
+            "description": "Sidecar state."
+          },
+          "controlState": {
+            "$ref": "#/components/schemas/ScreenControlState",
+            "description": "High-level input control state."
+          },
+          "activeViewerCount": {
+            "type": "integer",
+            "description": "Currently attached viewer count.",
+            "minimum": 0
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Last update timestamp (RFC 3339)."
+          }
+        }
+      },
+      "LiveScreenStateSummary": {
+        "type": "object",
+        "description": "Additive summary of open live-screen sessions carried optionally on `GET /api/state`.",
+        "required": [
+          "activeSessions",
+          "totalViewers",
+          "ownerInControlCount"
+        ],
+        "properties": {
+          "activeSessions": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Count of non-closed live-screen sessions.",
+            "minimum": 0
+          },
+          "totalViewers": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total attached viewers across open sessions.",
+            "minimum": 0
+          },
+          "ownerInControlCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Sessions where the human owner holds active input control.",
+            "minimum": 0
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LiveScreenSessionBrief"
+            },
+            "description": "Compact session entries for display without extra polling."
           }
         }
       },
@@ -54189,6 +56226,672 @@
           }
         }
       },
+      "ScreenAccessMode": {
+        "type": "string",
+        "description": "Authority level granted to a live-screen viewer token or attachment.",
+        "enum": [
+          "view_only",
+          "interactive"
+        ]
+      },
+      "ScreenAttachedViewerDto": {
+        "type": "object",
+        "description": "Snapshot of one attached viewer inside a live-screen session.",
+        "required": [
+          "viewerId",
+          "principal",
+          "mode",
+          "attachedAt",
+          "leaseExpiresAt",
+          "lastHeartbeatAt",
+          "isController"
+        ],
+        "properties": {
+          "viewerId": {
+            "type": "string",
+            "description": "Viewer identifier."
+          },
+          "principal": {
+            "$ref": "#/components/schemas/ScreenPrincipalDto",
+            "description": "Authenticated principal."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ScreenAccessMode",
+            "description": "Granted authority level."
+          },
+          "attachedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Attachment timestamp (Unix seconds).",
+            "minimum": 0
+          },
+          "leaseExpiresAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lease expiration timestamp (Unix seconds).",
+            "minimum": 0
+          },
+          "lastHeartbeatAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Most recent heartbeat timestamp (Unix seconds).",
+            "minimum": 0
+          },
+          "isController": {
+            "type": "boolean",
+            "description": "Whether this viewer currently holds single-controller input authority."
+          }
+        }
+      },
+      "ScreenControlActionRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/screen/sessions/{id}/takeover` and `/handback`.",
+        "required": [
+          "viewerId"
+        ],
+        "properties": {
+          "viewerId": {
+            "type": "string",
+            "description": "Human owner viewer identifier requesting takeover or handback."
+          },
+          "viewerToken": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignedViewerTokenDto",
+                "description": "Optional single-use viewer token redeemed before applying the action if unattached."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ScreenControlActionResponse": {
+        "type": "object",
+        "description": "Response for `POST /api/screen/sessions/{id}/takeover` and `/handback`.",
+        "required": [
+          "session"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/ScreenSessionSnapshot",
+            "description": "Updated session snapshot."
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScreenControlNoticeDto"
+            },
+            "description": "Control arbitration notices emitted by `ScreenSessionMachine`."
+          }
+        }
+      },
+      "ScreenControlNoticeDto": {
+        "type": "object",
+        "description": "Structured session control or arbitration notice.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ScreenControlNoticeKind",
+            "description": "Notice classification."
+          },
+          "controller": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional associated viewer identifier."
+          },
+          "controllerPrincipal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScreenPrincipalDto",
+                "description": "Optional associated principal."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional human-readable explanation."
+          }
+        }
+      },
+      "ScreenControlNoticeKind": {
+        "type": "string",
+        "description": "Control or lifecycle notice emitted during session transitions.",
+        "enum": [
+          "control_granted",
+          "control_revoked",
+          "owner_preempted",
+          "control_released",
+          "view_only_mode",
+          "sidecar_starting",
+          "sidecar_sleeping",
+          "session_closing"
+        ]
+      },
+      "ScreenControlState": {
+        "type": "string",
+        "description": "High-level input-control status rendered in desktop and mobile viewers.",
+        "enum": [
+          "observing",
+          "owner_in_control",
+          "agent_in_control"
+        ]
+      },
+      "ScreenPrincipalDto": {
+        "type": "object",
+        "description": "Authenticated actor bound to a viewer token or session attachment.",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ScreenPrincipalKind",
+            "description": "Principal kind (`human` or `agent`)."
+          },
+          "id": {
+            "type": "string",
+            "description": "Validated principal identifier."
+          }
+        }
+      },
+      "ScreenPrincipalKind": {
+        "type": "string",
+        "description": "Kind of principal holding a viewer lease.",
+        "enum": [
+          "human",
+          "agent"
+        ]
+      },
+      "ScreenSessionSnapshot": {
+        "type": "object",
+        "description": "Non-secret snapshot of one live-screen session.",
+        "required": [
+          "id",
+          "vmId",
+          "owner",
+          "sidecarState",
+          "displayBind",
+          "width",
+          "height",
+          "maxFps",
+          "enableWebrtc",
+          "controlState",
+          "activeViewerCount",
+          "maxConcurrentViewers",
+          "viewers",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Session identifier."
+          },
+          "vmId": {
+            "type": "string",
+            "description": "Target cloud VM identifier."
+          },
+          "owner": {
+            "type": "string",
+            "description": "Human owner identifier empowered to preempt input control immediately."
+          },
+          "sidecarState": {
+            "$ref": "#/components/schemas/ScreenSidecarState",
+            "description": "Current local display sidecar state."
+          },
+          "displayBind": {
+            "type": "string",
+            "description": "Validated local-only bind string (`127.0.0.1:8080` or `unix:///run/opensecond/...`)."
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Virtual framebuffer width in pixels.",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Virtual framebuffer height in pixels.",
+            "minimum": 0
+          },
+          "maxFps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Maximum encoded frame rate (`fps`).",
+            "minimum": 0
+          },
+          "enableWebrtc": {
+            "type": "boolean",
+            "description": "Whether `WebRTC` (`DTLS-SRTP`) is enabled."
+          },
+          "controlState": {
+            "$ref": "#/components/schemas/ScreenControlState",
+            "description": "High-level input control indicator (`observing`, `owner_in_control`, or `agent_in_control`)."
+          },
+          "activeController": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Viewer currently holding input control, if any."
+          },
+          "activeControllerPrincipal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScreenPrincipalDto",
+                "description": "Principal currently holding input control, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preemptedController": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Viewer most recently preempted by the owner, if still eligible for handback."
+          },
+          "activeViewerCount": {
+            "type": "integer",
+            "description": "Number of currently attached viewers.",
+            "minimum": 0
+          },
+          "maxConcurrentViewers": {
+            "type": "integer",
+            "description": "Configured concurrency limit.",
+            "minimum": 0
+          },
+          "viewers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScreenAttachedViewerDto"
+            },
+            "description": "Attached viewers ordered by identifier."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Session creation timestamp (RFC 3339)."
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Last update timestamp (RFC 3339)."
+          }
+        }
+      },
+      "ScreenSessionsPage": {
+        "type": "object",
+        "description": "Response for `GET /api/screen/sessions`.",
+        "required": [
+          "sessions"
+        ],
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScreenSessionSnapshot"
+            },
+            "description": "Live-screen sessions ordered by identifier."
+          }
+        }
+      },
+      "ScreenSidecarState": {
+        "type": "string",
+        "description": "Lifecycle state of the local display sidecar.",
+        "enum": [
+          "stopped",
+          "running",
+          "closed"
+        ]
+      },
+      "ScreenSignalMessageDto": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "`WebRTC` `SDP` offer starting with `v=0`.",
+            "required": [
+              "sdp",
+              "type"
+            ],
+            "properties": {
+              "sdp": {
+                "type": "string",
+                "description": "Raw session description."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "offer"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "`WebRTC` `SDP` answer starting with `v=0`.",
+            "required": [
+              "sdp",
+              "type"
+            ],
+            "properties": {
+              "sdp": {
+                "type": "string",
+                "description": "Raw session description."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "answer"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Trickle-`ICE` candidate payload.",
+            "required": [
+              "candidate",
+              "type"
+            ],
+            "properties": {
+              "candidate": {
+                "type": "string",
+                "description": "Candidate string starting with `candidate:`."
+              },
+              "sdpMid": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Optional media stream identifier."
+              },
+              "sdpMlineIndex": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Optional media line index (`0..=32`).",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "ice_candidate"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Virtual framebuffer resize request (requires active input control).",
+            "required": [
+              "width",
+              "height",
+              "scaleFactorPct",
+              "type"
+            ],
+            "properties": {
+              "width": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Target width (`640..=3840`).",
+                "minimum": 0
+              },
+              "height": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Target height (`480..=2160`).",
+                "minimum": 0
+              },
+              "scaleFactorPct": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Scale factor percentage (`100..=400`).",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "viewport_resize"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Video encoding quality profile request.",
+            "required": [
+              "codec",
+              "maxFps",
+              "minBitrateKbps",
+              "maxBitrateKbps",
+              "keyframeIntervalSecs",
+              "type"
+            ],
+            "properties": {
+              "codec": {
+                "$ref": "#/components/schemas/ScreenVideoCodec",
+                "description": "Preferred codec."
+              },
+              "maxFps": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Maximum frames per second (`1..=60`).",
+                "minimum": 0
+              },
+              "minBitrateKbps": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Minimum bitrate in kbps (`128..=50000`).",
+                "minimum": 0
+              },
+              "maxBitrateKbps": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Maximum bitrate in kbps (`minBitrateKbps..=50000`).",
+                "minimum": 0
+              },
+              "keyframeIntervalSecs": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Keyframe interval in seconds (`1..=30`).",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "quality_profile"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Control or arbitration notice (forbidden from `view_only` viewers).",
+            "required": [
+              "kind",
+              "type"
+            ],
+            "properties": {
+              "kind": {
+                "$ref": "#/components/schemas/ScreenControlNoticeKind",
+                "description": "Notice classification."
+              },
+              "controller": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Optional viewer identifier."
+              },
+              "controllerPrincipal": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ScreenPrincipalDto",
+                    "description": "Optional principal."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Optional explanation."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "control_notice"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Connection liveness heartbeat.",
+            "required": [
+              "clientTs",
+              "type"
+            ],
+            "properties": {
+              "clientTs": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Sender Unix timestamp in seconds.",
+                "minimum": 0
+              },
+              "rttMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Optional measured RTT in milliseconds (`<= 60000`).",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "heartbeat"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Typed `Selkies` `WebRTC` signaling message on the HTTP wire."
+      },
+      "ScreenSignalRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/screen/sessions/{id}/signal`.",
+        "required": [
+          "viewerId",
+          "seq",
+          "message"
+        ],
+        "properties": {
+          "viewerId": {
+            "type": "string",
+            "description": "Originating viewer identifier."
+          },
+          "viewerToken": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignedViewerTokenDto",
+                "description": "Single-use viewer token redeemed on first attach (replays are rejected with 409)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Strictly increasing per-viewer sequence number.",
+            "minimum": 0
+          },
+          "sentAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional sender Unix timestamp in seconds.",
+            "minimum": 0
+          },
+          "message": {
+            "$ref": "#/components/schemas/ScreenSignalMessageDto",
+            "description": "Typed `Selkies` signaling payload."
+          }
+        }
+      },
+      "ScreenSignalResponse": {
+        "type": "object",
+        "description": "Response for `POST /api/screen/sessions/{id}/signal`.",
+        "required": [
+          "accepted",
+          "seq",
+          "tokenRedeemed",
+          "session"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "description": "Whether the signaling message passed validation and session policy."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Accepted sequence number.",
+            "minimum": 0
+          },
+          "tokenRedeemed": {
+            "type": "boolean",
+            "description": "Whether a single-use viewer token was redeemed during this call."
+          },
+          "session": {
+            "$ref": "#/components/schemas/ScreenSessionSnapshot",
+            "description": "Updated session snapshot."
+          },
+          "reply": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScreenSignalMessageDto",
+                "description": "Optional synchronous `Selkies` signaling reply (for example an `SDP` `answer` to an `offer`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScreenControlNoticeDto"
+            },
+            "description": "Control or sidecar notices emitted during this call."
+          }
+        }
+      },
       "ScreenTimeDaysResponse": {
         "type": "object",
         "description": "Response returned by `GET /api/plugins/health/screentime`.",
@@ -54220,6 +56923,68 @@
               "type": "object"
             },
             "description": "One entry per day and device: `date`, `device` (`iPhone`, `Mac`), `minutes`, `apps`."
+          }
+        }
+      },
+      "ScreenVideoCodec": {
+        "type": "string",
+        "description": "Video codec advertised or requested for `Selkies` streaming.",
+        "enum": [
+          "h264",
+          "vp8",
+          "vp9",
+          "av1"
+        ]
+      },
+      "ScreenViewerTokenClaimsDto": {
+        "type": "object",
+        "description": "Scoped claims carried inside a single-use viewer token.",
+        "required": [
+          "tokenId",
+          "vmId",
+          "sessionId",
+          "viewerId",
+          "principal",
+          "mode",
+          "issuedAt",
+          "expiresAt"
+        ],
+        "properties": {
+          "tokenId": {
+            "type": "string",
+            "description": "Unique single-use token identifier (`jti`)."
+          },
+          "vmId": {
+            "type": "string",
+            "description": "Target cloud VM identifier."
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "Target live-screen session identifier."
+          },
+          "viewerId": {
+            "type": "string",
+            "description": "Bound viewer attachment identifier."
+          },
+          "principal": {
+            "$ref": "#/components/schemas/ScreenPrincipalDto",
+            "description": "Authenticated principal."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ScreenAccessMode",
+            "description": "Granted viewer access mode."
+          },
+          "issuedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Issuance timestamp (Unix seconds).",
+            "minimum": 0
+          },
+          "expiresAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Expiration timestamp (Unix seconds).",
+            "minimum": 0
           }
         }
       },
@@ -55137,6 +57902,24 @@
               "null"
             ],
             "description": "For a Device, the id of the Home it joins: a Home of the same account."
+          }
+        }
+      },
+      "SignedViewerTokenDto": {
+        "type": "object",
+        "description": "Signed single-use viewer token returned when opening a live-screen session.\n\nThe `mac` field is always redacted from `Debug` output.",
+        "required": [
+          "claims",
+          "mac"
+        ],
+        "properties": {
+          "claims": {
+            "$ref": "#/components/schemas/ScreenViewerTokenClaimsDto",
+            "description": "Scoped token claims signed by `mac`."
+          },
+          "mac": {
+            "type": "string",
+            "description": "64-character lowercase hex `HMAC-SHA256` authentication tag."
           }
         }
       },
@@ -56218,6 +59001,28 @@
               "null"
             ],
             "description": "Whether apps show the optional conversation context indicator (`None` on older servers\ndefaults to `true`)."
+          },
+          "cloudVms": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CloudVmStateSummary",
+                "description": "Summary of managed zero-open-ports cloud VMs; omitted when none are tracked or on older\nservers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "liveScreen": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LiveScreenStateSummary",
+                "description": "Summary of open live-screen sessions; omitted when none are open or on older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "apiVersion": {
             "type": "integer",
@@ -62810,6 +65615,14 @@
     {
       "name": "provisioning",
       "description": "Self-hosted server provisioning for DigitalOcean, Hetzner, and generic Linux"
+    },
+    {
+      "name": "cloud-vm",
+      "description": "Zero-open-ports managed cloud VM lifecycle and sleep/wake controls"
+    },
+    {
+      "name": "live-screen",
+      "description": "Live-screen sessions, single-use viewer tokens, Selkies signaling, and owner takeover"
     },
     {
       "name": "threads",

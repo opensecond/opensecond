@@ -43,6 +43,13 @@ pub const FEATURE_AGENT_BRAIN_ROLES: &str = "agent_brain_roles";
 /// activities on a phone's lock screen by push ([`crate::live_activity`]).
 pub const FEATURE_LIVE_ACTIVITIES: &str = "live_activities";
 
+/// Zero-open-ports cloud VM lifecycle controls (`/api/cloud/vms/*`, [`crate::cloud_vm`]).
+pub const FEATURE_CLOUD_VM: &str = "cloud_vm";
+
+/// Live-screen session lifecycle, single-use viewer tokens, and `Selkies` signaling
+/// (`/api/screen/sessions/*`, [`crate::live_screen`]).
+pub const FEATURE_LIVE_SCREEN: &str = "live_screen";
+
 /// Every capability this version of the server has, as the state's `features` lists them.
 pub const FEATURES: &[&str] = &[
     FEATURE_SCOPE_ROSTERS,
@@ -50,6 +57,8 @@ pub const FEATURES: &[&str] = &[
     FEATURE_BROWSER_HANDBACK_UNCLAIMED,
     FEATURE_AGENT_BRAIN_ROLES,
     FEATURE_LIVE_ACTIVITIES,
+    FEATURE_CLOUD_VM,
+    FEATURE_LIVE_SCREEN,
 ];
 
 /// [`FEATURES`], as the state carries them.

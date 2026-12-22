@@ -4,12 +4,14 @@ import { approvalEndpoints } from "./endpoints/approvals";
 import { authEndpoints } from "./endpoints/auth";
 import { browserEndpoints } from "./endpoints/browser";
 import { chatEndpoints } from "./endpoints/chat";
+import { cloudVmEndpoints } from "./endpoints/cloudVm";
 import { deviceEndpoints } from "./endpoints/devices";
 import { emberEndpoints } from "./endpoints/ember";
 import { engineSetupEndpoints } from "./endpoints/engineSetup";
 import { fileEndpoints } from "./endpoints/files";
 import { focusEndpoints } from "./endpoints/focus";
 import { healthDataEndpoints } from "./endpoints/healthData";
+import { liveScreenEndpoints } from "./endpoints/liveScreen";
 import { machineEndpoints } from "./endpoints/machines";
 import { noteEndpoints } from "./endpoints/notes";
 import { providerEndpoints } from "./endpoints/providers";
@@ -44,6 +46,8 @@ export function createApi(http: OpenSecondHttp, options: ApiOptions = {}) {
     browser: browserEndpoints(http),
     devices: deviceEndpoints(http),
     healthData: healthDataEndpoints(http),
+    cloudVm: cloudVmEndpoints(http),
+    liveScreen: liveScreenEndpoints(http),
     machines: machineEndpoints(http),
     theme: themeEndpoints(http),
     ember: emberEndpoints(http),

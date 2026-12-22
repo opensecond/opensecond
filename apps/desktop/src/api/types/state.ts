@@ -1,6 +1,8 @@
 import type { ThemeChoice } from "@/design-system/theme/types.ts";
 import type { ServerHandshake } from "../compat.ts";
 import type { Approval } from "./approvals.ts";
+import type { CloudVmStateSummary } from "./cloudVm.ts";
+import type { LiveScreenStateSummary } from "./liveScreen.ts";
 import type {
   AnchorThread,
   BusySendMode,
@@ -107,6 +109,10 @@ export interface OpenSecondState extends ServerHandshake {
   roomContext?: RoomContextUsage | null;
   /** Whether the client should show the optional conversation context indicator (`true` when absent). */
   showContextIndicator?: boolean | null;
+  /** Additive summary of managed zero-open-ports cloud VMs. */
+  cloudVms?: CloudVmStateSummary | null;
+  /** Additive summary of open live-screen sessions. */
+  liveScreen?: LiveScreenStateSummary | null;
   /** The Scopes the person starred, in the order starred (ADR 0045; older servers leave it out). */
   starred?: number[] | null;
   /** Every standing external connection: people from outside a Space let into one of its Scopes. */

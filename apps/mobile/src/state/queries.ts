@@ -14,6 +14,8 @@ import {
   type ApproverChange,
   type BuiltinAiUpdate,
   type ChatMsg,
+  type CloudVmSleepRequest,
+  type CloudVmWakeRequest,
   type FailoverHistoryQuery,
   type FocusConfigUpdate,
   type PinMessageReply,
@@ -1055,6 +1057,43 @@ export function useMachines(polling: boolean) {
     enabled: hasServer,
     refetchInterval: (query) => (polling && !notThere(query.state.error) ? 10_000 : false),
     retry: (failures, error) => !notThere(error) && failures < 2,
+  });
+}
+
+/**
+ * Managed zero-open-ports cloud VMs, polled every 10 s while `polling`. A 404 (older server) stops
+ * retries and polling silently.
+ */
+export function useCloudVms(polling: boolean) {
+  const hasServer = useHasServer();
+  return useQuery({
+    queryKey: queryKeys.cloudVms,
+    queryFn: ({ signal }) => api.cloudVm.list(signal),
+    enabled: hasServer,
+    refetchInterval: (query) => (polling && !notThere(query.state.error) ? 10_000 : false),
+    retry: (failures, error) => !notThere(error) && failures < 2,
+  });
+}
+
+/** Wakes a sleeping or hibernated cloud VM and refreshes the list cache. */
+export function useWakeCloudVm() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, request }: { id: string; request?: CloudVmWakeRequest }) => api.cloudVm.wake(id, request),
+    onSuccess: () => {
+      inBackground(client.invalidateQueries({ queryKey: queryKeys.cloudVms }), "useWakeCloudVm: invalidate");
+    },
+  });
+}
+
+/** Requests display sleep or hibernation for a cloud VM and refreshes the list cache. */
+export function useSleepCloudVm() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, request }: { id: string; request?: CloudVmSleepRequest }) => api.cloudVm.sleep(id, request),
+    onSuccess: () => {
+      inBackground(client.invalidateQueries({ queryKey: queryKeys.cloudVms }), "useSleepCloudVm: invalidate");
+    },
   });
 }
 
