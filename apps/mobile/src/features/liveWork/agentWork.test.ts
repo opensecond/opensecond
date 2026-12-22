@@ -149,4 +149,33 @@ describe("one list of agent work (ADR 0044)", () => {
     expect(byId["task:803"]).toMatchObject({ state: "running", room: 14, step: "Watching: CI checks · pending" });
     expect(byId["task:804"]).toMatchObject({ state: "running", room: 14, step: "Unit: deploy-job" });
   });
+
+  it("propagates canonical supervision fields straight from server executions", () => {
+    const executions: Execution[] = [
+      {
+        id: "task:901",
+        policy: "guarded",
+        state: "waiting",
+        task: 901,
+        room: 14,
+        title: "Escalated check",
+        updated,
+        workState: "escalated",
+        threadGroup: "waiting",
+        threadState: "waiting",
+        surface: "needs_you",
+        drawerLead: "eng-lead",
+        statusLabel: "Needs you",
+        statusSummary: "Approve rollout?",
+      },
+    ];
+    const work = agentWork({ rooms, issues: [], executions } as unknown as OpenSecondState, now);
+    expect(work[0]).toMatchObject({
+      workState: "escalated",
+      threadGroup: "waiting",
+      surface: "needs_you",
+      drawerLead: "eng-lead",
+      statusSummary: "Approve rollout?",
+    });
+  });
 });

@@ -1,0 +1,1888 @@
+//! Canonical zero-I/O live-work and attention projection backed by [`opensecond_supervise`].
+//!
+//! This module maps OpenSecond's tasks, runs, sessions, and agent hierarchy onto
+//! [`opensecond_supervise`] primitives ([`WorkContract`], [`WorkState`], [`SupervisionTree`],
+//! [`Surface`], [`agent_surface`], and [`contract_surface`]) so every client reads one pure,
+//! server-computed projection for:
+//! - thread state (`running`, `waiting`, `ready`, `done`, `failed`),
+//! - thread group (`working`, `waiting`, `idle`, `resolved`),
+//! - attention surface (`needs_you`, `home_direct`, `team_drawer`),
+//! - concise status badge label and single-line status summary.
+//!
+//! All evaluation is pure, deterministic, and parameterized by an explicit `now: Timestamp`.
+
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
+use jiff::Timestamp;
+pub use opensecond_supervise::{
+    AgentId as SuperviseAgentId, AgentNode, BrakeDecision, BrakeThresholds, BudgetDimension,
+    BudgetError, BudgetLimits, BudgetUsage, ContractError, DEFAULT_HARD_BRAKE_PCT,
+    DEFAULT_MAX_DEPTH, DEFAULT_PENDING_STALL_SECS, DEFAULT_SOFT_WARN_PCT,
+    DEFAULT_WAITING_CHILD_GRACE_SECS, DimensionBreach, EscalationRoute, EscalationTrigger,
+    FenceToken, HumanId, ID_MAX_LEN, IdError, Principal, RoleTier, SuperviseError, SupervisionTree,
+    Surface, TreeError, VisibilityDecision, VisibilityOverride, VisibilityReason, WatchdogConfig,
+    WatchdogFinding, WatchdogReport, WorkBudget, WorkContract, WorkId, WorkLease, WorkState,
+    agent_surface, can_transition, check_transition, contract_surface, route_escalation,
+    scan_subtrees,
+};
+use regex::Regex;
+use sha2::{Digest as _, Sha256};
+
+use crate::execution::{Execution, ExecutionPolicy, ExecutionState, FINISHED_SHOWN};
+use crate::task::TaskId;
+use crate::task::wire::RUNNER_SESSION_PREFIX;
+
+/// Default human root principal identifier for single-owner workspaces.
+pub const DEFAULT_OWNER_HUMAN: &str = "owner";
+
+/// Default coordinator agent identifier reporting directly to the human owner.
+pub const DEFAULT_AGENT_ID: &str = "main";
+
+/// Default lease duration in seconds used when constructing projected [`WorkContract`]s.
+pub const DEFAULT_LEASE_TTL_SECS: u64 = 1_800;
+
+/// Canonical section of a room's Threads list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ThreadGroup {
+    /// Actively executing or queued work.
+    Working,
+    /// Waiting on a person's reply or decision.
+    Waiting,
+    /// Open and at rest (ready for review, stalled, failed, or not started).
+    Idle,
+    /// Completed, canceled, archived, or finished standalone session.
+    Resolved,
+}
+
+impl ThreadGroup {
+    /// Its canonical snake-case wire word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Waiting => "waiting",
+            Self::Idle => "idle",
+            Self::Resolved => "resolved",
+        }
+    }
+
+    /// Parses a canonical wire word.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "working" => Some(Self::Working),
+            "waiting" => Some(Self::Waiting),
+            "idle" => Some(Self::Idle),
+            "resolved" => Some(Self::Resolved),
+            _ => None,
+        }
+    }
+}
+
+/// Canonical honest state of a task thread badge and primary action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ThreadState {
+    /// Actively running, queued, or carried by an active runner.
+    Running,
+    /// Waiting on a reply or decision.
+    Waiting,
+    /// Open and not currently running (idle, stalled, or ready for review).
+    Ready,
+    /// Done, canceled, or archived.
+    Done,
+    /// Most recent live attempt failed or crashed.
+    Failed,
+}
+
+impl ThreadState {
+    /// Its canonical snake-case wire word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Waiting => "waiting",
+            Self::Ready => "ready",
+            Self::Done => "done",
+            Self::Failed => "failed",
+        }
+    }
+
+    /// Parses a canonical wire word.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "running" => Some(Self::Running),
+            "waiting" => Some(Self::Waiting),
+            "ready" => Some(Self::Ready),
+            "done" => Some(Self::Done),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+
+    /// Short badge label corresponding to this state.
+    #[must_use]
+    pub const fn label(self, plan_complete: bool, archived: bool) -> &'static str {
+        match self {
+            Self::Running => "Working",
+            Self::Waiting => "Needs you",
+            Self::Done => {
+                if archived {
+                    "Archived"
+                } else {
+                    "Done"
+                }
+            }
+            Self::Failed => "Failed",
+            Self::Ready => {
+                if plan_complete {
+                    "Ready for review"
+                } else {
+                    "Not running"
+                }
+            }
+        }
+    }
+}
+
+/// Calm-by-default UI attention surface derived from [`Surface`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AttentionSurface {
+    /// Interrupts the Needs-You surface (human escalations only).
+    NeedsYou,
+    /// Shown directly on the calm home list.
+    HomeDirect,
+    /// Tucked inside the owning branch lead's team drawer.
+    TeamDrawer,
+}
+
+impl AttentionSurface {
+    /// Its canonical snake-case wire word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "needs_you",
+            Self::HomeDirect => "home_direct",
+            Self::TeamDrawer => "team_drawer",
+        }
+    }
+
+    /// Parses a canonical wire word.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "needs_you" => Some(Self::NeedsYou),
+            "home_direct" => Some(Self::HomeDirect),
+            "team_drawer" => Some(Self::TeamDrawer),
+            _ => None,
+        }
+    }
+
+    /// Converts back to [`opensecond_supervise::Surface`].
+    #[must_use]
+    pub const fn into_surface(self) -> Surface {
+        match self {
+            Self::NeedsYou => Surface::NeedsYou,
+            Self::HomeDirect => Surface::HomeDirect,
+            Self::TeamDrawer => Surface::TeamDrawer,
+        }
+    }
+}
+
+impl From<Surface> for AttentionSurface {
+    fn from(surface: Surface) -> Self {
+        match surface {
+            Surface::NeedsYou => Self::NeedsYou,
+            Surface::HomeDirect => Self::HomeDirect,
+            Surface::TeamDrawer => Self::TeamDrawer,
+        }
+    }
+}
+
+/// Converts a [`Timestamp`] to non-negative Unix seconds, clamped to leave headroom for a lease TTL.
+#[must_use]
+pub fn timestamp_secs(ts: Timestamp) -> u64 {
+    let raw = u64::try_from(ts.as_second()).unwrap_or(0);
+    raw.min(u64::MAX - DEFAULT_LEASE_TTL_SECS)
+}
+
+/// Sanitizes an arbitrary identifier string into a valid [`opensecond_supervise`] identifier.
+fn sanitize_id_segment(raw: &str, max_len: usize, fallback_prefix: &str) -> String {
+    if max_len == 0 {
+        return String::new();
+    }
+    let mut cleaned = String::with_capacity(raw.len().min(max_len));
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '/' | '-') {
+            cleaned.push(ch);
+        } else {
+            cleaned.push('-');
+        }
+    }
+    while cleaned.contains("..") {
+        cleaned = cleaned.replace("..", "--");
+    }
+    let trimmed = cleaned.trim_start_matches(|ch: char| !ch.is_ascii_alphanumeric());
+    let mut out = if trimmed.is_empty() {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let digest = Sha256::digest(raw.as_bytes());
+        let mut hex = String::with_capacity(16);
+        for &byte in digest.iter().take(8) {
+            hex.push(char::from(HEX[usize::from(byte >> 4)]));
+            hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        }
+        format!("{fallback_prefix}-{hex}")
+    } else {
+        trimmed.to_owned()
+    };
+    if out.len() > max_len {
+        out.truncate(max_len);
+    }
+    out
+}
+
+/// Maps an agent id string into a validated [`SuperviseAgentId`], sanitizing non-conforming labels.
+///
+/// # Errors
+///
+/// Returns [`IdError`] if the sanitized identifier still fails validation.
+pub fn supervise_agent_id(raw: &str) -> Result<SuperviseAgentId, IdError> {
+    if let Ok(direct) = SuperviseAgentId::new(raw) {
+        return Ok(direct);
+    }
+    SuperviseAgentId::new(sanitize_id_segment(raw.trim(), ID_MAX_LEN, "agent"))
+}
+
+/// Maps a human owner id string into a validated [`HumanId`], sanitizing non-conforming labels.
+///
+/// # Errors
+///
+/// Returns [`IdError`] if the sanitized identifier still fails validation.
+pub fn supervise_human_id(raw: &str) -> Result<HumanId, IdError> {
+    if let Ok(direct) = HumanId::new(raw) {
+        return Ok(direct);
+    }
+    HumanId::new(sanitize_id_segment(raw.trim(), ID_MAX_LEN, "human"))
+}
+
+/// Maps a work id string into a validated [`WorkId`], sanitizing non-conforming labels.
+///
+/// # Errors
+///
+/// Returns [`IdError`] if the sanitized identifier still fails validation.
+pub fn supervise_work_id(raw: &str) -> Result<WorkId, IdError> {
+    if let Ok(direct) = WorkId::new(raw) {
+        return Ok(direct);
+    }
+    WorkId::new(sanitize_id_segment(raw.trim(), ID_MAX_LEN, "work"))
+}
+
+/// Default human root principal (`human:owner`).
+///
+/// # Panics
+///
+/// Never panics; [`DEFAULT_OWNER_HUMAN`] is a valid compile-time constant identifier.
+#[must_use]
+pub fn owner_principal() -> Principal {
+    #[expect(
+        clippy::expect_used,
+        reason = "DEFAULT_OWNER_HUMAN is a valid compile-time constant identifier"
+    )]
+    let id = HumanId::new(DEFAULT_OWNER_HUMAN).expect("valid constant human id");
+    Principal::Human(id)
+}
+
+/// Default coordinator agent identifier (`main`).
+///
+/// # Panics
+///
+/// Never panics; [`DEFAULT_AGENT_ID`] is a valid compile-time constant identifier.
+#[must_use]
+pub fn default_agent_id() -> SuperviseAgentId {
+    #[expect(
+        clippy::expect_used,
+        reason = "DEFAULT_AGENT_ID is a valid compile-time constant identifier"
+    )]
+    SuperviseAgentId::new(DEFAULT_AGENT_ID).expect("valid constant agent id")
+}
+
+/// Input describing one configured agent when constructing a [`SupervisionTree`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SupervisedAgentInput<'a> {
+    /// Agent identifier (e.g., `"main"`, `"eng-lead"`, `"qa-bot"`).
+    pub id: &'a str,
+    /// Optional supervisor agent id; `None` means the agent reports directly to the human owner.
+    pub reports_to: Option<&'a str>,
+    /// Optional explicit organizational tier; inferred from `id` and `reports_to` when `None`.
+    pub role_tier: Option<RoleTier>,
+    /// Optional visibility override applied before human-escalation bubbling.
+    pub visibility_override: VisibilityOverride,
+}
+
+fn default_role_tier(id: &SuperviseAgentId, reports_to: &Principal) -> RoleTier {
+    if id.as_str() == DEFAULT_AGENT_ID {
+        RoleTier::Chief
+    } else if reports_to.is_human() {
+        RoleTier::Lead
+    } else {
+        RoleTier::Specialist
+    }
+}
+
+/// Builds and strictly validates a [`SupervisionTree`] from OpenSecond agent descriptors.
+///
+/// The default `"main"` coordinator is always present as a direct report of [`owner_principal`]
+/// unless explicitly supplied.
+///
+/// # Errors
+///
+/// Returns [`SuperviseError`] on invalid identifiers, duplicate agents, self-reports, unknown
+/// supervisors, cycles, or depth overflow beyond [`DEFAULT_MAX_DEPTH`].
+pub fn build_supervision_tree<'a>(
+    agents: impl IntoIterator<Item = SupervisedAgentInput<'a>>,
+) -> Result<SupervisionTree, SuperviseError> {
+    let owner = owner_principal();
+    let main_id = default_agent_id();
+    let mut nodes = Vec::new();
+    let mut has_main = false;
+
+    for input in agents {
+        let id = supervise_agent_id(input.id)?;
+        let reports_to = match input.reports_to.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(sup) => Principal::Agent(supervise_agent_id(sup)?),
+            None => owner.clone(),
+        };
+        if id == main_id {
+            has_main = true;
+        }
+        let role_tier = input
+            .role_tier
+            .unwrap_or_else(|| default_role_tier(&id, &reports_to));
+        nodes.push(
+            AgentNode::new(id, reports_to, role_tier).with_visibility(input.visibility_override),
+        );
+    }
+
+    if !has_main {
+        nodes.insert(0, AgentNode::new(main_id, owner, RoleTier::Chief));
+    }
+
+    Ok(SupervisionTree::from_nodes(DEFAULT_MAX_DEPTH, nodes)?)
+}
+
+/// Builds a [`SupervisionTree`] for state projection, gracefully degrading any broken or cyclic
+/// edge to a direct report under [`owner_principal`] so read endpoints never fail.
+#[must_use]
+pub fn build_supervision_tree_for_state<'a>(
+    agents: impl IntoIterator<Item = SupervisedAgentInput<'a>>,
+) -> SupervisionTree {
+    let collected: Vec<SupervisedAgentInput<'a>> = agents.into_iter().collect();
+    if let Ok(strict) = build_supervision_tree(collected.iter().copied()) {
+        return strict;
+    }
+
+    let owner = owner_principal();
+    let main_id = default_agent_id();
+    let mut tree = SupervisionTree::new();
+    let mut seen = BTreeSet::new();
+    let mut pending: Vec<AgentNode> = Vec::new();
+
+    for input in collected {
+        let Ok(id) = supervise_agent_id(input.id) else {
+            continue;
+        };
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let reports_to = match input.reports_to.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(sup) => supervise_agent_id(sup).map_or_else(|_| owner.clone(), Principal::Agent),
+            None => owner.clone(),
+        };
+        let role_tier = input
+            .role_tier
+            .unwrap_or_else(|| default_role_tier(&id, &reports_to));
+        pending.push(
+            AgentNode::new(id, reports_to, role_tier).with_visibility(input.visibility_override),
+        );
+    }
+
+    if !seen.contains(&main_id) {
+        drop(tree.add_agent(AgentNode::new(main_id, owner.clone(), RoleTier::Chief)));
+    }
+
+    // First insert direct reports to the human owner.
+    let mut remaining = Vec::new();
+    for node in pending {
+        if node.reports_to.is_human() {
+            drop(tree.add_agent(node));
+        } else {
+            remaining.push(node);
+        }
+    }
+
+    // Iteratively attach valid descendants until a fixed point is reached.
+    loop {
+        let mut next = Vec::new();
+        let mut progressed = false;
+        for node in remaining {
+            if tree.add_agent(node.clone()).is_ok() {
+                progressed = true;
+            } else {
+                next.push(node);
+            }
+        }
+        if !progressed {
+            for mut node in next {
+                node.reports_to = owner.clone();
+                node.role_tier = default_role_tier(&node.id, &node.reports_to);
+                drop(tree.add_agent(node));
+            }
+            break;
+        }
+        remaining = next;
+    }
+
+    tree
+}
+
+/// Canonical placement projection for a single agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentProjection {
+    /// Target UI attention surface.
+    pub surface: AttentionSurface,
+    /// Rule from [`opensecond_supervise`] that selected `surface`.
+    pub reason: VisibilityReason,
+    /// Top-level branch lead hosting the drawer, when applicable.
+    pub drawer_lead: Option<String>,
+    /// Principal lineage from the agent up to its human root.
+    pub lineage: Vec<String>,
+}
+
+/// Projects an agent's calm-by-default [`AttentionSurface`] via [`agent_surface`].
+///
+/// # Errors
+///
+/// Returns [`SuperviseError`] if the agent identifier is invalid, absent from `tree`, or ancestor
+/// resolution fails.
+pub fn project_agent(
+    tree: &SupervisionTree,
+    agent_id: &str,
+    has_human_escalation: bool,
+) -> Result<AgentProjection, SuperviseError> {
+    let id = supervise_agent_id(agent_id)?;
+    let decision = agent_surface(tree, &id, has_human_escalation)?;
+    Ok(AgentProjection {
+        surface: AttentionSurface::from(decision.surface),
+        reason: decision.reason,
+        drawer_lead: decision.drawer_lead.map(|lead| lead.as_str().to_owned()),
+        lineage: decision
+            .lineage
+            .into_iter()
+            .map(|p| p.to_string())
+            .collect(),
+    })
+}
+
+/// Canonical live-work and attention projection computed once in pure Rust.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveWorkProjection {
+    /// Underlying [`opensecond_supervise::WorkState`].
+    pub work_state: WorkState,
+    /// Unified execution list state, or `None` when not shown as live/recent work.
+    pub execution_state: Option<ExecutionState>,
+    /// Canonical task-thread badge state.
+    pub thread_state: ThreadState,
+    /// Canonical room-threads list group.
+    pub thread_group: ThreadGroup,
+    /// Canonical calm-by-default attention surface.
+    pub surface: AttentionSurface,
+    /// Rule that selected `surface`.
+    pub visibility_reason: VisibilityReason,
+    /// Top-level branch lead hosting the team drawer, when applicable.
+    pub drawer_lead: Option<String>,
+    /// Concise badge label (e.g., `"Working"`, `"Needs you"`, `"Ready for review"`).
+    pub status_label: String,
+    /// Concise single-line status summary for lists and rows.
+    pub status_summary: String,
+}
+
+/// Inputs describing a task when calling [`project_task`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent fact projected from the task snapshot"
+)]
+pub struct TaskProjectionInput<'a> {
+    /// Task identifier.
+    pub task_id: TaskId,
+    /// Optional parent task identifier (marks delegated internal subtasks).
+    pub parent_task_id: Option<TaskId>,
+    /// Task status word (`todo`, `working`, `waiting`, `done`, `canceled`).
+    pub status: &'a str,
+    /// Optional live state word (`running`, `queued`, `waiting`, `scheduled`, `failed`, ...).
+    pub live_state: Option<&'a str>,
+    /// Whether the task is archived.
+    pub archived: bool,
+    /// Whether the task belongs to the assistant rather than the human owner.
+    pub assistant: bool,
+    /// Configured agent identifier owning this task (`None` for default `"main"` or owner tasks).
+    pub agent_id: Option<&'a str>,
+    /// Plan counts `(done, total)`, when a plan exists.
+    pub plan: Option<(u32, u32)>,
+    /// Current plan step title, when known.
+    pub plan_step: Option<&'a str>,
+    /// Live activity line, when known.
+    pub doing: Option<&'a str>,
+    /// Non-turn runner marker (`unit:<name>`, `watch:<id>`), when present.
+    pub runner: Option<&'a str>,
+    /// Whether an active watch object is attached to the task.
+    pub has_watch: bool,
+    /// Whether an active session or worker run is attached (`live.run.is_some()`).
+    pub has_run: bool,
+    /// Whether the task is already known to be carried by an active watch or detached unit runner.
+    pub active_runner: bool,
+    /// Execution policy, when known.
+    pub policy: Option<ExecutionPolicy>,
+    /// Human-readable machine label, when known.
+    pub place: Option<&'a str>,
+    /// Required action text for a waiting task.
+    pub action: Option<&'a str>,
+    /// Decision question text for a waiting task.
+    pub decision_question: Option<&'a str>,
+    /// Newest history line on the task.
+    pub last: Option<&'a str>,
+    /// Reply count on the task's thread room, when known.
+    pub replies: Option<u32>,
+    /// Child task ids currently blocking this parent task.
+    pub waiting_children: Vec<TaskId>,
+    /// When the task was closed as done.
+    pub done_at: Option<Timestamp>,
+    /// When the current live state started.
+    pub since: Option<Timestamp>,
+    /// Last modification timestamp.
+    pub updated: Timestamp,
+}
+
+/// Inputs describing a standalone runner session when calling [`project_session`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionProjectionInput<'a> {
+    /// Session identifier (`r-...`).
+    pub session_id: &'a str,
+    /// Session status word (`running`, `working`, `busy`, `queued`, `waiting`, `completed`, ...).
+    pub status: &'a str,
+    /// Pending question text for the person, if any.
+    pub question: Option<&'a str>,
+    /// Whether the session is the person's own direct session.
+    pub direct: bool,
+    /// Live activity or status line, when known.
+    pub doing: Option<&'a str>,
+    /// Human-readable machine label, when known.
+    pub place: Option<&'a str>,
+    /// When the active turn started.
+    pub since: Option<Timestamp>,
+    /// When the session last changed.
+    pub updated: Timestamp,
+}
+
+/// Returns `true` when `runner` names an active detached unit or running/scheduled watch.
+#[must_use]
+pub fn is_active_runner_marker(runner: Option<&str>, live_state: Option<&str>) -> bool {
+    let Some(marker) = runner.map(str::trim) else {
+        return false;
+    };
+    if let Some(unit) = marker.strip_prefix("unit:") {
+        return !unit.trim().is_empty();
+    }
+    if let Some(watch) = marker.strip_prefix("watch:") {
+        return !watch.trim().is_empty() && matches!(live_state, Some("running" | "scheduled"));
+    }
+    false
+}
+
+fn minimal_tree() -> SupervisionTree {
+    let mut tree = SupervisionTree::new();
+    drop(tree.add_agent(AgentNode::new(
+        default_agent_id(),
+        owner_principal(),
+        RoleTier::Chief,
+    )));
+    tree
+}
+
+fn evaluate_contract_surface(
+    tree: &SupervisionTree,
+    contract: &WorkContract,
+) -> VisibilityDecision {
+    if let Ok(decision) = contract_surface(tree, contract) {
+        return decision;
+    }
+    let fallback = minimal_tree();
+    let owner = match &contract.owner {
+        Principal::Human(h) => Principal::Human(h.clone()),
+        Principal::Agent(a) if fallback.get(a).is_some() => Principal::Agent(a.clone()),
+        Principal::Agent(_) => Principal::Agent(default_agent_id()),
+    };
+    let supervisor = match &contract.supervisor {
+        Principal::Human(h) => Principal::Human(h.clone()),
+        Principal::Agent(a) if fallback.get(a).is_some() => Principal::Agent(a.clone()),
+        Principal::Agent(_) => owner_principal(),
+    };
+    let mut normalized = contract.clone();
+    normalized.owner = owner;
+    normalized.supervisor = supervisor;
+    contract_surface(&fallback, &normalized).unwrap_or(VisibilityDecision {
+        surface: Surface::HomeDirect,
+        reason: VisibilityReason::DirectContract,
+        lineage: vec![owner_principal()],
+        drawer_lead: None,
+    })
+}
+
+fn clean_line(raw: Option<&str>) -> Option<String> {
+    let collapsed = raw?.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed
+        .trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, '#' | '-' | '*' | '>'))
+        .trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // Strip leading numbered list marker like `1. `.
+    let stripped = if let Some(dot) = trimmed.find(". ") {
+        let prefix = &trimmed[..dot];
+        if !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_digit()) {
+            trimmed[dot + 2..].trim()
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    (!stripped.is_empty()).then(|| stripped.to_owned())
+}
+
+static TRACE_OPENINGS: LazyLock<Regex> = LazyLock::new(|| {
+    #[expect(
+        clippy::expect_used,
+        reason = "compile-time constant regular expression"
+    )]
+    Regex::new(
+        r"(?i)^(created\b|plan\b|ticked\b|step\b|started\b|stopped\b|run\b|moved\b|linked\b|branched\b|parked\b|archived\b|reopened\b|renamed\b|changed the description\b|turned ultra mode\b|note on\b|runner session\b|replied in runner session\b|requested by\b|an? (worker|run)\b.*\b(started|finished|stopped|ended)\b|re-?checked\b|now (to do|todo|working|waiting|done|canceled|cancelled|archived|landed|blocked|ready|in review|in progress|running on|answering with|in)\b|all its subtasks are done\b|filed as a finding\b|looked at\b)",
+    )
+    .expect("valid trace opening regex")
+});
+
+const SYSTEM_WORDS: &[&str] = &[
+    "Started",
+    "Back to to do",
+    "Waiting on the owner",
+    "Done",
+    "Canceled",
+    "Archived by the owner",
+    "Unarchived by the owner",
+    "Created",
+    "Created by OpenSecond",
+    "Created by the assistant",
+    "A worker started on it",
+];
+
+const SYSTEM_PREFIXES: &[&str] = &[
+    "Plan set",
+    "Plan updated",
+    "Ticked",
+    "Step ",
+    "Created by",
+    "Moved to",
+    "Run ",
+    "Worker ",
+    "Session ",
+    "Requested by ",
+    "Re-checked",
+    "Rechecked",
+];
+
+fn is_system_moment_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    SYSTEM_WORDS.contains(&trimmed)
+        || SYSTEM_PREFIXES
+            .iter()
+            .any(|prefix| trimmed.starts_with(prefix))
+        || TRACE_OPENINGS.is_match(trimmed)
+}
+
+fn non_system_last(last: Option<&str>) -> Option<String> {
+    let text = last?.trim();
+    if text.is_empty() || is_system_moment_text(text) {
+        return None;
+    }
+    clean_line(Some(text))
+}
+
+fn resolve_task_principals(
+    tree: &SupervisionTree,
+    input: &TaskProjectionInput<'_>,
+) -> (Principal, Principal, SuperviseAgentId) {
+    if !input.assistant {
+        return (owner_principal(), owner_principal(), default_agent_id());
+    }
+    let agent = input
+        .agent_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|raw| supervise_agent_id(raw).ok())
+        .filter(|id| tree.get(id).is_some())
+        .unwrap_or_else(default_agent_id);
+    let supervisor = tree
+        .supervisor_of(&agent)
+        .cloned()
+        .unwrap_or_else(owner_principal);
+    (Principal::Agent(agent.clone()), supervisor, agent)
+}
+
+fn build_task_contract(
+    input: &TaskProjectionInput<'_>,
+    owner: Principal,
+    supervisor: Principal,
+    base_secs: u64,
+) -> WorkContract {
+    let work_id =
+        supervise_work_id(&format!("task:{}", input.task_id.get())).unwrap_or_else(|_| {
+            #[expect(
+                clippy::expect_used,
+                reason = "fallback constant work id is always valid"
+            )]
+            WorkId::new("task:0").expect("valid fallback work id")
+        });
+    if input.assistant
+        && let Some(parent_id) = input.parent_task_id
+        && let Ok(parent_work_id) = supervise_work_id(&format!("task:{}", parent_id.get()))
+    {
+        WorkContract::new_child(work_id, parent_work_id, owner, supervisor, base_secs)
+    } else {
+        WorkContract::new(work_id, owner, supervisor, base_secs)
+    }
+}
+
+fn format_task_summary(
+    input: &TaskProjectionInput<'_>,
+    group: ThreadGroup,
+    active_runner: bool,
+    plan_complete: bool,
+    failed_live: bool,
+) -> String {
+    match group {
+        ThreadGroup::Waiting => clean_line(input.action)
+            .or_else(|| clean_line(input.decision_question))
+            .or_else(|| clean_line(input.plan_step))
+            .or_else(|| clean_line(input.doing))
+            .unwrap_or_else(|| "Waiting for your reply".to_owned()),
+        ThreadGroup::Working => {
+            if active_runner && !input.has_run {
+                return clean_line(input.doing)
+                    .or_else(|| clean_line(input.plan_step))
+                    .unwrap_or_else(|| "Working".to_owned());
+            }
+            let words = if plan_complete {
+                clean_line(input.doing).or_else(|| clean_line(input.plan_step))
+            } else {
+                clean_line(input.plan_step).or_else(|| clean_line(input.doing))
+            }
+            .unwrap_or_else(|| "Working".to_owned());
+            let progress = input
+                .plan
+                .filter(|(done, total)| *total > 0 && *done > 0)
+                .map(|(done, total)| format!("{done}/{total}"));
+            let where_part = if input.policy == Some(ExecutionPolicy::Guarded) {
+                None
+            } else {
+                clean_line(input.place)
+            };
+            let mut parts = vec![words];
+            if let Some(p) = progress {
+                parts.push(p);
+            }
+            if let Some(w) = where_part {
+                parts.push(w);
+            }
+            parts.join(" · ")
+        }
+        ThreadGroup::Resolved => non_system_last(input.last).unwrap_or_else(|| {
+            if input.status == "canceled" {
+                "Canceled".to_owned()
+            } else if input.archived {
+                "Archived".to_owned()
+            } else {
+                "Done".to_owned()
+            }
+        }),
+        ThreadGroup::Idle => {
+            if let Some(said) = non_system_last(input.last) {
+                return said;
+            }
+            if plan_complete {
+                return "Ready for review".to_owned();
+            }
+            if failed_live {
+                return "Failed".to_owned();
+            }
+            if let Some(step) = clean_line(input.plan_step) {
+                return format!("Next: {step}");
+            }
+            if let Some(replies) = input.replies.filter(|&n| n > 0) {
+                return if replies == 1 {
+                    "1 reply".to_owned()
+                } else {
+                    format!("{replies} replies")
+                };
+            }
+            "Not started".to_owned()
+        }
+    }
+}
+
+fn apply_waiting_children(
+    contract: &mut WorkContract,
+    input: &TaskProjectionInput<'_>,
+    holder: &SuperviseAgentId,
+    base_secs: u64,
+    since_secs: u64,
+) {
+    let children: BTreeSet<WorkId> = input
+        .waiting_children
+        .iter()
+        .filter_map(|id| supervise_work_id(&format!("task:{}", id.get())).ok())
+        .collect();
+    if !children.is_empty()
+        && let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, base_secs)
+    {
+        drop(contract.start_work(holder, lease.fence, base_secs));
+        drop(contract.wait_for_children(holder, lease.fence, children, since_secs.max(base_secs)));
+    }
+}
+
+fn apply_task_transition(
+    contract: &mut WorkContract,
+    input: &TaskProjectionInput<'_>,
+    holder: &SuperviseAgentId,
+    now: Timestamp,
+    flags: (bool, bool, bool, bool),
+    times: (u64, u64, u64),
+) -> (
+    Option<ExecutionState>,
+    ThreadState,
+    ThreadGroup,
+    &'static str,
+) {
+    let (plan_complete, live_running, live_queued, failed_live) = flags;
+    let (base_secs, since_secs, updated_secs) = times;
+    if input.status == "canceled" || input.archived {
+        drop(contract.cancel_unleased("canceled", updated_secs.max(base_secs)));
+        return (
+            None,
+            ThreadState::Done,
+            ThreadGroup::Resolved,
+            ThreadState::Done.label(plan_complete, true),
+        );
+    }
+    if input.status == "done" {
+        let done_secs = input
+            .done_at
+            .map_or(updated_secs, timestamp_secs)
+            .max(base_secs);
+        if let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, base_secs)
+        {
+            drop(contract.start_work(holder, lease.fence, base_secs));
+            drop(contract.complete(holder, lease.fence, true, done_secs));
+        }
+        let recent = input
+            .done_at
+            .is_some_and(|at| now.duration_since(at) < FINISHED_SHOWN);
+        return (
+            (input.assistant && recent).then_some(ExecutionState::Finished),
+            ThreadState::Done,
+            ThreadGroup::Resolved,
+            ThreadState::Done.label(plan_complete, false),
+        );
+    }
+    if input.status == "waiting" || input.live_state == Some("waiting") {
+        return apply_waiting_transition(contract, input, plan_complete, base_secs, since_secs);
+    }
+    if live_running {
+        if let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, base_secs)
+        {
+            drop(contract.start_work(holder, lease.fence, since_secs.max(base_secs)));
+        }
+        return (
+            Some(ExecutionState::Running),
+            ThreadState::Running,
+            ThreadGroup::Working,
+            ThreadState::Running.label(plan_complete, false),
+        );
+    }
+    if live_queued {
+        drop(contract.acquire_lease(
+            holder.clone(),
+            DEFAULT_LEASE_TTL_SECS,
+            since_secs.max(base_secs),
+        ));
+        return (
+            Some(ExecutionState::Queued),
+            ThreadState::Running,
+            ThreadGroup::Working,
+            ThreadState::Running.label(plan_complete, false),
+        );
+    }
+    if failed_live {
+        let reason = clean_line(input.doing)
+            .or_else(|| clean_line(input.last))
+            .unwrap_or_else(|| "task run failed".to_owned());
+        if let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, base_secs)
+        {
+            drop(contract.fail(holder, lease.fence, reason, updated_secs.max(base_secs)));
+        }
+        return (
+            (plan_complete && input.assistant).then_some(ExecutionState::Finished),
+            ThreadState::Failed,
+            ThreadGroup::Idle,
+            ThreadState::Failed.label(plan_complete, false),
+        );
+    }
+    if !input.waiting_children.is_empty() {
+        apply_waiting_children(contract, input, holder, base_secs, since_secs);
+    }
+    (
+        (plan_complete && input.assistant).then_some(ExecutionState::Finished),
+        ThreadState::Ready,
+        ThreadGroup::Idle,
+        ThreadState::Ready.label(plan_complete, false),
+    )
+}
+
+fn apply_waiting_transition(
+    contract: &mut WorkContract,
+    input: &TaskProjectionInput<'_>,
+    plan_complete: bool,
+    base_secs: u64,
+    since_secs: u64,
+) -> (
+    Option<ExecutionState>,
+    ThreadState,
+    ThreadGroup,
+    &'static str,
+) {
+    if input.assistant {
+        let target = match input.agent_id.map(str::trim).filter(|s| !s.is_empty()) {
+            None => owner_principal(),
+            Some(raw) => {
+                Principal::Agent(supervise_agent_id(raw).unwrap_or_else(|_| default_agent_id()))
+            }
+        };
+        let reason = clean_line(input.action)
+            .or_else(|| clean_line(input.decision_question))
+            .unwrap_or_else(|| "waiting for reply".to_owned());
+        drop(contract.escalate_unleased(target, reason, since_secs.max(base_secs)));
+        (
+            Some(ExecutionState::Waiting),
+            ThreadState::Waiting,
+            ThreadGroup::Waiting,
+            ThreadState::Waiting.label(plan_complete, false),
+        )
+    } else {
+        let state = if input.status == "waiting" {
+            ThreadState::Waiting
+        } else {
+            ThreadState::Ready
+        };
+        (
+            None,
+            state,
+            ThreadGroup::Idle,
+            state.label(plan_complete, false),
+        )
+    }
+}
+
+/// Projects a task's canonical live-work state, thread group, attention surface, and status
+/// summary by driving an [`opensecond_supervise::WorkContract`] and evaluating
+/// [`contract_surface`] against `tree`.
+#[must_use]
+pub fn project_task(
+    tree: &SupervisionTree,
+    input: &TaskProjectionInput<'_>,
+    now: Timestamp,
+) -> LiveWorkProjection {
+    let plan_complete = input
+        .plan
+        .is_some_and(|(done, total)| total > 0 && done >= total);
+    let active_runner = input.status == "working"
+        && (input.active_runner
+            || input.has_watch
+            || is_active_runner_marker(input.runner, input.live_state));
+    let failed_live = matches!(input.live_state, Some("failed" | "error" | "crashed"));
+    let open = matches!(input.status, "todo" | "working");
+    let live_running = active_runner
+        || (open && input.live_state == Some("running") && (!plan_complete || input.has_run));
+    let live_queued = !live_running
+        && open
+        && input.live_state == Some("queued")
+        && (!plan_complete || input.has_run);
+
+    let updated_secs = timestamp_secs(input.updated);
+    let since_secs = input.since.map_or(updated_secs, timestamp_secs);
+    let base_secs = updated_secs.min(since_secs);
+    let (owner, supervisor, holder) = resolve_task_principals(tree, input);
+    let mut contract = build_task_contract(input, owner, supervisor, base_secs);
+    let (execution_state, thread_state, thread_group, status_label) = apply_task_transition(
+        &mut contract,
+        input,
+        &holder,
+        now,
+        (plan_complete, live_running, live_queued, failed_live),
+        (base_secs, since_secs, updated_secs),
+    );
+    let visibility = evaluate_contract_surface(tree, &contract);
+    let status_summary = format_task_summary(
+        input,
+        thread_group,
+        active_runner,
+        plan_complete,
+        failed_live,
+    );
+
+    LiveWorkProjection {
+        work_state: contract.state,
+        execution_state,
+        thread_state,
+        thread_group,
+        surface: AttentionSurface::from(visibility.surface),
+        visibility_reason: visibility.reason,
+        drawer_lead: visibility.drawer_lead.map(|lead| lead.as_str().to_owned()),
+        status_label: status_label.to_owned(),
+        status_summary,
+    }
+}
+
+fn apply_session_transition(
+    contract: &mut WorkContract,
+    input: &SessionProjectionInput<'_>,
+    status: &str,
+    holder: &SuperviseAgentId,
+    times: (u64, u64, u64),
+) -> (
+    Option<ExecutionState>,
+    ThreadState,
+    ThreadGroup,
+    &'static str,
+    String,
+) {
+    let (base_secs, since_secs, updated_secs) = times;
+    if status == "waiting" || input.question.is_some() {
+        let reason = clean_line(input.question)
+            .or_else(|| clean_line(input.doing))
+            .unwrap_or_else(|| "Waiting for your reply".to_owned());
+        drop(contract.escalate_unleased(
+            owner_principal(),
+            reason.clone(),
+            since_secs.max(base_secs),
+        ));
+        return (
+            Some(ExecutionState::Waiting),
+            ThreadState::Waiting,
+            ThreadGroup::Waiting,
+            ThreadState::Waiting.label(false, false),
+            reason,
+        );
+    }
+    if matches!(status, "running" | "working" | "busy") {
+        if let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, base_secs)
+        {
+            drop(contract.start_work(holder, lease.fence, since_secs.max(base_secs)));
+        }
+        return (
+            Some(ExecutionState::Running),
+            ThreadState::Running,
+            ThreadGroup::Working,
+            ThreadState::Running.label(false, false),
+            join_two(
+                clean_line(input.doing).unwrap_or_else(|| "Working".to_owned()),
+                clean_line(input.place),
+            ),
+        );
+    }
+    if status == "queued" {
+        drop(contract.acquire_lease(
+            holder.clone(),
+            DEFAULT_LEASE_TTL_SECS,
+            since_secs.max(base_secs),
+        ));
+        return (
+            Some(ExecutionState::Queued),
+            ThreadState::Running,
+            ThreadGroup::Working,
+            ThreadState::Running.label(false, false),
+            join_two(
+                clean_line(input.doing).unwrap_or_else(|| "Queued".to_owned()),
+                clean_line(input.place),
+            ),
+        );
+    }
+    if matches!(status, "done" | "completed" | "stopped" | "finished") {
+        if let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, base_secs)
+        {
+            drop(contract.start_work(holder, lease.fence, base_secs));
+            drop(contract.complete(holder, lease.fence, true, updated_secs.max(base_secs)));
+        }
+        return (
+            None,
+            ThreadState::Done,
+            ThreadGroup::Resolved,
+            ThreadState::Done.label(false, false),
+            "Done".to_owned(),
+        );
+    }
+    if matches!(status, "failed" | "error") {
+        let reason = clean_line(input.doing).unwrap_or_else(|| "Failed".to_owned());
+        if let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, base_secs)
+        {
+            drop(contract.fail(holder, lease.fence, reason, updated_secs.max(base_secs)));
+        }
+        return (
+            None,
+            ThreadState::Failed,
+            ThreadGroup::Resolved,
+            ThreadState::Failed.label(false, false),
+            "Failed".to_owned(),
+        );
+    }
+    (
+        None,
+        ThreadState::Ready,
+        ThreadGroup::Idle,
+        ThreadState::Ready.label(false, false),
+        "Not running".to_owned(),
+    )
+}
+
+/// Projects a standalone runner session's canonical live-work state, attention surface, and
+/// status summary via [`WorkContract`] and [`contract_surface`].
+///
+/// # Panics
+///
+/// Never panics; the fallback constant work identifier is always valid.
+#[must_use]
+pub fn project_session(
+    tree: &SupervisionTree,
+    input: &SessionProjectionInput<'_>,
+    _now: Timestamp,
+) -> LiveWorkProjection {
+    let status = input.status.to_ascii_lowercase();
+    let updated_secs = timestamp_secs(input.updated);
+    let since_secs = input.since.map_or(updated_secs, timestamp_secs);
+    let base_secs = updated_secs.min(since_secs);
+    let owner = if input.direct {
+        owner_principal()
+    } else {
+        Principal::Agent(default_agent_id())
+    };
+    let supervisor = owner_principal();
+    let holder = default_agent_id();
+    let work_id =
+        supervise_work_id(&format!("session:{}", input.session_id)).unwrap_or_else(|_| {
+            supervise_work_id("session:unknown").unwrap_or_else(|_| {
+                #[expect(
+                    clippy::expect_used,
+                    reason = "fallback constant work id is always valid"
+                )]
+                WorkId::new("session-0").expect("valid fallback session work id")
+            })
+        });
+    let mut contract = WorkContract::new(work_id, owner, supervisor, base_secs);
+    let (execution_state, thread_state, thread_group, status_label, status_summary) =
+        apply_session_transition(
+            &mut contract,
+            input,
+            &status,
+            &holder,
+            (base_secs, since_secs, updated_secs),
+        );
+    let visibility = evaluate_contract_surface(tree, &contract);
+
+    LiveWorkProjection {
+        work_state: contract.state,
+        execution_state,
+        thread_state,
+        thread_group,
+        surface: AttentionSurface::from(visibility.surface),
+        visibility_reason: visibility.reason,
+        drawer_lead: visibility.drawer_lead.map(|lead| lead.as_str().to_owned()),
+        status_label: status_label.to_owned(),
+        status_summary,
+    }
+}
+
+fn join_two(head: String, tail: Option<String>) -> String {
+    match tail {
+        Some(extra) => format!("{head} · {extra}"),
+        None => head,
+    }
+}
+
+/// Optional task context attached when projecting a post-fold [`Execution`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExecutionProjectionContext<'a> {
+    /// Parent task id for delegated subtasks.
+    pub parent_task_id: Option<TaskId>,
+    /// Configured agent id owning the task, if any.
+    pub agent_id: Option<&'a str>,
+    /// Whether the task is actively carried by a watch or detached unit runner.
+    pub active_runner: bool,
+    /// Whether the task has an active attached session or worker run.
+    pub has_run: bool,
+    /// Whether the task belongs to the assistant rather than the human owner.
+    pub assistant: Option<bool>,
+    /// Action text for waiting tasks.
+    pub action: Option<&'a str>,
+    /// Decision question text for waiting tasks.
+    pub decision_question: Option<&'a str>,
+    /// Completion timestamp for closed tasks.
+    pub done_at: Option<Timestamp>,
+    /// Newest history line on the task.
+    pub last: Option<&'a str>,
+}
+
+/// Projects a finalized (post-session-fold) [`Execution`] through [`project_task`] or
+/// [`project_session`] so unified execution rows always reflect the folded state, policy, step,
+/// and device.
+#[must_use]
+pub fn project_execution(
+    tree: &SupervisionTree,
+    exec: &Execution,
+    ctx: &ExecutionProjectionContext<'_>,
+    now: Timestamp,
+) -> LiveWorkProjection {
+    if let Some(task_id) = exec.task
+        && exec.id.starts_with("task:")
+    {
+        let (status, live_state) = match exec.state {
+            ExecutionState::Running => ("working", Some("running")),
+            ExecutionState::Queued => ("todo", Some("queued")),
+            ExecutionState::Waiting => ("waiting", Some("waiting")),
+            ExecutionState::Finished => {
+                if ctx.done_at.is_some() {
+                    ("done", Some("done"))
+                } else {
+                    ("working", None)
+                }
+            }
+        };
+        let assistant = ctx.assistant.unwrap_or_else(|| {
+            exec.policy == ExecutionPolicy::Guarded
+                || exec
+                    .session
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with(RUNNER_SESSION_PREFIX))
+        });
+        let has_run = ctx.has_run || (exec.session.is_some() && exec.state.is_live());
+        let plan_complete = exec.plan.is_some_and(|(d, t)| t > 0 && d >= t);
+        let input = TaskProjectionInput {
+            task_id,
+            parent_task_id: ctx.parent_task_id,
+            status,
+            live_state,
+            archived: false,
+            assistant,
+            agent_id: ctx.agent_id,
+            plan: exec.plan,
+            plan_step: if plan_complete {
+                None
+            } else {
+                exec.step.as_deref()
+            },
+            doing: exec.step.as_deref(),
+            runner: None,
+            has_watch: false,
+            has_run,
+            active_runner: ctx.active_runner,
+            policy: Some(exec.policy),
+            place: exec.place.as_deref(),
+            action: ctx.action,
+            decision_question: ctx.decision_question,
+            last: ctx.last,
+            replies: None,
+            waiting_children: Vec::new(),
+            done_at: ctx.done_at,
+            since: exec.since,
+            updated: exec.updated,
+        };
+        return project_task(tree, &input, now);
+    }
+
+    let session_id = exec
+        .session
+        .as_deref()
+        .or_else(|| exec.id.strip_prefix("session:"))
+        .unwrap_or(exec.id.as_str());
+    let status = match exec.state {
+        ExecutionState::Running => "running",
+        ExecutionState::Queued => "queued",
+        ExecutionState::Waiting => "waiting",
+        ExecutionState::Finished => "completed",
+    };
+    project_session(
+        tree,
+        &SessionProjectionInput {
+            session_id,
+            status,
+            question: (exec.state == ExecutionState::Waiting).then_some("Waiting for your reply"),
+            direct: exec.policy == ExecutionPolicy::Direct,
+            doing: exec.step.as_deref(),
+            place: exec.place.as_deref(),
+            since: exec.since,
+            updated: exec.updated,
+        },
+        now,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::SignedDuration;
+
+    use super::*;
+
+    fn at(minutes: i64) -> Timestamp {
+        Timestamp::UNIX_EPOCH
+            .checked_add(SignedDuration::from_mins(minutes))
+            .unwrap_or(Timestamp::UNIX_EPOCH)
+    }
+
+    fn base_task_input(
+        status: &'static str,
+        live_state: Option<&'static str>,
+    ) -> TaskProjectionInput<'static> {
+        TaskProjectionInput {
+            task_id: TaskId::new(12),
+            parent_task_id: None,
+            status,
+            live_state,
+            archived: false,
+            assistant: true,
+            agent_id: None,
+            plan: None,
+            plan_step: None,
+            doing: None,
+            runner: None,
+            has_watch: false,
+            has_run: false,
+            active_runner: false,
+            policy: Some(ExecutionPolicy::Guarded),
+            place: None,
+            action: None,
+            decision_question: None,
+            last: None,
+            replies: None,
+            waiting_children: Vec::new(),
+            done_at: None,
+            since: None,
+            updated: at(60),
+        }
+    }
+
+    fn sample_tree() -> SupervisionTree {
+        build_supervision_tree([
+            SupervisedAgentInput {
+                id: "eng-lead",
+                reports_to: None,
+                role_tier: Some(RoleTier::Lead),
+                visibility_override: VisibilityOverride::Auto,
+            },
+            SupervisedAgentInput {
+                id: "qa-bot",
+                reports_to: Some("eng-lead"),
+                role_tier: Some(RoleTier::Specialist),
+                visibility_override: VisibilityOverride::Auto,
+            },
+            SupervisedAgentInput {
+                id: "lint-bot",
+                reports_to: Some("qa-bot"),
+                role_tier: Some(RoleTier::Specialist),
+                visibility_override: VisibilityOverride::Auto,
+            },
+            SupervisedAgentInput {
+                id: "fmt-bot",
+                reports_to: Some("lint-bot"),
+                role_tier: Some(RoleTier::Specialist),
+                visibility_override: VisibilityOverride::Auto,
+            },
+            SupervisedAgentInput {
+                id: "pinned-bot",
+                reports_to: Some("eng-lead"),
+                role_tier: Some(RoleTier::Specialist),
+                visibility_override: VisibilityOverride::Pinned,
+            },
+            SupervisedAgentInput {
+                id: "hidden-lead",
+                reports_to: None,
+                role_tier: Some(RoleTier::Lead),
+                visibility_override: VisibilityOverride::Hidden,
+            },
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn supervision_tree_enforces_hierarchy_overrides_and_escalation_bubbling() {
+        let tree = sample_tree();
+
+        assert_eq!(
+            project_agent(&tree, "main", false).unwrap().surface,
+            AttentionSurface::HomeDirect
+        );
+        assert_eq!(
+            project_agent(&tree, "eng-lead", false).unwrap().surface,
+            AttentionSurface::HomeDirect
+        );
+        for specialist in ["qa-bot", "lint-bot", "fmt-bot"] {
+            let proj = project_agent(&tree, specialist, false).unwrap();
+            assert_eq!(proj.surface, AttentionSurface::TeamDrawer, "{specialist}");
+            assert_eq!(proj.drawer_lead.as_deref(), Some("eng-lead"));
+            let escalated = project_agent(&tree, specialist, true).unwrap();
+            assert_eq!(escalated.surface, AttentionSurface::NeedsYou);
+            assert_eq!(escalated.reason, VisibilityReason::HumanEscalation);
+        }
+        assert_eq!(
+            project_agent(&tree, "pinned-bot", false).unwrap().surface,
+            AttentionSurface::HomeDirect
+        );
+        let hidden = project_agent(&tree, "hidden-lead", false).unwrap();
+        assert_eq!(hidden.surface, AttentionSurface::TeamDrawer);
+        assert_eq!(hidden.reason, VisibilityReason::HiddenOverride);
+        assert_eq!(
+            project_agent(&tree, "hidden-lead", true).unwrap().surface,
+            AttentionSurface::NeedsYou
+        );
+    }
+
+    #[test]
+    fn strict_tree_builder_rejects_cycles_self_reports_unknown_and_depth_overflow() {
+        assert!(
+            build_supervision_tree([SupervisedAgentInput {
+                id: "self-bot",
+                reports_to: Some("self-bot"),
+                role_tier: None,
+                visibility_override: VisibilityOverride::Auto,
+            }])
+            .is_err()
+        );
+
+        assert!(
+            build_supervision_tree([
+                SupervisedAgentInput {
+                    id: "a",
+                    reports_to: Some("b"),
+                    role_tier: None,
+                    visibility_override: VisibilityOverride::Auto,
+                },
+                SupervisedAgentInput {
+                    id: "b",
+                    reports_to: Some("a"),
+                    role_tier: None,
+                    visibility_override: VisibilityOverride::Auto,
+                },
+            ])
+            .is_err()
+        );
+
+        assert!(
+            build_supervision_tree([SupervisedAgentInput {
+                id: "orphan",
+                reports_to: Some("missing-lead"),
+                role_tier: None,
+                visibility_override: VisibilityOverride::Auto,
+            }])
+            .is_err()
+        );
+
+        assert!(
+            build_supervision_tree([
+                SupervisedAgentInput {
+                    id: "d1",
+                    reports_to: None,
+                    role_tier: None,
+                    visibility_override: VisibilityOverride::Auto
+                },
+                SupervisedAgentInput {
+                    id: "d2",
+                    reports_to: Some("d1"),
+                    role_tier: None,
+                    visibility_override: VisibilityOverride::Auto
+                },
+                SupervisedAgentInput {
+                    id: "d3",
+                    reports_to: Some("d2"),
+                    role_tier: None,
+                    visibility_override: VisibilityOverride::Auto
+                },
+                SupervisedAgentInput {
+                    id: "d4",
+                    reports_to: Some("d3"),
+                    role_tier: None,
+                    visibility_override: VisibilityOverride::Auto
+                },
+                SupervisedAgentInput {
+                    id: "d5",
+                    reports_to: Some("d4"),
+                    role_tier: None,
+                    visibility_override: VisibilityOverride::Auto
+                },
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn tolerant_tree_builder_degrades_cycles_and_orphans_to_home_direct() {
+        // Tolerant builder keeps /api/state healthy even with cyclic/orphaned rows.
+        let degraded = build_supervision_tree_for_state([
+            SupervisedAgentInput {
+                id: "a",
+                reports_to: Some("b"),
+                role_tier: None,
+                visibility_override: VisibilityOverride::Auto,
+            },
+            SupervisedAgentInput {
+                id: "b",
+                reports_to: Some("a"),
+                role_tier: None,
+                visibility_override: VisibilityOverride::Auto,
+            },
+            SupervisedAgentInput {
+                id: "orphan",
+                reports_to: Some("missing"),
+                role_tier: None,
+                visibility_override: VisibilityOverride::Auto,
+            },
+        ]);
+        assert_eq!(
+            project_agent(&degraded, "main", false).unwrap().surface,
+            AttentionSurface::HomeDirect
+        );
+        assert_eq!(
+            project_agent(&degraded, "a", false).unwrap().surface,
+            AttentionSurface::HomeDirect
+        );
+        assert_eq!(
+            project_agent(&degraded, "b", false).unwrap().surface,
+            AttentionSurface::HomeDirect
+        );
+        assert_eq!(
+            project_agent(&degraded, "orphan", false).unwrap().surface,
+            AttentionSurface::HomeDirect
+        );
+    }
+
+    #[test]
+    fn task_scenarios_map_cleanly_through_work_contract_and_surface() {
+        let tree = sample_tree();
+        let now = at(100);
+
+        // Active run past plan completion stays Working.
+        let mut active_complete = base_task_input("working", Some("running"));
+        active_complete.plan = Some((6, 6));
+        active_complete.has_run = true;
+        active_complete.doing = Some("Verifying final checks");
+        let p = project_task(&tree, &active_complete, now);
+        assert_eq!(p.work_state.name(), "working");
+        assert_eq!(p.execution_state, Some(ExecutionState::Running));
+        assert_eq!(p.thread_state, ThreadState::Running);
+        assert_eq!(p.thread_group, ThreadGroup::Working);
+        assert_eq!(p.surface, AttentionSurface::HomeDirect);
+        assert_eq!(p.status_label, "Working");
+        assert_eq!(p.status_summary, "Verifying final checks · 6/6");
+
+        // Stale overlay over a complete plan drops to Pending / Ready for review / Idle.
+        let mut stale = base_task_input("working", Some("running"));
+        stale.plan = Some((5, 5));
+        let p = project_task(&tree, &stale, now);
+        assert_eq!(p.work_state.name(), "pending");
+        assert_eq!(p.execution_state, Some(ExecutionState::Finished));
+        assert_eq!(p.thread_state, ThreadState::Ready);
+        assert_eq!(p.thread_group, ThreadGroup::Idle);
+        assert_eq!(p.status_label, "Ready for review");
+        assert_eq!(p.status_summary, "Ready for review");
+
+        // Active watch and unit runners stay Working.
+        let mut watched = base_task_input("working", Some("scheduled"));
+        watched.runner = Some("watch:7");
+        watched.doing = Some("Watching: CI pipeline");
+        watched.plan = Some((4, 4));
+        let p = project_task(&tree, &watched, now);
+        assert_eq!(p.work_state.name(), "working");
+        assert_eq!(p.thread_group, ThreadGroup::Working);
+        assert_eq!(p.status_summary, "Watching: CI pipeline");
+
+        // Queued task maps to Leased / Working.
+        let queued = base_task_input("todo", Some("queued"));
+        let p = project_task(&tree, &queued, now);
+        assert_eq!(p.work_state.name(), "leased");
+        assert_eq!(p.execution_state, Some(ExecutionState::Queued));
+        assert_eq!(p.thread_group, ThreadGroup::Working);
+
+        // Assistant waiting escalates to Human -> NeedsYou.
+        let mut waiting = base_task_input("waiting", None);
+        waiting.decision_question = Some("Approve release notes?");
+        let p = project_task(&tree, &waiting, now);
+        assert_eq!(p.work_state.name(), "escalated");
+        assert_eq!(p.surface, AttentionSurface::NeedsYou);
+        assert_eq!(p.thread_group, ThreadGroup::Waiting);
+        assert_eq!(p.status_summary, "Approve release notes?");
+
+        // Delegated internal subtask runs in TeamDrawer, escalates to NeedsYou on human wait.
+        let mut child_running = base_task_input("working", Some("running"));
+        child_running.parent_task_id = Some(TaskId::new(1));
+        child_running.agent_id = Some("qa-bot");
+        let p = project_task(&tree, &child_running, now);
+        assert_eq!(p.surface, AttentionSurface::TeamDrawer);
+        assert_eq!(p.drawer_lead.as_deref(), Some("eng-lead"));
+
+        let mut child_human_wait = child_running.clone();
+        child_human_wait.status = "waiting";
+        child_human_wait.agent_id = None;
+        let p = project_task(&tree, &child_human_wait, now);
+        assert_eq!(p.surface, AttentionSurface::NeedsYou);
+
+        // Configured agent waiting on its own agent stays off NeedsYou.
+        let mut agent_wait = base_task_input("waiting", None);
+        agent_wait.agent_id = Some("eng-lead");
+        let p = project_task(&tree, &agent_wait, now);
+        assert_eq!(p.work_state.name(), "escalated");
+        assert_eq!(p.surface, AttentionSurface::HomeDirect);
+
+        // Owner's own waiting task stays Pending / Idle / HomeDirect.
+        let mut owner_wait = base_task_input("waiting", None);
+        owner_wait.assistant = false;
+        let p = project_task(&tree, &owner_wait, now);
+        assert_eq!(p.work_state.name(), "pending");
+        assert_eq!(p.execution_state, None);
+        assert_eq!(p.thread_group, ThreadGroup::Idle);
+        assert_eq!(p.surface, AttentionSurface::HomeDirect);
+
+        // WaitingChild state when blocked on children.
+        let mut waiting_child = base_task_input("working", Some("between"));
+        waiting_child.waiting_children = vec![TaskId::new(15), TaskId::new(16)];
+        let p = project_task(&tree, &waiting_child, now);
+        assert_eq!(p.work_state.name(), "waiting_child");
+        assert_eq!(p.thread_group, ThreadGroup::Idle);
+
+        // Failed state.
+        let failed = base_task_input("working", Some("crashed"));
+        let p = project_task(&tree, &failed, now);
+        assert_eq!(p.work_state.name(), "failed");
+        assert_eq!(p.thread_state, ThreadState::Failed);
+        assert_eq!(p.thread_group, ThreadGroup::Idle);
+        assert_eq!(p.status_label, "Failed");
+
+        // Done recent vs old.
+        let mut done_recent = base_task_input("done", Some("done"));
+        done_recent.done_at = Some(at(85));
+        let p = project_task(&tree, &done_recent, now);
+        assert_eq!(p.work_state.name(), "done");
+        assert_eq!(p.execution_state, Some(ExecutionState::Finished));
+        assert_eq!(p.thread_group, ThreadGroup::Resolved);
+
+        let mut done_old = base_task_input("done", Some("done"));
+        done_old.done_at = Some(at(10));
+        let p = project_task(&tree, &done_old, now);
+        assert_eq!(p.work_state.name(), "done");
+        assert_eq!(p.execution_state, None);
+        assert_eq!(p.thread_group, ThreadGroup::Resolved);
+
+        // Canceled / archived.
+        let archived = base_task_input("canceled", None);
+        let p = project_task(&tree, &archived, now);
+        assert_eq!(p.work_state.name(), "canceled");
+        assert_eq!(p.execution_state, None);
+        assert_eq!(p.thread_group, ThreadGroup::Resolved);
+        assert_eq!(p.status_label, "Archived");
+    }
+
+    fn assert_projection_invariants(
+        tree: &SupervisionTree,
+        input: &TaskProjectionInput<'_>,
+        now: Timestamp,
+    ) {
+        use crate::execution::{TaskFacts, task_state};
+
+        let proj = project_task(tree, input, now);
+        let facts = TaskFacts {
+            status: input.status,
+            live: input.live_state,
+            archived: input.archived,
+            assistant: input.assistant,
+            plan: input.plan,
+            done_at: input.done_at,
+            has_run: input.has_run,
+            active_runner: input.active_runner,
+        };
+        assert_eq!(proj.execution_state, task_state(&facts, now), "{input:?}");
+        let human_escalated = matches!(
+            &proj.work_state,
+            WorkState::Escalated {
+                escalated_to: Principal::Human(_),
+                ..
+            }
+        );
+        assert_eq!(
+            proj.surface == AttentionSurface::NeedsYou,
+            human_escalated,
+            "{proj:?}"
+        );
+        assert_eq!(
+            proj.thread_group == ThreadGroup::Working,
+            matches!(
+                proj.work_state,
+                WorkState::Working { .. } | WorkState::Leased { .. }
+            ),
+            "{proj:?}"
+        );
+        assert_eq!(
+            proj.thread_group == ThreadGroup::Resolved,
+            matches!(
+                proj.work_state,
+                WorkState::Done { .. } | WorkState::Canceled { .. }
+            ),
+            "{proj:?}"
+        );
+        assert_ne!(proj.status_label.trim(), "");
+        assert!(!proj.status_label.contains('\n'));
+        assert_ne!(proj.status_summary.trim(), "");
+        assert!(!proj.status_summary.contains('\n'));
+    }
+
+    #[test]
+    fn exhaustive_matrix_preserves_supervise_and_execution_invariants() {
+        let tree = sample_tree();
+        let now = at(100);
+        let statuses = ["todo", "working", "waiting", "done", "canceled"];
+        let lives = [
+            None,
+            Some("running"),
+            Some("queued"),
+            Some("waiting"),
+            Some("scheduled"),
+            Some("between"),
+            Some("stalled"),
+            Some("failed"),
+            Some("crashed"),
+        ];
+        let plans = [None, Some((0, 4)), Some((2, 4)), Some((4, 4))];
+        let agents = [None, Some("eng-lead"), Some("qa-bot")];
+        let parents = [None, Some(TaskId::new(1))];
+
+        for status in statuses {
+            for live_state in lives {
+                for plan in plans {
+                    for has_run in [false, true] {
+                        for active_runner in [false, true] {
+                            for assistant in [false, true] {
+                                for agent_id in agents {
+                                    for parent_task_id in parents {
+                                        let done_at = (status == "done").then_some(at(85));
+                                        let input = TaskProjectionInput {
+                                            task_id: TaskId::new(42),
+                                            parent_task_id,
+                                            status,
+                                            live_state,
+                                            archived: false,
+                                            assistant,
+                                            agent_id,
+                                            plan,
+                                            plan_step: Some("Check output"),
+                                            doing: Some("Working on check"),
+                                            runner: None,
+                                            has_watch: false,
+                                            has_run,
+                                            active_runner,
+                                            policy: Some(ExecutionPolicy::Coding),
+                                            place: Some("Workstation"),
+                                            action: None,
+                                            decision_question: None,
+                                            last: None,
+                                            replies: Some(2),
+                                            waiting_children: Vec::new(),
+                                            done_at,
+                                            since: Some(at(90)),
+                                            updated: at(95),
+                                        };
+                                        assert_projection_invariants(&tree, &input, now);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn standalone_sessions_project_cleanly() {
+        let tree = sample_tree();
+        let now = at(100);
+
+        let running = project_session(
+            &tree,
+            &SessionProjectionInput {
+                session_id: "r-1",
+                status: "running",
+                question: None,
+                direct: true,
+                doing: Some("Editing"),
+                place: Some("Workstation"),
+                since: Some(at(95)),
+                updated: at(99),
+            },
+            now,
+        );
+        assert_eq!(running.work_state.name(), "working");
+        assert_eq!(running.thread_group, ThreadGroup::Working);
+        assert_eq!(running.surface, AttentionSurface::HomeDirect);
+        assert_eq!(running.status_summary, "Editing · Workstation");
+
+        let waiting = project_session(
+            &tree,
+            &SessionProjectionInput {
+                session_id: "r-2",
+                status: "completed",
+                question: Some("Which branch?"),
+                direct: false,
+                doing: None,
+                place: Some("Laptop"),
+                since: None,
+                updated: at(99),
+            },
+            now,
+        );
+        assert_eq!(waiting.work_state.name(), "escalated");
+        assert_eq!(waiting.thread_group, ThreadGroup::Waiting);
+        assert_eq!(waiting.surface, AttentionSurface::NeedsYou);
+        assert_eq!(waiting.status_summary, "Which branch?");
+
+        let done = project_session(
+            &tree,
+            &SessionProjectionInput {
+                session_id: "r-3",
+                status: "completed",
+                question: None,
+                direct: true,
+                doing: None,
+                place: None,
+                since: None,
+                updated: at(99),
+            },
+            now,
+        );
+        assert_eq!(done.work_state.name(), "done");
+        assert_eq!(done.thread_group, ThreadGroup::Resolved);
+    }
+}

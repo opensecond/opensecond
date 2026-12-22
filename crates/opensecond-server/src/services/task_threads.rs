@@ -698,7 +698,7 @@ impl TaskThreadService {
             .map(|i| i.key.clone())
             .or_else(|| task_row.map(Task::key))
             .unwrap_or_else(|| task_id.key());
-        AnchorThread {
+        let mut anchor = AnchorThread {
             room: room_to_api(room.id),
             task: task_to_api(task_id),
             key,
@@ -710,7 +710,20 @@ impl TaskThreadService {
             replies: u32::try_from(stats.replies).unwrap_or(u32::MAX),
             unread: u32::try_from(stats.unread).unwrap_or(u32::MAX),
             last_at: stats.last_at.map(timestamp_to_api),
-        }
+            thread_group: None,
+            surface: None,
+            status_summary: None,
+        };
+        let tree = crate::services::executions::build_agent_tree(&[]);
+        let empty_names = BTreeMap::new();
+        crate::services::executions::apply_anchor_projection(
+            &tree,
+            &empty_names,
+            &mut anchor,
+            issue,
+            self.now(),
+        );
+        anchor
     }
 
     async fn anchor_summaries(

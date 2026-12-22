@@ -85,6 +85,23 @@ describe("a task thread's one state", () => {
     expect(threadState({ status: "working", live: { state: "failed", alarm: true }, plan: null })).toBe("failed");
     expect(threadStateLabel({ status: "working", live: { state: "crashed", alarm: true }, plan: null })).toBe("Failed");
   });
+
+  it("trusts canonical server threadState and statusLabel without local heuristic drift", () => {
+    const task: T = {
+      status: "todo",
+      live: {
+        state: "todo",
+        alarm: false,
+        threadState: "running",
+        statusLabel: "Working",
+      },
+      plan: { done: 4, total: 4 },
+    };
+    expect(threadState(task)).toBe("running");
+    expect(threadStateLabel(task)).toBe("Working");
+    expect(threadPrimary(task)).toBe("stop");
+    expect(threadPrimary({ status: "canceled", live: { state: "done", alarm: false, threadState: "done" }, plan: null })).toBeNull();
+  });
 });
 
 describe("the progress ring's arc", () => {

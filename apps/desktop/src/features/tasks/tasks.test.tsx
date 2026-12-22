@@ -957,6 +957,47 @@ describe("Task creation assignment, immediate kickoff, live Working SSE & idle d
     // An older one is ignored.
     const stale = { 501: { ...taskLiveById[501], updatedAt: "2026-12-09T10:00:00Z" } };
     expect(collectRoomAgentThreads(3, { ...input, taskLiveById: stale })[0]).toMatchObject({ id: "task:501", running: true });
+
+    // Canonical server fields propagate cleanly, and a legacy SSE transition clears stale canonical fields.
+    const canonicalExec = {
+      id: "task:505",
+      policy: "guarded",
+      state: "running",
+      task: 505,
+      room: 3,
+      title: "Canonical work",
+      updated,
+      workState: "working",
+      threadGroup: "working",
+      surface: "team_drawer",
+      drawerLead: "eng-lead",
+      statusSummary: "Canonical status line",
+    };
+    const canonicalItem = collectRoomAgentThreads(3, { issues: [], sessions: [], rooms, executions: [canonicalExec] })[0];
+    expect(canonicalItem).toMatchObject({
+      workState: "working",
+      threadGroup: "working",
+      surface: "team_drawer",
+      drawerLead: "eng-lead",
+      statusSummary: "Canonical status line",
+    });
+    const clearedItem = collectRoomAgentThreads(3, {
+      issues: [],
+      sessions: [],
+      rooms,
+      executions: [canonicalExec],
+      taskLiveById: {
+        505: { taskId: 505, status: "waiting", state: "waiting", updatedAt: "2026-12-09T11:05:00Z" },
+      },
+    })[0];
+    expect(clearedItem).toMatchObject({
+      state: "waiting",
+      workState: null,
+      threadGroup: null,
+      surface: null,
+      drawerLead: null,
+      statusSummary: null,
+    });
   });
 
   it("places work in its project's room even though every room's parent is Main", () => {
@@ -1124,6 +1165,13 @@ describe("Task Thread: one honest state, live activity and result first", () => 
     expect(threadState({ ...running, status: "done" as const })).toMatchObject({ state: "done", label: "Done" });
     expect(threadState({ ...running, live: { state: "failed", alarm: true } })).toMatchObject({ state: "failed" });
     expect(threadState({ status: "todo" as const, live: null, plan: null })).toMatchObject({ state: "ready", label: "Not running" });
+    expect(
+      threadState({
+        status: "todo" as const,
+        live: { state: "todo", alarm: false, threadState: "running", statusLabel: "Working" },
+        plan: { done: 4, total: 4 },
+      }),
+    ).toMatchObject({ state: "running", label: "Working" });
     expect(isTraceMoment({ who: "system", text: "Created by assistant" })).toBe(true);
     expect(isTraceMoment({ who: "assistant", text: "Ticked: Write the first draft" })).toBe(true);
     expect(isTraceMoment({ who: "owner", text: "Keep it warm." })).toBe(false);

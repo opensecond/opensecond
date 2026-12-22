@@ -22,6 +22,8 @@ export interface RollupMeta {
   trigger: RollupTrigger;
 }
 
+import type { AttentionSurface, CanonicalThreadGroup } from "./sessions.ts";
+
 export interface AnchorThread {
   room: number;
   task: number;
@@ -34,6 +36,9 @@ export interface AnchorThread {
   replies: number;
   unread?: number;
   lastAt?: Instant | null;
+  threadGroup?: CanonicalThreadGroup | null;
+  surface?: AttentionSurface | null;
+  statusSummary?: string | null;
 }
 
 export interface ThreadMeta {

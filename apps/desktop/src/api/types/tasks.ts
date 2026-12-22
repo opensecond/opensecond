@@ -1,7 +1,7 @@
 import type { Author, StepState } from "../wire.ts";
 import type { ChatFile, ThreadMeta } from "./chat.ts";
 import type { Day, Instant } from "./common.ts";
-import type { RunnerSession } from "./sessions.ts";
+import type { AttentionSurface, CanonicalThreadGroup, CanonicalThreadState, RunnerSession, SuperviseWorkState } from "./sessions.ts";
 
 export type TaskStatus = "todo" | "working" | "waiting" | "done" | "canceled";
 export type NeedKind = "approve" | "choose" | "do";
@@ -141,6 +141,13 @@ export interface TaskLiveEvent {
   idle?: TaskIdle | null;
   planStep?: string | null;
   updatedAt: Instant;
+  workState?: SuperviseWorkState | null;
+  threadState?: CanonicalThreadState | null;
+  threadGroup?: CanonicalThreadGroup | null;
+  surface?: AttentionSurface | null;
+  drawerLead?: string | null;
+  statusLabel?: string | null;
+  statusSummary?: string | null;
 }
 
 export interface TaskLive {
@@ -169,6 +176,13 @@ export interface TaskLive {
   blocked?: boolean | null;
   doing?: string | null;
   idle?: TaskIdle | null;
+  workState?: SuperviseWorkState | null;
+  threadState?: CanonicalThreadState | null;
+  threadGroup?: CanonicalThreadGroup | null;
+  surface?: AttentionSurface | null;
+  drawerLead?: string | null;
+  statusLabel?: string | null;
+  statusSummary?: string | null;
 }
 
 export interface DecisionChoice {

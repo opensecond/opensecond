@@ -1,6 +1,7 @@
 import type { ChatFile, QuoteInput } from "./chat";
 import type { Instant } from "./common";
 import type { RoomTarget } from "./roomTarget";
+import type { AttentionSurface, CanonicalThreadGroup } from "./sessions";
 import type { TaskStatus } from "./tasks";
 
 /** Summary of an anchored task thread displayed under its parent message and on the Sessions screen. */
@@ -16,6 +17,9 @@ export interface AnchorThread {
   replies: number;
   unread?: number;
   lastAt?: Instant | null;
+  threadGroup?: CanonicalThreadGroup | null;
+  surface?: AttentionSurface | null;
+  statusSummary?: string | null;
 }
 
 /** Metadata carried when viewing a task thread room or task page. */

@@ -1,5 +1,6 @@
 import type {
   AnchorThread,
+  AttentionSurface,
   ChatFile,
   ChatMsg,
   Execution,
@@ -93,6 +94,8 @@ export interface ChannelThreadItem {
   consensusSummary?: string | null;
   workerName?: string | null;
   workerPlace?: string | null;
+  surface?: AttentionSurface | null;
+  drawerLead?: string | null;
   /** The teammate it belongs to (an Agent id or name), drawn as its character of the cast. */
   teammate?: string | null;
   planSteps?: ThreadPlanStepView[];
@@ -190,7 +193,16 @@ function linkLabelFromUrl(url: string): string {
   return tail ? tail.slice(0, 18) : "link";
 }
 
-function taskGroup(issue: Issue, exec?: Execution): ThreadGroupKey {
+function canonicalGroup(value: string | null | undefined): ThreadGroupKey | null {
+  if (value === "waiting" || value === "working" || value === "idle" || value === "resolved") return value;
+  return null;
+}
+
+function taskGroup(issue: Issue, exec?: Execution, preferIssueLive = false): ThreadGroupKey {
+  const canonical = preferIssueLive
+    ? (canonicalGroup(issue.live?.threadGroup) ?? canonicalGroup(exec?.threadGroup))
+    : (canonicalGroup(exec?.threadGroup) ?? canonicalGroup(issue.live?.threadGroup));
+  if (canonical) return canonical;
   const ts = threadState(issue);
   if (issue.status === "done" || issue.status === "canceled" || issue.section === "done" || issue.section === "archived") {
     return "resolved";
@@ -254,8 +266,10 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
   const coveredRoomIds = new Set<number>();
 
   const execByTaskId = new Map<number, Execution>();
+  const execBySessionId = new Map<string, Execution>();
   for (const exec of input.executions ?? []) {
     if (exec.task != null && !execByTaskId.has(exec.task)) execByTaskId.set(exec.task, exec);
+    if (exec.session && !execBySessionId.has(exec.session)) execBySessionId.set(exec.session, exec);
   }
 
   // 1. Issues / tasks attached to this channel.
@@ -267,16 +281,22 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
     const belongs =
       raw.channelId === input.roomId || (raw.channelId == null && agentTaskRoomId(raw, input.rooms, input.taskThreads) === input.roomId);
     if (!belongs) continue;
-    const issue = input.taskLiveById?.[raw.id] ? applyTaskLiveOverlay(raw, input.taskLiveById[raw.id]) : raw;
+    const evt = input.taskLiveById?.[raw.id];
+    const issue = evt ? applyTaskLiveOverlay(raw, evt) : raw;
     const exec = execByTaskId.get(issue.id);
-    const group = taskGroup(issue, exec);
+    const preferIssueLive = Boolean(evt && exec && !(Date.parse(evt.updatedAt) < Date.parse(exec.updated)));
+    const group = taskGroup(issue, exec, preferIssueLive);
     const planDone = issue.plan?.done ?? null;
     const planTotal = issue.plan?.total ?? null;
     const prNumber = extractPrNumber(issue.title, ...(issue.links ?? []).map((l) => `${l.ref} ${l.title ?? ""}`));
     const extLink = (issue.links ?? []).find((l) => /^https?:\/\//i.test(l.ref))?.ref ?? null;
     const activeLine = issue.live?.doing ?? exec?.step ?? null;
+    const canonicalSummary = preferIssueLive
+      ? issue.live?.statusSummary?.trim() || exec?.statusSummary?.trim() || null
+      : exec?.statusSummary?.trim() || issue.live?.statusSummary?.trim() || null;
     const subtitle =
-      group === "waiting"
+      canonicalSummary ??
+      (group === "waiting"
         ? (issue.decision?.question ?? issue.action ?? issue.last ?? "Waiting for your decision")
         : group === "working"
           ? hasActiveRunner(issue) && !issue.live?.run
@@ -286,7 +306,7 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
               : planTotal && planTotal > 0
                 ? `Step ${Math.min((planDone ?? 0) + 1, planTotal)} of ${planTotal}${issue.plan?.current?.title ? ` · ${issue.plan.current.title}` : activeLine ? ` · ${activeLine}` : ""}`
                 : (activeLine ?? issue.last ?? "Working…")
-          : (issue.last ?? issue.action ?? (group === "resolved" ? "Completed" : "Ready"));
+          : (issue.last ?? issue.action ?? (group === "resolved" ? "Completed" : "Ready")));
     coveredTaskIds.add(issue.id);
     if (issue.threadRoom != null) coveredRoomIds.add(issue.threadRoom);
     byId.set(`task:${issue.id}`, {
@@ -310,6 +330,8 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
       repliesCount: (issue.history ?? []).length,
       workerName: issue.live?.run?.worker ? "Coding Worker" : null,
       workerPlace: issue.live?.run?.place ?? issue.live?.run?.machine ?? null,
+      surface: (preferIssueLive ? (issue.live?.surface ?? exec?.surface) : (exec?.surface ?? issue.live?.surface)) ?? null,
+      drawerLead: (preferIssueLive ? (issue.live?.drawerLead ?? exec?.drawerLead) : (exec?.drawerLead ?? issue.live?.drawerLead)) ?? null,
       decision: issue.decision
         ? {
             question: issue.decision.question,
@@ -331,10 +353,11 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
     if (t.task <= 0 && coveredRoomIds.has(t.room)) continue;
     const id = t.task > 0 ? `task:${t.task}` : `room:${t.room}`;
     if (byId.has(id)) continue;
-    const group = anchorGroup(t.status);
+    const group = canonicalGroup(t.threadGroup) ?? anchorGroup(t.status);
     const prNumber = extractPrNumber(t.title, t.live ?? null);
     const subtitle =
-      t.live ??
+      t.statusSummary?.trim() ||
+      t.live ||
       (t.planTotal && t.planTotal > 0
         ? `Step ${Math.min((t.planDone ?? 0) + 1, t.planTotal)} of ${t.planTotal}`
         : t.replies > 0
@@ -359,6 +382,7 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
       updatedAt: t.lastAt ?? null,
       timeLabel: formatRelativeShort(t.lastAt ?? null, nowMs),
       repliesCount: t.replies,
+      surface: t.surface ?? null,
       planSteps: [],
     });
   }
@@ -393,7 +417,8 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
     if ((s.tasks ?? []).some((taskId) => coveredTaskIds.has(taskId))) continue;
     const id = `session:${s.id}`;
     if (byId.has(id)) continue;
-    const group = sessionGroup(s);
+    const exec = execBySessionId.get(s.id);
+    const group = canonicalGroup(exec?.threadGroup) ?? sessionGroup(s);
     const prNumber = extractPrNumber(s.title, s.branch ?? null);
     const updated = s.updatedAt ?? s.since ?? null;
     byId.set(id, {
@@ -402,6 +427,7 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
       group,
       title: s.title?.trim() || s.branch?.trim() || "Coding session",
       subtitle:
+        exec?.statusSummary?.trim() ||
         s.last?.trim() ||
         s.doing?.trim() ||
         (group === "working" ? "Running on device" : group === "waiting" ? "Waiting for input" : "Session"),
@@ -415,6 +441,8 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
       repliesCount: 0,
       workerName: "Coding Worker",
       workerPlace: s.place || s.machine || null,
+      surface: exec?.surface ?? null,
+      drawerLead: exec?.drawerLead ?? null,
     });
   }
 

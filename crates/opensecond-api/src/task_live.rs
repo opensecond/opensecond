@@ -104,6 +104,27 @@ pub struct TaskLiveEvent {
     pub plan_step: Option<String>,
     /// Timestamp when this update was emitted.
     pub updated_at: Timestamp,
+    /// Canonical `opensecond-supervise` contract state. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_state: Option<crate::execution::SuperviseWorkState>,
+    /// Canonical task-thread badge state. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_state: Option<crate::execution::ThreadState>,
+    /// Canonical room-threads group. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_group: Option<crate::execution::ThreadGroup>,
+    /// Canonical attention surface. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<crate::execution::AttentionSurface>,
+    /// Branch lead whose team drawer hosts this task when tucked. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawer_lead: Option<String>,
+    /// Canonical short status badge label. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_label: Option<String>,
+    /// Canonical single-line status summary. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_summary: Option<String>,
 }
 
 /// What is happening on a task. The fields after `alarm` are sent only when they say something.
@@ -162,6 +183,27 @@ pub struct TaskLive {
     /// Why an assistant-assigned open task is not running right now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle: Option<TaskIdle>,
+    /// Canonical `opensecond-supervise` contract state. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_state: Option<crate::execution::SuperviseWorkState>,
+    /// Canonical task-thread badge state. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_state: Option<crate::execution::ThreadState>,
+    /// Canonical room-threads group. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_group: Option<crate::execution::ThreadGroup>,
+    /// Canonical attention surface. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<crate::execution::AttentionSurface>,
+    /// Branch lead whose team drawer hosts this task when tucked. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawer_lead: Option<String>,
+    /// Canonical short status badge label. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_label: Option<String>,
+    /// Canonical single-line status summary. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_summary: Option<String>,
 }
 
 /// The run open on a task.

@@ -47,6 +47,15 @@ pub struct AnchorThread {
     /// When the thread last moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_at: Option<Timestamp>,
+    /// Canonical room-threads group (`working`, `waiting`, `idle`, `resolved`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_group: Option<crate::execution::ThreadGroup>,
+    /// Canonical attention surface (`needs_you`, `home_direct`, `team_drawer`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<crate::execution::AttentionSurface>,
+    /// Canonical single-line status summary. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_summary: Option<String>,
 }
 
 impl AnchorThread {

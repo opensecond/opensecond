@@ -52,6 +52,15 @@ export interface ExternalThreadActivity {
   items: { type: string; title?: string | null; text: string; at?: Instant | null }[];
 }
 
+export type SuperviseWorkState =
+  "pending" | "leased" | "working" | "waiting_child" | "escalated" | "done" | "failed" | "canceled" | (string & {});
+
+export type CanonicalThreadGroup = "working" | "waiting" | "idle" | "resolved" | (string & {});
+
+export type CanonicalThreadState = "running" | "waiting" | "ready" | "done" | "failed" | (string & {});
+
+export type AttentionSurface = "needs_you" | "home_direct" | "team_drawer" | (string & {});
+
 /** One piece of work going on, waiting on you, or just finished (state.executions, ADR 0044). */
 export interface Execution {
   /** `task:<id>`, or `session:<id>` for a session no listed task covers. */
@@ -73,6 +82,20 @@ export interface Execution {
   planTotal?: number | null;
   since?: Instant | null;
   updated: Instant;
+  /** Canonical supervision work-contract state. Absent on older servers. */
+  workState?: SuperviseWorkState | null;
+  /** Canonical room-threads group. Absent on older servers. */
+  threadGroup?: CanonicalThreadGroup | null;
+  /** Canonical task-thread badge state. Absent on older servers. */
+  threadState?: CanonicalThreadState | null;
+  /** Canonical attention surface. Absent on older servers. */
+  surface?: AttentionSurface | null;
+  /** Branch lead hosting the team drawer when tucked. Absent on older servers. */
+  drawerLead?: string | null;
+  /** Canonical short status badge label. Absent on older servers. */
+  statusLabel?: string | null;
+  /** Canonical single-line status summary. Absent on older servers. */
+  statusSummary?: string | null;
 }
 
 export interface AgentNow {

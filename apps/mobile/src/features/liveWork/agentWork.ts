@@ -1,4 +1,14 @@
-import { ASSISTANT, type OpenSecondState, type Execution, type Issue, type RoomRow, type RunnerSession } from "@/api";
+import {
+  ASSISTANT,
+  type AttentionSurface,
+  type CanonicalThreadGroup,
+  type Execution,
+  type Issue,
+  type OpenSecondState,
+  type RoomRow,
+  type RunnerSession,
+  type SuperviseWorkState,
+} from "@/api";
 import { parseInstant } from "@/format/time";
 import { hasActiveRun, hasActiveRunner, planComplete, threadState } from "@/features/tasks/threadState";
 
@@ -30,6 +40,11 @@ export interface AgentWork {
   place: string | null;
   since: Date | null;
   updated: Date | null;
+  workState?: SuperviseWorkState | null;
+  threadGroup?: CanonicalThreadGroup | null;
+  surface?: AttentionSurface | null;
+  drawerLead?: string | null;
+  statusSummary?: string | null;
 }
 
 /** How long a task closed as done stays, as just finished. */
@@ -222,6 +237,11 @@ function fromServer(state: OpenSecondState, executions: readonly Execution[]): A
       place: text(e.place),
       since: parseInstant(e.since ?? null),
       updated: parseInstant(e.updated),
+      workState: e.workState ?? null,
+      threadGroup: e.threadGroup ?? null,
+      surface: e.surface ?? null,
+      drawerLead: text(e.drawerLead),
+      statusSummary: text(e.statusSummary),
     };
   });
 }

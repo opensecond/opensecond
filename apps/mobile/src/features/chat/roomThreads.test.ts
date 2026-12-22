@@ -262,6 +262,63 @@ describe("the Threads page's list", () => {
     expect(live.find((t) => t.id === "session:r-2")!.line).toBe("Editing · MacBook Pro");
   });
 
+  it("trusts canonical server threadGroup, surface, drawerLead, and statusSummary over local heuristics", () => {
+    const canonicalExec = {
+      id: "task:42",
+      policy: "coding",
+      state: "finished",
+      task: 42,
+      room: 5,
+      title: "Canonical task",
+      updated: "2026-12-09T11:00:00Z",
+      threadGroup: "working",
+      surface: "team_drawer",
+      drawerLead: "eng-lead",
+      statusSummary: "Server-computed live line",
+    };
+    const canonicalIssue = issue(42, {
+      status: "done",
+      live: {
+        state: "done",
+        alarm: false,
+        threadGroup: "working",
+        surface: "team_drawer",
+        drawerLead: "eng-lead",
+        statusSummary: "Server-computed live line",
+      },
+    });
+    const canonicalAnchor = thread(43, 44, {
+      status: "todo",
+      replies: 5,
+      threadGroup: "waiting",
+      surface: "needs_you",
+      statusSummary: "Approve anchor action",
+    });
+    const listed = listedThreads(
+      {
+        rooms: [room(5), room(44, { parent: 5, task: 43 })],
+        issues: [canonicalIssue],
+        taskThreads: [canonicalAnchor],
+        executions: [canonicalExec],
+      } as unknown as OpenSecondState,
+      5,
+      now,
+    );
+    const byId = Object.fromEntries(listed.map((t) => [t.id, t]));
+    expect(byId["task:42"]).toMatchObject({
+      group: "working",
+      surface: "team_drawer",
+      drawerLead: "eng-lead",
+      line: "Server-computed live line",
+    });
+    expect(roomThreadSummary(byId["task:42"]!)).toBe("Server-computed live line");
+    expect(byId["task:43"]).toMatchObject({
+      group: "waiting",
+      surface: "needs_you",
+      line: "Approve anchor action",
+    });
+  });
+
   it("leaves your own waiting task at rest: only the assistant's waits on you", () => {
     const own = {
       ...state,

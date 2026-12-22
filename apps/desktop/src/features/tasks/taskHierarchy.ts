@@ -320,12 +320,22 @@ export function applyTaskLiveOverlay(issue: Issue, evt?: TaskLiveEvent | null): 
 
   const prevLive = issue.live;
   const isRunning = evt.state === "running";
+  const stateChanged = evt.status !== issue.status || evt.state !== prevLive?.state;
+  const pickCanonical = <T>(incoming: T | null | undefined, prev: T | null | undefined): T | null =>
+    incoming !== undefined ? incoming : stateChanged ? null : (prev ?? null);
   const nextLive: TaskLive = {
     ...(prevLive ?? { alarm: false }),
     state: evt.state,
     alarm: prevLive?.alarm ?? false,
     doing: evt.doing !== undefined ? evt.doing : isRunning ? (prevLive?.doing ?? null) : null,
     idle: evt.idle !== undefined ? evt.idle : isRunning ? null : (prevLive?.idle ?? null),
+    workState: pickCanonical(evt.workState, prevLive?.workState),
+    threadState: pickCanonical(evt.threadState, prevLive?.threadState),
+    threadGroup: pickCanonical(evt.threadGroup, prevLive?.threadGroup),
+    surface: pickCanonical(evt.surface, prevLive?.surface),
+    drawerLead: pickCanonical(evt.drawerLead, prevLive?.drawerLead),
+    statusLabel: pickCanonical(evt.statusLabel, prevLive?.statusLabel),
+    statusSummary: pickCanonical(evt.statusSummary, prevLive?.statusSummary),
   };
 
   const nextPlan =

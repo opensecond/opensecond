@@ -1,5 +1,15 @@
 import { useMemo } from "react";
-import type { AnchorThread, Execution, Issue, RoomRow, RunnerSession, TaskLiveEvent } from "@/api/types.ts";
+import type {
+  AnchorThread,
+  AttentionSurface,
+  CanonicalThreadGroup,
+  Execution,
+  Issue,
+  RoomRow,
+  RunnerSession,
+  SuperviseWorkState,
+  TaskLiveEvent,
+} from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
 import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
 import { hasActiveRun, hasActiveRunner, threadState } from "@/features/tasks/threadState.ts";
@@ -41,6 +51,11 @@ export interface LiveAgentWorkItem {
   place: string | null;
   since: string | null;
   updated: string;
+  workState?: SuperviseWorkState | null;
+  threadGroup?: CanonicalThreadGroup | null;
+  surface?: AttentionSurface | null;
+  drawerLead?: string | null;
+  statusSummary?: string | null;
 }
 
 /** A room's island shows the same items as the pill, only its own. */
@@ -263,6 +278,9 @@ function fromServer(input: LiveWorkInput, executions: readonly Execution[]): Liv
           : evt.state === "running"
             ? "running"
             : listed;
+    const stateChanged = Boolean(fresh && state !== listed);
+    const pick = <T>(incoming: T | null | undefined, prev: T | null | undefined): T | null =>
+      fresh && incoming !== undefined ? incoming : stateChanged ? null : (prev ?? null);
     return withState({
       id: e.id,
       taskId: e.task ?? null,
@@ -278,6 +296,11 @@ function fromServer(input: LiveWorkInput, executions: readonly Execution[]): Liv
       place: text(e.place),
       since: e.since ?? null,
       updated: e.updated,
+      workState: pick(evt?.workState, e.workState),
+      threadGroup: pick(evt?.threadGroup, e.threadGroup),
+      surface: pick(evt?.surface, e.surface),
+      drawerLead: text(pick(evt?.drawerLead, e.drawerLead)),
+      statusSummary: text(pick(evt?.statusSummary, e.statusSummary)),
     });
   });
 }
