@@ -16,6 +16,93 @@ export function resolveThreadRoom(state: OpenSecondState | undefined, taskId: nu
 export interface OpenRoomOptions {
   /** Push a new Chat entry onto the stack so left-edge swipe returns to the previous room. */
   push?: boolean;
+  /** Keep the raw session transcript view instead of redirecting to its linked thread. */
+  transcript?: boolean;
+}
+
+/**
+ * Resolves the linked thread room (and optional task id) for a runner/worker session id
+ * from explicit session metadata or cached state (`sessions`, `mySessions`, `executions`, `issues`).
+ */
+export function resolveSessionThread(
+  state: OpenSecondState | undefined,
+  sessionId: string,
+  explicit?: { threadRoom?: number | null; tasks?: readonly number[] | null },
+): { threadRoom: number | null; taskId: number | null } {
+  if (explicit?.threadRoom != null) {
+    return { threadRoom: explicit.threadRoom, taskId: explicit.tasks?.[0] ?? null };
+  }
+  const all = [...(state?.sessions ?? []), ...(state?.mySessions ?? [])];
+  const matchedSession = all.find((s) => s.id === sessionId);
+  if (matchedSession) {
+    const taskId = matchedSession.tasks?.[0] ?? explicit?.tasks?.[0] ?? null;
+    if (matchedSession.threadRoom != null) return { threadRoom: matchedSession.threadRoom, taskId };
+    if (taskId != null) return { threadRoom: resolveThreadRoom(state, taskId), taskId };
+  }
+  const explicitTask = explicit?.tasks?.[0] ?? null;
+  if (explicitTask != null) {
+    return { threadRoom: resolveThreadRoom(state, explicitTask), taskId: explicitTask };
+  }
+  const matchedExec = state?.executions?.find((e) => e.session === sessionId);
+  if (matchedExec?.task != null) {
+    return { threadRoom: resolveThreadRoom(state, matchedExec.task), taskId: matchedExec.task };
+  }
+  const matchedIssue = state?.issues?.find((i) => i.live?.run?.session === sessionId);
+  if (matchedIssue) {
+    return { threadRoom: resolveThreadRoom(state, matchedIssue.id, matchedIssue.threadRoom), taskId: matchedIssue.id };
+  }
+  return { threadRoom: null, taskId: null };
+}
+
+/**
+ * Opens a session via its unified Thread room whenever one exists, falling back to its Task
+ * or the raw Session screen only when no linked thread room is available.
+ */
+export function openSessionThread(
+  navigation: ThreadNavigator,
+  setRoom: (room: number) => void,
+  session: { id: string; title?: string; threadRoom?: number | null; tasks?: readonly number[] | null },
+  state: OpenSecondState | undefined,
+  options?: OpenRoomOptions,
+): void {
+  const resolved = resolveSessionThread(state, session.id, { threadRoom: session.threadRoom, tasks: session.tasks });
+  if (resolved.threadRoom != null) {
+    openRoom(navigation, setRoom, resolved.threadRoom, options);
+    return;
+  }
+  if (resolved.taskId != null && !options?.transcript) {
+    openTask(navigation, setRoom, resolved.taskId, null, options);
+    return;
+  }
+  navigation.navigate("Session", {
+    id: session.id,
+    ...(session.title ? { title: session.title } : {}),
+    ...(options?.transcript ? { transcript: true } : {}),
+  });
+}
+
+/**
+ * Opens a room's live thread: jumps straight into its thread conversation room when known,
+ * falls back to the Task page only when no thread room exists, or opens a standalone Session.
+ */
+export function openRoomThread(
+  navigation: ThreadNavigator,
+  setRoom: (room: number) => void,
+  thread: { id: string; task: number | null; session: string | null; title: string; threadRoom?: number | null },
+  state: OpenSecondState | undefined,
+  options?: OpenRoomOptions,
+): void {
+  if (thread.task != null && thread.id.startsWith("task:")) {
+    openTask(navigation, setRoom, thread.task, thread.threadRoom ?? resolveThreadRoom(state, thread.task), options);
+    return;
+  }
+  if (thread.session) {
+    openSessionThread(navigation, setRoom, { id: thread.session, title: thread.title, threadRoom: thread.threadRoom }, state, options);
+    return;
+  }
+  if (thread.threadRoom != null) {
+    openRoom(navigation, setRoom, thread.threadRoom, options);
+  }
 }
 
 /**
@@ -65,24 +152,4 @@ export interface ThreadNavigator extends RoomNavigator {
   navigate(screen: "Chat", params: NonNullable<RootStackParamList["Chat"]>): void;
   navigate(screen: "Task", params: RootStackParamList["Task"]): void;
   navigate(screen: "Session", params: RootStackParamList["Session"]): void;
-}
-
-/**
- * Opens a room's live thread: jumps straight into its thread conversation room when known,
- * falls back to the Task page only when no thread room exists, or opens a standalone Session.
- */
-export function openRoomThread(
-  navigation: ThreadNavigator,
-  setRoom: (room: number) => void,
-  thread: { id: string; task: number | null; session: string | null; title: string; threadRoom?: number | null },
-  state: OpenSecondState | undefined,
-  options?: OpenRoomOptions,
-): void {
-  if (thread.task != null && thread.id.startsWith("task:")) {
-    openTask(navigation, setRoom, thread.task, thread.threadRoom ?? resolveThreadRoom(state, thread.task), options);
-    return;
-  }
-  if (thread.session) {
-    navigation.navigate("Session", { id: thread.session, title: thread.title });
-  }
 }

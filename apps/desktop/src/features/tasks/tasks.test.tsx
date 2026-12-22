@@ -11,6 +11,7 @@ import { TaskDetailPage } from "./TaskDetailPage.tsx";
 import { TaskPlanChecklist } from "./TaskPlanChecklist.tsx";
 import { TasksPage } from "./TasksPage.tsx";
 import { LiveAgentPill } from "@/features/shell/LiveAgentPill.tsx";
+import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { agentTaskRoomId, collectLiveAgentWork, collectRoomAgentThreads, livePillLabel } from "@/features/shell/liveAgentWork.ts";
 import { bucketPersonalTasks, deadlineLabel, deadlineTone, effortOf, nextMonday, openPersonalTasks } from "./personalTasks.ts";
 import { TaskLauncherHost } from "./TaskLauncherHost.tsx";
@@ -451,7 +452,10 @@ describe("Task creation assignment, immediate kickoff, live Working SSE & idle d
 
     fireEvent.click(screen.getByTestId("live-agent-pill"));
     fireEvent.click(await screen.findByTestId("live-work-task:960"));
-    expect(store.getState().route).toEqual({ kind: "task", taskId: 960 });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[2]?.activeThreadId).toBe("task:960");
+    expect(store.getState().route).toEqual({ kind: "room", roomId: 2 });
+    resetRoomSidebar();
   });
 
   it("TaskDetailPage renders idle diagnostics, direct Setup/Claude/brief actions, and live Working SSE banner", async () => {

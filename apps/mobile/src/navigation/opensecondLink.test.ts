@@ -3,6 +3,7 @@ import { opensecondLink, isSsoCallbackUrl, SSO_REDIRECT_URL } from "./opensecond
 
 describe("opensecondLink", () => {
   it("reads the app's own links", () => {
+    expect(opensecondLink("opensecond://thread/77")).toEqual({ screen: "Thread", room: 77 });
     expect(opensecondLink("opensecond://task/3744")).toEqual({ screen: "Task", id: 3744 });
     expect(opensecondLink("opensecond://project/4")).toEqual({ screen: "Project", id: 4 });
     expect(opensecondLink("opensecond://session/r-ab%3A1")).toEqual({ screen: "Session", id: "r-ab:1" });

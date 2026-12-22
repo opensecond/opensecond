@@ -17,6 +17,7 @@ import { PREVIEW_BRANCHES, PREVIEW_FOLDERS, PREVIEW_FOLDER_LISTING, fireAndForge
 import { loadPicker, usePicker } from "@/features/providers/pickerStore.ts";
 import { findModel, modelChoices, reasoningOf } from "@/features/providers/providerModel.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 
 const EMPTY_BRANCHES: Branches = { repo: "", current: "", branches: [] };
 
@@ -204,6 +205,8 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
     setStarting(true);
     try {
       let openTask: number | null = taskId ?? null;
+      let startedSessionId: string | null = null;
+      const targetRoomId = Number.parseInt(roomId, 10) || 1;
       if (client) {
         const res = await client.startSession({
           machine,
@@ -215,17 +218,24 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
           title: cleanTitle,
           ...(useWorktree && selectedBranch ? { worktree: { branch: selectedBranch } } : {}),
         });
+        startedSessionId = res.id;
         if (taskId) {
           await client.moveSessionToTask(res.id, taskId);
         } else {
-          const tracked = await client.trackSession(res.id, { room: Number.parseInt(roomId, 10) || 1, title: cleanTitle });
+          const tracked = await client.trackSession(res.id, { room: targetRoomId, title: cleanTitle });
           openTask = tracked.task;
         }
         await store.getState().refreshRoomState();
       }
       pushToast({ tone: "success", title: "Running on device", description: cleanTitle });
       onOpenChange(false);
-      store.getState().navigate(openTask ? { kind: "task", taskId: openTask } : { kind: "tasks" });
+      if (openTask) {
+        openThreadInPane(store, { kind: "task", taskId: openTask, roomId: targetRoomId });
+      } else if (startedSessionId) {
+        openThreadInPane(store, { kind: "session", sessionId: startedSessionId, roomId: targetRoomId });
+      } else {
+        store.getState().navigate({ kind: "room", roomId: targetRoomId });
+      }
       setPrompt("");
       setTitle("");
     } catch (err: unknown) {

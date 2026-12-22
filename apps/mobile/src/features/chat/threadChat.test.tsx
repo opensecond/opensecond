@@ -90,6 +90,7 @@ vi.mock("@/state/queries", () => {
     useRoomLive: vi.fn(),
     useRoomOpenRefresh: vi.fn(),
     useSetRoomTarget: change,
+    useTask: () => ({ data: undefined, isLoading: false, refetch: vi.fn() }),
   };
 });
 vi.mock("@/services", () => ({
@@ -126,6 +127,12 @@ vi.mock("./PinnedMessagesBar", () => ({ PinnedMessagesBar: piece("PinnedMessages
 vi.mock("./PinnedMessagesSheet", () => ({ PinnedMessagesSheet: () => null }));
 vi.mock("./QueuedTray", () => ({ QueuedTray: piece("QueuedTray") }));
 vi.mock("./QuoteSelectionSheet", () => ({ QuoteSelectionSheet: () => null }));
+vi.mock("./ThreadPillBar", () => ({ ThreadPillBar: piece("ThreadPillBar") }));
+vi.mock("./ThreadSecondScreenSheets", () => ({
+  ThreadPlanSheet: piece("ThreadPlanSheet"),
+  ThreadOutputsDetailsSheet: piece("ThreadOutputsDetailsSheet"),
+  ThreadDecisionInline: piece("ThreadDecisionInline"),
+}));
 vi.mock("./ThreadsView", () => ({ ThreadsView: () => null }));
 vi.mock("./useSeen", () => ({ useSeen: vi.fn() }));
 
@@ -189,48 +196,73 @@ describe("an open thread's conversation", () => {
     goBack.mockClear();
   });
 
-  it("holds the messages, the three-control bar and the message box, with no plan pinned over the chat", () => {
-    const { html, pieces } = open();
-    expect(pieces).toEqual(["MessageList", "ChatTitle", "Composer"]);
-    // Nothing else floats under the top bar.
-    expect(html).not.toContain("&quot;zIndex&quot;:31");
+  it("holds the messages, the three-control bar, the compact pill bar and the message box", () => {
+    const { pieces } = open();
+    expect(pieces).toEqual(["MessageList", "ChatTitle", "ThreadPillBar", "Composer", "ThreadPlanSheet", "ThreadOutputsDetailsSheet"]);
     expect(topBar().left).toMatchObject({ kind: "threadBack", label: "Launch" });
     expect(topBar().right).toEqual({ kind: "menu", waiting: false });
     topBar().onBack();
     expect(navigate).toHaveBeenCalledWith("Chat", { room: 2 });
   });
 
-  it("starts the messages right below the top bar and its veil's fade", () => {
+  it("starts the messages right below the top bar, compact pill bar, and its veil's fade", () => {
     open();
-    expect(listTop()).toBe(UNDER_BAR + 20);
-    expect(topBar().below).toBe(4);
+    expect(listTop()).toBe(UNDER_BAR + 38 + 20);
+    expect(topBar().below).toBe(38 + 4);
   });
 
-  it("moves them down only for messages pinned in the thread", () => {
-    const { html, pieces } = open({ pinned: [{ id: 5, text: "Ship on Tuesday", mine: true }] as unknown as PinnedMessage[] });
-    expect(pieces).toEqual(["MessageList", "ChatTitle", "PinnedMessagesBar", "Composer"]);
-    expect(html).toContain(`&quot;top&quot;:${UNDER_BAR}`);
-    expect(listTop()).toBe(UNDER_BAR + 36 + 20);
+  it("moves them down further for messages pinned in the thread", () => {
+    const { pieces } = open({ pinned: [{ id: 5, text: "Ship on Tuesday", mine: true }] as unknown as PinnedMessage[] });
+    expect(pieces).toEqual([
+      "MessageList",
+      "ChatTitle",
+      "ThreadPillBar",
+      "PinnedMessagesBar",
+      "Composer",
+      "ThreadPlanSheet",
+      "ThreadOutputsDetailsSheet",
+    ]);
+    expect(listTop()).toBe(UNDER_BAR + 38 + 36 + 20);
   });
 
-  it("opens the task's details from the title", () => {
+  it("opens the in-place outputs sheet from the title instead of bouncing to TaskScreen", () => {
     open();
     drawn<{ onPress: () => void }>("ChatTitle").onPress();
-    expect(navigate).toHaveBeenCalledExactlyOnceWith("Task", { id: 12, details: true });
+    expect(navigate).not.toHaveBeenCalledWith("Task", expect.anything());
   });
 
-  it("opens the task's details from the thread's menu, its first row", () => {
+  it("opens in-place Plan and Outputs sheets from the thread's menu without bouncing to TaskScreen", () => {
     open();
     const { menu, onMenu } = topBar();
-    expect(menu[0]).toMatchObject({ id: "task", label: "Task details & plan" });
-    onMenu("task");
-    expect(navigate).toHaveBeenCalledExactlyOnceWith("Task", { id: 12, details: true });
+    expect(menu[0]).toMatchObject({ id: "plan", label: "Plan & progress" });
+    expect(menu[1]).toMatchObject({ id: "details", label: "Outputs & details" });
+    onMenu("plan");
+    onMenu("details");
+    expect(navigate).not.toHaveBeenCalledWith("Task", expect.anything());
   });
 
-  it("dots the menu and says so in its row while the task waits on your answer", () => {
-    open({ asks: true });
+  it("dots the menu, shows inline decision card, and labels its row while waiting on your answer", () => {
+    const { pieces } = open({ asks: true });
     expect(topBar().right.waiting).toBe(true);
-    expect(topBar().menu[0]!.label).toBe("Task details & plan · waits on you");
+    expect(topBar().menu[0]!.label).toBe("Plan & progress · waits on you");
+    // Decision card mounts when issue carries a decision.
+    shown.state = {
+      room: 40,
+      thread,
+      rooms: [],
+      pinned: [],
+      issues: [{ ...issue, status: "waiting", decision: { question: "Ship?", options: ["Yes", "No"] } }],
+    } as unknown as OpenSecondState;
+    const html2 = renderToStaticMarkup(
+      <ChatScreen
+        {...({
+          route: { params: { room: 40 } },
+          navigation: { navigate, goBack, setOptions: vi.fn(), setParams: vi.fn() },
+        } as unknown as Parameters<typeof ChatScreen>[0])}
+      />,
+    );
+    expect(html2).toContain('data-piece="ThreadDecisionInline"');
+    expect(pieces).toContain("ThreadPillBar");
   });
 
   it("keeps Stop in the message box while the thread's turn runs", () => {

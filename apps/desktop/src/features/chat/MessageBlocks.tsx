@@ -19,6 +19,7 @@ import { SecondOpinionCard, type SecondOpinionBlock } from "./multiAgent/SecondO
 import { markForConnector } from "@/features/connections/connectorMarks.ts";
 import { QrMatrixSvg } from "@/features/settings/QrMatrixSvg.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { openThreadInPane } from "./sidebar/openThread.ts";
 
 const CARD = "overflow-hidden rounded-[var(--eh-radius-lg)] border border-[var(--eh-border)] bg-[var(--eh-card-bg)]";
 const PILL_BTN =
@@ -586,18 +587,19 @@ function PhonePairQrCard({
   );
 }
 
-function HowTasksWorkCard({ block, onNavigate }: { block: HowTasksWorkBlock; onNavigate: (route: DesktopRoute) => void }) {
+function HowTasksWorkCard({ block, roomId }: { block: HowTasksWorkBlock; roomId: number }) {
+  const store = useWorkspaceStoreApi();
   return (
     <div data-testid="message-block-how-tasks-work" className={CARD}>
       <div className="flex items-center justify-between gap-2 border-b border-[var(--eh-border-subtle)] px-4 py-3">
-        <b className="text-list font-semibold text-[var(--eh-text)]">How tasks work</b>
+        <b className="text-list font-semibold text-[var(--eh-text)]">How threads work</b>
         {typeof block.taskId === "number" && (
           <button
             type="button"
-            onClick={() => onNavigate({ kind: "task", taskId: block.taskId! })}
+            onClick={() => openThreadInPane(store, { kind: "task", taskId: block.taskId!, roomId })}
             className="text-caption text-[var(--eh-text-muted)] underline hover:text-[var(--eh-text)]"
           >
-            {block.taskTitle || `Task #${block.taskId}`}
+            {block.taskTitle || `Thread #${block.taskId}`}
           </button>
         )}
       </div>
@@ -652,7 +654,7 @@ export function MessageBlocks({ blocks, roomId, onNavigate, onOpenExternal }: Me
               />
             );
           case "how_tasks_work":
-            return <HowTasksWorkCard key={`${block.kind}-${idx}`} block={block.payload as HowTasksWorkBlock} onNavigate={onNavigate} />;
+            return <HowTasksWorkCard key={`${block.kind}-${idx}`} block={block.payload as HowTasksWorkBlock} roomId={roomId} />;
           case "account_picker":
             return <AccountPickerCard key={`${block.kind}-${idx}`} block={block.payload as AccountPickerBlock} />;
           case "second_opinion":

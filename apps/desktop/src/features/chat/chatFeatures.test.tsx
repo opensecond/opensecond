@@ -15,6 +15,7 @@ import { TextPacer, chronicleHeaderLabel } from "./pacer.ts";
 import { normalizeQuoteExcerpt, readDomMessageSelection, REPLY_QUOTE_MAX } from "./quoteSelection.ts";
 import { QueuedMessagesTray } from "./QueuedMessagesTray.tsx";
 import { RuntimeCapsule } from "./RuntimeCapsule.tsx";
+import { resetRoomSidebar, roomSidebarStore } from "./sidebar/roomSidebarStore.ts";
 import { resetPickerStore } from "@/features/providers/pickerStore.ts";
 import { resetProvidersStore } from "@/features/providers/providersStore.ts";
 import { taskKey } from "@/api/wire.ts";
@@ -25,6 +26,7 @@ afterEach(() => {
   cleanup();
   resetPickerStore();
   resetProvidersStore();
+  resetRoomSidebar();
   vi.unstubAllGlobals();
   window.getSelection()?.removeAllRanges();
 });
@@ -658,7 +660,7 @@ describe("QueuedMessagesTray standalone", () => {
     store.getState().dispose();
   });
 
-  it("navigates to TaskDetailPage when clicking inline task references in user/assistant bubbles and LiveTurnView", () => {
+  it("opens unified ThreadPane when clicking inline task references in user/assistant bubbles and LiveTurnView", () => {
     const store = createWorkspaceStore({ demoMode: null });
     const baseState: OpenSecondState = store.getState().state!;
     const key204 = taskKey(204);
@@ -757,17 +759,20 @@ describe("QueuedMessagesTray standalone", () => {
     expect(refs204).toHaveLength(3);
     for (const el of refs204) {
       expect(el).toHaveAttribute("title", "Verify SSE handoff");
+      resetRoomSidebar();
       fireEvent.click(el);
+      expect(roomSidebarStore.getState().open).toBe(true);
+      expect(roomSidebarStore.getState().rooms[1]?.activeThreadId).toBe("task:204");
     }
 
     const ref305 = screen.getByTestId("task-ref-305");
     expect(ref305).toHaveAttribute("title", "Legacy follow-up");
+    resetRoomSidebar();
     fireEvent.click(ref305);
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[1]?.activeThreadId).toBe("task:305");
 
-    expect(onNavigate).toHaveBeenNthCalledWith(1, { kind: "task", taskId: 204 });
-    expect(onNavigate).toHaveBeenNthCalledWith(2, { kind: "task", taskId: 204 });
-    expect(onNavigate).toHaveBeenNthCalledWith(3, { kind: "task", taskId: 204 });
-    expect(onNavigate).toHaveBeenNthCalledWith(4, { kind: "task", taskId: 305 });
+    expect(onNavigate).not.toHaveBeenCalled();
     expect(onOpenExternal).not.toHaveBeenCalled();
   });
 
@@ -821,7 +826,9 @@ describe("QueuedMessagesTray standalone", () => {
     expect(pill).toHaveAccessibleName("Verify SSE handoff: Working, 2 of 5 steps. Open thread");
     expect(pill).not.toHaveTextContent("E-204");
     fireEvent.click(pill);
-    expect(onNavigate).toHaveBeenCalledWith({ kind: "task", taskId: 204 });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[1]?.activeThreadId).toBe("task:204");
+    expect(onNavigate).not.toHaveBeenCalled();
 
     // BranchTaskDialog live submit navigates to the created task view
     const liveStore = createWorkspaceStore({ demoMode: null });

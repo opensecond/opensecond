@@ -32,6 +32,8 @@ import {
 } from "./roomSidebarStore.ts";
 import { collectChannelOutputs, formatRelativeAgo, type ChannelOutputItem, type ChannelThreadItem } from "./threadModel.ts";
 
+const FAINT_ICON_CLS = "h-4 w-4 shrink-0 text-[var(--eh-text-faint)]";
+const EMPTY_LIST_CLS = "text-list text-[var(--eh-text-faint)]";
 const EMPTY_MESSAGES: readonly ChatMsg[] = [];
 const EMPTY_PINNED: readonly PinnedMessage[] = [];
 
@@ -67,6 +69,8 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
   const edits = useRoomPreviewEdits(roomId);
   const scopeActions = useScopeActions();
   const { pushToast } = useToast();
+  const toastErr = (title: string, err: unknown, fallback = "Error") =>
+    pushToast({ title, description: err instanceof Error ? err.message : fallback, tone: "danger" });
 
   const isPreview = connectionMode === "preview";
   const isDemo = isPreview && isRightSidebarDemo(demoVariant);
@@ -307,7 +311,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
       setEditingCard(false);
       pushToast({ title: "Instructions saved", tone: "success" });
     } catch (err) {
-      pushToast({ title: "Could not save instructions", description: err instanceof Error ? err.message : "Error", tone: "danger" });
+      toastErr("Could not save instructions", err);
     } finally {
       setSavingCard(false);
     }
@@ -352,7 +356,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
         }
         pushToast({ title: "Pinned file", description: uploaded.name, tone: "success" });
       } catch (err) {
-        pushToast({ title: "Could not pin file", description: err instanceof Error ? err.message : file.name, tone: "danger" });
+        toastErr("Could not pin file", err, file.name);
       }
     }
   };
@@ -390,7 +394,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
       setEditingTarget(false);
       pushToast({ title: "Workspace updated", tone: "success" });
     } catch (err) {
-      pushToast({ title: "Could not update workspace", description: err instanceof Error ? err.message : "Error", tone: "danger" });
+      toastErr("Could not update workspace", err);
     } finally {
       setSavingTarget(false);
     }
@@ -430,7 +434,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
       setAddingFact(false);
       pushToast({ title: "Saved to memory", tone: "success" });
     } catch (err) {
-      pushToast({ title: "Could not save memory", description: err instanceof Error ? err.message : "Error", tone: "danger" });
+      toastErr("Could not save memory", err);
     } finally {
       setSavingFact(false);
     }
@@ -456,7 +460,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
       if (fresh && Array.isArray(fresh.facts)) setFetchedFacts(fresh.facts);
       pushToast({ title: "Forgot memory item", tone: "info" });
     } catch (err) {
-      pushToast({ title: "Could not forget memory", description: err instanceof Error ? err.message : "Error", tone: "danger" });
+      toastErr("Could not forget memory", err);
     } finally {
       setForgettingId(null);
     }
@@ -492,7 +496,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
       if (fresh && Array.isArray(fresh.notes)) setFetchedNotes(fresh.notes);
       setNoteDraft("");
     } catch (err) {
-      pushToast({ title: "Could not save note", description: err instanceof Error ? err.message : "Error", tone: "danger" });
+      toastErr("Could not save note", err);
     } finally {
       setSavingNote(false);
     }
@@ -548,7 +552,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
       else setFetchedLinks((prev) => [...(prev ?? []), res.link]);
       setShowLinkEditor(false);
     } catch (err) {
-      pushToast({ title: "Could not link channel", description: err instanceof Error ? err.message : "Error", tone: "danger" });
+      toastErr("Could not link channel", err);
     } finally {
       setSavingLink(false);
     }
@@ -675,19 +679,19 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
               }}
             />
             {demoPins.length === 0 && pinnedUploads.length === 0 && messagePinnedFiles.length === 0 ? (
-              <p className="text-list text-[var(--eh-text-faint)]">{dragOverPin ? "Drop to pin it here" : "Drag a file here to pin it"}</p>
+              <p className={EMPTY_LIST_CLS}>{dragOverPin ? "Drop to pin it here" : "Drag a file here to pin it"}</p>
             ) : (
               <div className="flex flex-col">
                 {demoPins.map((pin) => (
                   <div key={pin.id} className={lineCls}>
-                    <Icon name="file-text" className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+                    <Icon name="file-text" className={FAINT_ICON_CLS} aria-hidden="true" />
                     <span className="min-w-0 truncate">{pin.name}</span>
                     {pin.meta && <span className="ml-auto shrink-0 text-meta text-[var(--eh-text-faint)]">{pin.meta}</span>}
                   </div>
                 ))}
                 {pinnedUploads.map((item) => (
                   <div key={item.id} className={cn(lineCls, "group")}>
-                    <Icon name="file-text" className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+                    <Icon name="file-text" className={FAINT_ICON_CLS} aria-hidden="true" />
                     <button
                       type="button"
                       onClick={() => store.getState().openFileViewer(item.file, "modal")}
@@ -712,7 +716,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
                 ))}
                 {messagePinnedFiles.map((pin) => (
                   <div key={pin.id} className={cn(lineCls, "group")}>
-                    <Icon name="file-text" className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+                    <Icon name="file-text" className={FAINT_ICON_CLS} aria-hidden="true" />
                     <button
                       type="button"
                       onClick={() => pin.file && store.getState().openFileViewer(pin.file, "modal")}
@@ -752,7 +756,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
               }}
               className="flex min-w-0 flex-1 items-center gap-[11px] text-left"
             >
-              <Icon name="folder" className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+              <Icon name="folder" className={FAINT_ICON_CLS} aria-hidden="true" />
               <span className="min-w-0 leading-[1.4]">
                 <span className="block truncate text-body font-semibold text-[var(--eh-text)]">{workspaceMeta.folder}</span>
                 <span className="block truncate text-meta text-[var(--eh-text-faint)]">
@@ -866,7 +870,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
           )}
 
           {facts.length === 0 ? (
-            <p className="text-list text-[var(--eh-text-faint)]">Nothing remembered here yet.</p>
+            <p className={EMPTY_LIST_CLS}>Nothing remembered here yet.</p>
           ) : (
             <div className="flex flex-col">
               {facts.map((fact) => (
@@ -964,7 +968,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
           </div>
 
           {outputs.length === 0 ? (
-            <p className="text-list text-[var(--eh-text-faint)]">No files yet.</p>
+            <p className={EMPTY_LIST_CLS}>No files yet.</p>
           ) : (
             <div className="flex flex-col">
               {shownOutputs.map((item) => (
@@ -975,7 +979,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
                   onClick={() => handleOpenOutput(item)}
                   className={cn(lineCls, "w-full text-left hover:underline")}
                 >
-                  <Icon name={outputIcon(item.kind)} className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+                  <Icon name={outputIcon(item.kind)} className={FAINT_ICON_CLS} aria-hidden="true" />
                   <span className="min-w-0 truncate">{item.title}</span>
                   {item.timeLabel && (
                     <span className="ml-auto shrink-0 text-meta tabular-nums text-[var(--eh-text-faint)]">{item.timeLabel}</span>
@@ -995,7 +999,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
             </button>
           </div>
           {rosterSummary.length === 0 ? (
-            <p className="text-list text-[var(--eh-text-faint)]">Only the Lead works here.</p>
+            <p className={EMPTY_LIST_CLS}>Only the Lead works here.</p>
           ) : (
             <div className="grid grid-cols-5 gap-y-3 text-center text-meta text-[var(--eh-text-muted)]">
               {rosterSummary.map((ag) => (
@@ -1043,7 +1047,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
                   onClick={() => store.getState().navigate({ kind: "room", roomId: l.peer })}
                   className={cn(lineCls, "text-left hover:underline")}
                 >
-                  <Icon name="link" className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+                  <Icon name="link" className={FAINT_ICON_CLS} aria-hidden="true" />
                   <span className="truncate">{l.note || `${l.direction === "incoming" ? "Reads from" : "Links to"} #${l.peerName}`}</span>
                 </button>
               ))}

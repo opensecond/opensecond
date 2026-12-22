@@ -1,6 +1,6 @@
 import { lazy, type ReactNode } from "react";
 import type { DesktopRoute } from "@/app/routes.ts";
-import { NeedsYouPage } from "@/features/needsYou/NeedsYouPage.tsx";
+const NeedsYouPage = lazy(() => import("@/features/needsYou/NeedsYouPage.tsx").then((m) => ({ default: m.NeedsYouPage })));
 
 const ApprovalDetailPage = lazy(() =>
   import("@/features/approvals/ApprovalDetailPage.tsx").then((m) => ({ default: m.ApprovalDetailPage })),

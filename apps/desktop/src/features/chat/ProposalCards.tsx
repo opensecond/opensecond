@@ -3,11 +3,12 @@ import type { ChatMsg, TaskProposal } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
 import { Button, Card, CardDescription, CardTitle, useToast } from "@/design-system/index.ts";
 import { useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { openThreadInPane } from "./sidebar/openThread.ts";
 
 export interface ProposalCardsProps {
   message: ChatMsg;
   roomId: number;
-  onNavigate: (route: DesktopRoute) => void;
+  onNavigate?: (route: DesktopRoute) => void;
 }
 
 /** A dev preview's answer to Start or Not now, after a beat (`?demo=proposals`). */
@@ -21,7 +22,7 @@ function previewSettle(p: TaskProposal, action: "start" | "dismiss"): Promise<Ta
 }
 
 /** The tasks the assistant proposed under an answer: Not now / Start, then Started · View thread or a muted Skipped line. */
-export function ProposalCards({ message, roomId, onNavigate }: ProposalCardsProps) {
+export function ProposalCards({ message, roomId }: ProposalCardsProps) {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
   const [busy, setBusy] = useState<string | null>(null);
@@ -57,7 +58,7 @@ export function ProposalCards({ message, roomId, onNavigate }: ProposalCardsProp
         ) : (
           <Card key={p.id} className="flex flex-col gap-0.5 px-3.5 py-2.5">
             <span className="text-micro font-medium uppercase tracking-wide text-[var(--eh-text-faint)]">
-              Proposed {p.kind === "routine" ? "routine" : "task"}
+              Proposed {p.kind === "routine" ? "routine" : "thread"}
             </span>
             <CardTitle className="truncate">{p.title}</CardTitle>
             <CardDescription className="truncate">{p.scope ?? p.summary}</CardDescription>
@@ -66,9 +67,18 @@ export function ProposalCards({ message, roomId, onNavigate }: ProposalCardsProp
                 variant="link"
                 size="sm"
                 className="self-start"
-                onClick={() => onNavigate({ kind: "room", roomId: p.threadRoom ?? roomId })}
+                onClick={() =>
+                  openThreadInPane(
+                    store,
+                    p.taskId != null
+                      ? { kind: "task", taskId: p.taskId, roomId }
+                      : p.threadRoom != null
+                        ? { kind: "threadRoom", threadRoomId: p.threadRoom, hostRoomId: roomId }
+                        : { kind: "thread", roomId, threadId: `room:${roomId}` },
+                  )
+                }
               >
-                Started{p.taskKey ? ` · ${p.taskKey}` : ""} · View thread →
+                Started · View thread →
               </Button>
             ) : (
               <div className="flex justify-end gap-1.5 pt-1">

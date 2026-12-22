@@ -6,8 +6,13 @@ import { ToastProvider, ThemeProvider } from "@/design-system/index.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { ProposalCards } from "./ProposalCards.tsx";
+import { resetRoomSidebar, roomSidebarStore } from "./sidebar/roomSidebarStore.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  resetRoomSidebar();
+});
 
 const proposals: TaskProposal[] = [
   { id: 1, kind: "task", title: "Tidy the notes", summary: "Group the fixes.", scope: "Docs only", state: "proposed" },
@@ -46,7 +51,7 @@ function setup() {
 describe("ProposalCards", () => {
   it("shows each proposal with its label, title, scope or summary, Not now and Start", () => {
     setup();
-    expect(screen.getByText("Proposed task")).toBeInTheDocument();
+    expect(screen.getByText("Proposed thread")).toBeInTheDocument();
     expect(screen.getByText("Proposed routine")).toBeInTheDocument();
     expect(screen.getByText("Docs only")).toBeInTheDocument();
     expect(screen.getByText("Look over the week.")).toBeInTheDocument();
@@ -54,14 +59,16 @@ describe("ProposalCards", () => {
     expect(screen.getAllByRole("button", { name: "Start" })).toHaveLength(2);
   });
 
-  it("starts in its room and morphs into Started · View thread; Not now folds to Skipped", async () => {
+  it("starts in its room and morphs into Started · View thread opening ThreadPane; Not now folds to Skipped", async () => {
     const { store, settleProposal, onNavigate, refresh } = setup();
     fireEvent.click(screen.getAllByRole("button", { name: "Start" })[0]!);
     await waitFor(() => expect(store.getState().roomMessages[3]![0]!.proposals![0]!.state).toBe("started"));
     expect(settleProposal).toHaveBeenCalledWith(3, 1, "start");
     refresh();
-    fireEvent.click(screen.getByRole("button", { name: /Started · E-42 · View thread/ }));
-    expect(onNavigate).toHaveBeenCalledWith({ kind: "room", roomId: 9 });
+    fireEvent.click(screen.getByRole("button", { name: /Started · View thread/ }));
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[3]?.activeThreadId).toBe("task:42");
+    expect(onNavigate).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     await waitFor(() => expect(store.getState().roomMessages[3]![0]!.proposals![1]!.state).toBe("dismissed"));

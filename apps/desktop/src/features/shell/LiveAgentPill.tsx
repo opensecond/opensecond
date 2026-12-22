@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CircularProgressRing, Icon, Popover, Tooltip, cn } from "@/design-system/index.ts";
 import { RoomIconBadge } from "@/features/notifications/RoomIconBadge.tsx";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { livePillLabel, useLiveAgentWork, type LiveAgentWorkItem } from "./liveAgentWork.ts";
 
@@ -80,8 +81,8 @@ function LiveWorkPopoverBody({ items, close }: { items: readonly LiveAgentWorkIt
 
   const open = (item: LiveAgentWorkItem) => {
     close();
-    if (item.taskId != null) store.getState().navigate({ kind: "task", taskId: item.taskId });
-    else if (item.sessionId) store.getState().navigate({ kind: "session", sessionId: item.sessionId });
+    if (item.taskId != null) openThreadInPane(store, { kind: "task", taskId: item.taskId, roomId: item.roomId });
+    else if (item.sessionId) openThreadInPane(store, { kind: "session", sessionId: item.sessionId, roomId: item.roomId });
     else store.getState().selectRoom(item.roomId);
   };
 

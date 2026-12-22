@@ -3,6 +3,7 @@ import type { Approval, ApprovalDecision } from "@/api/types.ts";
 import { Badge, Chip, EmptyState, Input, Section, SplitPane, Tab, TabList, Tabs, cn, useToast, Icon } from "@/design-system/index.ts";
 import { PREVIEW_APPROVALS, formatCurrency, formatRelativeTime, usePhase3Client } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { ApprovalDetailPanel, actionKindTone, approvalStateTone } from "./ApprovalDetailPanel.tsx";
 import { isFixedCoreAction, matchConnectionForApproval } from "./capabilityGate.ts";
 
@@ -335,7 +336,7 @@ export function ApprovalsPage({ agentId }: { agentId?: string }) {
                 submitting={submittingId === selectedApproval.id}
                 onDecide={(decision, reason) => handleDecide(selectedApproval, decision, reason)}
                 onWithdraw={(reason) => handleWithdraw(selectedApproval, reason)}
-                onOpenTask={(taskId) => store.getState().navigate({ kind: "task", taskId })}
+                onOpenTask={(taskId) => openThreadInPane(store, { kind: "task", taskId })}
                 onOpenConnection={() => store.getState().navigate({ kind: "connections" })}
               />
             ) : (

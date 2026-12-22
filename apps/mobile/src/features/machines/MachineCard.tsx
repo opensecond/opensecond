@@ -4,6 +4,9 @@ import { Pressable, StyleSheet, View } from "react-native";
 import type { ClaudeAccount, Machine, MachineThresholds } from "@/api";
 import { ProviderBadge } from "@/features/providers/ProviderBadge";
 import { useProviderBadges } from "@/features/providers/useProviderBadges";
+import { openSessionThread } from "@/navigation/openTask";
+import { prefsStore } from "@/services";
+import { useOpenSecondState } from "@/state/queries";
 import { useTheme, type Palette } from "@/theme";
 import { FoldRow, Icon, ProgressBar, Section, Text, type TextTone } from "@/ui";
 import {
@@ -297,6 +300,7 @@ function MeterView({ meter }: { meter: Meter }) {
 
 function Sessions({ machine }: { machine: Machine }) {
   const navigation = useNavigation();
+  const state = useOpenSecondState();
   const { colors, spacing } = useTheme();
   return (
     <View style={{ gap: spacing.xs, paddingTop: spacing.sm }}>
@@ -309,7 +313,9 @@ function Sessions({ machine }: { machine: Machine }) {
           <Pressable
             key={s.id}
             accessibilityRole="button"
-            onPress={() => navigation.navigate("Session", { id: s.id, title: row.title })}
+            onPress={() =>
+              openSessionThread(navigation, prefsStore.getState().setRoom, { id: s.id, title: row.title }, state.data, { push: true })
+            }
             style={({ pressed }) => [styles.header, { gap: spacing.sm, paddingVertical: spacing.xs, opacity: pressed ? 0.6 : 1 }]}
           >
             <View style={styles.grow}>

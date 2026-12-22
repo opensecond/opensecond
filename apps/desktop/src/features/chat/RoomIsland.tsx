@@ -4,6 +4,7 @@ import { fireAndForget } from "@/features/phase3Data.ts";
 import type { RoomAgentThread } from "@/features/shell/liveAgentWork.ts";
 import { useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { hideIsland, useRoomIsland } from "./roomIslandStore.ts";
+import { openThreadInPane } from "./sidebar/openThread.ts";
 
 /** The room canvas keeps this much room above its first message, so the island floats over empty space. */
 export const ROOM_ISLAND_CLEARANCE = 56;
@@ -65,9 +66,8 @@ export function RoomIsland({ roomId, roomName }: { roomId: number; roomName: str
   const more = threads.length - 1;
   const openThread = (thread: RoomAgentThread) => {
     setOpen(false);
-    const s = store.getState();
-    if (thread.taskId != null) s.navigate({ kind: "task", taskId: thread.taskId });
-    else if (thread.sessionId) s.navigate({ kind: "session", sessionId: thread.sessionId });
+    if (thread.taskId != null) openThreadInPane(store, { kind: "task", taskId: thread.taskId, roomId });
+    else if (thread.sessionId) openThreadInPane(store, { kind: "session", sessionId: thread.sessionId, roomId });
   };
   const hide = () => {
     setOpen(false);

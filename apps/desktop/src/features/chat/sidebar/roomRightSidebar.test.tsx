@@ -128,9 +128,17 @@ describe("Right Sidebar Threads tab (RC1) and resizing", () => {
     expect(sidebar).toHaveAttribute("data-mode", "thread");
     expect(sidebar).toHaveAttribute("data-width-px", "600");
 
-    // Expand toggle widens further
+    // Expand toggle widens to full width and hides resizer
     fireEvent.click(screen.getByTestId("sidebar-expand-toggle"));
-    expect(Number(sidebar.getAttribute("data-width-px"))).toBeGreaterThanOrEqual(600);
+    expect(Number(sidebar.getAttribute("data-width-px"))).toBeGreaterThanOrEqual(1000);
+    expect(screen.queryByTestId("room-right-sidebar-resizer")).not.toBeInTheDocument();
+    expect(screen.getByTestId("thread-pill-bar")).toBeInTheDocument();
+    expect(screen.getByTestId("thread-pill-outputs")).toBeInTheDocument();
+    expect(screen.getByTestId("thread-pill-details")).toBeInTheDocument();
+    // Menu removes legacy "Open full task page" escape hatch
+    fireEvent.click(screen.getByTestId("thread-menu-trigger"));
+    expect(screen.queryByRole("menuitem", { name: /Open full task page/i })).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
 
     // Back returns to Threads list at 440px
     fireEvent.click(screen.getByTestId("thread-back-btn"));

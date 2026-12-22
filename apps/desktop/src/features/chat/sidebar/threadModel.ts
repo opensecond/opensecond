@@ -5,6 +5,7 @@ import type {
   ChatMsg,
   Execution,
   Issue,
+  OpenSecondState,
   PinnedMessage,
   PlanStep,
   RoomRow,
@@ -14,6 +15,7 @@ import type {
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
 import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
 import { hasActiveRunner, threadState } from "@/features/tasks/threadState.ts";
+import { resolveTaskThreadRoomId } from "./openThread.ts";
 import type { RoomPreviewEdits, ThreadFilterMode } from "./roomSidebarStore.ts";
 
 export type ThreadGroupKey = "waiting" | "working" | "idle" | "resolved";
@@ -612,4 +614,71 @@ export function collectChannelOutputs(
     const bm = b.updatedAt ? Date.parse(b.updatedAt) : 0;
     return bm - am;
   });
+}
+
+function statusToGroup(raw: string | null | undefined): ThreadGroupKey {
+  const s = (raw ?? "").toLowerCase();
+  if (s === "waiting" || s === "asking") return "waiting";
+  if (s === "working" || s === "running" || s === "queued") return "working";
+  if (s === "done" || s === "completed" || s === "canceled" || s === "stopped" || s === "failed") return "resolved";
+  return "idle";
+}
+
+/** Synthesizes a minimal `ChannelThreadItem` stub so cross-room or archived threads mount and hydrate in `ThreadPane`. */
+export function synthesizeActiveThread(
+  threadId: string,
+  hostRoomId: number,
+  state: OpenSecondState | null | undefined,
+): ChannelThreadItem | null {
+  const base = { id: threadId, parentRoomId: hostRoomId, timeLabel: "", repliesCount: 0, planSteps: [] as ThreadPlanStepView[] };
+  if (threadId.startsWith("task:")) {
+    const taskId = Number.parseInt(threadId.slice(5), 10);
+    if (!Number.isFinite(taskId) || taskId <= 0) return null;
+    const issue = state?.issues?.find((i) => i.id === taskId);
+    return {
+      ...base,
+      kind: "task",
+      group: statusToGroup(issue?.status),
+      title: issue?.title ?? `Thread #${taskId}`,
+      subtitle: issue?.action ?? issue?.last ?? "",
+      taskId,
+      roomId: resolveTaskThreadRoomId(state, taskId),
+      sessionId: issue?.live?.run?.session ?? null,
+      planDone: issue?.plan?.done ?? null,
+      planTotal: issue?.plan?.total ?? null,
+      updatedAt: issue?.updated ?? null,
+    };
+  }
+  if (threadId.startsWith("session:")) {
+    const sessionId = threadId.slice(8).trim();
+    if (!sessionId) return null;
+    const session = [...(state?.sessions ?? []), ...(state?.mySessions ?? [])].find((s) => s.id === sessionId);
+    return {
+      ...base,
+      kind: "session",
+      group: statusToGroup(session?.status),
+      title: session?.title?.trim() || session?.branch?.trim() || `Session ${sessionId}`,
+      subtitle: session?.doing ?? session?.last ?? "",
+      sessionId,
+      roomId: session?.threadRoom ?? session?.room ?? hostRoomId,
+      updatedAt: session?.updatedAt ?? null,
+      workerName: "Coding Worker",
+      workerPlace: session?.place ?? session?.machine ?? null,
+    };
+  }
+  if (threadId.startsWith("room:")) {
+    const roomId = Number.parseInt(threadId.slice(5), 10);
+    if (!Number.isFinite(roomId) || roomId <= 0) return null;
+    const room = state?.rooms?.find((r) => r.id === roomId);
+    return {
+      ...base,
+      kind: "discussion",
+      group: room?.needs ? "waiting" : room?.busy ? "working" : "idle",
+      title: room?.name ?? `Thread #${roomId}`,
+      subtitle: room?.doing ?? "",
+      roomId,
+      updatedAt: room?.lastAt ?? null,
+    };
+  }
+  return null;
 }
