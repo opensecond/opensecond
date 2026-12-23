@@ -44,7 +44,13 @@ async fn pins_and_unpins_user_and_assistant_messages_idempotently() {
         .unwrap();
     let second = db
         .messages()
-        .append(assistant_msg(RoomId::MAIN, "Assistant answer"), at(2))
+        .append_attributed(
+            assistant_msg(RoomId::MAIN, "Assistant answer"),
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
+            at(2),
+        )
         .await
         .unwrap();
 

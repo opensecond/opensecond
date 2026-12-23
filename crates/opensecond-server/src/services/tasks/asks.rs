@@ -692,15 +692,22 @@ impl TaskService {
             return;
         }
         let now = self.now();
+        let agent_id = self
+            .assignee_agent_id(id)
+            .await
+            .unwrap_or(opensecond_core::agents::AgentId::MAIN);
         match self
             .messages
-            .append(
+            .append_attributed(
                 NewMessage {
                     room: room.id,
                     author: Author::Assistant,
                     text: text.to_owned(),
                     reply_to: None,
                 },
+                Some(&agent_id),
+                0,
+                None,
                 now,
             )
             .await

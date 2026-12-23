@@ -90,6 +90,7 @@ struct ActiveSession {
 struct DroppedTurn {
     session_id: String,
     turn_id: String,
+    agent: opensecond_core::agents::AgentId,
 }
 
 /// Errors specific to hut turn execution.
@@ -319,7 +320,13 @@ impl HutAssistant {
         };
         for (room, dropped) in pending {
             if let Err(error) = self
-                .recover_one(room, machine, &dropped.session_id, &dropped.turn_id)
+                .recover_one(
+                    room,
+                    machine,
+                    &dropped.session_id,
+                    &dropped.turn_id,
+                    &dropped.agent,
+                )
                 .await
             {
                 tracing::warn!(%room, %machine, session = %dropped.session_id, %error, "failed to recover dropped hut turn");
@@ -347,6 +354,7 @@ impl HutAssistant {
         machine: &str,
         session_id: &str,
         turn_id: &str,
+        agent_id: &opensecond_core::agents::AgentId,
     ) -> Result<(), HutError> {
         let state = self
             .parts
@@ -375,6 +383,7 @@ impl HutAssistant {
                 entry.dropped = Some(DroppedTurn {
                     session_id: session_id.to_owned(),
                     turn_id: turn_id.to_owned(),
+                    agent: agent_id.clone(),
                 });
             }
             return Ok(());
@@ -429,7 +438,7 @@ impl HutAssistant {
         let msg = self
             .parts
             .messages
-            .append_with_files(
+            .append_attributed_with_files(
                 NewMessage {
                     room,
                     author: Author::Assistant,
@@ -437,6 +446,9 @@ impl HutAssistant {
                     reply_to: None,
                 },
                 &file_ids,
+                Some(agent_id),
+                1,
+                None,
                 self.parts.clock.now(),
             )
             .await?;
@@ -1115,7 +1127,8 @@ impl HutAssistant {
         {
             Ok(s) => s,
             Err(err) => {
-                self.record_drop(turn.room, machine, hut_label, session_id, turn_id)
+                let agent = turn.lane.agent().clone();
+                self.record_drop(turn.room, machine, hut_label, session_id, turn_id, agent)
                     .await;
                 tracing::warn!(%machine, session = %session_id, %err, "hut live stream failed to open mid-turn");
                 return Ok(None);
@@ -1152,7 +1165,8 @@ impl HutAssistant {
                 break;
             };
             let Ok(bytes) = item else {
-                self.record_drop(turn.room, machine, hut_label, session_id, turn_id)
+                let agent = turn.lane.agent().clone();
+                self.record_drop(turn.room, machine, hut_label, session_id, turn_id, agent)
                     .await;
                 return Ok(None);
             };
@@ -1182,7 +1196,8 @@ impl HutAssistant {
         }
 
         let Some(outcome) = end_outcome else {
-            self.record_drop(turn.room, machine, hut_label, session_id, turn_id)
+            let agent = turn.lane.agent().clone();
+            self.record_drop(turn.room, machine, hut_label, session_id, turn_id, agent)
                 .await;
             return Ok(None);
         };
@@ -1312,6 +1327,7 @@ impl HutAssistant {
         hut_label: &str,
         session_id: &str,
         turn_id: &str,
+        agent: opensecond_core::agents::AgentId,
     ) {
         {
             let mut active = self.active();
@@ -1319,6 +1335,7 @@ impl HutAssistant {
                 entry.dropped = Some(DroppedTurn {
                     session_id: session_id.to_owned(),
                     turn_id: turn_id.to_owned(),
+                    agent,
                 });
             }
         }
@@ -2640,6 +2657,7 @@ mod tests {
             .filter(|m| m.author == Author::Assistant && m.text == "All fixed on workstation!")
             .collect();
         assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0].author_agent_id, Some(AgentId::MAIN));
         assert!(
             db.message_traces()
                 .get(answers[0].id)
@@ -2763,6 +2781,7 @@ mod tests {
             .find(|m| m.author == Author::Assistant)
             .expect("recovered assistant message");
         assert_eq!(reply.text, "Recovered.\n\nFiles: /work/.env");
+        assert_eq!(reply.author_agent_id, Some(AgentId::MAIN));
         let attached = db.files().of_messages(&[reply.id]).await.unwrap();
         let files = attached.get(&reply.id).expect("attached file");
         assert_eq!(files.len(), 1);

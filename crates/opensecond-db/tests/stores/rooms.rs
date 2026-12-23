@@ -43,12 +43,15 @@ async fn a_message_is_stored_as_said() {
     let messages = db.messages();
     let first = messages.append(said("hello"), at(0)).await.unwrap();
     let reply = messages
-        .append(
+        .append_attributed(
             NewMessage {
                 author: Author::Assistant,
                 reply_to: Some(first.id),
                 ..said("hi")
             },
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
             at(1),
         )
         .await
@@ -134,11 +137,14 @@ async fn messages_are_read_back_by_id_and_the_last_said_skips_events() {
     let messages = db.messages();
     let first = messages.append(said("hello"), at(0)).await.unwrap();
     let answer = messages
-        .append(
+        .append_attributed(
             NewMessage {
                 author: Author::Assistant,
                 ..said("hi")
             },
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
             at(1),
         )
         .await
@@ -186,8 +192,26 @@ async fn unread_counts_the_assistant_s_messages_after_the_newest_one_seen() {
     let (_dir, db) = database().await;
     let messages = db.messages();
     messages.append(said("hello"), at(0)).await.unwrap();
-    let first = messages.append(answer("hi"), at(1)).await.unwrap();
-    messages.append(answer("and"), at(3)).await.unwrap();
+    let first = messages
+        .append_attributed(
+            answer("hi"),
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
+            at(1),
+        )
+        .await
+        .unwrap();
+    messages
+        .append_attributed(
+            answer("and"),
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
+            at(3),
+        )
+        .await
+        .unwrap();
     assert_eq!(messages.count_unread(RoomId::MAIN, None).await.unwrap(), 2);
     assert_eq!(
         messages
@@ -203,7 +227,16 @@ async fn seeing_a_room_sees_every_message_in_it_so_far() {
     let (_dir, db) = database().await;
     let messages = db.messages();
     let rooms = db.rooms();
-    messages.append(answer("hi"), at(0)).await.unwrap();
+    messages
+        .append_attributed(
+            answer("hi"),
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
+            at(0),
+        )
+        .await
+        .unwrap();
     assert!(rooms.mark_seen(RoomId::MAIN, at(0)).await.unwrap());
     let main = rooms.get(RoomId::MAIN).await.unwrap().unwrap();
     assert_eq!(
@@ -215,7 +248,16 @@ async fn seeing_a_room_sees_every_message_in_it_so_far() {
     );
 
     // A reply stored in the same millisecond as the `seen` is still unread: ids, not times.
-    let same_moment = messages.append(answer("again"), at(0)).await.unwrap();
+    let same_moment = messages
+        .append_attributed(
+            answer("again"),
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
+            at(0),
+        )
+        .await
+        .unwrap();
     assert_eq!(
         messages
             .count_unread(RoomId::MAIN, main.seen_through)
@@ -232,11 +274,14 @@ async fn a_snapshot_reads_every_part_of_the_state() {
     let messages = db.messages();
     let first = messages.append(said("hello"), at(0)).await.unwrap();
     messages
-        .append(
+        .append_attributed(
             NewMessage {
                 reply_to: Some(first.id),
                 ..answer("hi")
             },
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
             at(1),
         )
         .await
@@ -264,7 +309,16 @@ async fn a_room_s_conversation_since_a_time_has_its_events_too() {
         author: Author::Assistant,
         ..said("hi")
     };
-    messages.append(answer, at(3)).await.unwrap();
+    messages
+        .append_attributed(
+            answer,
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
+            at(3),
+        )
+        .await
+        .unwrap();
     messages.append(said(""), at(4)).await.unwrap();
     let texts = |found: Vec<opensecond_core::message::Message>| -> Vec<String> {
         found.into_iter().map(|message| message.text).collect()
@@ -332,7 +386,7 @@ async fn reply_quotes_round_trip_through_store_and_snapshots() {
         .append_with_files_and_quote(
             NewMessage {
                 reply_to: Some(parent.id),
-                ..answer("Addressing that exact sentence.")
+                ..said("Addressing that exact sentence.")
             },
             &[],
             Some("  Second exact sentence here. "),
@@ -420,7 +474,14 @@ async fn multi_quotes_preserve_order_same_and_cross_message_and_load_all_targets
         .await
         .unwrap();
     let second = messages
-        .append_with_files(answer("Third gamma response."), &[second_img.id], at(2))
+        .append_attributed_with_files(
+            answer("Third gamma response."),
+            &[second_img.id],
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
+            at(2),
+        )
         .await
         .unwrap();
 
@@ -488,7 +549,13 @@ async fn quote_comments_are_kept_trimmed_per_quote_and_blank_ones_dropped() {
     let (_dir, db) = database().await;
     let messages = db.messages();
     let answer = messages
-        .append(answer("Ship on Friday. Then write the docs."), at(1))
+        .append_attributed(
+            answer("Ship on Friday. Then write the docs."),
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
+            at(1),
+        )
         .await
         .unwrap();
     let commented = |excerpt: &str, comment: &str| opensecond_core::message::ReplyQuote {
@@ -698,13 +765,16 @@ async fn delete_channel_cascades_cleanly_and_protects_special_rooms() {
         .unwrap();
     let msg2 = db
         .messages()
-        .append(
+        .append_attributed(
             NewMessage {
                 room: chan.id,
                 author: Author::Assistant,
                 text: "Reply".to_owned(),
                 reply_to: Some(msg1.id),
             },
+            Some(&AgentId::MAIN),
+            0,
+            None,
             at(6),
         )
         .await
@@ -862,4 +932,151 @@ async fn delete_channel_cascades_cleanly_and_protects_special_rooms() {
     assert!(db.tasks().get(task.id).await.unwrap().is_none());
     let preserved = db.tasks().get(outside_task.id).await.unwrap().unwrap();
     assert_eq!(preserved.room, None);
+}
+
+#[tokio::test]
+async fn assistant_messages_require_attribution_and_files_commit_atomically() {
+    use opensecond_core::message::ReplyQuote;
+    use opensecond_db::DbError;
+
+    let (_dir, db) = database().await;
+    let messages = db.messages();
+    let user_msg = messages.append(said("seed"), at(0)).await.unwrap();
+    let assistant_new = || NewMessage {
+        room: RoomId::MAIN,
+        author: Author::Assistant,
+        text: "unattributed".to_owned(),
+        reply_to: Some(user_msg.id),
+    };
+
+    assert!(matches!(
+        messages.append(assistant_new(), at(1)).await,
+        Err(DbError::MissingAssistantAttribution)
+    ));
+    assert!(matches!(
+        messages
+            .append_with_files(assistant_new(), &[], at(1))
+            .await,
+        Err(DbError::MissingAssistantAttribution)
+    ));
+    assert!(matches!(
+        messages
+            .append_with_files_and_quote(assistant_new(), &[], Some("seed"), at(1))
+            .await,
+        Err(DbError::MissingAssistantAttribution)
+    ));
+    assert!(matches!(
+        messages
+            .append_with_files_and_quotes(
+                assistant_new(),
+                &[],
+                &[ReplyQuote {
+                    target: user_msg.id,
+                    excerpt: Some("seed".to_owned()),
+                    comment: None,
+                }],
+                at(1),
+            )
+            .await,
+        Err(DbError::MissingAssistantAttribution)
+    ));
+    assert!(matches!(
+        messages
+            .append_attributed(assistant_new(), None, 1, None, at(1))
+            .await,
+        Err(DbError::MissingAssistantAttribution)
+    ));
+    assert!(matches!(
+        messages
+            .append_attributed_with_files(assistant_new(), &[], None, 1, None, at(1))
+            .await,
+        Err(DbError::MissingAssistantAttribution)
+    ));
+    assert_eq!(messages.count_in_room(RoomId::MAIN).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn append_attributed_with_files_is_atomic_and_clears_non_assistant() {
+    use opensecond_core::FileId;
+    use opensecond_core::agents::AgentId;
+    use opensecond_core::upload::{FileKind, NewFile};
+
+    let (_dir, db) = database().await;
+    let messages = db.messages();
+    let user_msg = messages.append(said("seed"), at(0)).await.unwrap();
+    let assistant_new = || NewMessage {
+        room: RoomId::MAIN,
+        author: Author::Assistant,
+        text: "with file".to_owned(),
+        reply_to: Some(user_msg.id),
+    };
+
+    // Invalid file rolls back the attributed message insert atomically.
+    assert!(
+        messages
+            .append_attributed_with_files(
+                assistant_new(),
+                &[FileId::new(999)],
+                Some(&AgentId::MAIN),
+                2,
+                None,
+                at(2),
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(messages.count_in_room(RoomId::MAIN).await.unwrap(), 1);
+
+    // Valid atomic insert persists message, attribution, hop, and files together.
+    let file = db
+        .files()
+        .add(
+            NewFile {
+                stored_name: "notes.txt".to_owned(),
+                name: "notes.txt".to_owned(),
+                kind: FileKind::File,
+                size: 12,
+            },
+            at(3),
+        )
+        .await
+        .unwrap();
+    let stored = messages
+        .append_attributed_with_files(
+            assistant_new(),
+            &[file.id],
+            Some(&AgentId::MAIN),
+            3,
+            None,
+            at(3),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stored.author_agent_id, Some(AgentId::MAIN));
+    assert_eq!(stored.hop, 3);
+    let attached = db.files().of_messages(&[stored.id]).await.unwrap();
+    assert_eq!(attached.get(&stored.id).unwrap().len(), 1);
+
+    // User and Event messages always store author_agent_id = None, hop = 0, run_id = None.
+    for author in [Author::User, Author::Event] {
+        let row = messages
+            .append_attributed_with_files(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author,
+                    text: "non-assistant".to_owned(),
+                    reply_to: None,
+                },
+                &[],
+                Some(&AgentId::MAIN),
+                5,
+                Some(42),
+                at(4),
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.author_agent_id, None);
+        assert_eq!(row.hop, 0);
+        assert_eq!(row.run_id, None);
+    }
 }

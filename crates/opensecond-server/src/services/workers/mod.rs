@@ -779,6 +779,7 @@ How you work:
     async fn mirror_answer(
         &self,
         thread_room: Option<RoomId>,
+        actor_agent_id: &opensecond_core::agents::AgentId,
         answer: &str,
         trace: Option<RecordedTrace>,
     ) {
@@ -794,7 +795,7 @@ How you work:
         let ids: Vec<FileId> = files.iter().map(|f| f.file.id).collect();
         match rt
             .messages
-            .append_with_files(
+            .append_attributed_with_files(
                 NewMessage {
                     room,
                     author: Author::Assistant,
@@ -802,6 +803,9 @@ How you work:
                     reply_to: None,
                 },
                 &ids,
+                Some(actor_agent_id),
+                0,
+                None,
                 self.now(),
             )
             .await
@@ -1284,6 +1288,7 @@ How you work:
     ) {
         let room = turn.room;
         let machine = turn.machine.clone();
+        let actor_agent_id = turn.actor_agent_id.clone();
         let (said, cancelled) = match rt.huts.run_worker_turn(turn).await {
             Ok(res) => {
                 if self.claim_is_current(&claim) {
@@ -1297,7 +1302,8 @@ How you work:
                         tracing::warn!(%error, "hut worker session id wasn't kept");
                     }
                     if !res.cancelled {
-                        self.mirror_answer(Some(room), &res.answer, res.trace).await;
+                        self.mirror_answer(Some(room), &actor_agent_id, &res.answer, res.trace)
+                            .await;
                     }
                 }
                 (res.answer, res.cancelled)
@@ -1494,7 +1500,7 @@ How you work:
             policy: opensecond_core::execution::ExecutionPolicy::Guarded,
             lane: opensecond_core::execution::ExecutionLaneKey::ThreadWork {
                 thread_id: scope_id,
-                agent_id: actor_agent_id,
+                agent_id: actor_agent_id.clone(),
             },
             fence_token: db_fence,
             delegation: None,
@@ -1653,7 +1659,8 @@ How you work:
             let (said, trace, cancelled, final_unit, final_claim) =
                 Box::pin(me.run(run_ctx, cli, file, stop, unit, claim)).await;
             if !cancelled && me.claim_is_current(&final_claim) {
-                me.mirror_answer(thread_room, &said, trace).await;
+                me.mirror_answer(thread_room, &actor_agent_id, &said, trace)
+                    .await;
             }
             if let Err(error) = me
                 .ended_with(id, &final_unit, &final_claim, &said, cancelled)

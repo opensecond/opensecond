@@ -316,6 +316,9 @@ pub enum DbError {
         #[source]
         source: serde_json::Error,
     },
+    /// An assistant message was written without an explicit `author_agent_id`.
+    #[error("assistant messages require an author_agent_id")]
+    MissingAssistantAttribution,
 }
 
 /// The database: a pool of connections with its schema up to date. Cheap to clone.
@@ -863,7 +866,7 @@ pub async fn migrate_pre_phase4_for_test(url: &DatabaseUrl) -> Result<(), DbErro
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(4))
+    migration::Migrator::down(&txn, Some(5))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -883,7 +886,7 @@ pub async fn migrate_pre_agent_first_for_test(url: &DatabaseUrl) -> Result<(), D
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(3))
+    migration::Migrator::down(&txn, Some(4))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -907,7 +910,7 @@ pub async fn run_agent_first_up_again_for_test(url: &DatabaseUrl) -> Result<(), 
     conn.close().await.map_err(DbError::Query)
 }
 
-/// Test helper: rolls back the index-hygiene, perf-index, and agent-first architecture migrations on `url`.
+/// Test helper: rolls back the attribution-backfill, index-hygiene, perf-index, and agent-first architecture migrations on `url`.
 ///
 /// # Errors
 ///
@@ -916,7 +919,7 @@ pub async fn run_agent_first_up_again_for_test(url: &DatabaseUrl) -> Result<(), 
 pub async fn run_agent_first_down_for_test(url: &DatabaseUrl) -> Result<(), DbError> {
     let conn = open(url, true, Timing::SERVER).await?;
     let txn = begin_write(&conn).await.map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(3))
+    migration::Migrator::down(&txn, Some(4))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;

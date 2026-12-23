@@ -1379,7 +1379,24 @@ async fn rooms_tool_formats_agent_display_names_and_falls_back_for_legacy_rows()
                 .await
                 .unwrap();
         } else {
-            db.messages().append(new, now).await.unwrap();
+            // Simulate a pre-invariant legacy row whose `author_agent_id` is NULL.
+            let stored = db
+                .messages()
+                .append_attributed(new, Some(&AgentId::MAIN), 1, None, now)
+                .await
+                .unwrap();
+            let conn = sea_orm::Database::connect(app.url.as_str()).await.unwrap();
+            sea_orm::ConnectionTrait::execute_raw(
+                &conn,
+                sea_orm::Statement::from_sql_and_values(
+                    sea_orm::DatabaseBackend::Sqlite,
+                    "UPDATE messages SET author_agent_id = NULL WHERE id = ?",
+                    vec![stored.id.get().into()],
+                ),
+            )
+            .await
+            .unwrap();
+            conn.close().await.unwrap();
         }
     }
 

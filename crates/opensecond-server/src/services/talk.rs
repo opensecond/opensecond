@@ -3680,17 +3680,7 @@ impl TalkService {
         )
         .await;
         let ids: Vec<FileId> = sent.iter().map(|file| file.file.id).collect();
-        let reply_agent_id = match self.inner.agent_turns.get() {
-            Some(turns) => turns.scopes().snapshot().await.map_or(
-                opensecond_core::agents::AgentId::MAIN,
-                |snapshot| {
-                    snapshot
-                        .dm_agent(room)
-                        .unwrap_or(opensecond_core::agents::AgentId::MAIN)
-                },
-            ),
-            None => opensecond_core::agents::AgentId::MAIN,
-        };
+        let reply_agent_id = self.resolve_room_agent(room).await;
         let reply_hop = match self.inner.agent_turns.get() {
             Some(turns) => turns.reply_hop(prompt_message_id).await.unwrap_or(1),
             None => 1,
@@ -3698,7 +3688,7 @@ impl TalkService {
         let answer = self
             .inner
             .messages
-            .append_with_files(
+            .append_attributed_with_files(
                 NewMessage {
                     room,
                     author: Author::Assistant,
@@ -3706,17 +3696,12 @@ impl TalkService {
                     reply_to: None,
                 },
                 &ids,
+                Some(&reply_agent_id),
+                reply_hop,
+                None,
                 self.inner.clock.now(),
             )
             .await?;
-        if let Err(error) = self
-            .inner
-            .messages
-            .set_attribution(answer.id, &reply_agent_id, reply_hop, None)
-            .await
-        {
-            tracing::warn!(%room, message = %answer.id, %error, "failed to stamp reply author_agent_id");
-        }
         let refs = crate::services::refs::refs_of(&text);
         crate::services::refs::keep(&self.inner.refs, answer.id, &text).await?;
         crate::services::proposals::keep(&self.inner.proposals, answer.id, &proposed).await?;
@@ -4019,6 +4004,21 @@ impl TalkService {
         Ok(msg)
     }
 
+    async fn resolve_room_agent(&self, room: RoomId) -> opensecond_core::agents::AgentId {
+        if let Some(turns) = self.inner.agent_turns.get()
+            && let Ok(snapshot) = turns.scopes().snapshot().await
+            && let Some(agent) = snapshot.dm_agent(room)
+        {
+            return agent;
+        }
+        if let Ok(Some(assignee)) = self.inner.tasks.assignee_of_room(room).await
+            && let Some(agent) = assignee.agent_id()
+        {
+            return agent.clone();
+        }
+        opensecond_core::agents::AgentId::MAIN
+    }
+
     /// Appends an assistant chat message carrying structured `blocks` and `suggested_replies` to
     /// `room` and pushes it via `LiveHub` without running an LLM turn.
     ///
@@ -4033,16 +4033,20 @@ impl TalkService {
         suggested_replies: &[SuggestedReply],
     ) -> Result<ChatMessage, TalkError> {
         let now = self.inner.clock.now();
+        let reply_agent_id = self.resolve_room_agent(room).await;
         let stored = self
             .inner
             .messages
-            .append(
+            .append_attributed(
                 NewMessage {
                     room,
                     author: Author::Assistant,
                     text,
                     reply_to: None,
                 },
+                Some(&reply_agent_id),
+                0,
+                None,
                 now,
             )
             .await?;
@@ -4078,7 +4082,9 @@ impl TalkService {
             rollup: None,
             pinned: false,
             proposals: Vec::new(),
-            author_agent_id: None,
+            author_agent_id: Some(opensecond_api::ids::ConfiguredAgentId::new(
+                reply_agent_id.as_str(),
+            )),
             suggested_replies: Vec::new(),
             blocks: Vec::new(),
         });

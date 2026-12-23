@@ -165,13 +165,16 @@ async fn branch_rolls_up_unread_to_root_supports_nesting_and_refuses_family_room
     let thread_room_id = RoomId::new(first.room.get());
     let first_reply = db
         .messages()
-        .append(
+        .append_attributed(
             NewMessage {
                 room: thread_room_id,
                 author: Author::Assistant,
                 text: "First thread answer".to_owned(),
                 reply_to: None,
             },
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
             app.clock_now(),
         )
         .await
@@ -189,13 +192,16 @@ async fn branch_rolls_up_unread_to_root_supports_nesting_and_refuses_family_room
     assert_eq!(child.parent, first.room);
 
     db.messages()
-        .append(
+        .append_attributed(
             NewMessage {
                 room: RoomId::new(child.room.get()),
                 author: Author::Assistant,
                 text: "Child thread answer".to_owned(),
                 reply_to: None,
             },
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
             app.clock_now(),
         )
         .await

@@ -498,13 +498,16 @@ mod tests {
         let now = jiff::Timestamp::from_second(1_770_000_000).unwrap();
 
         let think_only = messages
-            .append(
+            .append_attributed(
                 opensecond_core::message::NewMessage {
                     room: RoomId::MAIN,
                     author: opensecond_core::message::Author::Assistant,
                     text: "Hello!".to_owned(),
                     reply_to: None,
                 },
+                Some(&opensecond_core::agents::AgentId::MAIN),
+                0,
+                None,
                 now,
             )
             .await
@@ -534,13 +537,16 @@ mod tests {
         );
 
         let with_tool = messages
-            .append(
+            .append_attributed(
                 opensecond_core::message::NewMessage {
                     room: RoomId::MAIN,
                     author: opensecond_core::message::Author::Assistant,
                     text: "Updated".to_owned(),
                     reply_to: None,
                 },
+                Some(&opensecond_core::agents::AgentId::MAIN),
+                0,
+                None,
                 now,
             )
             .await

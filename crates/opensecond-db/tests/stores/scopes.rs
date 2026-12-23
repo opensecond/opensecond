@@ -143,13 +143,16 @@ async fn a_cursor_only_moves_forward_and_hops_are_kept() {
     let scribe = agent("scribe");
     let said = db
         .messages()
-        .append(
+        .append_attributed(
             NewMessage {
                 room: RoomId::MAIN,
                 author: Author::Assistant,
                 text: "done".to_owned(),
                 reply_to: None,
             },
+            Some(&AgentId::MAIN),
+            0,
+            None,
             at(1),
         )
         .await

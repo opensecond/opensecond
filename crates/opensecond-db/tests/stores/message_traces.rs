@@ -13,25 +13,31 @@ async fn a_trace_is_stored_updated_and_batch_summarized() {
     let traces = db.message_traces();
 
     let first = messages
-        .append(
+        .append_attributed(
             NewMessage {
                 room: RoomId::MAIN,
                 author: Author::Assistant,
                 text: "First".to_owned(),
                 reply_to: None,
             },
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
             at(1),
         )
         .await
         .unwrap();
     let second = messages
-        .append(
+        .append_attributed(
             NewMessage {
                 room: RoomId::MAIN,
                 author: Author::Assistant,
                 text: "Second".to_owned(),
                 reply_to: None,
             },
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
             at(2),
         )
         .await

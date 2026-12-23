@@ -391,18 +391,26 @@ async fn corrections_lessons_and_trials_through_the_tools() {
 }
 
 async fn say(db: &Database, room: RoomId, author: Author, text: &str, app: &TestApp) {
-    db.messages()
-        .append(
-            NewMessage {
-                room,
-                author,
-                text: text.to_owned(),
-                reply_to: None,
-            },
-            app.clock_now(),
-        )
-        .await
-        .unwrap();
+    let new = NewMessage {
+        room,
+        author,
+        text: text.to_owned(),
+        reply_to: None,
+    };
+    if author == Author::Assistant {
+        db.messages()
+            .append_attributed(
+                new,
+                Some(&opensecond_core::agents::AgentId::MAIN),
+                0,
+                None,
+                app.clock_now(),
+            )
+            .await
+            .unwrap();
+    } else {
+        db.messages().append(new, app.clock_now()).await.unwrap();
+    }
 }
 
 #[tokio::test]

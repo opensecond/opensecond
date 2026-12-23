@@ -17,8 +17,26 @@ async fn proposals_are_kept_per_answer_in_order_and_rewritten_in_place() {
         text: text.to_owned(),
         reply_to: None,
     };
-    let first = messages.append(answer("one"), at(1)).await.unwrap();
-    let second = messages.append(answer("two"), at(2)).await.unwrap();
+    let first = messages
+        .append_attributed(
+            answer("one"),
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
+            at(1),
+        )
+        .await
+        .unwrap();
+    let second = messages
+        .append_attributed(
+            answer("two"),
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
+            at(2),
+        )
+        .await
+        .unwrap();
 
     assert!(proposals.of_messages(&[]).await.unwrap().is_empty());
     let a = proposals

@@ -1301,6 +1301,8 @@ impl RunnerService {
                     self.mirror_session_prompt(
                         rt,
                         room.id,
+                        id,
+                        task,
                         turn_id.as_deref(),
                         from.as_deref(),
                         thread.direct,
@@ -1414,15 +1416,19 @@ impl RunnerService {
                     }
                     return;
                 }
+                let agent_id = self.resolve_session_agent(id, task).await;
                 match rt
                     .messages
-                    .append(
+                    .append_attributed(
                         NewMessage {
                             room: room.id,
                             author: Author::Assistant,
                             text: text.to_owned(),
                             reply_to: None,
                         },
+                        Some(&agent_id),
+                        0,
+                        None,
                         at,
                     )
                     .await
@@ -1659,6 +1665,20 @@ impl RunnerService {
         json!({ "text": fallback })
     }
 
+    async fn resolve_session_agent(
+        &self,
+        session_id: &str,
+        task: TaskId,
+    ) -> opensecond_core::agents::AgentId {
+        if let Ok(Some(agent)) = self.parts.store.agent_id_of(session_id).await {
+            return agent;
+        }
+        if let Some(agent) = self.parts.tasks.assignee_agent_id(task).await {
+            return agent;
+        }
+        opensecond_core::agents::AgentId::MAIN
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "mirrors one runner question event into the linked thread room as a DecisionCardBlock"
@@ -1706,15 +1726,19 @@ impl RunnerService {
         if already {
             return None;
         }
+        let agent_id = self.resolve_session_agent(session_id, task).await;
         let msg = match rt
             .messages
-            .append(
+            .append_attributed(
                 NewMessage {
                     room,
                     author: Author::Assistant,
                     text: markdown,
                     reply_to: None,
                 },
+                Some(&agent_id),
+                0,
+                None,
                 at,
             )
             .await
@@ -1749,6 +1773,8 @@ impl RunnerService {
         &self,
         rt: &RunnerThreads,
         room: RoomId,
+        session_id: &str,
+        task: TaskId,
         turn_id: Option<&str>,
         from: Option<&str>,
         direct: bool,
@@ -1799,19 +1825,21 @@ impl RunnerService {
         if already {
             return;
         }
-        match rt
-            .messages
-            .append(
-                NewMessage {
-                    room,
-                    author,
-                    text: text.to_owned(),
-                    reply_to: None,
-                },
-                at,
-            )
-            .await
-        {
+        let new_msg = NewMessage {
+            room,
+            author,
+            text: text.to_owned(),
+            reply_to: None,
+        };
+        let saved = if author == Author::Assistant {
+            let agent_id = self.resolve_session_agent(session_id, task).await;
+            rt.messages
+                .append_attributed(new_msg, Some(&agent_id), 0, None, at)
+                .await
+        } else {
+            rt.messages.append(new_msg, at).await
+        };
+        match saved {
             Ok(msg) => {
                 let chat_msg = chat_message_from_stored(&msg, self.parts.clock.now(), Vec::new());
                 rt.live.push_message(room, None, chat_msg);

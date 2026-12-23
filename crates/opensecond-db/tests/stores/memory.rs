@@ -332,18 +332,26 @@ async fn the_conversation_reads_back_without_events() {
         (Author::Assistant, "Hi there", 3),
         (Author::Assistant, "", 4),
     ] {
-        messages
-            .append(
-                NewMessage {
-                    room: RoomId::MAIN,
-                    author,
-                    text: text.to_owned(),
-                    reply_to: None,
-                },
-                at(minutes),
-            )
-            .await
-            .unwrap();
+        let new = NewMessage {
+            room: RoomId::MAIN,
+            author,
+            text: text.to_owned(),
+            reply_to: None,
+        };
+        if author == Author::Assistant {
+            messages
+                .append_attributed(
+                    new,
+                    Some(&opensecond_core::agents::AgentId::MAIN),
+                    0,
+                    None,
+                    at(minutes),
+                )
+                .await
+                .unwrap();
+        } else {
+            messages.append(new, at(minutes)).await.unwrap();
+        }
     }
     let conversation = db.conversation();
     let said = conversation.said_since(at(0)).await.unwrap();

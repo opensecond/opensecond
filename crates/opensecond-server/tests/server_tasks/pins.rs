@@ -144,7 +144,7 @@ pub(crate) async fn pinning_changes_state_etag_and_preserves_older_pinned_messag
         .unwrap();
     let old_msg = db
         .messages()
-        .append_with_files(
+        .append_attributed_with_files(
             NewMessage {
                 room: RoomId::MAIN,
                 author: Author::Assistant,
@@ -152,6 +152,9 @@ pub(crate) async fn pinning_changes_state_etag_and_preserves_older_pinned_messag
                 reply_to: None,
             },
             &[stored_file.id],
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
             app.clock_now(),
         )
         .await

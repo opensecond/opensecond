@@ -83,13 +83,22 @@ pub(crate) async fn say(app: &TestApp, room: RoomId, mine: bool, text: &str) -> 
         text: text.to_owned(),
         reply_to: None,
     };
-    db(app)
-        .await
-        .messages()
-        .append(message, app.clock_now())
-        .await
-        .unwrap()
-        .id
+    let store = db(app).await.messages();
+    if mine {
+        store.append(message, app.clock_now()).await.unwrap().id
+    } else {
+        store
+            .append_attributed(
+                message,
+                Some(&opensecond_core::agents::AgentId::MAIN),
+                0,
+                None,
+                app.clock_now(),
+            )
+            .await
+            .unwrap()
+            .id
+    }
 }
 
 /// An assistant task; with `request`, the owner's message it was made from.
