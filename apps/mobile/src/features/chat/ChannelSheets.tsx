@@ -299,7 +299,7 @@ export function ScopeMark({ room, size = 16, color }: { room: RoomRow; size?: nu
 }
 
 /**
- * The roster sheet from a Channel's header: each Agent with its mode (Active, Listen, Mention only) and Remove, `+ Add
+ * The roster sheet from a Channel's header: each Agent with its mode (Active, Smart, Mention) and Remove, `+ Add
  * agent` from the Space's others, and in a Thread or Task, `Invite someone outside…`.
  */
 export function RosterSheet({

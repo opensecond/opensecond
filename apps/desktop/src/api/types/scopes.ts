@@ -11,7 +11,7 @@ export type ChannelVisibility = "public" | "private";
 /** `ongoing`: a Channel. `direct`: a 1:1 private Agent DM. `bounded`: a Thread or a Task. */
 export type ScopeKind = "ongoing" | "direct" | "bounded";
 
-/** When an Agent in a roster answers: every message, only reads along, or only when `@mention`ed. */
+/** When an Agent in a roster answers: every message, when relevant (smart/listen), or only when `@mention`ed. */
 export type AgentMode = "active" | "listen" | "mention";
 
 /** `per_channel`: its own session here. `per_agent`: one session across the Space's public Channels. */

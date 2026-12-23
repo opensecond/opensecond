@@ -16,7 +16,14 @@ import type {
 import { Button, CastTile, Icon, Input, LogoTile, Textarea, cn, useToast } from "@/design-system/index.ts";
 import { markForConnector } from "@/features/connections/connectorMarks.ts";
 import { DeleteChannelDialog } from "@/features/shell/ChannelDialogs.tsx";
-import { canDeleteChannel, eligibleRosterAgents, roomRoster, rosterName, spaceAgents } from "@/features/shell/channels.ts";
+import {
+  AGENT_MODE_LABEL,
+  canDeleteChannel,
+  eligibleRosterAgents,
+  roomRoster,
+  rosterName,
+  spaceAgents,
+} from "@/features/shell/channels.ts";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { useScopeActions } from "@/features/shell/useScopeActions.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -1007,7 +1014,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
                   <CastTile role={roleForWho(ag.id === "main" ? "lead" : ag.id)} size={38} radius={11} />
                   <span className="max-w-full truncate">
                     {ag.name}
-                    {ag.mode !== "active" ? ` (${ag.mode})` : ""}
+                    {ag.mode !== "active" ? ` (${ag.mode === "mention" ? "Mention" : AGENT_MODE_LABEL[ag.mode]})` : ""}
                   </span>
                 </div>
               ))}

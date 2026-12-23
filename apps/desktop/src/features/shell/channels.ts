@@ -193,7 +193,14 @@ export function roomRoster(room: Pick<RoomRow, "agents"> | null | undefined): Sc
   return [{ agent: MAIN_AGENT_ID, mode: "active", lanePolicy: "per_channel", role: "member" }];
 }
 
-export const AGENT_MODE_LABEL: Record<AgentMode, string> = { active: "Active", listen: "Listen", mention: "Mention only" };
+export const AGENT_MODE_LABEL: Record<AgentMode, string> = { active: "Active", listen: "Smart", mention: "Mention only" };
+
+/** What each mode does, in one line. */
+export const AGENT_MODE_LINE: Record<AgentMode, string> = {
+  active: "Answers every message",
+  listen: "Answers when relevant",
+  mention: "Answers only when @mentioned",
+};
 
 /** A roster Agent's name: the roster's own, else the Space's. */
 export function rosterName(entry: ScopeAgent, agents: readonly SpaceAgent[]): string {

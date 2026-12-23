@@ -10,6 +10,8 @@ import {
   isBounded,
   isUnread,
   keepsRosters,
+  MODE_LABEL,
+  MODE_LINE,
   modeOf,
   rosterName,
   rosterOf,
@@ -143,6 +145,8 @@ describe("channels", () => {
     expect(rosterName({ agent: "scribe" }, agents, "Juniper")).toBe("Scribe");
     expect(rosterName({ agent: "ghost" }, agents, "Juniper")).toBe("ghost");
     expect(modeOf({ mode: "listen" })).toBe("listen");
+    expect(MODE_LABEL.listen).toBe("Smart");
+    expect(MODE_LINE.listen).toBe("Answers when relevant");
     expect(modeOf({ mode: "weird" as never })).toBe("active");
   });
 

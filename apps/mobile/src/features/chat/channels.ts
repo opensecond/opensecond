@@ -121,12 +121,12 @@ export function channelSlug(typed: string): string {
 }
 
 /** The words for an Agent's mode, as the roster shows them. */
-export const MODE_LABEL: Record<AgentMode, string> = { active: "Active", listen: "Listen", mention: "Mention" };
+export const MODE_LABEL: Record<AgentMode, string> = { active: "Active", listen: "Smart", mention: "Mention" };
 
 /** What each mode does, in one line. */
 export const MODE_LINE: Record<AgentMode, string> = {
   active: "Answers every message",
-  listen: "Reads along, answers when it matters",
+  listen: "Answers when relevant",
   mention: "Answers only when @mentioned",
 };
 

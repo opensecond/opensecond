@@ -3,7 +3,7 @@ import type { AgentMode, ChannelVisibility, RosterAgent, ScopeRole } from "@/api
 import { Button, Checkbox, Dialog, DialogBody, Icon, Input, SegmentedControl, Select } from "@/design-system/index.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
-import { AGENT_MODE_LABEL, channelIcon, isBoundedScope, spaceAgents, toChannelName } from "./channels.ts";
+import { AGENT_MODE_LABEL, AGENT_MODE_LINE, channelIcon, isBoundedScope, spaceAgents, toChannelName } from "./channels.ts";
 import { MAIN_AGENT_ID, listSidebarRooms } from "./sidebarRooms.ts";
 import { useScopeActions } from "./useScopeActions.ts";
 
@@ -142,6 +142,7 @@ export function CreateChannelDialog({
                   checked={mode !== undefined}
                   aria-label={`Add ${agent.name}`}
                   label={agent.name}
+                  description={mode !== undefined ? AGENT_MODE_LINE[mode] : undefined}
                   onCheckedChange={(on) =>
                     setPicked((cur) => {
                       const next = { ...cur };

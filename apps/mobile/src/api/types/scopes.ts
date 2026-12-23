@@ -6,7 +6,7 @@ export type ScopeVisibility = "public" | "private";
 /** `ongoing` (a Channel), `direct` (a 1:1 private Agent DM), or `bounded` (a Thread or a Task). */
 export type ScopeKind = "ongoing" | "direct" | "bounded";
 
-/** When an Agent in a Scope answers: every message, only reads along, or only when `@mention`ed. */
+/** When an Agent in a Scope answers: every message, when relevant (smart/listen), or only when `@mention`ed. */
 export type AgentMode = "active" | "listen" | "mention";
 
 /** An Agent's session in a Scope: its own per Channel, or one shared across the Space's public Channels. */
