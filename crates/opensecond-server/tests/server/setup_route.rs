@@ -6,15 +6,13 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use opensecond_api::setup::{SetupItemId, SetupPage, SetupState};
 use opensecond_db::Database;
-use opensecond_server::app::{Dependencies, WorkerSetup};
+use opensecond_server::app::Dependencies;
 use opensecond_server::config::AuthMode;
 use opensecond_server::services::mac::{MacHealth, NoMacHelper};
 use opensecond_server::services::messaging::MessagingDeps;
-use opensecond_server::services::workers::WorkerRuntime;
 use serde_json::json;
 
 use crate::common::{Call, TestApp};
-use crate::fake_cli::FakeCli;
 use crate::fake_push::FakePush;
 use crate::messaging_fakes::FakeWaDaemon;
 
@@ -86,20 +84,13 @@ pub(crate) async fn a_bare_server_says_what_it_lacks_and_only_to_a_signed_in_dev
 async fn set_up_app() -> TestApp {
     let (apns, _fcm, push) = FakePush::pair();
     apns.set_ready(true);
-    let spawner = FakeCli::new(|_, _| Vec::new());
     let app = TestApp::with_dependencies(AuthMode::Enforce, move |dependencies, _| {
         let mut approvals = dependencies.approvals.clone();
         approvals.public_url = Some("https://box.example".to_owned());
         Dependencies {
             push,
             approvals,
-            worker_setup: WorkerSetup {
-                runtime: Some(WorkerRuntime {
-                    spawner,
-                    config: crate::worker_common::worker_config(),
-                }),
-                ..WorkerSetup::default()
-            },
+            agent_configured: true,
             messaging: MessagingDeps {
                 wa_daemon: Arc::new(FakeWaDaemon::default()),
                 ..MessagingDeps::default()

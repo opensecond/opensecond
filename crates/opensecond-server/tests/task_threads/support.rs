@@ -11,15 +11,12 @@ use std::time::{Duration, Instant};
 use futures_util::future::BoxFuture;
 use opensecond_core::{MessageId, RoomId};
 use opensecond_db::Database;
-use opensecond_server::app::{Dependencies, WorkerSetup};
+use opensecond_server::app::Dependencies;
 use opensecond_server::services::ember_model::{Catalog, EmberModels, Provider};
 use opensecond_server::services::talk::{Assistant, AssistantError, LiveSink, Turn};
-use opensecond_server::services::tasks::NoWorkers;
-use opensecond_server::services::workers::WorkerRuntime;
 
 use crate::common::TestApp;
 use crate::fake_cli::FakeCli;
-use crate::worker_common::worker_config;
 
 #[derive(Debug)]
 struct EchoAssistant;
@@ -75,20 +72,11 @@ pub(crate) async fn thread_app(cli: Option<Arc<FakeCli>>, with_catalog: bool) ->
         },
         move |deps, _| {
             let ember_models = kept_models.lock().unwrap().take();
-            let worker_setup = match cli {
-                Some(spawner) => WorkerSetup {
-                    runtime: Some(WorkerRuntime {
-                        spawner,
-                        config: worker_config(),
-                    }),
-                    ..WorkerSetup::default()
-                },
-                None => WorkerSetup::default(),
-            };
+            let agent_configured = cli.is_some();
             Dependencies {
-                workers: Arc::new(NoWorkers),
+                workers: None,
                 task_plans: true,
-                worker_setup,
+                agent_configured,
                 ember_models,
                 ..deps
             }

@@ -68,12 +68,6 @@ mod fake_runner;
 )]
 #[path = "../server/fake_workers.rs"]
 mod fake_workers;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, services, task_threads, and node_graph binaries"
-)]
-#[path = "../server/worker_common.rs"]
-mod worker_common;
 
 mod cards_and_links;
 mod containment;

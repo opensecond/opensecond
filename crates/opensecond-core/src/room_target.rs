@@ -167,15 +167,36 @@ pub fn resolve(
     huts: &[HutStatus],
     now: Timestamp,
 ) -> ResolvedTarget {
-    if can_pin(kind).is_err() {
+    resolve_with_space_default(kind, target, project_default, None, huts, now)
+}
+
+/// Resolves a room's effective target from its `kind`, its saved `target`, optional parent/project
+/// default, optional Space default runner target, and the known `huts` at `now`.
+///
+/// `Main` and `Family` rooms always stay on [`ResolvedTarget::Server`]. `Normal` rooms honor
+/// their own pin, then `parent_default`, then `space_default`. `Agent` rooms remain unpinnable
+/// manually via [`can_pin`], while inheriting `parent_default` or `space_default` when `target` is
+/// [`Target::Auto`] so specialist tasks run on the right runner target.
+#[must_use]
+pub fn resolve_with_space_default(
+    kind: RoomKind,
+    target: &Target,
+    parent_default: Option<&Pinned>,
+    space_default: Option<&Pinned>,
+    huts: &[HutStatus],
+    now: Timestamp,
+) -> ResolvedTarget {
+    if matches!(kind, RoomKind::Main | RoomKind::Family) {
         return ResolvedTarget::Server;
     }
-    let (pinned, own) = match target {
-        Target::Pinned(pinned) => (pinned, true),
-        Target::Auto => match project_default {
+    let inherited = parent_default.or(space_default);
+    let (pinned, own) = match (kind, target) {
+        (RoomKind::Normal, Target::Pinned(pinned)) => (pinned, true),
+        (RoomKind::Agent, _) | (RoomKind::Normal, Target::Auto) => match inherited {
             Some(default) => (default, false),
             None => return ResolvedTarget::Server,
         },
+        (RoomKind::Main | RoomKind::Family, _) => return ResolvedTarget::Server,
     };
     let known = huts.iter().find(|hut| hut.machine == pinned.machine);
     let hut_label = known.map_or_else(|| pinned.machine.clone(), |hut| hut.label.clone());
@@ -406,8 +427,8 @@ mod tests {
             ),
             ResolvedTarget::Server
         );
-        // Non-pinnable rooms resolve to Server even if given a pinned target or project default.
-        for kind in [RoomKind::Main, RoomKind::Agent, RoomKind::Family] {
+        // Main and Family rooms stay on Server even if given a pinned target or defaults.
+        for kind in [RoomKind::Main, RoomKind::Family] {
             assert_eq!(
                 resolve(
                     kind,
@@ -419,6 +440,35 @@ mod tests {
                 ResolvedTarget::Server
             );
         }
+        // Agent rooms ignore manual pins, yet inherit parent/Space runner defaults cleanly.
+        assert_eq!(
+            resolve_with_space_default(
+                RoomKind::Agent,
+                &Target::Pinned(project_hut.clone()),
+                None,
+                None,
+                std::slice::from_ref(&online_hut),
+                now,
+            ),
+            ResolvedTarget::Server
+        );
+        assert_eq!(
+            resolve_with_space_default(
+                RoomKind::Agent,
+                &Target::Auto,
+                None,
+                Some(&project_hut),
+                std::slice::from_ref(&online_hut),
+                now,
+            ),
+            ResolvedTarget::Hut {
+                pinned: project_hut,
+                hut_label: "workstation".to_owned(),
+                badge_label: "workstation \u{b7} app".to_owned(),
+                online: true,
+                own: false,
+            }
+        );
     }
 
     #[test]

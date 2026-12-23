@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 
 use crate::common::{Call, text};
 use crate::support::{api_room_id, create_room, send_room_turn, setup_box, thread_app, wait_until};
-use crate::worker_common::until_ended;
 
 #[tokio::test]
 #[expect(
@@ -170,80 +169,37 @@ async fn hut_worker_refuses_offline_wakes_on_reconnect_and_uses_mcp_hut() {
 
     // Offline hut must NOT fall back silently to server.
     app.settle().await;
-    assert!(!app.state.workers().is_running(task));
+    assert_eq!(
+        app.state.tasks().linked_sessions(task).await.unwrap(),
+        [] as [String; 0]
+    );
     assert_eq!(app.runners.requests_to("/sessions").len(), 0);
 
-    // Prepare FakeRunner responses + reconnect `box` -> `wake_for_hut` runs the waiting hut worker.
+    // Prepare FakeRunner responses + reconnect `box` -> `wake_tasks_for_runner` starts the task.
     app.runners.answer(
         "box",
         "/sessions",
-        json!({ "id": "sess-hut-1", "turn": "sess-hut-1:1" }),
+        json!({ "id": "sess-hut-1", "turn": "sess-hut-1:1", "cwd": "/work/api", "model": "claude-sonnet-5-5" }),
     );
-    app.runners.answer(
-        "box",
-        "/sessions/sess-hut-1",
-        json!({
-            "id": "sess-hut-1",
-            "turns": [{ "id": "sess-hut-1:1", "outcome": "completed", "last": "Hut worker completed checks." }]
-        }),
-    );
-    let sse = |payload: Value| format!("data: {payload}\n\n");
-    app.runners.live(&[
-        &sse(json!({
-            "type": "step",
-            "step": {
-                "kind": "tool",
-                "id": "c1",
-                "turn": "sess-hut-1:1",
-                "name": "Read",
-                "input": { "file_path": "/work/api/lib.rs" }
-            }
-        })),
-        &sse(json!({
-            "type": "step",
-            "step": { "kind": "result", "id": "c1", "turn": "sess-hut-1:1", "error": false }
-        })),
-        &sse(json!({
-            "type": "step",
-            "step": { "kind": "text", "turn": "sess-hut-1:1", "text": "Hut worker completed checks." }
-        })),
-        &sse(json!({
-            "type": "step",
-            "step": { "kind": "end", "turn": "sess-hut-1:1", "outcome": "ok" }
-        })),
-    ]);
-
     app.state.runners().heard("box");
-    app.state.workers().wake_for_hut("box").await.unwrap();
+    app.state
+        .runner_dispatch()
+        .wake_tasks_for_runner("box")
+        .await
+        .unwrap();
 
-    wait_until("hut worker opens runner session and finishes", || async {
-        !app.runners.requests_to("/sessions").is_empty() && !app.state.workers().is_running(task)
+    wait_until("hut task opens runner session", || async {
+        !app.runners.requests_to("/sessions").is_empty()
     })
     .await;
-    until_ended(&app, task).await;
 
     let open_req = &app.runners.requests_to("/sessions")[0];
     let open_body = open_req.body.as_ref().unwrap();
-    assert_eq!(open_body.get("kind").and_then(Value::as_str), Some("room"));
     assert_eq!(
-        open_body.get("room").and_then(Value::as_i64),
-        Some(branched.room.get())
+        open_body["meta"]["task"].as_i64(),
+        Some(branched.task.get())
     );
-
-    let thread_state: State = app
-        .call(
-            Call::get(paths::STATE)
-                .query(&format!("room={}", branched.room.get()))
-                .token(&session),
-        )
-        .await
-        .read_as();
-    assert!(
-        thread_state
-            .chat
-            .iter()
-            .any(|m| !m.mine && !m.event && m.text.contains("Hut worker completed checks"))
-    );
+    assert!(open_body["cwd"].is_string(), "{open_body}");
 
     // `/mcp/hut` for a task thread room exposes worker tools (task_note, task_done, send_file)
     // scoped to `ctx.worker == Some(task)`.

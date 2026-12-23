@@ -22,6 +22,7 @@ pub mod ask;
 pub mod board;
 pub mod compass;
 pub mod finding;
+pub mod lifecycle;
 pub mod live;
 pub mod plan;
 pub mod rollup;

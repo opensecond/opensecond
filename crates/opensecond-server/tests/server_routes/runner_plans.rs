@@ -261,6 +261,10 @@ pub(crate) async fn the_runner_sessions_token_reaches_only_its_task_s_tools() {
             "plan_set",
             "plan_step",
             "plan_read",
+            "card_set",
+            "link_set",
+            "link_drop",
+            "node_read",
             "task_note",
             "task_ask",
             "task_done"

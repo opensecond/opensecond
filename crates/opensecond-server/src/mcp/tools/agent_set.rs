@@ -15,11 +15,11 @@ use opensecond_core::task::TaskId;
 
 use super::{
     AnyTool, ToolContext, ToolError, ToolSet, agent_memory, agent_tasks, agents, approvals,
-    delegation, room_tools, task_plan, thread_ops, tool, ultra, workers,
+    delegation, room_tools, rooms, task_plan, thread_ops, tool,
 };
 
 /// Every configured agent's own tools, whatever it lists.
-pub(crate) const AGENT_TOOLS: [&str; 12] = [
+pub(crate) const AGENT_TOOLS: [&str; 14] = [
     "approval_request",
     "approval_status",
     "approval_withdraw",
@@ -30,6 +30,8 @@ pub(crate) const AGENT_TOOLS: [&str; 12] = [
     "fact_set",
     "fact_drop",
     "agent_dm",
+    "room_send",
+    "thread_ask",
     "thread_assign",
     "thread_delegate",
 ];
@@ -119,6 +121,8 @@ fn own() -> Vec<Box<dyn AnyTool>> {
         tool(agent_memory::AgentFactSet),
         tool(agent_memory::AgentFactDrop),
         tool(agents::AgentDm),
+        tool(rooms::RoomSend),
+        tool(thread_ops::ThreadAsk),
         tool(thread_ops::ThreadAssign),
         tool(delegation::ThreadDelegate),
     ]
@@ -162,20 +166,14 @@ pub(crate) fn agent_tools(agent: &Agent, listed: &[AgentTool]) -> ToolSet {
     ToolSet::new(tools)
 }
 
-/// The tools a worker on a configured agent's task gets: its own task's, an ultra run's lead's
-/// when it is one, the agent's approvals and, read-only, its memory. None of the owner's.
-pub(crate) fn agent_worker_tools(ultra: bool) -> ToolSet {
-    let mut tools = vec![
+/// The tools a bounded task session for a configured agent gets: its own thread/plan tools,
+/// its approvals, and read-only access to its own memory. Never owner tools or direct room posts.
+pub(crate) fn agent_task_tools() -> ToolSet {
+    ToolSet::new(vec![
         tool(thread_ops::ThreadRead),
         tool(thread_ops::ThreadReply),
         tool(thread_ops::ThreadAsk),
         tool(thread_ops::ThreadUpdate),
-        tool(workers::WorkerTask),
-        tool(workers::WorkerNote),
-        tool(workers::WorkerFindings),
-        tool(workers::WorkerAsk),
-        tool(workers::TaskRunner),
-        tool(workers::WorkerDone),
         tool(task_plan::PlanSet),
         tool(task_plan::PlanStepTool),
         tool(task_plan::PlanRead),
@@ -184,15 +182,7 @@ pub(crate) fn agent_worker_tools(ultra: bool) -> ToolSet {
         tool(approvals::ApprovalWithdraw),
         tool(approvals::ApprovalUse),
         tool(agent_memory::AgentFacts),
-    ];
-    if ultra {
-        tools.extend([
-            tool(ultra::UltraPlan),
-            tool(ultra::UltraLane),
-            tool(ultra::UltraWait),
-        ]);
-    }
-    ToolSet::new(tools)
+    ])
 }
 
 #[cfg(test)]
@@ -264,8 +254,8 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_s_worker_reads_none_of_the_owner_s_things() {
-        let set = agent_worker_tools(false);
+    fn an_agent_s_task_session_reads_none_of_the_owner_s_things() {
+        let set = agent_task_tools();
         for name in [
             "messages_read",
             "calendar",
@@ -273,6 +263,7 @@ mod tests {
             "threads",
             "plan",
             "recall",
+            "room_send",
             "browser_open",
             "browser_click",
             "browser_handoff",
@@ -283,10 +274,11 @@ mod tests {
             assert!(set.get(name).is_none(), "{name}");
         }
         assert!(set.get("approval_request").is_some());
-        assert!(set.get("task_done").is_some());
+        assert!(set.get("thread_ask").is_some());
+        assert!(set.get("thread_update").is_some());
         assert!(
             set.get("fact_set").is_none(),
-            "a worker reads the agent's memory only"
+            "a task session reads the agent's memory only"
         );
     }
 }

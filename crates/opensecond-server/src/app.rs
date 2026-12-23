@@ -98,6 +98,7 @@ use crate::services::report::ReportLog;
 use crate::services::rooms::RoomsService;
 use crate::services::routines::RoutineService;
 use crate::services::runner_api::{HttpRunners, LinkedRunners, NoRunners, RunnerApi};
+use crate::services::runner_dispatch::{LateRunnerDispatch, RunnerTaskDispatcher};
 use crate::services::runner_links::RunnerLinks;
 use crate::services::runner_pairing::{RunnerPairingParts, RunnerPairingService};
 use crate::services::runner_registry::RunnerRegistry;
@@ -112,7 +113,7 @@ use crate::services::switches::{SwitchParts, SwitchService};
 use crate::services::talk::{Assistant, Silent, TalkParts, TalkService};
 use crate::services::task_threads::{TaskThreadParts, TaskThreadService};
 use crate::services::tasks::{
-    ArtifactFiles, Ffmpeg, NoWorkers, TaskParts, TaskService, TaskWorkers, Thumbnailer,
+    ArtifactFiles, Ffmpeg, TaskParts, TaskService, TaskWorkers, Thumbnailer,
 };
 use crate::services::theme::ThemeService;
 use crate::services::threads::ThreadService;
@@ -120,7 +121,6 @@ use crate::services::transfer::{Roots, TransferParts, TransferService};
 use crate::services::uploads::UploadService;
 use crate::services::voice::VoiceService;
 use crate::services::wake::{WakeParts, WakeService};
-use crate::services::workers::{LateWorkers, WorkerParts, WorkerRuntime, WorkerService};
 use crate::services::workers_view::{AssistantTasks, NoWorkers as NoWorkerViews, WorkerSessions};
 
 /// The header that carries a request's id, set when the client sent none and echoed back.
@@ -232,7 +232,7 @@ pub(crate) struct ExecutionKernel {
     execution_tokens: ExecutionTokenRegistry,
     execution_gate: ExecutionGateService,
     budget_ledger: crate::services::budget_ledger::BudgetLedgerService,
-    workers: WorkerService,
+    runner_dispatch: RunnerTaskDispatcher,
     worker_sessions: Arc<dyn WorkerSessions>,
     assistant_tasks: Arc<dyn AssistantTasks>,
     huts: Arc<crate::services::hut_turns::HutAssistant>,
@@ -369,8 +369,9 @@ pub struct Dependencies {
     pub mac: Arc<dyn MacHelper>,
     /// The coding-thread app on the person's machines.
     pub coding_app: Arc<dyn CodingThreadApp>,
-    /// The workers' area: a worker started on a task, or stopped.
-    pub workers: Arc<dyn TaskWorkers>,
+    /// The workers' area: a worker started on a task, or stopped (`None` uses the unified
+    /// runner dispatcher).
+    pub workers: Option<Arc<dyn TaskWorkers>>,
     /// The server's time zone: days, the week, deadlines, routines and quiet hours are its.
     pub zone: jiff::tz::TimeZone,
     /// The server user's home: a task's files may come from under it, and files sent to a
@@ -421,8 +422,12 @@ pub struct Dependencies {
     pub connections: crate::services::connections::ConnectionDeps,
     /// The guard rails' setup and outside services.
     pub guard: GuardDeps,
-    /// How the server runs the assistant's workers.
-    pub worker_setup: WorkerSetup,
+    /// Whether an agent CLI is configured on this server (for setup status).
+    pub agent_configured: bool,
+    /// Optional explicit server Claude account list (overrides `assistant.accounts()` when non-empty).
+    pub server_accounts: Vec<crate::services::claude::AgentAccount>,
+    /// Maximum concurrent active runner task sessions; `None` means uncapped.
+    pub max_working: Option<usize>,
     /// The browser the assistant drives (none set up by default).
     pub browser: Arc<dyn BrowserEngine>,
     /// The browser's live view address, for the app.
@@ -490,23 +495,6 @@ pub struct Dependencies {
     pub provisioning: crate::services::provisioning::ProvisioningConfig,
 }
 
-/// How the server runs the assistant's workers: the CLI (none: no workers, and the
-/// `workers` and `worker_sessions` dependencies stand in), the ultra runs' caps, the runner
-/// lanes start on, and a ceiling on workers at once.
-#[derive(Clone, Debug, Default)]
-pub struct WorkerSetup {
-    /// The CLI and how it starts.
-    pub runtime: Option<WorkerRuntime>,
-    /// The ACP agent the workers on its models run on (none: every worker runs on the CLI).
-    pub acp: Option<crate::services::acp::worker::AcpWorkers>,
-    /// The ultra runs' caps.
-    pub limits: opensecond_core::ultra::Limits,
-    /// The runner machine an ultra run's lanes start on; none: the first runner configured.
-    pub lane_machine: Option<String>,
-    /// The most workers at once; none: no ceiling.
-    pub max_working: Option<usize>,
-}
-
 /// The guard rails' setup and outside services: what a test swaps.
 #[derive(Clone, Debug)]
 pub struct GuardDeps {
@@ -547,7 +535,7 @@ impl Default for Dependencies {
             public_url: "http://127.0.0.1:18990".to_owned(),
             mac: Arc::new(NoMacHelper),
             coding_app: Arc::new(NoCodingApp),
-            workers: Arc::new(NoWorkers),
+            workers: None,
             zone: jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC),
             home: std::env::var_os("HOME").map(PathBuf::from),
             thumbnailer: Arc::new(Ffmpeg::new(PathBuf::from("ffmpeg"))),
@@ -567,7 +555,9 @@ impl Default for Dependencies {
             messaging: MessagingDeps::default(),
             connections: crate::services::connections::ConnectionDeps::default(),
             guard: GuardDeps::default(),
-            worker_setup: WorkerSetup::default(),
+            agent_configured: false,
+            server_accounts: Vec::new(),
+            max_working: None,
             browser: Arc::new(NoBrowser),
             browser_view: None,
             desk: None,
@@ -638,7 +628,9 @@ impl AppState {
             mut messaging,
             connections: connections_deps,
             guard,
-            worker_setup,
+            agent_configured,
+            server_accounts: configured_accounts,
+            max_working,
             browser,
             browser_view,
             desk,
@@ -681,18 +673,10 @@ impl AppState {
         });
         builtin_ai.attach(db.settings());
         let runner_own = public_url.clone();
-        let WorkerSetup {
-            runtime: worker_runtime,
-            acp: worker_acp,
-            limits: worker_limits,
-            lane_machine,
-            max_working,
-        } = worker_setup;
-        let late_workers = LateWorkers::default();
-        let workers: Arc<dyn TaskWorkers> = if worker_runtime.is_some() || workers.is_noop() {
-            Arc::new(late_workers.clone())
-        } else {
-            workers
+        let late_dispatch = LateRunnerDispatch::default();
+        let workers: Arc<dyn TaskWorkers> = match workers {
+            Some(custom) => custom,
+            None => Arc::new(late_dispatch.clone()),
         };
         let execution_tokens = ExecutionTokenRegistry::new(
             Arc::clone(&random),
@@ -1146,6 +1130,7 @@ impl AppState {
                 messages: db.messages(),
                 agents: db.agents(),
                 family: db.family(),
+                spaces: db.spaces(),
                 runners: runner_service.clone(),
                 links: runner_links.clone(),
                 machines: machines.clone(),
@@ -1195,6 +1180,8 @@ impl AppState {
         rooms.use_targets(room_targets.clone());
         wake.use_targets(room_targets.clone());
         wake.use_hooks(plugins.hooks().clone());
+        delegation.use_tasks(tasks.clone());
+        delegation.use_wake(wake.clone());
         guard.use_memory(learning.clone(), facts.clone());
         guard.use_agents(approvals.clone(), db.agents(), agent_roots.clone());
         messaging.oks = Arc::new(crate::services::guard::send_tap::GuardOks::new(
@@ -1204,36 +1191,15 @@ impl AppState {
         tasks.hand_answers_to(Arc::new(crate::services::guard::send_tap::GuardAnswers(
             guard.clone(),
         )));
-        let workers = WorkerService::new(WorkerParts {
-            db: db.clone(),
-            tasks: tasks.clone(),
-            guard: guard.clone(),
-            runners: runner_service.clone(),
-            machines: machines.clone(),
-            activity: activity.clone(),
-            clock: Arc::clone(&clock),
-            tokens: execution_tokens.clone(),
-            work_dir: work_dir.clone(),
-            runtime: worker_runtime.clone(),
-            acp: worker_acp,
-            limits: worker_limits,
-            lane_machine: lane_machine.clone(),
+        let runner_dispatch = RunnerTaskDispatcher::new(
+            db.clone(),
+            runner_service.clone(),
+            room_targets.clone(),
+            Arc::clone(&clock),
             max_working,
-        });
-        late_workers.set(workers.clone());
-        workers.use_nodes(node_service.clone());
-        workers.use_browser(browser.clone());
-        workers.use_threads(crate::services::workers::ThreadRuntime {
-            rooms: db.rooms(),
-            messages: db.messages(),
-            traces: db.message_traces(),
-            live: live.clone(),
-            targets: room_targets.clone(),
-            models: ember_models.clone(),
-            huts: Arc::clone(&huts),
-            talk: talk.clone(),
-            private: private.clone(),
-        });
+        );
+        runner_dispatch.use_tasks(tasks.clone());
+        late_dispatch.set(runner_dispatch.clone());
         runner_service.use_execution_tokens(execution_tokens.clone());
         runner_service.use_mcp_base_url(runner_own);
         runner_service.use_threads(crate::services::runners::RunnerThreads {
@@ -1249,7 +1215,6 @@ impl AppState {
             db: db.clone(),
             clock: Arc::clone(&clock),
             tasks: tasks.clone(),
-            workers: workers.clone(),
             runners: runner_service.clone(),
             ember_models: ember_models.clone(),
             room_targets: room_targets.clone(),
@@ -1259,11 +1224,8 @@ impl AppState {
         history.use_task_threads(task_threads.clone());
         let proposals =
             crate::services::proposals::ProposalService::new(db.message_proposals(), db.messages());
-        tasks.hand_answers_to(Arc::new(crate::services::workers::ultra::UltraAnswers(
-            workers.clone(),
-        )));
-        let worker_sessions: Arc<dyn WorkerSessions> = if worker_runtime.is_some() {
-            Arc::new(workers.clone())
+        let worker_sessions: Arc<dyn WorkerSessions> = if worker_sessions.is_noop() {
+            Arc::new(runner_dispatch.clone())
         } else {
             worker_sessions
         };
@@ -1311,7 +1273,6 @@ impl AppState {
                 calls: personal.calls.clone(),
                 voice: personal.voice.clone(),
                 health_data: personal.health_data.clone(),
-                workers: workers.clone(),
                 browser: browser.clone(),
                 agents: agents.clone(),
                 scopes: crate::services::scopes::ScopeService::new(db, Arc::clone(&clock)),
@@ -1338,7 +1299,6 @@ impl AppState {
             &threads,
             &runner_service,
             &runner_links,
-            &workers,
             &cloud_vm,
             &live_screen,
         );
@@ -1425,26 +1385,27 @@ impl AppState {
             crate::services::connections::KernelConnectionsSendLedger(connections.clone()),
         ));
         tasks.hand_answers_to(Arc::new(WhatsAppAnswers(messaging.whatsapp().clone())));
-        let mut server_accounts = worker_runtime
-            .as_ref()
-            .map_or_else(Vec::new, |runtime| runtime.config.accounts.clone());
-        let agent_account_ids: Vec<String> = if server_accounts.is_empty() {
+        let (agent_account_ids, server_accounts): (
+            Vec<String>,
+            Vec<crate::services::claude::AgentAccount>,
+        ) = if configured_accounts.is_empty() {
             let ids: Vec<String> = talk
                 .assistant()
                 .accounts()
                 .into_iter()
                 .map(|(id, _)| id)
                 .collect();
-            server_accounts = ids
+            let accounts = ids
                 .iter()
                 .map(|id| crate::services::claude::AgentAccount {
                     id: id.clone(),
                     config_dir: None,
                 })
                 .collect();
-            ids
+            (ids, accounts)
         } else {
-            server_accounts.iter().map(|a| a.id.clone()).collect()
+            let ids = configured_accounts.iter().map(|a| a.id.clone()).collect();
+            (ids, configured_accounts)
         };
         let live_pools = LivePools::new();
         if let Some(policy) = opensecond_core::providers::pools::PoolPolicy::from_agent_accounts(
@@ -1459,7 +1420,7 @@ impl AppState {
                 settings: db.settings(),
                 probe: Arc::clone(&claude_probe),
                 clock: Arc::clone(&clock),
-                accounts: server_accounts,
+                accounts: server_accounts.clone(),
                 usage: db.usage(),
                 pools: db.pools(),
                 live_pools: live_pools.clone(),
@@ -1490,21 +1451,23 @@ impl AppState {
         talk.assistant().use_compute(compute.clone());
         huts.use_compute(compute.clone());
         runner_service.use_compute(compute.clone());
-        workers.use_compute(compute.clone());
+        runner_dispatch.use_compute(compute.clone());
         let agent_provider = AgentProviderService::new(ProviderParts {
             store: provider_store,
             clock: Arc::clone(&clock),
             api: provider_api,
             claude_probe,
-            login: match &worker_runtime {
-                None => AgentLogin::Off,
-                Some(runtime) if runtime.config.accounts.is_empty() => AgentLogin::Saved,
-                Some(runtime) => AgentLogin::Accounts(runtime.config.accounts.len()),
+            login: if !agent_configured {
+                AgentLogin::Off
+            } else if server_accounts.is_empty() {
+                AgentLogin::Saved
+            } else {
+                AgentLogin::Accounts(server_accounts.len())
             },
         });
         let mac_service = MacService::new(Arc::clone(&mac));
         let setup = SetupService::new(SetupParts {
-            agent: worker_runtime.is_some(),
+            agent: agent_configured,
             provider: agent_provider.clone(),
             public_url: configured_public_url,
             auth: auth.clone(),
@@ -1747,7 +1710,7 @@ impl AppState {
                 execution_tokens,
                 execution_gate,
                 budget_ledger,
-                workers,
+                runner_dispatch,
                 worker_sessions,
                 assistant_tasks,
                 huts,
@@ -1970,10 +1933,10 @@ impl AppState {
         &self.inner.agents.approvals
     }
 
-    /// The assistant's workers and ultra runs.
+    /// The unified runner-backed task dispatcher.
     #[must_use]
-    pub fn workers(&self) -> &WorkerService {
-        &self.inner.execution.workers
+    pub fn runner_dispatch(&self) -> &RunnerTaskDispatcher {
+        &self.inner.execution.runner_dispatch
     }
 
     /// The unified SHA-256 execution token registry.
@@ -2965,7 +2928,6 @@ fn wire_state_versioner(
     threads: &ThreadService,
     runners: &RunnerService,
     runner_links: &RunnerLinks,
-    workers: &WorkerService,
     cloud_vm: &crate::services::cloud_vm::CloudVmService,
     live_screen: &crate::services::live_screen::LiveScreenService,
 ) {
@@ -2980,7 +2942,6 @@ fn wire_state_versioner(
     threads.use_versioner(versioner.clone());
     runners.use_versioner(versioner.clone());
     runner_links.use_versioner(versioner.clone());
-    workers.use_versioner(versioner.clone());
     cloud_vm.use_state_notifier(crate::services::cloud_vm::cloud_vm_state_notifier(
         versioner.clone(),
     ));
@@ -3058,8 +3019,6 @@ async fn time_limit(State(limit): State<Duration>, request: Request<Body>, next:
     let unlimited = (request.method() == Method::POST
         && [
             paths::UPLOADS,
-            paths::MCP_WORKER,
-            paths::ULTRA_GATE,
             paths::WORKSPACE_EXPORT,
             paths::WORKSPACE_RESTORE,
         ]
@@ -3102,21 +3061,7 @@ mod tests {
                 "/slow",
                 get(|| async { tokio::time::sleep(Duration::from_secs(60)).await }),
             )
-            .route("/panic", get(|| async { panic!("a handler bug") }))
-            .route(
-                paths::MCP_WORKER,
-                axum::routing::post(|| async {
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                    "ok"
-                }),
-            )
-            .route(
-                paths::ULTRA_GATE,
-                axum::routing::post(|| async {
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                    "ok"
-                }),
-            );
+            .route("/panic", get(|| async { panic!("a handler bug") }));
         with_middleware(routes, state, Duration::from_secs(1))
     }
 
@@ -3140,18 +3085,6 @@ mod tests {
             body,
             json!({ "error": "The server took too long to answer. Try again." })
         );
-    }
-
-    #[tokio::test]
-    async fn a_worker_s_endpoint_and_its_gate_have_no_time_limit() {
-        let dir = tempfile::tempdir().unwrap();
-        let app = misbehaving(&dir).await;
-        tokio::time::pause();
-        for path in [paths::MCP_WORKER, paths::ULTRA_GATE] {
-            let request = Request::post(path).body(Body::empty()).unwrap();
-            let response = app.clone().oneshot(request).await.unwrap();
-            assert_eq!(response.status(), StatusCode::OK, "{path}");
-        }
     }
 
     #[tokio::test]

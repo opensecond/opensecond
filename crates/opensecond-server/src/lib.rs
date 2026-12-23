@@ -84,10 +84,6 @@ const APPROVALS_TICK: Duration = Duration::from_mins(1);
 /// outages acted on, snoozes ended.
 const CONNECTIONS_TICK: Duration = Duration::from_mins(1);
 
-/// How long the workers get to end as the server stops: the CLI's grace after `SIGTERM`, then
-/// its process group's `SIGKILL` and the wrap-up.
-const WORKERS_GRACE: Duration = services::claude::STOP_GRACE.saturating_add(Duration::from_secs(3));
-
 /// Grace period for microkernel plugins to drain hooks and shut down on `SIGTERM`.
 const PLUGIN_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
@@ -319,12 +315,6 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     let watching_connections = state.connections().cloned().map(|connections| {
         tokio::spawn(connections.keep_watching(CONNECTIONS_TICK, state.stopping().clone()))
     });
-    let working = tokio::spawn(
-        state
-            .workers()
-            .clone()
-            .keep_ticking(services::workers::TICK, state.stopping().clone()),
-    );
     let expiring = tokio::spawn(
         state
             .approvals()
@@ -341,6 +331,11 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
         mcp::execution_tokens::LEASE_SWEEP_EVERY,
         state.stopping().clone(),
     ));
+    let sweeping_start_deadlines =
+        tokio::spawn(state.tasks().clone().keep_sweeping_start_deadlines(
+            services::tasks::START_DEADLINE_SWEEP_EVERY,
+            state.stopping().clone(),
+        ));
     let live_ticks = state
         .live_calls()
         .cloned()
@@ -366,8 +361,12 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
                     }
                 };
                 state.huts().recover_dropped(&machine).await;
-                if let Err(error) = state.workers().wake_for_hut(&machine).await {
-                    tracing::warn!(%machine, %error, "failed waking hut workers on connect");
+                if let Err(error) = state
+                    .runner_dispatch()
+                    .wake_tasks_for_runner(&machine)
+                    .await
+                {
+                    tracing::warn!(%machine, %error, "failed waking runner tasks on connect");
                 }
                 match state.room_targets().rooms_pinned_to(&machine).await {
                     Ok(rooms) => {
@@ -429,7 +428,6 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
             tracing::error!(%error, "the messages waiting at the last stop weren't queued again");
         }
     }
-    let workers = state.workers().clone();
     let served = run(
         listener,
         state,
@@ -441,8 +439,6 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
         stop,
     )
     .await;
-    // Before the tasks are dropped: every worker's process group ends with the server.
-    workers.close_all(WORKERS_GRACE).await;
     served.map_err(RunError::Serve)?;
     polling.abort();
     ticking.abort();
@@ -473,7 +469,7 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     expiring.abort();
     sweeping_delegations.abort();
     sweeping_leases.abort();
-    working.abort();
+    sweeping_start_deadlines.abort();
     if let Some(task) = collecting {
         task.abort();
     }
@@ -635,7 +631,8 @@ async fn dependencies(
         },
         messaging: messaging(config, http.clone())?,
         guard: guard_deps(config, db, bridge.as_ref()),
-        worker_setup: worker_setup(config, db, bridge.as_ref()),
+        agent_configured: config.agent.command.is_some(),
+        max_working: config.workers.worker_max,
         browser: browser_engine(&config.browser, http.clone()),
         browser_view: config.browser.view.clone(),
         browser_home: config.browser.home.clone(),
@@ -802,98 +799,6 @@ fn local_url(config: &ServeConfig, path: &str) -> String {
         "http://{}{path}",
         SocketAddr::new(host, config.listen.port())
     )
-}
-
-/// How the workers run: with the agent CLI when it is configured (none otherwise), and the
-/// ultra runs' caps.
-fn worker_setup(
-    config: &ServeConfig,
-    db: &Database,
-    bridge: Option<&services::agent_provider::bridge::BridgeAccess>,
-) -> app::WorkerSetup {
-    let workers = &config.workers;
-    let acp = acp_workers(config);
-    let runtime = config
-        .agent
-        .command
-        .as_ref()
-        .map(|command| services::workers::WorkerRuntime {
-            spawner: Arc::new(services::claude::ProcessSpawner::default()),
-            config: services::claude::worker::WorkerConfig {
-                command: command.clone(),
-                args: config
-                    .agent
-                    .args
-                    .as_deref()
-                    .unwrap_or_default()
-                    .split_whitespace()
-                    .map(str::to_owned)
-                    .collect(),
-                // A worker model of the ACP agent's is the ACP workers' default, never the CLI's.
-                model: workers
-                    .worker_model
-                    .clone()
-                    .filter(|model| acp.as_ref().is_none_or(|acp| !acp.config.runs(model)))
-                    .or_else(|| config.agent.model.clone()),
-                permission_mode: permission_override(config),
-                accounts: agent_accounts(config),
-                mcp_url: local_url(config, opensecond_api::paths::MCP_WORKER),
-                gate_url: local_url(config, opensecond_api::paths::ULTRA_GATE),
-                workdir: config.agent.workdir.clone(),
-                provider: Some(agent_provider(config, db, bridge)),
-            },
-        });
-    app::WorkerSetup {
-        runtime,
-        acp,
-        limits: opensecond_core::ultra::Limits {
-            parallel: workers.ultra_parallel,
-            budget: workers.ultra_budget,
-            ask_tokens: workers.ultra_ask_tokens,
-            ask_agents: workers.ultra_ask_agents,
-        },
-        lane_machine: workers.lane_runner.clone(),
-        max_working: workers.worker_max,
-    }
-}
-
-/// The ACP agent workers on its models run on, when `config` names one: its arguments
-/// without the one that skips its permission prompts (each is the server's to answer), its
-/// models, and the workers' model when it is one of them.
-fn acp_workers(config: &ServeConfig) -> Option<services::acp::worker::AcpWorkers> {
-    let agent = &config.agent;
-    let command = agent.acp_command.as_ref()?;
-    let mut models: Vec<String> = agent.acp_model.iter().cloned().collect();
-    for model in agent.acp_models.iter().filter_map(|m| m.split('=').next()) {
-        let model = model.trim();
-        if !model.is_empty() && !models.iter().any(|known| known == model) {
-            models.push(model.to_owned());
-        }
-    }
-    let mut acp = services::acp::worker::AcpWorkerConfig {
-        command: command.clone(),
-        args: agent
-            .acp_args
-            .as_deref()
-            .unwrap_or_default()
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect(),
-        models,
-        worker_model: None,
-        mcp_url: local_url(config, opensecond_api::paths::MCP_WORKER),
-        workdir: agent.workdir.clone(),
-        permission_mode: permission_override(config),
-    };
-    acp.worker_model = config
-        .workers
-        .worker_model
-        .clone()
-        .filter(|model| acp.runs(model));
-    Some(services::acp::worker::AcpWorkers {
-        spawner: Arc::new(services::claude::ProcessSpawner::default()),
-        config: acp,
-    })
 }
 
 /// The guard rails' setup: the repositories always let through, the people messaged without

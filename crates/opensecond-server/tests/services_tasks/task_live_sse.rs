@@ -17,14 +17,11 @@ use opensecond_api::task_live::{LiveState, TASK_LIVE_EVENT, TaskLiveEvent};
 use opensecond_api::tasks::TaskStatus;
 use opensecond_core::task::plan::{NewStep, StepState};
 use opensecond_core::task::{TaskId, Who};
-use opensecond_server::app::{Dependencies, WorkerSetup};
+use opensecond_server::app::Dependencies;
 use opensecond_server::config::AuthMode;
-use opensecond_server::services::workers::WorkerRuntime;
 use serde_json::json;
 
 use crate::common::{Call, TestApp};
-use crate::fake_cli::{FakeCli, init, is_user, step};
-use crate::worker_common::{until_ended, worker_config};
 
 struct Events {
     body: Body,
@@ -101,27 +98,22 @@ async fn wait_task_live(
 }
 
 #[tokio::test]
-async fn live_stream_emits_task_live_events_for_worker_start_activity_plan_and_stop() {
-    let cli = FakeCli::new(|_, line| {
-        if is_user(line) {
-            vec![init("s-live"), step("Inspecting files", "Bash")]
-        } else {
-            Vec::new()
-        }
-    });
-    let spawner = Arc::clone(&cli);
-    let app = TestApp::with_dependencies(AuthMode::Enforce, move |deps, _| Dependencies {
+async fn live_stream_emits_task_live_events_for_runner_start_plan_and_stop() {
+    let app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| Dependencies {
+        workers: None,
         task_plans: true,
-        worker_setup: WorkerSetup {
-            runtime: Some(WorkerRuntime {
-                spawner,
-                config: worker_config(),
-            }),
-            ..WorkerSetup::default()
-        },
         ..deps
     })
     .await;
+    app.runners.on(&[("box", "Workstation", "tok-box")]);
+    app.runners.answer(
+        "box",
+        "/sessions",
+        json!({ "id": "r-live1", "turn": "r-live1:1", "cwd": "~", "model": "claude-sonnet-5-5" }),
+    );
+    app.runners
+        .answer("box", "/sessions/r-live1/stop", json!({ "running": false }));
+    app.state.runners().heard("box");
     let session = app.sign_in().await;
     let mut events = open(&app, Call::get("/api/live").token(&session)).await;
     let _ = events.next_named().await;
@@ -141,10 +133,8 @@ async fn live_stream_emits_task_live_events_for_worker_start_activity_plan_and_s
         .find(|i| i.title == "Stream live task")
         .unwrap();
 
-    wait_task_live(&mut events, created.id.get(), "running with doing", |ev| {
-        ev.state == LiveState::Running
-            && ev.status == TaskStatus::Working
-            && ev.doing.as_deref().is_some_and(|d| !d.is_empty())
+    wait_task_live(&mut events, created.id.get(), "running", |ev| {
+        ev.state == LiveState::Running && ev.status == TaskStatus::Working
     })
     .await;
 
@@ -177,7 +167,6 @@ async fn live_stream_emits_task_live_events_for_worker_start_activity_plan_and_s
         )
         .await;
     assert_eq!(stopped.status, 200, "{}", stopped.text);
-    until_ended(&app, task_id).await;
 
     wait_task_live(&mut events, created.id.get(), "stopped non-running", |ev| {
         ev.state != LiveState::Running && ev.status == TaskStatus::Todo
@@ -201,7 +190,7 @@ async fn thread_start_on_no_body_task_emits_live_sse_shows_running_and_clears_no
     const RUNNER_TOKEN: &str = "tok-runner-live";
     let app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| Dependencies {
         task_plans: true,
-        workers: Arc::new(opensecond_server::services::tasks::NoWorkers),
+        workers: Some(Arc::new(opensecond_server::services::tasks::NoWorkers)),
         ..deps
     })
     .await;
@@ -362,7 +351,7 @@ async fn active_watch_and_unit_runners_project_as_running_in_state_and_expired_w
 
     let app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| Dependencies {
         task_plans: true,
-        workers: Arc::new(opensecond_server::services::tasks::NoWorkers),
+        workers: Some(Arc::new(opensecond_server::services::tasks::NoWorkers)),
         ..deps
     })
     .await;

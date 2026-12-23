@@ -76,12 +76,6 @@ mod fake_runner;
 )]
 #[path = "../server/fake_workers.rs"]
 mod fake_workers;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, services, and ext test binaries"
-)]
-#[path = "../server/worker_common.rs"]
-mod worker_common;
 
 mod multi_approver;
 mod verified_requesters;

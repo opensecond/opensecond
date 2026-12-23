@@ -53,7 +53,6 @@ mod agent_room;
 mod cli;
 pub mod judge;
 mod stream;
-pub mod worker;
 
 use opensecond_core::execution::ExecutionLaneKey;
 use std::collections::{BTreeMap, HashMap, HashSet};

@@ -34,6 +34,11 @@ pub trait WorkerSessions: fmt::Debug + Send + Sync {
 
     /// Stops the worker.
     fn stop(&self, task: i64) -> BoxFuture<'_, ()>;
+
+    /// Whether this implementation is [`NoWorkers`].
+    fn is_noop(&self) -> bool {
+        false
+    }
 }
 
 /// The assistant's own session: its background tasks (its background agents and commands)
@@ -89,6 +94,10 @@ impl WorkerSessions for NoWorkers {
 
     fn stop(&self, _task: i64) -> BoxFuture<'_, ()> {
         Box::pin(async {})
+    }
+
+    fn is_noop(&self) -> bool {
+        true
     }
 }
 

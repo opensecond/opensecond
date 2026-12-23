@@ -297,7 +297,6 @@ fn server_tool(tool: &str, input: &Value) -> Option<String> {
         "corrections" | "correction_log" | "correction_triage" => {
             "Reviewing corrections".to_owned()
         }
-        "ultra_plan" | "ultra_lane" | "ultra_wait" => "Running an ultra plan".to_owned(),
         _ => return None,
     };
     Some(said)

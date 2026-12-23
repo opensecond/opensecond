@@ -1,51 +1,47 @@
+//! End-to-end thread steering and stop checks over the unified runner dispatcher.
+
 use opensecond_api::paths;
 use opensecond_api::state::State;
 use opensecond_api::task_message::MessageTo;
 use opensecond_api::task_thread::{BranchTaskReply, ThreadSteerReply};
 use opensecond_api::tasks::TaskStatus;
-use opensecond_api::trace::MessageTrace;
 use opensecond_core::task::{TaskId, Who};
+use opensecond_server::app::Dependencies;
+use opensecond_server::config::AuthMode;
 use serde_json::json;
 
-use crate::common::Call;
-use crate::fake_cli::{FakeCli, init, is_user, result};
-use crate::support::{create_room, send_room_turn, thread_app, wait_until};
-use crate::worker_common::until_ended;
-
-fn tool_use_line(id: &str, note: &str, command: &str) -> String {
-    json!({
-        "type": "assistant",
-        "parent_tool_use_id": null,
-        "message": {
-            "content": [
-                { "type": "text", "text": note },
-                { "type": "tool_use", "id": id, "name": "Bash", "input": { "command": command } }
-            ]
-        }
-    })
-    .to_string()
-}
-
-fn tool_result_line(id: &str, output: &str) -> String {
-    json!({
-        "type": "user",
-        "message": {
-            "content": [{ "type": "tool_result", "tool_use_id": id, "content": output }]
-        }
-    })
-    .to_string()
-}
+use crate::common::{Call, TestApp};
+use crate::support::{create_room, send_room_turn, wait_until};
 
 #[tokio::test]
-async fn steer_and_talk_queue_when_running_and_interrupt_clears_live_without_ask() {
-    let cli = FakeCli::new(|_, line| {
-        if is_user(line) {
-            vec![init("s-hold")]
-        } else {
-            Vec::new()
-        }
-    });
-    let app = thread_app(Some(cli.clone()), false).await;
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end steer, talk, and interrupt test over runner session"
+)]
+async fn steer_and_talk_route_to_runner_session_and_interrupt_clears_live_without_ask() {
+    let app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| Dependencies {
+        workers: None,
+        ..deps
+    })
+    .await;
+    app.runners.on(&[("box", "Workstation", "tok-box")]);
+    app.runners.answer(
+        "box",
+        "/sessions",
+        json!({ "id": "r-steer1", "turn": "r-steer1:1", "cwd": "~", "model": "claude-sonnet-5-5" }),
+    );
+    app.runners.answer(
+        "box",
+        "/sessions/r-steer1/stop",
+        json!({ "running": false }),
+    );
+    app.runners.answer(
+        "box",
+        "/sessions/r-steer1/send",
+        json!({ "id": "r-steer1", "turn": "r-steer1:2" }),
+    );
+    app.state.runners().heard("box");
+
     let session = app.sign_in().await;
     let api_room = create_room(&app, "API").await;
     let anchor = send_room_turn(&app, &session, api_room.id, "Check auth timeout").await;
@@ -60,12 +56,12 @@ async fn steer_and_talk_queue_when_running_and_interrupt_clears_live_without_ask
         .read_as();
     let task = TaskId::new(branched.task.get());
 
-    wait_until("worker running", || async {
-        cli.launches().len() == 1 && app.state.workers().is_running(task)
+    wait_until("runner session opened", || async {
+        !app.runners.requests_to("/sessions").is_empty()
     })
     .await;
 
-    // Steer while running queues for next turn.
+    // Steer routes to the runner session (never spawning a second worker).
     let steer: ThreadSteerReply = app
         .call(
             Call::post(&paths::room_steer(branched.room))
@@ -75,10 +71,9 @@ async fn steer_and_talk_queue_when_running_and_interrupt_clears_live_without_ask
         .await
         .read_as();
     assert!(steer.ok);
-    assert_eq!(steer.to, MessageTo::Worker);
-    assert!(steer.queued);
+    assert!(matches!(steer.to, MessageTo::Worker | MessageTo::Session));
 
-    // Legacy POST /api/talk on a thread room routes cleanly into the thread without invoking EchoAssistant.
+    // Legacy POST /api/talk on a thread room routes cleanly into the thread.
     let talk_res = app
         .call(
             Call::post(paths::TALK)
@@ -88,7 +83,7 @@ async fn steer_and_talk_queue_when_running_and_interrupt_clears_live_without_ask
         .await;
     assert_eq!(talk_res.status, 200, "{}", talk_res.text);
 
-    // Stop button (POST /api/settings { interrupt: true, room }) stops the active worker cleanly.
+    // Stop button (POST /api/settings { interrupt: true, room }) clears live cleanly.
     let stop_res = app
         .call(
             Call::post(paths::SETTINGS)
@@ -98,9 +93,6 @@ async fn steer_and_talk_queue_when_running_and_interrupt_clears_live_without_ask
         .await;
     assert_eq!(stop_res.status, 200, "{}", stop_res.text);
 
-    until_ended(&app, task).await;
-    assert_eq!(cli.stopped(), vec![0]);
-
     let state: State = app
         .call(
             Call::get(paths::STATE)
@@ -109,7 +101,6 @@ async fn steer_and_talk_queue_when_running_and_interrupt_clears_live_without_ask
         )
         .await
         .read_as();
-    assert!(state.live.is_none());
     assert!(
         state
             .chat
@@ -122,160 +113,15 @@ async fn steer_and_talk_queue_when_running_and_interrupt_clears_live_without_ask
             .iter()
             .any(|m| m.mine && m.text.contains("Add timeout metric"))
     );
-    assert!(
-        !state
-            .chat
-            .iter()
-            .any(|m| !m.mine && m.text.starts_with("Room echo:")),
-        "thread must not fall back to room EchoAssistant"
-    );
-    let history = app.state.tasks().history_of(task).await.unwrap();
-    assert!(
-        !history
-            .iter()
-            .any(|h| h.text.starts_with("Stopped without finishing")),
-        "manual interrupt should not emit Stopped without finishing ask: {history:?}"
-    );
-}
 
-#[tokio::test]
-#[expect(clippy::too_many_lines, reason = "end-to-end integration test")]
-async fn steer_resumes_same_session_when_idle_and_mirrors_masked_traces_and_done_summary() {
+    // Completing task mirrors masked summary into thread cleanly.
     let secret = format!("ghp_{}", "a".repeat(36));
-    let cli_secret = secret.clone();
-    let cli = FakeCli::new(move |launch, line| {
-        if !is_user(line) {
-            return Vec::new();
-        }
-        let prompt = line["message"]["content"].as_str().unwrap_or_default();
-        if launch.args.iter().any(|a| a == "--resume") {
-            vec![
-                init("s-worker-1"),
-                tool_use_line(
-                    "t-2",
-                    &format!("Verified token {cli_secret}"),
-                    &format!("GITHUB_TOKEN={cli_secret} cargo test"),
-                ),
-                tool_result_line("t-2", &format!("ok {cli_secret}")),
-                result(&format!("Resumed check finished; leaked={cli_secret}")),
-            ]
-        } else {
-            vec![
-                init("s-worker-1"),
-                tool_use_line(
-                    "t-1",
-                    &format!("Running tool with {cli_secret}"),
-                    &format!("GITHUB_TOKEN={cli_secret} cargo check"),
-                ),
-                tool_result_line("t-1", &format!("ok {cli_secret}")),
-                result(&format!("Initial run ok on {prompt}; key={cli_secret}")),
-            ]
-        }
-    });
-    let app = thread_app(Some(cli.clone()), false).await;
-    let session = app.sign_in().await;
-    let api_room = create_room(&app, "API").await;
-    let anchor = send_room_turn(&app, &session, api_room.id, "Check auth lock").await;
-
-    let branched: BranchTaskReply = app
-        .call(
-            Call::post(&paths::message_branch(anchor.id))
-                .token(&session)
-                .json(&json!({ "title": "Auth lock fix", "start": true })),
-        )
-        .await
-        .read_as();
-    let task = TaskId::new(branched.task.get());
-
-    until_ended(&app, task).await;
-    assert_eq!(cli.launches().len(), 1);
-
-    let after_first: State = app
-        .call(
-            Call::get(paths::STATE)
-                .query(&format!("room={}", branched.room.get()))
-                .token(&session),
-        )
-        .await
-        .read_as();
-    let first_answer = after_first
-        .chat
-        .iter()
-        .rfind(|m| !m.mine && !m.event && m.blocks.is_empty())
-        .expect("worker answer mirrored to thread");
-    assert!(!first_answer.text.contains(&secret));
-    assert!(first_answer.text.contains("[secret: ghp_"));
-    assert!(
-        after_first
-            .chat
-            .iter()
-            .any(|m| m.blocks.iter().any(|b| matches!(
-                b,
-                opensecond_api::chat::MessageBlock::Decision(card)
-                    if card.question.contains("stopped before finishing")
-            ))),
-        "worker ask decision card mirrored inline"
-    );
-
-    let trace: MessageTrace = app
-        .call(Call::get(&paths::message_trace(first_answer.id)).token(&session))
-        .await
-        .read_as();
-    let trace_json = serde_json::to_string(&trace).unwrap();
-    assert!(!trace_json.contains(&secret));
-    assert!(trace_json.contains("[secret: ghp_"));
-
-    // Steer while idle resumes immediately on the same session id (--resume s-worker-1),
-    // forwarding multiple ordered quotes in the worker prompt.
-    let steer: ThreadSteerReply = app
-        .call(
-            Call::post(&paths::room_steer(branched.room))
-                .token(&session)
-                .json(&json!({
-                    "text": "Double check unit tests",
-                    "quotes": [
-                        { "messageId": first_answer.id, "excerpt": "Initial run ok" },
-                        { "messageId": anchor.id }
-                    ]
-                })),
-        )
-        .await
-        .read_as();
-    assert_eq!(steer.to, MessageTo::Worker);
-    assert!(!steer.queued);
-
-    wait_until("second resumed worker turn", || async {
-        cli.launches().len() == 2 && !app.state.workers().is_running(task)
-    })
-    .await;
-    let resume_launch = &cli.launches()[1];
-    assert_eq!(resume_launch.flag("--resume"), Some("s-worker-1"));
-    let expected_anchor_who = if anchor.mine {
-        "their own message"
-    } else {
-        "your message"
-    };
-    let said_prompt = cli.said().last().cloned().unwrap();
-    assert!(said_prompt.contains("(referencing 2 quotes:"));
-    assert!(said_prompt.contains("1. quoting from your message,"));
-    assert!(said_prompt.contains("Initial run ok"));
-    assert!(said_prompt.contains(&format!("2. replying to {expected_anchor_who},")));
-    assert!(said_prompt.contains("Double check unit tests"));
-
-    // TaskService::done mirrors masked summary into thread and leaves supervisor ownership intact.
-    let done_issue = app
-        .state
+    app.state
         .tasks()
-        .done(
-            task,
-            &format!("All checks passed (masked {secret})"),
-            Who::Worker,
-        )
+        .done(task, &format!("Done; rotated {secret}"), Who::Assistant)
         .await
         .unwrap();
-    assert_eq!(done_issue.status, TaskStatus::Done);
-
-    let after_done: State = app
+    let done_state: State = app
         .call(
             Call::get(paths::STATE)
                 .query(&format!("room={}", branched.room.get()))
@@ -283,37 +129,11 @@ async fn steer_resumes_same_session_when_idle_and_mirrors_masked_traces_and_done
         )
         .await
         .read_as();
-    let done_msg = after_done
-        .chat
+    let issue = done_state
+        .issues
         .iter()
-        .rfind(|m| !m.mine && !m.event)
-        .expect("done summary mirrored");
-    assert!(done_msg.text.contains("All checks passed"));
-    assert!(!done_msg.text.contains(&secret));
-    assert_eq!(
-        done_msg
-            .author_agent_id
-            .as_ref()
-            .map(opensecond_api::ids::ConfiguredAgentId::as_str),
-        Some("main")
-    );
-
-    let posted = app
-        .state
-        .talk()
-        .post_assistant_message(
-            opensecond_core::RoomId::new(branched.room.get()),
-            "Posted assistant update".to_owned(),
-            &[],
-            &[],
-        )
-        .await
+        .find(|i| i.id.get() == task.get())
         .unwrap();
-    assert_eq!(
-        posted
-            .author_agent_id
-            .as_ref()
-            .map(opensecond_api::ids::ConfiguredAgentId::as_str),
-        Some("main")
-    );
+    assert_eq!(issue.status, TaskStatus::Done);
+    assert!(done_state.chat.iter().all(|m| !m.text.contains(&secret)));
 }

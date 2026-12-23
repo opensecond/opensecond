@@ -21,17 +21,14 @@ use opensecond_api::providers::{
 use opensecond_api::runner::pairing::RunnersPage;
 use opensecond_core::session::Session;
 use opensecond_db::{Database, MODE_POLICY};
-use opensecond_server::app::{Dependencies, WorkerSetup};
+use opensecond_server::app::Dependencies;
 use opensecond_server::config::AuthMode;
 use opensecond_server::services::agent_provider::{ClaudeCliProbe, ClaudeProbeRequest};
 use opensecond_server::services::claude::AgentAccount;
 use opensecond_server::services::ember_model::{Catalog, EmberModels, Provider};
-use opensecond_server::services::workers::WorkerRuntime;
 use serde_json::{Value, json};
 
 use crate::common::{Call, Scripted, TestApp};
-use crate::fake_cli::FakeCli;
-use crate::worker_common::worker_config;
 
 /// A Claude probe that finds Claude Code signed in, and notes the folders it was asked about.
 #[derive(Debug, Default)]
@@ -69,26 +66,18 @@ impl ClaudeCliProbe for SignedInProbe {
 /// Claude probe is `probe`, and whose configuration names the runners `laptop` and `build`
 /// (in that order: the list goes by name).
 async fn app(probe: Arc<SignedInProbe>) -> TestApp {
-    let mut config = worker_config();
-    config.accounts = vec![
-        AgentAccount {
-            id: "personal".to_owned(),
-            config_dir: None,
-        },
-        AgentAccount {
-            id: "team".to_owned(),
-            config_dir: Some(PathBuf::from("/srv/claude-team")),
-        },
-    ];
-    let cli = FakeCli::new(|_, _| Vec::new());
     let app = TestApp::with_dependencies(AuthMode::Enforce, move |deps, _| Dependencies {
-        worker_setup: WorkerSetup {
-            runtime: Some(WorkerRuntime {
-                spawner: cli,
-                config,
-            }),
-            ..WorkerSetup::default()
-        },
+        agent_configured: true,
+        server_accounts: vec![
+            AgentAccount {
+                id: "personal".to_owned(),
+                config_dir: None,
+            },
+            AgentAccount {
+                id: "team".to_owned(),
+                config_dir: Some(PathBuf::from("/srv/claude-team")),
+            },
+        ],
         claude_probe: probe,
         ..deps
     })
@@ -680,18 +669,6 @@ pub(crate) async fn adding_writing_and_removing_need_a_signed_in_device() {
 /// with the runner `build`, whose instances are a Claude login narrowed to two modes and the
 /// ACP agent listing three levels of one model (its agent said it has a fourth).
 async fn picker_app() -> TestApp {
-    let mut config = worker_config();
-    config.accounts = vec![
-        AgentAccount {
-            id: "personal".to_owned(),
-            config_dir: None,
-        },
-        AgentAccount {
-            id: "team".to_owned(),
-            config_dir: Some(PathBuf::from("/srv/claude-team")),
-        },
-    ];
-    let cli = FakeCli::new(|_, _| Vec::new());
     let made: Arc<Mutex<Option<EmberModels>>> = Arc::default();
     let slot = Arc::clone(&made);
     let app = TestApp::with_agent_and(
@@ -713,13 +690,17 @@ async fn picker_app() -> TestApp {
         },
         move |deps, _| Dependencies {
             ember_models: made.lock().unwrap_or_else(PoisonError::into_inner).take(),
-            worker_setup: WorkerSetup {
-                runtime: Some(WorkerRuntime {
-                    spawner: cli,
-                    config,
-                }),
-                ..WorkerSetup::default()
-            },
+            agent_configured: true,
+            server_accounts: vec![
+                AgentAccount {
+                    id: "personal".to_owned(),
+                    config_dir: None,
+                },
+                AgentAccount {
+                    id: "team".to_owned(),
+                    config_dir: Some(PathBuf::from("/srv/claude-team")),
+                },
+            ],
             claude_probe: Arc::new(SignedInProbe::default()),
             ..deps
         },

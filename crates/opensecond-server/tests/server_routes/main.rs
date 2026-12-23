@@ -67,8 +67,6 @@ mod fake_runner;
 mod fake_workers;
 #[path = "../server/openapi_common.rs"]
 mod openapi_common;
-#[path = "../server/worker_common.rs"]
-mod worker_common;
 
 mod calendar_routes;
 mod calls_routes;
@@ -92,4 +90,3 @@ mod scopes;
 mod session_tasks;
 mod voice_routes;
 mod worker_sessions;
-mod workers;

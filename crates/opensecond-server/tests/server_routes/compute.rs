@@ -1,6 +1,6 @@
 //! Compute routing HTTP routes (`/api/compute/*`, `/api/spaces/{id}/compute`,
 //! `/api/agents/{id}/brain`), Space `ReBAC` grant isolation, preview failover, and fenced
-//! `/mcp/worker` authorization checks.
+//! `/mcp/runner` / `/mcp/hut` authorization checks.
 #![expect(
     clippy::too_many_lines,
     reason = "integration tests assert explicit HTTP statuses and JSON payloads end to end"
@@ -20,11 +20,9 @@ use opensecond_core::SpaceId;
 use opensecond_core::compute::QuotaHit;
 use opensecond_db::{Database, NewSpace};
 use opensecond_server::services::connections::catalog::Source;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::common::{Call, TestApp};
-use crate::fake_cli::FakeCli;
-use crate::worker_common::{WORKER, answering_cli, assistant_task, worker_app};
 
 fn sample_target(
     device: &str,
@@ -105,8 +103,7 @@ fn setup_build_runner(app: &TestApp) {
 
 #[tokio::test]
 pub(crate) async fn compute_policies_spaces_brains_and_preview_routes() {
-    let cli = FakeCli::new(|_, _| Vec::new());
-    let app = worker_app(&cli).await;
+    let app = TestApp::new().await;
     setup_build_runner(&app);
 
     // Every compute route requires a signed-in device (`401`).
@@ -755,45 +752,150 @@ pub(crate) async fn compute_policies_spaces_brains_and_preview_routes() {
 }
 
 #[tokio::test]
-pub(crate) async fn mcp_worker_enforces_fencing_tokens() {
-    let app = worker_app(&answering_cli("done")).await;
-    let task = assistant_task(&app, "fenced task", false).await;
-    let worker_tok = app.issue_worker_token(task).await;
+pub(crate) async fn mcp_runner_and_hut_enforce_gate_statuses() {
+    use opensecond_core::agents::AgentId;
+    use opensecond_core::execution::{
+        EndpointKind, ExecutionIdentity, ExecutionLaneKey, ExecutionPolicy, RuntimeKind,
+    };
+    use opensecond_core::task::Who;
+    use opensecond_db::NewTask;
 
-    let claim1 = app.state.workers().claim_fence(task, "worker-1").unwrap();
-    let claim2 = app
-        .state
-        .workers()
-        .supersede_fence(task, "worker-2")
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+
+    assert_eq!(
+        app.call(Call::post(paths::AGENTS).token(&session).json(&json!({
+            "id": "gate-bot",
+            "name": "Gate Bot",
+            "principal": "owner",
+            "createDmRoom": false
+        })))
+        .await
+        .status,
+        200
+    );
+    let agent_id = AgentId::parse("gate-bot").unwrap();
+    let task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Gate status check".to_owned(),
+                ..NewTask::default()
+            },
+            Who::Person,
+            app.clock_now(),
+        )
+        .await
         .unwrap();
-    assert!(claim2.fence.get() > claim1.fence.get());
+    let thread_room = db.rooms().of_task(task.id).await.unwrap().unwrap().id;
+    let sid = "r-deadbeef00112233";
 
-    let rpc_body = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/list",
-        "params": {}
-    });
-    let stale = app
-        .call(
-            Call::post(WORKER)
-                .header("authorization", &format!("Bearer {}", worker_tok.as_str()))
-                .header("x-opensecond-fence", &claim1.fence.get().to_string())
-                .json(&rpc_body),
+    let runner_tok = app
+        .state
+        .execution_tokens()
+        .issue(
+            ExecutionIdentity {
+                actor_agent_id: agent_id.clone(),
+                space_id: SpaceId::PERSONAL,
+                scope_id: thread_room,
+                thread_id: Some(thread_room),
+                run_id: None,
+                session_id: Some(sid.to_owned()),
+                runtime_kind: RuntimeKind::CodingRunner,
+                policy: ExecutionPolicy::Coding,
+                lane: ExecutionLaneKey::ThreadWork {
+                    thread_id: thread_room,
+                    agent_id: agent_id.clone(),
+                },
+                fence_token: 1,
+                delegation: None,
+            },
+            EndpointKind::Runner,
+            Some(task.id),
+            Some("box".to_owned()),
+            None,
         )
-        .await;
-    assert_eq!(stale.status, 409, "{}", stale.text);
-    let err: ErrorBody = stale.read_as();
-    assert_eq!(err.code.as_deref(), Some("stale_fence"));
+        .await
+        .unwrap();
+    let hut_tok = app
+        .state
+        .execution_tokens()
+        .issue_in_memory(
+            ExecutionIdentity {
+                actor_agent_id: agent_id.clone(),
+                space_id: SpaceId::PERSONAL,
+                scope_id: thread_room,
+                thread_id: Some(thread_room),
+                run_id: None,
+                session_id: None,
+                runtime_kind: RuntimeKind::ChatTurn,
+                policy: ExecutionPolicy::Interactive,
+                lane: ExecutionLaneKey::ThreadWork {
+                    thread_id: thread_room,
+                    agent_id: agent_id.clone(),
+                },
+                fence_token: 1,
+                delegation: None,
+            },
+            EndpointKind::Hut,
+            Some(task.id),
+            Some("box".to_owned()),
+        )
+        .unwrap();
 
-    let fresh = app
-        .call(
-            Call::post(WORKER)
-                .header("authorization", &format!("Bearer {}", worker_tok.as_str()))
-                .header("x-opensecond-fence", &claim2.fence.get().to_string())
-                .json(&rpc_body),
+    // /mcp/runner 403 on missing session header.
+    assert_eq!(
+        app.call(
+            Call::post(paths::MCP_RUNNER)
+                .header("authorization", &format!("Bearer {}", runner_tok.as_str()))
+                .json(&ping),
         )
-        .await;
-    assert_eq!(fresh.status, 200, "{}", fresh.text);
-    let _: Value = fresh.json();
+        .await
+        .status,
+        403
+    );
+
+    // Disable agent -> 403 on /mcp/hut.
+    let mut agent = db.agents().get(&agent_id).await.unwrap().unwrap();
+    agent.enabled = false;
+    db.agents().update(&agent, app.clock_now()).await.unwrap();
+    assert_eq!(
+        app.call(
+            Call::post(paths::MCP_HUT)
+                .header("authorization", &format!("Bearer {}", hut_tok.as_str()))
+                .json(&ping),
+        )
+        .await
+        .status,
+        403
+    );
+
+    // Re-enable agent and bump DB fence -> 409 on /mcp/runner and /mcp/hut.
+    agent.enabled = true;
+    db.agents().update(&agent, app.clock_now()).await.unwrap();
+    db.tasks().bump_fence_token_for_task(task.id).await.unwrap();
+    assert_eq!(
+        app.call(
+            Call::post(paths::MCP_RUNNER)
+                .header("authorization", &format!("Bearer {}", runner_tok.as_str()))
+                .header("x-opensecond-session", sid)
+                .header("x-opensecond-thread", &thread_room.get().to_string())
+                .json(&ping),
+        )
+        .await
+        .status,
+        409
+    );
+    assert_eq!(
+        app.call(
+            Call::post(paths::MCP_HUT)
+                .header("authorization", &format!("Bearer {}", hut_tok.as_str()))
+                .json(&ping),
+        )
+        .await
+        .status,
+        409
+    );
 }

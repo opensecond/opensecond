@@ -12,14 +12,15 @@ use opensecond_api::room_target::{
 };
 use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::room_target::{
-    HutStatus, Pinned, ResolvedTarget, RoomKind, Target, can_pin, changed_line, resolve,
+    HutStatus, Pinned, ResolvedTarget, RoomKind, Target, can_pin, changed_line,
+    resolve_with_space_default,
 };
 #[cfg(test)]
 use opensecond_core::tree::RoomTree;
-use opensecond_core::{Clock, RoomId};
+use opensecond_core::{Clock, RoomId, SpaceId};
 use opensecond_db::{
-    AgentStore, DbError, FamilyStore, MessageStore, RoomStore, SettingStore, TurnMark,
-    hut_unattended_key, room_target_key,
+    AgentStore, DbError, FamilyStore, MessageStore, RoomStore, SettingStore, SpaceStore, TurnMark,
+    hut_unattended_key, room_target_key, space_target_key,
 };
 
 use crate::convert::room_to_api;
@@ -58,6 +59,8 @@ pub struct RoomTargetParts {
     pub agents: AgentStore,
     /// Family member rooms (cannot be pinned).
     pub family: FamilyStore,
+    /// Spaces store (for Space default runner target fallback).
+    pub spaces: SpaceStore,
     /// Configured and paired runners, looks, and engine capabilities.
     pub runners: RunnerService,
     /// Live WebSocket connections to runners.
@@ -228,6 +231,78 @@ impl RoomTargetService {
             .unwrap_or(RoomTarget::Auto))
     }
 
+    /// Reads the default runner target configured for `space`, falling back to the Space's home
+    /// Channel target when that Channel is not `RoomId::MAIN`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when reading settings or Space metadata fails.
+    pub async fn saved_space_target(&self, space: SpaceId) -> Result<Option<Pinned>, DbError> {
+        if let Some(RoomTarget::Pinned(pinned)) = self
+            .inner
+            .parts
+            .settings
+            .get(&space_target_key::<RoomTarget>(space))
+            .await?
+        {
+            return Ok(Some(Pinned {
+                machine: pinned.machine.as_str().to_owned(),
+                cwd: pinned.cwd,
+                worktree: pinned.worktree,
+            }));
+        }
+        if let Some(sp) = self.inner.parts.spaces.get(space).await?
+            && let Some(home) = sp.home
+            && home != RoomId::MAIN
+            && let RoomTarget::Pinned(pinned) = self.saved_target(home).await?
+        {
+            return Ok(Some(Pinned {
+                machine: pinned.machine.as_str().to_owned(),
+                cwd: pinned.cwd,
+                worktree: pinned.worktree,
+            }));
+        }
+        Ok(None)
+    }
+
+    /// Saves or clears the default runner target for `space`.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomTargetError::Refused`] for unknown runners/blank cwd or [`RoomTargetError::Database`]
+    /// on storage failure.
+    pub async fn set_space_target(
+        &self,
+        space: SpaceId,
+        target: Option<RoomTarget>,
+    ) -> Result<(), RoomTargetError> {
+        let key = space_target_key::<RoomTarget>(space);
+        match target {
+            Some(RoomTarget::Pinned(pinned)) => {
+                if !self.has_runner(pinned.machine.as_str()) {
+                    return Err(RoomTargetError::Refused(format!(
+                        "unknown runner '{}'",
+                        pinned.machine.as_str()
+                    )));
+                }
+                if pinned.cwd.trim().is_empty() {
+                    return Err(RoomTargetError::Refused(
+                        "working folder cannot be blank".to_owned(),
+                    ));
+                }
+                self.inner
+                    .parts
+                    .settings
+                    .set(&key, &RoomTarget::Pinned(pinned))
+                    .await?;
+            }
+            Some(RoomTarget::Auto) | None => {
+                self.inner.parts.settings.remove(&key).await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn inherited_pinned_in_chain(
         &self,
         room: RoomId,
@@ -260,16 +335,29 @@ impl RoomTargetService {
         };
         let kind = self.room_kind_in_chain(room, top).await?;
         let saved = self.saved_target(room).await?;
-        let inherited = if matches!(saved, RoomTarget::Auto) {
+        let inherited = if matches!(saved, RoomTarget::Auto) || kind == RoomKind::Agent {
             self.inherited_pinned_in_chain(room, &chain).await?
         } else {
             None
         };
+        let space_default = if matches!(saved, RoomTarget::Auto) || kind == RoomKind::Agent {
+            let space_id = self
+                .inner
+                .parts
+                .rooms
+                .space_of(room)
+                .await?
+                .unwrap_or(SpaceId::PERSONAL);
+            self.saved_space_target(space_id).await?
+        } else {
+            None
+        };
         let core_target = to_core_target(&saved);
-        let resolved = resolve(
+        let resolved = resolve_with_space_default(
             kind,
             &core_target,
             inherited.as_ref(),
+            space_default.as_ref(),
             huts,
             self.inner.parts.clock.now(),
         );
@@ -841,6 +929,7 @@ mod tests {
             messages: db.messages(),
             agents: db.agents(),
             family: db.family(),
+            spaces: db.spaces(),
             runners,
             links: RunnerLinks::new(),
             machines,
@@ -885,7 +974,7 @@ mod tests {
             .issue_or_reuse_chat(
                 opensecond_core::execution::ExecutionIdentity {
                     actor_agent_id: AgentId::MAIN,
-                    space_id: opensecond_core::SpaceId::PERSONAL,
+                    space_id: SpaceId::PERSONAL,
                     scope_id: room,
                     thread_id: Some(room),
                     run_id: None,
@@ -954,7 +1043,7 @@ mod tests {
             persona: Some("Help".to_owned()),
             principal: "the owner".to_owned(),
             dm_room_id: Some(agent_room.id),
-            home_space: opensecond_core::SpaceId::PERSONAL,
+            home_space: SpaceId::PERSONAL,
             principal_kind: opensecond_core::compute::PrincipalKind::InternalSpecialist,
             project: None,
             spend_cap: None,

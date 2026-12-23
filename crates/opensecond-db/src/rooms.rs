@@ -16,7 +16,7 @@ use sea_orm::{
 
 use crate::entity::{
     call, configured_agent, failover_event, family_room, live_activity, message, prefix_ledger,
-    room, setting, thread_work, wa_chat, wa_sent,
+    room, setting, space, thread_work, wa_chat, wa_sent,
 };
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
@@ -38,6 +38,9 @@ pub enum RoomStoreError {
     /// No room exists with this id.
     #[error("no room #{0}")]
     NotFound(RoomId),
+    /// The requested Space does not exist.
+    #[error("no Space #{0}")]
+    InvalidSpace(SpaceId),
     /// `Main` cannot be deleted.
     #[error("Main cannot be deleted")]
     MainProtected,
@@ -466,9 +469,35 @@ impl RoomStore {
         project: Option<ProjectId>,
         now: Timestamp,
     ) -> Result<Room, RoomStoreError> {
+        self.create_owner_in_space(name, project, SpaceId::PERSONAL, now)
+            .await
+    }
+
+    /// Creates a top-level owner room called `name` inside `space_id` after verifying the Space
+    /// exists and checking case-insensitive name uniqueness across owner rooms.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::InvalidSpace`] when `space_id` does not exist,
+    /// [`RoomStoreError::DuplicateName`] when another top-level room already uses `name`
+    /// (case-insensitive), or [`RoomStoreError::Db`] on storage failures.
+    pub async fn create_owner_in_space(
+        &self,
+        name: &str,
+        project: Option<ProjectId>,
+        space_id: SpaceId,
+        now: Timestamp,
+    ) -> Result<Room, RoomStoreError> {
         let trimmed = name.trim();
         let key = trimmed.to_lowercase();
         let txn = begin_write(&self.conn).await?;
+        if space::Entity::find_by_id(space_id.get())
+            .one(&txn)
+            .await?
+            .is_none()
+        {
+            return Err(RoomStoreError::InvalidSpace(space_id));
+        }
         if let Some(existing) = owners_rows(&txn)
             .await?
             .into_iter()
@@ -488,12 +517,28 @@ impl RoomStore {
             task: Set(None),
             anchor: Set(None),
             archived_at: Set(None),
+            space_id: Set(space_id.get()),
             ..Default::default()
         }
         .insert(&txn)
         .await?;
         txn.commit().await?;
         Ok(from_row(inserted)?)
+    }
+
+    /// Returns the owning Space id for `id`, when that room exists.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn space_of(&self, id: RoomId) -> Result<Option<SpaceId>, DbError> {
+        let space_id: Option<i64> = room::Entity::find_by_id(id.get())
+            .select_only()
+            .column(room::Column::SpaceId)
+            .into_tuple()
+            .one(&self.conn)
+            .await?;
+        Ok(space_id.map(SpaceId::new))
     }
 
     /// Updates a room's `name`, `project`, or `archived_at` inside a write transaction.

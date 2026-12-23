@@ -1,6 +1,5 @@
-use std::sync::Arc;
-
 use opensecond_api::chat::{ChatMessage, ChatPage};
+use opensecond_api::mcp::{CallToolResult, RpcResponse};
 use opensecond_api::node::{LinkKind, RollupTrigger};
 use opensecond_api::paths;
 use opensecond_core::RoomId;
@@ -8,31 +7,49 @@ use opensecond_core::task::ask::OptionIn;
 use opensecond_core::task::plan::{Edit, NewStep, StepRef, StepState};
 use opensecond_core::task::{Status, TaskChange, TaskId, Who};
 use opensecond_db::Database;
-use opensecond_server::app::{Dependencies, WorkerSetup};
+use opensecond_server::app::Dependencies;
 use opensecond_server::config::AuthMode;
 use opensecond_server::services::tasks::AskInput;
-use opensecond_server::services::workers::WorkerRuntime;
 use serde_json::json;
 
 use crate::common::{Call, TestApp};
-use crate::fake_cli::FakeCli;
 use crate::support::{api_state, branch_thread, create_room};
-use crate::worker_common::{until_ended, worker_config, worker_tool};
 
-async fn worker_plans_app(cli: &Arc<FakeCli>) -> TestApp {
-    let spawner = Arc::clone(cli);
+async fn runner_plans_app() -> TestApp {
     TestApp::with_dependencies(AuthMode::Enforce, move |deps, _| Dependencies {
         task_plans: true,
-        worker_setup: WorkerSetup {
-            runtime: Some(WorkerRuntime {
-                spawner,
-                config: worker_config(),
-            }),
-            ..WorkerSetup::default()
-        },
         ..deps
     })
     .await
+}
+
+async fn runner_tool(
+    app: &TestApp,
+    task: TaskId,
+    name: &str,
+    arguments: serde_json::Value,
+) -> CallToolResult {
+    let sid = "r-0011223344556677";
+    let db = Database::connect(&app.url).await.unwrap();
+    let thread_room = db.rooms().of_task(task).await.unwrap().unwrap().id;
+    let token = app.issue_runner_token(task, sid, "box").await;
+    let answer = app
+        .call(
+            Call::post(paths::MCP_RUNNER)
+                .header("authorization", &format!("Bearer {}", token.as_str()))
+                .header("x-opensecond-session", sid)
+                .header("x-opensecond-thread", &thread_room.get().to_string())
+                .json(&json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": { "name": name, "arguments": arguments }
+                })),
+        )
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+    let reply: RpcResponse = answer.read_as();
+    serde_json::from_value(reply.result.unwrap()).unwrap()
 }
 
 #[tokio::test]
@@ -42,14 +59,7 @@ async fn worker_plans_app(cli: &Arc<FakeCli>) -> TestApp {
 )]
 async fn task_lifecycle_rollups_post_parent_and_informs_messages_write_fallback_cards_and_wake_links()
  {
-    let held_cli = FakeCli::new(|_, line| {
-        if crate::fake_cli::is_user(line) {
-            vec![crate::fake_cli::init("s-rollup")]
-        } else {
-            Vec::new()
-        }
-    });
-    let app = worker_plans_app(&held_cli).await;
+    let app = runner_plans_app().await;
     let session = app.sign_in().await;
     let db = Database::connect(&app.url).await.unwrap();
 
@@ -64,12 +74,11 @@ async fn task_lifecycle_rollups_post_parent_and_informs_messages_write_fallback_
         parent_room.id,
         "Run backend refactor",
         "Refactor storage layer",
-        true,
+        false,
     )
     .await;
     let task_id = TaskId::new(branched.task.get());
     let thread_id = RoomId::new(branched.room.get());
-    crate::fake_cli::until(|| app.state.workers().is_running(task_id)).await;
 
     // Connect all 3 sideways link kinds around `thread_id`:
     // - Waiter depends_on Thread -> "link" wake event only
@@ -108,7 +117,7 @@ async fn task_lifecycle_rollups_post_parent_and_informs_messages_write_fallback_
         .unwrap();
 
     // 1. Plan step change -> no roll-up: a step moving along shows live on the task.
-    let plan_set = worker_tool(
+    let plan_set = runner_tool(
         &app,
         task_id,
         "plan_set",
@@ -118,7 +127,7 @@ async fn task_lifecycle_rollups_post_parent_and_informs_messages_write_fallback_
     assert_ne!(plan_set.is_error, Some(true), "{plan_set:?}");
 
     // 2. Plan step blocked -> blocked roll-up + fallback card if none written yet.
-    let plan_blocked = worker_tool(
+    let plan_blocked = runner_tool(
         &app,
         task_id,
         "plan_step",
@@ -131,7 +140,7 @@ async fn task_lifecycle_rollups_post_parent_and_informs_messages_write_fallback_
     assert!(fallback_card.is_some(), "blocked triggers fallback card");
 
     // 3. Task ask -> ask roll-up.
-    let asked = worker_tool(
+    let asked = runner_tool(
         &app,
         task_id,
         "task_ask",
@@ -145,7 +154,7 @@ async fn task_lifecycle_rollups_post_parent_and_informs_messages_write_fallback_
     assert_ne!(asked.is_error, Some(true), "{asked:?}");
 
     // 4. Write explicit node card, then complete task -> done roll-up uses card summary.
-    let ok_card = worker_tool(
+    let ok_card = runner_tool(
         &app,
         task_id,
         "card_set",
@@ -168,7 +177,7 @@ async fn task_lifecycle_rollups_post_parent_and_informs_messages_write_fallback_
         .await
         .unwrap();
 
-    // Stop worker cleanly.
+    // Stop cleanly.
     let _ = app
         .call(
             Call::post(paths::SETTINGS)
@@ -177,7 +186,6 @@ async fn task_lifecycle_rollups_post_parent_and_informs_messages_write_fallback_
         )
         .await;
     app.state.tasks().stop_worker(task_id).await.unwrap();
-    until_ended(&app, task_id).await;
 
     // Parent room `/api/state` and `/api/history` hydrate roll-up messages with `thread` chip + `rollup`.
     let parent_state = api_state(&app, &session, parent_room.id).await;

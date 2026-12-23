@@ -604,7 +604,7 @@ async fn stale_fence_rejected_without_header_on_worker_gate_and_runner() {
         .unwrap();
     let session_id = "r-1122334455667788";
 
-    let worker_tok = h
+    let _worker_tok = h
         .state
         .execution_tokens()
         .issue_in_memory(
@@ -667,45 +667,7 @@ async fn stale_fence_rejected_without_header_on_worker_gate_and_runner() {
         .unwrap();
     assert!(new_fence > old_fence);
 
-    // 5a. /mcp/worker without X-Opensecond-Fence.
-    let (st, body) = h
-        .json_req(
-            Method::POST,
-            paths::MCP_WORKER,
-            &format!("Bearer {}", worker_tok.as_str()),
-            &[],
-            Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })),
-        )
-        .await;
-    assert_eq!(st, 409, "worker: {body}");
-    assert_eq!(
-        serde_json::from_str::<ErrorBody>(&body)
-            .unwrap()
-            .code
-            .as_deref(),
-        Some("stale_fence")
-    );
-
-    // 5b. /ultra/gate without X-Opensecond-Fence.
-    let (st, body) = h
-        .json_req(
-            Method::POST,
-            paths::ULTRA_GATE,
-            &format!("Bearer {}", worker_tok.as_str()),
-            &[],
-            Some(json!({ "tool_name": "Bash", "tool_input": { "command": "echo hi" } })),
-        )
-        .await;
-    assert_eq!(st, 409, "ultra_gate: {body}");
-    assert_eq!(
-        serde_json::from_str::<ErrorBody>(&body)
-            .unwrap()
-            .code
-            .as_deref(),
-        Some("stale_fence")
-    );
-
-    // 5c. /mcp/runner without X-Opensecond-Fence.
+    // /mcp/runner without X-Opensecond-Fence.
     let thread_hdr = thread_room.get().to_string();
     let (st, body) = h
         .json_req(

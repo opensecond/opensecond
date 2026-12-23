@@ -106,8 +106,10 @@ pub(crate) fn state_of(task: &Issue) -> TaskState {
     match task.status {
         TaskStatus::Canceled => return TaskState::Archived,
         TaskStatus::Done => return TaskState::Done,
-        // A configured agent's task asks its agent, not the person.
-        TaskStatus::Waiting if task.agent.is_some() => return TaskState::WaitingOthers,
+        // A configured agent's task without an explicit owner decision card waits on its agent.
+        TaskStatus::Waiting if task.agent.is_some() && task.decision.is_none() => {
+            return TaskState::WaitingOthers;
+        }
         TaskStatus::Waiting => return TaskState::NeedsYou,
         _ => {}
     }
@@ -118,6 +120,9 @@ pub(crate) fn state_of(task: &Issue) -> TaskState {
     ) {
         return TaskState::Running;
     }
+    if super::working::is_actionable_failure(task) {
+        return TaskState::NeedsYou;
+    }
     let blocked = plan_blocked(task);
     // Its last turn ended `STATUS: blocked: …` and nothing has run since.
     let said_blocked = live
@@ -126,7 +131,9 @@ pub(crate) fn state_of(task: &Issue) -> TaskState {
         return TaskState::Blocked;
     }
     match live.map(|l| &l.state) {
-        Some(LiveState::Waiting) if task.agent.is_some() => TaskState::WaitingOthers,
+        Some(LiveState::Waiting) if task.agent.is_some() && task.decision.is_none() => {
+            TaskState::WaitingOthers
+        }
         Some(LiveState::Waiting) => TaskState::NeedsYou,
         // Between turns: its last turn ended still working, waiting on something; nothing runs
         // now, so it is never Running. A stall that names what it waits on waits on it still.

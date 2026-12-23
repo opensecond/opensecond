@@ -220,6 +220,213 @@ impl TaskService {
     }
 }
 
+/// How often the 2-minute start-deadline sweeper checks unfinished tasks.
+pub const START_DEADLINE_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Event kind emitted when a task misses its start deadline or fails host placement.
+const START_DEADLINE_KIND: &str = "start_deadline";
+
+impl TaskService {
+    /// Sweeps open assistant tasks with briefs and no live runner/unit against the 2-minute
+    /// start-deadline rule ([`opensecond_core::task::lifecycle`]): escalates system failures to
+    /// Main first (idempotently), then automatically surfaces owner-actionable stalls in the
+    /// server-computed Needs You queue.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskError::Db`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "evaluates open assistant tasks against the 2-minute start-deadline state machine"
+    )]
+    pub async fn sweep_start_deadlines(&self) -> Result<usize, TaskError> {
+        use opensecond_core::task::ask::OptionIn;
+        use opensecond_core::task::lifecycle::{
+            PlacementDecision, StartDeadlineAction, TaskLifecycleInput, derive_unfinished_state,
+            evaluate_start_deadline,
+        };
+        let now = self.now();
+        let candidates: Vec<Task> = self
+            .tasks
+            .open()
+            .await?
+            .into_iter()
+            .filter(|task| {
+                task.owner == opensecond_core::task::Owner::Assistant
+                    && !task.tracked
+                    && !task.finding
+                    && matches!(task.status, Status::Todo | Status::Working)
+                    && task_has_brief(task)
+                    && task.runner.is_none()
+                    && !is_parked_now(task, now)
+            })
+            .collect();
+        if candidates.is_empty() {
+            return Ok(0);
+        }
+        let family = self.tasks.family().await?;
+        let lives = self.lives(&candidates, &family).await?;
+        let mut acted = 0;
+        for task in &candidates {
+            let Some((live, _)) = lives.get(&task.id) else {
+                continue;
+            };
+            if matches!(
+                live.state,
+                live::LiveState::Running | live::LiveState::Waiting
+            ) || self.workers.is_starting(task.id)
+            {
+                continue;
+            }
+            let main_key = format!("start_deadline_main:{}", task.id.get());
+            let ny_key = format!("start_deadline_needs_you:{}", task.id.get());
+            let told_map = self
+                .events
+                .told_at(START_DEADLINE_KIND, std::slice::from_ref(&main_key))
+                .await?;
+            let escalated_at = told_map.get(&main_key).copied();
+            let escalated_to_main = escalated_at.is_some();
+            if self.events.exists(&ny_key).await? {
+                continue;
+            }
+            let failure = self.workers.failure_of(task.id);
+            let placement = failure.clone().map(PlacementDecision::Fail);
+            let state = derive_unfinished_state(
+                &TaskLifecycleInput {
+                    live_session_or_unit: None,
+                    waiting_party: None,
+                    waiting_reason: None,
+                    waiting_since: None,
+                    failure,
+                    scheduled_start_by: None,
+                    queued_since: if escalated_to_main {
+                        task.created
+                    } else {
+                        task.updated
+                    },
+                },
+                now,
+            );
+            match evaluate_start_deadline(
+                &state,
+                placement.as_ref(),
+                escalated_to_main,
+                escalated_at,
+                now,
+            ) {
+                StartDeadlineAction::NoAction => {}
+                StartDeadlineAction::EscalateToMainAndFail { cause } => {
+                    let msg = format!(
+                        "{} \"{}\" failed to start: {}",
+                        task.key(),
+                        task.title,
+                        cause.message()
+                    );
+                    if self
+                        .tell_in_as(
+                            opensecond_core::RoomId::MAIN,
+                            START_DEADLINE_KIND,
+                            msg,
+                            Some(main_key),
+                            false,
+                        )
+                        .await?
+                    {
+                        self.workers.record_failure(task.id, cause.clone());
+                        if let Err(err) = self
+                            .note(
+                                task.id,
+                                opensecond_core::task::Who::Assistant,
+                                &format!("Start failure: {}", cause.message()),
+                                false,
+                            )
+                            .await
+                        {
+                            tracing::warn!(%err, task = task.id.get(), "failed recording start failure note");
+                        }
+                        self.emit_task_live_snapshot(task.id).await;
+                        acted += 1;
+                    }
+                }
+                StartDeadlineAction::SurfaceInNeedsYou { cause } => {
+                    let recorded = self
+                        .tell_in_as(
+                            opensecond_core::RoomId::MAIN,
+                            START_DEADLINE_KIND,
+                            format!("Surfaced {} in Needs You: {}", task.key(), cause.message()),
+                            Some(ny_key),
+                            true,
+                        )
+                        .await?;
+                    if recorded {
+                        self.workers.record_failure(task.id, cause.clone());
+                        if let Err(err) = self
+                            .ask(
+                                task.id,
+                                super::AskInput {
+                                    action: Some(format!("Fix start failure on {}", task.key())),
+                                    question: cause.message(),
+                                    options: vec![
+                                        OptionIn::Plain("Retry now".to_owned()),
+                                        OptionIn::Plain("Cancel task".to_owned()),
+                                    ],
+                                    context: Some(
+                                        "Escalated automatically after failing to start."
+                                            .to_owned(),
+                                    ),
+                                    kind: Some("do".to_owned()),
+                                    ..super::AskInput::default()
+                                },
+                                opensecond_core::task::Who::Assistant,
+                            )
+                            .await
+                        {
+                            tracing::warn!(%err, task = task.id.get(), "failed surfacing start failure in Needs You");
+                        }
+                        self.emit_task_live_snapshot(task.id).await;
+                        acted += 1;
+                    }
+                }
+            }
+        }
+        Ok(acted)
+    }
+
+    /// Periodic background loop running [`Self::sweep_start_deadlines`] until `stop` cancels.
+    pub async fn keep_sweeping_start_deadlines(
+        self,
+        every: std::time::Duration,
+        stop: tokio_util::sync::CancellationToken,
+    ) {
+        let mut ticks = tokio::time::interval(every);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                () = stop.cancelled() => return,
+                _ = ticks.tick() => {}
+            }
+            if let Err(error) = self.sweep_start_deadlines().await {
+                tracing::warn!(%error, "start-deadline sweep failed");
+            }
+        }
+    }
+}
+
+fn is_parked_now(task: &Task, now: jiff::Timestamp) -> bool {
+    let Some(until) = task.parked_until.as_deref().map(str::trim) else {
+        return false;
+    };
+    if until.is_empty() {
+        return false;
+    }
+    if let Ok(ts) = until.parse::<jiff::Timestamp>() {
+        return ts > now;
+    }
+    let today = now.to_string();
+    let today_day = today.get(..10).unwrap_or(today.as_str());
+    until.get(..10).unwrap_or(until) > today_day
+}
+
 type ProjectedStallMap<'a> = BTreeMap<WorkId, (&'a Task, &'a live::Live, Option<&'a live::Run>)>;
 
 fn project_stall_snapshot<'a>(

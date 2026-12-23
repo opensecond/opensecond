@@ -74,14 +74,10 @@ mod fake_runner;
 )]
 #[path = "../server/fake_workers.rs"]
 mod fake_workers;
-#[path = "../server/worker_common.rs"]
-mod worker_common;
 
-mod acp_workers;
 mod agent_guard;
 mod agent_session;
 mod agent_tools;
-mod agent_workers;
 mod ask_guard;
 mod chat_ok;
 mod coding_app;
@@ -94,3 +90,4 @@ mod key_mask;
 mod outward;
 mod runner_tools;
 mod send_tap;
+mod unified_dispatch_and_posting;

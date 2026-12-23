@@ -319,7 +319,7 @@ impl TestApp {
             secrets_dir: dir.path().join("secrets"),
             mac: Arc::clone(&mac) as _,
             coding_app: Arc::clone(&coding_app) as _,
-            workers: Arc::clone(&task_workers) as _,
+            workers: Some(Arc::clone(&task_workers) as _),
             thumbnailer: Arc::new(FakeThumbs),
             runners: Arc::clone(&runners) as _,
             home: Some(dir.path().join("home")),
@@ -1083,10 +1083,13 @@ impl TestApp {
             .unwrap()
     }
 
-    /// Issues an ephemeral `/mcp/worker` bearer token bound to `task`'s room, agent, and fence.
-    pub(crate) async fn issue_worker_token(
+    /// Issues a persisted `/mcp/runner` bearer token bound to `task`'s thread room, agent,
+    /// Space, session id, machine, and fence.
+    pub(crate) async fn issue_runner_token(
         &self,
         task: opensecond_core::task::TaskId,
+        session_id: &str,
+        machine: &str,
     ) -> opensecond_core::Token {
         use opensecond_core::agents::AgentId;
         use opensecond_core::execution::{
@@ -1118,16 +1121,16 @@ impl TestApp {
         };
         self.state
             .execution_tokens()
-            .issue_in_memory(
+            .issue(
                 ExecutionIdentity {
                     actor_agent_id: actor_agent_id.clone(),
                     space_id,
                     scope_id: room,
                     thread_id: Some(room),
                     run_id: None,
-                    session_id: None,
-                    runtime_kind: RuntimeKind::GuardedWorker,
-                    policy: ExecutionPolicy::Guarded,
+                    session_id: Some(session_id.to_owned()),
+                    runtime_kind: RuntimeKind::CodingRunner,
+                    policy: ExecutionPolicy::Coding,
                     lane: ExecutionLaneKey::ThreadWork {
                         thread_id: room,
                         agent_id: actor_agent_id,
@@ -1135,10 +1138,12 @@ impl TestApp {
                     fence_token,
                     delegation: None,
                 },
-                EndpointKind::Worker,
+                EndpointKind::Runner,
                 Some(task),
+                Some(machine.to_owned()),
                 None,
             )
+            .await
             .unwrap()
     }
 

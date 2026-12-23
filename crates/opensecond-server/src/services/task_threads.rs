@@ -34,7 +34,6 @@ use crate::services::runner_api::RunnerError;
 use crate::services::runners::{RunnerService, SessionError, SessionId};
 use crate::services::tasks::{MessageFile, TaskError, TaskService};
 use crate::services::uploads::{Attachment, chat_file};
-use crate::services::workers::{WorkerError, WorkerService};
 
 /// Preview length for [`ThreadMeta::anchor_preview`] and [`title_from_message`].
 const PREVIEW_CHARS: usize = 120;
@@ -107,16 +106,6 @@ impl From<SessionError> for TaskThreadError {
     }
 }
 
-impl From<WorkerError> for TaskThreadError {
-    fn from(error: WorkerError) -> Self {
-        match error {
-            WorkerError::Refused(why) => Self::Refused(why),
-            WorkerError::Db(db) => Self::Database(db),
-            WorkerError::StaleFence(err) => Self::Refused(err.to_string()),
-        }
-    }
-}
-
 /// Dependencies for [`TaskThreadService`].
 #[derive(Clone, Debug)]
 pub struct TaskThreadParts {
@@ -126,8 +115,6 @@ pub struct TaskThreadParts {
     pub clock: Arc<dyn Clock>,
     /// Task service for steering, plans, and linked-session queries.
     pub tasks: TaskService,
-    /// Worker pool for starting/resuming task workers.
-    pub workers: WorkerService,
     /// Runner sessions service for promoting/steering direct sessions.
     pub runners: RunnerService,
     /// Per-room / inherited model catalog and overrides.
@@ -163,7 +150,6 @@ struct Inner {
     tasks_store: TaskStore,
     clock: Arc<dyn Clock>,
     tasks: TaskService,
-    workers: WorkerService,
     runners: RunnerService,
     ember_models: EmberModels,
     room_targets: RoomTargetService,
@@ -183,7 +169,6 @@ impl TaskThreadService {
                 tasks_store: parts.db.tasks(),
                 clock: parts.clock,
                 tasks: parts.tasks,
-                workers: parts.workers,
                 runners: parts.runners,
                 ember_models: parts.ember_models,
                 room_targets: parts.room_targets,
@@ -334,9 +319,9 @@ impl TaskThreadService {
                 .await?;
         }
         if req.start
-            && let Err(error) = self.inner.workers.start(task.id, None).await
+            && let Err(error) = self.inner.tasks.start_worker(task.id).await
         {
-            tracing::info!(%error, task = task.id.get(), "branched task worker deferred");
+            tracing::info!(%error, task = task.id.get(), "branched task runner dispatch deferred");
         }
         let thread = self.anchor_summary_for(&thread_room, &task).await?;
         Ok(BranchTaskReply {
@@ -536,9 +521,9 @@ impl TaskThreadService {
             .await?;
         if reply.to == MessageTo::Worker
             && reply.queued == Some(false)
-            && let Err(error) = self.inner.workers.resume_now(task_id).await
+            && let Err(error) = self.inner.tasks.workers().resume(task_id).await
         {
-            tracing::info!(%error, task = task_id.get(), "thread steer immediate worker resume deferred");
+            tracing::info!(%error, task = task_id.get(), "thread steer immediate runner resume deferred");
         }
         Ok(ThreadSteerReply {
             ok: true,
@@ -681,8 +666,8 @@ impl TaskThreadService {
         plan_done: Option<u32>,
         plan_total: Option<u32>,
     ) -> AnchorThread {
-        let running_live =
-            self.inner.live.now(room.id).is_some() || self.inner.workers.is_running(task_id);
+        let running_live = self.inner.live.now(room.id).is_some()
+            || self.inner.tasks.workers().is_starting(task_id);
         let live = issue
             .and_then(|i| i.live.as_ref().map(|l| l.state.clone()))
             .or_else(|| running_live.then_some(LiveState::Running));
@@ -853,7 +838,7 @@ impl TaskThreadService {
     }
 
     async fn is_thread_running(&self, room: RoomId, task_id: TaskId) -> Result<bool, DbError> {
-        if self.inner.live.now(room).is_some() || self.inner.workers.is_running(task_id) {
+        if self.inner.live.now(room).is_some() || self.inner.tasks.workers().is_starting(task_id) {
             return Ok(true);
         }
         let linked = self.inner.tasks.linked_sessions(task_id).await?;
@@ -999,8 +984,8 @@ impl TaskThreadService {
         status_title: Option<&(opensecond_core::task::Status, String)>,
         stats: ThreadStats,
     ) -> AnchorThread {
-        let running_live =
-            self.inner.live.now(room.id).is_some() || self.inner.workers.is_running(task_id);
+        let running_live = self.inner.live.now(room.id).is_some()
+            || self.inner.tasks.workers().is_starting(task_id);
         let live = issue
             .and_then(|i| i.live.as_ref().map(|l| l.state.clone()))
             .or_else(|| running_live.then_some(LiveState::Running));

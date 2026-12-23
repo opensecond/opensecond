@@ -71,6 +71,8 @@ async fn an_agent_room_is_served_its_own_tools_and_never_the_owners() {
         "tasks",
         "task_create",
         "wake_me_at",
+        "room_send",
+        "thread_ask",
     ] {
         assert!(
             names.contains(&name.to_owned()),
@@ -81,7 +83,6 @@ async fn an_agent_room_is_served_its_own_tools_and_never_the_owners() {
         "slack_send",
         "messages_read",
         "recall",
-        "room_send",
         "agents",
         "context",
         "whatsapp_send",
@@ -591,7 +592,11 @@ async fn an_agents_task_tools_see_only_the_tasks_made_in_its_room() {
         )
         .await;
     let key = text(&made).split_whitespace().next().unwrap().to_owned();
-    assert!(text(&made).ends_with("created. A worker starts on it within a minute."));
+    assert!(
+        text(&made).contains("created"),
+        "expected created message: {}",
+        text(&made)
+    );
     let id = TaskId::new(
         key.trim_start_matches(|c: char| !c.is_ascii_digit())
             .parse()
@@ -660,7 +665,11 @@ async fn an_agents_task_tools_see_only_the_tasks_made_in_its_room() {
 }
 
 #[tokio::test]
-async fn an_agents_worker_gets_its_approvals_and_none_of_the_owners_reads() {
+async fn an_agents_task_session_gets_its_approvals_and_none_of_the_owners_reads() {
+    use opensecond_core::execution::{
+        EndpointKind, ExecutionIdentity, ExecutionLaneKey, ExecutionPolicy, RuntimeKind,
+    };
+
     let desk = AgentDesk::new(&["task_create"]).await;
     desk.call(
         "task_create",
@@ -669,11 +678,45 @@ async fn an_agents_worker_gets_its_approvals_and_none_of_the_owners_reads() {
     )
     .await;
     let task = desk.app.state.tasks().in_room(desk.room).await.unwrap()[0].id;
-    let token = desk.app.issue_worker_token(task).await;
+    let agent_id = AgentId::parse("client-a").unwrap();
+    let fence_token = opensecond_db::Database::connect(&desk.app.url)
+        .await
+        .unwrap()
+        .tasks()
+        .fence_token_of_task(task)
+        .await
+        .unwrap()
+        .unwrap_or(1);
+    let token = desk
+        .app
+        .state
+        .execution_tokens()
+        .issue_in_memory(
+            ExecutionIdentity {
+                actor_agent_id: agent_id.clone(),
+                space_id: opensecond_core::SpaceId::PERSONAL,
+                scope_id: desk.room,
+                thread_id: Some(desk.room),
+                run_id: None,
+                session_id: None,
+                runtime_kind: RuntimeKind::ChatTurn,
+                policy: ExecutionPolicy::Interactive,
+                lane: ExecutionLaneKey::ThreadWork {
+                    thread_id: desk.room,
+                    agent_id,
+                },
+                fence_token,
+                delegation: None,
+            },
+            EndpointKind::Hut,
+            Some(task),
+            Some("box".to_owned()),
+        )
+        .unwrap();
     let listed = desk
         .app
         .call(
-            Call::post("/mcp/worker")
+            Call::post(opensecond_api::paths::MCP_HUT)
                 .header("authorization", &format!("Bearer {}", token.as_str()))
                 .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })),
         )
@@ -686,8 +729,10 @@ async fn an_agents_worker_gets_its_approvals_and_none_of_the_owners_reads() {
         .map(|tool| tool["name"].as_str().unwrap().to_owned())
         .collect();
     for name in [
-        "task_done",
-        "task_note",
+        "thread_read",
+        "thread_ask",
+        "thread_update",
+        "thread_reply",
         "approval_request",
         "approval_use",
         "facts",
@@ -701,6 +746,7 @@ async fn an_agents_worker_gets_its_approvals_and_none_of_the_owners_reads() {
         "threads",
         "recall",
         "plan",
+        "room_send",
         "fact_set",
     ] {
         assert!(!names.contains(&name.to_owned()), "{name}: {names:?}");
@@ -709,7 +755,7 @@ async fn an_agents_worker_gets_its_approvals_and_none_of_the_owners_reads() {
     let asked = desk
         .app
         .call(
-            Call::post("/mcp/worker")
+            Call::post(opensecond_api::paths::MCP_HUT)
                 .header("authorization", &format!("Bearer {}", token.as_str()))
                 .json(
                     &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {

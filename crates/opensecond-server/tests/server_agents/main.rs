@@ -79,8 +79,6 @@ mod fake_workers;
 mod messaging_fakes;
 #[path = "../server/openapi_common.rs"]
 mod openapi_common;
-#[path = "../server/worker_common.rs"]
-mod worker_common;
 
 mod acp_engine;
 mod agent_inbound;
@@ -93,7 +91,5 @@ mod chrome;
 mod gmail;
 mod openai_bridge;
 mod openapi;
-mod ultra;
 mod waitlist;
 mod whatsapp;
-mod worker_browser_mac;

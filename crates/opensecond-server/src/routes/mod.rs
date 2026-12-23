@@ -74,7 +74,6 @@ mod threads;
 mod trace;
 mod uploads;
 mod waitlist;
-mod workers;
 
 /// The name of the bearer security scheme the protected routes name.
 const BEARER: &str = "bearer";
@@ -383,11 +382,6 @@ fn runner_and_media_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
         .routes(routes!(settings_pages::switches, settings_pages::switch))
         .routes(routes!(settings_pages::environments))
         .routes(routes!(settings_pages::check))
-        .routes({
-            let (schemas, paths, method) = routes!(workers::mcp_worker);
-            (schemas, paths, method.fallback(mcp::post_only))
-        })
-        .routes(routes!(workers::ultra_gate))
 }
 
 #[inline(never)]

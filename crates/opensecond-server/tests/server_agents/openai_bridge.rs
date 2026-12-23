@@ -22,14 +22,13 @@ use opensecond_api::agent_provider::AgentProvider;
 use opensecond_api::setup::SetupState;
 use opensecond_core::OsRandom;
 use opensecond_core::session::Session;
-use opensecond_server::app::{Dependencies, WorkerSetup};
+use opensecond_server::app::Dependencies;
 use opensecond_server::services::agent_provider::HttpProviderApi;
 use opensecond_server::services::agent_provider::bridge::{BridgeParts, OpenAiBridge};
 use opensecond_server::services::claude::{ClaudeAssistant, Launch};
 use opensecond_server::services::messaging::web::WebClient;
 use opensecond_server::services::routines::Routine;
 use opensecond_server::services::talk::Assistant;
-use opensecond_server::services::workers::WorkerRuntime;
 use serde_json::{Value, json};
 
 use crate::agent_provider::{TOKEN, echoing, provider_item, put, store_of, talk};
@@ -171,14 +170,7 @@ async fn app_on(fake: &str, cli: &Arc<FakeCli>) -> TestApp {
         move |dependencies, _| Dependencies {
             provider_api: Arc::new(HttpProviderApi::new(WebClient::new(http_client()), &fake)),
             agent_bridge: access.lock().unwrap().take(),
-            // An agent CLI is configured, with no accounts: the saved provider is its login.
-            worker_setup: WorkerSetup {
-                runtime: Some(WorkerRuntime {
-                    spawner: FakeCli::new(|_, _| Vec::new()),
-                    config: crate::worker_common::worker_config(),
-                }),
-                ..WorkerSetup::default()
-            },
+            agent_configured: true,
             ..dependencies
         },
     )

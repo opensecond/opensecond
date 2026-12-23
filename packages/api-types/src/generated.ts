@@ -6116,26 +6116,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/mcp/worker": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * One MCP message (JSON-RPC 2.0) from a worker's session: `initialize`, `ping`,
-         *     `tools/list` or `tools/call`. The bearer is its task's scoped worker token.
-         */
-        post: operations["mcp_worker"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/s/{token}": {
         parameters: {
             query?: never;
@@ -6148,27 +6128,6 @@ export interface paths {
         put?: never;
         /** Saves the secrets typed into the form, each to its own file, and uses the link up. */
         post: operations["save__post_s_token"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ultra/gate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * The gate: a worker's hook input (`tool_name`, `tool_input`, `tool_use_id`, `cwd`) before a
-         *     shell command, or an ultra run's lead's before a new sub-agent (`Agent`, `Task`,
-         *     `Workflow`).
-         */
-        post: operations["ultra_gate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12254,13 +12213,6 @@ export interface components {
             /** @description The tasks found, newest first. */
             tasks: components["schemas"]["Issue"][];
         };
-        /**
-         * @description What the ultra gate answers a lead's hook: nothing lets the tool run; a hook output with a
-         *     refusal holds it (the CLI's `PreToolUse` shape).
-         */
-        GateAnswer: {
-            hookSpecificOutput?: components["schemas"]["HookOutput"] | null;
-        };
         /** @description One of the person's goals, ranked. */
         Goal: {
             at?: components["schemas"]["Timestamp"] | null;
@@ -12715,15 +12667,6 @@ export interface components {
              */
             taskId: number;
         };
-        /** @description A `PreToolUse` hook's refusal. */
-        HookOutput: {
-            /** @description `PreToolUse`. */
-            hookEventName: string;
-            /** @description `deny`. */
-            permissionDecision: string;
-            /** @description Why, for the agent. */
-            permissionDecisionReason: string;
-        };
         /** @description One hosting choice inside [`HostingChoicesBlock`]. */
         HostingChoiceOption: {
             /** @description Whether this option is available in the current server distribution. */
@@ -12774,7 +12717,7 @@ export interface components {
             taskTitle?: string | null;
         };
         /**
-         * @description One of: no_brief, no_agent, provider_not_ready, slots_busy, hut_offline, agent_disabled, parked, ready_to_start. A newer server may send another word; clients keep it as it is.
+         * @description One of: no_brief, no_agent, provider_not_ready, slots_busy, hut_offline, agent_disabled, parked, placement_failed, start_deadline_exceeded, ready_to_start. A newer server may send another word; clients keep it as it is.
          * @example no_brief
          * @example no_agent
          * @example provider_not_ready
@@ -12782,6 +12725,8 @@ export interface components {
          * @example hut_offline
          * @example agent_disabled
          * @example parked
+         * @example placement_failed
+         * @example start_deadline_exceeded
          * @example ready_to_start
          */
         IdleCode: string;
@@ -41417,82 +41362,6 @@ export interface operations {
             };
         };
     };
-    mcp_worker: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RpcRequest"];
-            };
-        };
-        responses: {
-            /** @description The request's answer: its result, or a JSON-RPC error (an unknown method). A tool call always has a result, `isError` when it failed */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RpcResponse"];
-                };
-            };
-            /** @description A notification, taken; no body */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Not JSON, or not one JSON-RPC message (a JSON-RPC error) */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RpcResponse"];
-                };
-            };
-            /** @description No worker token, or not one the server issued */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Agent is disabled (`agent_disabled`) */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Stale or superseded worker fence token (`stale_fence`) */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The body is over the server's limit (a JSON-RPC error) */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RpcResponse"];
-                };
-            };
-        };
-    };
     page__get_s_token: {
         parameters: {
             query?: never;
@@ -41558,76 +41427,6 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
-                };
-            };
-        };
-    };
-    ultra_gate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description The CLI's PreToolUse hook input */
-        requestBody: {
-            content: {
-                "application/json": Record<string, unknown>;
-            };
-        };
-        responses: {
-            /** @description Let through (`{}`) or held, with why */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GateAnswer"];
-                };
-            };
-            /** @description Not a JSON object */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description No worker token, or not one the server issued */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Agent is disabled (`agent_disabled`) */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Stale or superseded worker fence token (`stale_fence`) */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Resolved swarm concurrency or token budget exceeded */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

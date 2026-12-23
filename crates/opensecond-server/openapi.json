@@ -11788,182 +11788,6 @@
         ]
       }
     },
-    "/mcp/worker": {
-      "post": {
-        "tags": [
-          "mcp"
-        ],
-        "summary": "One MCP message (JSON-RPC 2.0) from a worker's session: `initialize`, `ping`,\n`tools/list` or `tools/call`. The bearer is its task's scoped worker token.",
-        "operationId": "mcp_worker",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RpcRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The request's answer: its result, or a JSON-RPC error (an unknown method). A tool call always has a result, `isError` when it failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RpcResponse"
-                }
-              }
-            }
-          },
-          "202": {
-            "description": "A notification, taken; no body"
-          },
-          "400": {
-            "description": "Not JSON, or not one JSON-RPC message (a JSON-RPC error)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RpcResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No worker token, or not one the server issued",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Agent is disabled (`agent_disabled`)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Stale or superseded worker fence token (`stale_fence`)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The body is over the server's limit (a JSON-RPC error)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RpcResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/ultra/gate": {
-      "post": {
-        "tags": [
-          "mcp"
-        ],
-        "summary": "The gate: a worker's hook input (`tool_name`, `tool_input`, `tool_use_id`, `cwd`) before a\nshell command, or an ultra run's lead's before a new sub-agent (`Agent`, `Task`,\n`Workflow`).",
-        "operationId": "ultra_gate",
-        "requestBody": {
-          "description": "The CLI's PreToolUse hook input",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Let through (`{}`) or held, with why",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GateAnswer"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Not a JSON object",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No worker token, or not one the server issued",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Agent is disabled (`agent_disabled`)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Stale or superseded worker fence token (`stale_fence`)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Resolved swarm concurrency or token budget exceeded",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
     "/api/agents": {
       "get": {
         "tags": [
@@ -40312,23 +40136,6 @@
           }
         }
       },
-      "GateAnswer": {
-        "type": "object",
-        "description": "What the ultra gate answers a lead's hook: nothing lets the tool run; a hook output with a\nrefusal holds it (the CLI's `PreToolUse` shape).",
-        "properties": {
-          "hookSpecificOutput": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/HookOutput",
-                "description": "The refusal, when it is held."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      },
       "Goal": {
         "type": "object",
         "description": "One of the person's goals, ranked.",
@@ -41372,29 +41179,6 @@
           }
         }
       },
-      "HookOutput": {
-        "type": "object",
-        "description": "A `PreToolUse` hook's refusal.",
-        "required": [
-          "hookEventName",
-          "permissionDecision",
-          "permissionDecisionReason"
-        ],
-        "properties": {
-          "hookEventName": {
-            "type": "string",
-            "description": "`PreToolUse`."
-          },
-          "permissionDecision": {
-            "type": "string",
-            "description": "`deny`."
-          },
-          "permissionDecisionReason": {
-            "type": "string",
-            "description": "Why, for the agent."
-          }
-        }
-      },
       "HostingChoiceOption": {
         "type": "object",
         "description": "One hosting choice inside [`HostingChoicesBlock`].",
@@ -41525,7 +41309,7 @@
       },
       "IdleCode": {
         "type": "string",
-        "description": "One of: no_brief, no_agent, provider_not_ready, slots_busy, hut_offline, agent_disabled, parked, ready_to_start. A newer server may send another word; clients keep it as it is.",
+        "description": "One of: no_brief, no_agent, provider_not_ready, slots_busy, hut_offline, agent_disabled, parked, placement_failed, start_deadline_exceeded, ready_to_start. A newer server may send another word; clients keep it as it is.",
         "examples": [
           "no_brief",
           "no_agent",
@@ -41534,6 +41318,8 @@
           "hut_offline",
           "agent_disabled",
           "parked",
+          "placement_failed",
+          "start_deadline_exceeded",
           "ready_to_start"
         ]
       },

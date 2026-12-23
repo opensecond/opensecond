@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use opensecond_agent_turn as turns;
 use opensecond_core::agents::turn_taking::{self, ChannelContext, ChannelMember, SliceLine};
-use opensecond_core::agents::{Agent, AgentId, AgentPrincipalKind, DEFAULT_NAME};
+use opensecond_core::agents::{Agent, AgentId, DEFAULT_NAME};
 use opensecond_core::execution::ExecutionLaneKey;
 use opensecond_core::message::{Author, HistoryQuery, Message};
 use opensecond_core::scope::{
@@ -180,6 +180,7 @@ struct Request {
     messages: BTreeMap<MessageId, Message>,
     own: AgentId,
     agents: Vec<Agent>,
+    entries: Vec<RosterEntry>,
     meta: ScopeMeta,
 }
 
@@ -224,8 +225,8 @@ impl AgentTurns {
     ///
     /// [`AgentTurnError`].
     pub async fn route(&self, room: RoomId, trigger: &Message) -> Result<Routed, AgentTurnError> {
-        let snapshot = self.inner.scopes.snapshot().await?;
-        let Some(request) = self.request(&snapshot, room, trigger).await? else {
+        let mut snapshot = self.inner.scopes.snapshot().await?;
+        let Some(mut request) = self.request(&snapshot, room, trigger).await? else {
             return Ok(Routed::own_only());
         };
         let mut state = self.restored().await?;
@@ -239,15 +240,51 @@ impl AgentTurns {
             verdicts: &verdicts,
         })?;
         drop(state);
-        self.decided(
-            &request,
-            room,
-            trigger,
-            &routing,
-            true,
-            smart_winner_selected,
-        )
-        .await
+        let (mut routed, added_same_space) = self
+            .decided_inner(
+                &request,
+                room,
+                trigger,
+                &routing,
+                true,
+                smart_winner_selected,
+            )
+            .await?;
+        if added_same_space {
+            let prior_asks = std::mem::take(&mut routed.asks);
+            snapshot = self.inner.scopes.snapshot().await?;
+            if let Some(reloaded) = self.request(&snapshot, room, trigger).await? {
+                request = reloaded;
+                let mut state = self.restored().await?;
+                let verdicts = Self::quick_verdicts(&request, trigger);
+                let smart_winner_selected = !verdicts.is_empty();
+                let routing = state.router.route(&turns::TurnRequest {
+                    scope: &request.context,
+                    roster: &request.roster,
+                    log: &request.log,
+                    trigger: turns::MessageId::new(id_of(trigger.id)),
+                    verdicts: &verdicts,
+                })?;
+                drop(state);
+                let (mut second, _) = self
+                    .decided_inner(
+                        &request,
+                        room,
+                        trigger,
+                        &routing,
+                        false,
+                        smart_winner_selected,
+                    )
+                    .await?;
+                for ask in prior_asks {
+                    if !second.asks.contains(&ask) {
+                        second.asks.push(ask);
+                    }
+                }
+                routed = second;
+            }
+        }
+        Ok(routed)
     }
 
     /// Resumes the room's own Agent lane for a queued trigger and returns its unread slice, if it
@@ -668,6 +705,7 @@ impl AgentTurns {
             messages,
             own,
             agents,
+            entries,
             meta,
         }))
     }
@@ -722,62 +760,98 @@ impl AgentTurns {
         verdicts
     }
 
-    /// Applies any router invitations (`ThreadGuest` or ask lines), enforcing explicit bounded
-    /// invitations for cross-Space and external-principal agents.
+    /// Applies any router invitations (`ThreadGuest` or ask lines), enforcing Space rules and
+    /// anti-loop mention hop caps via [`opensecond_core::room_post::resolve_mention_target`].
+    /// Returns `true` when at least one same-Space member was newly added to the room roster.
     async fn apply_invitations(
         &self,
         request: &Request,
         room: RoomId,
+        trigger: &Message,
         invitations: &[turns::Invitation],
         asks: &mut Vec<String>,
-    ) {
+    ) -> bool {
+        let current_hop = self
+            .inner
+            .scopes
+            .store()
+            .hops(&[trigger.id])
+            .await
+            .ok()
+            .and_then(|map| map.get(&trigger.id).map(|(_, hop)| *hop))
+            .unwrap_or(0);
+        let mut added_same_space = false;
         for invitation in invitations {
             let Ok(agent) = AgentId::parse(invitation.agent.as_str()) else {
                 continue;
             };
-            let is_cross_space = request
-                .agents
+            let Some(record) = request.agents.iter().find(|a| a.id == agent) else {
+                continue;
+            };
+            let is_already_member = request
+                .entries
                 .iter()
-                .find(|a| a.id == agent)
-                .is_some_and(|a| {
-                    a.home_space != request.meta.space
-                        || (a.principal_kind == AgentPrincipalKind::ExternalPrincipal
-                            && request.meta.space == SpaceId::PERSONAL)
-                });
-            match invitation.kind {
-                turns::InvitationKind::ThreadGuest if is_cross_space => {
+                .any(|e| e.agent == agent && e.role == ScopeRole::Member);
+            let is_already_guest = request
+                .entries
+                .iter()
+                .any(|e| e.agent == agent && e.role == ScopeRole::ThreadGuest);
+            let resolution = opensecond_core::room_post::resolve_mention_target(
+                &opensecond_core::room_post::MentionResolutionInput {
+                    mentioned_agent_id: agent.clone(),
+                    mentioned_home_space: record.home_space,
+                    mentioned_principal_kind: record.principal_kind,
+                    mentioned_enabled: record.enabled,
+                    room_space: request.meta.space,
+                    room_lifetime: request.meta.lifetime,
+                    is_already_member,
+                    is_already_guest,
+                    current_hop,
+                    max_hops: opensecond_core::room_post::MAX_MENTION_HOPS,
+                },
+            );
+            match resolution {
+                opensecond_core::room_post::MentionResolution::IgnoreDisabled
+                | opensecond_core::room_post::MentionResolution::BlockedHopLimit { .. }
+                | opensecond_core::room_post::MentionResolution::WakeInRoom => {}
+                opensecond_core::room_post::MentionResolution::WakeSameSpaceMember => {
+                    let role = if request.meta.lifetime == ScopeLifetime::Bounded
+                        && matches!(invitation.kind, turns::InvitationKind::ThreadGuest)
+                    {
+                        ScopeRole::ThreadGuest
+                    } else {
+                        ScopeRole::Member
+                    };
+                    let entry = RosterEntry {
+                        agent,
+                        mode: AgentMode::Mention,
+                        lane_policy: LanePolicy::PerChannel,
+                        role,
+                        added_by: Some(OWNER_PERSON.to_owned()),
+                        added_at: self.inner.clock.now(),
+                    };
+                    match self.inner.scopes.store().put_agent(room, &entry).await {
+                        Ok(()) => added_same_space = true,
+                        Err(error) => {
+                            tracing::warn!(%room, %error, "failed adding same-space agent on mention");
+                        }
+                    }
+                }
+                opensecond_core::room_post::MentionResolution::OfferBoundedGuestInvite => {
                     asks.push(format!(
                         "@{agent} belongs to another Space. Explicitly invite it to this \
                          Thread as a guest to have it answer here."
                     ));
                 }
-                turns::InvitationKind::ThreadGuest => {
-                    let entry = RosterEntry {
-                        agent,
-                        mode: AgentMode::Mention,
-                        lane_policy: LanePolicy::PerChannel,
-                        role: ScopeRole::ThreadGuest,
-                        added_by: Some(OWNER_PERSON.to_owned()),
-                        added_at: self.inner.clock.now(),
-                    };
-                    if let Err(error) = self.inner.scopes.store().put_agent(room, &entry).await {
-                        tracing::warn!(%room, %error, "a thread guest wasn't let in");
-                    }
-                }
-                turns::InvitationKind::AskToAddMember if is_cross_space => {
+                opensecond_core::room_post::MentionResolution::CrossSpaceRequiresBoundedThread => {
                     asks.push(format!(
                         "@{agent} belongs to another Space and can only be invited as a \
                          guest in a bounded Thread."
                     ));
                 }
-                turns::InvitationKind::AskToAddMember => asks.push(format!(
-                    "@{agent} isn't in this Channel. Add it to the Channel to have it answer here."
-                )),
-                turns::InvitationKind::AskToAddGuest => asks.push(format!(
-                    "@{agent} isn't in this conversation. Invite it to have it answer here."
-                )),
             }
         }
+        added_same_space
     }
 
     /// Turns the router's answer into lane starts, thread guests and lines for the person.
@@ -790,6 +864,28 @@ impl AgentTurns {
         first: bool,
         smart_winner_selected: bool,
     ) -> Result<Routed, AgentTurnError> {
+        Ok(self
+            .decided_inner(
+                request,
+                room,
+                trigger,
+                routing,
+                first,
+                smart_winner_selected,
+            )
+            .await?
+            .0)
+    }
+
+    async fn decided_inner(
+        &self,
+        request: &Request,
+        room: RoomId,
+        trigger: &Message,
+        routing: &turns::Routing,
+        first: bool,
+        smart_winner_selected: bool,
+    ) -> Result<(Routed, bool), AgentTurnError> {
         let own = agent_id(&request.own)?;
         let suppress_listen =
             smart_winner_selected || turn_taking::is_low_signal_message(&trigger.text);
@@ -797,7 +893,14 @@ impl AgentTurns {
             pause_line: routing.show_pause_line,
             ..Routed::default()
         };
-        self.apply_invitations(request, room, &routing.invitations, &mut routed.asks)
+        let added_same_space = self
+            .apply_invitations(
+                request,
+                room,
+                trigger,
+                &routing.invitations,
+                &mut routed.asks,
+            )
             .await;
         for decision in &routing.decisions {
             match decision {
@@ -857,7 +960,7 @@ impl AgentTurns {
             routed.own_answers = false;
             routed.own_slice = None;
         }
-        Ok(routed)
+        Ok((routed, added_same_space))
     }
 }
 
@@ -1068,7 +1171,7 @@ mod tests {
             principal: "owner".to_owned(),
             dm_room_id: Some(RoomId::new(9)),
             home_space: SpaceId::PERSONAL,
-            principal_kind: AgentPrincipalKind::InternalSpecialist,
+            principal_kind: opensecond_core::agents::AgentPrincipalKind::InternalSpecialist,
             project: None,
             spend_cap: None,
             enabled: true,
@@ -1641,6 +1744,7 @@ mod tests {
             messages: BTreeMap::new(),
             own: AgentId::MAIN,
             agents: vec![Agent::main(), architect.clone(), designer],
+            entries: Vec::new(),
             meta: ScopeMeta {
                 room: RoomId::new(2),
                 space: SpaceId::PERSONAL,

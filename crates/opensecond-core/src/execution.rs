@@ -69,8 +69,7 @@ impl ExecutionPolicy {
     pub const fn mcp_path(self) -> &'static str {
         match self {
             Self::Interactive => "/mcp/opensecond",
-            Self::Guarded => "/mcp/worker",
-            Self::Coding | Self::Direct => "/mcp/runner",
+            Self::Guarded | Self::Coding | Self::Direct => "/mcp/runner",
         }
     }
 }
@@ -977,7 +976,7 @@ mod tests {
         assert!(!ExecutionPolicy::Interactive.gated());
         assert!(!ExecutionPolicy::Coding.gated());
         assert_eq!(ExecutionPolicy::Interactive.mcp_path(), "/mcp/opensecond");
-        assert_eq!(ExecutionPolicy::Guarded.mcp_path(), "/mcp/worker");
+        assert_eq!(ExecutionPolicy::Guarded.mcp_path(), "/mcp/runner");
         assert_eq!(ExecutionPolicy::Direct.mcp_path(), "/mcp/runner");
         assert!(RuntimeKind::CodingRunner.is_durable_lease());
         assert!(RuntimeKind::CloudVm.is_durable_lease());

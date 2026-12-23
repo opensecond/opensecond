@@ -22,7 +22,8 @@ use sea_orm::{
 };
 
 use crate::entity::{
-    agent_cursor, configured_agent, external_connection, message_hop, room, scope_agent, scope_star,
+    agent_cursor, configured_agent, external_connection, message_hop, room, scope_agent,
+    scope_star, space,
 };
 use crate::rooms::{RoomStoreError, from_row, owners_rows};
 use crate::time::{instant, millis};
@@ -175,6 +176,13 @@ impl ScopeStore {
         let trimmed = new.name.trim().to_owned();
         let key = trimmed.to_lowercase();
         let txn = begin_write(&self.conn).await?;
+        if space::Entity::find_by_id(new.space.get())
+            .one(&txn)
+            .await?
+            .is_none()
+        {
+            return Err(RoomStoreError::InvalidSpace(new.space).into());
+        }
         if let Some(existing) = owners_rows(&txn)
             .await?
             .into_iter()

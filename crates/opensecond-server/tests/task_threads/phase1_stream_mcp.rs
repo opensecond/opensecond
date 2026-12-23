@@ -581,54 +581,6 @@ async fn thread_mcp_contract_mirrors_checkpoints_asks_and_anchors_to_channel() {
     assert_ne!(proposed.is_error, Some(true), "{proposed:?}");
     assert!(text(&proposed).contains("Proposed thread"));
 
-    // Worker containment on thread_update: cannot change owner/channel_id, may set detached_unit.
-    let worker_task = app
-        .state
-        .tasks()
-        .create(
-            opensecond_db::NewTask {
-                title: "Worker thread".to_owned(),
-                body: Some("Check containment.".to_owned()),
-                owner: Some(opensecond_core::task::Owner::Assistant),
-                room: Some(channel.id),
-                ..opensecond_db::NewTask::default()
-            },
-            opensecond_core::task::Who::Assistant,
-        )
-        .await
-        .unwrap();
-    let worker_tok = app.issue_worker_token(worker_task.id).await;
-    let refused_owner = app
-        .call(
-            Call::post(paths::MCP_WORKER)
-                .header("authorization", &format!("Bearer {}", worker_tok.as_str()))
-                .json(&json!({
-                    "jsonrpc": "2.0",
-                    "id": 3,
-                    "method": "tools/call",
-                    "params": { "name": "thread_update", "arguments": { "owner": "owner" } }
-                })),
-        )
-        .await;
-    let refused_out: CallToolResult =
-        serde_json::from_value(refused_owner.read_as::<RpcResponse>().result.unwrap()).unwrap();
-    assert_eq!(refused_out.is_error, Some(true), "{refused_out:?}");
-    let allowed_unit = app
-        .call(
-            Call::post(paths::MCP_WORKER)
-                .header("authorization", &format!("Bearer {}", worker_tok.as_str()))
-                .json(&json!({
-                    "jsonrpc": "2.0",
-                    "id": 4,
-                    "method": "tools/call",
-                    "params": { "name": "thread_update", "arguments": { "detached_unit": "job-1.service" } }
-                })),
-        )
-        .await;
-    let allowed_out: CallToolResult =
-        serde_json::from_value(allowed_unit.read_as::<RpcResponse>().result.unwrap()).unwrap();
-    assert_ne!(allowed_out.is_error, Some(true), "{allowed_out:?}");
-
     // Verify LiveHub idle after stop + done.
     assert!(app.state.live().now(RoomId::new(thread_id)).is_none());
 }

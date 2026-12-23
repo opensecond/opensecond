@@ -64,12 +64,6 @@ mod fake_runner;
 )]
 #[path = "../server/fake_workers.rs"]
 mod fake_workers;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, services, and task_threads test binaries"
-)]
-#[path = "../server/worker_common.rs"]
-mod worker_common;
 
 mod branch;
 mod inheritance;

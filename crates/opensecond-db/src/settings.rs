@@ -122,6 +122,12 @@ pub fn room_target_key<T>(room: opensecond_core::RoomId) -> SettingKey<T> {
     SettingKey::named(format!("roomTarget:{room}"))
 }
 
+/// Default execution target for rooms and agent tasks inside `space` (`spaceTarget:<space>`).
+#[must_use]
+pub fn space_target_key<T>(space: opensecond_core::SpaceId) -> SettingKey<T> {
+    SettingKey::named(format!("spaceTarget:{space}"))
+}
+
 /// Where `room`'s agent session state is kept (`agentSession:<room>`, ADR 0038).
 #[must_use]
 pub fn agent_session_key<T>(room: opensecond_core::RoomId) -> SettingKey<T> {

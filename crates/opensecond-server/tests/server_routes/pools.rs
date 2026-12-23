@@ -30,19 +30,16 @@ use opensecond_core::RoomId;
 use opensecond_core::failover::LimitHit;
 use opensecond_core::session::Session;
 use opensecond_db::{Database, SettingKey};
-use opensecond_server::app::{Dependencies, WorkerSetup};
+use opensecond_server::app::Dependencies;
 use opensecond_server::config::AuthMode;
 use opensecond_server::services::agent_provider::{ClaudeCliProbe, ClaudeProbeRequest};
-use opensecond_server::services::claude::AgentAccount;
 use opensecond_server::services::pools::SERVER_CLAUDE_POOL_ID;
 use opensecond_server::services::room_context::ContextInput;
-use opensecond_server::services::workers::WorkerRuntime;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::common::{Call, TestApp};
 use crate::fake_cli::{FakeCli, agent, error_result, init, is_user, rejected, result};
-use crate::worker_common::worker_config;
 
 #[derive(Debug, Default)]
 struct ReadyProbe;
@@ -95,26 +92,18 @@ fn runner_instance(
 }
 
 async fn pool_test_app() -> TestApp {
-    let mut config = worker_config();
-    config.accounts = vec![
-        AgentAccount {
-            id: "personal".to_owned(),
-            config_dir: None,
-        },
-        AgentAccount {
-            id: "team".to_owned(),
-            config_dir: Some(PathBuf::from("/srv/claude-team")),
-        },
-    ];
-    let cli = FakeCli::new(|_, _| Vec::new());
     let app = TestApp::with_dependencies(AuthMode::Enforce, move |deps, _| Dependencies {
-        worker_setup: WorkerSetup {
-            runtime: Some(WorkerRuntime {
-                spawner: cli,
-                config,
-            }),
-            ..WorkerSetup::default()
-        },
+        agent_configured: true,
+        server_accounts: vec![
+            opensecond_server::services::claude::AgentAccount {
+                id: "personal".to_owned(),
+                config_dir: None,
+            },
+            opensecond_server::services::claude::AgentAccount {
+                id: "team".to_owned(),
+                config_dir: Some(PathBuf::from("/srv/claude-team")),
+            },
+        ],
         claude_probe: Arc::new(ReadyProbe),
         ..deps
     })

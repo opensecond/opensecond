@@ -137,6 +137,8 @@ pub struct DelegationService {
     events: KernelEventPublisher,
     clock: Arc<dyn Clock>,
     random: Arc<dyn RandomSource>,
+    tasks: std::sync::OnceLock<crate::services::tasks::TaskService>,
+    wake: std::sync::OnceLock<crate::services::wake::WakeService>,
 }
 
 impl DelegationService {
@@ -167,6 +169,36 @@ impl DelegationService {
             events,
             clock,
             random,
+            tasks: std::sync::OnceLock::new(),
+            wake: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Binds [`TaskService`](crate::services::tasks::TaskService) after construction so delegated
+    /// children running in a claimed slot kick off cleanly.
+    pub fn use_tasks(&self, tasks: crate::services::tasks::TaskService) {
+        drop(self.tasks.set(tasks));
+    }
+
+    /// Binds [`WakeService`](crate::services::wake::WakeService) after construction so delegated
+    /// child rooms wake their assignees immediately.
+    pub fn use_wake(&self, wake: crate::services::wake::WakeService) {
+        drop(self.wake.set(wake));
+    }
+
+    async fn wake_claimed_child(&self, thread_id: RoomId, task_id: Option<i64>) {
+        if let Some(tid) = task_id.filter(|&id| id > 0)
+            && let Some(tasks) = self.tasks.get()
+        {
+            let _ = tasks
+                .workers()
+                .kickoff(opensecond_core::task::TaskId::new(tid))
+                .await;
+        }
+        if let Some(wake) = self.wake.get()
+            && let Err(err) = wake.nudge(thread_id).await
+        {
+            tracing::warn!(%err, room = %thread_id, "failed waking delegated child room");
         }
     }
 
@@ -354,6 +386,28 @@ impl DelegationService {
             tracing::warn!(%err, group = %created.group_id, "failed to publish kernel.thread.delegated");
         }
 
+        // Post ONE quiet handoff line per created child in the parent room.
+        let now = self.clock.now();
+        for c in &created.children {
+            let to_name = self
+                .load_agent(&c.assignee_agent_id)
+                .await
+                .map_or_else(|_| c.assignee_agent_id.as_str().to_owned(), |a| a.name);
+            let handoff_line = opensecond_core::room_post::format_delegation_handoff_line(
+                &delegator_agent.name,
+                &to_name,
+                &c.title,
+                c.thread_id,
+            );
+            if let Err(err) = self
+                .store
+                .post_event_message(parent_room_id, Some(&delegator_id), &handoff_line, now)
+                .await
+            {
+                tracing::warn!(%err, parent = %parent_room_id, child = %c.thread_id, "failed to post quiet delegation handoff line");
+            }
+        }
+
         // If suspending the parent released its concurrency slot, kick that agent's queue too
         // so cross-tree waiters wake immediately (Slot Release Law).
         if req.suspend_parent
@@ -453,10 +507,22 @@ impl DelegationService {
         &self,
         agent_id: &AgentId,
     ) -> Result<Option<ClaimedThread>, DelegationServiceError> {
-        self.store
+        let claimed = self
+            .store
             .try_claim_next_queued(agent_id, self.clock.now())
             .await
-            .map_err(map_db_error)
+            .map_err(map_db_error)?;
+        if let Some(ref c) = claimed {
+            let task_id = self
+                .rooms
+                .get(c.thread_id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|r| r.task.map(opensecond_core::task::TaskId::get));
+            self.wake_claimed_child(c.thread_id, task_id).await;
+        }
+        Ok(claimed)
     }
 
     /// Transitions `thread_id` to `next`, performing post-commit token/lease revocation,
