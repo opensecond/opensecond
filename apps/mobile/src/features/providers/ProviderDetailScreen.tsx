@@ -154,7 +154,7 @@ export function ProviderDetailScreen({ navigation, route }: RootScreenProps<"Pro
                   label={f.title}
                   value={
                     f.control === "secret"
-                      ? secretLine(instance.secrets?.[f.key])
+                      ? secretLine(instance.secrets?.[f.key] ?? undefined)
                       : f.control === "args" || f.control === "list"
                         ? rowsOf(instance.config?.[f.key]).join(" ") || "None"
                         : textOf(instance.config?.[f.key]) || "Not set"
@@ -162,7 +162,7 @@ export function ProviderDetailScreen({ navigation, route }: RootScreenProps<"Pro
                 />
               )),
               ...(instance.env ?? []).map((e) => (
-                <Fact key={`env-${e.name}`} label={e.name} value={e.sensitive ? secretLine(e.secret) : (e.value ?? "")} />
+                <Fact key={`env-${e.name}`} label={e.name} value={e.sensitive ? secretLine(e.secret ?? undefined) : (e.value ?? "")} />
               )),
             ]}
           </Section>
@@ -302,7 +302,7 @@ export function ProviderDetailScreen({ navigation, route }: RootScreenProps<"Pro
                     : `Package (${reg.distribution})`
               }
             />
-            <Fact key="reg-sandbox" label="Sandbox" value={sandboxLabel(reg.sandbox)} />
+            <Fact key="reg-sandbox" label="Sandbox" value={sandboxLabel(reg.sandbox ?? "auto")} />
             {reg.updateAvailable ? (
               <View key="reg-update" style={{ padding: spacing.md }}>
                 <Button

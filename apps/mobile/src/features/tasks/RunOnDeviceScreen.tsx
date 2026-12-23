@@ -118,8 +118,9 @@ export function RunOnDeviceScreen({ navigation, route }: RootScreenProps<"RunOnD
         ...(account ? { account } : {}),
         ...(worktree ? { worktree: branch.trim() ? { branch: branch.trim() } : {} } : {}),
       });
-      const id = task ?? (await api.sessions.trackSession(opened.id, { room, title })).task;
-      if (task != null) await api.sessions.moveToTask(opened.id, task);
+      const sessionId = opened.id ?? "";
+      const id = task ?? (await api.sessions.trackSession(sessionId, { room, title })).task;
+      if (task != null) await api.sessions.moveToTask(sessionId, task);
       try {
         const detail = await api.threads.get(`task:${id}`);
         const threadRoom = detail.id;

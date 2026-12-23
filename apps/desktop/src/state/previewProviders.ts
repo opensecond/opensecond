@@ -251,7 +251,14 @@ function regInstance(
 }
 
 export function previewInstallRegistry(device: string, r: RegistryInstallRequest): ProviderInstance {
-  return regInstance(device, r.agentId, r.version, false, { id: r.id || r.agentId, accent: r.accent, label: r.label }, r.sandbox);
+  return regInstance(
+    device,
+    r.agentId,
+    r.version,
+    false,
+    { id: r.id || r.agentId, accent: r.accent ?? undefined, label: r.label ?? undefined },
+    r.sandbox ?? undefined,
+  );
 }
 
 export function previewUpdateRegistry(i: ProviderInstance, r: RegistryUpdateRequest): ProviderInstance {
@@ -459,7 +466,7 @@ export function previewSavePool(
     defaultCooldownSecs: w.defaultCooldownSecs ?? 3600,
     relinkOnFailover: w.relinkOnFailover ?? true,
     updatedAt: new Date().toISOString(),
-    members: w.members.map((m) => {
+    members: (w.members ?? []).map((m) => {
       const s =
         instances.find((x) => x.id === m.instanceId && x.device === m.device) ??
         prev?.members.find((x) => x.instanceId === m.instanceId && x.device === m.device);
@@ -654,12 +661,12 @@ export function previewWrite(base: ProviderInstance | ProviderCreate, write: Pro
     driver: base.driver,
     continuationFamily,
     device: base.device,
-    initials: initialsOf(label),
+    initials: initialsOf(label ?? ""),
     enabled: true,
     health: { installed: true, auth: "unknown" },
     source: "runner",
     ...old,
-    label,
+    label: label ?? "",
     accent: write.accent === undefined ? old?.accent : write.accent || null,
     config,
     secrets,
@@ -668,10 +675,10 @@ export function previewWrite(base: ProviderInstance | ProviderCreate, write: Pro
           sensitive
             ? {
                 name,
-                sensitive,
+                sensitive: true,
                 secret: value ? { set: true, hint: "••••" } : (old?.env?.find((e) => e.name === name)?.secret ?? { set: false }),
               }
-            : { name, sensitive, value: value ?? "" },
+            : { name, sensitive: false, value: value ?? "" },
         )
       : old?.env,
   };

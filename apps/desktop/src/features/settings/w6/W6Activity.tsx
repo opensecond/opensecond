@@ -65,18 +65,18 @@ export function activityFromServer(
     .filter((j) => LIVE.has(j.state))
     .map((j) => ({
       id: j.id,
-      role: roleOf(j.foundBy),
+      role: roleOf(j.linked),
       title: titleOf(j),
-      detail: [j.place ?? j.machine, minutesSince(j.since)].filter(Boolean).join(" · "),
-      canStop: j.stop,
+      detail: [j.place, minutesSince(j.since)].filter(Boolean).join(" · "),
+      canStop: Boolean(j.stop),
     }));
   const finished: W6FinishedJob[] = all
     .filter((j) => DONE.has(j.state) && j.ended && sameDay(j.ended, now))
     .map((j) => ({
       id: j.id,
-      role: roleOf(j.foundBy),
+      role: roleOf(j.linked),
       title: titleOf(j),
-      detail: [j.place ?? j.machine, minutesSince(j.since, j.ended)].filter(Boolean).join(" · "),
+      detail: [j.place, minutesSince(j.since, j.ended)].filter(Boolean).join(" · "),
       at: timeOf(j.ended!),
     }));
   const items: W6ScheduledJob[] = (scheduled?.items ?? []).map((s) => ({
@@ -131,7 +131,7 @@ export function useLiveActivity(): { model: W6Activity; stop: (id: string) => vo
         return;
       }
       client
-        .stopJob({ id: job.id, machine: job.machine, action: "stop" })
+        .stopJob({ id: job.id })
         .then(() => load())
         .catch((err: unknown) => pushToast({ title: err instanceof Error ? err.message : "Couldn't stop that job", tone: "danger" }));
     },

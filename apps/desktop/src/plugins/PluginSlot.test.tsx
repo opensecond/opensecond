@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PluginDescriptor, PluginLiveEvent } from "@/api/types/plugins.ts";
+import type { PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { PluginSlot } from "./PluginSlot.tsx";

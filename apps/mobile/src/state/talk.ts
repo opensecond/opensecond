@@ -94,16 +94,16 @@ export function createTalkStore({ api, chat, onSent, lostMs = 45_000 }: TalkDeps
           if (draft.isThread && typeof api.threads?.sendMessage === "function") {
             try {
               const threadReply = await api.threads.sendMessage(room, { text, files: sent.files, ...quoteWire });
-              started = threadReply.started && !threadReply.queued;
+              started = Boolean(threadReply.started) && !threadReply.queued;
             } catch (cause) {
               if (!isUnsupportedThreadRoute(cause)) throw cause;
               const reply = await api.chat.talk({ text, files: sent.files, room, ...quoteWire });
-              started = reply.started && reply.queued === undefined;
+              started = Boolean(reply.started) && reply.queued == null;
             }
           } else {
             const reply = await api.chat.talk({ text, files: sent.files, room, ...quoteWire });
             // Queued behind the running turn, it shows in the tray, not as a bubble, until its turn starts.
-            started = reply.started && reply.queued === undefined;
+            started = Boolean(reply.started) && reply.queued == null;
           }
           if (!started) update(room, sent, null);
         } catch (cause) {

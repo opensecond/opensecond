@@ -218,11 +218,11 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
           title: cleanTitle,
           ...(useWorktree && selectedBranch ? { worktree: { branch: selectedBranch } } : {}),
         });
-        startedSessionId = res.id;
-        if (taskId) {
-          await client.moveSessionToTask(res.id, taskId);
-        } else {
-          const tracked = await client.trackSession(res.id, { room: targetRoomId, title: cleanTitle });
+        startedSessionId = res.id ?? null;
+        if (startedSessionId && taskId) {
+          await client.moveSessionToTask(startedSessionId, taskId);
+        } else if (startedSessionId) {
+          const tracked = await client.trackSession(startedSessionId, { room: targetRoomId, title: cleanTitle });
           openTask = tracked.task;
         }
         await store.getState().refreshRoomState();

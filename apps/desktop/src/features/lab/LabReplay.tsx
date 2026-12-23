@@ -50,7 +50,7 @@ export function LabReplayView({ days }: { days: number }) {
 
   useEffect(() => {
     const body = JSON.parse(key) as LabReplayRequest;
-    if (body.tauLow !== undefined && body.tauHigh !== undefined && body.tauLow >= body.tauHigh) {
+    if (body.tauLow != null && body.tauHigh != null && body.tauLow >= body.tauHigh) {
       setError("τ low must stay below τ high.");
       return undefined;
     }

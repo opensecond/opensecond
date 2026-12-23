@@ -31,7 +31,7 @@ export function taskEndpoints(http: OpenSecondHttp) {
     message(id: number, request: TaskMessageRequest): Promise<TaskMessageResult> {
       return http.post<TaskMessageResult>(
         `/api/tasks/${id}/message`,
-        { text: request.text, files: request.files.map(fileForSend) },
+        { text: request.text, files: (request.files ?? []).map(fileForSend) },
         { timeoutMs: 30_000 },
       );
     },

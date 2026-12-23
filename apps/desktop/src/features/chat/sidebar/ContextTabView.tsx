@@ -20,6 +20,7 @@ import {
   AGENT_MODE_LABEL,
   canDeleteChannel,
   eligibleRosterAgents,
+  normalizeAgentMode,
   roomRoster,
   rosterName,
   spaceAgents,
@@ -224,7 +225,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
       const targetObj = fetchedTarget.target === "auto" ? null : fetchedTarget.target;
       const folder = targetObj ? targetObj.cwd || fetchedTarget.current?.folder || roomName : fetchedTarget.current?.folder || roomName;
       const device = targetObj
-        ? (fetchedTarget.huts.find((h) => h.machine === targetObj.machine)?.label ?? targetObj.machine)
+        ? ((fetchedTarget.huts ?? []).find((h) => h.machine === targetObj.machine)?.label ?? targetObj.machine)
         : fetchedTarget.current?.label || "This computer";
       const mode = targetObj ? (targetObj.worktree ? "Worktree" : "Default") : "Auto";
       return { folder, device, mode, spaceName, apps: conns };
@@ -1014,7 +1015,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
                   <CastTile role={roleForWho(ag.id === "main" ? "lead" : ag.id)} size={38} radius={11} />
                   <span className="max-w-full truncate">
                     {ag.name}
-                    {ag.mode !== "active" ? ` (${ag.mode === "mention" ? "Mention" : AGENT_MODE_LABEL[ag.mode]})` : ""}
+                    {ag.mode !== "active" ? ` (${ag.mode === "mention" ? "Mention" : AGENT_MODE_LABEL[normalizeAgentMode(ag.mode)]})` : ""}
                   </span>
                 </div>
               ))}
@@ -1076,7 +1077,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
                 <select
                   aria-label="Link kind"
                   value={linkKind}
-                  onChange={(e) => setLinkKind(e.target.value as LinkKind)}
+                  onChange={(e) => setLinkKind(e.target.value)}
                   className="h-7 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border)] bg-[var(--eh-input-bg)] px-2 text-micro text-[var(--eh-text)]"
                 >
                   <option value="informs">Informs</option>

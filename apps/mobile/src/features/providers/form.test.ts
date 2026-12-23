@@ -70,9 +70,11 @@ const http: ProviderDescriptor = {
 const acp: ProviderDescriptor = {
   driver: "acp",
   label: "Local ACP command",
+  description: "",
   multiInstance: false,
   featured: true,
   env: true,
+  modes: [],
   fields: [
     { key: "command", title: "Command", help: "The agent's program.", control: "path", scope: "device", required: true },
     { key: "args", title: "Arguments", help: "One per row.", control: "args", scope: "device", required: false },
@@ -80,7 +82,16 @@ const acp: ProviderDescriptor = {
   ],
 };
 
-const claude: ProviderDescriptor = { driver: "claude", label: "Claude Code", multiInstance: true, featured: true, fields: [] };
+const claude: ProviderDescriptor = {
+  driver: "claude",
+  label: "Claude Code",
+  description: "",
+  multiInstance: true,
+  featured: true,
+  fields: [],
+  env: false,
+  modes: [],
+};
 
 const stored: ProviderInstance = {
   id: "work-api",

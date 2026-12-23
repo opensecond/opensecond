@@ -14,6 +14,7 @@ function baseState(overrides: Partial<OpenSecondState> = {}): OpenSecondState {
     chat: [],
     earlier: false,
     room: 1,
+    rooms: [],
     ...overrides,
   };
 }

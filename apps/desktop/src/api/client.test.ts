@@ -192,7 +192,7 @@ describe("OpenSecondApiClient Phase 2 endpoints", () => {
 
     const pinned = await client.pinMessage(42);
     expect(pinned.pinned).toHaveLength(1);
-    expect(pinned.pinned[0]?.id).toBe(42);
+    expect(pinned.pinned?.[0]?.id).toBe(42);
 
     const unpinned = await client.unpinMessage(42);
     expect(unpinned.pinned).toHaveLength(0);
@@ -1182,7 +1182,7 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
     const patched = await client.patchConnectorRouting("gmail", {
       setProjectDefaults: { kitchen: "gmail:personal" },
     });
-    expect(patched.projectDefaults.kitchen).toBe("gmail:personal");
+    expect(patched.projectDefaults?.kitchen).toBe("gmail:personal");
 
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
       "GET /api/connections/connectors/gmail/routing",

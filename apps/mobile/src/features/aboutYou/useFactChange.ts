@@ -14,7 +14,7 @@ export function useFactChange() {
   return useMutation({
     mutationFn: async (change: SettingsChange) => {
       await api.settings.apply(change);
-      if (change.trialKeep !== undefined && stillOnTrial(await api.settings.facts(), change.trialKeep)) throw new CantKeepEarly();
+      if (change.trialKeep != null && stillOnTrial(await api.settings.facts(), change.trialKeep)) throw new CantKeepEarly();
     },
     onMutate: async (change) => {
       await client.cancelQueries({ queryKey: queryKeys.facts });

@@ -66,7 +66,7 @@ export function buildXIntentUrl(post: XReply, option: XReplyOption): string {
   if (option.intent_url && option.intent_url.toLowerCase().startsWith("https://") && isSafeWebUrl(option.intent_url)) {
     return option.intent_url;
   }
-  return `https://x.com/intent/tweet?in_reply_to=${encodeURIComponent(post.post_id)}&text=${encodeURIComponent(option.text)}`;
+  return `https://x.com/intent/tweet?in_reply_to=${encodeURIComponent(post.post_id ?? "")}&text=${encodeURIComponent(option.text)}`;
 }
 
 export interface XReplyCardProps {
@@ -134,7 +134,7 @@ export function XReplyCard({ artifact, compact = false, onOpenExternal, onMarkPo
         type="button"
         disabled={!postOpenable}
         onClick={() => {
-          if (postOpenable) onOpenExternal(post.post_url);
+          if (postOpenable && post.post_url) onOpenExternal(post.post_url);
         }}
         className={cn("flex flex-col gap-0.5 text-left", postOpenable ? "cursor-pointer hover:opacity-85" : "cursor-default")}
       >
@@ -158,7 +158,7 @@ export function XReplyCard({ artifact, compact = false, onOpenExternal, onMarkPo
 
       {/* Drafted Reply Options */}
       <div className="flex flex-col gap-2">
-        {post.replies.map((option, idx) => {
+        {(post.replies ?? []).map((option, idx) => {
           const used = posted?.option === idx;
           const dimmed = Boolean(posted) && !used;
           const metaLabel = [option.label, option.style].filter(Boolean).join(" · ");
@@ -235,12 +235,12 @@ export function XReplyCard({ artifact, compact = false, onOpenExternal, onMarkPo
       </div>
 
       {/* Top winning replies in the thread (expanded mode) */}
-      {!compact && post.room && post.room.top_replies.length > 0 && (
+      {!compact && post.room && (post.room.top_replies ?? []).length > 0 && (
         <div className="flex flex-col gap-1.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-2.5">
           <div className="text-caption font-semibold text-[var(--eh-text-muted)]">
             {post.room.winners_pattern ? `Winning there: ${post.room.winners_pattern}` : "Winning there"}
           </div>
-          {post.room.top_replies.slice(0, 3).map((top, idx) => {
+          {(post.room.top_replies ?? []).slice(0, 3).map((top, idx) => {
             const canOpen = isSafeWebUrl(top.url);
             return (
               <button

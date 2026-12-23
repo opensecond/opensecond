@@ -411,7 +411,7 @@ export function disconnectPreviewAccount(accountId: string): void {
     ? {
         ...routing,
         priorityOrder: routing.priorityOrder.filter((id) => id !== accountId),
-        projectDefaults: Object.fromEntries(Object.entries(routing.projectDefaults).filter(([, v]) => v !== accountId)),
+        projectDefaults: Object.fromEntries(Object.entries(routing.projectDefaults ?? {}).filter(([, v]) => v !== accountId)),
         updatedAt: new Date().toISOString(),
       }
     : undefined;

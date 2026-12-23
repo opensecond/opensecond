@@ -3,7 +3,7 @@ import type { ChatMsg } from "@/api";
 import { fakeApi, json } from "@/test/fakes";
 import { createTalkStore, delivered, lostNote } from "./talk";
 
-const msg = (id: number, text: string, mine = true): ChatMsg => ({ id, mine, text, time: "10:00" });
+const msg = (id: number, text: string, mine = true): ChatMsg => ({ id, mine, text, time: "10:00", at: "2026-11-24T10:00:00Z" });
 
 function setup(chat: ChatMsg[] = [msg(5, "earlier")]) {
   const { api, server } = fakeApi();

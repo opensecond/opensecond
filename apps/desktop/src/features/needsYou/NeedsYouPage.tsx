@@ -204,7 +204,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
         need: iss.decision?.kind ?? "choose",
         asked: iss.decision?.asked ?? iss.updated,
         decideBy: iss.decideBy ?? iss.due ?? null,
-        hardBy: iss.hardDeadline ?? iss.hard ?? null,
+        hardBy: iss.hardDeadline ?? iss.hard ?? undefined,
       }));
   }, [isPreview, storeIssues, storeWorking]);
 
@@ -733,10 +733,11 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
         if (!dec) return;
         const selectedIdx =
           selectedChoiceByItem[currentItem.id] ?? (typeof dec.recommend === "number" && dec.recommend >= 0 ? dec.recommend : 0);
+        const options = dec.options ?? [];
         const choiceValue =
           dec.draft && dec.draft.trim()
             ? dec.draft.trim()
-            : (dec.options[selectedIdx] ?? dec.choices?.[selectedIdx]?.title ?? dec.options[0] ?? "Approve");
+            : (options[selectedIdx] ?? dec.choices?.[selectedIdx]?.title ?? options[0] ?? "Approve");
         fireAndForget(handleResolveTask(currentItem, choiceValue));
       }
     };
@@ -781,7 +782,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
           ...art,
           x: {
             ...art.x,
-            posted: { option: localChoice, text: art.x.replies[localChoice]?.text ?? "", at: new Date().toISOString() },
+            posted: { option: localChoice, text: (art.x.replies ?? [])[localChoice]?.text ?? "", at: new Date().toISOString() },
           },
         };
       }
@@ -817,8 +818,8 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
         approval={item.approval}
         evidence={{
           body: iss?.body ?? null,
-          history: iss?.history ?? null,
-          runs: iss?.runs ?? null,
+          history: iss && "history" in iss && Array.isArray(iss.history) ? iss.history : null,
+          runs: iss && "runs" in iss && Array.isArray(iss.runs) ? iss.runs : null,
         }}
         browserHandoff={
           item.gate === "handoff" && !item.connectionAlert

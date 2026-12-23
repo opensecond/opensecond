@@ -123,7 +123,7 @@ describe("what runs there", () => {
     });
     const hut = (gpus: ReturnType<typeof gpu>[]) =>
       machine({
-        cpu: { cores: 8, load1: 1, load5: 1, load15: 1, usage: 0.12 },
+        cpu: { cores: 8, load1: 1, usage: 0.12 },
         memory: { total: 64 * GB, available: 46.2 * GB, used: 18 * GB, swapTotal: 0, swapUsed: 0, pressure: "normal" },
         gpus,
       });

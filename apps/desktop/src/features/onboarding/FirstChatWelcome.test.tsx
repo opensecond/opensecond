@@ -295,6 +295,7 @@ describe("Live onboarding plugin & MessageBlock cards", () => {
           mine: false,
           text: "Welcome to OpenSecond.",
           time: "10:00",
+          at: "2026-12-20T10:00:00Z",
           blocks: [{ kind: "first_steps", payload: state }],
         };
         return Promise.resolve(json({ seeded: true, message: seededMsg, state }));
@@ -444,7 +445,7 @@ describe("Live onboarding plugin & MessageBlock cards", () => {
       },
       { kind: "future_unknown_block", payload: { raw: true } },
     ];
-    const msg: ChatMsg = { id: 50, mine: false, text: "Interactive overview", time: "10:15", blocks };
+    const msg: ChatMsg = { id: 50, mine: false, text: "Interactive overview", time: "10:15", at: "2026-12-20T10:15:00Z", blocks };
     const store = createWorkspaceStore({ demoMode: "preview" });
     withProviders(
       <MessageBubble

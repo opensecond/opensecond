@@ -3,7 +3,7 @@ import type { ChatMsg } from "@/api";
 import { createChatStore, join, pageSize } from "@/state/chat";
 import { fakeApi, json } from "@/test/fakes";
 
-const msg = (id: number, text = `m${id}`): ChatMsg => ({ id, mine: id % 2 === 0, text, time: "10:00" });
+const msg = (id: number, text = `m${id}`): ChatMsg => ({ id, mine: id % 2 === 0, text, time: "10:00", at: "2026-11-24T10:00:00Z" });
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => msg(from + i));
 const ids = (list: readonly ChatMsg[]) => list.map((m) => m.id);
 
@@ -98,7 +98,7 @@ describe("chat store", () => {
   it("sets and syncs pinned flags across held non-event messages preserving object identity when unchanged", () => {
     const { api } = fakeApi();
     const store = createChatStore(api);
-    const event: ChatMsg = { id: 3, mine: false, event: true, text: "[deploy] ok", time: "10:02" };
+    const event: ChatMsg = { id: 3, mine: false, event: true, text: "[deploy] ok", time: "10:02", at: "2026-11-24T10:02:00Z" };
     store.getState().hold(1, [msg(1), msg(2), event]);
 
     store.getState().setPinned(1, 1, true);

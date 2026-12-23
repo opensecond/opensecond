@@ -13,6 +13,7 @@ import type {
   RoomRow,
   RunnerSession,
   TaskLiveEvent,
+  TaskPage,
   ThreadAssigneeKind,
   ThreadSummary,
 } from "@/api/types.ts";
@@ -135,14 +136,14 @@ export interface ChannelOutputItem {
 
 export interface CollectThreadsInput {
   roomId: number;
-  issues: readonly Issue[];
+  issues: readonly (Issue & Partial<TaskPage>)[];
   rooms: readonly RoomRow[];
   sessions: readonly RunnerSession[];
   executions?: readonly Execution[] | null;
   taskThreads?: readonly AnchorThread[] | null;
   roomMessages?: readonly ChatMsg[];
   taskLiveById?: Record<number, TaskLiveEvent>;
-  extraTasks?: readonly Issue[];
+  extraTasks?: readonly (Issue & Partial<TaskPage>)[];
   extraSessions?: readonly RunnerSession[];
   canonicalThreads?: readonly ThreadSummary[] | null;
   edits?: RoomPreviewEdits;
@@ -172,10 +173,10 @@ export function threadSummaryToChannelItem(summary: ThreadSummary, nowMs = Date.
     planDone,
     planTotal,
     progressFraction: planTotal && planTotal > 0 ? Math.min(1, (planDone ?? 0) / planTotal) : null,
-    unread: summary.unread > 0 || summary.status === "needs_you",
+    unread: (summary.unread ?? 0) > 0 || summary.status === "needs_you",
     updatedAt: summary.updatedAt,
     timeLabel: formatRelativeShort(summary.updatedAt, nowMs),
-    repliesCount: summary.replies,
+    repliesCount: summary.replies ?? 0,
     workerName: exec?.worker ? "Coding Worker" : null,
     workerPlace: exec?.place ?? exec?.machine ?? null,
     surface: summary.surface ?? null,
@@ -190,9 +191,9 @@ export function threadSummaryToChannelItem(summary: ThreadSummary, nowMs = Date.
     budgetSpentCents: summary.budgetSpentCents ?? work?.budgetSpentCents ?? null,
     decision: work?.decision
       ? {
-          question: work.decision.question,
+          question: work.decision.question ?? "Decision needed",
           context: work.decision.context ?? null,
-          options: work.decision.options.length > 0 ? work.decision.options : ["Approve", "Request changes"],
+          options: (work.decision.options ?? []).length > 0 ? (work.decision.options ?? []) : ["Approve", "Request changes"],
         }
       : null,
   };
@@ -348,7 +349,7 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
   }
 
   // 1. Issues / tasks attached to this channel.
-  const mergedIssues = new Map<number, Issue>();
+  const mergedIssues = new Map<number, Issue & Partial<TaskPage>>();
   for (const issue of input.issues) mergedIssues.set(issue.id, issue);
   for (const issue of input.extraTasks ?? []) mergedIssues.set(issue.id, issue);
 
@@ -357,7 +358,7 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
       raw.channelId === input.roomId || (raw.channelId == null && agentTaskRoomId(raw, input.rooms, input.taskThreads) === input.roomId);
     if (!belongs) continue;
     const evt = input.taskLiveById?.[raw.id];
-    const issue = evt ? applyTaskLiveOverlay(raw, evt) : raw;
+    const issue: Issue & Partial<TaskPage> = evt ? { ...raw, ...applyTaskLiveOverlay(raw, evt) } : raw;
     const exec = execByTaskId.get(issue.id);
     const preferIssueLive = Boolean(evt && exec && !(Date.parse(evt.updatedAt) < Date.parse(exec.updated)));
     const group = taskGroup(issue, exec, preferIssueLive);
@@ -409,10 +410,10 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
       drawerLead: (preferIssueLive ? (issue.live?.drawerLead ?? exec?.drawerLead) : (exec?.drawerLead ?? issue.live?.drawerLead)) ?? null,
       decision: issue.decision
         ? {
-            question: issue.decision.question,
+            question: issue.decision.question ?? "Decision needed",
             context: issue.decision.context ?? null,
             refLabel: prNumber != null ? `PR #${prNumber}` : null,
-            options: issue.decision.options.length > 0 ? issue.decision.options : ["Approve", "Request changes"],
+            options: (issue.decision.options ?? []).length > 0 ? (issue.decision.options ?? []) : ["Approve", "Request changes"],
           }
         : null,
     });
@@ -633,7 +634,7 @@ export function collectChannelOutputs(
             id: key,
             kind: ref.kind === "pr" ? "pr" : isHtml ? "html" : "file",
             title: ref.title ?? ref.label,
-            url: ref.url,
+            url: ref.url ?? undefined,
             updatedAt: msg.at ?? null,
             timeLabel: formatRelativeAgo(msg.at, nowMs),
           });

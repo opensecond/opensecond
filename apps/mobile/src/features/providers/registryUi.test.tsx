@@ -221,8 +221,11 @@ const withAcpPage: ProvidersPage = {
     {
       driver: "acp",
       label: "ACP agent",
+      description: "",
       multiInstance: true,
       featured: true,
+      env: false,
+      modes: [],
       fields: [{ key: "command", title: "Executable", help: "Program path.", control: "path", scope: "device", required: true }],
     },
   ],

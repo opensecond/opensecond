@@ -191,7 +191,7 @@ export function MessageAttachments({ files, xReplies, mine, onOpenFile, onOpenEx
                         ...art.x,
                         posted: {
                           option: localChoice,
-                          text: art.x.replies[localChoice]?.text ?? "",
+                          text: (art.x.replies ?? [])[localChoice]?.text ?? "",
                           at: new Date().toISOString(),
                         },
                       },

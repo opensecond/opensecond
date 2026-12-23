@@ -372,7 +372,7 @@ export function MessageList(props: MessageListProps) {
       turns.push({
         key: `lane-${lane.agentId ?? ""}-${lane.turn ?? 0}`,
         agent: laneAgent ? laneAgent(lane) : { id: lane.agentId ?? "", name: lane.agentName ?? lane.agentId ?? "" },
-        doing: lane.doing,
+        doing: lane.doing ?? null,
         steps: lane.steps ?? NO_STEPS,
         groups: lane.groups ?? NO_GROUPS,
         subagents: lane.subagents ?? NO_SUBAGENTS,

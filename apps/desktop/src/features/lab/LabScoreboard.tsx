@@ -231,9 +231,9 @@ export function LabScoreboardView({ board }: { board: LabScoreboard }) {
             rows={[
               [
                 "Turns · scored · fired · acted",
-                `${count(compact.turns)} · ${count(compact.scored)} · ${count(compact.fired)} · ${count(compact.acted)}`,
+                `${count(compact.turns ?? 0)} · ${count(compact.scored ?? 0)} · ${count(compact.fired ?? 0)} · ${count(compact.acted ?? 0)}`,
               ],
-              ["Predicted net saving", `$${compact.predictedSavingUsd.toFixed(3)}`],
+              ["Predicted net saving", `$${(compact.predictedSavingUsd ?? 0).toFixed(3)}`],
               ["Shadow tokens/turn · hit", modeStat(compact.shadowTokensPerTurn, compact.shadowCacheHitRate)],
               ["Active tokens/turn · hit", modeStat(compact.activeTokensPerTurn, compact.activeCacheHitRate)],
             ]}

@@ -134,12 +134,12 @@ function TargetSheetForm({
       <Text variant="caption" tone="tertiary" style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.xs }}>
         DEVICES
       </Text>
-      {page.huts.length === 0 ? (
+      {(page.huts?.length ?? 0) === 0 ? (
         <Text variant="footnote" tone="secondary" style={{ paddingHorizontal: spacing.lg }}>
           No devices connected yet.
         </Text>
       ) : (
-        page.huts.map((hut) => {
+        (page.huts ?? []).map((hut) => {
           const picked = machine === hut.machine;
           return (
             <Pressable

@@ -78,7 +78,7 @@ export function useSpaces(): Spaces {
       ...own,
       needs: Math.max(
         [own.room, ...own.channels].reduce((sum, r) => sum + r.needs, 0),
-        own.agent.pendingApprovals,
+        own.agent.pendingApprovals ?? 0,
       ),
       blocked: blocked.has(own.agent.id),
     }));

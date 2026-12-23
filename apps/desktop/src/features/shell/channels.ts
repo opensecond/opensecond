@@ -195,6 +195,11 @@ export function roomRoster(room: Pick<RoomRow, "agents"> | null | undefined): Sc
 
 export const AGENT_MODE_LABEL: Record<AgentMode, string> = { active: "Active", listen: "Smart", mention: "Mention only" };
 
+/** Narrows an open-set server mode string to a known {@link AgentMode}. */
+export function normalizeAgentMode(mode: string): AgentMode {
+  return mode === "active" || mode === "listen" || mode === "mention" ? mode : "mention";
+}
+
 /** What each mode does, in one line. */
 export const AGENT_MODE_LINE: Record<AgentMode, string> = {
   active: "Answers every message",
@@ -290,7 +295,13 @@ export function mentionCandidates(options: {
   for (const entry of options.roster) {
     const label = rosterName(entry, options.agents);
     if (matches(label)) {
-      out.push({ key: `a-${entry.agent}`, label, detail: AGENT_MODE_LABEL[entry.mode] ?? "Agent", kind: "agent", agentId: entry.agent });
+      out.push({
+        key: `a-${entry.agent}`,
+        label,
+        detail: AGENT_MODE_LABEL[normalizeAgentMode(entry.mode)] ?? "Agent",
+        kind: "agent",
+        agentId: entry.agent,
+      });
     }
   }
   for (const person of options.people) {

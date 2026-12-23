@@ -152,7 +152,7 @@ export function DelegationChildSlideOver({ child, roomId, onClose, onCanceled }:
           </div>
           {hasCap && (
             <span className="shrink-0 tabular-nums text-[var(--eh-text-muted)]">
-              {fmtUsd(child.budgetSpentCents)} / {fmtUsd(child.budgetAllocatedCents!)}
+              {fmtUsd(child.budgetSpentCents ?? 0)} / {fmtUsd(child.budgetAllocatedCents!)}
             </span>
           )}
         </div>

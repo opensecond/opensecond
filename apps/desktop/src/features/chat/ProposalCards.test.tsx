@@ -18,7 +18,7 @@ const proposals: TaskProposal[] = [
   { id: 1, kind: "task", title: "Tidy the notes", summary: "Group the fixes.", scope: "Docs only", state: "proposed" },
   { id: 2, kind: "routine", title: "Weekly check", summary: "Look over the week.", state: "proposed" },
 ];
-const answer: ChatMsg = { id: 50, mine: false, text: "Two things.", time: "now", proposals };
+const answer: ChatMsg = { id: 50, mine: false, text: "Two things.", time: "now", at: "2026-12-03T09:00:00Z", proposals };
 
 function setup() {
   const settleProposal = vi.fn((_room: number, id: number, action: "start" | "dismiss") => {

@@ -32,7 +32,11 @@ export function chatEndpoints(http: OpenSecondHttp, liteToken?: () => Promise<st
     async talk(request: TalkRequest): Promise<TalkResult> {
       const token = liteToken ? await liteToken().catch(() => null) : null;
       const headers = token ? { [LITE_TOKEN_HEADER]: token } : undefined;
-      return http.post<TalkResult>("/api/talk", { ...request, files: request.files.map(fileForSend) }, { timeoutMs: 30_000, headers });
+      return http.post<TalkResult>(
+        "/api/talk",
+        { ...request, files: (request.files ?? []).map(fileForSend) },
+        { timeoutMs: 30_000, headers },
+      );
     },
     /** POST /api/messages/{id}/branch: branch a room message into a task and its anchored thread. */
     branchMessage(messageId: number, request: BranchTaskRequest): Promise<BranchTaskReply> {
@@ -46,7 +50,7 @@ export function chatEndpoints(http: OpenSecondHttp, liteToken?: () => Promise<st
     steerThread(roomId: number, request: ThreadSteerRequest): Promise<ThreadSteerReply> {
       return http.post<ThreadSteerReply>(
         `/api/rooms/${roomId}/steer`,
-        { ...request, files: request.files.map(fileForSend) },
+        { ...request, files: (request.files ?? []).map(fileForSend) },
         { timeoutMs: 30_000 },
       );
     },

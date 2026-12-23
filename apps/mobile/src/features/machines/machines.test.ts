@@ -71,11 +71,11 @@ describe("meters", () => {
   });
 
   it("reads CPU as load on cores and the busy share", () => {
-    const cpu = byKey(machine({ cpu: { cores: 32, load1: 6.1, load5: 9.9, load15: 6.4, usage: 0.12 } })).cpu!;
+    const cpu = byKey(machine({ cpu: { cores: 32, load1: 6.1, usage: 0.12 } })).cpu!;
     expect(cpu.value).toBe("load 6.1 / 32 cores · 12%");
     expect(cpu.share).toBe(0.12);
     expect(cpu.level).toBe("ok");
-    const busy = byKey(machine({ cpu: { cores: 4, load1: 8, load5: 8, load15: 8, usage: null } })).cpu!;
+    const busy = byKey(machine({ cpu: { cores: 4, load1: 8, usage: null } })).cpu!;
     expect(busy.value).toBe("load 8.0 / 4 cores");
     expect(busy.share).toBe(1);
     expect(busy.level).toBe("warn");

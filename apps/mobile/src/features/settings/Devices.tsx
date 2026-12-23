@@ -44,7 +44,7 @@ export function Devices({ auth }: { auth: AuthInfo | null | undefined }) {
           : "OpenSecond doesn't require sign-in yet: devices without it still get in."
       }
     >
-      {auth.devices.map((device) => {
+      {(auth.devices ?? []).map((device) => {
         const seen = parseInstant(device.seen);
         return (
           <ListRow
@@ -77,7 +77,7 @@ export function PairAnother() {
   const code = useMutation({ mutationFn: () => api.devices.newPairingCode() });
   const expires = parseInstant(code.data?.expires);
   // Shown only as the link the server made, and only when it reads as one: the other device reads it the same way.
-  const link = code.data?.link !== undefined && parsePairingLink(code.data.link).ok ? code.data.link : null;
+  const link = typeof code.data?.link === "string" && parsePairingLink(code.data.link).ok ? code.data.link : null;
   return (
     <Section
       title="Pair another device"

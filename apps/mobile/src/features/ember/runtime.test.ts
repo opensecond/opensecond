@@ -53,7 +53,9 @@ describe("room runtime helpers", () => {
       selection: { instanceId: "claude-max-2", model: "claude-opus-5-5", options: [] },
     };
     const providers: ProvidersPage = {
-      descriptors: [{ driver: "claude", label: "Claude", multiInstance: true }],
+      descriptors: [
+        { driver: "claude", label: "Claude", description: "", multiInstance: true, featured: true, fields: [], env: false, modes: [] },
+      ],
       instances: [makeInstance({ id: "claude-max-2", driver: "claude", label: "Max 2", used5h: 82, used7d: 41 })],
     };
     const pools: PoolsPage = {
@@ -107,7 +109,9 @@ describe("room runtime helpers", () => {
       selection: { instanceId: "gemini-acp", model: "gemini-pro-orchestrator-neon", options: [] },
     };
     const providers: ProvidersPage = {
-      descriptors: [{ driver: "acp", label: "Gemini ACP", multiInstance: true }],
+      descriptors: [
+        { driver: "acp", label: "Gemini ACP", description: "", multiInstance: true, featured: true, fields: [], env: false, modes: [] },
+      ],
       instances: [makeInstance({ id: "gemini-acp", driver: "acp", label: "Google AI Ultra", used5h: 92, used7d: 88 })],
     };
 
@@ -132,7 +136,9 @@ describe("room runtime helpers", () => {
       selection: { instanceId: "claude-max-2", model: "claude-opus-5-5", options: [] },
     };
     const providers: ProvidersPage = {
-      descriptors: [{ driver: "claude", label: "Claude", multiInstance: true }],
+      descriptors: [
+        { driver: "claude", label: "Claude", description: "", multiInstance: true, featured: true, fields: [], env: false, modes: [] },
+      ],
       instances: [makeInstance({ id: "claude-max-2", driver: "claude", label: "Max 2", limitedUntil: "2026-11-30T12:20:00Z" })],
     };
 

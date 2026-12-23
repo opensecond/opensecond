@@ -112,7 +112,7 @@ export function createChatActionsSlice(
           text,
           files: readyFiles,
           replyTo: firstQuote?.messageId,
-          replyQuote: firstQuote?.excerpt,
+          replyQuote: firstQuote?.excerpt ?? undefined,
           quotes: wireQuotes.length > 0 ? wireQuotes : undefined,
           replyTargets: targets.length > 0 ? [...targets] : undefined,
           mode,
@@ -162,7 +162,7 @@ export function createChatActionsSlice(
 
     dropQuickReplies: (roomId, messageId) =>
       set((cur) => {
-        const drop = (msgs: ChatMsg[]) => msgs.map((m) => (m.id === messageId ? { ...m, suggestedReplies: null } : m));
+        const drop = (msgs: ChatMsg[]) => msgs.map((m) => (m.id === messageId ? { ...m, suggestedReplies: undefined } : m));
         return {
           roomMessages: { ...cur.roomMessages, [roomId]: drop(cur.roomMessages[roomId] ?? []) },
           state: cur.state && cur.state.room === roomId ? { ...cur.state, chat: drop(cur.state.chat) } : cur.state,
@@ -263,11 +263,12 @@ export function createChatActionsSlice(
       if (!rt.client || s.connectionMode === "preview") return;
       try {
         const res = await rt.client.pinMessage(messageId);
+        const pinned = res.pinned ?? [];
         set((cur) => ({
-          pinnedByRoom: { ...cur.pinnedByRoom, [res.room]: res.pinned },
+          pinnedByRoom: { ...cur.pinnedByRoom, [res.room]: pinned },
           roomMessages: {
             ...cur.roomMessages,
-            [res.room]: syncMessagePinFlags(cur.roomMessages[res.room] ?? [], res.pinned),
+            [res.room]: syncMessagePinFlags(cur.roomMessages[res.room] ?? [], pinned),
           },
         }));
       } catch (err) {
@@ -291,11 +292,12 @@ export function createChatActionsSlice(
       if (!rt.client || s.connectionMode === "preview") return;
       try {
         const res = await rt.client.unpinMessage(messageId);
+        const pinned = res.pinned ?? [];
         set((cur) => ({
-          pinnedByRoom: { ...cur.pinnedByRoom, [res.room]: res.pinned },
+          pinnedByRoom: { ...cur.pinnedByRoom, [res.room]: pinned },
           roomMessages: {
             ...cur.roomMessages,
-            [res.room]: syncMessagePinFlags(cur.roomMessages[res.room] ?? [], res.pinned),
+            [res.room]: syncMessagePinFlags(cur.roomMessages[res.room] ?? [], pinned),
           },
         }));
       } catch (err) {

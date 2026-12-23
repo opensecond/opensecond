@@ -57,7 +57,7 @@ describe("Task hierarchy & plan breakdown math", () => {
 
   it("computes leaf-step plan summary and groups nested substeps under parent top steps", () => {
     const plan = PREVIEW_TASK_PAGES[204]!.fullPlan!;
-    const breakdown = computePlanBreakdown(plan.steps);
+    const breakdown = computePlanBreakdown(plan.steps ?? []);
     expect(breakdown.total).toBe(6);
     expect(breakdown.done).toBe(4);
     expect(breakdown.doing).toBe(1);
@@ -632,7 +632,7 @@ describe("Task Thread: one honest state, live activity and result first", () => 
           updated: "2026-12-09T12:00:00Z",
           live: { state: "todo", alarm: false },
           links: [{ kind: "thread", ref: "r-100" }],
-        },
+        } as Parameters<typeof deriveTaskIdleDiagnostic>[0],
         "Assistant",
       ),
     ).toBeNull();

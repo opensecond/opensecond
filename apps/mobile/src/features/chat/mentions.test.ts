@@ -40,10 +40,10 @@ describe("mentions", () => {
 
   it("says an Agent's reply answers you when your message just before mentioned it", () => {
     const chat: ChatMsg[] = [
-      { id: 1, mine: true, text: "@Scribe can you summarise?", time: "" },
-      { id: 2, mine: false, text: "Sure.", time: "" },
-      { id: 3, mine: true, text: "thanks", time: "" },
-      { id: 4, mine: false, text: "Welcome.", time: "" },
+      { id: 1, mine: true, text: "@Scribe can you summarise?", time: "", at: "2026-01-01T00:00:00Z" },
+      { id: 2, mine: false, text: "Sure.", time: "", at: "2026-01-01T00:01:00Z" },
+      { id: 3, mine: true, text: "thanks", time: "", at: "2026-01-01T00:02:00Z" },
+      { id: 4, mine: false, text: "Welcome.", time: "", at: "2026-01-01T00:03:00Z" },
     ];
     expect(replyingTo(chat, 1, ["Scribe", "scribe"])).toBe("you");
     expect(replyingTo(chat, 3, ["Scribe"])).toBeNull();

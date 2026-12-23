@@ -127,7 +127,7 @@ export function ConnectorMultiAccountView({
     }
   };
 
-  const projectEntries = Object.entries(routing.projectDefaults);
+  const projectEntries = Object.entries(routing.projectDefaults ?? {});
   const projectSummary =
     projectEntries.length > 0
       ? projectEntries
@@ -420,7 +420,7 @@ export function ConnectorMultiAccountView({
               <div className="w-[140px] shrink-0" data-testid="routing-unsure-select">
                 <Select
                   options={UNSURE_OPTIONS}
-                  value={routing.whenUnsure}
+                  value={routing.whenUnsure ?? "ask"}
                   disabled={saving}
                   onChange={(val: WhenUnsurePolicy) =>
                     onSaveRouting({

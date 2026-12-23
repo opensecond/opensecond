@@ -189,7 +189,8 @@ export function humanRoleSummary(agent: Pick<Agent, "id" | "name" | "persona">, 
   return ROLE_SUMMARIES[role] ?? `Helps in ${spaceName ?? "this Space"}`;
 }
 
-const waitingCount = (a: Pick<AgentRow, "pendingApprovals">, r?: Pick<RoomRow, "needs">) => Math.max(a.pendingApprovals, r?.needs ?? 0);
+const waitingCount = (a: Pick<AgentRow, "pendingApprovals">, r?: Pick<RoomRow, "needs">) =>
+  Math.max(a.pendingApprovals ?? 0, r?.needs ?? 0);
 const waitingLabel = (n: number) => `${n} waiting for your OK`;
 
 /** Amber waiting banner copy for the teammate profile when something awaits the owner's OK. */
@@ -232,8 +233,9 @@ export function monthlyLimitSummary(agent: Pick<AgentRow, "budget" | "budgetLimi
 
 /** One calm summary line for the Approvals row. */
 export function approvalsSummary(agent: Pick<AgentRow, "id" | "pendingApprovals">, policies: readonly Policy[]): string {
-  if (agent.pendingApprovals > 0) {
-    return agent.pendingApprovals === 1 ? "1 waiting for your OK" : `${agent.pendingApprovals} waiting for your OK`;
+  const pending = agent.pendingApprovals ?? 0;
+  if (pending > 0) {
+    return pending === 1 ? "1 waiting for your OK" : `${pending} waiting for your OK`;
   }
   if (agent.id === "main") return "Asks before spending, passwords, or acting as you";
   const ownerVerbs = CONFIGURABLE_POLICY_KINDS.filter((k) => {

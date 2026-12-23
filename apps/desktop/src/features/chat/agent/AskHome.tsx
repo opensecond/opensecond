@@ -56,7 +56,7 @@ export function AskHome({ roomId, roomName, composer, onPrefill, onFocusComposer
     return { mainId: main?.id ?? 1, roomChoices: choices, own };
   }, [rooms, agents, roomId]);
 
-  const needsTotal = own ? Math.max(own.room.needs, own.agent.pendingApprovals) : allNeeds;
+  const needsTotal = own ? Math.max(own.room.needs, own.agent.pendingApprovals ?? 0) : allNeeds;
 
   // First Chat after onboarding: the main room opens on a conversational welcome instead of the greeting.
   const firstChat = useIsFirstChat();

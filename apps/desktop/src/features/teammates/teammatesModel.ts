@@ -51,8 +51,9 @@ function roomsWith(rooms: readonly RoomRow[], agentId: string, ownRoom: number |
 
 function statusFor(agent: Pick<AgentRow, "enabled" | "pendingApprovals">, room: RoomRow | undefined): TeammateCardModel["status"] {
   if (!agent.enabled) return { tone: "quiet", text: "Paused" };
-  if (agent.pendingApprovals > 0 || (room?.needs ?? 0) > 0) {
-    const n = Math.max(agent.pendingApprovals, room?.needs ?? 0);
+  const pending = agent.pendingApprovals ?? 0;
+  if (pending > 0 || (room?.needs ?? 0) > 0) {
+    const n = Math.max(pending, room?.needs ?? 0);
     return { tone: "sun", text: room?.ask?.trim() || `${plural(n, "thing")} waiting for your yes` };
   }
   if (room?.busy) return { tone: "ok", text: room.last?.trim() || "Working" };

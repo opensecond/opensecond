@@ -181,7 +181,7 @@ export function TeammateProfileContent({
           icon="shield-checkmark-outline"
           title="Approvals"
           subtitle={approvalsLine}
-          meta={agent.pendingApprovals > 0 ? <View style={[styles.sunDot, { backgroundColor: warm.sun }]} /> : undefined}
+          meta={(agent.pendingApprovals ?? 0) > 0 ? <View style={[styles.sunDot, { backgroundColor: warm.sun }]} /> : undefined}
           onPress={onOpenApprovals}
         />
         <SettingsRow testID="teammate-row-limit" icon="card-outline" title="Monthly limit" subtitle={limitLine} onPress={onOpenLimit} />
@@ -308,7 +308,7 @@ export function AgentDetailScreen({ route, navigation }: RootScreenProps<"AgentD
           spaceName={spaceName}
           isPersonalSpace={isPersonal}
           chief={chief}
-          policies={page.policies}
+          policies={page.policies ?? []}
           busy={busy}
           onToggleEnabled={(enabled) => updateAgent.mutate({ enabled })}
           onMessage={() => {
@@ -342,7 +342,7 @@ export function AgentDetailScreen({ route, navigation }: RootScreenProps<"AgentD
       <ApprovalsSheet
         visible={sheet === "approvals"}
         agent={page.agent}
-        policies={page.policies}
+        policies={page.policies ?? []}
         approvers={approvers}
         busy={replacePolicies.isPending}
         error={replacePolicies.error?.message ?? null}
@@ -364,7 +364,7 @@ export function AgentDetailScreen({ route, navigation }: RootScreenProps<"AgentD
         visible={sheet === "advanced"}
         agent={page.agent}
         allAgents={allAgents}
-        policies={page.policies}
+        policies={page.policies ?? []}
         approvers={approvers}
         allRequesters={allRequesters}
         spaces={spaces}

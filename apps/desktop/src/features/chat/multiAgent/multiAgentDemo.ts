@@ -15,16 +15,24 @@ export function multiAgentDemoMessages(): ChatMsg[] {
       id: 9501,
       mine: true,
       time: "9:13 AM",
+      at: "2026-12-03T09:13:00Z",
       text: "Dana can start the Toronto studio fit-out on Jan 4 if I confirm today. Should I book them?",
     },
     {
       id: 9502,
       mine: false,
       time: "9:14 AM",
+      at: "2026-12-03T09:14:00Z",
       text: "If the start date matters most, yes. Confirm by email so Jan 4 is in writing, and ask Dana to list exactly what\u2019s included.",
       blocks: [{ kind: "second_opinion", payload: opinion }],
     },
-    { id: 9503, mine: true, time: "9:16 AM", text: "@Guard is the electrical in Dana\u2019s quote up to code?" },
+    {
+      id: 9503,
+      mine: true,
+      time: "9:16 AM",
+      at: "2026-12-03T09:16:00Z",
+      text: "@Guard is the electrical in Dana\u2019s quote up to code?",
+    },
   ];
 }
 

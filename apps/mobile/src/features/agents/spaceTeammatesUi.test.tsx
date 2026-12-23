@@ -172,8 +172,8 @@ const { TeammateProfileContent } = await import("./AgentDetailScreen");
 const { NewTeammateSheetContent } = await import("./NewTeammateSheet");
 
 const SPACES: SpaceView[] = [
-  { id: 1, name: "Personal", kind: "personal", personal: true },
-  { id: 2, name: "Northwind", kind: "shared", personal: false },
+  { id: 1, name: "Personal", kind: "personal", personal: true, createdAt: "2026-01-01T00:00:00Z" },
+  { id: 2, name: "Northwind", kind: "shared", personal: false, createdAt: "2026-01-01T00:00:00Z" },
 ];
 
 const SCOUT: Agent = {

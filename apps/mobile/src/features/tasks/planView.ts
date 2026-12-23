@@ -170,14 +170,15 @@ function leafSteps(steps: readonly PlanStep[]): PlanStep[] {
 
 /** Leaf-step summary counts, falling back to `plan.summary` when full steps have not loaded yet. */
 export function planCounts(plan: Plan): { done: number; total: number; blocked: number; skipped: number } {
-  if (plan.steps.length === 0) {
+  const steps = plan.steps ?? [];
+  if (steps.length === 0) {
     return { done: plan.summary.done, total: plan.summary.total, blocked: 0, skipped: 0 };
   }
   let done = 0;
   let total = 0;
   let blocked = 0;
   let skipped = 0;
-  for (const step of leafSteps(plan.steps)) {
+  for (const step of leafSteps(steps)) {
     const state = stepState(step.state);
     if (state === STEP_STATE.skipped) {
       skipped += 1;
@@ -192,7 +193,7 @@ export function planCounts(plan: Plan): { done: number; total: number; blocked: 
 
 /** The steps a plan counts: steps without sub-steps, and sub-steps in place of theirs; skipped ones left out. */
 export function countedSteps(plan: Plan): PlanStep[] {
-  return leafSteps(plan.steps).filter((s) => stepState(s.state) !== STEP_STATE.skipped);
+  return leafSteps(plan.steps ?? []).filter((s) => stepState(s.state) !== STEP_STATE.skipped);
 }
 
 /** The page's bar: a segment per counted step, in the plan's order. Null past `maxSegments` (a plain bar then). */
@@ -218,10 +219,11 @@ export function countLine(plan: Plan): string {
 
 /** The current step with the step it is part of: "Build the Windows installer › Sign the installer". */
 export function currentPath(plan: Plan): string | null {
+  const steps = plan.steps ?? [];
   const id = plan.summary.current?.id;
-  const step = plan.steps.find((s) => s.id === id);
+  const step = steps.find((s) => s.id === id);
   if (!step) return plan.summary.current?.title ?? null;
-  const parent = step.parent != null ? plan.steps.find((s) => s.id === step.parent) : undefined;
+  const parent = step.parent != null ? steps.find((s) => s.id === step.parent) : undefined;
   return parent ? `${parent.title} › ${step.title}` : step.title;
 }
 
@@ -256,7 +258,7 @@ export function quietMinutes(task: Issue, sessions: readonly RunnerSession[], no
     task.plan?.updated,
     task.live.run?.started,
     task.live.since,
-    ...sessions.filter((s) => s.id === thread || s.tasks.includes(task.id)).map((s) => s.updatedAt),
+    ...sessions.filter((s) => s.id === thread || (s.tasks ?? []).includes(task.id)).map((s) => s.updatedAt),
   ].flatMap((at) => {
     const date = parseInstant(at);
     return date ? [date.getTime()] : [];
@@ -368,15 +370,15 @@ export function activityFeed(
     return 0;
   };
   // A finished turn also leaves a history line with its answer and STATUS: the turn says it already.
-  const turnLines = history.filter((m) => m.text.includes(" · STATUS:")).length;
+  const turnLines = history.filter((m) => (m.text ?? "").includes(" · STATUS:")).length;
   const turns: FeedItem[] = activity(runs, sessions).map((item) => ({
     kind: "turn",
     at: time(item.run.started, item.run.requested, item.run.ended) || Number.MAX_SAFE_INTEGER,
     item,
   }));
   const moments: FeedItem[] = history
-    .filter((m) => !(runs.length > 0 && turnLines > 0 && m.text.includes(" · STATUS:")))
-    .map((moment) => ({ kind: "moment", at: time(moment.at), moment, plan: isPlanMoment(moment.text) }));
+    .filter((m) => !(runs.length > 0 && turnLines > 0 && (m.text ?? "").includes(" · STATUS:")))
+    .map((moment) => ({ kind: "moment", at: time(moment.at), moment, plan: isPlanMoment(moment.text ?? "") }));
   const files: FeedItem[] = artifacts.map((artifact) => ({ kind: "file", at: time(artifact.at), artifact }));
   // Each subtask rolls up into its parent's thread where it last moved (ADR 0038).
   const subs: FeedItem[] = subtasks.map((task) => ({ kind: "subtask", at: time(task.updated), task }));

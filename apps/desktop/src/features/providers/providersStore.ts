@@ -83,7 +83,16 @@ export function put(instance: ProviderInstance, remove = false): void {
 
 /** Applies `patch` at once, then keeps what the server stored, or puts the instance back as it was and rethrows. */
 export async function patchProviderInstance(src: ProvidersSource, instance: ProviderInstance, patch: ProviderPatch): Promise<void> {
-  const optimistic = { ...instance, ...patch, accent: patch.accent ?? instance.accent };
+  const optimistic: ProviderInstance = {
+    ...instance,
+    ...patch,
+    accent: patch.accent ?? instance.accent,
+    enabled: patch.enabled ?? instance.enabled,
+    label: patch.label ?? instance.label,
+    optIn: patch.optIn ?? instance.optIn,
+    groups: patch.groups ?? instance.groups,
+    groupsOnly: patch.groupsOnly ?? instance.groupsOnly,
+  };
   put(optimistic);
   try {
     put(src.client && !src.preview ? await src.client.patchProvider(instance.device, instance.id, patch) : optimistic);

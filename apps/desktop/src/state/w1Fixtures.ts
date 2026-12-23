@@ -128,12 +128,14 @@ export function w1LeadChat(evening: boolean): ChatMsg[] {
       id: 9101,
       mine: true,
       time: t("9:13 AM", "6:57 PM"),
+      at: t("2026-12-03T09:13:00Z", "2026-12-03T18:57:00Z"),
       text: "Can you get the billing fix ready to ship, and ask Maya if Thursday works for the roadmap review?",
     },
     {
       id: 9102,
       mine: false,
       time: t("9:14 AM", "6:58 PM"),
+      at: t("2026-12-03T09:14:00Z", "2026-12-03T18:58:00Z"),
       text: "On it. Coder has the billing fix and is on the last test run. I also had Scout compare the two studio quotes while you were out.",
       threads: [
         { room: 11, task: 419, key: "", title: "Billing PR", status: "working", planDone: 4, planTotal: 5, replies: 0 },
@@ -144,6 +146,7 @@ export function w1LeadChat(evening: boolean): ChatMsg[] {
       id: 9103,
       mine: false,
       time: t("9:16 AM", "7:02 PM"),
+      at: t("2026-12-03T09:16:00Z", "2026-12-03T19:02:00Z"),
       text: "The note to Maya is written. You email them from two accounts. Which one should I use?",
       blocks: [
         {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ASSISTANT, taskKey, type AreaNode, type AreaTree, type Issue, type OpenSecondState, type Project } from "@/api";
+import { ASSISTANT, taskKey, type AreaNode, type AreaTree, type Issue, type OpenSecondState, type Project, type TaskPage } from "@/api";
 import { areaProgress, leaves, projectLanes, splitDone } from "./laneModel";
 import { flatTasks, fraction, rollupSummary, statusName, taskOverview, todayLists } from "./model";
 import { exchange, runStatus, standing, taskActions, timeline } from "./taskPage";
@@ -28,14 +28,14 @@ function node(id: number, state: AreaNode["state"], kids: AreaNode[] = [], field
 }
 
 function area(id: number, pid: number, tree: AreaNode[], fields: Partial<AreaTree> = {}): AreaTree {
-  const findings = { total: 0, landed: 0, partly: 0, notLanded: 0, superseded: 0, unchecked: 0, unlanded: [] };
+  const findings = { total: 0, landed: 0, partly: 0, notLanded: 0, superseded: 0, unchecked: 0, open: 0, unlanded: [] };
   return {
     id,
     pid,
     name: `Area ${id}`,
     status: "active",
     state: "working",
-    counts: { done: 1, working: 1, needsYou: 0, notStarted: 2 },
+    counts: { done: 1, working: 1, needsYou: 0, notStarted: 2, total: 4 },
     questions: [],
     findings,
     tree,
@@ -136,7 +136,7 @@ describe("a project's work by area", () => {
       areas: [area(5, 1, [node(1, "working", [node(2, "done"), node(3, "working", [node(4, "done"), node(5, "not_started")])])])],
     } as OpenSecondState;
     expect(leaves(projectLanes(state, 1)[0]!.items[0]!)).toEqual({ done: 2, total: 3 });
-    expect(areaProgress({ done: 8, working: 2, needsYou: 1, notStarted: 3 })).toBe(
+    expect(areaProgress({ done: 8, working: 2, needsYou: 1, notStarted: 3, total: 14 })).toBe(
       "8 of 14 done · 2 working · 1 needs you · 3 not started",
     );
   });
@@ -144,13 +144,14 @@ describe("a project's work by area", () => {
 
 describe("a task's page", () => {
   it("rebuilds runs from the history an older server sends, newest first", () => {
-    const task = issue(1, {
+    const task: TaskPage = {
+      ...issue(1),
       history: [
         { at: "2026-11-23T10:00:00Z", who: ASSISTANT, text: "Looked at it · STATUS: working: halfway" },
         { at: "2026-11-23T11:00:00Z", who: "owner", text: "Thanks" },
         { at: "2026-11-24T10:00:00Z", who: ASSISTANT, text: "Shipped · STATUS: done" },
       ],
-    });
+    };
     expect(timeline(task).map((r) => [r.answer, r.status])).toEqual([
       ["Shipped", "STATUS: done"],
       ["Looked at it", "STATUS: working: halfway"],
@@ -165,7 +166,7 @@ describe("a task's page", () => {
     });
     expect(runStatus("STATUS: done")).toEqual({ kind: "done", text: "Done", rest: null });
     expect(runStatus("no status")).toBeNull();
-    const task = issue(1, { runs: [] });
+    const task: TaskPage = { ...issue(1), runs: [] };
     const run = {
       id: 1,
       kind: "thread",

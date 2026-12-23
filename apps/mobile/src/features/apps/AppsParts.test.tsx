@@ -99,6 +99,8 @@ const conn = (id: string, connector: string, account: string, extra: Partial<Con
   spaces: [1],
   state: "connected",
   auth: "connected",
+  actionsThisWeek: 0,
+  groups: [],
   ...extra,
 });
 

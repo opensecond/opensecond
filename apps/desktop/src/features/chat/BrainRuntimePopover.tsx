@@ -86,12 +86,16 @@ export default function BrainRuntimePopover({ roomId, agentId, agentName, spaceI
           : inst.driver === "codex"
             ? "gpt-5.4"
             : "claude-sonnet-4-5";
+      const driver =
+        inst.driver === "claude" || inst.driver === "acp" || inst.driver === "codex" || inst.driver === "opencode" || inst.driver === "http"
+          ? inst.driver
+          : "claude";
       await saveAgentBrain(src, agentId, {
         primary: {
           device: inst.device,
           instanceId: inst.id,
-          driver: inst.driver,
-          continuationFamily: inst.continuationFamily,
+          driver,
+          continuationFamily: inst.continuationFamily ?? inst.driver,
           model,
           costClass: "included_quota",
           supportsNativeSwarm: inst.driver === "claude",

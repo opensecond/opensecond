@@ -140,8 +140,8 @@ export function replaceInstance(page: ProvidersPage, next: ProviderInstance): Pr
 /** An instance with a patch applied, as the server would: `accent: ""` clears it. */
 export function patched(instance: ProviderInstance, patch: ProviderPatch): ProviderInstance {
   const next: ProviderInstance = { ...instance };
-  if (patch.enabled !== undefined) next.enabled = patch.enabled;
-  if (patch.label !== undefined) next.label = patch.label;
+  if (patch.enabled != null) next.enabled = patch.enabled;
+  if (patch.label != null) next.label = patch.label;
   if (patch.accent !== undefined) next.accent = patch.accent === "" ? null : patch.accent;
   return next;
 }

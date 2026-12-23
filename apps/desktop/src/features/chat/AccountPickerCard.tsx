@@ -19,20 +19,21 @@ export function AccountPickerCard({ block }: AccountPickerCardProps) {
   const isPreview = useWorkspace((s) => s.connectionMode === "preview");
   const { pushToast } = useToast();
 
-  const defaultOption = block.options.find((o) => o.recommended) ?? block.options[0];
+  const options = block.options ?? [];
+  const defaultOption = options.find((o) => o.recommended) ?? options[0];
   const [selectedId, setSelectedId] = useState<string>(block.resolvedConnectionId ?? defaultOption?.connectionId ?? "");
   const [rememberForProject, setRememberForProject] = useState<boolean>(Boolean(block.projectKey));
   const [showPreview, setShowPreview] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [resolvedId, setResolvedId] = useState<string | null>(block.resolvedConnectionId ?? null);
 
-  const selected = block.options.find((o) => o.connectionId === selectedId) ?? block.options[0];
+  const selected = options.find((o) => o.connectionId === selectedId) ?? options[0];
   const actionVerb = block.actionVerb || "Send from";
   const previewLabel = block.previewLabel || "Show the email";
   const projectDisplay = block.projectLabel || block.projectKey;
 
   if (resolvedId) {
-    const chosen = block.options.find((o) => o.connectionId === resolvedId);
+    const chosen = options.find((o) => o.connectionId === resolvedId);
     return (
       <div
         data-testid="account-picker-resolved"
@@ -106,7 +107,7 @@ export function AccountPickerCard({ block }: AccountPickerCardProps) {
       </div>
 
       <div role="radiogroup" aria-label={block.question} className="mt-3.5 grid grid-cols-2 gap-2.5">
-        {block.options.map((opt) => {
+        {options.map((opt) => {
           const active = opt.connectionId === selected?.connectionId;
           return (
             <button

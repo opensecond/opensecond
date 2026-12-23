@@ -69,7 +69,7 @@ export function DelegationGroupCard({ block, roomId, onGroupUpdated }: Delegatio
 
   const cappedChildren = children.filter((c) => c.budgetAllocatedCents != null && c.budgetAllocatedCents > 0);
   const totalCap = cappedChildren.reduce((sum, c) => sum + (c.budgetAllocatedCents ?? 0), 0);
-  const totalSpent = cappedChildren.reduce((sum, c) => sum + c.budgetSpentCents, 0);
+  const totalSpent = cappedChildren.reduce((sum, c) => sum + (c.budgetSpentCents ?? 0), 0);
 
   const summaryParts: string[] = [];
   if (running > 0) summaryParts.push(`${running} running`);
@@ -156,7 +156,7 @@ export function DelegationGroupCard({ block, roomId, onGroupUpdated }: Delegatio
                     <span className="block truncate text-list font-medium text-[var(--eh-text)]">{child.title}</span>
                     <span className="block truncate text-caption text-[var(--eh-text-faint)]">
                       {agentName}
-                      {hasCap ? ` · ${fmtUsd(child.budgetSpentCents)} / ${fmtUsd(child.budgetAllocatedCents!)}` : ""}
+                      {hasCap ? ` · ${fmtUsd(child.budgetSpentCents ?? 0)} / ${fmtUsd(child.budgetAllocatedCents!)}` : ""}
                     </span>
                   </span>
                   <span

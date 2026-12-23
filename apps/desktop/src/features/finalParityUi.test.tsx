@@ -451,7 +451,13 @@ describe("BranchTaskDialog & messageExtraActions", () => {
     expect(deriveBranchTaskTitle("   ")).toBe("Follow-up task");
     expect(deriveBranchTaskTitle("x".repeat(95)).endsWith("…")).toBe(true);
 
-    const theirs: ChatMsg = { id: 10, mine: false, time: "10:00", text: "Answer with https://example.com/a" };
+    const theirs: ChatMsg = {
+      id: 10,
+      mine: false,
+      time: "10:00",
+      at: "2026-12-03T10:00:00Z",
+      text: "Answer with https://example.com/a",
+    };
     const theirsEntries = buildExtraMessageMenuEntries({
       message: theirs,
       onCopyLink: vi.fn(),
@@ -462,7 +468,7 @@ describe("BranchTaskDialog & messageExtraActions", () => {
     expect(theirsEntries.some((e) => e.id === "branch-as-task")).toBe(true);
     expect(theirsEntries.some((e) => e.id === "copy-link-0" && "label" in e && e.label === "Copy Link")).toBe(true);
 
-    const mine: ChatMsg = { id: 11, mine: true, time: "10:01", text: "My note" };
+    const mine: ChatMsg = { id: 11, mine: true, time: "10:01", at: "2026-12-03T10:01:00Z", text: "My note" };
     const mineEntries = buildExtraMessageMenuEntries({
       message: mine,
       onCopyLink: vi.fn(),
@@ -476,7 +482,13 @@ describe("BranchTaskDialog & messageExtraActions", () => {
   it("validates empty title in BranchTaskDialog and submits cleanly", async () => {
     const onBranched = vi.fn();
     const onClose = vi.fn();
-    const msg: ChatMsg = { id: 42, mine: false, time: "12:00", text: "# Audit deploy checklist\nMore details" };
+    const msg: ChatMsg = {
+      id: 42,
+      mine: false,
+      time: "12:00",
+      at: "2026-12-03T12:00:00Z",
+      text: "# Audit deploy checklist\nMore details",
+    };
 
     renderWithApp(<BranchTaskDialog message={msg} onClose={onClose} onBranched={onBranched} />);
     const input = screen.getByLabelText<HTMLInputElement>("Task title");
@@ -528,7 +540,7 @@ describe("XReplyCard, InlineVideoPlayer & heicClient", () => {
     expect(formatCompactCount(3_450_000)).toBe("3.4M");
     expect(formatXPostFacts(sampleArtifact.x!, Date.parse("2026-12-03T10:00:00Z"))).toBe("1.2K followers · 3 hours ago · 40 likes");
 
-    expect(buildXIntentUrl(sampleArtifact.x!, sampleArtifact.x!.replies[1]!)).toBe(
+    expect(buildXIntentUrl(sampleArtifact.x!, sampleArtifact.x!.replies![1]!)).toBe(
       "https://x.com/intent/tweet?in_reply_to=123&text=Clean%20rollout!",
     );
 
@@ -600,6 +612,7 @@ describe("offlineCache sanitization, cold-start hydration & live reconciliation"
       mine: i % 2 === 0,
       text: `msg ${i + 1}`,
       time: "12:00",
+      at: "2026-12-03T12:00:00Z",
     }));
     const rawState: OpenSecondState = {
       on: true,
@@ -612,6 +625,7 @@ describe("offlineCache sanitization, cold-start hydration & live reconciliation"
       chat: msgs,
       earlier: true,
       room: 1,
+      rooms: [],
     };
 
     const sanitized = sanitizeStateForCache(rawState);
@@ -623,10 +637,10 @@ describe("offlineCache sanitization, cold-start hydration & live reconciliation"
     expect(sanitized.chat[0]?.id).toBe(41);
 
     const merged = reconcileHydratedRoomMessages(
-      [{ id: 1, mine: false, text: "stale", time: "10:00" }],
+      [{ id: 1, mine: false, text: "stale", time: "10:00", at: "2026-12-03T10:00:00Z" }],
       [
-        { id: 1, mine: false, text: "fresh", time: "10:00" },
-        { id: 2, mine: true, text: "newer", time: "10:01" },
+        { id: 1, mine: false, text: "fresh", time: "10:00", at: "2026-12-03T10:00:00Z" },
+        { id: 2, mine: true, text: "newer", time: "10:01", at: "2026-12-03T10:01:00Z" },
       ],
     );
     expect(merged.map((m) => m.text)).toEqual(["fresh", "newer"]);
@@ -638,9 +652,10 @@ describe("offlineCache sanitization, cold-start hydration & live reconciliation"
       busy: false,
       unread: false,
       pending: 0,
-      chat: [{ id: 10, mine: false, text: "Cached cold-start message", time: "09:00" }],
+      chat: [{ id: 10, mine: false, text: "Cached cold-start message", time: "09:00", at: "2026-12-03T09:00:00Z" }],
       earlier: false,
       room: 1,
+      rooms: [],
       emberName: { name: "Cached Ember", custom: false, at: null },
     };
 
@@ -672,8 +687,8 @@ describe("offlineCache sanitization, cold-start hydration & live reconciliation"
       ...cachedState,
       emberName: { name: "Live Ember", custom: false, at: null },
       chat: [
-        { id: 10, mine: false, text: "Cached cold-start message", time: "09:00" },
-        { id: 11, mine: true, text: "Live message", time: "09:05" },
+        { id: 10, mine: false, text: "Cached cold-start message", time: "09:00", at: "2026-12-03T09:00:00Z" },
+        { id: 11, mine: true, text: "Live message", time: "09:05", at: "2026-12-03T09:05:00Z" },
       ],
     };
 

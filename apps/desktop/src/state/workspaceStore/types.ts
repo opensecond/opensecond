@@ -235,7 +235,7 @@ export interface WorkspaceState {
     roomId: number,
     data: Blob | Uint8Array | ArrayBuffer,
     name: string,
-    kind: ChatFile["kind"],
+    kind: ComposerAttachment["kind"],
     contentType?: string,
   ) => Promise<void>;
   transcribeAudio: (data: Blob | Uint8Array | ArrayBuffer, name: string, words?: string[]) => Promise<string>;

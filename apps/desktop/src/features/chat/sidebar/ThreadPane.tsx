@@ -449,6 +449,7 @@ function threadDetailToTaskPage(d: ThreadDetail): TaskPage | null {
     title: d.title,
     body: w.brief ?? null,
     status: w.taskStatus,
+    priority: w.priority ?? 0,
     pid: w.project ?? null,
     project: null,
     today: !!w.today,
@@ -863,11 +864,12 @@ export function ThreadPane({
     }
     const taskDecision = fetchedTask?.decision ?? threadIssue?.decision;
     if (taskDecision) {
+      const options = taskDecision.options ?? [];
       return {
-        question: taskDecision.question,
+        question: taskDecision.question ?? "Decision needed",
         context: taskDecision.context ?? null,
         refLabel: thread.prNumber != null ? `PR #${thread.prNumber}` : null,
-        options: taskDecision.options.length > 0 ? taskDecision.options : ["Approve", "Ask for changes"],
+        options: options.length > 0 ? options : ["Approve", "Ask for changes"],
       };
     }
     if (pendingSessionQuestion) {

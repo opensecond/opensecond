@@ -74,7 +74,7 @@ export function connectionStatus(c: Pick<ConnectionView, "state" | "auth">): { t
 
 /** The external memory config after turning one Space in or out of it (the switch itself left as it is). */
 export function withSpaceShared(config: InboundMemoryConfig, space: number, shared: boolean): InboundMemoryConfig {
-  const rest = config.allowedSpaces.filter((id) => id !== space);
+  const rest = (config.allowedSpaces ?? []).filter((id) => id !== space);
   return { ...config, allowedSpaces: shared ? [...rest, space].sort((a, b) => a - b) : rest };
 }
 

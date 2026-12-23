@@ -23,7 +23,7 @@ export function LaneSection({ lane }: { lane: Lane }) {
           <FoldRow key="done" title={`${done.length} done`} open={showDone} onToggle={() => setShowDone(!showDone)} />
         ) : null}
         {showDone ? done.map((item) => <WorkItemRow key={item.id} item={item} />) : null}
-        {lane.area && lane.area.findings.total > 0 ? <FindingsRow key="findings" area={lane.area} /> : null}
+        {lane.area && (lane.area.findings?.total ?? 0) > 0 ? <FindingsRow key="findings" area={lane.area} /> : null}
         {lane.items.length === 0 ? <ListRow key="empty" title="No tasks yet" /> : null}
       </Section>
     </View>
@@ -49,7 +49,7 @@ function AreaHead({ area }: { area: AreaTree }) {
 
 /** An area's findings: how many landed and how many didn't, in a row. */
 function FindingsRow({ area }: { area: AreaTree }) {
-  const f = area.findings;
+  const f = area.findings ?? { total: 0, landed: 0, partly: 0, notLanded: 0, superseded: 0, unchecked: 0 };
   const open = f.partly + f.notLanded + f.unchecked;
   const parts = [
     f.notLanded > 0 ? `${f.notLanded} not landed` : null,

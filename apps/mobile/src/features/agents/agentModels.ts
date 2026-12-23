@@ -242,15 +242,18 @@ export function buildRoleBrainWrite(
 ): AgentBrainWrite {
   const nextOptions: Record<string, string> = {};
   if (picked.thinkingLevel) nextOptions[THINKING_OPTION_ID] = picked.thinkingLevel;
+  const rawDriver = picked.instance.driver.toLowerCase();
+  const driver: ComputeTargetDto["driver"] =
+    rawDriver === "claude" || rawDriver === "acp" || rawDriver === "codex" || rawDriver === "opencode" ? rawDriver : "http";
   const nextTarget: ComputeTargetDto = {
     device: picked.instance.device,
     instanceId: picked.instance.id,
-    driver: picked.instance.driver,
-    continuationFamily: picked.instance.driver.toLowerCase() === "claude" ? "claude" : `${picked.instance.driver}:${picked.instance.id}`,
+    driver,
+    continuationFamily: driver === "claude" ? "claude" : `${driver}:${picked.instance.id}`,
     model: picked.modelId,
     options: nextOptions,
     costClass: "included_quota",
-    supportsNativeSwarm: picked.instance.driver.toLowerCase() === "claude",
+    supportsNativeSwarm: driver === "claude",
     supportsGuardedGate: true,
   };
 

@@ -117,7 +117,7 @@ export function TeammateWorkspace({
     if (!c || !selectedId || !c.getAgent) return undefined;
     const ctrl = new AbortController();
     c.getAgent(selectedId, ctrl.signal)
-      .then((res) => setPoliciesByAgent((prev) => ({ ...prev, [selectedId]: res.policies })))
+      .then((res) => setPoliciesByAgent((prev) => ({ ...prev, [selectedId]: res.policies ?? [] })))
       .catch(() => undefined);
     return () => ctrl.abort();
   }, [live, selectedId]);
@@ -257,7 +257,7 @@ export function TeammateWorkspace({
           const c = live();
           if (!c) return;
           c.replaceAgentPolicies(selected.id, { policies: next })
-            .then((r) => setPoliciesByAgent((prev) => ({ ...prev, [selected.id]: r.policies })))
+            .then((r) => setPoliciesByAgent((prev) => ({ ...prev, [selected.id]: r.policies ?? [] })))
             .catch((err) => {
               setPoliciesByAgent((prev) => ({ ...prev, [selected.id]: cur }));
               pushToast({ title: "Could not save rule", description: err instanceof Error ? err.message : undefined, tone: "danger" });

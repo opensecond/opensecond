@@ -144,7 +144,7 @@ export function useScopeActions() {
               visibility: request.visibility ?? "private",
               kind: "ongoing",
               starred: false,
-              agents: (request.agents.length > 0 ? request.agents : [{ agent: "main" }]).map((a) => ({
+              agents: ((request.agents ?? []).length > 0 ? (request.agents ?? []) : [{ agent: "main" }]).map((a) => ({
                 agent: a.agent,
                 mode: a.mode ?? "active",
                 lanePolicy: a.lanePolicy ?? "per_channel",

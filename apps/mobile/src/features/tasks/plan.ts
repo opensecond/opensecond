@@ -33,7 +33,7 @@ export const isEmptyPlan = (summary: PlanSummary): boolean => summary.total <= 0
  * A task page's plan has no steps yet. Decided by its steps, not its summary: a plan whose every step is skipped counts
  * 0 of 0 but isn't "No plan yet". While the page hasn't brought its steps, the summary says.
  */
-export const isPlanless = (plan: Plan): boolean => plan.steps.length === 0 && isEmptyPlan(plan.summary);
+export const isPlanless = (plan: Plan): boolean => (plan.steps ?? []).length === 0 && isEmptyPlan(plan.summary);
 
 /** How far along, 0…1; null while there is no plan. */
 export function planFraction(summary: PlanSummary): number | null {
@@ -92,13 +92,14 @@ export interface PlanRow {
  * sub-step: plans nest one level) is listed as a step of its own, where it came.
  */
 export function planRows(plan: Plan): PlanRow[] {
-  const tops = new Set(plan.steps.filter((s) => s.parent == null).map((s) => s.id));
+  const steps = plan.steps ?? [];
+  const tops = new Set(steps.filter((s) => s.parent == null).map((s) => s.id));
   const isSub = (s: PlanStep) => s.parent != null && tops.has(s.parent);
-  const currentId = plan.summary.current?.id ?? plan.steps.find((s) => stepState(s.state) === STEP_STATE.doing)?.id;
+  const currentId = plan.summary.current?.id ?? steps.find((s) => stepState(s.state) === STEP_STATE.doing)?.id;
   const row = (step: PlanStep, depth: 0 | 1): PlanRow => ({ step, state: stepState(step.state), depth, current: step.id === currentId });
-  return plan.steps
+  return steps
     .filter((s) => !isSub(s))
-    .flatMap((top) => [row(top, 0), ...(tops.has(top.id) ? plan.steps.filter((s) => s.parent === top.id).map((s) => row(s, 1)) : [])]);
+    .flatMap((top) => [row(top, 0), ...(tops.has(top.id) ? steps.filter((s) => s.parent === top.id).map((s) => row(s, 1)) : [])]);
 }
 
 const stateWords: Record<StepState, string> = {
@@ -177,7 +178,7 @@ export function tasklessSessions(state: OpenSecondState | undefined, now: Date =
   const recent = (s: RunnerSession) => now.getTime() - (parseInstant(s.updatedAt)?.getTime() ?? 0) < sessionShownMs;
   const rank = (s: RunnerSession) => (isRunning(s.status) ? 0 : s.status === "waiting" ? 1 : 2);
   return allSessions(state)
-    .filter((s) => s.tasks.length === 0 && (isRunning(s.status) || s.status === "waiting" || recent(s)))
+    .filter((s) => (s.tasks ?? []).length === 0 && (isRunning(s.status) || s.status === "waiting" || recent(s)))
     .sort((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt));
 }
 

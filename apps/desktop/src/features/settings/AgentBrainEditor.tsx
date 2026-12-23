@@ -66,7 +66,7 @@ export default function AgentBrainEditor({ agent, spaceName, onSaved }: AgentBra
   const [lowEffortEvents, setLowEffortEvents] = useState(false);
   const [strictProvider, setStrictProvider] = useState(false);
   const [policyId, setPolicyId] = useState("");
-  const [mode, setMode] = useState<AccessMode | "">("");
+  const [mode, setMode] = useState<AccessMode>("");
   const [effort, setEffort] = useState("");
   const [thinking, setThinking] = useState("");
   const [saving, setSaving] = useState(false);
@@ -132,12 +132,16 @@ export default function AgentBrainEditor({ agent, spaceName, onSaved }: AgentBra
       const workOptions: Record<string, string> = {};
       if (workEffort) workOptions.effort = workEffort;
       const [fallbackWorkDevice, fallbackWorkInstance] = workKey ? workKey.split("/") : ["", ""];
+      const toDriverKind = (raw: string | undefined): "claude" | "acp" | "codex" | "opencode" | "http" =>
+        raw === "claude" || raw === "acp" || raw === "codex" || raw === "opencode" || raw === "http" ? raw : "claude";
+      const safePrimary = primary ? { ...primary, driver: toDriverKind(primary.driver) } : null;
+      const workDriver = toDriverKind(selectedWorkInstance?.driver ?? savedBrain?.work?.driver);
       const work =
         workKey && workModel.trim()
           ? {
               device: selectedWorkInstance?.device ?? fallbackWorkDevice ?? "server",
               instanceId: selectedWorkInstance?.id ?? fallbackWorkInstance ?? workKey,
-              driver: selectedWorkInstance?.driver ?? savedBrain?.work?.driver ?? "claude",
+              driver: workDriver,
               continuationFamily: selectedWorkInstance?.continuationFamily ?? savedBrain?.work?.continuationFamily ?? "claude",
               model: workModel.trim(),
               options: workOptions,
@@ -147,7 +151,7 @@ export default function AgentBrainEditor({ agent, spaceName, onSaved }: AgentBra
             }
           : null;
       const saved = await saveAgentBrain(src, agent.id, {
-        primary,
+        primary: safePrimary,
         policyId: policyId || null,
         options,
         work,

@@ -277,13 +277,7 @@ export function MessageBubble({
   );
 
   const sharedAttachments = (
-    <MessageAttachments
-      files={message.files}
-      xReplies={message.xReplies}
-      mine={message.mine}
-      onOpenFile={handleFileClick}
-      onOpenExternal={onOpenExternal}
-    />
+    <MessageAttachments files={message.files} mine={message.mine} onOpenFile={handleFileClick} onOpenExternal={onOpenExternal} />
   );
 
   const sharedRefs = message.refs && message.refs.length > 0 && (

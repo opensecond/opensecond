@@ -147,6 +147,7 @@ describe("per-quote comments", () => {
       id: 400,
       mine: true,
       time: "10:20",
+      at: "2026-12-03T10:20:00Z",
       text: "",
       quotes: [
         { id: 7, mine: false, text: "ship on Friday", quoted: true, comment: "why not Thursday?" },

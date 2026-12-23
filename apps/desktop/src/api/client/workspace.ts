@@ -38,8 +38,7 @@ import type {
   WorkspaceMigrationJob,
   WorkspaceRestoreResponse,
 } from "../types.ts";
-import { isProvisionEventClosing } from "../types/provisioning.ts";
-import { isTerminalMigrationPhase } from "../types/workspaceTransfer.ts";
+import { isProvisionEventClosing, isTerminalMigrationPhase } from "../types.ts";
 import {
   PROVIDER_API_TOKEN_HEADER,
   SSE_EVENTS,

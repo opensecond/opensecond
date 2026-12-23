@@ -75,7 +75,7 @@ describe("C4 · AccountPickerCard", () => {
 
     fireEvent.click(screen.getByTestId("account-picker-confirm"));
     expect(await screen.findByTestId("account-picker-resolved")).toHaveTextContent("Send from Work");
-    expect(getPreviewMultiAccountSnapshot().routingByConnector.gmail?.projectDefaults["Kitchen project"]).toBe("gmail:work");
+    expect(getPreviewMultiAccountSnapshot().routingByConnector.gmail?.projectDefaults?.["Kitchen project"]).toBe("gmail:work");
   });
 
   it("persists project default via PATCH /api/connections/connectors/{connector}/routing in live mode", async () => {

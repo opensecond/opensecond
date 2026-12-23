@@ -136,10 +136,10 @@ export function DecisionBlock({
             onAnswer={onAnswer}
           />
         </View>
-      ) : decision.options.length > 0 ? (
+      ) : (decision.options?.length ?? 0) > 0 ? (
         <OptionRows
           decision={decision}
-          options={decision.options.map((label, index) => ({ label, index }))}
+          options={(decision.options ?? []).map((label, index) => ({ label, index }))}
           onAnswer={onAnswer}
           title="Your options"
         />

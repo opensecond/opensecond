@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type Ref } from "react";
-import type { BusySendMode, ChatFile } from "@/api/types.ts";
+import type { BusySendMode } from "@/api/types.ts";
 import {
   BotIconMark,
   Button,
@@ -78,7 +78,7 @@ export const COMPOSER_TEMPLATES: readonly ComposerTemplate[] = [
   { id: "review-code", icon: "code", label: "Review or explain code", prompt: "Review this code and explain anything that looks off: " },
 ];
 
-export function classifyAttachmentKind(name: string, mime?: string): ChatFile["kind"] {
+export function classifyAttachmentKind(name: string, mime?: string): "image" | "video" | "file" {
   const lower = name.toLowerCase();
   if (mime?.startsWith("image/") || /\.(png|jpe?g|gif|webp|svg|heic|heif|avif|bmp)$/.test(lower)) return "image";
   if (mime?.startsWith("video/") || /\.(mp4|mov|webm|mkv)$/.test(lower)) return "video";
@@ -229,7 +229,7 @@ export function Composer({
   const attachments = target ? target.attachments : roomAttachments;
   const sending = target ? target.sending : roomSending;
   const setDraft = (text: string) => (target ? target.onDraftChange(text) : store.getState().setDraft(roomKey, text));
-  const attachFile = (data: Blob | Uint8Array, name: string, kind: ChatFile["kind"], mimeType?: string) =>
+  const attachFile = (data: Blob | Uint8Array, name: string, kind: "image" | "video" | "file", mimeType?: string) =>
     target ? target.onAttach(data, name, kind, mimeType) : store.getState().uploadAndAttach(roomKey, data, name, kind, mimeType);
   const removeAttachment = (id: string) => (target ? target.onRemoveAttachment(id) : store.getState().removeAttachment(roomKey, id));
   const send = () => {

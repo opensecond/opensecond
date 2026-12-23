@@ -12,6 +12,8 @@ const conn = (id: string, connector: string, extra: Partial<ConnectionView> = {}
   spaces: [1],
   state: "connected",
   auth: "connected",
+  actionsThisWeek: 0,
+  groups: [],
   ...extra,
 });
 
@@ -19,6 +21,7 @@ const find = (sections: ReturnType<typeof browseSections>, id: string) => sectio
 const names = (sections: ReturnType<typeof browseSections>) => sections.flatMap((s) => s.apps).map((a) => a.name);
 
 const server: CatalogPage = {
+  space: 1,
   categories: [
     { id: "mail_calendar", label: "Mail", count: 1 },
     { id: "garden", label: "Garden", count: 1 },
@@ -30,6 +33,12 @@ const server: CatalogPage = {
       description: "Long words from the server.",
       kind: "app",
       category: "mail_calendar",
+      tags: [],
+      authModes: [],
+      capabilities: [],
+      actionGroups: [],
+      source: "library",
+      starterPrompts: [],
       connected: true,
       connectionIds: ["gmail:1"],
     },
@@ -39,6 +48,12 @@ const server: CatalogPage = {
       description: "Waters the lawn.",
       kind: "app",
       category: "garden",
+      tags: [],
+      authModes: [],
+      capabilities: [],
+      actionGroups: [],
+      source: "library",
+      starterPrompts: [],
       connected: false,
       connectionIds: [],
     },
@@ -66,7 +81,7 @@ describe("Browse's sections", () => {
   });
 
   it("fall back to the carried catalog offline, on an older server and on an empty answer", () => {
-    for (const none of [undefined, null, { categories: [], entries: [] }])
+    for (const none of [undefined, null, { space: 1, categories: [], entries: [] }])
       expect(appCount(browseSections(none, []))).toBe(CARRIED_CATALOG.entries.length);
   });
 

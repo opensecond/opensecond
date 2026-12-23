@@ -1475,7 +1475,6 @@ export function SettingsChromePane() {
       | { kind: "rename"; id: number; label: string }
       | { kind: "pause"; id: number; minutes?: number | null }
       | { kind: "handback"; id: number }
-      | { kind: "takeover"; id: number }
       | { kind: "unpair"; id: number }
       | { kind: "cancel"; code: string },
   ) => {
@@ -1517,8 +1516,6 @@ export function SettingsChromePane() {
         );
       } else if (action.kind === "handback") {
         setProfiles((prev) => prev.map((p) => (p.id === action.id ? { ...p, control: "agent" } : p)));
-      } else if (action.kind === "takeover") {
-        setProfiles((prev) => prev.map((p) => (p.id === action.id ? { ...p, control: "owner" } : p)));
       }
       pushToast({ title: "Updated browser profile", tone: "success" });
       return;
@@ -1658,7 +1655,9 @@ export function SettingsChromePane() {
                       size="sm"
                       variant="secondary"
                       onClick={() => {
-                        runAction({ kind: prof.control === "agent" ? "takeover" : "handback", id: prof.id }).catch(() => undefined);
+                        runAction(
+                          prof.control === "agent" ? { kind: "pause", id: prof.id, minutes: 10 } : { kind: "handback", id: prof.id },
+                        ).catch(() => undefined);
                       }}
                     >
                       {prof.control === "agent" ? "Take control" : "Hand back to agent"}

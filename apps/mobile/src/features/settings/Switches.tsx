@@ -120,7 +120,7 @@ function McpRow({
           accessibilityState={{ expanded: open }}
           style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 40 }}
         >
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors[mcpColor[server.state]] }} />
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors[mcpColor[server.state] ?? "textSecondary"] }} />
           <View style={{ flex: 1 }}>
             <Text variant="callout" numberOfLines={1}>
               {server.name}

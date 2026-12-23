@@ -101,7 +101,7 @@ export function momentPlace(moment: Pick<TaskMoment, "who" | "text" | "kind">): 
       break;
   }
   // A line from before kinds: the owner's own words stay; bookkeeping and engineering detail go to the log.
-  const text = moment.text.trim();
+  const text = (moment.text ?? "").trim();
   if (moment.who === "system" || TRACE_TEXT.test(text)) return "activity";
   if (moment.who === "owner") return "conversation";
   return TECHNICAL_TEXT.test(text) ? "activity" : "conversation";

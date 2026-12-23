@@ -223,6 +223,7 @@ export function DecisionCard({
   const dayLabel = formatDayLabel(decideBy, today);
 
   const structuredChoices = decision.choices ?? [];
+  const decisionOptions = decision.options ?? [];
   const hasStructured = structuredChoices.length > 0;
   const artifactById = new Map((artifacts ?? []).map((a) => [a.id, a]));
   const nonXArtifacts = (artifacts ?? []).filter((a) => !a.x);
@@ -281,11 +282,11 @@ export function DecisionCard({
     }
     if (hasStructured) {
       const picked = structuredChoices[selectedChoiceIdx] ?? structuredChoices[0];
-      const value = decision.options[selectedChoiceIdx] ?? picked?.title ?? picked?.label ?? "";
+      const value = decisionOptions[selectedChoiceIdx] ?? picked?.title ?? picked?.label ?? "";
       if (value) fireAndForget(onSubmitChoice(value));
       return;
     }
-    const pickedOpt = decision.options[selectedChoiceIdx] ?? decision.options[0];
+    const pickedOpt = decisionOptions[selectedChoiceIdx] ?? decisionOptions[0];
     if (pickedOpt) fireAndForget(onSubmitChoice(pickedOpt));
   };
 
@@ -298,7 +299,7 @@ export function DecisionCard({
       onSkip();
       return;
     }
-    const fallbackReject = decision.options[1] ?? "Hold";
+    const fallbackReject = decisionOptions[1] ?? "Hold";
     fireAndForget(onSubmitChoice(fallbackReject));
   };
 
@@ -393,9 +394,9 @@ export function DecisionCard({
         <div className={ACTIONS_ROW_CLS}>
           {renderTriageLeftActions(true)}
           <div className="ml-auto flex items-center gap-2">
-            {!approval && decision.options[1] && (
+            {!approval && decisionOptions[1] && (
               <Button size="sm" variant="secondary" disabled={submitting} onClick={handleRejectOrHold}>
-                {decision.options[1]}
+                {decisionOptions[1]}
               </Button>
             )}
             <HoldToConfirmButton
@@ -406,7 +407,7 @@ export function DecisionCard({
               onConfirm={() => {
                 setLocalHoldWarning(null);
                 if (approval && onApproveApproval) return onApproveApproval();
-                return onSubmitChoice(decision.options[0] ?? "Confirm");
+                return onSubmitChoice(decisionOptions[0] ?? "Confirm");
               }}
             />
           </div>
@@ -422,7 +423,7 @@ export function DecisionCard({
       ? approval.kind === "send" || approval.kind === "post"
         ? "Send it"
         : "Approve payload"
-      : (decision.options[0] ?? (hasDraft ? "Send it" : "Approve"));
+      : (decisionOptions[0] ?? (hasDraft ? "Send it" : "Approve"));
 
     return (
       <div className="flex flex-col gap-2.5">
@@ -511,7 +512,7 @@ export function DecisionCard({
               </Button>
             )}
             {!onDeferLater &&
-              decision.options.slice(1).map((opt) => (
+              decisionOptions.slice(1).map((opt) => (
                 <Button key={opt} size="sm" variant="secondary" disabled={submitting} onClick={() => fireAndForget(onSubmitChoice(opt))}>
                   {opt}
                 </Button>
@@ -555,7 +556,7 @@ export function DecisionCard({
             {structuredChoices.map((choice, idx) => {
               const isRecommended = decision.recommend === idx;
               const isSelected = selectedChoiceIdx === idx;
-              const optionValue = decision.options[idx] ?? choice.title ?? choice.label;
+              const optionValue = decisionOptions[idx] ?? choice.title ?? choice.label;
               const mediaItems = (choice.media ?? [])
                 .map((id) => artifactById.get(id))
                 .filter((item): item is TaskArtifact => Boolean(item));
@@ -678,12 +679,12 @@ export function DecisionCard({
       );
     }
 
-    const selectedOpt = decision.options[selectedChoiceIdx] ?? decision.options[0] ?? "Confirm";
+    const selectedOpt = decisionOptions[selectedChoiceIdx] ?? decisionOptions[0] ?? "Confirm";
     return (
       <div className="flex flex-col gap-3">
-        {decision.options.length > 0 && (
+        {decisionOptions.length > 0 && (
           <div className={cn("grid grid-cols-1", flat ? "gap-1" : "gap-2 sm:grid-cols-2")}>
-            {decision.options.map((option, idx) => {
+            {decisionOptions.map((option, idx) => {
               const isRecommended = decision.recommend === idx;
               const isSelected = selectedChoiceIdx === idx;
               const note = decision.notes?.[idx];
@@ -743,7 +744,7 @@ export function DecisionCard({
 
         <div className={ACTIONS_ROW_CLS}>
           {renderTriageLeftActions(false)}
-          {decision.options.length > 0 &&
+          {decisionOptions.length > 0 &&
             renderConfirmBtn(
               `Confirm · ${selectedOpt}`,
               () => fireAndForget(onSubmitChoice(selectedOpt)),
@@ -757,7 +758,7 @@ export function DecisionCard({
 
   const renderHandoffBody = () => {
     const stagedSteps = decision.brief && decision.brief.length > 0 ? decision.brief : decision.context ? [decision.context] : [];
-    const primaryLabel = decision.options[0] ?? `Confirm & resume ${agentName}`;
+    const primaryLabel = decisionOptions[0] ?? `Confirm & resume ${agentName}`;
 
     return (
       <div className="flex flex-col gap-3">
@@ -798,7 +799,7 @@ export function DecisionCard({
                 Open live browser
               </Button>
             )}
-            {decision.options.slice(1).map((opt) => (
+            {decisionOptions.slice(1).map((opt) => (
               <Button key={opt} size="sm" variant="secondary" disabled={submitting} onClick={() => fireAndForget(onSubmitChoice(opt))}>
                 {opt}
               </Button>
@@ -813,7 +814,7 @@ export function DecisionCard({
   const renderVerifyBody = () => {
     const previewBody = approval?.text ?? decision.draft ?? decision.context ?? "";
     const fileCount = (approval?.files?.length ?? 0) + nonXArtifacts.length;
-    const primaryLabel = approval ? "Approve & verify" : (decision.options[0] ?? "Verify & approve");
+    const primaryLabel = approval ? "Approve & verify" : (decisionOptions[0] ?? "Verify & approve");
 
     return (
       <div className="flex flex-col gap-3">
@@ -828,7 +829,7 @@ export function DecisionCard({
               </span>
             )}
             {approval?.payloadHash && <span className="font-mono">sha256: {shortSha(approval.payloadHash)}</span>}
-            {!approval && <span>{decision.options.length > 0 ? decision.options.join(" · ") : "Review changes"}</span>}
+            {!approval && <span>{decisionOptions.length > 0 ? decisionOptions.join(" · ") : "Review changes"}</span>}
           </div>
         </div>
 

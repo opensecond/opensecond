@@ -84,7 +84,7 @@ export function EngineSignInPanel({
   const loadRunners = useCallback(async () => {
     if (isPreview) {
       setRunnersLoaded(true);
-      setRunners([{ name: "local", place: "This computer", connected: true }]);
+      setRunners([{ name: "local", place: "This computer", source: "local", url: "", connected: true }]);
       setSelectedMachine((prev) => prev || "local");
       return;
     }

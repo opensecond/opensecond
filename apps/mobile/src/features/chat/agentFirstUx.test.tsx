@@ -270,7 +270,7 @@ describe("Mobile Agent-First W11 UX", () => {
       enabled: true,
       pendingApprovals: 0,
     };
-    const spaces: SpaceView[] = [{ id: 1, name: "Personal", kind: "personal", personal: true }];
+    const spaces: SpaceView[] = [{ id: 1, name: "Personal", kind: "personal", personal: true, createdAt: "2026-01-01T00:00:00Z" }];
     const onMessageAgent = vi.fn();
     renderToStaticMarkup(
       <SpaceTeammatesContent

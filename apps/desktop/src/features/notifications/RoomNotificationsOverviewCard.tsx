@@ -114,17 +114,17 @@ export function RoomNotificationsOverviewCard() {
 
                       {prefs.sound !== "default" && (
                         <Badge tone="neutral" variant="outline">
-                          {notificationSoundLabel(prefs.sound)}
+                          {notificationSoundLabel(prefs.sound ?? "default")}
                         </Badge>
                       )}
                       {prefs.priority !== "normal" && (
                         <Badge tone={prefs.priority === "time_sensitive" ? "danger" : "neutral"} variant="outline">
-                          {notificationPriorityLabel(prefs.priority)}
+                          {notificationPriorityLabel(prefs.priority ?? "normal")}
                         </Badge>
                       )}
                       {prefs.preview !== "full" && (
                         <Badge tone="neutral" variant="outline">
-                          {notificationPreviewLabel(prefs.preview)}
+                          {notificationPreviewLabel(prefs.preview ?? "full")}
                         </Badge>
                       )}
 

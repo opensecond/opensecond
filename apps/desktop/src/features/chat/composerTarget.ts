@@ -18,7 +18,7 @@ export interface ComposerTarget {
   draft: string;
   onDraftChange: (text: string) => void;
   attachments: readonly ComposerAttachment[];
-  onAttach: (data: Blob | Uint8Array, name: string, kind: ChatFile["kind"], mimeType?: string) => Promise<void>;
+  onAttach: (data: Blob | Uint8Array, name: string, kind: ComposerAttachment["kind"], mimeType?: string) => Promise<void>;
   onRemoveAttachment: (id: string) => void;
   sending: boolean;
   onSend: () => void;
@@ -56,7 +56,7 @@ export function useComposerFiles(upload: UploadComposerFile | null, onUploadFail
   };
 
   const attach = useCallback(
-    async (data: Blob | Uint8Array, name: string, kind: ChatFile["kind"], contentType?: string) => {
+    async (data: Blob | Uint8Array, name: string, kind: ComposerAttachment["kind"], contentType?: string) => {
       const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const mimeType = resolveAttachmentMimeType(data, name, contentType);
       const previewUrl = kind === "image" && !isHeicFile(name, mimeType) ? createLocalImagePreviewUrl(data, mimeType) : null;

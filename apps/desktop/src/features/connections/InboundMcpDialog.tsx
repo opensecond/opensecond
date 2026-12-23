@@ -148,11 +148,12 @@ export function InboundMcpDialog({ open, onOpenChange, spaces = [], onChanged }:
   };
 
   const toggleMemorySpace = (spaceId: number, enabled: boolean) => {
+    const currentSpaces = memoryConfig.allowedSpaces ?? [];
     const allowedSpaces = enabled
-      ? memoryConfig.allowedSpaces.includes(spaceId)
-        ? memoryConfig.allowedSpaces
-        : [...memoryConfig.allowedSpaces, spaceId]
-      : memoryConfig.allowedSpaces.filter((id) => id !== spaceId);
+      ? currentSpaces.includes(spaceId)
+        ? currentSpaces
+        : [...currentSpaces, spaceId]
+      : currentSpaces.filter((id) => id !== spaceId);
     persistMemoryConfig({ ...memoryConfig, allowedSpaces }).catch(() => undefined);
   };
 
@@ -282,7 +283,7 @@ export function InboundMcpDialog({ open, onOpenChange, spaces = [], onChanged }:
             <p className="mb-2 text-caption font-medium text-[var(--eh-text-muted)]">Opted-in Spaces</p>
             <div className="flex flex-col gap-2">
               {availableSpaces.map((space) => {
-                const enabled = memoryConfig.allowedSpaces.includes(space.id);
+                const enabled = (memoryConfig.allowedSpaces ?? []).includes(space.id);
                 return (
                   <div
                     key={space.id}

@@ -299,7 +299,7 @@ export function ClaudeSubscriptionCard({
   };
 
   const installCommand = defaultInstallCommandForUi();
-  const loginCommand = buildDisplayLoginCommand(binaryPath, configDir, status?.binaryPath);
+  const loginCommand = buildDisplayLoginCommand(binaryPath, configDir, status?.binaryPath ?? undefined);
 
   const renderCommandBox = (command: string, label: string, testIds?: { code?: string; copy?: string }) => (
     <div className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-2.5 py-1.5">

@@ -197,6 +197,7 @@ describe("Unified ThreadPane rerouting across Desktop surfaces", () => {
       mine: false,
       text: `Checked ${"OT"}-301 and posted updates.`,
       time: "10:00",
+      at: "2026-12-03T10:00:00Z",
       refs: [{ kind: "task", label: "E-301", task: 301, title: "Checklist redesign" }],
     };
 

@@ -52,11 +52,15 @@ const areaTones: Record<AreaState | "scheduled", StateTone> = {
 /** A rolled-up state (an area, a step in its tree) as the same kind of mark. */
 export function AreaStateMark({ state, size = 18 }: { state: AreaState | "scheduled"; size?: number }) {
   const { colors } = useTheme();
+  const s: "done" | "working" | "scheduled" | "needs_you" | "not_started" =
+    state === "done" || state === "working" || state === "scheduled" || state === "needs_you" || state === "not_started"
+      ? state
+      : "not_started";
   return (
     <Icon
-      name={areaIcons[state]}
+      name={areaIcons[s] ?? "ellipse-outline"}
       size={size}
-      color={colors[toneColor[areaTones[state]]]}
+      color={colors[toneColor[areaTones[s] ?? "muted"]]}
       accessibilityLabel={state === "scheduled" ? "Scheduled" : areaStateNames[state]}
     />
   );

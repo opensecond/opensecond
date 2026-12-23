@@ -217,7 +217,7 @@ export function buildThreadPillSummary(input: {
   const planFromPage = pagePlan(fullTask);
   const summary = planFromPage?.summary ?? merged?.plan ?? null;
   const plan: Plan | null = summary ? (planFromPage ?? { steps: [], summary }) : null;
-  const counts = plan && plan.steps.length > 0 ? planCounts(plan) : { done: summary?.done ?? 0, total: summary?.total ?? 0 };
+  const counts = plan && (plan.steps?.length ?? 0) > 0 ? planCounts(plan) : { done: summary?.done ?? 0, total: summary?.total ?? 0 };
   const state: ThreadState = merged ? threadState({ ...merged, plan: summary ?? merged.plan }) : thread.running ? "running" : "ready";
   const label = merged ? threadStateLabel({ ...merged, plan: summary ?? merged.plan }) : thread.running ? "Working" : "Ready";
   const waitingDecision = merged?.status === "waiting" ? (merged.decision ?? null) : null;

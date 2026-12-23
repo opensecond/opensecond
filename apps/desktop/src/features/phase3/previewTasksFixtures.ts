@@ -163,17 +163,16 @@ export const PREVIEW_ISSUES: Issue[] = [
     today: false,
     updated: new Date(Date.now() - 6 * 3600_000).toISOString(),
     doneAt: new Date(Date.now() - 5 * 3600_000).toISOString(),
-    history: [
-      { at: new Date(Date.now() - 5 * 3600_000 - 18 * 60_000).toISOString(), who: "assistant", text: "Started on the contrast checks." },
-      {
-        at: new Date(Date.now() - 5 * 3600_000).toISOString(),
-        who: "assistant",
-        text: "Every pair passes 4.5:1 in both themes. Two muted labels were raised a step to get there.",
-      },
-    ],
-    plan: { done: 4, total: 4 },
-    // The page reads a sample plan off the issue (resolvePreviewTaskPage); Issue itself has no plan.
+    // The page reads sample history & plan off the issue (resolvePreviewTaskPage); Issue itself has neither.
     ...{
+      history: [
+        { at: new Date(Date.now() - 5 * 3600_000 - 18 * 60_000).toISOString(), who: "assistant", text: "Started on the contrast checks." },
+        {
+          at: new Date(Date.now() - 5 * 3600_000).toISOString(),
+          who: "assistant",
+          text: "Every pair passes 4.5:1 in both themes. Two muted labels were raised a step to get there.",
+        },
+      ],
       fullPlan: {
         summary: { done: 4, total: 4 },
         steps: [
@@ -184,6 +183,7 @@ export const PREVIEW_ISSUES: Issue[] = [
         ],
       },
     },
+    plan: { done: 4, total: 4 },
   },
   {
     id: 212,
@@ -229,7 +229,7 @@ export const PREVIEW_AREAS: AreaTree[] = [
     goal: "Desktop chat & productivity workspace",
     about: "Covers main workspace routing, virtualized timelines, SSE state stores, and split panels.",
     state: "working",
-    counts: { done: 1, working: 2, needsYou: 1, notStarted: 1 },
+    counts: { total: 5, done: 1, working: 2, needsYou: 1, notStarted: 1 },
     questions: [
       {
         id: 206,
@@ -243,6 +243,7 @@ export const PREVIEW_AREAS: AreaTree[] = [
     ],
     findings: {
       total: 3,
+      open: 1,
       landed: 2,
       partly: 0,
       notLanded: 1,
@@ -297,10 +298,11 @@ export const PREVIEW_AREAS: AreaTree[] = [
     status: "active",
     goal: "Tokenized warm Paper Dark/Light surfaces with zero hex literals",
     state: "needs_you",
-    counts: { done: 1, working: 0, needsYou: 1, notStarted: 0 },
+    counts: { total: 2, done: 1, working: 0, needsYou: 1, notStarted: 0 },
     questions: [],
     findings: {
       total: 1,
+      open: 0,
       landed: 1,
       partly: 0,
       notLanded: 0,
@@ -335,10 +337,11 @@ export const PREVIEW_AREAS: AreaTree[] = [
     status: "active",
     goal: "Zero-config local opensecond-server spawn & clean shutdown",
     state: "needs_you",
-    counts: { done: 0, working: 0, needsYou: 2, notStarted: 0 },
+    counts: { total: 2, done: 0, working: 0, needsYou: 2, notStarted: 0 },
     questions: [],
     findings: {
       total: 0,
+      open: 0,
       landed: 0,
       partly: 0,
       notLanded: 0,

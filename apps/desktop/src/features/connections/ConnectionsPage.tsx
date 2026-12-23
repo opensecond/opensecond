@@ -2283,7 +2283,7 @@ function UseElsewhereCard({
   onUseElsewhere: () => void;
 }) {
   const memorySummary = memoryConfig?.externalMemoryEnabled
-    ? `Memory sharing: ${memoryConfig.allowedSpaces.length} ${memoryConfig.allowedSpaces.length === 1 ? "Space" : "Spaces"}`
+    ? `Memory sharing: ${(memoryConfig.allowedSpaces ?? []).length} ${(memoryConfig.allowedSpaces ?? []).length === 1 ? "Space" : "Spaces"}`
     : "Memory sharing off";
   return (
     <div
@@ -2520,7 +2520,7 @@ function YourComputer({
               end={
                 <>
                   <Space name={spaceOf(preview, p.label)} />
-                  <Live on={p.connected} label={p.connected ? "Online" : "Asleep"} />
+                  <Live on={Boolean(p.connected)} label={p.connected ? "Online" : "Asleep"} />
                 </>
               }
               onClick={onOpenChrome}

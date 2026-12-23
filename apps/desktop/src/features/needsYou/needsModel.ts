@@ -250,16 +250,17 @@ function buildPickHint(gate: DecisionGate, decision: Decision | undefined, appro
     return approval.target;
   }
   if (!decision) return "Needs input";
+  const options = decision.options ?? [];
   if (gate === "choose") {
     const recIdx = typeof decision.recommend === "number" && decision.recommend >= 0 ? decision.recommend : 0;
     const recChoice = decision.choices?.[recIdx];
     if (recChoice) return `${recChoice.title ?? recChoice.label} (Recommended)`;
-    if (decision.options[recIdx]) return `${decision.options[recIdx]} (Recommended)`;
+    if (options[recIdx]) return `${options[recIdx]} (Recommended)`;
   }
   if (typeof decision.draft === "string" && decision.draft.trim()) {
-    return decision.options[0] ?? "Send draft";
+    return options[0] ?? "Send draft";
   }
-  return decision.options[0] ?? decision.context ?? "Needs review";
+  return options[0] ?? decision.context ?? "Needs review";
 }
 
 function compareNeedsItems(a: NeedsItem, b: NeedsItem): number {

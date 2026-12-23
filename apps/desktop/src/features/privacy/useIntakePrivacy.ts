@@ -73,7 +73,13 @@ class IntakePrivacyStore {
   /** Optimistic: shows the change at once, saves it, and puts it back if the save fails. */
   async update(patch: IntakePrivacyUpdate): Promise<boolean> {
     const before = this.snap.config;
-    const next = { ...before, ...patch };
+    const next = normalizeIntakePrivacy({
+      localOnlyChats: patch.localOnlyChats ?? before.localOnlyChats,
+      localOnlySources: patch.localOnlySources ?? before.localOnlySources,
+      localOnlyRooms: patch.localOnlyRooms ?? before.localOnlyRooms,
+      chatRoomOverrides: patch.chatRoomOverrides ?? before.chatRoomOverrides,
+      sourceRoomOverrides: patch.sourceRoomOverrides ?? before.sourceRoomOverrides,
+    });
     if (this.snap.status === "preview") {
       this.set({ config: next });
       return true;

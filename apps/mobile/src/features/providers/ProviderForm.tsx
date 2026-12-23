@@ -238,7 +238,7 @@ function ListRows({
           <TextField
             value={row}
             onChangeText={(text) => onChange(rows.map((r, j) => (j === i ? text : r)))}
-            placeholder={field.placeholder}
+            placeholder={field.placeholder ?? undefined}
             autoCapitalize="none"
             autoCorrect={false}
             accessibilityLabel={`${field.title}, row ${i + 1}`}
@@ -374,7 +374,7 @@ function ConfigField({
         <TextField
           value={textOf(draft.config[field.key])}
           onChangeText={set}
-          placeholder={field.placeholder}
+          placeholder={field.placeholder ?? undefined}
           autoCapitalize="none"
           autoCorrect={false}
           accessibilityLabel={field.title}

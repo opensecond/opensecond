@@ -227,7 +227,7 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
           ? shortWaiting(
               agent?.escalationNote ??
                 (brake ? "Budget brake reached" : room.ask) ??
-                (agent && agent.pendingApprovals > 0 ? "An approval waits on you" : null),
+                (agent && (agent.pendingApprovals ?? 0) > 0 ? "An approval waits on you" : null),
             )
           : null,
       unread: room.unread,

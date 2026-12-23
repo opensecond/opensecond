@@ -658,7 +658,14 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   // What the room's Context side shows: its pinned messages as chips, the files sent in it, the Agents talking now.
   const contextPinned = useMemo(() => pinnedChips(pinned), [pinned]);
   const contextFiles = useMemo(() => (threadsOpen ? chatFiles(chat, noticer) : []), [threadsOpen, chat, noticer]);
-  const discussing = useMemo(() => discussion(liveTurnsHere, laneAgent), [liveTurnsHere, laneAgent]);
+  const discussing = useMemo(
+    () =>
+      discussion(
+        liveTurnsHere.map((l) => ({ text: l.text, doing: l.doing ?? null })),
+        laneAgent,
+      ),
+    [liveTurnsHere, laneAgent],
+  );
   const jumpToPinned = useCallback((id: number) => {
     setJumpTarget((cur) => ({ id, seq: (cur?.seq ?? 0) + 1 }));
   }, []);

@@ -31,7 +31,7 @@ const PRIORITY_OPTIONS = [
   { value: "0", label: "No priority" },
 ] as const;
 
-const BOARD_STAGES: Array<{ key: AreaState | "scheduled"; label: string }> = [
+const BOARD_STAGES: Array<{ key: AreaState; label: string }> = [
   { key: "needs_you", label: "Needs you" },
   { key: "not_started", label: "Not started" },
   { key: "working", label: "Working" },
@@ -123,8 +123,10 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
     );
   }
 
-  const doneCount = activeAreas.reduce((sum, a) => sum + a.counts.done, 0) + project.doneWeek;
-  const openCount = project.open + activeAreas.reduce((sum, a) => sum + a.counts.working + a.counts.needsYou + a.counts.notStarted, 0);
+  const doneCount = activeAreas.reduce((sum, a) => sum + (a.counts?.done ?? 0), 0) + project.doneWeek;
+  const openCount =
+    project.open +
+    activeAreas.reduce((sum, a) => sum + (a.counts?.working ?? 0) + (a.counts?.needsYou ?? 0) + (a.counts?.notStarted ?? 0), 0);
   const totalCount = doneCount + openCount;
   const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
 
@@ -140,9 +142,9 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
                   p.id === patch.id
                     ? {
                         ...p,
-                        ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+                        ...(patch.priority !== undefined ? { priority: patch.priority ?? p.priority } : {}),
                         ...(patch.deadline !== undefined ? { deadline: patch.deadline } : {}),
-                        ...(patch.hard !== undefined ? { hard: patch.hard } : {}),
+                        ...(patch.hard !== undefined ? { hard: patch.hard ?? p.hard } : {}),
                         ...(patch.status !== undefined ? { status: patch.status as Project["status"] } : {}),
                         ...(patch.pausedUntil !== undefined ? { pausedUntil: patch.pausedUntil } : {}),
                       }
@@ -170,9 +172,9 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
         about: newAreaAbout.trim() || undefined,
         status: "active",
         state: "not_started",
-        counts: { done: 0, working: 0, needsYou: 0, notStarted: 0 },
+        counts: { done: 0, working: 0, needsYou: 0, notStarted: 0, total: 0 },
         questions: [],
-        findings: { total: 0, landed: 0, partly: 0, notLanded: 0, superseded: 0, unchecked: 0, unlanded: [] },
+        findings: { total: 0, landed: 0, partly: 0, notLanded: 0, superseded: 0, unchecked: 0, open: 0, unlanded: [] },
         tree: [],
       };
       store.setState((prev) => (prev.state ? { state: { ...prev.state, areas: [...(prev.state.areas ?? []), created] } } : prev));
@@ -193,7 +195,7 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
 
   const visibleAreas = areaFilter === "all" ? activeAreas : activeAreas.filter((a) => String(a.id) === areaFilter);
 
-  const stageForNode = (n: AreaNode): AreaState | "scheduled" => (n.state === "working" && scheduledIds.has(n.id) ? "scheduled" : n.state);
+  const stageForNode = (n: AreaNode): AreaState => (n.state === "working" && scheduledIds.has(n.id) ? "scheduled" : n.state);
 
   return (
     <div data-testid="project-detail-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5">
@@ -247,8 +249,8 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
                   className="inline-flex items-center gap-1.5 rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2.5 py-1 text-caption font-medium text-[var(--eh-text)] hover:bg-[var(--eh-hover)]"
                 >
                   <ProgressRing
-                    value={goal.week.owner + goal.week.assistant}
-                    max={Math.max(1, goal.week.owner + goal.week.assistant + 4)}
+                    value={(goal.week?.owner ?? 0) + (goal.week?.assistant ?? 0)}
+                    max={Math.max(1, (goal.week?.owner ?? 0) + (goal.week?.assistant ?? 0) + 4)}
                     size={13}
                     strokeWidth={2.5}
                     color={`var(--eh-goal-${((goal.rank - 1) % 7) + 1})`}
@@ -485,7 +487,7 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
         ) : (
           <div className="flex flex-col gap-4">
             {visibleAreas.map((area) => {
-              const items = unwrapAreaNodes(area.tree);
+              const items = unwrapAreaNodes(area.tree ?? []);
               return (
                 <div key={area.id} className="flex flex-col gap-2">
                   <div className="flex items-center gap-2">
@@ -545,7 +547,7 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
                                       <div className="line-clamp-3 text-caption font-medium text-[var(--eh-text)]">{card.title}</div>
                                       {card.action && <div className="line-clamp-2 text-micro text-[var(--eh-text)]">{card.action}</div>}
                                     </button>
-                                    {card.kids.length > 0 && (
+                                    {(card.kids ?? []).length > 0 && (
                                       <div className="border-t border-[var(--eh-border-subtle)] pt-1.5">
                                         <button
                                           type="button"
@@ -558,12 +560,12 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
                                             <Icon name="chevron-right" className="h-3 w-3" />
                                           )}
                                           <span>
-                                            {card.kids.filter((k) => k.state === "done").length}/{card.kids.length} steps
+                                            {(card.kids ?? []).filter((k) => k.state === "done").length}/{(card.kids ?? []).length} steps
                                           </span>
                                         </button>
                                         {stepsOpen && (
                                           <div className="mt-1 flex flex-col gap-1 pl-2">
-                                            {card.kids.map((step) => (
+                                            {(card.kids ?? []).map((step) => (
                                               <button
                                                 key={step.id}
                                                 type="button"

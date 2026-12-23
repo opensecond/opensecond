@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ExternalPluginRecord, PluginDescriptor, PluginLiveEvent } from "@/api/types/plugins.ts";
+import type { ExternalPluginRecord, PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
 import { Badge, Button, Card, CardBody, CardDescription, CardHeader, CardTitle, EmptyState, Icon, Input } from "@/design-system/index.ts";
 import { PluginSettingsCard } from "@/plugins/PluginSettingsKit.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -18,7 +18,7 @@ const toDescriptor = (r: ExternalPluginRecord): PluginDescriptor => ({
   hooks: r.hooks,
   migrations: [],
   uiSlots: r.uiSlots,
-  routePrefix: r.approvedCapabilities.includes("register_routes") ? `/api/plugins/external/${r.id}/proxy` : null,
+  routePrefix: (r.approvedCapabilities ?? []).includes("register_routes") ? `/api/plugins/external/${r.id}/proxy` : null,
   settingsSchema: r.settingsSchema ?? null,
   health: r.health,
 });
@@ -224,8 +224,8 @@ export default function ExternalPluginsPanel() {
                 <Badge tone="warn">Preview · Fail-Closed</Badge>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                {preview.declaredCapabilities.length > 0 ? (
-                  preview.declaredCapabilities.map((cap) => (
+                {(preview.declaredCapabilities ?? []).length > 0 ? (
+                  (preview.declaredCapabilities ?? []).map((cap) => (
                     <Badge key={cap} tone="accent">
                       {cap}
                     </Badge>
@@ -235,8 +235,8 @@ export default function ExternalPluginsPanel() {
                 )}
               </div>
               <div className="text-caption text-[var(--eh-text-muted)]">
-                Hooks: {preview.hooks.join(", ") || "none"} · MCP tools: {preview.tools.map((t) => t.name).join(", ") || "none"} · UI slots:{" "}
-                {preview.uiSlots.length}
+                Hooks: {(preview.hooks ?? []).join(", ") || "none"} · MCP tools:{" "}
+                {(preview.tools ?? []).map((t) => t.name).join(", ") || "none"} · UI slots: {(preview.uiSlots ?? []).length}
               </div>
             </div>
           )}
@@ -291,9 +291,9 @@ export default function ExternalPluginsPanel() {
           }}
           kpis={[
             { label: "Approval", value: r.capabilitiesApproved ? "Approved" : "Pending" },
-            { label: "Capabilities", value: `${r.approvedCapabilities.length}/${r.declaredCapabilities.length}` },
-            { label: "Hooks", value: r.hooks.length },
-            { label: "MCP Tools", value: r.tools.length },
+            { label: "Capabilities", value: `${(r.approvedCapabilities ?? []).length}/${(r.declaredCapabilities ?? []).length}` },
+            { label: "Hooks", value: (r.hooks ?? []).length },
+            { label: "MCP Tools", value: (r.tools ?? []).length },
           ]}
           toggles={[
             {
@@ -353,8 +353,8 @@ export default function ExternalPluginsPanel() {
           )}
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {r.declaredCapabilities.map((cap) => {
-              const ok = r.approvedCapabilities.includes(cap);
+            {(r.declaredCapabilities ?? []).map((cap) => {
+              const ok = (r.approvedCapabilities ?? []).includes(cap);
               return (
                 <Badge key={cap} tone={ok ? "success" : "warn"} variant={ok ? "soft" : "outline"}>
                   {cap}
@@ -380,7 +380,7 @@ export default function ExternalPluginsPanel() {
                     const updated = await client!.approveExternalPlugin(r.id, { capabilities: r.declaredCapabilities, enable: false });
                     upsert(updated);
                     setNotice(
-                      `Approved ${updated.approvedCapabilities.length} capability(ies) for '${updated.name}'. You can now enable it.`,
+                      `Approved ${(updated.approvedCapabilities ?? []).length} capability(ies) for '${updated.name}'. You can now enable it.`,
                     );
                   }).catch(() => undefined);
                 }}

@@ -238,12 +238,14 @@ export function WeeklyReportPage() {
   }
 
   const report = state.report ?? null;
+  const reportGoals = report?.goals ?? [];
+  const reportDone = report?.done ?? [];
   const weeks = report?.weeks ?? [];
   const thisWeekCount = weeks[weeks.length - 1] ?? 0;
   const lastWeekCount = weeks[weeks.length - 2] ?? null;
-  const byTeammates = (report?.done ?? []).filter((d) => d.owner === "assistant").length;
-  const quietGoal = report?.goals.find((g) => g.done === 0) ?? null;
-  const maxGoalDone = Math.max(1, ...(report?.goals ?? []).map((g) => g.done));
+  const byTeammates = reportDone.filter((d) => d.owner === "assistant").length;
+  const quietGoal = reportGoals.find((g) => g.done === 0) ?? null;
+  const maxGoalDone = Math.max(1, ...reportGoals.map((g) => g.done));
   const goalsHidden = Boolean(state.ui?.hideGoals);
 
   const thisWeekCard = report && (
@@ -268,10 +270,10 @@ export function WeeklyReportPage() {
         <div className="w3-stat">
           <span>By your teammates</span>
           <b>{byTeammates}</b>
-          <small>of {report.done.length} finished</small>
+          <small>of {reportDone.length} finished</small>
         </div>
       </div>
-      {!goalsHidden && report.goals.length > 0 && (
+      {!goalsHidden && reportGoals.length > 0 && (
         <>
           <button
             type="button"
@@ -282,7 +284,7 @@ export function WeeklyReportPage() {
             <WarmLabel as="p">Against your goals</WarmLabel>
           </button>
           <div className="mt-1">
-            {report.goals.map((g, i) => {
+            {reportGoals.map((g, i) => {
               const role = GOAL_ROLES[i % GOAL_ROLES.length]!;
               return (
                 <button
@@ -326,13 +328,13 @@ export function WeeklyReportPage() {
     <div className="wk-card px-[18px] py-3.5">
       <div className="flex items-center justify-between">
         <b className="wk-sm">Done this week</b>
-        <span className="wk-xs wk-ft">{report.done.length}</span>
+        <span className="wk-xs wk-ft">{reportDone.length}</span>
       </div>
       <div className="mt-1.5">
-        {report.done.length === 0 ? (
+        {reportDone.length === 0 ? (
           <p className="wk-sm wk-mt py-1.5">Nothing finished yet this week.</p>
         ) : (
-          report.done.map((item) => (
+          reportDone.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -394,7 +396,9 @@ function WeekDetail({ report }: { report: NonNullable<NonNullable<ReturnType<typ
   const goals = useMemo(() => state?.goals ?? [], [state?.goals]);
   const todos = useMemo(() => state?.todos ?? [], [state?.todos]);
   const projects = useMemo(() => state?.projects ?? [], [state?.projects]);
-  const thisWeekCount = report.weeks[report.weeks.length - 1] ?? 0;
+  const reportWeeks = report.weeks ?? [];
+  const reportGoals = report.goals ?? [];
+  const thisWeekCount = reportWeeks[reportWeeks.length - 1] ?? 0;
   const nextWeekProjects = useMemo(
     () =>
       projects
@@ -419,15 +423,15 @@ function WeekDetail({ report }: { report: NonNullable<NonNullable<ReturnType<typ
           <div className="wk-sm wk-mt">{report.concern.why}</div>
         </div>
       )}
-      {report.weeks.length > 0 && (
+      {reportWeeks.length > 0 && (
         <div className="wk-card px-5 py-4">
           <div className="mb-2 flex items-center justify-between">
-            <b className="wk-sm">The last {report.weeks.length} weeks</b>
+            <b className="wk-sm">The last {reportWeeks.length} weeks</b>
             <span className="wk-xs wk-ft">
               {thisWeekCount} this week{report.since ? ` · since ${formatShortDay(report.since)}` : ""}
             </span>
           </div>
-          <WeeklyTrendChart weeks={report.weeks} weekStarts={report.weekStarts} since={report.since} />
+          <WeeklyTrendChart weeks={reportWeeks} weekStarts={report.weekStarts} since={report.since} />
         </div>
       )}
       {!hideGoals && goals.length > 0 && (
@@ -455,10 +459,10 @@ function WeekDetail({ report }: { report: NonNullable<NonNullable<ReturnType<typ
               );
             })}
           </div>
-          {!hideProjects && report.goals.length > 0 && (
+          {!hideProjects && reportGoals.length > 0 && (
             <div className="mt-3 flex flex-col gap-1">
-              {report.goals.flatMap((rg) =>
-                rg.projects.map((rp) => (
+              {reportGoals.flatMap((rg) =>
+                (rg.projects ?? []).map((rp) => (
                   <button
                     key={`${rg.id}-${rp.id}`}
                     type="button"

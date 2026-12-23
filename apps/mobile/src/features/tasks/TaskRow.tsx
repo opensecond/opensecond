@@ -92,7 +92,7 @@ export function TaskRow({ task, project, subtasks = [], indent = false, plans = 
           ) : null}
           {progress !== null && (task.sub || task.status !== "done") ? (
             <View style={{ marginTop: spacing.xs }}>
-              <ProgressBar value={progress} color={task.sub && task.sub.waiting.length > 0 ? colors.needsYou : undefined} />
+              <ProgressBar value={progress} color={task.sub && (task.sub.waiting?.length ?? 0) > 0 ? colors.needsYou : undefined} />
             </View>
           ) : null}
         </View>

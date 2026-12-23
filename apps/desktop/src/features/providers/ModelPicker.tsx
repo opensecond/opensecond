@@ -115,7 +115,7 @@ export default function ModelPicker({ page, room, src, isMac, unavailable, onSet
   const isHidden = (i: PickerInstance, m: PickerModel) => hidden.some((h) => same(h, i, m));
   const tab = byId(rail);
   const poolFor = (id: string | null | undefined) =>
-    id ? pools.find((p) => p.activeInstanceId === id || p.memberIds.includes(id)) : undefined;
+    id ? pools.find((p) => p.activeInstanceId === id || (p.memberIds ?? []).includes(id)) : undefined;
   const activePool = poolFor(sel?.instanceId);
 
   const tabModels = tab ? orderedModels(tab, page?.modelOrder) : [];
@@ -241,7 +241,7 @@ export default function ModelPicker({ page, room, src, isMac, unavailable, onSet
                 className="mp-item"
                 aria-checked={sel.mode === c.mode}
                 disabled={!c.allowed}
-                title={c.reason}
+                title={c.reason ?? undefined}
                 onClick={() => {
                   setMenu(null);
                   change({ selection: { ...sel, mode: c.mode } }, "change the access mode");

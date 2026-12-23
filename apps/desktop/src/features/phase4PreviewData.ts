@@ -116,10 +116,11 @@ export const PREVIEW_AREAS: readonly AreaTree[] = [
     goal: "Single-window navigation and screen parity",
     about: "Router tables, split panes, and deep links.",
     state: "working",
-    counts: { done: 5, working: 2, needsYou: 1, notStarted: 1 },
+    counts: { total: 9, done: 5, working: 2, needsYou: 1, notStarted: 1 },
     questions: [],
     findings: {
       total: 1,
+      open: 1,
       landed: 0,
       partly: 1,
       notLanded: 0,
@@ -167,9 +168,9 @@ export const PREVIEW_AREAS: readonly AreaTree[] = [
     status: "active",
     about: "Preload bridge and credential vault.",
     state: "done",
-    counts: { done: 4, working: 0, needsYou: 0, notStarted: 0 },
+    counts: { total: 4, done: 4, working: 0, needsYou: 0, notStarted: 0 },
     questions: [],
-    findings: { total: 0, landed: 0, partly: 0, notLanded: 0, superseded: 0, unchecked: 0, unlanded: [] },
+    findings: { total: 0, open: 0, landed: 0, partly: 0, notLanded: 0, superseded: 0, unchecked: 0, unlanded: [] },
     tree: [
       {
         id: 207,
@@ -185,9 +186,25 @@ export const PREVIEW_AREAS: readonly AreaTree[] = [
 ];
 
 export const PREVIEW_TODOS: readonly Todo[] = [
-  { id: 401, goal: 1, text: "Review desktop screen parity checklist", who: "owner", today: true, done: null },
-  { id: 402, goal: 1, text: "Verify headless Playwright screenshots", who: "assistant", today: true, done: null },
-  { id: 404, goal: 1, text: "Sign off on ADR 0040", who: "owner", today: false, done: localTimeIso(-2, 11, 30) },
+  { id: 401, goal: 1, text: "Review desktop screen parity checklist", who: "owner", today: true, done: null, at: localTimeIso(-1, 9, 0) },
+  {
+    id: 402,
+    goal: 1,
+    text: "Verify headless Playwright screenshots",
+    who: "assistant",
+    today: true,
+    done: null,
+    at: localTimeIso(-1, 10, 0),
+  },
+  {
+    id: 404,
+    goal: 1,
+    text: "Sign off on ADR 0040",
+    who: "owner",
+    today: false,
+    done: localTimeIso(-2, 11, 30),
+    at: localTimeIso(-3, 9, 0),
+  },
 ];
 
 export const PREVIEW_REPORT: Report = {
@@ -253,14 +270,14 @@ export const PREVIEW_AUTH_DEVICES: readonly AuthDevice[] = [
     name: "OpenSecond Desktop (Electron)",
     model: "desktop",
     created: localTimeIso(-14, 9, 0),
-    lastSeen: new Date(Date.now() - 30_000).toISOString(),
+    seen: new Date(Date.now() - 30_000).toISOString(),
   },
   {
     id: 2,
     name: "Pocket Companion",
     model: "mobile",
     created: localTimeIso(-9, 15, 30),
-    lastSeen: new Date(Date.now() - 3_600_000).toISOString(),
+    seen: new Date(Date.now() - 3_600_000).toISOString(),
   },
 ];
 
@@ -370,17 +387,34 @@ export const PREVIEW_MACHINES: MachinesPage = {
 };
 
 export const PREVIEW_RUNNERS: readonly RunnerRow[] = [
-  { name: "workstation-1", place: "Workstation", platform: "linux", version: "0.1.0", connected: true, lastSeen: new Date().toISOString() },
-  { name: "laptop-air", place: "Field Laptop", platform: "darwin", version: "0.1.0", connected: true, lastSeen: new Date().toISOString() },
+  {
+    name: "workstation-1",
+    place: "Workstation",
+    source: "local",
+    url: "",
+    platform: "linux",
+    version: "0.1.0",
+    connected: true,
+    lastSeen: new Date().toISOString(),
+  },
+  {
+    name: "laptop-air",
+    place: "Field Laptop",
+    source: "remote",
+    url: "",
+    platform: "darwin",
+    version: "0.1.0",
+    connected: true,
+    lastSeen: new Date().toISOString(),
+  },
 ];
 
 export const PREVIEW_JOBS: JobsPage = {
   at: new Date().toISOString(),
-  mac: { ok: true, online: true, error: null },
+  mac: { ok: true, error: null },
   jobs: [
     {
       id: "unit:vite-dev",
-      machine: "workstation-1",
       place: "Linux PC",
       kind: "worker",
       name: "electron-preview.service",
@@ -404,7 +438,6 @@ export const PREVIEW_JOBS: JobsPage = {
     },
     {
       id: "unit:nightly-sync",
-      machine: "workstation-1",
       place: "Linux PC",
       kind: "launchd",
       name: "opensecond-nightly-index.service",
@@ -429,7 +462,6 @@ export const PREVIEW_JOBS: JobsPage = {
     },
     {
       id: "service:hut",
-      machine: "workstation-1",
       place: "Linux PC",
       kind: "server",
       name: "opensecond-hut.service",
@@ -547,7 +579,7 @@ export const PREVIEW_SCHEDULED: ScheduledPage = {
       room: 2,
       note: "All unit suites passing.",
       noteAt: new Date(Date.now() - 4 * 60_000).toISOString(),
-      tasks: [{ id: 204, key: "E-204", title: "Verify SSE v3 turn handoff" }],
+      tasks: [{ id: 204, title: "Verify SSE v3 turn handoff", status: "working" }],
       watch: 12,
       checkin: null,
     },
@@ -663,10 +695,9 @@ export const PREVIEW_DARK_ROOM: DarkRoom = {
   where: "DeepSeek V4.1 Flash · Isolated Room",
   busy: false,
   chat: [
-    { id: 1, mine: true, role: "user", text: "Compare SQLite WAL vs snapshots.", at: localTimeIso(0, 8, 12) },
+    { id: 1, role: "user", text: "Compare SQLite WAL vs snapshots.", at: localTimeIso(0, 8, 12) },
     {
       id: 2,
-      mine: false,
       role: "assistant",
       text: "WAL enables concurrent reads; `VACUUM INTO` takes point-in-time snapshots.",
       at: localTimeIso(0, 8, 12),

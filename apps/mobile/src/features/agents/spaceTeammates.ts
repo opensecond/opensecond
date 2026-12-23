@@ -214,7 +214,7 @@ export function calmStatus(agent: Pick<AgentRow, "enabled" | "pendingApprovals" 
   if (!agent.enabled) return { tone: "paused", label: "Paused" };
   if (agent.budget?.brake === "hard_brake") return { tone: "needs", label: "Monthly limit reached" };
   if (agent.escalationNote?.trim()) return { tone: "needs", label: shortSingleLine(agent.escalationNote, 48) };
-  if (agent.pendingApprovals > 0) {
+  if ((agent.pendingApprovals ?? 0) > 0) {
     return {
       tone: "needs",
       label: agent.pendingApprovals === 1 ? "1 waiting for your OK" : `${agent.pendingApprovals} waiting for your OK`,
@@ -248,8 +248,9 @@ export function monthlyLimitSummary(agent: Pick<AgentRow, "budget" | "budgetLimi
 
 /** One calm summary line for the teammate profile's Approvals row. */
 export function approvalsSummary(agent: Pick<AgentRow, "id" | "pendingApprovals">, policies: readonly Policy[]): string {
-  if (agent.pendingApprovals > 0) {
-    return agent.pendingApprovals === 1 ? "1 waiting for your OK" : `${agent.pendingApprovals} waiting for your OK`;
+  const pending = agent.pendingApprovals ?? 0;
+  if (pending > 0) {
+    return pending === 1 ? "1 waiting for your OK" : `${pending} waiting for your OK`;
   }
   if (agent.id === "main") {
     return "Asks before spending, passwords, or acting as you";
