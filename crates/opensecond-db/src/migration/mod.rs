@@ -80,6 +80,7 @@ mod m20261229_000001_agent_supervision;
 mod m20261230_000001_unify_threads_storage;
 mod m20261231_000001_agent_first_architecture;
 mod m20261231_000002_perf_hot_path_indexes;
+mod m20261231_000003_index_hygiene;
 
 /// Every migration of the server's database.
 #[derive(Debug)]
@@ -178,6 +179,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261230_000001_unify_threads_storage::Migration),
             Box::new(m20261231_000001_agent_first_architecture::Migration),
             Box::new(m20261231_000002_perf_hot_path_indexes::Migration),
+            Box::new(m20261231_000003_index_hygiene::Migration),
         ]
     }
 }
@@ -624,7 +626,7 @@ mod tests {
 
         // Re-running the hygiene migration (on the pre-Phase-4 schema) is idempotent, and
         // migrating forward preserves every step verbatim.
-        Migrator::down(&conn, Some(3)).await.unwrap();
+        Migrator::down(&conn, Some(4)).await.unwrap();
         m20261204_000001_plan_step_hygiene::Migration
             .up(&SchemaManager::new(&conn))
             .await
@@ -656,7 +658,7 @@ mod tests {
 
         // Going down past the spaces migration (and the ones after it) drops its table and
         // nothing older.
-        Migrator::down(&conn, Some(20)).await.unwrap();
+        Migrator::down(&conn, Some(21)).await.unwrap();
         let pending = Migrator::get_pending_migrations(&conn).await.unwrap();
         assert_eq!(
             pending
@@ -684,6 +686,7 @@ mod tests {
                 "m20261230_000001_unify_threads_storage",
                 "m20261231_000001_agent_first_architecture",
                 "m20261231_000002_perf_hot_path_indexes",
+                "m20261231_000003_index_hygiene",
             ]
         );
         let manager = SchemaManager::new(&conn);
@@ -751,7 +754,7 @@ mod tests {
         assert_eq!(agent.session_scope, "per_channel");
 
         // Down (past the migrations after it too) drops exactly what it added, and nothing older.
-        Migrator::down(&conn, Some(18)).await.unwrap();
+        Migrator::down(&conn, Some(19)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for table in [
             "scope_agents",
@@ -838,7 +841,7 @@ mod tests {
                 .unwrap()
         );
 
-        Migrator::down(&conn, Some(17)).await.unwrap();
+        Migrator::down(&conn, Some(18)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for column in ["round", "round_label", "position"] {
             assert!(
@@ -893,7 +896,7 @@ mod tests {
             assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
         }
 
-        Migrator::down(&conn, Some(16)).await.unwrap();
+        Migrator::down(&conn, Some(17)).await.unwrap();
         assert!(!manager.has_table("action_ledger").await.unwrap());
         assert!(!manager.has_table("space_bindings").await.unwrap());
         assert!(!manager.has_column("spaces", "slug").await.unwrap());
@@ -922,7 +925,7 @@ mod tests {
             .is_err(),
             "an auth state the table doesn't take"
         );
-        Migrator::down(&conn, Some(15)).await.unwrap();
+        Migrator::down(&conn, Some(16)).await.unwrap();
         assert!(!manager.has_table("connector_connections").await.unwrap());
         assert!(manager.has_table("action_ledger").await.unwrap());
         Migrator::up(&conn, None).await.unwrap();
@@ -934,7 +937,7 @@ mod tests {
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
         // Back to before tasks had Spaces, with tasks made then.
-        Migrator::down(&conn, Some(14)).await.unwrap();
+        Migrator::down(&conn, Some(15)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         assert!(!manager.has_column("issues", "space_id").await.unwrap());
         assert!(!manager.has_table("goal_links").await.unwrap());
@@ -1006,7 +1009,7 @@ mod tests {
         ] {
             assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
         }
-        Migrator::down(&conn, Some(14)).await.unwrap();
+        Migrator::down(&conn, Some(15)).await.unwrap();
         assert!(!manager.has_table("goal_links").await.unwrap());
         assert!(
             manager.has_column("issues", "area").await.unwrap(),
@@ -1023,7 +1026,7 @@ mod tests {
 
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(9)).await.unwrap();
+        Migrator::down(&conn, Some(10)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         assert!(!manager.has_table("compute_policies").await.unwrap());
         conn.execute_unprepared(
@@ -1047,7 +1050,7 @@ mod tests {
             .unwrap();
         assert!(rows.iter().all(|r| r.key != "roomAccount:1"));
         assert!(rows.iter().any(|r| r.key == "keepMe"));
-        Migrator::down(&conn, Some(9)).await.unwrap();
+        Migrator::down(&conn, Some(10)).await.unwrap();
         for table in [
             "compute_policies",
             "space_compute_configs",
@@ -1066,7 +1069,7 @@ mod tests {
 
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(8)).await.unwrap();
+        Migrator::down(&conn, Some(9)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for col in ["home_space", "principal_kind"] {
             assert!(!manager.has_column("configured_agents", col).await.unwrap());
@@ -1119,7 +1122,7 @@ mod tests {
 
         // Re-running m20261226_000001 directly is idempotent against the pre-agent-first schema
         // (where configured_agents.room_id still exists).
-        Migrator::down(&conn, Some(2)).await.unwrap();
+        Migrator::down(&conn, Some(3)).await.unwrap();
         m20261226_000001_space_scoped_agents::Migration
             .up(&manager)
             .await
@@ -1127,7 +1130,7 @@ mod tests {
         Migrator::up(&conn, None).await.unwrap();
 
         // Down drops index first and removes both columns cleanly.
-        Migrator::down(&conn, Some(8)).await.unwrap();
+        Migrator::down(&conn, Some(9)).await.unwrap();
         for col in ["home_space", "principal_kind"] {
             assert!(!manager.has_column("configured_agents", col).await.unwrap());
         }
@@ -1162,7 +1165,7 @@ mod tests {
             .await
             .unwrap();
 
-        Migrator::down(&conn, Some(7)).await.unwrap();
+        Migrator::down(&conn, Some(8)).await.unwrap();
         assert!(!manager.has_table("connector_routing_rules").await.unwrap());
 
         Migrator::up(&conn, None).await.unwrap();
@@ -1175,7 +1178,7 @@ mod tests {
 
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(6)).await.unwrap();
+        Migrator::down(&conn, Some(7)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         assert!(
             !manager
@@ -1215,7 +1218,7 @@ mod tests {
             .up(&manager)
             .await
             .unwrap();
-        Migrator::down(&conn, Some(5)).await.unwrap();
+        Migrator::down(&conn, Some(6)).await.unwrap();
         for table in ["live_activities", "live_activity_start_tokens"] {
             assert!(!manager.has_table(table).await.unwrap(), "{table}");
         }
@@ -1231,7 +1234,7 @@ mod tests {
 
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(4)).await.unwrap();
+        Migrator::down(&conn, Some(5)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for col in [
             "reports_to",
@@ -1280,7 +1283,7 @@ mod tests {
             .await
             .unwrap();
 
-        Migrator::down(&conn, Some(4)).await.unwrap();
+        Migrator::down(&conn, Some(5)).await.unwrap();
         for col in [
             "reports_to",
             "budget_limit_cents",
@@ -1316,7 +1319,7 @@ mod tests {
 
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(1)).await.unwrap();
+        Migrator::down(&conn, Some(2)).await.unwrap();
 
         for sql in [
             "INSERT INTO rooms (id, name, created_at, parent, task, seen_through, space_id, visibility, kind) VALUES \
@@ -1337,7 +1340,7 @@ mod tests {
             conn.execute_unprepared(sql).await.unwrap();
         }
 
-        Migrator::up(&conn, None).await.unwrap();
+        Migrator::up(&conn, Some(1)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for (table, index) in [
             ("messages", "idx_messages_room_author_event_id"),
@@ -1407,5 +1410,254 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    async fn explain_query_plan(conn: &sea_orm::DatabaseConnection, sql: &str) -> String {
+        use sea_orm::Statement;
+
+        let rows = conn
+            .query_all_raw(Statement::from_string(
+                conn.get_database_backend(),
+                format!("EXPLAIN QUERY PLAN {sql}"),
+            ))
+            .await
+            .unwrap();
+        rows.into_iter()
+            .map(|row| row.try_get_by_index::<String>(3).unwrap())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+
+    async fn table_count(conn: &sea_orm::DatabaseConnection, table: &str) -> i64 {
+        use sea_orm::Statement;
+
+        conn.query_one_raw(Statement::from_string(
+            conn.get_database_backend(),
+            format!("SELECT COUNT(*) FROM {table}"),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap()
+    }
+
+    async fn assert_sqlite_healthy(conn: &sea_orm::DatabaseConnection) {
+        use sea_orm::Statement;
+
+        let fk_rows = conn
+            .query_all_raw(Statement::from_string(
+                conn.get_database_backend(),
+                "PRAGMA foreign_key_check",
+            ))
+            .await
+            .unwrap();
+        assert!(fk_rows.is_empty(), "PRAGMA foreign_key_check returned rows");
+
+        let integrity: Vec<String> = conn
+            .query_all_raw(Statement::from_string(
+                conn.get_database_backend(),
+                "PRAGMA integrity_check",
+            ))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.try_get_by_index(0).unwrap())
+            .collect();
+        assert_eq!(integrity, ["ok"]);
+    }
+
+    async fn seed_index_hygiene_fixtures(conn: &sea_orm::DatabaseConnection) {
+        for sql in [
+            "INSERT INTO rooms (id, name, created_at, parent, task, space_id, visibility, kind) VALUES \
+                (10, 'Parent thread', 10, 1, 100, 1, 'private', 'bounded'), \
+                (11, 'Child thread', 11, 10, 101, 1, 'private', 'bounded')",
+            "INSERT INTO thread_work (room_id, task_id, owner, assignee_kind, assignee_agent_id, status, updated, parent_thread_id) VALUES \
+                (10, 100, 'owner', 'human', NULL, 'todo', 10, NULL), \
+                (11, 101, 'owner', 'human', NULL, 'todo', 11, 10)",
+        ] {
+            conn.execute_unprepared(sql).await.unwrap();
+        }
+        let big_steps = "x".repeat(4096);
+        for i in 1..=20_i64 {
+            conn.execute_unprepared(&format!(
+                "INSERT INTO messages (id, room_id, author, text, created_at) VALUES ({i}, 1, 'assistant', 'reply {i}', {i})"
+            ))
+            .await
+            .unwrap();
+            conn.execute_unprepared(&format!(
+                "INSERT INTO message_traces (message_id, summary, steps, cut, session) VALUES \
+                 ({i}, '{{\"steps\":2}}', '{big_steps}', 0, NULL)"
+            ))
+            .await
+            .unwrap();
+            conn.execute_unprepared(&format!(
+                "INSERT INTO message_refs (message_id, refs) VALUES ({i}, '[{{\"kind\":\"pr\"}}]')"
+            ))
+            .await
+            .unwrap();
+        }
+        for i in 1..=30_i64 {
+            let text = if i % 3 == 0 {
+                "quiet".to_owned()
+            } else {
+                format!("event-{i}")
+            };
+            conn.execute_unprepared(&format!(
+                "INSERT INTO log (at, text) VALUES ({i}, '{text}')"
+            ))
+            .await
+            .unwrap();
+        }
+    }
+
+    async fn assert_index_hygiene_query_plans(conn: &sea_orm::DatabaseConnection) {
+        let plans = [
+            (
+                "SELECT message_id, summary FROM message_traces WHERE message_id IN (1, 2, 3)",
+                "COVERING INDEX idx_message_traces_message_summary",
+            ),
+            (
+                "SELECT message_id, refs FROM message_refs WHERE message_id IN (1, 2, 3)",
+                "INTEGER PRIMARY KEY",
+            ),
+            (
+                "SELECT COUNT(*) FROM log WHERE text = 'quiet' AND at >= 10",
+                "COVERING INDEX idx_log_text_at",
+            ),
+            (
+                "SELECT id, at, text FROM log WHERE at >= 10 ORDER BY at DESC LIMIT 10",
+                "INDEX idx_log_at",
+            ),
+            (
+                "SELECT id FROM rooms WHERE task = 100",
+                "COVERING INDEX rooms_task",
+            ),
+            (
+                "SELECT task FROM rooms WHERE task IS NOT NULL",
+                "COVERING INDEX rooms_task",
+            ),
+            (
+                "SELECT room_id FROM thread_work WHERE parent_thread_id = 10",
+                "COVERING INDEX idx_thread_work_parent_thread",
+            ),
+            (
+                "SELECT * FROM thread_work WHERE kind IS NULL AND parent_thread_id IS NULL AND status IN ('todo', 'working', 'waiting')",
+                "INDEX idx_thread_work_kind_status",
+            ),
+        ];
+        for (query, expected) in plans {
+            let plan = explain_query_plan(conn, query).await;
+            assert!(
+                plan.contains(expected),
+                "query `{query}` expected `{expected}`, got `{plan}`"
+            );
+        }
+        let refs_plan = explain_query_plan(
+            conn,
+            "SELECT message_id, refs FROM message_refs WHERE message_id IN (1, 2, 3)",
+        )
+        .await;
+        assert!(
+            !refs_plan.contains("SCAN message_refs"),
+            "unexpected scan for message_refs: {refs_plan}"
+        );
+    }
+
+    async fn assert_index_state(
+        manager: &SchemaManager<'_>,
+        present: &[(&str, &str)],
+        absent: &[(&str, &str)],
+    ) {
+        for (table, index) in present {
+            assert!(
+                manager.has_index(*table, *index).await.unwrap(),
+                "{table}.{index} should exist"
+            );
+        }
+        for (table, index) in absent {
+            assert!(
+                !manager.has_index(*table, *index).await.unwrap(),
+                "{table}.{index} should not exist"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn index_hygiene_migration_is_idempotent_reversible_and_used_by_planner() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("index-hygiene.db");
+        let url = crate::DatabaseUrl::from_path(&db_path).unwrap();
+        let mut opts = crate::connect_options(&url, true, crate::Timing::SERVER);
+        opts.max_connections(1);
+        let conn = sea_orm::Database::connect(opts).await.unwrap();
+
+        Migrator::up(&conn, None).await.unwrap();
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        let manager = SchemaManager::new(&conn);
+        let old_indexes = [
+            ("thread_work", "idx_thread_work_parent"),
+            ("rooms", "idx_rooms_task_id"),
+        ];
+        let new_indexes = [
+            ("message_traces", "idx_message_traces_message_summary"),
+            ("log", "idx_log_text_at"),
+            ("log", "idx_log_at"),
+        ];
+        assert_index_state(&manager, &old_indexes, &new_indexes).await;
+
+        seed_index_hygiene_fixtures(&conn).await;
+        let tables = [
+            "rooms",
+            "thread_work",
+            "messages",
+            "message_traces",
+            "message_refs",
+            "log",
+        ];
+        let mut counts_before = Vec::with_capacity(tables.len());
+        for table in tables {
+            counts_before.push((table, table_count(&conn, table).await));
+        }
+
+        Migrator::up(&conn, None).await.unwrap();
+        assert_index_state(
+            &manager,
+            &[
+                ("message_traces", "idx_message_traces_message_summary"),
+                ("log", "idx_log_text_at"),
+                ("log", "idx_log_at"),
+                ("thread_work", "idx_thread_work_parent_thread"),
+                ("rooms", "rooms_task"),
+            ],
+            &old_indexes,
+        )
+        .await;
+        for (table, expected) in &counts_before {
+            assert_eq!(table_count(&conn, table).await, *expected, "{table} rows");
+        }
+        assert_sqlite_healthy(&conn).await;
+        assert_index_hygiene_query_plans(&conn).await;
+
+        // Re-running up directly is idempotent.
+        m20261231_000003_index_hygiene::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        for (table, expected) in &counts_before {
+            assert_eq!(table_count(&conn, table).await, *expected, "{table} rows");
+        }
+
+        // Down reverses cleanly and preserves every row.
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        assert_index_state(&manager, &old_indexes, &new_indexes).await;
+        for (table, expected) in &counts_before {
+            assert_eq!(table_count(&conn, table).await, *expected, "{table} rows");
+        }
+        assert_sqlite_healthy(&conn).await;
+
+        // Up reapplies cleanly.
+        Migrator::up(&conn, None).await.unwrap();
+        assert_index_state(&manager, &new_indexes, &old_indexes).await;
     }
 }
