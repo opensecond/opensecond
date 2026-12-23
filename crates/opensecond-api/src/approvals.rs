@@ -209,6 +209,17 @@ pub struct Approval {
     /// It came from an earlier installation's history: it is over, and never usable.
     #[serde(default)]
     pub imported: bool,
+    /// Calm urgency tier (`quiet`, `soon`, `now`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub urgency: Option<crate::needs_you::UrgencyTier>,
+}
+
+impl Approval {
+    /// Returns [`Self::urgency`], defaulting to [`crate::needs_you::UrgencyTier::Soon`] when omitted.
+    #[must_use]
+    pub fn urgency_or_default(&self) -> crate::needs_you::UrgencyTier {
+        self.urgency.clone().unwrap_or_default()
+    }
 }
 
 /// The query of `GET /api/approvals`.

@@ -126,6 +126,9 @@ pub struct Decision {
     /// Where the draft goes when the person taps its send answer (a chat's id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
+    /// Calm urgency tier (`quiet`, `soon`, `now`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub urgency: Option<crate::needs_you::UrgencyTier>,
 }
 
 impl Decision {
@@ -135,6 +138,12 @@ impl Decision {
         self.choices
             .as_ref()
             .map_or(0, |choices| choices.iter().filter(|c| c.is_card()).count())
+    }
+
+    /// Returns [`Self::urgency`], defaulting to [`crate::needs_you::UrgencyTier::Soon`] when omitted.
+    #[must_use]
+    pub fn urgency_or_default(&self) -> crate::needs_you::UrgencyTier {
+        self.urgency.clone().unwrap_or_default()
     }
 }
 

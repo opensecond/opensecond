@@ -124,6 +124,10 @@ impl TaskService {
     /// # Errors
     ///
     /// As [`Self::ask`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates ask options, urgency classification, persistence, mirroring, and push routing"
+    )]
     pub async fn ask_with_id(
         &self,
         id: TaskId,
@@ -169,6 +173,20 @@ impl TaskService {
                 None => None,
             },
         };
+        let decide_by_days = decide_by.map(|day| {
+            let today = now.to_zoned_datetime(self.zone.clone()).date();
+            i64::from((day - today).get_days())
+        });
+        let urgency_tier = opensecond_core::needs_you::classify_ask_urgency(
+            opensecond_core::needs_you::AskUrgencyInput {
+                kind: input.kind.as_deref(),
+                priority: task.priority,
+                hard_deadline: task.hard,
+                decide_by_days,
+                blocks_active_work: task.owner == Owner::Assistant,
+                paused: false,
+            },
+        );
         let decision = api::tasks::Decision {
             question: input.question.clone(),
             options: choices.options.clone(),
@@ -186,6 +204,9 @@ impl TaskService {
             checked: Some(timestamp_to_api(now)),
             choices: cards,
             chat: input.chat.clone(),
+            urgency: Some(crate::services::needs_you_digest::urgency_to_api(
+                urgency_tier,
+            )),
         };
         let action = input
             .action
@@ -219,6 +240,39 @@ impl TaskService {
                 .await;
         }
         let issue = self.issue(id).await?.ok_or(TaskRefusal::NoTask(id))?;
+        if !input.same
+            && issue.agent.is_none()
+            && let Some(push) = self.push.get()
+        {
+            let agent_name = crate::services::ember_name::custom_name(&self.settings)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "Assistant".to_owned());
+            match opensecond_core::needs_you::initial_notification_plan(
+                urgency_tier,
+                &agent_name,
+                input.kind.as_deref(),
+            ) {
+                opensecond_core::needs_you::NotificationPlan::BadgeOnly => {}
+                opensecond_core::needs_you::NotificationPlan::QuietPush {
+                    priority,
+                    sound,
+                    summary,
+                    ..
+                }
+                | opensecond_core::needs_you::NotificationPlan::UrgentPush {
+                    priority,
+                    sound,
+                    summary,
+                    ..
+                } => {
+                    let room = self.alert_room(id).await.unwrap_or(RoomId::MAIN);
+                    push.notify_needs_you(room, &summary, &action, priority, sound)
+                        .await;
+                }
+            }
+        }
         self.emit_task_live_snapshot(id).await;
         self.emit_plugin_task_event(
             id,
@@ -773,6 +827,7 @@ impl TaskService {
             chat: decision.chat.clone(),
             kind: decision.kind.clone(),
             multi_select: false,
+            urgency: decision.urgency.clone(),
         }));
         if let Err(error) = crate::services::message_blocks::keep(
             &self.blocks,

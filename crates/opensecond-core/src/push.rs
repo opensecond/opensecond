@@ -354,6 +354,35 @@ impl Alert {
         )
     }
 
+    /// Builds an alert for a Needs You item using explicit urgency-tier `priority` and `sound`,
+    /// while still enforcing per-room mute/DND and preview redaction rules.
+    #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "combines room preferences, routing identity, explicit urgency priority/sound, and clock"
+    )]
+    pub fn for_needs_you(
+        prefs: &RoomNotificationPrefs,
+        room: RoomId,
+        room_name: Option<&str>,
+        title: &str,
+        body: &str,
+        priority: NotificationPriority,
+        sound: NotificationSound,
+        now: Timestamp,
+    ) -> Option<Self> {
+        let alert = Self::for_room_event(
+            prefs,
+            NotificationImportance::Important,
+            room,
+            room_name,
+            title,
+            body,
+            now,
+        )?;
+        Some(alert.with_priority(priority).with_sound(sound))
+    }
+
     /// The title.
     #[must_use]
     pub fn title(&self) -> &str {

@@ -136,6 +136,57 @@ open_enum! {
     }
 }
 
+open_enum! {
+    /// Extended quiet thread phase pill category.
+    pub enum ThreadPhaseKind {
+        /// Actively running work.
+        Running = "running",
+        /// Waiting on a human reply, decision, or approval.
+        WaitingForYou = "waiting_for_you",
+        /// Waiting on CI / checks, optionally with `done/total` progress.
+        InCi = "in_ci",
+        /// Merging or queued to merge.
+        Merging = "merging",
+        /// Blocked, failed, or stalled awaiting unblocking.
+        Blocked = "blocked",
+        /// Queued behind active work.
+        Queued = "queued",
+        /// All plan steps complete and ready for review.
+        ReadyForReview = "ready_for_review",
+        /// Open and idle / ready to continue.
+        Ready = "ready",
+        /// Completed successfully.
+        Done = "done",
+        /// Archived or canceled.
+        Archived = "archived",
+    }
+}
+
+/// Optional numeric progress displayed inside a [`ThreadPhase`] pill (for example `5/7`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ThreadPhaseProgress {
+    /// Completed checks/items.
+    pub done: u32,
+    /// Total checks/items.
+    pub total: u32,
+}
+
+/// Extended quiet thread phase metadata displayed instead of coarse spinners.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ThreadPhase {
+    /// Semantic phase category.
+    pub kind: ThreadPhaseKind,
+    /// Concise human-facing label (`"Running"`, `"Waiting for you"`, `"In CI · 5/7"`, `"Merging…"`, `"Blocked"`, ...).
+    pub label: String,
+    /// Optional numeric progress (`done/total`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<ThreadPhaseProgress>,
+}
+
 /// One piece of work going on, waiting on the person, or just finished.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -211,6 +262,9 @@ pub struct Execution {
     /// Canonical live execution activity (`idle`, `thinking`, `running_tools`, `waiting_input`, `error`). Left out by older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_activity: Option<ExecutionActivity>,
+    /// Extended quiet thread phase metadata (`Running`, `Waiting for you`, `In CI · n/m`, `Merging…`, `Blocked`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<ThreadPhase>,
 }
 
 #[cfg(test)]

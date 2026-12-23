@@ -6959,6 +6959,7 @@ export interface components {
             key: string;
             lastAt?: components["schemas"]["Timestamp"] | null;
             live?: components["schemas"]["LiveState"] | null;
+            phase?: components["schemas"]["ThreadPhase"] | null;
             /**
              * Format: int32
              * @description Done plan steps.
@@ -7056,6 +7057,7 @@ export interface components {
             task?: components["schemas"]["TaskId"] | null;
             /** @description The exact words, if any. */
             text?: string | null;
+            urgency?: components["schemas"]["UrgencyTier"] | null;
             usedAt?: components["schemas"]["Timestamp"] | null;
             /** @description The task or tool that used it. */
             usedBy?: string | null;
@@ -10213,6 +10215,7 @@ export interface components {
              * @description The assistant's pick: an index into `options`.
              */
             recommend?: number | null;
+            urgency?: components["schemas"]["UrgencyTier"] | null;
         };
         /** @description Interactive decision, approval, or runner question card attached inline to a Thread message. */
         DecisionCardBlock: {
@@ -10240,6 +10243,7 @@ export interface components {
             sessionId?: string | null;
             taskId?: components["schemas"]["TaskId"] | null;
             threadId?: components["schemas"]["RoomId"] | null;
+            urgency?: components["schemas"]["UrgencyTier"] | null;
         };
         /**
          * @description `POST /api/approvals/{id}/decision` (and the signed link's form): yes or no, on the payload
@@ -11015,6 +11019,7 @@ export interface components {
             /** @description Its task's key (`T-12`). */
             key?: string | null;
             machine?: components["schemas"]["MachineId"] | null;
+            phase?: components["schemas"]["ThreadPhase"] | null;
             /** @description That machine in words. */
             place?: string | null;
             /**
@@ -14467,6 +14472,11 @@ export interface components {
             /** @description Why. */
             why: string;
         };
+        /**
+         * @description Reply delivery mode selected via `?delivery=` on `GET /api/live`.
+         * @enum {string}
+         */
+        LiveDeliveryMode: "streaming" | "buffered";
         LiveEvent: null | {
             /** @description The Agent whose turn this is (`main` for the owner's assistant), when the server knows. */
             agentId?: string | null;
@@ -14663,6 +14673,51 @@ export interface components {
          * @example failed
          */
         LiveSubagentStatus: string;
+        /** @description Lightweight typing heartbeat / phase transition event (`event: typing`). */
+        LiveTypingEvent: {
+            /** @description Agent identifier (`"main"` for the default assistant). */
+            agentId: string;
+            /** @description Agent display name shown in chat bubbles. */
+            agentName: string;
+            /** @description Optional calm single-line hint (sanitized, no raw tool args or secrets). */
+            hint?: string | null;
+            plan?: components["schemas"]["LiveTypingPlan"] | null;
+            /**
+             * Format: int64
+             * @description Monotonic sequence id.
+             */
+            seq: number;
+            /** @description ISO-8601 timestamp when the turn began (drives `>20s` cues and reconnects). */
+            startedAt: components["schemas"]["Timestamp"];
+            /** @description Current typing phase. */
+            state: components["schemas"]["LiveTypingState"];
+            /**
+             * Format: int64
+             * @description Server turn id.
+             */
+            turn: number;
+        };
+        /** @description Compact checklist progress attached to a [`LiveTypingEvent`]. */
+        LiveTypingPlan: {
+            /**
+             * Format: int32
+             * @description Completed items.
+             */
+            done: number;
+            /**
+             * Format: int32
+             * @description Total non-skipped items.
+             */
+            total: number;
+        };
+        /**
+         * @description One of: thinking, tooling, composing, idle. A newer server may send another word; clients keep it as it is.
+         * @example thinking
+         * @example tooling
+         * @example composing
+         * @example idle
+         */
+        LiveTypingState: string;
         /** @description The watch that looks at a scheduled task. */
         LiveWatch: {
             /**
@@ -15876,6 +15931,10 @@ export interface components {
             kind: "delegation_group";
             payload: components["schemas"]["DelegationGroupBlock"];
         } | {
+            /** @enum {string} */
+            kind: "needs_you_digest";
+            payload: components["schemas"]["NeedsYouDigestBlock"];
+        } | {
             kind: string;
             payload: unknown;
         };
@@ -16058,6 +16117,35 @@ export interface components {
              * @description The number shown everywhere: the asks to decide within a month, and the approvals.
              */
             total: number;
+        };
+        /** @description Structured 1-hour Needs You rollup card attached to a channel digest message. */
+        NeedsYouDigestBlock: {
+            /** @description When the digest was generated. */
+            generatedAt: components["schemas"]["Timestamp"];
+            /** @description Waiting items sorted with `Now` pinned first, then `Soon`, then `Quiet`. */
+            items?: components["schemas"]["NeedsYouDigestItem"][];
+            /** @description Concise digest header (e.g. `"3 items waiting for you · 1h digest"`). */
+            title: string;
+        };
+        /** @description One waiting item row inside a [`NeedsYouDigestBlock`] posted on the hour. */
+        NeedsYouDigestItem: {
+            /** @description Primary row action label (`"Review"` or `"Open"`). */
+            actionLabel: string;
+            /** @description Agent attribution label. */
+            agentName: string;
+            approvalId?: components["schemas"]["ApprovalId"] | null;
+            /** @description Stable deduplication key (e.g. `"approval:7"` or `"task:42"`). */
+            key: string;
+            roomId?: components["schemas"]["RoomId"] | null;
+            taskId?: components["schemas"]["TaskId"] | null;
+            /** @description Concise single-line item summary. */
+            title: string;
+            /** @description Urgency tier controlling visual emphasis and sort order (`Now` pinned first). */
+            urgency: components["schemas"]["UrgencyTier"];
+            /** @description Pre-formatted wait age (`"<1m"`, `"12m"`, `"2h"`, `"3d"`). */
+            waitingLabel: string;
+            /** @description Timestamp when the item started waiting. */
+            waitingSince: components["schemas"]["Timestamp"];
         };
         /** @description `POST /api/agents`: a new agent. */
         NewAgent: {
@@ -21090,6 +21178,7 @@ export interface components {
             /** @description The run's task was guessed from its words rather than named. */
             inferred?: boolean | null;
             last?: components["schemas"]["LiveLast"] | null;
+            phase?: components["schemas"]["ThreadPhase"] | null;
             run?: components["schemas"]["LiveRun"] | null;
             /** @description What does the work when it isn't a turn: `browser`, `watch:<id>`, `unit:<name>`. */
             runner?: string | null;
@@ -21487,6 +21576,41 @@ export interface components {
             /** @description Its task id. */
             task: components["schemas"]["TaskId"];
         };
+        /** @description Extended quiet thread phase metadata displayed instead of coarse spinners. */
+        ThreadPhase: {
+            /** @description Semantic phase category. */
+            kind: components["schemas"]["ThreadPhaseKind"];
+            /** @description Concise human-facing label (`"Running"`, `"Waiting for you"`, `"In CI · 5/7"`, `"Merging…"`, `"Blocked"`, ...). */
+            label: string;
+            progress?: components["schemas"]["ThreadPhaseProgress"] | null;
+        };
+        /**
+         * @description One of: running, waiting_for_you, in_ci, merging, blocked, queued, ready_for_review, ready, done, archived. A newer server may send another word; clients keep it as it is.
+         * @example running
+         * @example waiting_for_you
+         * @example in_ci
+         * @example merging
+         * @example blocked
+         * @example queued
+         * @example ready_for_review
+         * @example ready
+         * @example done
+         * @example archived
+         */
+        ThreadPhaseKind: string;
+        /** @description Optional numeric progress displayed inside a [`ThreadPhase`] pill (for example `5/7`). */
+        ThreadPhaseProgress: {
+            /**
+             * Format: int32
+             * @description Completed checks/items.
+             */
+            done: number;
+            /**
+             * Format: int32
+             * @description Total checks/items.
+             */
+            total: number;
+        };
         /**
          * @description One of: running, waiting, ready, done, failed. A newer server may send another word; clients keep it as it is.
          * @example running
@@ -21567,6 +21691,7 @@ export interface components {
             /** @description Preview of the newest message in the thread. */
             lastMessage?: string | null;
             parentThreadId?: components["schemas"]["RoomId"] | null;
+            phase?: components["schemas"]["ThreadPhase"] | null;
             /** @description Whether the owner starred/pinned this thread. */
             pinned?: boolean;
             /**
@@ -22338,6 +22463,13 @@ export interface components {
             /** @description Always `true`: a refusal is an error body. */
             ok: boolean;
         };
+        /**
+         * @description One of: quiet, soon, now. A newer server may send another word; clients keep it as it is.
+         * @example quiet
+         * @example soon
+         * @example now
+         */
+        UrgencyTier: string;
         /** @description `POST /api/usage/check`'s answer. */
         UsageCheckReply: {
             /** @description Whether a check started; `false` when one did less than two minutes ago. */
@@ -23333,6 +23465,7 @@ export interface components {
             decideBy?: components["schemas"]["Day"] | null;
             hardBy?: boolean;
             need?: components["schemas"]["AskKind"];
+            urgency?: components["schemas"]["UrgencyTier"] | null;
         } & {
             /** @description What the person should do, one line. */
             action?: string | null;
@@ -29941,9 +30074,11 @@ export interface operations {
     live: {
         parameters: {
             query?: {
+                /** @description Optional reply delivery mode override (`streaming` or `buffered`). */
+                delivery?: components["schemas"]["LiveDeliveryMode"];
                 /** @description The room; none, or one the server doesn't know: Main. */
                 room?: components["schemas"]["RoomId"];
-                /** @description Live stream protocol version (`2` or `3` for sequenced events; none for v1). */
+                /** @description Live stream protocol version (`2..=4` streaming, `5` buffered by default; none for v1). */
                 v?: number;
             };
             header?: never;
@@ -38492,11 +38627,13 @@ export interface operations {
     state: {
         parameters: {
             query?: {
+                /** @description Optional reply delivery mode override (`streaming` or `buffered`). */
+                delivery?: components["schemas"]["LiveDeliveryMode"];
                 /** @description The room; none, or one the server doesn't know: Main. */
                 room?: components["schemas"]["RoomId"];
                 /** @description `1`: without what a phone reads elsewhere (findings, the assistant's task bodies) or words itself (age labels) */
                 slim?: string;
-                /** @description Live stream protocol version (`2` or `3` for sequenced events; none for v1). */
+                /** @description Live stream protocol version (`2..=4` streaming, `5` buffered by default; none for v1). */
                 v?: number;
             };
             header?: {

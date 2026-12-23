@@ -937,12 +937,21 @@
           {
             "name": "v",
             "in": "query",
-            "description": "Live stream protocol version (`2` or `3` for sequenced events; none for v1).",
+            "description": "Live stream protocol version (`2..=4` streaming, `5` buffered by default; none for v1).",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int32",
               "minimum": 0
+            }
+          },
+          {
+            "name": "delivery",
+            "in": "query",
+            "description": "Optional reply delivery mode override (`streaming` or `buffered`).",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/LiveDeliveryMode"
             }
           },
           {
@@ -1047,12 +1056,21 @@
           {
             "name": "v",
             "in": "query",
-            "description": "Live stream protocol version (`2` or `3` for sequenced events; none for v1).",
+            "description": "Live stream protocol version (`2..=4` streaming, `5` buffered by default; none for v1).",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int32",
               "minimum": 0
+            }
+          },
+          {
+            "name": "delivery",
+            "in": "query",
+            "description": "Optional reply delivery mode override (`streaming` or `buffered`).",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/LiveDeliveryMode"
             }
           }
         ],
@@ -26933,6 +26951,17 @@
                 "type": "null"
               }
             ]
+          },
+          "phase": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadPhase",
+                "description": "Extended quiet thread phase metadata (`Running`, `Waiting for you`, `In CI · n/m`, `Merging…`, `Blocked`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -27137,6 +27166,17 @@
           "imported": {
             "type": "boolean",
             "description": "It came from an earlier installation's history: it is over, and never usable."
+          },
+          "urgency": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UrgencyTier",
+                "description": "Calm urgency tier (`quiet`, `soon`, `now`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -35152,6 +35192,17 @@
               "null"
             ],
             "description": "Where the draft goes when the person taps its send answer (a chat's id)."
+          },
+          "urgency": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UrgencyTier",
+                "description": "Calm urgency tier (`quiet`, `soon`, `now`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -35255,6 +35306,17 @@
           "multiSelect": {
             "type": "boolean",
             "description": "Whether multiple options may be picked together."
+          },
+          "urgency": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UrgencyTier",
+                "description": "Calm urgency tier (`quiet`, `soon`, `now`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -37335,6 +37397,17 @@
               {
                 "$ref": "#/components/schemas/ExecutionActivity",
                 "description": "Canonical live execution activity (`idle`, `thinking`, `running_tools`, `waiting_input`, `error`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "phase": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadPhase",
+                "description": "Extended quiet thread phase metadata (`Running`, `Waiting for you`, `In CI · n/m`, `Merging…`, `Blocked`). Left out by older servers."
               },
               {
                 "type": "null"
@@ -45315,6 +45388,14 @@
           }
         }
       },
+      "LiveDeliveryMode": {
+        "type": "string",
+        "description": "Reply delivery mode selected via `?delivery=` on `GET /api/live`.",
+        "enum": [
+          "streaming",
+          "buffered"
+        ]
+      },
       "LiveEvent": {
         "oneOf": [
           {
@@ -45815,6 +45896,98 @@
           "running",
           "done",
           "failed"
+        ]
+      },
+      "LiveTypingEvent": {
+        "type": "object",
+        "description": "Lightweight typing heartbeat / phase transition event (`event: typing`).",
+        "required": [
+          "turn",
+          "seq",
+          "agentId",
+          "agentName",
+          "state",
+          "startedAt"
+        ],
+        "properties": {
+          "turn": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Server turn id.",
+            "minimum": 0
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Monotonic sequence id.",
+            "minimum": 0
+          },
+          "agentId": {
+            "type": "string",
+            "description": "Agent identifier (`\"main\"` for the default assistant)."
+          },
+          "agentName": {
+            "type": "string",
+            "description": "Agent display name shown in chat bubbles."
+          },
+          "state": {
+            "$ref": "#/components/schemas/LiveTypingState",
+            "description": "Current typing phase."
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional calm single-line hint (sanitized, no raw tool args or secrets)."
+          },
+          "startedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "ISO-8601 timestamp when the turn began (drives `>20s` cues and reconnects)."
+          },
+          "plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LiveTypingPlan",
+                "description": "Optional compact plan checklist progress."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "LiveTypingPlan": {
+        "type": "object",
+        "description": "Compact checklist progress attached to a [`LiveTypingEvent`].",
+        "required": [
+          "done",
+          "total"
+        ],
+        "properties": {
+          "done": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Completed items.",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total non-skipped items.",
+            "minimum": 0
+          }
+        }
+      },
+      "LiveTypingState": {
+        "type": "string",
+        "description": "One of: thinking, tooling, composing, idle. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "thinking",
+          "tooling",
+          "composing",
+          "idle"
         ]
       },
       "LiveWatch": {
@@ -48768,6 +48941,24 @@
             ],
             "properties": {
               "kind": {
+                "type": "string",
+                "enum": [
+                  "needs_you_digest"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/NeedsYouDigestBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
                 "type": "string"
               },
               "payload": {}
@@ -49187,6 +49378,107 @@
             "format": "int32",
             "description": "Asks left out of `total`: to decide later than a month from now, or in a paused project\n(the Needs you page folds them as Later).",
             "minimum": 0
+          }
+        }
+      },
+      "NeedsYouDigestBlock": {
+        "type": "object",
+        "description": "Structured 1-hour Needs You rollup card attached to a channel digest message.",
+        "required": [
+          "title",
+          "generatedAt"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Concise digest header (e.g. `\"3 items waiting for you · 1h digest\"`)."
+          },
+          "generatedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When the digest was generated."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NeedsYouDigestItem"
+            },
+            "description": "Waiting items sorted with `Now` pinned first, then `Soon`, then `Quiet`."
+          }
+        }
+      },
+      "NeedsYouDigestItem": {
+        "type": "object",
+        "description": "One waiting item row inside a [`NeedsYouDigestBlock`] posted on the hour.",
+        "required": [
+          "key",
+          "urgency",
+          "agentName",
+          "title",
+          "waitingSince",
+          "waitingLabel",
+          "actionLabel"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Stable deduplication key (e.g. `\"approval:7\"` or `\"task:42\"`)."
+          },
+          "urgency": {
+            "$ref": "#/components/schemas/UrgencyTier",
+            "description": "Urgency tier controlling visual emphasis and sort order (`Now` pinned first)."
+          },
+          "agentName": {
+            "type": "string",
+            "description": "Agent attribution label."
+          },
+          "title": {
+            "type": "string",
+            "description": "Concise single-line item summary."
+          },
+          "waitingSince": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Timestamp when the item started waiting."
+          },
+          "waitingLabel": {
+            "type": "string",
+            "description": "Pre-formatted wait age (`\"<1m\"`, `\"12m\"`, `\"2h\"`, `\"3d\"`)."
+          },
+          "taskId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskId",
+                "description": "Linked task id, when present."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approvalId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalId",
+                "description": "Linked approval id, when present."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "roomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Linked room id to open on tap, when known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actionLabel": {
+            "type": "string",
+            "description": "Primary row action label (`\"Review\"` or `\"Open\"`)."
           }
         }
       },
@@ -62307,6 +62599,17 @@
                 "type": "null"
               }
             ]
+          },
+          "phase": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadPhase",
+                "description": "Extended quiet thread phase metadata (`Running`, `Waiting for you`, `In CI · n/m`, `Merging…`, `Blocked`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -63451,6 +63754,73 @@
           }
         }
       },
+      "ThreadPhase": {
+        "type": "object",
+        "description": "Extended quiet thread phase metadata displayed instead of coarse spinners.",
+        "required": [
+          "kind",
+          "label"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ThreadPhaseKind",
+            "description": "Semantic phase category."
+          },
+          "label": {
+            "type": "string",
+            "description": "Concise human-facing label (`\"Running\"`, `\"Waiting for you\"`, `\"In CI · 5/7\"`, `\"Merging…\"`, `\"Blocked\"`, ...)."
+          },
+          "progress": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadPhaseProgress",
+                "description": "Optional numeric progress (`done/total`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ThreadPhaseKind": {
+        "type": "string",
+        "description": "One of: running, waiting_for_you, in_ci, merging, blocked, queued, ready_for_review, ready, done, archived. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "running",
+          "waiting_for_you",
+          "in_ci",
+          "merging",
+          "blocked",
+          "queued",
+          "ready_for_review",
+          "ready",
+          "done",
+          "archived"
+        ]
+      },
+      "ThreadPhaseProgress": {
+        "type": "object",
+        "description": "Optional numeric progress displayed inside a [`ThreadPhase`] pill (for example `5/7`).",
+        "required": [
+          "done",
+          "total"
+        ],
+        "properties": {
+          "done": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Completed checks/items.",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total checks/items.",
+            "minimum": 0
+          }
+        }
+      },
       "ThreadState": {
         "type": "string",
         "description": "One of: running, waiting, ready, done, failed. A newer server may send another word; clients keep it as it is.",
@@ -63681,6 +64051,17 @@
           "statusSummary": {
             "type": "string",
             "description": "Single-line canonical status summary."
+          },
+          "phase": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadPhase",
+                "description": "Extended quiet thread phase metadata (`Running`, `Waiting for you`, `In CI · n/m`, `Merging…`, `Blocked`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "agentId": {
             "type": [
@@ -65566,6 +65947,15 @@
             "description": "The file as stored: its name as given, its `url` (`/uploads/<stored name>`), its kind\nfrom the extension, and its `path` on the server, all four always written."
           }
         }
+      },
+      "UrgencyTier": {
+        "type": "string",
+        "description": "One of: quiet, soon, now. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "quiet",
+          "soon",
+          "now"
+        ]
       },
       "UsageCheckReply": {
         "type": "object",
@@ -67589,6 +67979,16 @@
               },
               "hardBy": {
                 "type": "boolean"
+              },
+              "urgency": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/UrgencyTier"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },

@@ -700,6 +700,7 @@ impl TaskThreadService {
             status_summary: None,
             thread_status: None,
             execution_activity: None,
+            phase: None,
         };
         let tree = crate::services::executions::build_agent_tree(&[]);
         let empty_names = BTreeMap::new();
@@ -1019,6 +1020,7 @@ impl TaskThreadService {
             status_summary: None,
             thread_status: None,
             execution_activity: None,
+            phase: None,
         }
     }
 

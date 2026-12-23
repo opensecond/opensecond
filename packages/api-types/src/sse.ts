@@ -7,12 +7,15 @@ type LiveActivityGroup = components["schemas"]["LiveActivityGroup"];
 type LivePlanItem = components["schemas"]["LivePlanItem"];
 type LiveStep = components["schemas"]["LiveStep"];
 type LiveSubagent = components["schemas"]["LiveSubagent"];
+type LiveTypingEvent = components["schemas"]["LiveTypingEvent"];
 type NotificationMode = components["schemas"]["NotificationMode"];
 type QueuedMessage = components["schemas"]["QueuedMessage"];
 type RoomNotificationPrefs = components["schemas"]["RoomNotificationPrefs"];
 type Timestamp = components["schemas"]["Timestamp"];
 
-/** SSE payloads for the room live stream (`GET /api/rooms/{id}/stream`). */
+/** SSE payloads for the room live stream (`GET /api/live`). */
+export const LIVE_STREAM_V5 = 5;
+
 export interface LiveSnapshot {
   seq: number;
   live: Live | null;
@@ -95,6 +98,7 @@ export type RoomStreamEvent =
   | { kind: "step"; payload: LiveStepEvent }
   | { kind: "plan"; payload: LivePlanEvent }
   | { kind: "subagent"; payload: LiveSubagentEvent }
+  | { kind: "typing"; payload: LiveTypingEvent }
   | { kind: "chat_message"; payload: LiveMessageEvent }
   | { kind: "turn_end"; payload: LiveTurnEnd }
   | { kind: "queue"; payload: LiveQueueEvent };

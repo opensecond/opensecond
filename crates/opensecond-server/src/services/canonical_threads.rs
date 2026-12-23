@@ -610,6 +610,7 @@ impl CanonicalThreadService {
             drawer_lead: projection.drawer_lead,
             status_label: projection.status_label,
             status_summary: projection.status_summary,
+            phase: Some(executions::api_thread_phase(&projection.phase)),
             agent_id,
             assignee_kind,
             assignee_agent_id,

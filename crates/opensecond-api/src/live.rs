@@ -31,6 +31,9 @@ pub const LIVE_STREAM_V3: u8 = 3;
 /// events whose [`LiveDelta::agent_id`] names that Agent). Older versions see only the room's own
 /// Agent, so a client that keeps one live turn per room is never overwritten by another's.
 pub const LIVE_STREAM_V4: u8 = 4;
+/// Query parameter version (`?v=5`) for the sequenced v5 room live stream: v4 semantics with
+/// server-buffered reply delivery (`typing` heartbeats and debounced steps) enabled by default.
+pub const LIVE_STREAM_V5: u8 = 5;
 
 /// SSE `event:` name for a v2 full live snapshot (sent on connect and after lag).
 pub const SNAPSHOT_EVENT: &str = "snapshot";
@@ -44,6 +47,9 @@ pub const STEP_EVENT: &str = "step";
 pub const PLAN_EVENT: &str = "plan";
 /// SSE `event:` name for a v3 live subagents status update.
 pub const SUBAGENT_EVENT: &str = "subagent";
+/// SSE `event:` name for a buffered-delivery typing heartbeat / phase transition (`?v=5` or
+/// `?delivery=buffered`).
+pub const TYPING_EVENT: &str = "typing";
 /// SSE `event:` name for a committed room chat message.
 ///
 /// Named `"chat_message"` (never `"message"`) so it never collides with unnamed SSE frames,
@@ -642,7 +648,89 @@ pub struct LiveTurnEnd {
     pub agent_name: Option<String>,
 }
 
-/// One typed event of the v2/v3 room live stream (`GET /api/live?v=2` or `?v=3`).
+/// Reply delivery mode selected via `?delivery=` on `GET /api/live`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum LiveDeliveryMode {
+    /// Legacy incremental `delta`/`think` streaming mode.
+    Streaming,
+    /// Server-buffered single-message delivery with `typing` heartbeats and debounced steps.
+    Buffered,
+}
+
+impl LiveDeliveryMode {
+    /// Canonical lowercase wire word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Streaming => "streaming",
+            Self::Buffered => "buffered",
+        }
+    }
+
+    /// Parses a `?delivery=` query parameter value (case-insensitive).
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "streaming" => Some(Self::Streaming),
+            "buffered" => Some(Self::Buffered),
+            _ => None,
+        }
+    }
+}
+
+open_enum! {
+    /// High-level typing phase emitted by `event: typing` in buffered delivery mode.
+    pub enum LiveTypingState {
+        /// Reasoning or awaiting the next step.
+        Thinking = "thinking",
+        /// Executing a tool, check, or subagent.
+        Tooling = "tooling",
+        /// Composing a reply buffered server-side until complete.
+        Composing = "composing",
+        /// Turn ended or became idle.
+        Idle = "idle",
+    }
+}
+
+/// Compact checklist progress attached to a [`LiveTypingEvent`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LiveTypingPlan {
+    /// Completed items.
+    pub done: u32,
+    /// Total non-skipped items.
+    pub total: u32,
+}
+
+/// Lightweight typing heartbeat / phase transition event (`event: typing`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LiveTypingEvent {
+    /// Server turn id.
+    pub turn: u64,
+    /// Monotonic sequence id.
+    pub seq: u64,
+    /// Agent identifier (`"main"` for the default assistant).
+    pub agent_id: String,
+    /// Agent display name shown in chat bubbles.
+    pub agent_name: String,
+    /// Current typing phase.
+    pub state: LiveTypingState,
+    /// Optional calm single-line hint (sanitized, no raw tool args or secrets).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// ISO-8601 timestamp when the turn began (drives `>20s` cues and reconnects).
+    pub started_at: Timestamp,
+    /// Optional compact plan checklist progress.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<LiveTypingPlan>,
+}
+
+/// One typed event of the sequenced room live stream (`GET /api/live?v=2..=5`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoomStreamEvent {
     /// Full live snapshot (`event: snapshot`).
@@ -657,6 +745,8 @@ pub enum RoomStreamEvent {
     Plan(LivePlanEvent),
     /// Live helper subagents telemetry update (`event: subagent`, `?v=3`).
     Subagent(LiveSubagentEvent),
+    /// Lightweight typing heartbeat / phase transition (`event: typing`, `?v=5` / `?delivery=buffered`).
+    Typing(LiveTypingEvent),
     /// Committed room chat message (`event: chat_message`).
     Message(Box<LiveMessageEvent>),
     /// End of a turn (`event: turn_end`).
@@ -674,10 +764,14 @@ pub struct RoomQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(dive))]
     pub room: Option<RoomId>,
-    /// Live stream protocol version (`2` or `3` for sequenced events; none for v1).
+    /// Live stream protocol version (`2..=4` streaming, `5` buffered by default; none for v1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub v: Option<u8>,
+    /// Optional reply delivery mode override (`streaming` or `buffered`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub delivery: Option<LiveDeliveryMode>,
 }
 
 impl RoomQuery {
@@ -687,6 +781,7 @@ impl RoomQuery {
         Self {
             room: Some(room),
             v: None,
+            delivery: None,
         }
     }
 
@@ -697,7 +792,14 @@ impl RoomQuery {
         self
     }
 
-    /// The query string, without the `?`: `room=2`, `room=2&v=2`, or empty for Main by default.
+    /// Sets the live stream reply delivery mode (`delivery`).
+    #[must_use]
+    pub const fn with_delivery(mut self, delivery: LiveDeliveryMode) -> Self {
+        self.delivery = Some(delivery);
+        self
+    }
+
+    /// The query string, without the `?`: `room=2`, `room=2&v=5&delivery=buffered`, or empty for Main by default.
     #[must_use]
     pub fn to_query(&self) -> String {
         let mut parts = Vec::new();
@@ -706,6 +808,9 @@ impl RoomQuery {
         }
         if let Some(v) = self.v {
             parts.push(format!("v={v}"));
+        }
+        if let Some(delivery) = self.delivery {
+            parts.push(format!("delivery={}", delivery.as_str()));
         }
         parts.join("&")
     }
@@ -962,5 +1067,48 @@ mod tests {
         let bare: LiveSnapshot = serde_json::from_str(r#"{"seq":1,"live":null}"#).unwrap();
         assert_eq!(bare.lanes, Vec::new());
         assert!(!serde_json::to_string(&bare).unwrap().contains("lanes"));
+    }
+
+    #[test]
+    fn typing_event_and_v5_delivery_query_round_trip() {
+        assert_eq!(
+            RoomQuery::new(RoomId::new(2))
+                .with_version(LIVE_STREAM_V5)
+                .with_delivery(LiveDeliveryMode::Buffered)
+                .to_query(),
+            "room=2&v=5&delivery=buffered"
+        );
+        assert_eq!(
+            LiveDeliveryMode::parse("BUFFERED"),
+            Some(LiveDeliveryMode::Buffered)
+        );
+        assert_eq!(
+            LiveDeliveryMode::parse("streaming"),
+            Some(LiveDeliveryMode::Streaming)
+        );
+        assert_eq!(LiveDeliveryMode::parse("bogus"), None);
+
+        let typing = LiveTypingEvent {
+            turn: 11,
+            seq: 24,
+            agent_id: "designer".to_owned(),
+            agent_name: "Designer".to_owned(),
+            state: LiveTypingState::Composing,
+            hint: Some("Checking layout".to_owned()),
+            started_at: Timestamp::from("2026-12-23T12:00:00Z".to_owned()),
+            plan: Some(LiveTypingPlan { done: 2, total: 4 }),
+        };
+        let json = serde_json::to_string(&typing).unwrap();
+        assert!(json.contains(r#""agentId":"designer""#), "{json}");
+        assert!(json.contains(r#""agentName":"Designer""#), "{json}");
+        assert!(
+            json.contains(r#""startedAt":"2026-12-23T12:00:00Z""#),
+            "{json}"
+        );
+        assert!(json.contains(r#""plan":{"done":2,"total":4}"#), "{json}");
+        assert_eq!(
+            serde_json::from_str::<LiveTypingEvent>(&json).unwrap(),
+            typing
+        );
     }
 }

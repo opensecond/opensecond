@@ -1069,6 +1069,9 @@ pub struct LiveWorkProjection {
     pub status_label: String,
     /// Concise single-line status summary for lists and rows.
     pub status_summary: String,
+    /// Extended quiet thread phase metadata (`Running`, `Waiting for you`, `In CI · n/m`,
+    /// `Merging…`, `Blocked`, etc.).
+    pub phase: crate::thread_phase::ThreadPhaseMeta,
 }
 
 /// Inputs describing a task when calling [`project_task`].
@@ -1134,6 +1137,10 @@ pub struct TaskProjectionInput<'a> {
     pub since: Option<Timestamp>,
     /// Last modification timestamp.
     pub updated: Timestamp,
+    /// Whether the task is explicitly blocked (e.g. failed last turn or active plan blocker).
+    pub blocked: bool,
+    /// What the latest turn status line says it waits on (e.g. `"CI 5/7"`, `"the merge queue"`).
+    pub waiting_on: Option<&'a str>,
 }
 
 /// Inputs describing a bounded Thread room (with optional Work facet and/or execution lease)
@@ -1679,6 +1686,18 @@ pub fn project_task(
         plan_complete,
         failed_live,
     );
+    let phase =
+        crate::thread_phase::classify_thread_phase(&crate::thread_phase::ThreadPhaseInput {
+            thread_state,
+            thread_status,
+            live_state: input.live_state,
+            archived: input.archived,
+            plan_complete,
+            blocked: input.blocked,
+            waiting_on: input.waiting_on,
+            doing: input.doing,
+            plan_step: input.plan_step,
+        });
 
     LiveWorkProjection {
         work_state: contract.state,
@@ -1692,6 +1711,7 @@ pub fn project_task(
         drawer_lead: visibility.drawer_lead.map(|lead| lead.as_str().to_owned()),
         status_label: status_label.to_owned(),
         status_summary,
+        phase,
     }
 }
 
@@ -1864,6 +1884,19 @@ pub fn project_session(
         input.doing,
     );
 
+    let phase =
+        crate::thread_phase::classify_thread_phase(&crate::thread_phase::ThreadPhaseInput {
+            thread_state,
+            thread_status,
+            live_state: Some(&status),
+            archived: false,
+            plan_complete: false,
+            blocked: false,
+            waiting_on: None,
+            doing: input.doing,
+            plan_step: None,
+        });
+
     LiveWorkProjection {
         work_state: contract.state,
         execution_state,
@@ -1876,6 +1909,7 @@ pub fn project_session(
         drawer_lead: visibility.drawer_lead.map(|lead| lead.as_str().to_owned()),
         status_label: status_label.to_owned(),
         status_summary,
+        phase,
     }
 }
 
@@ -1925,6 +1959,7 @@ fn merge_thread_with_session(
             drawer_lead: session_proj.drawer_lead.or(base.drawer_lead),
             status_label: session_proj.status_label,
             status_summary: session_proj.status_summary,
+            phase: session_proj.phase,
         };
     }
     if session_live && base.thread_state != ThreadState::Running {
@@ -1951,6 +1986,7 @@ fn merge_thread_with_session(
             drawer_lead: base.drawer_lead,
             status_label: session_proj.status_label,
             status_summary: session_proj.status_summary,
+            phase: session_proj.phase,
         };
     }
     if base.thread_state == ThreadState::Running
@@ -2045,6 +2081,21 @@ pub fn project_thread(
         } else if input.has_tool_step && sess_proj.thread_state == ThreadState::Running {
             sess_proj.execution_activity = ExecutionActivity::RunningTools;
         }
+        sess_proj.phase =
+            crate::thread_phase::classify_thread_phase(&crate::thread_phase::ThreadPhaseInput {
+                thread_state: sess_proj.thread_state,
+                thread_status: sess_proj.thread_status,
+                live_state: input
+                    .room_busy
+                    .then_some("running")
+                    .or(Some(session_input.status)),
+                archived: input.archived,
+                plan_complete: false,
+                blocked: false,
+                waiting_on: None,
+                doing: input.doing.or(session_input.doing),
+                plan_step: None,
+            });
         return sess_proj;
     }
 
@@ -2132,6 +2183,19 @@ pub fn project_thread(
         input.doing,
     );
 
+    let phase =
+        crate::thread_phase::classify_thread_phase(&crate::thread_phase::ThreadPhaseInput {
+            thread_state,
+            thread_status,
+            live_state: input.room_busy.then_some("running"),
+            archived: input.archived,
+            plan_complete: false,
+            blocked: false,
+            waiting_on: None,
+            doing: input.doing,
+            plan_step: None,
+        });
+
     LiveWorkProjection {
         work_state: contract.state,
         execution_state,
@@ -2144,6 +2208,7 @@ pub fn project_thread(
         drawer_lead: visibility.drawer_lead.map(|lead| lead.as_str().to_owned()),
         status_label: status_label.to_owned(),
         status_summary,
+        phase,
     }
 }
 
@@ -2244,6 +2309,8 @@ pub fn project_execution(
             done_at: ctx.done_at,
             since: exec.since,
             updated: exec.updated,
+            blocked: false,
+            waiting_on: None,
         };
         return project_task(tree, &input, now);
     }
@@ -2320,6 +2387,8 @@ mod tests {
             done_at: None,
             since: None,
             updated: at(60),
+            blocked: false,
+            waiting_on: None,
         }
     }
 
@@ -2752,6 +2821,8 @@ mod tests {
                                             done_at,
                                             since: Some(at(90)),
                                             updated: at(95),
+                                            blocked: false,
+                                            waiting_on: None,
                                         };
                                         assert_projection_invariants(&tree, &input, now);
                                     }

@@ -441,3 +441,143 @@ async fn v3_stream_emits_plan_groups_and_subagents_while_v2_skips_v3_frames() {
     assert!(!v2_events.iter().any(|e| e == "plan"), "{v2_events:?}");
     assert!(!v2_events.iter().any(|e| e == "subagent"), "{v2_events:?}");
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end test verifying concurrent v4, v5, and buffered delivery streams"
+)]
+async fn v4_stream_remains_backwards_compatible_with_deltas_and_buffered_modes_work_concurrently() {
+    use opensecond_api::live::{LiveDelta, LiveTypingEvent, LiveTypingState, TurnEndReason};
+    use opensecond_api::time::Timestamp;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let mut v4 = open(&app, Call::get("/api/live?v=4").token(&session)).await;
+    let mut v5 = open(&app, Call::get("/api/live?v=5").token(&session)).await;
+    let mut v4_buf = open(
+        &app,
+        Call::get("/api/live?v=4&delivery=buffered").token(&session),
+    )
+    .await;
+
+    assert_eq!(v4.next_named().await.0.as_deref(), Some("snapshot"));
+    assert_eq!(v5.next_named().await.0.as_deref(), Some("snapshot"));
+    assert_eq!(v4_buf.next_named().await.0.as_deref(), Some("snapshot"));
+
+    let hub = app.state.live();
+    let room = RoomId::MAIN;
+    let started = Timestamp::from("2026-12-23T12:00:00Z".to_owned());
+    let turn = hub.begin_turn(room, started, Some("Thinking…".to_owned()));
+    hub.push_doing(room, "Checking calendar".to_owned());
+    hub.push_delta(room, true, "Final ");
+    hub.push_delta(room, false, "answer");
+    hub.push_think(room, true, "Weighing options", Some("Plan".to_owned()));
+    hub.push_message(
+        room,
+        Some(turn),
+        opensecond_api::chat::ChatMessage {
+            id: opensecond_api::ids::MessageId::new(1),
+            mine: false,
+            event: false,
+            text: "Final answer".to_owned(),
+            time: "now".to_owned(),
+            at: Timestamp::from("2026-12-23T12:00:01Z".to_owned()),
+            files: Vec::new(),
+            reply: None,
+            quotes: Vec::new(),
+            refs: Vec::new(),
+            trace: None,
+            threads: Vec::new(),
+            rollup: None,
+            pinned: false,
+            proposals: Vec::new(),
+            suggested_replies: Vec::new(),
+            author_agent_id: None,
+            blocks: Vec::new(),
+        },
+    );
+    hub.end_turn(room, Some(turn), TurnEndReason::Replied, None);
+
+    let mut v4_saw_delta = false;
+    let mut v4_saw_think = false;
+    loop {
+        let (name, data) = v4.next_named().await;
+        match name.as_deref() {
+            Some("delta") => {
+                let d: LiveDelta = serde_json::from_str(&data).unwrap();
+                assert_ne!(d.text, "");
+                v4_saw_delta = true;
+            }
+            Some("think") => v4_saw_think = true,
+            Some("turn_end") => break,
+            _ => {}
+        }
+    }
+    assert!(v4_saw_delta && v4_saw_think);
+
+    for (label, stream) in [("v5", &mut v5), ("v4_buffered", &mut v4_buf)] {
+        let mut saw_typing_states = Vec::new();
+        let mut saw_message = false;
+        let mut saw_end = false;
+        while !saw_end {
+            let (name, data) = stream.next_named().await;
+            match name.as_deref() {
+                Some("delta" | "think") => {
+                    panic!("{label} must suppress incremental {name:?} frames: {data}");
+                }
+                Some("typing") => {
+                    let ev: LiveTypingEvent = serde_json::from_str(&data).unwrap();
+                    assert_eq!(ev.started_at.as_str(), "2026-12-23T12:00:00Z");
+                    saw_typing_states.push(ev.state);
+                }
+                Some("chat_message") => saw_message = true,
+                Some("turn_end") => saw_end = true,
+                _ => {}
+            }
+        }
+        assert!(saw_message, "{label} missing chat_message");
+        assert!(
+            saw_typing_states.contains(&LiveTypingState::Thinking),
+            "{label} missing thinking: {saw_typing_states:?}"
+        );
+        assert!(
+            saw_typing_states.contains(&LiveTypingState::Tooling),
+            "{label} missing tooling: {saw_typing_states:?}"
+        );
+        assert!(
+            saw_typing_states.contains(&LiveTypingState::Composing),
+            "{label} missing composing: {saw_typing_states:?}"
+        );
+        assert_eq!(
+            saw_typing_states.last(),
+            Some(&LiveTypingState::Idle),
+            "{label} must settle to idle: {saw_typing_states:?}"
+        );
+    }
+
+    // Stopped & failed turns also settle cleanly to typing idle.
+    for reason in [TurnEndReason::Stopped, TurnEndReason::Failed] {
+        let t = hub.begin_turn(
+            room,
+            Timestamp::from("2026-12-23T12:01:00Z".to_owned()),
+            None,
+        );
+        hub.end_turn(room, Some(t), reason.clone(), None);
+        let mut saw_idle = false;
+        loop {
+            let (name, data) = v5.next_named().await;
+            match name.as_deref() {
+                Some("typing") => {
+                    let ev: LiveTypingEvent = serde_json::from_str(&data).unwrap();
+                    if ev.turn == t && ev.state == LiveTypingState::Idle {
+                        saw_idle = true;
+                    }
+                }
+                Some("turn_end") => break,
+                _ => {}
+            }
+        }
+        assert!(saw_idle, "missing idle frame for {reason:?}");
+    }
+}

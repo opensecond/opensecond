@@ -346,6 +346,12 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
             .clone()
             .keep_sending(state.stopping().clone()),
     );
+    let needs_you_digest = tokio::spawn(
+        services::needs_you_digest::NeedsYouDigestService::from_state(&state).keep_ticking(
+            services::needs_you_digest::DIGEST_TICK,
+            state.stopping().clone(),
+        ),
+    );
     let runner_reconnect = {
         let state = state.clone();
         let stop = state.stopping().clone();
@@ -463,6 +469,7 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
         task.abort();
     }
     live_activities.abort();
+    needs_you_digest.abort();
     if let Some(task) = keeping_folder {
         task.abort();
     }

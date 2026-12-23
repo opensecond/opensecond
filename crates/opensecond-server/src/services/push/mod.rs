@@ -21,7 +21,9 @@ use futures_util::future::BoxFuture;
 use opensecond_api::push::PushRegistration;
 use opensecond_core::live_activity::LiveActivityPush;
 use opensecond_core::push::{Alert, ApnsDevice, ApnsEnv, ApnsToken, FcmToken, PushTokenError};
-use opensecond_core::room_notifications::{NotificationImportance, RoomNotificationPrefs};
+use opensecond_core::room_notifications::{
+    NotificationImportance, NotificationPriority, NotificationSound, RoomNotificationPrefs,
+};
 use opensecond_core::{Clock, DeviceId, RoomId};
 use opensecond_db::{
     DbError, FamilyStore, PushStore, RoomNotificationStore, RoomStore, SettingStore,
@@ -345,6 +347,44 @@ impl PushService {
         let Some(alert) =
             Alert::for_room_event(&prefs, importance, room, name.as_deref(), title, body, now)
         else {
+            return PushReport::default();
+        };
+        self.push(&alert).await
+    }
+
+    /// Sends a Needs You alert using explicit urgency-tier `priority` and `sound`, while still
+    /// enforcing per-room mute/DND and preview redaction preferences.
+    pub async fn notify_needs_you(
+        &self,
+        room: RoomId,
+        title: &str,
+        body: &str,
+        priority: NotificationPriority,
+        sound: NotificationSound,
+    ) -> PushReport {
+        let prefs = self.room_prefs(room).await;
+        let now = self.clock.now();
+        if !prefs.allows(NotificationImportance::Important, now) {
+            tracing::debug!(%room, "no needs-you alert: suppressed by room notification preferences");
+            return PushReport::default();
+        }
+        let name = match self.rooms.get(room).await {
+            Ok(found) => found.map(|room| room.name),
+            Err(error) => {
+                tracing::warn!(%room, %error, "no room name for the push");
+                None
+            }
+        };
+        let Some(alert) = Alert::for_needs_you(
+            &prefs,
+            room,
+            name.as_deref(),
+            title,
+            body,
+            priority,
+            sound,
+            now,
+        ) else {
             return PushReport::default();
         };
         self.push(&alert).await

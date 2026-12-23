@@ -229,6 +229,28 @@ pub fn working(issues: &[Issue], threads: &[api::threads::CodingThread]) -> Vec<
                     decide_by: deadline,
                     hard_by: t.hard_deadline,
                 }),
+                urgency: t
+                    .decision
+                    .as_ref()
+                    .and_then(|d| d.urgency.clone())
+                    .or_else(|| {
+                        Some(crate::services::needs_you_digest::urgency_to_api(
+                            opensecond_core::needs_you::classify_ask_urgency(
+                                opensecond_core::needs_you::AskUrgencyInput {
+                                    kind: t
+                                        .decision
+                                        .as_ref()
+                                        .and_then(|d| d.kind.as_ref())
+                                        .map(AskKind::as_str),
+                                    priority: t.priority,
+                                    hard_deadline: t.hard_deadline,
+                                    decide_by_days: None,
+                                    blocks_active_work: assistant,
+                                    paused: false,
+                                },
+                            ),
+                        ))
+                    }),
             }),
             paused: false,
         });
@@ -273,6 +295,7 @@ pub fn working(issues: &[Issue], threads: &[api::threads::CodingThread]) -> Vec<
                 asked: Some(th.updated_at.clone()),
                 checked: Some(th.updated_at.clone()),
                 deadline: None,
+                urgency: Some(api::needs_you::UrgencyTier::Soon),
             }),
             paused: false,
         });

@@ -13,9 +13,11 @@ use opensecond_api::approvals::{APPROVALS_EVENT, ApprovalsEvent};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::goals::GOALS_EVENT;
 use opensecond_api::live::{
-    DELTA_EVENT, LIVE_STREAM_V2, LIVE_STREAM_V3, LIVE_STREAM_V4, Live, LiveDelta, LiveEvent,
-    LiveSnapshot, LiveThink, MESSAGE_EVENT, PING_INTERVAL_SECS, PLAN_EVENT, QUEUE_EVENT, RoomQuery,
-    RoomStreamEvent, SNAPSHOT_EVENT, STEP_EVENT, SUBAGENT_EVENT, THINK_EVENT, TURN_END_EVENT,
+    DELTA_EVENT, LIVE_STREAM_V3, LIVE_STREAM_V4, Live, LiveDelta, LiveEvent, LivePlanStatus,
+    LiveSnapshot, LiveStepEvent, LiveStepStatus, LiveSubagentStatus, LiveThink, LiveTypingEvent,
+    LiveTypingPlan, LiveTypingState, MESSAGE_EVENT, PING_INTERVAL_SECS, PLAN_EVENT, QUEUE_EVENT,
+    RoomQuery, RoomStreamEvent, SNAPSHOT_EVENT, STEP_EVENT, SUBAGENT_EVENT, THINK_EVENT,
+    TURN_END_EVENT, TYPING_EVENT,
 };
 use opensecond_api::onboarding::ONBOARDING_CHANGED_EVENT;
 use opensecond_api::provisioning::PROVISIONING_EVENT;
@@ -23,7 +25,11 @@ use opensecond_api::room_context::{ROOM_CONTEXT_EVENT, RoomContextEvent};
 use opensecond_api::room_notifications::{ROOM_NOTIFICATIONS_EVENT, RoomNotificationsEvent};
 use opensecond_api::rooms::{ROOMS_EVENT, RoomsEvent};
 use opensecond_api::task_live::{TASK_LIVE_EVENT, TaskLiveEvent};
-use opensecond_core::RoomId;
+use opensecond_core::live_delivery::{
+    BufferedRelayTracker, DeliveryMode, SeedTurn, TypingFrame, TypingPlanProgress,
+    resolve_live_stream,
+};
+use opensecond_core::{Clock as _, RoomId};
 use serde::Deserialize;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio_util::sync::CancellationToken;
@@ -41,23 +47,32 @@ const NO_BUFFERING: (HeaderName, &str) = (HeaderName::from_static("x-accel-buffe
 const COALESCE_WINDOW: Duration = Duration::from_millis(30);
 
 #[derive(Debug, Default, Deserialize)]
-struct VersionParam {
+struct StreamQueryParams {
     v: Option<u8>,
+    delivery: Option<String>,
 }
 
-/// Optional `?v=` query parameter, ignoring malformed values like `RoomParam` does.
+/// Optional `?v=` and `?delivery=` query parameters, ignoring malformed values like `RoomParam` does.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct LiveVersion(Option<u8>);
+pub(super) struct LiveStreamParams {
+    v: Option<u8>,
+    delivery: Option<DeliveryMode>,
+}
 
-impl<S: Send + Sync> FromRequestParts<S> for LiveVersion {
+impl<S: Send + Sync> FromRequestParts<S> for LiveStreamParams {
     type Rejection = Infallible;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let v = Query::<VersionParam>::from_request_parts(parts, state)
+        let params = Query::<StreamQueryParams>::from_request_parts(parts, state)
             .await
             .ok()
-            .and_then(|Query(p)| p.v);
-        Ok(Self(v))
+            .map(|Query(p)| p);
+        let v = params.as_ref().and_then(|p| p.v);
+        let delivery = params
+            .as_ref()
+            .and_then(|p| p.delivery.as_deref())
+            .and_then(DeliveryMode::parse);
+        Ok(Self { v, delivery })
     }
 }
 
@@ -110,20 +125,35 @@ pub(super) async fn live(
     State(app): State<AppState>,
     Viewer(viewer): Viewer,
     RoomParam(asked): RoomParam,
-    LiveVersion(v): LiveVersion,
+    params: LiveStreamParams,
 ) -> Result<impl IntoResponse, ApiError> {
     let room = app.state().resolve(asked).await?;
     let live_stream: std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> =
-        match v {
-            Some(version @ (LIVE_STREAM_V2 | LIVE_STREAM_V3 | LIVE_STREAM_V4)) => {
-                Box::pin(events_sequenced(
+        match resolve_live_stream(params.v, params.delivery) {
+            Some(resolved) if resolved.buffered => {
+                let default_agent_name = app
+                    .ember_name()
+                    .name()
+                    .await
+                    .ok()
+                    .map(|page| page.name)
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| "OpenSecond".to_owned());
+                Box::pin(events_buffered(
                     app.live().clone(),
                     room,
                     app.stopping().clone(),
-                    StreamVersion(version),
+                    StreamVersion(resolved.version),
+                    default_agent_name,
                 ))
             }
-            _ => Box::pin(events(app.live().subscribe(room), app.stopping().clone())),
+            Some(resolved) => Box::pin(events_sequenced(
+                app.live().clone(),
+                room,
+                app.stopping().clone(),
+                StreamVersion(resolved.version),
+            )),
+            None => Box::pin(events(app.live().subscribe(room), app.stopping().clone())),
         };
     let live_and_approvals = futures_util::stream::select(
         live_stream,
@@ -407,12 +437,433 @@ fn stream_event(event: &RoomStreamEvent) -> Event {
         RoomStreamEvent::Step(step) => (STEP_EVENT, serde_json::to_string(step)),
         RoomStreamEvent::Plan(plan) => (PLAN_EVENT, serde_json::to_string(plan)),
         RoomStreamEvent::Subagent(sub) => (SUBAGENT_EVENT, serde_json::to_string(sub)),
+        RoomStreamEvent::Typing(typing) => (TYPING_EVENT, serde_json::to_string(typing)),
         RoomStreamEvent::Message(msg) => (MESSAGE_EVENT, serde_json::to_string(msg)),
         RoomStreamEvent::TurnEnd(end) => (TURN_END_EVENT, serde_json::to_string(end)),
         RoomStreamEvent::Queue(queue) => (QUEUE_EVENT, serde_json::to_string(queue)),
     };
     let payload = json.unwrap_or_else(|_| "null".to_owned());
     Event::default().event(name).data(payload)
+}
+
+/// Buffered room events (`?delivery=buffered` or `?v=5`): suppresses incremental `delta` and
+/// `think` chunks, emits lightweight `event: typing` frames on phase transitions and every 4s,
+/// debounces `event: step` updates to 500ms, and emits the complete `chat_message` + `turn_end`.
+pub(super) fn events_buffered(
+    hub: LiveHub,
+    room: RoomId,
+    stopping: CancellationToken,
+    version: StreamVersion,
+    default_agent_name: String,
+) -> impl Stream<Item = Result<Event, Infallible>> {
+    let (tx, rx) = mpsc::channel::<Event>(128);
+    let subscribed = hub.subscribe_v2(room);
+    tokio::spawn(relay_buffered(
+        hub,
+        room,
+        stopping,
+        tx,
+        version,
+        default_agent_name,
+        subscribed,
+    ));
+    futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|event| (Ok(event), rx))
+    })
+}
+
+fn typing_frame_to_api(frame: TypingFrame) -> LiveTypingEvent {
+    LiveTypingEvent {
+        turn: frame.turn,
+        seq: frame.seq,
+        agent_id: frame.agent_id,
+        agent_name: frame.agent_name,
+        state: LiveTypingState::from(frame.state.as_str()),
+        hint: frame.hint,
+        started_at: opensecond_api::time::Timestamp::from(frame.started_at),
+        plan: frame.plan.map(|p| LiveTypingPlan {
+            done: p.done,
+            total: p.total,
+        }),
+    }
+}
+
+fn plan_progress(items: &[opensecond_api::live::LivePlanItem]) -> Option<TypingPlanProgress> {
+    let mut done = 0_u32;
+    let mut total = 0_u32;
+    for item in items {
+        if item.status == LivePlanStatus::Skipped {
+            continue;
+        }
+        total = total.saturating_add(1);
+        if item.status == LivePlanStatus::Done {
+            done = done.saturating_add(1);
+        }
+    }
+    (total > 0).then_some(TypingPlanProgress { done, total })
+}
+
+fn scrub_live_for_buffered(live: &mut Live) {
+    live.text.clear();
+    live.thinking = None;
+    live.thinking_heading = None;
+}
+
+fn scrub_snapshot_and_seed(
+    mut snap: LiveSnapshot,
+    version: StreamVersion,
+    tracker: &mut BufferedRelayTracker,
+    now_ms: u64,
+) -> (LiveSnapshot, Vec<TypingFrame>) {
+    if !version.lanes() {
+        snap.lanes.clear();
+    }
+    let mut seeds = Vec::new();
+    let seq = snap.seq;
+    if let Some(live) = snap.live.as_ref()
+        && let Some(turn) = live.turn
+    {
+        let has_running_tool = live
+            .steps
+            .iter()
+            .any(|s| s.status == LiveStepStatus::Running)
+            || live
+                .subagents
+                .iter()
+                .any(|s| s.status == LiveSubagentStatus::Running);
+        seeds.push(SeedTurn {
+            turn,
+            seq,
+            agent_id: live.agent_id.as_deref(),
+            agent_name: live.agent_name.as_deref(),
+            started_at: live
+                .started_at
+                .as_ref()
+                .map(opensecond_api::time::Timestamp::as_str),
+            doing: live.doing.as_deref(),
+            has_text: !live.text.is_empty(),
+            has_running_tool,
+            plan: plan_progress(&live.plan),
+        });
+    }
+    for lane in &snap.lanes {
+        if let Some(turn) = lane.turn {
+            let has_running_tool = lane
+                .steps
+                .iter()
+                .any(|s| s.status == LiveStepStatus::Running)
+                || lane
+                    .subagents
+                    .iter()
+                    .any(|s| s.status == LiveSubagentStatus::Running);
+            seeds.push(SeedTurn {
+                turn,
+                seq,
+                agent_id: lane.agent_id.as_deref(),
+                agent_name: lane.agent_name.as_deref(),
+                started_at: lane
+                    .started_at
+                    .as_ref()
+                    .map(opensecond_api::time::Timestamp::as_str),
+                doing: lane.doing.as_deref(),
+                has_text: !lane.text.is_empty(),
+                has_running_tool,
+                plan: plan_progress(&lane.plan),
+            });
+        }
+    }
+    let frames = tracker.sync_snapshot(&seeds, now_ms);
+    if let Some(live) = snap.live.as_mut() {
+        scrub_live_for_buffered(live);
+    }
+    for lane in &mut snap.lanes {
+        scrub_live_for_buffered(lane);
+    }
+    (snap, frames)
+}
+
+async fn emit_typing(tx: &mpsc::Sender<Event>, frame: TypingFrame) -> bool {
+    tx.send(stream_event(&RoomStreamEvent::Typing(typing_frame_to_api(
+        frame,
+    ))))
+    .await
+    .is_ok()
+}
+
+fn elapsed_ms(origin: tokio::time::Instant) -> u64 {
+    u64::try_from(origin.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+async fn relay_buffered(
+    hub: LiveHub,
+    room: RoomId,
+    stopping: CancellationToken,
+    tx: mpsc::Sender<Event>,
+    version: StreamVersion,
+    default_agent_name: String,
+    (initial, mut bcast): (LiveSnapshot, broadcast::Receiver<Streamed>),
+) {
+    let origin = tokio::time::Instant::now();
+    let mut tracker = BufferedRelayTracker::new("main", default_agent_name);
+    let mut pending_steps = std::collections::BTreeMap::<u64, LiveStepEvent>::new();
+    let (snap, typing_frames) = scrub_snapshot_and_seed(initial, version, &mut tracker, 0);
+    if tx
+        .send(stream_event(&RoomStreamEvent::Snapshot(Box::new(snap))))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    for frame in typing_frames {
+        if !emit_typing(&tx, frame).await {
+            return;
+        }
+    }
+    loop {
+        let next_deadline = tracker
+            .next_deadline_ms()
+            .map(|ms| origin + Duration::from_millis(ms));
+        tokio::select! {
+            () = tx.closed() => break,
+            () = stopping.cancelled() => {
+                for (_, step) in std::mem::take(&mut pending_steps) {
+                    drop(tx.send(stream_event(&RoomStreamEvent::Step(step))).await);
+                }
+                break;
+            }
+            () = async {
+                if let Some(at) = next_deadline {
+                    tokio::time::sleep_until(at).await;
+                }
+            }, if next_deadline.is_some() => {
+                let now_ms = elapsed_ms(origin);
+                for turn in tracker.take_due_steps(now_ms) {
+                    if let Some(step) = pending_steps.remove(&turn)
+                        && tx.send(stream_event(&RoomStreamEvent::Step(step))).await.is_err()
+                    {
+                        return;
+                    }
+                }
+                for frame in tracker.take_due_heartbeats(now_ms) {
+                    if !emit_typing(&tx, frame).await {
+                        return;
+                    }
+                }
+            }
+            recv = bcast.recv() => {
+                let now_ms = elapsed_ms(origin);
+                if !handle_buffered_recv(
+                    recv,
+                    &hub,
+                    room,
+                    &tx,
+                    &mut tracker,
+                    &mut pending_steps,
+                    &mut bcast,
+                    version,
+                    now_ms,
+                )
+                .await
+                {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "sequential buffered relay loop state for typing transitions, step debounce, and lag recovery"
+)]
+async fn handle_buffered_recv(
+    recv: Result<Streamed, broadcast::error::RecvError>,
+    hub: &LiveHub,
+    room: RoomId,
+    tx: &mpsc::Sender<Event>,
+    tracker: &mut BufferedRelayTracker,
+    pending_steps: &mut std::collections::BTreeMap<u64, LiveStepEvent>,
+    bcast: &mut broadcast::Receiver<Streamed>,
+    version: StreamVersion,
+    now_ms: u64,
+) -> bool {
+    let fallback_started_at = opensecond_core::SystemClock.now().to_string();
+    let event = match recv {
+        Ok(Streamed { lane: true, .. }) if !version.lanes() => return true,
+        Ok(Streamed { event, .. }) => event,
+        Err(broadcast::error::RecvError::Lagged(_)) => {
+            pending_steps.clear();
+            let (snap, fresh) = hub.subscribe_v2(room);
+            *bcast = fresh;
+            let (scrubbed, frames) = scrub_snapshot_and_seed(snap, version, tracker, now_ms);
+            if tx
+                .send(stream_event(&RoomStreamEvent::Snapshot(Box::new(scrubbed))))
+                .await
+                .is_err()
+            {
+                return false;
+            }
+            for frame in frames {
+                if !emit_typing(tx, frame).await {
+                    return false;
+                }
+            }
+            return true;
+        }
+        Err(broadcast::error::RecvError::Closed) => {
+            for (_, step) in std::mem::take(pending_steps) {
+                drop(tx.send(stream_event(&RoomStreamEvent::Step(step))).await);
+            }
+            return false;
+        }
+    };
+    match event {
+        RoomStreamEvent::Snapshot(snap) => {
+            pending_steps.clear();
+            let (scrubbed, frames) = scrub_snapshot_and_seed(*snap, version, tracker, now_ms);
+            if tx
+                .send(stream_event(&RoomStreamEvent::Snapshot(Box::new(scrubbed))))
+                .await
+                .is_err()
+            {
+                return false;
+            }
+            for frame in frames {
+                if !emit_typing(tx, frame).await {
+                    return false;
+                }
+            }
+            true
+        }
+        RoomStreamEvent::Delta(delta) => {
+            if let Some(frame) = tracker.on_delta(
+                delta.turn,
+                delta.seq,
+                delta.agent_id.as_deref(),
+                delta.agent_name.as_deref(),
+                &fallback_started_at,
+                now_ms,
+            ) {
+                return emit_typing(tx, frame).await;
+            }
+            true
+        }
+        RoomStreamEvent::Think(think) => {
+            if let Some(frame) = tracker.on_think(
+                think.turn,
+                think.seq,
+                think.agent_id.as_deref(),
+                think.agent_name.as_deref(),
+                &fallback_started_at,
+                now_ms,
+            ) {
+                return emit_typing(tx, frame).await;
+            }
+            true
+        }
+        RoomStreamEvent::Step(step) => {
+            let has_running_tool = step
+                .steps
+                .iter()
+                .any(|s| s.status == LiveStepStatus::Running);
+            let typing = tracker.on_step(
+                step.turn,
+                step.seq,
+                step.agent_id.as_deref(),
+                step.agent_name.as_deref(),
+                step.doing.as_deref(),
+                has_running_tool,
+                &fallback_started_at,
+                now_ms,
+            );
+            pending_steps.insert(step.turn, step);
+            if let Some(frame) = typing {
+                return emit_typing(tx, frame).await;
+            }
+            true
+        }
+        RoomStreamEvent::Plan(plan) => {
+            tracker.on_plan(
+                plan.turn,
+                plan.seq,
+                plan.agent_id.as_deref(),
+                plan.agent_name.as_deref(),
+                plan_progress(&plan.items),
+                &fallback_started_at,
+                now_ms,
+            );
+            if version.v3() {
+                tx.send(stream_event(&RoomStreamEvent::Plan(plan)))
+                    .await
+                    .is_ok()
+            } else {
+                true
+            }
+        }
+        RoomStreamEvent::Subagent(sub) => {
+            let any_running = sub
+                .subagents
+                .iter()
+                .any(|s| s.status == LiveSubagentStatus::Running);
+            let typing = tracker.on_subagent(
+                sub.turn,
+                sub.seq,
+                sub.agent_id.as_deref(),
+                sub.agent_name.as_deref(),
+                any_running,
+                &fallback_started_at,
+                now_ms,
+            );
+            if let Some(frame) = typing
+                && !emit_typing(tx, frame).await
+            {
+                return false;
+            }
+            if version.v3() {
+                tx.send(stream_event(&RoomStreamEvent::Subagent(sub)))
+                    .await
+                    .is_ok()
+            } else {
+                true
+            }
+        }
+        RoomStreamEvent::Typing(typing) => tx
+            .send(stream_event(&RoomStreamEvent::Typing(typing)))
+            .await
+            .is_ok(),
+        RoomStreamEvent::Message(msg) => {
+            if let Some(turn) = msg.turn {
+                tracker.clear_pending_step(turn);
+                if let Some(step) = pending_steps.remove(&turn)
+                    && tx
+                        .send(stream_event(&RoomStreamEvent::Step(step)))
+                        .await
+                        .is_err()
+                {
+                    return false;
+                }
+            }
+            tx.send(stream_event(&RoomStreamEvent::Message(msg)))
+                .await
+                .is_ok()
+        }
+        RoomStreamEvent::TurnEnd(end) => {
+            pending_steps.remove(&end.turn);
+            if let Some(idle) = tracker.end_turn(end.turn, end.seq)
+                && !emit_typing(tx, idle).await
+            {
+                return false;
+            }
+            tx.send(stream_event(&RoomStreamEvent::TurnEnd(end)))
+                .await
+                .is_ok()
+        }
+        RoomStreamEvent::Queue(queue) => tx
+            .send(stream_event(&RoomStreamEvent::Queue(queue)))
+            .await
+            .is_ok(),
+    }
 }
 
 /// The receiver's current value, then each change, until the channel closes or `stopping` is
@@ -590,5 +1041,89 @@ mod tests {
             let event = tokio::time::timeout(Duration::from_secs(2), stream.next()).await;
             assert!(event.expect(what).is_some(), "{what}");
         }
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn buffered_relay_emits_4s_heartbeats_and_debounces_steps_to_500ms() {
+        let hub = LiveHub::default();
+        let room = RoomId::new(7);
+        let (tx, mut rx) = mpsc::channel::<Event>(32);
+        let subscribed = hub.subscribe_v2(room);
+        let stop = CancellationToken::new();
+        let handle = tokio::spawn(relay_buffered(
+            hub.clone(),
+            room,
+            stop.clone(),
+            tx,
+            StreamVersion(opensecond_api::live::LIVE_STREAM_V5),
+            "Lead".to_owned(),
+            subscribed,
+        ));
+
+        let parse = |ev: Event| format!("{ev:?}");
+        // Initial snapshot.
+        let snap = parse(rx.recv().await.expect("snapshot"));
+        assert!(snap.contains("snapshot"), "{snap}");
+
+        let started = opensecond_api::time::Timestamp::from("2026-12-23T12:00:00Z".to_owned());
+        let turn = hub.begin_turn(room, started, Some("Thinking…".to_owned()));
+        // Snapshot + immediate typing (thinking).
+        assert!(parse(rx.recv().await.expect("turn snapshot")).contains("snapshot"));
+        let t1 = parse(rx.recv().await.expect("initial typing"));
+        assert!(t1.contains("typing") && t1.contains("thinking"), "{t1}");
+
+        // Two rapid steps within 500ms: first triggers phase transition -> tooling,
+        // neither emits a `step` event until 500ms elapses.
+        hub.push_doing(room, "Reading a.rs".to_owned());
+        let t2 = parse(rx.recv().await.expect("tooling typing"));
+        assert!(t2.contains("typing") && t2.contains("tooling"), "{t2}");
+
+        tokio::time::advance(Duration::from_millis(200)).await;
+        hub.push_doing(room, "Checking calendar".to_owned());
+        tokio::task::yield_now().await;
+        assert!(
+            rx.try_recv().is_err(),
+            "step must stay debounced under 500ms"
+        );
+
+        tokio::time::advance(Duration::from_millis(310)).await;
+        let debounced_step = parse(rx.recv().await.expect("debounced step"));
+        assert!(
+            debounced_step.contains("step") && debounced_step.contains("Checking calendar"),
+            "{debounced_step}"
+        );
+
+        // Text deltas are suppressed; first transitions to composing, second stays silent.
+        hub.push_delta(room, true, "Hello ");
+        let t3 = parse(rx.recv().await.expect("composing typing"));
+        assert!(t3.contains("typing") && t3.contains("composing"), "{t3}");
+        hub.push_delta(room, false, "world");
+        tokio::task::yield_now().await;
+        assert!(rx.try_recv().is_err(), "second delta must stay suppressed");
+
+        // Advance 4s: periodic typing heartbeat fires.
+        tokio::time::advance(Duration::from_secs(4)).await;
+        let beat = parse(rx.recv().await.expect("4s heartbeat"));
+        assert!(
+            beat.contains("typing")
+                && beat.contains("composing")
+                && beat.contains("Checking calendar"),
+            "{beat}"
+        );
+
+        // Turn end emits typing idle + turn_end.
+        hub.end_turn(
+            room,
+            Some(turn),
+            opensecond_api::live::TurnEndReason::Replied,
+            None,
+        );
+        let idle = parse(rx.recv().await.expect("idle typing"));
+        assert!(idle.contains("typing") && idle.contains("idle"), "{idle}");
+        let end = parse(rx.recv().await.expect("turn_end"));
+        assert!(end.contains("turn_end") && end.contains("replied"), "{end}");
+
+        stop.cancel();
+        handle.await.expect("relay task exits cleanly");
     }
 }

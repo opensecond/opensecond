@@ -26,9 +26,13 @@ use opensecond_api::connections::{
     ConnectorRoutingWrite, StarterRulePreset, WhenUnsurePolicy,
 };
 use opensecond_api::error::ErrorBody;
+use opensecond_api::execution::{ThreadPhase, ThreadPhaseKind, ThreadPhaseProgress};
 use opensecond_api::facts::FactsPage;
 use opensecond_api::health::{Health, LoopReport};
-use opensecond_api::live::{LiveEvent, LivePlanEvent, LiveSubagentEvent};
+use opensecond_api::live::{
+    LiveDeliveryMode, LiveEvent, LivePlanEvent, LiveSubagentEvent, LiveTypingEvent, LiveTypingPlan,
+    LiveTypingState,
+};
 use opensecond_api::live_screen::{
     CloseScreenSessionResponse, CreateScreenSessionRequest, CreateScreenSessionResponse,
     LiveScreenStateSummary, ScreenAccessMode, ScreenControlActionRequest,
@@ -37,6 +41,7 @@ use opensecond_api::live_screen::{
     SignedViewerTokenDto,
 };
 use opensecond_api::machines::MachinesPage;
+use opensecond_api::needs_you::{NeedsYouDigestBlock, NeedsYouDigestItem, UrgencyTier};
 use opensecond_api::node::{
     DropNodeLinkReply, NodeCard, NodeCardResponse, NodeLink, NodeLinksResponse, RollupMeta,
     SetNodeCardRequest, SetNodeLinkReply, SetNodeLinkRequest,
@@ -110,6 +115,26 @@ fn add_connector_routing_schemas(components: ComponentsBuilder) -> ComponentsBui
     with::<AccountPickerBlock>(components)
 }
 
+fn add_typing_urgency_phase_schemas(components: ComponentsBuilder) -> ComponentsBuilder {
+    fn with<T: ToSchema>(components: ComponentsBuilder) -> ComponentsBuilder {
+        let mut used = Vec::new();
+        T::schemas(&mut used);
+        components
+            .schema(T::name(), T::schema())
+            .schemas_from_iter(used)
+    }
+    let components = with::<LiveDeliveryMode>(components);
+    let components = with::<LiveTypingState>(components);
+    let components = with::<LiveTypingPlan>(components);
+    let components = with::<LiveTypingEvent>(components);
+    let components = with::<UrgencyTier>(components);
+    let components = with::<NeedsYouDigestItem>(components);
+    let components = with::<NeedsYouDigestBlock>(components);
+    let components = with::<ThreadPhaseKind>(components);
+    let components = with::<ThreadPhaseProgress>(components);
+    with::<ThreadPhase>(components)
+}
+
 /// A document with these types' schemas and every schema they use.
 fn document() -> Value {
     fn with<T: ToSchema>(components: ComponentsBuilder) -> ComponentsBuilder {
@@ -130,6 +155,7 @@ fn document() -> Value {
     components = with::<LiveEvent>(components);
     components = with::<LivePlanEvent>(components);
     components = with::<LiveSubagentEvent>(components);
+    components = add_typing_urgency_phase_schemas(components);
     components = with::<UploadReply>(components);
     components = with::<Health>(components);
     components = with::<LoopReport>(components);
@@ -659,7 +685,7 @@ fn onboarding_and_message_block_schemas_use_the_wire_names() {
     let block_any_of = document["components"]["schemas"]["MessageBlock"]["anyOf"]
         .as_array()
         .unwrap();
-    assert_eq!(block_any_of.len(), 11);
+    assert_eq!(block_any_of.len(), 12);
     for key in [
         "stage",
         "doneCount",
@@ -1080,4 +1106,40 @@ fn room_update_and_event_schemas_use_camel_case() {
             "RoomsEvent missing {key}"
         );
     }
+}
+
+#[test]
+fn typing_urgency_and_thread_phase_schemas_use_camel_case() {
+    let document = document();
+    for key in [
+        "turn",
+        "seq",
+        "agentId",
+        "agentName",
+        "state",
+        "hint",
+        "startedAt",
+        "plan",
+    ] {
+        assert!(
+            properties(&document, "LiveTypingEvent").contains_key(key),
+            "LiveTypingEvent missing {key}"
+        );
+    }
+    for key in ["title", "generatedAt", "items"] {
+        assert!(
+            properties(&document, "NeedsYouDigestBlock").contains_key(key),
+            "NeedsYouDigestBlock missing {key}"
+        );
+    }
+    for key in ["kind", "label", "progress"] {
+        assert!(
+            properties(&document, "ThreadPhase").contains_key(key),
+            "ThreadPhase missing {key}"
+        );
+    }
+    assert!(properties(&document, "Approval").contains_key("urgency"));
+    assert!(properties(&document, "ThreadSummary").contains_key("phase"));
+    assert!(properties(&document, "Execution").contains_key("phase"));
+    assert!(properties(&document, "TaskLive").contains_key("phase"));
 }

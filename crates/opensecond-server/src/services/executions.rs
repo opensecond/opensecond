@@ -91,6 +91,19 @@ fn api_execution_activity(activity: supervise::ExecutionActivity) -> ApiExecutio
     ApiExecutionActivity::from(activity.as_str())
 }
 
+pub(crate) fn api_thread_phase(
+    phase: &opensecond_core::thread_phase::ThreadPhaseMeta,
+) -> api::execution::ThreadPhase {
+    api::execution::ThreadPhase {
+        kind: api::execution::ThreadPhaseKind::from(phase.kind.as_str()),
+        label: phase.label.clone(),
+        progress: phase.progress.map(|p| api::execution::ThreadPhaseProgress {
+            done: p.done,
+            total: p.total,
+        }),
+    }
+}
+
 fn is_issue_parked(issue: &Issue, now: Timestamp) -> bool {
     let Some(raw) = issue.parked_until.as_deref() else {
         return false;
@@ -185,6 +198,9 @@ fn bounded_task_input<'a>(
         done_at: issue.done_at.as_ref().and_then(instant),
         since,
         updated: instant(&issue.updated).unwrap_or(room.created_at),
+        blocked: live.is_some_and(|l| l.blocked)
+            || issue.plan.as_ref().is_some_and(|p| p.blocker.is_some()),
+        waiting_on: live.and_then(|l| l.waiting_on.as_deref()),
     }
 }
 
@@ -335,6 +351,9 @@ pub(crate) fn project_issue(
         done_at: issue.done_at.as_ref().and_then(instant),
         since,
         updated: instant(&issue.updated).unwrap_or(now),
+        blocked: live.is_some_and(|l| l.blocked)
+            || issue.plan.as_ref().is_some_and(|p| p.blocker.is_some()),
+        waiting_on: live.and_then(|l| l.waiting_on.as_deref()),
     };
     supervise::project_task(tree, &input, now)
 }
@@ -361,6 +380,7 @@ pub(crate) fn apply_issue_projection(
         live.status_summary = Some(projection.status_summary);
         live.thread_status = Some(api_thread_status(projection.thread_status));
         live.execution_activity = Some(api_execution_activity(projection.execution_activity));
+        live.phase = Some(api_thread_phase(&projection.phase));
     }
 }
 
@@ -379,6 +399,7 @@ pub(crate) fn apply_anchor_projection(
         && live.status_summary.is_some()
         && live.thread_status.is_some()
         && live.execution_activity.is_some()
+        && live.phase.is_some()
     {
         anchor.thread_group.clone_from(&live.thread_group);
         anchor.surface.clone_from(&live.surface);
@@ -387,6 +408,7 @@ pub(crate) fn apply_anchor_projection(
         anchor
             .execution_activity
             .clone_from(&live.execution_activity);
+        anchor.phase.clone_from(&live.phase);
         return;
     }
     let projection = if let Some(issue) = issue {
@@ -426,6 +448,8 @@ pub(crate) fn apply_anchor_projection(
             done_at: None,
             since: None,
             updated: anchor.last_at.as_ref().and_then(instant).unwrap_or(now),
+            blocked: false,
+            waiting_on: None,
         };
         supervise::project_task(tree, &input, now)
     };
@@ -434,6 +458,7 @@ pub(crate) fn apply_anchor_projection(
     anchor.status_summary = Some(projection.status_summary);
     anchor.thread_status = Some(api_thread_status(projection.thread_status));
     anchor.execution_activity = Some(api_execution_activity(projection.execution_activity));
+    anchor.phase = Some(api_thread_phase(&projection.phase));
 }
 
 /// An instant the contract wrote.
@@ -584,6 +609,7 @@ fn to_api(e: rule::Execution, projection: LiveWorkProjection) -> Execution {
         thread_id: e.thread_room.map(room_to_api),
         thread_status: Some(api_thread_status(projection.thread_status)),
         execution_activity: Some(api_execution_activity(projection.execution_activity)),
+        phase: Some(api_thread_phase(&projection.phase)),
     }
 }
 
@@ -635,7 +661,35 @@ pub(crate) fn executions_with_tree<'a>(
                 done_at,
                 last: issue.and_then(|i| i.last.as_deref()),
             };
-            let projection = supervise::project_execution(supervision_tree, &exec, &ctx, now);
+            let mut projection = supervise::project_execution(supervision_tree, &exec, &ctx, now);
+            if let Some(issue) = issue {
+                let live = issue.live.as_ref();
+                let plan_complete = issue
+                    .plan
+                    .as_ref()
+                    .is_some_and(|p| p.total > 0 && p.done >= p.total);
+                let blocked = live.is_some_and(|l| l.blocked)
+                    || issue.plan.as_ref().is_some_and(|p| p.blocker.is_some());
+                projection.phase = opensecond_core::thread_phase::classify_thread_phase(
+                    &opensecond_core::thread_phase::ThreadPhaseInput {
+                        thread_state: projection.thread_state,
+                        thread_status: projection.thread_status,
+                        live_state: live.map(|l| l.state.as_str()),
+                        archived: issue.section == Some(TaskState::Archived),
+                        plan_complete,
+                        blocked,
+                        waiting_on: live.and_then(|l| l.waiting_on.as_deref()),
+                        doing: live
+                            .and_then(|l| l.doing.as_deref())
+                            .or(exec.step.as_deref()),
+                        plan_step: issue
+                            .plan
+                            .as_ref()
+                            .and_then(|p| p.current.as_ref())
+                            .map(|c| c.title.as_str()),
+                    },
+                );
+            }
             to_api(exec, projection)
         })
         .collect()
@@ -861,6 +915,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "verifies canonical projection fields across issues, executions, and anchors"
+    )]
     fn canonical_supervision_fields_are_populated_on_executions_issues_and_anchors() {
         use opensecond_api::execution::{
             AttentionSurface, SuperviseWorkState, ThreadGroup, ThreadState,
@@ -962,10 +1020,142 @@ mod tests {
             status_summary: None,
             thread_status: None,
             execution_activity: None,
+            phase: None,
         };
         apply_anchor_projection(&tree, &name_to_id, &mut anchor, Some(&waiting), now());
         assert_eq!(anchor.thread_group, Some(ThreadGroup::Waiting));
         assert_eq!(anchor.surface, Some(AttentionSurface::NeedsYou));
         assert_eq!(anchor.status_summary.as_deref(), Some("Approve rollout?"));
+        assert_eq!(
+            anchor.phase.as_ref().map(|p| p.label.as_str()),
+            Some("Waiting for you")
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "verifies all quiet thread phases across issues and executions"
+    )]
+    fn projects_extended_quiet_thread_phases_on_issue_execution_and_anchor() {
+        let tree = build_agent_tree(&[]);
+        let name_to_id = BTreeMap::new();
+        let mut ci_issue = issue(
+            31,
+            &json!({
+                "status": "working",
+                "live": {
+                    "state": "between",
+                    "since": "2026-12-09T10:00:00Z",
+                    "alarm": false,
+                    "waitingOn": "CI checks 5/7"
+                }
+            }),
+        );
+        apply_issue_projection(&tree, &name_to_id, &mut ci_issue, now());
+        let phase = ci_issue.live.as_ref().unwrap().phase.as_ref().unwrap();
+        assert_eq!(phase.kind, api::execution::ThreadPhaseKind::InCi);
+        assert_eq!(phase.label, "In CI · 5/7");
+        assert_eq!(
+            phase.progress,
+            Some(api::execution::ThreadPhaseProgress { done: 5, total: 7 })
+        );
+
+        let mut merging_issue = issue(
+            32,
+            &json!({
+                "status": "working",
+                "live": {
+                    "state": "between",
+                    "since": "2026-12-09T10:00:00Z",
+                    "alarm": false,
+                    "waitingOn": "the merge queue"
+                }
+            }),
+        );
+        apply_issue_projection(&tree, &name_to_id, &mut merging_issue, now());
+        assert_eq!(
+            merging_issue
+                .live
+                .as_ref()
+                .unwrap()
+                .phase
+                .as_ref()
+                .unwrap()
+                .label,
+            "Merging…"
+        );
+
+        let mut blocked_issue = issue(
+            33,
+            &json!({
+                "status": "working",
+                "live": {
+                    "state": "between",
+                    "since": "2026-12-09T10:00:00Z",
+                    "alarm": false,
+                    "blocked": true,
+                    "waitingOn": "review feedback"
+                }
+            }),
+        );
+        apply_issue_projection(&tree, &name_to_id, &mut blocked_issue, now());
+        assert_eq!(
+            blocked_issue
+                .live
+                .as_ref()
+                .unwrap()
+                .phase
+                .as_ref()
+                .unwrap()
+                .label,
+            "Blocked"
+        );
+
+        let mut running_issue = issue(
+            34,
+            &json!({
+                "status": "working",
+                "live": {
+                    "state": "running",
+                    "since": "2026-12-09T10:00:00Z",
+                    "alarm": false,
+                    "doing": "Editing handler"
+                }
+            }),
+        );
+        apply_issue_projection(&tree, &name_to_id, &mut running_issue, now());
+        assert_eq!(
+            running_issue
+                .live
+                .as_ref()
+                .unwrap()
+                .phase
+                .as_ref()
+                .unwrap()
+                .label,
+            "Running"
+        );
+
+        let execs = executions_with_tree(
+            &[ci_issue, merging_issue, blocked_issue, running_issue],
+            &[
+                session("r-31", &json!({ "tasks": [31] })),
+                session("r-32", &json!({ "tasks": [32] })),
+                session("r-33", &json!({ "tasks": [33] })),
+            ],
+            &rooms(),
+            &tree,
+            &name_to_id,
+            now(),
+        );
+        let by_id: BTreeMap<_, _> = execs.iter().map(|e| (e.id.as_str(), e)).collect();
+        assert_eq!(
+            by_id["task:31"].phase.as_ref().unwrap().label,
+            "In CI · 5/7"
+        );
+        assert_eq!(by_id["task:32"].phase.as_ref().unwrap().label, "Merging…");
+        assert_eq!(by_id["task:33"].phase.as_ref().unwrap().label, "Blocked");
+        assert_eq!(by_id["task:34"].phase.as_ref().unwrap().label, "Running");
     }
 }
