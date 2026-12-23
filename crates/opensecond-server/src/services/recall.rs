@@ -710,6 +710,10 @@ impl RecallService {
             };
             let docs = lines
                 .into_iter()
+                .filter(|line| {
+                    let trimmed = line.line.text.trim();
+                    !trimmed.is_empty() && !opensecond_core::task::session::is_bookkeeping(trimmed)
+                })
                 .map(|line| {
                     let key = line.task.key();
                     build_task_line_doc(
@@ -1009,10 +1013,7 @@ impl RecallService {
     /// Loads every vector, once.
     async fn load_vectors(&self) -> Result<(), RecallError> {
         if self.snapshot().is_none() {
-            let all = self.store().vectors().await?;
-            let vectors = tokio::task::spawn_blocking(move || Vectors::from_pairs(all))
-                .await
-                .unwrap_or_default();
+            let vectors = self.store().load_vectors_block().await?;
             *self
                 .inner
                 .vectors
