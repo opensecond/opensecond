@@ -121,6 +121,29 @@ impl ScopeStore {
             .collect()
     }
 
+    /// Scope metadata for the requested room ids only, chunked for SQLite parameter limits.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn metas_of(&self, ids: &[RoomId]) -> Result<BTreeMap<RoomId, ScopeMeta>, DbError> {
+        let mut out = BTreeMap::new();
+        if ids.is_empty() {
+            return Ok(out);
+        }
+        for chunk in ids.chunks(500) {
+            let rows = room::Entity::find()
+                .filter(room::Column::Id.is_in(chunk.iter().map(|r| r.get())))
+                .all(&self.conn)
+                .await?;
+            for row in rows {
+                let meta = meta_of(&row)?;
+                out.insert(meta.room, meta);
+            }
+        }
+        Ok(out)
+    }
+
     /// The names of the rooms in `space` that aren't archived, by id: what the suggestions
     /// read the Space's work from.
     ///
@@ -294,6 +317,34 @@ impl ScopeStore {
             all.entry(scope).or_default().push(roster_entry(row)?);
         }
         Ok(all)
+    }
+
+    /// Stored rosters for the requested Scopes only, chunked for SQLite parameter limits.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn rosters_of(
+        &self,
+        ids: &[RoomId],
+    ) -> Result<BTreeMap<RoomId, Vec<RosterEntry>>, DbError> {
+        let mut out: BTreeMap<RoomId, Vec<RosterEntry>> = BTreeMap::new();
+        if ids.is_empty() {
+            return Ok(out);
+        }
+        for chunk in ids.chunks(500) {
+            let rows = scope_agent::Entity::find()
+                .filter(scope_agent::Column::ScopeId.is_in(chunk.iter().map(|r| r.get())))
+                .order_by_asc(scope_agent::Column::ScopeId)
+                .order_by_asc(scope_agent::Column::Agent)
+                .all(&self.conn)
+                .await?;
+            for row in rows {
+                let scope = RoomId::new(row.scope_id);
+                out.entry(scope).or_default().push(roster_entry(row)?);
+            }
+        }
+        Ok(out)
     }
 
     /// Puts `entry` in `scope`'s roster, or changes it there.

@@ -706,7 +706,7 @@ impl PickerService {
 
     /// The rail: every enabled instance of every device, in the providers page's order.
     async fn offers(&self, policy: &ModePolicy) -> Result<Vec<Offer>, PickerError> {
-        let page = self.parts.providers.page().await;
+        let page = self.parts.providers.page_cached().await;
         let default = self.parts.models.default().await?;
         let mut claude: Vec<String> = self
             .parts

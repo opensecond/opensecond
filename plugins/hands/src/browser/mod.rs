@@ -341,6 +341,7 @@ struct Own {
     front: Option<TabId>,
     file_at: Option<Timestamp>,
     frame: Option<(std::time::Instant, Vec<u8>)>,
+    last_look: Option<std::time::Instant>,
 }
 
 /// The browser service. Cheap to clone.
@@ -620,7 +621,13 @@ impl BrowserService {
     pub async fn summary(&self) -> BrowserInfo {
         self.restore().await;
         if self.engine().connected() {
-            let _looked = tokio::time::timeout(Duration::from_millis(1_500), self.look()).await;
+            let needs_look = self
+                .own()
+                .last_look
+                .is_none_or(|at| at.elapsed() >= FRAME_FRESH);
+            if needs_look {
+                let _looked = tokio::time::timeout(Duration::from_millis(150), self.look()).await;
+            }
         }
         let ask = self.engine().file_ask();
         let now = self.now();
@@ -655,6 +662,7 @@ impl BrowserService {
             let front = tabs.iter().find(|t| t.front).or(tabs.first()).map(|t| t.id);
             let mut own = self.own();
             own.front = front;
+            own.last_look = Some(std::time::Instant::now());
             own.tabs = tabs
                 .iter()
                 .map(|t| BrowserTab {

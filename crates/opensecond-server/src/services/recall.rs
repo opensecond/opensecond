@@ -1203,26 +1203,38 @@ impl RecallService {
         let vectors = self.snapshot().filter(|vectors| !vectors.is_empty());
         let has_vectors = vectors.is_some();
         let has_model = self.inner.parts.embedder.name() != "unnamed";
+        let word_limit = ((query.limit.max(EACH) * 3) as u64).min(WORD_CANDIDATES);
         let word_search = async {
             if words.is_empty() {
                 return Ok(Vec::new());
             }
             self.store()
-                .search_words(&match_query(&words), WORD_CANDIDATES)
+                .search_words(&match_query(&words), word_limit)
                 .await
         };
         let meaning_search = async {
-            vectors.as_ref()?;
+            let vectors = vectors.clone()?;
             let asked = vec![embed_query(&query.query)];
-            tokio::time::timeout(query.embed_budget, self.inner.parts.embedder.embed(&asked))
-                .await
-                .ok()?
-                .ok()?
-                .into_iter()
-                .next()
-                .map(normalised)
+            let asked_vec =
+                tokio::time::timeout(query.embed_budget, self.inner.parts.embedder.embed(&asked))
+                    .await
+                    .ok()?
+                    .ok()?
+                    .into_iter()
+                    .next()
+                    .map(normalised)?;
+            if asked_vec.len() != vectors.dimension() {
+                return None;
+            }
+            let near =
+                tokio::task::spawn_blocking(move || vectors.nearest(&asked_vec, NEAR_CANDIDATES))
+                    .await
+                    .ok()?;
+            let ids: Vec<i64> = near.iter().map(|(id, _)| *id).collect();
+            let near_docs = self.store().docs(&ids).await.ok()?;
+            Some((near, near_docs))
         };
-        let (found_words, query_vector) = tokio::join!(word_search, meaning_search);
+        let (found_words, meaning_result) = tokio::join!(word_search, meaning_search);
 
         let mut docs: HashMap<i64, Doc> = HashMap::new();
         let mut word_list = Vec::new();
@@ -1238,31 +1250,24 @@ impl RecallService {
         let found_by_words: HashSet<i64> = word_list.iter().copied().collect();
         let mut lists = vec![word_list];
         let mut closeness: HashMap<i64, f32> = HashMap::new();
-        let meaning = match (query_vector, vectors) {
-            (Some(asked), Some(vectors)) if asked.len() == vectors.dimension() => {
-                let near =
-                    tokio::task::spawn_blocking(move || vectors.nearest(&asked, NEAR_CANDIDATES))
-                        .await
-                        .unwrap_or_default();
-                let ids: Vec<i64> = near.iter().map(|(id, _)| *id).collect();
-                let mut near_docs = self.store().docs(&ids).await?;
-                let mut near_list = Vec::new();
-                for (id, close) in near {
-                    if near_list.len() >= EACH {
-                        break;
-                    }
-                    if let Some(doc) = near_docs.remove(&id)
-                        && wanted(&doc)
-                    {
-                        near_list.push(id);
-                        closeness.insert(id, close);
-                        docs.insert(id, doc);
-                    }
+        let meaning = if let Some((near, mut near_docs)) = meaning_result {
+            let mut near_list = Vec::new();
+            for (id, close) in near {
+                if near_list.len() >= EACH {
+                    break;
                 }
-                lists.push(near_list);
-                true
+                if let Some(doc) = near_docs.remove(&id)
+                    && wanted(&doc)
+                {
+                    near_list.push(id);
+                    closeness.insert(id, close);
+                    docs.insert(id, doc);
+                }
             }
-            _ => false,
+            lists.push(near_list);
+            true
+        } else {
+            false
         };
         let ranked = rank_and_dedup(&lists, &docs, query.limit, self.now());
         let mut rooms = self.rooms_of(ranked.iter().map(|(doc, _)| doc)).await?;

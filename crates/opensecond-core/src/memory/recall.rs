@@ -414,26 +414,79 @@ impl Vectors {
         if query.len() != self.dimension || self.dimension == 0 {
             return Vec::new();
         }
+        let (q_parts, q_scale) = quantize_query(query);
         self.ids
             .iter()
             .enumerate()
             .map(|(n, id)| {
                 let parts = &self.parts[n * self.dimension..(n + 1) * self.dimension];
-                let dot: f32 = parts
-                    .iter()
-                    .zip(query)
-                    .map(|(part, q)| f32::from(*part) * q)
-                    .sum();
-                (*id, dot * self.scales[n])
+                (
+                    *id,
+                    quantized_score(parts, &q_parts, q_scale, self.scales[n]),
+                )
             })
             .collect()
     }
 
-    /// The `n` pieces closest to `query`, closest first.
+    /// The `n` pieces closest to `query`, closest first. Uses quantized `i8 * i8 -> i32` dot
+    /// products and splits large vector blocks across up to 8 threads.
     #[must_use]
     pub fn nearest(&self, query: &[f32], n: usize) -> Vec<(i64, f32)> {
-        let mut scores = self.scores(query);
+        const PARALLEL_THRESHOLD: usize = 16_384;
+        const MAX_THREADS: usize = 8;
+
+        if query.len() != self.dimension || self.dimension == 0 || n == 0 || self.ids.is_empty() {
+            return Vec::new();
+        }
+
+        let (q_parts, q_scale) = quantize_query(query);
         let closer = |a: &(i64, f32), b: &(i64, f32)| b.1.total_cmp(&a.1);
+        let dim = self.dimension;
+
+        let scan_range = |start: usize, end: usize| -> Vec<(i64, f32)> {
+            let mut local: Vec<(i64, f32)> = (start..end)
+                .map(|idx| {
+                    let parts = &self.parts[idx * dim..(idx + 1) * dim];
+                    (
+                        self.ids[idx],
+                        quantized_score(parts, &q_parts, q_scale, self.scales[idx]),
+                    )
+                })
+                .collect();
+            if n < local.len() {
+                local.select_nth_unstable_by(n, closer);
+                local.truncate(n);
+            }
+            local
+        };
+
+        let mut scores = if self.ids.len() < PARALLEL_THRESHOLD {
+            scan_range(0, self.ids.len())
+        } else {
+            let threads = std::thread::available_parallelism()
+                .map_or(4, std::num::NonZeroUsize::get)
+                .clamp(1, MAX_THREADS);
+            let chunk = self.ids.len().div_ceil(threads);
+            let mut merged = Vec::with_capacity(n.saturating_mul(threads));
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..threads)
+                    .filter_map(|t| {
+                        let start = t * chunk;
+                        if start >= self.ids.len() {
+                            return None;
+                        }
+                        let end = (start + chunk).min(self.ids.len());
+                        Some(scope.spawn(move || scan_range(start, end)))
+                    })
+                    .collect();
+                for handle in handles {
+                    if let Ok(local) = handle.join() {
+                        merged.extend(local);
+                    }
+                }
+            });
+            merged
+        };
         if n < scores.len() {
             scores.select_nth_unstable_by(n, closer);
             scores.truncate(n);
@@ -441,6 +494,34 @@ impl Vectors {
         scores.sort_by(closer);
         scores
     }
+}
+
+fn quantize_query(query: &[f32]) -> (Vec<i8>, f32) {
+    let top = query.iter().map(|v| v.abs()).fold(0.0_f32, f32::max);
+    let q_scale = if top == 0.0 { 1.0 } else { top / 127.0 };
+    let inv = 1.0 / q_scale;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "values are clamped to [-127.0, 127.0] before casting to i8"
+    )]
+    let q_parts: Vec<i8> = query
+        .iter()
+        .map(|v| (v * inv).round().clamp(-127.0, 127.0) as i8)
+        .collect();
+    (q_parts, q_scale)
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "quantized int8 dot products are rescaled back into f32 closeness scores"
+)]
+fn quantized_score(parts: &[i8], q_parts: &[i8], q_scale: f32, v_scale: f32) -> f32 {
+    let dot: i32 = parts
+        .iter()
+        .zip(q_parts)
+        .map(|(&p, &q)| i32::from(p) * i32::from(q))
+        .sum();
+    (dot as f32) * q_scale * v_scale
 }
 
 /// What the meaning search embeds for a piece.
@@ -744,6 +825,34 @@ mod tests {
         let fewer = changed.retaining(|id| id != 3);
         assert_eq!(fewer.nearest(&query, 1)[0].0, 1);
         assert_eq!(block.len(), 3, "a snapshot is not changed by its copies");
+
+        // All-zero query produces finite 0.0 scores (no NaN).
+        let zeros = block.nearest(&[0.0, 0.0, 0.0], 2);
+        assert_eq!(zeros.len(), 2);
+        assert!(zeros.iter().all(|(_, s)| s.is_finite() && *s == 0.0));
+    }
+
+    #[test]
+    fn parallel_nearest_matches_sequential_scores() {
+        let dim = 8;
+        let count = 17_000_i64;
+        let pairs = (0..count).map(|i| {
+            let mut v = vec![0.1_f32; dim];
+            let idx = usize::try_from(i % 8).unwrap_or(0);
+            #[expect(clippy::cast_precision_loss, reason = "small synthetic test index")]
+            let boost = (i as f32) * 0.001;
+            v[idx] += boost;
+            (i, normalised(v))
+        });
+        let block = Vectors::from_pairs(pairs);
+        let mut q = vec![0.05_f32; dim];
+        q[3] = 1.0;
+        let q = normalised(q);
+        let par = block.nearest(&q, 10);
+        let mut seq = block.scores(&q);
+        seq.sort_by(|a, b| b.1.total_cmp(&a.1));
+        seq.truncate(10);
+        assert_eq!(par, seq);
     }
 
     fn doc(source: &str, at: Option<&str>) -> Doc {

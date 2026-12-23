@@ -56,33 +56,71 @@ pub const fn direct_dm_lane(room: RoomId, agent: AgentId) -> ExecutionLaneKey {
 }
 
 /// The Agents `text` `@mention`s, among `known` (each Agent with its name): `@id`, or `@name`
-/// written with dashes for spaces, in any case. An `@` inside a word (an address) is not a
-/// mention.
+/// written with dashes for spaces, in any case. An `@` inside a word (an address), inline code
+/// span (`` `...` ``), or fenced code block (`` ```...``` ``) is not a mention.
 #[must_use]
 pub fn mentions(text: &str, known: &[(AgentId, String)]) -> BTreeSet<AgentId> {
     let mut found = BTreeSet::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    let mut in_fence = false;
+    let mut inline_ticks: Option<usize> = None;
+    let mut line_start = true;
     let mut previous: Option<char> = None;
-    for (at, c) in text.char_indices() {
-        let starts = c == '@' && previous.is_none_or(|p| !p.is_alphanumeric() && p != '.');
-        previous = Some(c);
-        if !starts {
+
+    while i < bytes.len() {
+        if line_start && inline_ticks.is_none() && bytes[i..].starts_with(b"```") {
+            let mut ticks = 0;
+            while i + ticks < bytes.len() && bytes[i + ticks] == b'`' {
+                ticks += 1;
+            }
+            in_fence = !in_fence;
+            i += ticks;
+            line_start = false;
+            previous = Some('`');
             continue;
         }
-        let rest = &text[at + 1..];
-        let token: String = rest
-            .chars()
-            .take_while(|ch| ch.is_alphanumeric() || *ch == '-' || *ch == '_')
-            .collect();
-        if token.is_empty() {
+        if !in_fence && bytes[i] == b'`' {
+            let mut ticks = 0;
+            while i + ticks < bytes.len() && bytes[i + ticks] == b'`' {
+                ticks += 1;
+            }
+            match inline_ticks {
+                Some(open) if ticks == open => inline_ticks = None,
+                None => inline_ticks = Some(ticks),
+                Some(_) => {}
+            }
+            i += ticks;
+            line_start = false;
+            previous = Some('`');
             continue;
         }
-        let token = token.to_lowercase().replace('_', "-");
-        for (id, name) in known {
-            let slug = name.trim().to_lowercase().replace(' ', "-");
-            if id.as_str() == token || (!slug.is_empty() && slug == token) {
-                found.insert(id.clone());
+        let Some(c) = text[i..].chars().next() else {
+            break;
+        };
+        let char_len = c.len_utf8();
+        if !in_fence && inline_ticks.is_none() {
+            let starts = c == '@' && previous.is_none_or(|p| !p.is_alphanumeric() && p != '.');
+            if starts {
+                let rest = &text[i + char_len..];
+                let token: String = rest
+                    .chars()
+                    .take_while(|ch| ch.is_alphanumeric() || *ch == '-' || *ch == '_')
+                    .collect();
+                if !token.is_empty() {
+                    let token = token.to_lowercase().replace('_', "-");
+                    for (id, name) in known {
+                        let slug = name.trim().to_lowercase().replace(' ', "-");
+                        if id.as_str() == token || (!slug.is_empty() && slug == token) {
+                            found.insert(id.clone());
+                        }
+                    }
+                }
             }
         }
+        line_start = c == '\n';
+        previous = Some(c);
+        i += char_len;
     }
     found
 }
@@ -499,10 +537,25 @@ impl AgentTurns {
         trigger: &Message,
         agents: &[AgentId],
     ) -> Result<Vec<LaneStart>, AgentTurnError> {
+        if trigger.author != Author::User {
+            return Ok(Vec::new());
+        }
         let Some(feed) = self.inner.perceive.get() else {
             return Ok(Vec::new());
         };
-        let signal = feed.observe(trigger.id, LISTEN_WAIT).await;
+        let signal = if let Some(existing) = feed.peek(trigger.id) {
+            Some(existing)
+        } else if feed.can_observe() {
+            if let Err(err) = feed
+                .observe_message(room, trigger.id, trigger.created_at)
+                .await
+            {
+                tracing::debug!(%room, message = %trigger.id, %err, "immediate Perceive observation failed");
+            }
+            feed.observe(trigger.id, LISTEN_WAIT).await
+        } else {
+            None
+        };
         let snapshot = self.inner.scopes.snapshot().await?;
         let Some(request) = self.request(&snapshot, room, trigger).await? else {
             return Ok(Vec::new());
@@ -1080,6 +1133,21 @@ mod tests {
         );
         assert!(mentions("email me@scribe", &known).is_empty());
         assert!(mentions("@nobody here", &known).is_empty());
+        assert!(
+            mentions("mention `@Scribe` in inline code", &known).is_empty(),
+            "inline code spans should not trigger mentions"
+        );
+        assert!(
+            mentions("example:\n```\n@Scribe do this\n```\ndone", &known).is_empty(),
+            "fenced code blocks should not trigger mentions"
+        );
+        assert_eq!(
+            mentions("``@Scribe`` and @Scribe", &known)
+                .into_iter()
+                .map(|a| a.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            ["scribe"]
+        );
     }
 
     #[test]

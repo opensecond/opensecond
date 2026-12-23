@@ -239,7 +239,19 @@ impl NodeService {
     pub async fn links(&self, room: RoomId) -> Result<NodeLinksResponse, NodeError> {
         self.ensure_room(room).await?;
         let rows = self.inner.links.touching(room).await?;
-        let rooms = self.inner.rooms.list().await?;
+        if rows.is_empty() {
+            return Ok(NodeLinksResponse {
+                room: room_to_api(room),
+                links: Vec::new(),
+            });
+        }
+        let needed: Vec<RoomId> = rows
+            .iter()
+            .flat_map(|link| [link.from, link.to])
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let rooms = self.inner.rooms.get_many(&needed).await?;
         let room_map: BTreeMap<RoomId, Room> = rooms.into_iter().map(|r| (r.id, r)).collect();
         Ok(NodeLinksResponse {
             room: room_to_api(room),

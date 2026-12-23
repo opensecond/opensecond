@@ -863,7 +863,7 @@ pub async fn migrate_pre_phase4_for_test(url: &DatabaseUrl) -> Result<(), DbErro
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(2))
+    migration::Migrator::down(&txn, Some(3))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -883,7 +883,7 @@ pub async fn migrate_pre_agent_first_for_test(url: &DatabaseUrl) -> Result<(), D
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(1))
+    migration::Migrator::down(&txn, Some(2))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -907,7 +907,7 @@ pub async fn run_agent_first_up_again_for_test(url: &DatabaseUrl) -> Result<(), 
     conn.close().await.map_err(DbError::Query)
 }
 
-/// Test helper: rolls back only the agent-first architecture migration on `url`.
+/// Test helper: rolls back the perf-index and agent-first architecture migrations on `url`.
 ///
 /// # Errors
 ///
@@ -916,7 +916,7 @@ pub async fn run_agent_first_up_again_for_test(url: &DatabaseUrl) -> Result<(), 
 pub async fn run_agent_first_down_for_test(url: &DatabaseUrl) -> Result<(), DbError> {
     let conn = open(url, true, Timing::SERVER).await?;
     let txn = begin_write(&conn).await.map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(1))
+    migration::Migrator::down(&txn, Some(2))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -982,6 +982,9 @@ fn connect_options(url: &DatabaseUrl, create: bool, timing: Timing) -> ConnectOp
                 // A deleted row's bytes are overwritten, not left in free pages: what the
                 // owner forgets is gone from the file (ADR 0034).
                 .pragma("secure_delete", "on")
+                .pragma("cache_size", "-16384")
+                .pragma("temp_store", "memory")
+                .pragma("mmap_size", "268435456")
                 .busy_timeout(timing.busy)
         });
     options

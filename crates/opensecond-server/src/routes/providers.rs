@@ -46,7 +46,7 @@ pub(super) async fn list(
     device: Result<SignedIn, ApiError>,
 ) -> Result<Json<ProvidersPage>, ApiError> {
     SignedIn::acting(device)?;
-    Ok(Json(app.providers().page().await))
+    Ok(Json(app.providers().page_cached().await))
 }
 
 /// Changes a runner's instance: each field given replaces the instance's (its id, driver and

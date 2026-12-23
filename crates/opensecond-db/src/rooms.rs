@@ -122,6 +122,28 @@ impl RoomStore {
             .transpose()
     }
 
+    /// Batch lookup of rooms by id, chunked for SQLite parameter limits.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
+    pub async fn get_many(&self, ids: &[RoomId]) -> Result<Vec<Room>, DbError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(500) {
+            let rows = room::Entity::find()
+                .filter(room::Column::Id.is_in(chunk.iter().map(|id| id.get())))
+                .all(&self.conn)
+                .await?;
+            for row in rows {
+                out.push(from_row(row)?);
+            }
+        }
+        Ok(out)
+    }
+
     /// Every room (top-level rooms, family rooms, and task threads), oldest first.
     ///
     /// # Errors
@@ -240,7 +262,8 @@ impl RoomStore {
             .collect()
     }
 
-    /// Reply count, unread assistant replies, and latest activity timestamp per thread room.
+    /// Reply count, unread assistant replies, and latest activity timestamp per thread room,
+    /// aggregated directly in SQLite.
     ///
     /// # Errors
     ///
@@ -253,51 +276,97 @@ impl RoomStore {
         if rooms.is_empty() {
             return Ok(stats);
         }
-        let ids: Vec<i64> = rooms.iter().map(|r| r.get()).collect();
-        let seen_map: BTreeMap<i64, Option<i64>> = room::Entity::find()
-            .select_only()
-            .columns([room::Column::Id, room::Column::SeenThrough])
-            .filter(room::Column::Id.is_in(ids.clone()))
-            .into_tuple::<(i64, Option<i64>)>()
-            .all(&self.conn)
-            .await?
-            .into_iter()
-            .collect();
         for &room_id in rooms {
             stats.insert(room_id, ThreadStats::default());
         }
-        let rows = message::Entity::find()
-            .select_only()
-            .columns([
-                message::Column::Id,
-                message::Column::RoomId,
-                message::Column::Author,
-                message::Column::CreatedAt,
-            ])
-            .filter(message::Column::RoomId.is_in(ids))
-            .filter(
-                Condition::any()
-                    .add(message::Column::EventKind.is_null())
-                    .add(message::Column::EventKind.ne("trace")),
-            )
-            .order_by_asc(message::Column::Id)
-            .into_tuple::<(i64, i64, message::Author, i64)>()
-            .all(&self.conn)
+        for chunk in rooms.chunks(500) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT r.id, \
+                        SUM(CASE WHEN m.author != 'event' THEN 1 ELSE 0 END) AS replies, \
+                        SUM(CASE WHEN m.author = 'assistant' \
+                                  AND (r.seen_through IS NULL OR m.id > r.seen_through) \
+                                 THEN 1 ELSE 0 END) AS unread, \
+                        COALESCE( \
+                            MAX(CASE WHEN m.author != 'event' THEN m.created_at END), \
+                            MAX(m.created_at) \
+                        ) AS last_at \
+                 FROM rooms r \
+                 JOIN messages m ON m.room_id = r.id \
+                 WHERE r.id IN ({placeholders}) \
+                   AND (m.event_kind IS NULL OR m.event_kind != 'trace') \
+                 GROUP BY r.id"
+            );
+            let values: Vec<sea_orm::Value> = chunk.iter().map(|r| r.get().into()).collect();
+            let rows = self
+                .conn
+                .query_all_raw(sea_orm::Statement::from_sql_and_values(
+                    sea_orm::DbBackend::Sqlite,
+                    sql,
+                    values,
+                ))
+                .await?;
+            for row in rows {
+                let room_raw: i64 = row.try_get_by_index(0)?;
+                let replies: i64 = row.try_get_by_index(1)?;
+                let unread: i64 = row.try_get_by_index(2)?;
+                let last_at: Option<i64> = row.try_get_by_index(3)?;
+                stats.insert(
+                    RoomId::new(room_id_val(room_raw)),
+                    ThreadStats {
+                        replies: u64::try_from(replies.max(0)).unwrap_or(0),
+                        unread: u64::try_from(unread.max(0)).unwrap_or(0),
+                        last_at: last_at.map(instant).transpose()?,
+                    },
+                );
+            }
+        }
+        Ok(stats)
+    }
+
+    /// Reply count, unread assistant replies, and latest activity timestamp across every task
+    /// thread room (`rooms.task IS NOT NULL`) in a single SQL aggregate query.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
+    pub async fn all_task_thread_stats(&self) -> Result<BTreeMap<RoomId, ThreadStats>, DbError> {
+        let rows = self
+            .conn
+            .query_all_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Sqlite,
+                "SELECT r.id, \
+                        SUM(CASE WHEN m.author != 'event' THEN 1 ELSE 0 END) AS replies, \
+                        SUM(CASE WHEN m.author = 'assistant' \
+                                  AND (r.seen_through IS NULL OR m.id > r.seen_through) \
+                                 THEN 1 ELSE 0 END) AS unread, \
+                        COALESCE( \
+                            MAX(CASE WHEN m.author != 'event' THEN m.created_at END), \
+                            MAX(m.created_at) \
+                        ) AS last_at \
+                 FROM rooms r \
+                 JOIN messages m ON m.room_id = r.id \
+                 WHERE r.task IS NOT NULL \
+                   AND (m.event_kind IS NULL OR m.event_kind != 'trace') \
+                 GROUP BY r.id",
+            ))
             .await?;
-        for (msg_id, room_raw, author, created_raw) in rows {
-            let entry = stats.entry(RoomId::new(room_id_val(room_raw))).or_default();
-            let at = instant(created_raw)?;
-            let seen_through = seen_map.get(&room_raw).copied().flatten();
-            if author != message::Author::Event {
-                entry.replies += 1;
-                entry.last_at = Some(at);
-            } else if entry.last_at.is_none() {
-                entry.last_at = Some(at);
-            }
-            if author == message::Author::Assistant && seen_through.is_none_or(|seen| msg_id > seen)
-            {
-                entry.unread += 1;
-            }
+        let mut stats = BTreeMap::new();
+        for row in rows {
+            let room_raw: i64 = row.try_get_by_index(0)?;
+            let replies: i64 = row.try_get_by_index(1)?;
+            let unread: i64 = row.try_get_by_index(2)?;
+            let last_at: Option<i64> = row.try_get_by_index(3)?;
+            stats.insert(
+                RoomId::new(room_id_val(room_raw)),
+                ThreadStats {
+                    replies: u64::try_from(replies.max(0)).unwrap_or(0),
+                    unread: u64::try_from(unread.max(0)).unwrap_or(0),
+                    last_at: last_at.map(instant).transpose()?,
+                },
+            );
         }
         Ok(stats)
     }

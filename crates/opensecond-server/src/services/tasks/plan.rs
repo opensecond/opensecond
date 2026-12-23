@@ -5,8 +5,6 @@
 //! state's fingerprint changes and an open task list or page fetches it again. A turn of work
 //! that ends while the task's plan is empty is noted ([`TaskService::turn_ended`]).
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use opensecond_api as api;
 use opensecond_core::guard::key_mask;
 use opensecond_core::runner::THREAD_PLAN_ASK_START;
@@ -63,24 +61,6 @@ impl TaskService {
     #[must_use]
     pub fn keeps_plans(&self) -> bool {
         self.task_plans
-    }
-
-    /// The plans at a glance of `ids` (none when the server keeps no plans), in two queries.
-    pub(super) async fn plan_summaries(
-        &self,
-        ids: &[TaskId],
-        running: &BTreeSet<TaskId>,
-    ) -> Result<BTreeMap<TaskId, api::task_plan::PlanSummary>, TaskError> {
-        if !self.task_plans {
-            return Ok(BTreeMap::new());
-        }
-        Ok(self
-            .tasks
-            .plans(ids)
-            .await?
-            .iter()
-            .map(|(id, stored)| (*id, summary(stored, running.contains(id))))
-            .collect())
     }
 
     /// The task `id`'s whole plan as its page shows it; none when the server keeps no plans,

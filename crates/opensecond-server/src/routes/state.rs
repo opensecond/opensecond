@@ -83,8 +83,9 @@ pub(super) async fn state(
             .looking(app.state().resolve(Some(looking)).await?);
     }
     let room = app.state().resolve(asked).await?;
-    let mut state = app.state().state_for(room, viewer).await?;
-    if shape.is_ok_and(|Query(shape)| shape.is_slim()) {
+    let is_slim = shape.is_ok_and(|Query(shape)| shape.is_slim());
+    let mut state = app.state().state_for_shape(room, viewer, is_slim).await?;
+    if is_slim {
         slim(&mut state);
     }
     let body = serde_json::to_vec(&state).map_err(ApiError::Encode)?;

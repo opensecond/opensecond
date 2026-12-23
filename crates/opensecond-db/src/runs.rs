@@ -427,16 +427,60 @@ impl RunStore {
                 *slot = Some(found);
             }
         }
-        for task in tasks {
-            let last = run::Entity::find()
-                .filter(run::Column::Task.eq(task.get()))
-                .filter(run::Column::Ended.is_not_null())
-                .order_by_desc(run::Column::Ended)
-                .limit(1)
-                .one(&self.conn)
+        for chunk in tasks.chunks(KEYS) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT id, task, kind, requested, started, ended, machine, thread, \
+                        asked, outcome, last, status_line, inferred, applied \
+                 FROM ( \
+                     SELECT id, task, kind, requested, started, ended, machine, thread, \
+                            asked, outcome, last, status_line, inferred, applied, \
+                            ROW_NUMBER() OVER (PARTITION BY task ORDER BY ended DESC, id DESC) AS rn \
+                     FROM runs \
+                     WHERE task IN ({placeholders}) AND ended IS NOT NULL \
+                 ) \
+                 WHERE rn = 1"
+            );
+            let values: Vec<sea_orm::Value> = chunk.iter().map(|t| t.get().into()).collect();
+            let rows = self
+                .conn
+                .query_all_raw(sea_orm::Statement::from_sql_and_values(
+                    sea_orm::DbBackend::Sqlite,
+                    sql,
+                    values,
+                ))
                 .await?;
-            if let Some(last) = last {
-                by_task.entry(*task).or_default().1 = Some(from_row(last)?);
+            for row in rows {
+                let ended = Run {
+                    id: RunId::new(row.try_get_by_index(0)?),
+                    task: row.try_get_by_index::<Option<i64>>(1)?.map(TaskId::new),
+                    kind: RunKind::parse(&row.try_get_by_index::<String>(2)?),
+                    requested: row
+                        .try_get_by_index::<Option<i64>>(3)?
+                        .map(instant)
+                        .transpose()?,
+                    started: row
+                        .try_get_by_index::<Option<i64>>(4)?
+                        .map(instant)
+                        .transpose()?,
+                    ended: row
+                        .try_get_by_index::<Option<i64>>(5)?
+                        .map(instant)
+                        .transpose()?,
+                    machine: row.try_get_by_index(6)?,
+                    thread: row.try_get_by_index(7)?,
+                    asked: row.try_get_by_index(8)?,
+                    outcome: row.try_get_by_index(9)?,
+                    last: row.try_get_by_index(10)?,
+                    status_line: row.try_get_by_index(11)?,
+                    inferred: row.try_get_by_index(12)?,
+                    applied: row.try_get_by_index(13)?,
+                };
+                if let Some(task) = ended.task {
+                    by_task.entry(task).or_default().1 = Some(ended);
+                }
             }
         }
         Ok(by_task)

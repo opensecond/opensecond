@@ -553,6 +553,152 @@ impl TaskStore {
         materialize(&self.conn, rows).await
     }
 
+    /// Lightweight `(status, title)` lookup for `ids`, omitting `body` and other heavy columns.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn task_statuses(
+        &self,
+        ids: &[TaskId],
+    ) -> Result<BTreeMap<TaskId, (Status, String)>, DbError> {
+        let mut out = BTreeMap::new();
+        if ids.is_empty() {
+            return Ok(out);
+        }
+        for chunk in ids.chunks(500) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT tw.task_id, tw.status, r.name \
+                 FROM thread_work tw \
+                 JOIN rooms r ON r.id = tw.room_id \
+                 WHERE tw.task_id IN ({placeholders})"
+            );
+            let values: Vec<sea_orm::Value> = chunk.iter().map(|id| id.get().into()).collect();
+            let rows = self
+                .conn
+                .query_all_raw(sea_orm::Statement::from_sql_and_values(
+                    sea_orm::DbBackend::Sqlite,
+                    sql,
+                    values,
+                ))
+                .await?;
+            for row in rows {
+                let tid: i64 = row.try_get_by_index(0)?;
+                let status: String = row.try_get_by_index(1)?;
+                let title: String = row.try_get_by_index(2)?;
+                out.insert(
+                    TaskId::new(tid),
+                    (Status::parse(&status).unwrap_or(Status::Todo), title),
+                );
+            }
+        }
+        Ok(out)
+    }
+
+    /// Every task and finding across `areas` in one query, omitting `body` (`None`).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn in_areas_light(
+        &self,
+        areas: &[AreaId],
+    ) -> Result<BTreeMap<AreaId, Vec<Task>>, DbError> {
+        let mut grouped: BTreeMap<AreaId, Vec<Task>> = BTreeMap::new();
+        if areas.is_empty() {
+            return Ok(grouped);
+        }
+        let placeholders = std::iter::repeat_n("?", areas.len())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT tw.room_id, tw.task_id, tw.owner, tw.status, tw.area, tw.kind, tw.landed, \
+                    tw.parent_thread_id, tw.fixed_by_thread_id, tw.action, tw.due, tw.done_at, \
+                    tw.updated, r.name, r.created_at, r.space_id, \
+                    p.task_id AS parent_task_id, f.task_id AS fixed_by_task_id \
+             FROM thread_work tw \
+             JOIN rooms r ON r.id = tw.room_id \
+             LEFT JOIN thread_work p ON p.room_id = tw.parent_thread_id \
+             LEFT JOIN thread_work f ON f.room_id = tw.fixed_by_thread_id \
+             WHERE tw.area IN ({placeholders}) \
+             ORDER BY tw.task_id ASC"
+        );
+        let values: Vec<sea_orm::Value> = areas.iter().map(|id| id.get().into()).collect();
+        let rows = self
+            .conn
+            .query_all_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Sqlite,
+                sql,
+                values,
+            ))
+            .await?;
+        for row in rows {
+            let area_raw: i64 = row.try_get_by_index(4)?;
+            let area_id = AreaId::new(area_raw);
+            let status_str: String = row.try_get_by_index(3)?;
+            let kind_opt: Option<String> = row.try_get_by_index(5)?;
+            let landed_opt: Option<String> = row.try_get_by_index(6)?;
+            let owner_str: String = row.try_get_by_index(2)?;
+            let due_opt: Option<String> = row.try_get_by_index(10)?;
+            let done_at_opt: Option<i64> = row.try_get_by_index(11)?;
+            let updated_ms: i64 = row.try_get_by_index(12)?;
+            let created_ms: i64 = row.try_get_by_index(14)?;
+            let space_id: i64 = row.try_get_by_index(15)?;
+            let parent_tid: Option<i64> = row.try_get_by_index(16)?;
+            let fixed_tid: Option<i64> = row.try_get_by_index(17)?;
+            grouped.entry(area_id).or_default().push(Task {
+                id: TaskId::new(row.try_get_by_index(1)?),
+                owner: Owner::parse(&owner_str).unwrap_or(Owner::Person),
+                status: Status::parse(&status_str).unwrap_or(Status::Todo),
+                goal: None,
+                pid: None,
+                size: None,
+                due: date(due_opt.as_deref()),
+                decide_by: None,
+                created: instant(created_ms)?,
+                updated: instant(updated_ms)?,
+                done_at: done_at_opt.map(instant).transpose()?,
+                parent: parent_tid.map(TaskId::new),
+                area: Some(area_id),
+                finding: kind_opt.as_deref() == Some(FINDING),
+                landed: landed_opt.as_deref().and_then(Landed::parse),
+                fixed_by: fixed_tid.map(TaskId::new),
+                title: row.try_get_by_index(13)?,
+                body: None,
+                project: None,
+                hard: false,
+                priority: 3,
+                today: false,
+                parked_until: None,
+                decision: None,
+                action: row.try_get_by_index(9)?,
+                last: None,
+                progress: None,
+                total: None,
+                unit: None,
+                tracked: false,
+                eta: None,
+                ultra: false,
+                model: None,
+                runner: None,
+                next: None,
+                worker: None,
+                session: None,
+                requested: None,
+                requested_by: None,
+                verified_requester: None,
+                space: Some(SpaceId::new(space_id)),
+                room: None,
+                assignee_agent_id: None,
+                fence_token: 1,
+            });
+        }
+        Ok(grouped)
+    }
+
     /// Every task's place in the tree.
     ///
     /// # Errors
@@ -821,6 +967,42 @@ impl TaskStore {
             .all(&self.conn)
             .await?;
         materialize(&self.conn, rows).await
+    }
+
+    /// Open, unparked, top-level non-finding tasks in `pid` as `(task_id, title)` ordered by id.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn open_top_in_project(
+        &self,
+        pid: ProjectId,
+        now: Timestamp,
+    ) -> Result<Vec<(TaskId, String)>, DbError> {
+        let now_text = now.to_string();
+        let rows = self
+            .conn
+            .query_all_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Sqlite,
+                "SELECT tw.task_id, r.name \
+                 FROM thread_work tw \
+                 JOIN rooms r ON r.id = tw.room_id \
+                 WHERE tw.pid = ? \
+                   AND tw.parent_thread_id IS NULL \
+                   AND tw.kind IS NULL \
+                   AND tw.status IN ('todo', 'working', 'waiting') \
+                   AND (tw.parked_until IS NULL OR tw.parked_until <= ?) \
+                 ORDER BY tw.task_id ASC",
+                vec![pid.get().into(), now_text.into()],
+            ))
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let tid: i64 = row.try_get_by_index(0)?;
+            let title: String = row.try_get_by_index(1)?;
+            out.push((TaskId::new(tid), title));
+        }
+        Ok(out)
     }
 
     /// Tasks (findings too) changed after `after` (every one without it), the least recently
@@ -1261,6 +1443,30 @@ impl TaskStore {
             .filter(thread_work::Column::DoneAt.lt(millis(to)))
             .count(&self.conn)
             .await?)
+    }
+
+    /// Completion timestamps for top-level tasks finished in `[from, to)`, allowing callers to
+    /// bucket multiple weeks from a single index scan.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn done_timestamps_between(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> Result<Vec<Timestamp>, DbError> {
+        let rows: Vec<Option<i64>> = thread_work::Entity::find()
+            .select_only()
+            .column(thread_work::Column::DoneAt)
+            .filter(thread_work::Column::Status.eq(Status::Done.as_str()))
+            .filter(thread_work::Column::ParentThreadId.is_null())
+            .filter(thread_work::Column::DoneAt.gte(millis(from)))
+            .filter(thread_work::Column::DoneAt.lt(millis(to)))
+            .into_tuple()
+            .all(&self.conn)
+            .await?;
+        rows.into_iter().flatten().map(instant).collect()
     }
 
     /// Top-level tasks done since `since`, newest first.

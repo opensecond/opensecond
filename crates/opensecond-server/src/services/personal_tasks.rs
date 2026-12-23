@@ -202,15 +202,15 @@ impl PersonalTasks {
 impl WalkTasks for PersonalTasks {
     fn project(&self) -> BoxFuture<'_, Result<Option<HealthProject>, WalkTaskError>> {
         Box::pin(async move {
-            let board = self.tasks.plan_state().await.map_err(walk_error)?;
-            Ok(board
-                .projects
-                .iter()
-                .find(|p| p.status == ProjectStatus::Active && p.name.to_lowercase() == "health")
-                .map(|p| HealthProject {
-                    id: p.id.get(),
-                    goal: p.goal.map(api::ids::GoalId::get),
-                }))
+            let found = self
+                .tasks
+                .active_project_named("health")
+                .await
+                .map_err(walk_error)?;
+            Ok(found.map(|(id, goal)| HealthProject {
+                id: id.get(),
+                goal: goal.map(opensecond_core::task::GoalId::get),
+            }))
         })
     }
 
@@ -219,20 +219,10 @@ impl WalkTasks for PersonalTasks {
         project: HealthProject,
     ) -> BoxFuture<'_, Result<Vec<(i64, String)>, WalkTaskError>> {
         Box::pin(async move {
-            let board = self.tasks.plan_state().await.map_err(walk_error)?;
-            let mut tasks: Vec<(i64, String)> = board
-                .issues
-                .iter()
-                .filter(|i| {
-                    open(i)
-                        && top(i)
-                        && i.kind.is_none()
-                        && i.pid.map(api::ids::ProjectId::get) == Some(project.id)
-                })
-                .map(|i| (i.id.get(), i.title.clone()))
-                .collect();
-            tasks.sort_by_key(|(id, _)| *id);
-            Ok(tasks)
+            self.tasks
+                .open_top_tasks_in_project(opensecond_core::task::ProjectId::new(project.id))
+                .await
+                .map_err(walk_error)
         })
     }
 

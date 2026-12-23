@@ -3,7 +3,7 @@
 //! / `HostedHttp`), scoped SQLite persistence, and `KernelEventPublisher`.
 
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -51,6 +51,8 @@ use crate::store::{
 const MIN_CONTEXT_BUDGET: u32 = 24;
 const CONTEXT_RECENT_DECISIONS: usize = 3;
 const MAX_RECENT_TURNS_IN_ENVELOPE: usize = 4;
+const MAX_RECENT_TURN_CHARS: usize = 280;
+const MAX_OBSERVED_MESSAGES: usize = 256;
 
 /// Structured domain/infrastructure error mapped to HTTP status codes or MCP refusals.
 #[derive(Debug, thiserror::Error)]
@@ -166,6 +168,43 @@ impl PerceiveRuntimeState {
     }
 }
 
+#[derive(Debug, Default)]
+struct ObservationTracker {
+    in_flight: HashSet<opensecond_core::MessageId>,
+    completed_order: std::collections::VecDeque<opensecond_core::MessageId>,
+    completed_set: HashSet<opensecond_core::MessageId>,
+}
+
+struct ObservationGuard {
+    tracker: Arc<Mutex<ObservationTracker>>,
+    message_id: opensecond_core::MessageId,
+    completed: bool,
+}
+
+impl ObservationGuard {
+    fn mark_completed(&mut self) {
+        self.completed = true;
+    }
+}
+
+impl Drop for ObservationGuard {
+    fn drop(&mut self) {
+        let mut tracker = self
+            .tracker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        tracker.in_flight.remove(&self.message_id);
+        if self.completed && tracker.completed_set.insert(self.message_id) {
+            tracker.completed_order.push_back(self.message_id);
+            while tracker.completed_order.len() > MAX_OBSERVED_MESSAGES {
+                if let Some(evicted) = tracker.completed_order.pop_front() {
+                    tracker.completed_set.remove(&evicted);
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 struct PerceiveServiceInner {
     ctx: OnceLock<PluginContext>,
@@ -177,6 +216,7 @@ struct PerceiveServiceInner {
     telemetry: PerceiveTelemetry,
     focus_feed: FocusFeedState,
     ground_feed: MessageFeed<GroundFeedEntry>,
+    observations: Arc<Mutex<ObservationTracker>>,
 }
 
 /// Shared, cheaply cloneable Perceive service used by hooks, MCP tools, and HTTP routes.
@@ -219,8 +259,38 @@ impl PerceiveService {
                 telemetry: PerceiveTelemetry::default(),
                 focus_feed: FocusFeedState::default(),
                 ground_feed: MessageFeed::default(),
+                observations: Arc::default(),
             }),
         }
+    }
+
+    fn begin_observation(
+        &self,
+        message_id: opensecond_core::MessageId,
+    ) -> Option<ObservationGuard> {
+        let mut tracker = self
+            .inner
+            .observations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if tracker.completed_set.contains(&message_id) || !tracker.in_flight.insert(message_id) {
+            return None;
+        }
+        Some(ObservationGuard {
+            tracker: Arc::clone(&self.inner.observations),
+            message_id,
+            completed: false,
+        })
+    }
+
+    /// `(observe_turns, backend kind)` for checking whether live observation is active.
+    pub(crate) fn can_observe(&self) -> bool {
+        let rt = self
+            .inner
+            .runtime
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        rt.config.observe_turns && rt.active_backend().kind() != BackendKind::Disabled
     }
 
     /// `(observe_turns, backend kind, calibration loaded)` for [`crate::PerceiveFocusFeed`].
@@ -528,7 +598,18 @@ impl PerceiveService {
         if matches!(event.outcome, TurnOutcome::Stopped | TurnOutcome::Failed) {
             return Ok(());
         }
+        self.observe_turn_message(event.room, event.prompt_message_id, event.completed_at)
+            .await
+    }
 
+    /// Evaluates one user message immediately (from Smart routing) or in `after_turn`,
+    /// deduplicated by `message_id` so the same message is never sent to the backend twice.
+    pub(crate) async fn observe_turn_message(
+        &self,
+        room: RoomId,
+        prompt_message_id: opensecond_core::MessageId,
+        completed_at: jiff::Timestamp,
+    ) -> Result<(), PluginError> {
         let (observe_enabled, timeout_ms, backend, calibration) = {
             let rt = self
                 .inner
@@ -547,45 +628,69 @@ impl PerceiveService {
             return Ok(());
         }
 
+        let Some(mut guard) = self.begin_observation(prompt_message_id) else {
+            return Ok(());
+        };
+        let event = TurnCompletedEvent {
+            room,
+            prompt_message_id,
+            reply_message_id: None,
+            outcome: TurnOutcome::Replied,
+            reply_preview: None,
+            tool_count: 0,
+            completed_at,
+            usage: None,
+        };
+
         let Ok(ctx) = self.context() else {
-            self.notify_turn_unavailable(event.room, event.prompt_message_id);
+            self.notify_turn_unavailable(room, prompt_message_id);
+            guard.mark_completed();
             return self.context().map(|_| ());
         };
         let Ok(persistence) = self.persistence() else {
-            self.notify_turn_unavailable(event.room, event.prompt_message_id);
+            self.notify_turn_unavailable(room, prompt_message_id);
+            guard.mark_completed();
             return self.persistence().map(|_| ());
         };
         let recent = ctx
             .turn_reader()?
-            .recent_messages(event.room, 8)
+            .recent_messages(room, 8)
             .await
-            .inspect_err(|_| self.notify_turn_unavailable(event.room, event.prompt_message_id))?;
-        let Some(envelope) = build_turn_envelope(&recent, event) else {
-            self.notify_turn_unavailable(event.room, event.prompt_message_id);
+            .inspect_err(|_| {
+                self.notify_turn_unavailable(room, prompt_message_id);
+                guard.mark_completed();
+            })?;
+        let Some(envelope) = build_turn_envelope(&recent, &event) else {
+            self.notify_turn_unavailable(room, prompt_message_id);
+            guard.mark_completed();
             return Ok(());
         };
         let scope = envelope.scope.clone();
-        let ts_secs = event.completed_at.as_second();
+        let ts_secs = completed_at.as_second();
 
         let lift_req = self
             .prepare_envelope(persistence, &scope, &envelope, calibration.as_ref())
             .await
-            .inspect_err(|_| self.notify_turn_unavailable(event.room, event.prompt_message_id))
+            .inspect_err(|_| {
+                self.notify_turn_unavailable(room, prompt_message_id);
+                guard.mark_completed();
+            })
             .map_err(PluginError::HookFailed)?;
 
         let Ok(Some(raw_output)) = self
-            .lift_with_timeout(event.room, &backend, &lift_req, timeout_ms)
+            .lift_with_timeout(room, &backend, &lift_req, timeout_ms)
             .await
         else {
-            self.notify_turn_unavailable(event.room, event.prompt_message_id);
+            self.notify_turn_unavailable(room, prompt_message_id);
+            guard.mark_completed();
             return Ok(());
         };
 
         let decision = self
             .finalize_envelope(
                 persistence,
-                Some(event.room),
-                Some(event.prompt_message_id),
+                Some(room),
+                Some(prompt_message_id),
                 &scope,
                 &envelope,
                 &raw_output,
@@ -594,13 +699,17 @@ impl PerceiveService {
                 true,
             )
             .await
-            .inspect_err(|_| self.notify_turn_unavailable(event.room, event.prompt_message_id))
+            .inspect_err(|_| {
+                self.notify_turn_unavailable(room, prompt_message_id);
+                guard.mark_completed();
+            })
             .map_err(PluginError::HookFailed)?;
 
-        self.hand_on(event, &recent, &decision);
+        self.hand_on(&event, &recent, &decision);
         self.inner.telemetry.record_decision(&decision);
         self.clear_last_backend_error();
-        self.publish_decision_event(Some(event.room), &decision);
+        self.publish_decision_event(Some(room), &decision);
+        guard.mark_completed();
         Ok(())
     }
 
@@ -1301,7 +1410,7 @@ fn build_turn_envelope(
                 format!("turn-{}", m.id.get()),
                 SenderIdentity::new(format!("author:{}", m.author), author_display(&m.author)),
                 PerceiveTimestamp::from_secs(m.created_at.as_second()),
-                m.text.clone(),
+                truncate_chars(&m.text, MAX_RECENT_TURN_CHARS),
             )
         })
         .collect();
@@ -1564,7 +1673,7 @@ fn extract_turn_envelope_messages<'a>(
 ) -> Option<(&'a TurnMessageSummary, &'a [TurnMessageSummary])> {
     if let Some(idx) = recent.iter().position(|m| m.id == event.prompt_message_id) {
         let msg = &recent[idx];
-        if msg.author == "event" || msg.text.trim().is_empty() {
+        if msg.author == "event" || msg.author == "assistant" || msg.text.trim().is_empty() {
             return None;
         }
         return Some((msg, &recent[..idx]));
@@ -1614,4 +1723,71 @@ fn fit_lines_to_budget(lines: &[String], budget: u32) -> String {
         return String::new();
     }
     kept.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg(id: i64, author: &str, text: &str) -> TurnMessageSummary {
+        TurnMessageSummary {
+            id: opensecond_core::MessageId::new(id),
+            room: RoomId::MAIN,
+            author: author.to_owned(),
+            text: text.to_owned(),
+            created_at: jiff::Timestamp::UNIX_EPOCH,
+        }
+    }
+
+    #[test]
+    fn turn_envelope_skips_assistant_replies_and_truncates_recent_turns() {
+        let long = "x".repeat(MAX_RECENT_TURN_CHARS + 120);
+        let recent = vec![
+            msg(1, "owner", &long),
+            msg(2, "assistant", "agent reply mentioning `@Architect`"),
+            msg(3, "owner", "follow up question"),
+        ];
+        let assistant_ev = TurnCompletedEvent {
+            room: RoomId::MAIN,
+            prompt_message_id: opensecond_core::MessageId::new(2),
+            reply_message_id: None,
+            outcome: TurnOutcome::Replied,
+            reply_preview: None,
+            tool_count: 0,
+            completed_at: jiff::Timestamp::UNIX_EPOCH,
+            usage: None,
+        };
+        assert!(build_turn_envelope(&recent, &assistant_ev).is_none());
+
+        let owner_ev = TurnCompletedEvent {
+            prompt_message_id: opensecond_core::MessageId::new(3),
+            ..assistant_ev
+        };
+        let env = build_turn_envelope(&recent, &owner_ev);
+        assert!(env.is_some());
+        if let Some(env) = env {
+            assert_eq!(env.recent_turns.len(), 2);
+            assert!(env.recent_turns[0].text.chars().count() <= MAX_RECENT_TURN_CHARS);
+            assert!(env.recent_turns[0].text.ends_with('…'));
+        }
+    }
+
+    #[test]
+    fn observation_dedup_prevents_double_run_and_releases_on_abort() {
+        let service = PerceiveService::new();
+        let id = opensecond_core::MessageId::new(42);
+        {
+            let in_flight = service.begin_observation(id);
+            assert!(in_flight.is_some());
+            assert!(service.begin_observation(id).is_none());
+            // Dropping without mark_completed releases in_flight.
+            drop(in_flight);
+        }
+        let again = service.begin_observation(id);
+        assert!(again.is_some());
+        if let Some(mut guard) = again {
+            guard.mark_completed();
+        }
+        assert!(service.begin_observation(id).is_none());
+    }
 }

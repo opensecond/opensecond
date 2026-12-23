@@ -19,7 +19,7 @@ use url::{Host, Url};
 use utoipa::ToSchema;
 
 const MAX_RESPONSE_BODY_BYTES: usize = 2 * 1024 * 1024;
-const DEFAULT_MAX_TOKENS: u32 = 512;
+const DEFAULT_MAX_TOKENS: u32 = 256;
 const DEFAULT_TOP_LOGPROBS: u32 = 5;
 
 /// Active perception inference backend kind.
@@ -359,6 +359,7 @@ impl PerceiveBackend for LocalLlamaCppBackend {
                 ],
                 "temperature": 0.0,
                 "max_tokens": DEFAULT_MAX_TOKENS,
+                "cache_prompt": true,
                 "grammar": request.gbnf_grammar,
                 "logprobs": true,
                 "top_logprobs": DEFAULT_TOP_LOGPROBS,
