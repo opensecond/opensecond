@@ -97,7 +97,7 @@ mod turn_usage;
 mod url;
 mod workers;
 
-pub use accounts::{PrefKey, PrefStore, UsageStore};
+pub use accounts::UsageStore;
 pub use agents::{AgentStore, AgentStoreError, AgentThread, ThreadPlace};
 pub use approvals::{
     ApprovalFilter, ApprovalStore, ApprovalStoreError, DecisionMade, OverCap, StepToUse,
@@ -190,7 +190,8 @@ pub use scopes::{NewChannel, NewExternal, ScopeStore, ScopeStoreError};
 pub use secret_links::SecretLinkStore;
 pub use sessions::SessionStore;
 pub use settings::{
-    EXTERNAL_MEMORY_SHARING, MACHINE_ID, PRIMARY_MACHINE_ID, SettingKey, SettingStore,
+    EXTERNAL_MEMORY_SHARING, LEGACY_MODE_POLICY, LEGACY_REMOVED_AGENT_ACCOUNTS, MACHINE_ID,
+    MODE_POLICY, PRIMARY_MACHINE_ID, REMOVED_AGENT_ACCOUNTS, SettingKey, SettingStore,
     StoredExternalMemorySettings, WORKSPACE_ROLE, agent_session_key, hut_unattended_key,
     room_target_key,
 };
@@ -202,7 +203,9 @@ pub use tasks::{
     TrackedSessionCreated, TrackedSessionTask,
 };
 pub use threads::{Recorded, ThreadStore};
-pub use token_leases::{ExecutionTokenLeaseStore, TokenLeaseRecord};
+pub use token_leases::{
+    DEFAULT_PRUNE_BATCH_SIZE, ExecutionTokenLeaseStore, LEASE_RETENTION_MS, TokenLeaseRecord,
+};
 pub use turn_usage::{TurnUsageRow, TurnUsageStore};
 pub use url::{DatabaseUrl, InvalidDatabaseUrl};
 pub use workers::{Agent, AgentSeen, StreamPlace, WorkerStore, WorkingUnit};
@@ -801,12 +804,6 @@ impl Database {
     #[must_use]
     pub fn usage(&self) -> UsageStore {
         UsageStore::new(self.conn.clone())
-    }
-
-    /// The person's small account choices.
-    #[must_use]
-    pub fn prefs(&self) -> PrefStore {
-        PrefStore::new(self.conn.clone())
     }
 
     /// Unified failover pool policies (`provider_pools`).

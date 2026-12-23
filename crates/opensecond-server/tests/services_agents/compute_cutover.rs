@@ -122,33 +122,29 @@ async fn legacy_migration_is_idempotent_and_preserves_explicit_overrides() {
         .set(&room_account_key, &"claude-a".to_owned())
         .await
         .unwrap();
-    db.prefs()
-        .set_raw(
-            "picker-default-tasks",
-            Some(
-                &json!({
-                    "instanceId": "codex-a",
-                    "device": "build",
-                    "driver": "codex",
-                    "model": "gpt-5.4"
-                })
-                .to_string(),
-            ),
+    let legacy_tasks_key: SettingKey<serde_json::Value> = SettingKey::new("picker-default-tasks");
+    let legacy_chat_key: SettingKey<serde_json::Value> = SettingKey::new("picker-default-chat");
+    db.settings()
+        .set(
+            &legacy_tasks_key,
+            &json!({
+                "instanceId": "codex-a",
+                "device": "build",
+                "driver": "codex",
+                "model": "gpt-5.4"
+            }),
         )
         .await
         .unwrap();
-    db.prefs()
-        .set_raw(
-            "picker-default-chat",
-            Some(
-                &json!({
-                    "instanceId": "claude-a",
-                    "device": "build",
-                    "driver": "claude",
-                    "model": "claude-sonnet-4-6"
-                })
-                .to_string(),
-            ),
+    db.settings()
+        .set(
+            &legacy_chat_key,
+            &json!({
+                "instanceId": "claude-a",
+                "device": "build",
+                "driver": "claude",
+                "model": "claude-sonnet-4-6"
+            }),
         )
         .await
         .unwrap();

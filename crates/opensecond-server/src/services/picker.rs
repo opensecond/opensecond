@@ -21,7 +21,9 @@ use opensecond_core::providers::continuation::ContinuationOutcome;
 use opensecond_core::providers::models::{self, ModelDescriptor, OptionDescriptor};
 use opensecond_core::providers::{DriverKind, ModePolicy, ModeScope, RuntimeMode, descriptor};
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{DbError, PrefKey, PrefStore, RoomStore, SettingStore};
+use opensecond_db::{
+    DbError, LEGACY_MODE_POLICY, MODE_POLICY, RoomStore, SettingKey, SettingStore,
+};
 use serde::de::DeserializeOwned;
 
 use crate::services::claude::KeptSession;
@@ -39,11 +41,35 @@ pub const MAX_FAVORITES: usize = 32;
 /// The most hidden models the owner keeps.
 pub const MAX_HIDDEN_MODELS: usize = 128;
 
-/// The owner's ceilings, as kept in `prefs` ([`ModePolicy::default`] when none is kept, or it
+/// The owner's favourite models in the composer's picker.
+pub const PICKER_FAVORITES: SettingKey<Vec<ModelKey>> = SettingKey::new("pickerFavorites");
+
+/// Legacy hyphenated key for [`PICKER_FAVORITES`] (read fallback only).
+pub const LEGACY_PICKER_FAVORITES: SettingKey<Vec<ModelKey>> = SettingKey::new("picker-favorites");
+
+/// Per-instance custom model ordering in the composer's picker.
+pub const PICKER_MODEL_ORDER: SettingKey<BTreeMap<String, Vec<String>>> =
+    SettingKey::new("pickerModelOrder");
+
+/// Legacy hyphenated key for [`PICKER_MODEL_ORDER`] (read fallback only).
+pub const LEGACY_PICKER_MODEL_ORDER: SettingKey<BTreeMap<String, Vec<String>>> =
+    SettingKey::new("picker-model-order");
+
+/// Models hidden from the composer's picker.
+pub const PICKER_HIDDEN_MODELS: SettingKey<Vec<ModelKey>> = SettingKey::new("pickerHiddenModels");
+
+/// Legacy hyphenated key for [`PICKER_HIDDEN_MODELS`] (read fallback only).
+pub const LEGACY_PICKER_HIDDEN_MODELS: SettingKey<Vec<ModelKey>> =
+    SettingKey::new("picker-hidden-models");
+
+/// The owner's ceilings, as kept in `settings` ([`ModePolicy::default`] when none is kept, or it
 /// can't be read).
-pub async fn policy(prefs: &PrefStore) -> ModePolicy {
-    match prefs.get(PrefKey::ModePolicy).await {
-        Ok(Some(text)) => serde_json::from_str(&text).unwrap_or_default(),
+pub async fn policy(settings: &SettingStore) -> ModePolicy {
+    match settings
+        .get_with_fallback(&MODE_POLICY, &LEGACY_MODE_POLICY)
+        .await
+    {
+        Ok(Some(policy)) => policy,
         Ok(None) => ModePolicy::default(),
         Err(error) => {
             tracing::warn!(%error, "the mode ceilings could not be read");
@@ -86,9 +112,7 @@ pub struct PickerParts {
     pub models: EmberModels,
     /// The runners, and the models each one's ACP agent said it has.
     pub runners: RunnerService,
-    /// The favourites, model order, hidden models, and the owner's ceilings.
-    pub prefs: PrefStore,
-    /// Persisted agent session metadata cleared on "Start afresh".
+    /// Favourites, model order, hidden models, owner ceilings, and agent session metadata.
     pub settings: SettingStore,
     /// The rooms.
     pub rooms: RoomStore,
@@ -150,7 +174,7 @@ impl PickerService {
     /// [`PickerError::NoRoom`]; [`PickerError::Database`].
     pub async fn page(&self, room: RoomId) -> Result<PickerPage, PickerError> {
         self.room(room).await?;
-        let policy = policy(&self.parts.prefs).await;
+        let policy = policy(&self.parts.settings).await;
         let offers = self.offers(&policy).await?;
         self.page_of(room, &offers, &policy).await
     }
@@ -177,7 +201,7 @@ impl PickerService {
         if let Some(hidden_models) = &change.hidden_models {
             self.write_hidden_models(hidden_models).await?;
         }
-        let policy = policy(&self.parts.prefs).await;
+        let policy = policy(&self.parts.settings).await;
         let offers = self.offers(&policy).await?;
         if let Some(asked) = &change.selection {
             self.select(room, asked, &offers, &policy).await?;
@@ -213,9 +237,24 @@ impl PickerService {
             None => (None, None),
         };
         Ok(ProviderPreferences {
-            favorites: read_json_pref(&self.parts.prefs, PrefKey::Favorites).await,
-            model_order: read_json_pref(&self.parts.prefs, PrefKey::ModelOrder).await,
-            hidden_models: read_json_pref(&self.parts.prefs, PrefKey::HiddenModels).await,
+            favorites: read_setting(
+                &self.parts.settings,
+                &PICKER_FAVORITES,
+                &LEGACY_PICKER_FAVORITES,
+            )
+            .await,
+            model_order: read_setting(
+                &self.parts.settings,
+                &PICKER_MODEL_ORDER,
+                &LEGACY_PICKER_MODEL_ORDER,
+            )
+            .await,
+            hidden_models: read_setting(
+                &self.parts.settings,
+                &PICKER_HIDDEN_MODELS,
+                &LEGACY_PICKER_HIDDEN_MODELS,
+            )
+            .await,
             default_chat,
             default_tasks,
         })
@@ -395,17 +434,15 @@ impl PickerService {
                 "At most {MAX_FAVORITES} favourites."
             )));
         }
-        let mut kept: Vec<&ModelKey> = Vec::new();
+        let mut kept: Vec<ModelKey> = Vec::new();
         for favorite in favorites {
-            if !kept.contains(&favorite) {
-                kept.push(favorite);
+            if !kept.contains(favorite) {
+                kept.push(favorite.clone());
             }
         }
-        let text = serde_json::to_string(&kept)
-            .map_err(|error| PickerError::Invalid(error.to_string()))?;
         self.parts
-            .prefs
-            .set(PrefKey::Favorites, Some(&text))
+            .settings
+            .set_clearing_legacy(&PICKER_FAVORITES, &LEGACY_PICKER_FAVORITES, &kept)
             .await?;
         Ok(())
     }
@@ -431,18 +468,18 @@ impl PickerService {
                 cleaned.insert(key.to_owned(), list);
             }
         }
-        let text = if cleaned.is_empty() {
-            None
+        if cleaned.is_empty() {
+            let _ = self
+                .parts
+                .settings
+                .remove_with_legacy(&PICKER_MODEL_ORDER, &LEGACY_PICKER_MODEL_ORDER)
+                .await?;
         } else {
-            Some(
-                serde_json::to_string(&cleaned)
-                    .map_err(|error| PickerError::Invalid(error.to_string()))?,
-            )
-        };
-        self.parts
-            .prefs
-            .set(PrefKey::ModelOrder, text.as_deref())
-            .await?;
+            self.parts
+                .settings
+                .set_clearing_legacy(&PICKER_MODEL_ORDER, &LEGACY_PICKER_MODEL_ORDER, &cleaned)
+                .await?;
+        }
         Ok(())
     }
 
@@ -452,24 +489,24 @@ impl PickerService {
                 "At most {MAX_HIDDEN_MODELS} hidden models."
             )));
         }
-        let mut kept: Vec<&ModelKey> = Vec::new();
+        let mut kept: Vec<ModelKey> = Vec::new();
         for item in hidden_models {
-            if !kept.contains(&item) {
-                kept.push(item);
+            if !kept.contains(item) {
+                kept.push(item.clone());
             }
         }
-        let text = if kept.is_empty() {
-            None
+        if kept.is_empty() {
+            let _ = self
+                .parts
+                .settings
+                .remove_with_legacy(&PICKER_HIDDEN_MODELS, &LEGACY_PICKER_HIDDEN_MODELS)
+                .await?;
         } else {
-            Some(
-                serde_json::to_string(&kept)
-                    .map_err(|error| PickerError::Invalid(error.to_string()))?,
-            )
-        };
-        self.parts
-            .prefs
-            .set(PrefKey::HiddenModels, text.as_deref())
-            .await?;
+            self.parts
+                .settings
+                .set_clearing_legacy(&PICKER_HIDDEN_MODELS, &LEGACY_PICKER_HIDDEN_MODELS, &kept)
+                .await?;
+        }
         Ok(())
     }
 
@@ -592,10 +629,18 @@ impl PickerService {
         offers: &[Offer],
         policy: &ModePolicy,
     ) -> Result<PickerPage, PickerError> {
-        let model_order: BTreeMap<String, Vec<String>> =
-            read_json_pref(&self.parts.prefs, PrefKey::ModelOrder).await;
-        let hidden_models: Vec<ModelKey> =
-            read_json_pref(&self.parts.prefs, PrefKey::HiddenModels).await;
+        let model_order: BTreeMap<String, Vec<String>> = read_setting(
+            &self.parts.settings,
+            &PICKER_MODEL_ORDER,
+            &LEGACY_PICKER_MODEL_ORDER,
+        )
+        .await;
+        let hidden_models: Vec<ModelKey> = read_setting(
+            &self.parts.settings,
+            &PICKER_HIDDEN_MODELS,
+            &LEGACY_PICKER_HIDDEN_MODELS,
+        )
+        .await;
         let instances: Vec<PickerInstance> = offers
             .iter()
             .map(|o| apply_visibility_and_order(&o.instance, &model_order, &hidden_models))
@@ -614,10 +659,14 @@ impl PickerService {
 
     /// The owner's favourites that name an instance and model in `offers`.
     async fn favorites(&self, offers: &[Offer]) -> Vec<ModelKey> {
-        let kept: Vec<ModelKey> = match self.parts.prefs.get(PrefKey::Favorites).await {
-            Ok(text) => text
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or_default(),
+        let kept: Vec<ModelKey> = match self
+            .parts
+            .settings
+            .get_with_fallback(&PICKER_FAVORITES, &LEGACY_PICKER_FAVORITES)
+            .await
+        {
+            Ok(Some(items)) => items,
+            Ok(None) => Vec::new(),
             Err(error) => {
                 tracing::warn!(%error, "the favourite models could not be read");
                 Vec::new()
@@ -953,12 +1002,16 @@ fn apply_visibility_and_order(
     updated
 }
 
-async fn read_json_pref<T: Default + DeserializeOwned>(prefs: &PrefStore, key: PrefKey) -> T {
-    match prefs.get(key).await {
-        Ok(Some(text)) => serde_json::from_str(&text).unwrap_or_default(),
+async fn read_setting<T: Default + DeserializeOwned>(
+    settings: &SettingStore,
+    key: &SettingKey<T>,
+    legacy: &SettingKey<T>,
+) -> T {
+    match settings.get_with_fallback(key, legacy).await {
+        Ok(Some(value)) => value,
         Ok(None) => T::default(),
         Err(error) => {
-            tracing::warn!(%error, "preference could not be read");
+            tracing::warn!(%error, key = key.name(), "setting could not be read");
             T::default()
         }
     }

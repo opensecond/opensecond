@@ -1,6 +1,5 @@
 //! The assistant's accounts: each runner's accounts and their use ([`UsageStore`], the `usage`
-//! table) and the person's small choices ([`PrefStore`], the `prefs` table): the pinned
-//! account, and the MCP servers and skills turned off.
+//! table).
 
 use jiff::Timestamp;
 use opensecond_core::account::AccountUse;
@@ -9,7 +8,7 @@ use sea_orm::{
     ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
 };
 
-use crate::entity::{pref, usage};
+use crate::entity::usage;
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
 
@@ -144,131 +143,4 @@ fn from_row(row: usage::Model) -> Result<AccountUse, DbError> {
         checked: when(row.checked)?,
         error: row.error,
     })
-}
-
-/// The keys of [`PrefStore`]'s values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum PrefKey {
-    /// The MCP servers the person turned off (a JSON list of names).
-    McpOff,
-    /// The skills the person turned off (a JSON list of names).
-    SkillsOff,
-    /// The MCP servers the assistant's session had (JSON, by name).
-    McpSeen,
-    /// The skills the assistant's session had (JSON, by name).
-    SkillsSeen,
-    /// The server's own agent accounts the person removed (a JSON list of ids): left out of
-    /// the configured ones from then on.
-    Removed,
-    /// The owner's favourite models in the composer's picker (a JSON list of instance and
-    /// model ids), in the order they were starred.
-    Favorites,
-    /// Per-instance custom model ordering (JSON map of instance id -> ordered model ids).
-    ModelOrder,
-    /// Models hidden from the composer's picker (JSON list of `{ instanceId, model }`).
-    HiddenModels,
-    /// The owner's ceilings on access modes (JSON, rooms' and agents').
-    ModePolicy,
-}
-
-impl PrefKey {
-    /// The key as stored.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::McpOff => "mcpOff",
-            Self::SkillsOff => "skillsOff",
-            Self::McpSeen => "mcpSeen",
-            Self::SkillsSeen => "skillsSeen",
-            Self::Removed => "assistant-removed",
-            Self::Favorites => "picker-favorites",
-            Self::ModelOrder => "picker-model-order",
-            Self::HiddenModels => "picker-hidden-models",
-            Self::ModePolicy => "mode-policy",
-        }
-    }
-}
-
-/// Small text values by key.
-#[derive(Clone, Debug)]
-pub struct PrefStore {
-    conn: DatabaseConnection,
-}
-
-impl PrefStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
-    }
-
-    /// `key`'s value, if it has one.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError::Query`].
-    pub async fn get(&self, key: PrefKey) -> Result<Option<String>, DbError> {
-        self.get_raw(key.as_str()).await
-    }
-
-    /// Sets `key` to `value`, or clears it with `None`.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError::Query`].
-    pub async fn set(&self, key: PrefKey, value: Option<&str>) -> Result<(), DbError> {
-        self.set_raw(key.as_str(), value).await
-    }
-
-    /// Reads an arbitrary preference key (used for one-time legacy migrations).
-    ///
-    /// # Errors
-    ///
-    /// [`DbError::Query`].
-    pub async fn get_raw(&self, key: &str) -> Result<Option<String>, DbError> {
-        Ok(pref::Entity::find_by_id(key.to_owned())
-            .one(&self.conn)
-            .await?
-            .map(|row| row.value))
-    }
-
-    /// Writes or clears an arbitrary preference key (used for one-time legacy migrations and tests).
-    ///
-    /// # Errors
-    ///
-    /// [`DbError::Query`].
-    pub async fn set_raw(&self, key: &str, value: Option<&str>) -> Result<(), DbError> {
-        match value {
-            None => {
-                pref::Entity::delete_by_id(key.to_owned())
-                    .exec(&self.conn)
-                    .await?;
-            }
-            Some(value) => {
-                pref::Entity::insert(pref::ActiveModel {
-                    key: Set(key.to_owned()),
-                    value: Set(value.to_owned()),
-                })
-                .on_conflict(
-                    OnConflict::column(pref::Column::Key)
-                        .update_column(pref::Column::Value)
-                        .to_owned(),
-                )
-                .exec(&self.conn)
-                .await?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Deletes an arbitrary preference key. Returns `true` if a row existed.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError::Query`].
-    pub async fn delete_raw(&self, key: &str) -> Result<bool, DbError> {
-        let res = pref::Entity::delete_by_id(key.to_owned())
-            .exec(&self.conn)
-            .await?;
-        Ok(res.rows_affected > 0)
-    }
 }

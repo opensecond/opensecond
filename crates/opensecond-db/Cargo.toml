@@ -23,7 +23,7 @@ sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time"] }
 opensecond-compute = { workspace = true }
-opensecond-core = { workspace = true }
+opensecond-core = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 serde = { workspace = true, features = ["derive"] }

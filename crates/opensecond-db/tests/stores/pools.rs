@@ -9,7 +9,10 @@ use opensecond_core::failover::FailoverEvent;
 use opensecond_core::providers::continuation::ContinuationOutcome;
 use opensecond_core::providers::pools::{DEFAULT_COOLDOWN_SECS, PoolId, PoolMember, PoolPolicy};
 use opensecond_core::providers::{DriverKind, InstanceId};
-use opensecond_db::{FailoverQuery, PrefKey};
+use opensecond_db::{
+    FailoverQuery, LEGACY_MODE_POLICY, LEGACY_REMOVED_AGENT_ACCOUNTS, MODE_POLICY,
+    REMOVED_AGENT_ACCOUNTS,
+};
 
 use crate::common::{at, database};
 
@@ -209,21 +212,71 @@ async fn failover_events_record_filter_and_paginate() {
 }
 
 #[tokio::test]
-async fn remaining_picker_ui_pref_keys_store_and_clear() {
+async fn owner_policy_and_removed_accounts_support_legacy_setting_fallback() {
     let (_dir, db) = database().await;
-    let prefs = db.prefs();
-    for (key, val) in [
-        (PrefKey::ModelOrder, r#"{"personal":["sonnet","opus"]}"#),
-        (
-            PrefKey::HiddenModels,
-            r#"[{"instanceId":"personal","model":"haiku"}]"#,
-        ),
-        (
-            PrefKey::Favorites,
-            r#"[{"instanceId":"personal","model":"sonnet"}]"#,
-        ),
-    ] {
-        prefs.set(key, Some(val)).await.unwrap();
-        assert_eq!(prefs.get(key).await.unwrap().as_deref(), Some(val));
-    }
+    let settings = db.settings();
+
+    let legacy_policy = opensecond_core::providers::ModePolicy {
+        rooms: opensecond_core::providers::RuntimeMode::AutoEdits,
+        agents: opensecond_core::providers::RuntimeMode::Supervised,
+    };
+    settings
+        .set(&LEGACY_MODE_POLICY, &legacy_policy)
+        .await
+        .unwrap();
+    assert_eq!(
+        settings
+            .get_with_fallback(&MODE_POLICY, &LEGACY_MODE_POLICY)
+            .await
+            .unwrap(),
+        Some(legacy_policy)
+    );
+    let updated_policy = opensecond_core::providers::ModePolicy {
+        rooms: opensecond_core::providers::RuntimeMode::Full,
+        agents: opensecond_core::providers::RuntimeMode::AutoEdits,
+    };
+    settings
+        .set_clearing_legacy(&MODE_POLICY, &LEGACY_MODE_POLICY, &updated_policy)
+        .await
+        .unwrap();
+    assert_eq!(settings.get(&LEGACY_MODE_POLICY).await.unwrap(), None);
+    assert_eq!(
+        settings.get(&MODE_POLICY).await.unwrap(),
+        Some(updated_policy)
+    );
+
+    settings
+        .set(&LEGACY_REMOVED_AGENT_ACCOUNTS, &vec!["old-acct".to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(
+        settings.removed_agent_accounts().await.unwrap(),
+        vec!["old-acct".to_owned()]
+    );
+    settings
+        .set_clearing_legacy(
+            &REMOVED_AGENT_ACCOUNTS,
+            &LEGACY_REMOVED_AGENT_ACCOUNTS,
+            &vec!["new-acct".to_owned()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        settings.get(&LEGACY_REMOVED_AGENT_ACCOUNTS).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        settings.removed_agent_accounts().await.unwrap(),
+        vec!["new-acct".to_owned()]
+    );
+    assert!(
+        settings
+            .remove_with_legacy(&REMOVED_AGENT_ACCOUNTS, &LEGACY_REMOVED_AGENT_ACCOUNTS)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        settings.removed_agent_accounts().await.unwrap(),
+        Vec::<String>::new()
+    );
 }

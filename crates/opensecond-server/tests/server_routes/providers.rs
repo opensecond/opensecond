@@ -20,7 +20,7 @@ use opensecond_api::providers::{
 };
 use opensecond_api::runner::pairing::RunnersPage;
 use opensecond_core::session::Session;
-use opensecond_db::{Database, PrefKey};
+use opensecond_db::{Database, MODE_POLICY};
 use opensecond_server::app::{Dependencies, WorkerSetup};
 use opensecond_server::config::AuthMode;
 use opensecond_server::services::agent_provider::{ClaudeCliProbe, ClaudeProbeRequest};
@@ -889,10 +889,13 @@ pub(crate) async fn a_pick_is_clamped_kept_and_becomes_the_room_s_model() {
 
     // The owner's ceiling holds whatever is asked.
     let db = Database::connect(&app.url).await.unwrap();
-    db.prefs()
+    db.settings()
         .set(
-            PrefKey::ModePolicy,
-            Some(r#"{"rooms":"auto-edits","agents":"supervised"}"#),
+            &MODE_POLICY,
+            &opensecond_core::providers::ModePolicy {
+                rooms: opensecond_core::providers::RuntimeMode::AutoEdits,
+                agents: opensecond_core::providers::RuntimeMode::Supervised,
+            },
         )
         .await
         .unwrap();
@@ -1661,4 +1664,114 @@ pub(crate) async fn picker_offers_and_selects_codex_and_opencode_instances() {
     let oc_selection = selected_oc.selection.expect("opencode selection");
     assert_eq!(oc_selection.instance_id, "opencode-main");
     assert_eq!(oc_selection.model, "opencode/default");
+}
+
+#[tokio::test]
+pub(crate) async fn legacy_mode_policy_and_picker_settings_fallback_and_clear() {
+    use opensecond_api::paths;
+    use opensecond_api::providers::picker::{ModelKey, ProviderPreferences};
+    use opensecond_core::providers::{ModePolicy, RuntimeMode};
+    use opensecond_db::{LEGACY_MODE_POLICY, SettingKey};
+    use std::collections::BTreeMap;
+
+    let app = picker_app().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let settings = db.settings();
+
+    // Legacy hyphenated mode-policy key is honored by picker ceiling.
+    settings
+        .set(
+            &LEGACY_MODE_POLICY,
+            &ModePolicy {
+                rooms: RuntimeMode::AutoEdits,
+                agents: RuntimeMode::Supervised,
+            },
+        )
+        .await
+        .unwrap();
+    let page: PickerPage = app
+        .call(Call::get(&picker_path()).token(&session))
+        .await
+        .read_as();
+    assert_eq!(page.ceiling, AccessMode::AutoEdits);
+
+    // Seed legacy picker UI keys in settings.
+    let legacy_favs: SettingKey<Vec<ModelKey>> = SettingKey::new("picker-favorites");
+    let legacy_order: SettingKey<BTreeMap<String, Vec<String>>> =
+        SettingKey::new("picker-model-order");
+    let legacy_hidden: SettingKey<Vec<ModelKey>> = SettingKey::new("picker-hidden-models");
+    let fav = ModelKey {
+        instance_id: "personal".to_owned(),
+        model: "claude-sonnet-5-5".to_owned(),
+    };
+    let hidden = ModelKey {
+        instance_id: "personal".to_owned(),
+        model: "claude-haiku-4-5".to_owned(),
+    };
+    let order = BTreeMap::from([(
+        "personal".to_owned(),
+        vec!["claude-sonnet-5-5".to_owned(), "claude-opus-5-5".to_owned()],
+    )]);
+    settings
+        .set(&legacy_favs, &vec![fav.clone()])
+        .await
+        .unwrap();
+    settings.set(&legacy_order, &order).await.unwrap();
+    settings
+        .set(&legacy_hidden, &vec![hidden.clone()])
+        .await
+        .unwrap();
+
+    // GET reads the legacy keys cleanly.
+    let loaded: ProviderPreferences = app
+        .call(Call::get(paths::PROVIDER_PREFERENCES).token(&session))
+        .await
+        .read_as();
+    assert_eq!(loaded.favorites, vec![fav.clone()]);
+    assert_eq!(loaded.model_order, order);
+    assert_eq!(loaded.hidden_models, vec![hidden.clone()]);
+
+    // PUT writes canonical camelCase keys and removes legacy hyphenated keys.
+    let saved = app
+        .call(
+            Call::put(paths::PROVIDER_PREFERENCES)
+                .token(&session)
+                .json(&json!({
+                    "favorites": [fav],
+                    "modelOrder": order,
+                    "hiddenModels": [hidden],
+                })),
+        )
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text);
+    assert_eq!(settings.get(&legacy_favs).await.unwrap(), None);
+    assert_eq!(settings.get(&legacy_order).await.unwrap(), None);
+    assert_eq!(settings.get(&legacy_hidden).await.unwrap(), None);
+    let canon_favs: SettingKey<Vec<ModelKey>> = SettingKey::new("pickerFavorites");
+    let canon_order: SettingKey<BTreeMap<String, Vec<String>>> =
+        SettingKey::new("pickerModelOrder");
+    let canon_hidden: SettingKey<Vec<ModelKey>> = SettingKey::new("pickerHiddenModels");
+    assert_eq!(settings.get(&canon_favs).await.unwrap(), Some(vec![fav]));
+    assert_eq!(settings.get(&canon_order).await.unwrap(), Some(order));
+    assert_eq!(
+        settings.get(&canon_hidden).await.unwrap(),
+        Some(vec![hidden])
+    );
+
+    // Clearing removes both canonical and legacy keys.
+    let cleared = app
+        .call(
+            Call::put(paths::PROVIDER_PREFERENCES)
+                .token(&session)
+                .json(&json!({
+                    "favorites": [],
+                    "modelOrder": {},
+                    "hiddenModels": [],
+                })),
+        )
+        .await;
+    assert_eq!(cleared.status, 200, "{}", cleared.text);
+    assert_eq!(settings.get(&canon_order).await.unwrap(), None);
+    assert_eq!(settings.get(&canon_hidden).await.unwrap(), None);
 }

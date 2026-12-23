@@ -216,8 +216,6 @@ pub(crate) struct Inner {
     runner_mcp: Option<PathBuf>,
     /// The base of the server's MCP URLs, as this machine's agent sessions reach it.
     local_url: String,
-    /// The runner sessions' token.
-    runner_token: crate::mcp::runner_token::RunnerToken,
     /// Tasks carry plans.
     task_plans: bool,
     worker_sessions: Arc<dyn WorkerSessions>,
@@ -614,8 +612,6 @@ impl AppState {
         let execution_gate =
             ExecutionGateService::new(db.agents(), db.tasks(), execution_tokens.clone())
                 .with_budget_ledger(db.budget_ledger());
-        let runner_token =
-            crate::mcp::runner_token::RunnerToken::kept_in(Arc::clone(&random), &secrets_dir);
         let (secrets_dir_for_messaging, public_url_for_messaging) =
             (secrets_dir.clone(), public_url.clone());
         let (connections_secrets_dir, connections_public_url) =
@@ -1087,7 +1083,6 @@ impl AppState {
         ));
         huts.use_assistant(assistant_weak);
         huts.use_nodes(node_service.clone());
-        huts.use_prefs(db.prefs());
         huts.use_room_context(room_context.clone());
         huts.use_uploads(uploads.clone());
         talk.assistant()
@@ -1358,7 +1353,7 @@ impl AppState {
         let providers = crate::services::providers::ProviderService::new(
             crate::services::providers::ProviderParts {
                 runners: runner_service.clone(),
-                prefs: db.prefs(),
+                settings: db.settings(),
                 probe: Arc::clone(&claude_probe),
                 clock: Arc::clone(&clock),
                 accounts: server_accounts,
@@ -1371,7 +1366,7 @@ impl AppState {
             pools: db.pools(),
             failover_events: db.failover_events(),
             usage: db.usage(),
-            prefs: db.prefs(),
+            settings: db.settings(),
             log: db.log(),
             providers: providers.clone(),
             live_pools,
@@ -1391,7 +1386,6 @@ impl AppState {
                 providers: providers.clone(),
                 models: ember_models.clone(),
                 runners: runner_service.clone(),
-                prefs: db.prefs(),
                 settings: db.settings(),
                 rooms: db.rooms(),
                 pools: pools.clone(),
@@ -1629,7 +1623,6 @@ impl AppState {
             transfer,
             runner_mcp,
             local_url,
-            runner_token,
             task_plans,
             worker_sessions,
             assistant_tasks,
@@ -2357,13 +2350,6 @@ impl AppState {
         format!("{}{path}", self.inner.local_url)
     }
 
-    /// The runner sessions' token, which lets the runners' sessions call their own MCP
-    /// endpoint (`POST` [`opensecond_api::paths::MCP_RUNNER`]).
-    #[must_use]
-    pub fn runner_token(&self) -> &crate::mcp::runner_token::RunnerToken {
-        &self.inner.runner_token
-    }
-
     /// The owner's calendar and reminders.
     #[must_use]
     pub fn calendar(&self) -> &CalendarService {
@@ -2532,7 +2518,6 @@ fn runner_area(inputs: RunnerInputs<'_>) -> RunnerArea {
         transfer: transfer.clone(),
         clock: Arc::clone(clock),
         tasks: tasks.clone(),
-        prefs: db.prefs(),
     });
     tasks.name_huts(hut_names(&runner_service));
     let machines = MachineService::new(
@@ -2551,7 +2536,7 @@ fn runner_area(inputs: RunnerInputs<'_>) -> RunnerArea {
     )
     .with_rooms(db.rooms());
     let switches = SwitchService::new(SwitchParts {
-        prefs: db.prefs(),
+        settings: db.settings(),
         runners: runner_service.clone(),
         threads: threads.clone(),
         accounts: accounts.clone(),

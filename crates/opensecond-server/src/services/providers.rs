@@ -46,7 +46,7 @@ use opensecond_core::providers::{
     Control, DRIVERS, DriverKind, FieldSpec, InstanceId, ProviderRecord, RuntimeMode,
     continuation_family, driver_for_model, initials,
 };
-use opensecond_db::{PoolStore, PrefKey, PrefStore, UsageStore};
+use opensecond_db::{PoolStore, SettingStore, UsageStore};
 use serde_json::Value;
 
 use crate::convert::timestamp_to_api;
@@ -145,7 +145,7 @@ pub struct ProviderParts {
     /// The runners.
     pub runners: RunnerService,
     /// Where the accounts the person removed from the apps are kept.
-    pub prefs: PrefStore,
+    pub settings: SettingStore,
     /// What looks at the server's Claude Code and its login.
     pub probe: Arc<dyn ClaudeCliProbe>,
     /// What time it is.
@@ -869,10 +869,8 @@ impl ProviderService {
     /// The server's own agent accounts, less the ones the person removed, each with what the
     /// Claude probe found for it.
     async fn server_instances(&self) -> Vec<ProviderInstance> {
-        let removed: Vec<String> = match self.parts.prefs.get(PrefKey::Removed).await {
-            Ok(list) => list
-                .and_then(|list| serde_json::from_str(&list).ok())
-                .unwrap_or_default(),
+        let removed: Vec<String> = match self.parts.settings.removed_agent_accounts().await {
+            Ok(list) => list,
             Err(error) => {
                 tracing::warn!(%error, "the removed agent accounts could not be read");
                 Vec::new()

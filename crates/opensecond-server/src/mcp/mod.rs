@@ -8,7 +8,6 @@
 //! client's sake, and every request stands alone.
 //!
 //! - [`execution_tokens`]: the unified SHA-256 execution token registry; the routes check them.
-//! - [`runner_token`]: the one token the runners' sessions call their own endpoint with.
 //! - `tools`: the `Tool` trait and the one list of the room's tools.
 //! - here: reading a message and answering it.
 
@@ -21,7 +20,6 @@ use serde_json::{Map, Value};
 
 pub mod execution_tokens;
 pub mod flat;
-pub mod runner_token;
 pub(crate) mod tools;
 
 use crate::error::chain;

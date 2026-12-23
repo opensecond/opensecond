@@ -15,11 +15,42 @@ use jiff::Timestamp;
 use opensecond_core::task::TaskId;
 use opensecond_core::task::live::RunKind;
 use opensecond_core::task::wire::KEY_PREFIX;
-use opensecond_db::Database;
+use opensecond_db::{Database, DbError};
 
 use crate::RunError;
 use crate::config::CloseStaleConfig;
-use crate::services::tasks::{StaleReport, StaleRun, StaleRuns, Workers};
+use crate::services::tasks::{StaleReport, StaleRun, StaleRuns, TaskWorkers, Workers};
+
+/// Reconciles stale open runs (`ended IS NULL`) on server startup, preserving all historical rows
+/// by closing orphaned runs as `lost` at their best known end timestamp.
+///
+/// # Errors
+///
+/// [`DbError`] when reading or updating runs fails.
+pub async fn reconcile_on_startup(
+    db: &Database,
+    workers: &dyn TaskWorkers,
+    now: Timestamp,
+) -> Result<StaleReport, DbError> {
+    let report = StaleRuns::new(db)
+        .sweep(Workers::Server(workers), now, false)
+        .await?;
+    if !report.closed.is_empty() {
+        let worker_count = report
+            .closed
+            .iter()
+            .filter(|r| r.kind == RunKind::Worker)
+            .count();
+        let thread_count = report.closed.len().saturating_sub(worker_count);
+        tracing::info!(
+            closed = report.closed.len(),
+            workers = worker_count,
+            threads = thread_count,
+            "reconciled stale open runs on startup"
+        );
+    }
+    Ok(report)
+}
 
 /// Runs the command, printing to `out`.
 ///

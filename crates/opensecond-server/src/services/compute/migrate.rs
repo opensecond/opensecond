@@ -19,6 +19,10 @@ use super::{
 };
 
 const MIGRATED_KEY: SettingKey<bool> = SettingKey::new("compute_cutover_migrated_v1");
+const LEGACY_DEFAULT_TASKS: SettingKey<ModelSelection> = SettingKey::new("picker-default-tasks");
+const LEGACY_DEFAULT_CHAT: SettingKey<ModelSelection> = SettingKey::new("picker-default-chat");
+const LEGACY_ASSISTANT_PIN: SettingKey<String> = SettingKey::new("assistant-pin");
+const LEGACY_ASSISTANT_ON: SettingKey<serde_json::Value> = SettingKey::new("assistant-on");
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,13 +56,12 @@ impl ComputeService {
         }
 
         let _ = settings.delete_prefix("roomAccount:").await?;
-        let prefs = self.db().prefs();
         let now = self.clock().now();
         let inventory = self.collect_inventory().await?;
 
-        let raw_tasks = prefs.get_raw("picker-default-tasks").await?;
-        let raw_chat = prefs.get_raw("picker-default-chat").await?;
-        let raw_pin = prefs.get_raw("assistant-pin").await?;
+        let legacy_tasks = settings.get(&LEGACY_DEFAULT_TASKS).await?;
+        let legacy_chat = settings.get(&LEGACY_DEFAULT_CHAT).await?;
+        let raw_pin = settings.get(&LEGACY_ASSISTANT_PIN).await?;
         let legacy_room_picks = settings.list_prefix("picker:").await?;
         let main_pick = legacy_room_picks
             .iter()
@@ -92,10 +95,9 @@ impl ComputeService {
             }
         }
 
-        let preferred_tasks = raw_tasks
-            .as_deref()
-            .and_then(|raw| serde_json::from_str::<ModelSelection>(raw).ok())
-            .and_then(|sel| self.target_from_selection(&sel, &inventory));
+        let preferred_tasks = legacy_tasks
+            .as_ref()
+            .and_then(|sel| self.target_from_selection(sel, &inventory));
 
         let coding_policy = self
             .db()
@@ -113,18 +115,15 @@ impl ComputeService {
             self.db().compute().upsert_policy(&policy, now).await?;
         }
 
-        let chat_sel_target = raw_chat
-            .as_deref()
-            .and_then(|raw| serde_json::from_str::<ModelSelection>(raw).ok())
-            .map(|sel| {
-                let target = self.target_from_selection(&sel, &inventory);
-                let opts = options_map(&sel.options);
-                let mode = sel
-                    .mode
-                    .as_ref()
-                    .and_then(|m| RuntimeMode::parse(m.as_str()));
-                (target, opts, mode)
-            });
+        let chat_sel_target = legacy_chat.as_ref().map(|sel| {
+            let target = self.target_from_selection(sel, &inventory);
+            let opts = options_map(&sel.options);
+            let mode = sel
+                .mode
+                .as_ref()
+                .and_then(|m| RuntimeMode::parse(m.as_str()));
+            (target, opts, mode)
+        });
         let main_pick_target = main_pick.as_ref().map(|pick| {
             let core_driver = opensecond_core::providers::DriverKind::from(pick.driver.as_str());
             let driver = opensecond_core::compute::driver_to_compute(&core_driver);
@@ -282,16 +281,12 @@ impl ComputeService {
             }
         }
 
-        // Clean up legacy picker settings and raw preferences.
+        // Clean up legacy picker settings and migrated keys.
         let _ = settings.delete_prefix("picker:").await?;
-        for raw_key in [
-            "picker-default-tasks",
-            "picker-default-chat",
-            "assistant-pin",
-            "assistant-on",
-        ] {
-            prefs.delete_raw(raw_key).await?;
-        }
+        let _ = settings.remove(&LEGACY_DEFAULT_TASKS).await?;
+        let _ = settings.remove(&LEGACY_DEFAULT_CHAT).await?;
+        let _ = settings.remove(&LEGACY_ASSISTANT_PIN).await?;
+        let _ = settings.remove(&LEGACY_ASSISTANT_ON).await?;
         settings.set(&MIGRATED_KEY, &true).await?;
         Ok(())
     }

@@ -232,6 +232,11 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     if let Err(err) = state.execution_tokens().hydrate_from_db().await {
         tracing::warn!(%err, "failed to hydrate execution token leases");
     }
+    if let Err(err) =
+        close_stale::reconcile_on_startup(&db, state.tasks().workers(), state.clock().now()).await
+    {
+        tracing::warn!(%err, "startup stale-run reconciliation failed");
+    }
     if let Err(err) = state.delegation().sweep_recovery().await {
         tracing::warn!(%err, "initial delegation recovery sweep failed");
     }
@@ -336,6 +341,10 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
             .clone()
             .keep_sweeping(Duration::from_secs(15), state.stopping().clone()),
     );
+    let sweeping_leases = tokio::spawn(state.execution_tokens().clone().keep_sweeping_leases(
+        mcp::execution_tokens::LEASE_SWEEP_EVERY,
+        state.stopping().clone(),
+    ));
     let live_ticks = tokio::spawn(
         state
             .live_calls()
@@ -458,6 +467,7 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     keeping_folder.abort();
     expiring.abort();
     sweeping_delegations.abort();
+    sweeping_leases.abort();
     working.abort();
     collecting.abort();
     huts_reconnect.abort();
@@ -764,9 +774,8 @@ fn agent_accounts(config: &ServeConfig) -> Vec<services::claude::AgentAccount> {
 /// `config` with the agent accounts the person removed from the apps (kept in the database).
 async fn with_removed_accounts(config: &ServeConfig, db: &Database) -> ServeConfig {
     let mut config = config.clone();
-    config.agent.removed = match db.prefs().get(opensecond_db::PrefKey::Removed).await {
-        Ok(Some(list)) => serde_json::from_str(&list).unwrap_or_default(),
-        Ok(None) => Vec::new(),
+    config.agent.removed = match db.settings().removed_agent_accounts().await {
+        Ok(list) => list,
         Err(error) => {
             tracing::warn!(%error, "the removed agent accounts could not be read");
             Vec::new()
@@ -1018,7 +1027,6 @@ fn assistant(
             Arc::clone(clock),
             time_zone(config.time_zone.as_deref()),
         ))
-        .with_accounts(db.prefs())
         .with_usage(db.usage())
         .with_ledger(db.prefix_ledger())
         .with_provider(agent_provider(config, db, bridge))

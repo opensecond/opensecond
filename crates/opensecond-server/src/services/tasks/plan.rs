@@ -63,6 +63,12 @@ impl TaskService {
         self.task_plans
     }
 
+    /// The live workers tracker used for stale-run reconciliation.
+    #[must_use]
+    pub fn workers(&self) -> &dyn super::TaskWorkers {
+        self.workers.as_ref()
+    }
+
     /// The task `id`'s whole plan as its page shows it; none when the server keeps no plans,
     /// or there is no such task.
     ///

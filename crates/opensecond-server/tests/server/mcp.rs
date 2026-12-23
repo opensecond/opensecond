@@ -307,19 +307,37 @@ async fn any_other_method_is_405_post_only() {
 }
 
 #[tokio::test]
-pub(crate) async fn legacy_mcp_room_and_schemas_header_are_accepted_inbound() {
+pub(crate) async fn retired_legacy_mcp_room_returns_404_and_schemas_header_still_works() {
     let app = TestApp::new().await;
-    let legacy_path = opensecond_api::wire::mcp::ROOM_PATHS[1];
+    let legacy_path = "/mcp/emberhut";
     let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
 
-    let refused = app.call(Call::post(legacy_path).json(&ping)).await;
-    assert_eq!(refused.status, 401);
+    let refused = app
+        .send(
+            Request::post(legacy_path)
+                .header("content-type", "application/json")
+                .body(Body::from(ping.to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(refused.status(), 404);
 
     let token = app.issue_room_token(RoomId::MAIN).await;
     let bearer = format!("Bearer {}", token.as_str());
+    let retired = app
+        .send(
+            Request::post(legacy_path)
+                .header("content-type", "application/json")
+                .header("authorization", &bearer)
+                .body(Body::from(ping.to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(retired.status(), 404);
+
     let hello = app
         .call(
-            Call::post(legacy_path)
+            Call::post(MCP)
                 .header("authorization", &bearer)
                 .json(&json!({
                     "jsonrpc": "2.0",
@@ -346,7 +364,7 @@ pub(crate) async fn legacy_mcp_room_and_schemas_header_are_accepted_inbound() {
     let body = flat.read_as::<RpcResponse>().result.unwrap();
     assert!(
         !body.to_string().contains("\"$defs\""),
-        "x-emberhut-schemas: flat should flatten schemas: {body}"
+        "legacy flat schemas header should still flatten schemas: {body}"
     );
 }
 

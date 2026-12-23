@@ -468,26 +468,63 @@ async fn runner_header_binding_legacy_spoof_block_and_durable_lease_survive_rest
         .await;
     assert_eq!(ok_status, 200, "{ok_body}");
 
-    // 4b. Legacy shared RunnerToken cannot spoof the leased session or thread.
-    let legacy_tok = h.state.runner_token().get().unwrap();
-    let legacy_auth = format!("Bearer {}", legacy_tok.as_str());
-    for spoof_headers in [
-        vec![("x-opensecond-session", session_id)],
-        vec![("x-opensecond-thread", thread_hdr.as_str())],
-    ] {
-        let (status, body) = h
-            .json_req(
-                Method::POST,
-                paths::MCP_RUNNER,
-                &legacy_auth,
-                &spoof_headers,
-                Some(ping.clone()),
-            )
-            .await;
-        assert_eq!(status, 403, "spoof={spoof_headers:?} body={body}");
-        let err: ErrorBody = serde_json::from_str(&body).unwrap();
-        assert_eq!(err.code.as_deref(), Some("identity_mismatch"), "{body}");
-    }
+    // 4b. Unleased/arbitrary bearer tokens and room tokens get 401 on POST /mcp/runner, and a
+    // second valid CodingRunner lease cannot spoof the first session or thread.
+    let unleased_auth = format!("Bearer {}", "invalid");
+    let (status, body) = h
+        .json_req(
+            Method::POST,
+            paths::MCP_RUNNER,
+            &unleased_auth,
+            &[("x-opensecond-session", session_id)],
+            Some(ping.clone()),
+        )
+        .await;
+    assert_eq!(status, 401, "body={body}");
+    let other_tok = h
+        .state
+        .execution_tokens()
+        .issue(
+            ExecutionIdentity {
+                actor_agent_id: agent_id.clone(),
+                space_id: SpaceId::PERSONAL,
+                scope_id: thread_room,
+                thread_id: None,
+                run_id: None,
+                session_id: Some("r-other00000000000".to_owned()),
+                runtime_kind: RuntimeKind::CodingRunner,
+                policy: ExecutionPolicy::Coding,
+                lane: ExecutionLaneKey::Channel {
+                    scope_id: thread_room,
+                    agent_id: agent_id.clone(),
+                },
+                fence_token: 1,
+                delegation: None,
+            },
+            EndpointKind::Runner,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let other_auth = format!("Bearer {}", other_tok.as_str());
+    let (status, body) = h
+        .json_req(
+            Method::POST,
+            paths::MCP_RUNNER,
+            &other_auth,
+            &[("x-opensecond-session", session_id)],
+            Some(ping.clone()),
+        )
+        .await;
+    assert_eq!(status, 403, "body={body}");
+    let err: ErrorBody = serde_json::from_str(&body).unwrap();
+    assert_eq!(err.code.as_deref(), Some("identity_mismatch"), "{body}");
+    h.state
+        .execution_tokens()
+        .revoke_token(other_tok.as_str())
+        .await;
 
     // 7. Lease persisted strictly as SHA-256 hash in SQLite (no plaintext token anywhere) and
     // survives simulated restart via hydrate_from_db().
@@ -495,7 +532,7 @@ async fn runner_header_binding_legacy_spoof_block_and_durable_lease_survive_rest
     let rows = conn
         .query_all_raw(Statement::from_string(
             sea_orm::DatabaseBackend::Sqlite,
-            "SELECT hex(token_hash) AS h, session_id FROM execution_token_leases".to_owned(),
+            "SELECT hex(token_hash) AS h, session_id FROM execution_token_leases WHERE revoked_at_ms IS NULL".to_owned(),
         ))
         .await
         .unwrap();

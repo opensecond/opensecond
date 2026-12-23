@@ -3,7 +3,7 @@
 //!
 //! Off is the agent's own: a deny list of servers and skill overrides in the settings every
 //! session the assistant starts gets ([`SwitchService::session_settings`]), kept here (the
-//! `prefs` table). The assistant never toggles a live session: a room restarts with the new
+//! `settings` table). The assistant never toggles a live session: a room restarts with the new
 //! settings once its turn is over, and the runners take them at a session's next start (they
 //! are pushed to every runner, `POST /off`, whenever they change). The server's own MCP server
 //! has no switch: without it the assistant can't act. A server or skill that is off stays
@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use opensecond_api as api;
 use opensecond_core::Clock;
-use opensecond_db::{DbError, PrefKey, PrefStore};
+use opensecond_db::{DbError, SettingKey, SettingStore};
 use serde_json::{Map, Value, json};
 
 use crate::convert::timestamp_to_api;
@@ -91,6 +91,19 @@ impl SkillRow {
 /// The servers that have no switch: the server's own.
 const FIXED: [&str; 1] = [api::mcp::SERVER_NAME];
 
+/// The MCP servers the person turned off.
+pub const MCP_OFF: SettingKey<BTreeSet<String>> = SettingKey::new("mcpOff");
+
+/// The skills the person turned off.
+pub const SKILLS_OFF: SettingKey<BTreeSet<String>> = SettingKey::new("skillsOff");
+
+/// The MCP servers the assistant's session has been seen with.
+pub const MCP_SEEN: SettingKey<BTreeMap<String, Map<String, Value>>> = SettingKey::new("mcpSeen");
+
+/// The skills the assistant's session has been seen with.
+pub const SKILLS_SEEN: SettingKey<BTreeMap<String, Map<String, Value>>> =
+    SettingKey::new("skillsSeen");
+
 /// Why a switch wasn't changed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -106,7 +119,7 @@ pub enum SwitchError {
 /// The switches.
 #[derive(Clone, Debug)]
 pub struct SwitchService {
-    prefs: PrefStore,
+    settings: SettingStore,
     runners: RunnerService,
     threads: ThreadService,
     accounts: AccountService,
@@ -119,7 +132,7 @@ pub struct SwitchService {
 #[derive(Clone, Debug)]
 pub struct SwitchParts {
     /// Where the switches are kept.
-    pub prefs: PrefStore,
+    pub settings: SettingStore,
     /// The runners, told what is off.
     pub runners: RunnerService,
     /// The coding-thread app, whose machines' errors explain a failed server.
@@ -139,7 +152,7 @@ impl SwitchService {
     #[must_use]
     pub fn new(parts: SwitchParts) -> Self {
         let SwitchParts {
-            prefs,
+            settings,
             runners,
             threads,
             accounts,
@@ -148,7 +161,7 @@ impl SwitchService {
             clock,
         } = parts;
         Self {
-            prefs,
+            settings,
             runners,
             threads,
             accounts,
@@ -158,27 +171,23 @@ impl SwitchService {
         }
     }
 
-    async fn names(&self, key: PrefKey) -> Result<BTreeSet<String>, DbError> {
-        Ok(self
-            .prefs
-            .get(key)
-            .await?
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default())
+    async fn names(&self, key: &SettingKey<BTreeSet<String>>) -> Result<BTreeSet<String>, DbError> {
+        self.settings.get_or(key, BTreeSet::new()).await
     }
 
-    async fn seen(&self, key: PrefKey) -> Result<BTreeMap<String, Map<String, Value>>, DbError> {
-        Ok(self
-            .prefs
-            .get(key)
-            .await?
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default())
+    async fn seen(
+        &self,
+        key: &SettingKey<BTreeMap<String, Map<String, Value>>>,
+    ) -> Result<BTreeMap<String, Map<String, Value>>, DbError> {
+        self.settings.get_or(key, BTreeMap::new()).await
     }
 
-    async fn keep(&self, key: PrefKey, value: &impl serde::Serialize) -> Result<(), DbError> {
-        let text = serde_json::to_string(value).unwrap_or_else(|_| "null".to_owned());
-        self.prefs.set(key, Some(&text)).await
+    async fn keep<T: serde::Serialize>(
+        &self,
+        key: &SettingKey<T>,
+        value: &T,
+    ) -> Result<(), DbError> {
+        self.settings.set(key, value).await
     }
 
     /// The assistant's session started (its init: `{ mcp_servers: [{ name, status, source }],
@@ -189,7 +198,7 @@ impl SwitchService {
     /// [`DbError`].
     pub async fn observe(&self, init: &Value) -> Result<(), DbError> {
         let now = timestamp_to_api(self.clock.now());
-        let mut mcp = self.seen(PrefKey::McpSeen).await?;
+        let mut mcp = self.seen(&MCP_SEEN).await?;
         for server in init
             .get("mcp_servers")
             .and_then(Value::as_array)
@@ -201,8 +210,8 @@ impl SwitchService {
                 mcp.insert(name, row.as_object().cloned().unwrap_or_default());
             }
         }
-        self.keep(PrefKey::McpSeen, &mcp).await?;
-        let mut skills = self.seen(PrefKey::SkillsSeen).await?;
+        self.keep(&MCP_SEEN, &mcp).await?;
+        let mut skills = self.seen(&SKILLS_SEEN).await?;
         for skill in init
             .get("skills")
             .and_then(Value::as_array)
@@ -218,7 +227,7 @@ impl SwitchService {
                 });
             }
         }
-        self.keep(PrefKey::SkillsSeen, &skills).await
+        self.keep(&SKILLS_SEEN, &skills).await
     }
 
     /// The settings every session the assistant starts gets: the agent's own deny list
@@ -229,7 +238,7 @@ impl SwitchService {
     /// [`DbError`].
     pub async fn session_settings(&self) -> Result<Map<String, Value>, DbError> {
         let mut settings = Map::new();
-        let mcp = self.names(PrefKey::McpOff).await?;
+        let mcp = self.names(&MCP_OFF).await?;
         if !mcp.is_empty() {
             settings.insert(
                 "deniedMcpServers".to_owned(),
@@ -238,7 +247,7 @@ impl SwitchService {
                     .collect(),
             );
         }
-        let skills = self.names(PrefKey::SkillsOff).await?;
+        let skills = self.names(&SKILLS_OFF).await?;
         if !skills.is_empty() {
             settings.insert(
                 "skillOverrides".to_owned(),
@@ -263,7 +272,7 @@ impl SwitchService {
         reason = "the servers' rows, then the skills', each from what was seen and what is off"
     )]
     pub async fn page(&self) -> Result<api::switches::SwitchPage, DbError> {
-        let off = self.names(PrefKey::McpOff).await?;
+        let off = self.names(&MCP_OFF).await?;
         let live = self.session.mcp_status().await;
         let mut rows: BTreeMap<String, McpRow> = BTreeMap::new();
         for server in live.iter().flatten() {
@@ -289,7 +298,7 @@ impl SwitchService {
                 ),
             );
         }
-        for (name, seen) in self.seen(PrefKey::McpSeen).await? {
+        for (name, seen) in self.seen(&MCP_SEEN).await? {
             if !rows.contains_key(&name) {
                 let state = if live.is_none() {
                     seen.get("status")
@@ -366,8 +375,8 @@ impl SwitchService {
                 .then_with(|| rank(&a.state).cmp(&rank(&b.state)))
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
-        let skills_off = self.names(PrefKey::SkillsOff).await?;
-        let mut seen = self.seen(PrefKey::SkillsSeen).await?;
+        let skills_off = self.names(&SKILLS_OFF).await?;
+        let mut seen = self.seen(&SKILLS_SEEN).await?;
         for name in &skills_off {
             seen.entry(name.clone()).or_default();
         }
@@ -438,11 +447,7 @@ impl SwitchService {
                         "{name} is the server's own: it can't be turned off"
                     )));
                 }
-                let key = if kind == "mcp" {
-                    PrefKey::McpOff
-                } else {
-                    PrefKey::SkillsOff
-                };
+                let key = if kind == "mcp" { &MCP_OFF } else { &SKILLS_OFF };
                 let mut set = self.names(key).await?;
                 let changed = if on {
                     set.remove(name)
@@ -469,7 +474,7 @@ impl SwitchService {
                 }
             }
             "reconnect" => {
-                if self.names(PrefKey::McpOff).await?.contains(name) {
+                if self.names(&MCP_OFF).await?.contains(name) {
                     return Err(SwitchError::Refused(format!(
                         "{name} is off: turn it on first"
                     )));
@@ -499,8 +504,8 @@ impl SwitchService {
     /// [`DbError`].
     pub async fn push_runners(&self) -> Result<(), DbError> {
         let body = json!({
-            "mcp": self.names(PrefKey::McpOff).await?,
-            "skills": self.names(PrefKey::SkillsOff).await?,
+            "mcp": self.names(&MCP_OFF).await?,
+            "skills": self.names(&SKILLS_OFF).await?,
         });
         for machine in self.runners.machines() {
             if let Err(error) = self

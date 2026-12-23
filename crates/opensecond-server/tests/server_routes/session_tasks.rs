@@ -203,9 +203,14 @@ pub(crate) async fn the_persons_own_session_works_for_a_task_made_for_it() {
         .body
         .clone()
         .unwrap();
-    assert_eq!(
-        opened["meta"],
-        json!({ "direct": true, "task": made.get() })
+    assert_eq!(opened["meta"]["direct"], true);
+    assert_eq!(opened["meta"]["task"], made.get());
+    assert!(
+        opened["meta"]["mcp"]["opensecond"]["url"]
+            .as_str()
+            .is_some_and(|url| url.ends_with(opensecond_api::paths::MCP_RUNNER)),
+        "expected scoped runner MCP lease in meta: {}",
+        opened["meta"]
     );
     let made_handle = {
         let room = app.state.tasks().scope_of(made).await.unwrap();

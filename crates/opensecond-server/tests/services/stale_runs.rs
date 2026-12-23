@@ -284,3 +284,168 @@ pub(crate) async fn with_the_flag_off_a_gone_workers_run_is_left_open_but_not_sh
     assert!(newest(&app, id).await.ended.is_none());
     assert_eq!(live_state(&app, id).await, "stalled");
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single scenario covering stale/live workers, stale/silent/live runners, historical rows, and idempotency"
+)]
+pub(crate) async fn reconcile_on_startup_closes_stale_runs_and_preserves_live_and_history() {
+    use opensecond_core::thread::{CodingThread, ThreadStatus};
+
+    let app = app(true).await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let t_stale_worker = working_task(&app, "stale worker task").await;
+    let t_live_worker = working_task(&app, "live worker task").await;
+    let t_stale_thread = working_task(&app, "stale runner task").await;
+    let t_silent_thread = working_task(&app, "silent runner task").await;
+    let t_live_thread = working_task(&app, "live runner task").await;
+
+    let started = app.clock_now();
+    app.state
+        .tasks()
+        .worker_started(t_stale_worker, "worker-stale", "Old worker")
+        .await
+        .unwrap();
+    app.state
+        .tasks()
+        .worker_started(t_live_worker, "worker-live", "Active worker")
+        .await
+        .unwrap();
+    app.task_workers
+        .gone
+        .lock()
+        .unwrap()
+        .push("worker-stale".to_owned());
+
+    // Thread records: one stopped >10m ago, one running but silent >12h, one active heard 1m ago.
+    let mut stopped_rec =
+        CodingThread::new("build", "r-stopped", "Stopped", ThreadStatus::Idle, started);
+    stopped_rec.updated_at = started;
+    db.threads().record(&stopped_rec).await.unwrap();
+    let mut silent_rec = CodingThread::new(
+        "build",
+        "r-silent",
+        "Silent",
+        ThreadStatus::Running,
+        started,
+    );
+    silent_rec.updated_at = started;
+    db.threads().record(&silent_rec).await.unwrap();
+
+    let ms = started.as_millisecond();
+    for (id, task, thread, kind, runtime_kind, ended_sql) in [
+        (
+            5001,
+            t_stale_thread.get(),
+            "r-stopped",
+            "thread",
+            "coding_runner",
+            "NULL",
+        ),
+        (
+            5002,
+            t_silent_thread.get(),
+            "r-silent",
+            "thread",
+            "coding_runner",
+            "NULL",
+        ),
+        (
+            5003,
+            t_live_thread.get(),
+            "r-live",
+            "thread",
+            "coding_runner",
+            "NULL",
+        ),
+        (
+            5004,
+            t_stale_thread.get(),
+            "r-old",
+            "thread",
+            "coding_runner",
+            &ms.to_string(),
+        ),
+    ] {
+        let outcome_sql = if ended_sql == "NULL" {
+            "NULL"
+        } else {
+            "'done'"
+        };
+        execute(
+            &app,
+            &format!(
+                "INSERT INTO runs (id, task, machine, thread, kind, runtime_kind, asked, requested, started, ended, outcome, inferred, applied) \
+                 VALUES ({id}, {task}, 'build', '{thread}', '{kind}', '{runtime_kind}', 'work', {ms}, {ms}, {ended_sql}, {outcome_sql}, 0, 0)"
+            ),
+        )
+        .await;
+    }
+
+    // Advance 13 hours; refresh only the active runner session 1 minute before reconcile.
+    app.advance_minutes(13 * 60);
+    let now = app.clock_now();
+    let mut live_rec = CodingThread::new(
+        "build",
+        "r-live",
+        "Live",
+        ThreadStatus::Running,
+        now - jiff::SignedDuration::from_mins(1),
+    );
+    live_rec.updated_at = now - jiff::SignedDuration::from_mins(1);
+    db.threads().record(&live_rec).await.unwrap();
+
+    let report =
+        opensecond_server::close_stale::reconcile_on_startup(&db, app.state.tasks().workers(), now)
+            .await
+            .unwrap();
+    let closed_ids: Vec<i64> = report.closed.iter().map(|r| r.run.get()).collect();
+    assert!(
+        closed_ids.contains(&5001) && closed_ids.contains(&5002),
+        "expected stale coding_runner runs closed, got {closed_ids:?}"
+    );
+    assert!(
+        !closed_ids.contains(&5003),
+        "active coding_runner run must stay open: {closed_ids:?}"
+    );
+    assert!(
+        !closed_ids.contains(&5004),
+        "already-closed historical run must stay untouched: {closed_ids:?}"
+    );
+    assert_eq!(
+        closed_ids.len(),
+        3,
+        "stale worker + 2 stale threads: {closed_ids:?}"
+    );
+    assert!(
+        db.tasks()
+            .get(t_stale_worker)
+            .await
+            .unwrap()
+            .unwrap()
+            .worker
+            .is_none(),
+        "stale worker cleared from task"
+    );
+    assert!(
+        newest(&app, t_live_worker).await.ended.is_none(),
+        "active guarded_worker run must stay open"
+    );
+    assert!(
+        newest(&app, t_live_thread).await.ended.is_none(),
+        "active coding_runner run must stay open"
+    );
+
+    // Historical closed run preserved untouched with outcome='done'.
+    let history = page(&app, t_stale_thread).await.runs.unwrap();
+    let old = history.iter().find(|r| r.id.get() == 5004).unwrap();
+    assert_eq!(old.outcome.as_deref(), Some("done"));
+
+    // Idempotent on second call.
+    let second =
+        opensecond_server::close_stale::reconcile_on_startup(&db, app.state.tasks().workers(), now)
+            .await
+            .unwrap();
+    assert_eq!(second.closed, []);
+}

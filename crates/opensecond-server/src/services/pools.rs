@@ -23,8 +23,8 @@ use opensecond_core::providers::pools::{
 use opensecond_core::providers::{DriverKind, InstanceId, ProviderRecord, initials};
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{
-    DbError, FailoverEventStore, FailoverQuery, LogStore, PoolStore, PrefKey, PrefStore,
-    StoredPool, UsageStore,
+    DbError, FailoverEventStore, FailoverQuery, LogStore, PoolStore, SettingStore, StoredPool,
+    UsageStore,
 };
 
 use crate::convert::{room_to_api, timestamp_to_api};
@@ -195,8 +195,8 @@ pub struct PoolParts {
     pub failover_events: FailoverEventStore,
     /// Usage readings from runners.
     pub usage: UsageStore,
-    /// Owner preferences (`Removed`, etc.).
-    pub prefs: PrefStore,
+    /// Owner settings (`REMOVED_AGENT_ACCOUNTS`, etc.).
+    pub settings: SettingStore,
     /// Activity/audit log store.
     pub log: LogStore,
     /// Provider inventory and runner `PUT /providers/{id}` sync.
@@ -273,17 +273,14 @@ impl PoolService {
     }
 
     /// Seeds `"server-claude"` from configured server `--agent-accounts` (excluding any in
-    /// `PrefKey::Removed`) via [`PoolPolicy::from_agent_accounts`] and loads all stored pools
-    /// into [`LivePools`].
+    /// [`opensecond_db::REMOVED_AGENT_ACCOUNTS`]) via [`PoolPolicy::from_agent_accounts`] and
+    /// loads all stored pools into [`LivePools`].
     ///
     /// # Errors
     ///
-    /// [`DbError`] when reading preferences or pools fails.
+    /// [`DbError`] when reading settings or pools fails.
     pub async fn seed_from_agent_accounts(&self, raw_accounts: &[String]) -> Result<(), DbError> {
-        let removed: Vec<String> = match self.parts.prefs.get(PrefKey::Removed).await? {
-            Some(text) => serde_json::from_str(&text).unwrap_or_default(),
-            None => Vec::new(),
-        };
+        let removed = self.parts.settings.removed_agent_accounts().await?;
         if let Some(policy) = PoolPolicy::from_agent_accounts(raw_accounts, &removed) {
             let inserted = self
                 .parts
