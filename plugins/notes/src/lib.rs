@@ -96,6 +96,10 @@ impl NotesPluginState {
         self.inner.service.get().cloned()
     }
 
+    pub(crate) fn service_ref(&self) -> Option<&NoteService> {
+        self.inner.service.get()
+    }
+
     pub(crate) fn recall(&self) -> Option<Arc<dyn NoteRecallBridge>> {
         self.inner.recall.get().cloned()
     }
@@ -153,6 +157,12 @@ impl NotesPlugin {
     /// Binds the recall bridge used by the `note_search` tool.
     pub fn bind_recall(&self, recall: Arc<dyn NoteRecallBridge>) {
         self.state.bind_recall(recall);
+    }
+
+    /// Returns the bound [`NoteService`], if available.
+    #[must_use]
+    pub fn service(&self) -> Option<&NoteService> {
+        self.state.service_ref()
     }
 }
 

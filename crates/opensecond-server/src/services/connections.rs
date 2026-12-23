@@ -296,11 +296,10 @@ impl ConnectionHost for KernelConnectionHost {
 
     fn chrome_summary(&self) -> BoxFuture<'_, Result<Vec<HostChromeProfile>, String>> {
         Box::pin(async move {
-            let Some(app) = self.app() else {
+            let Some(chrome) = self.app().and_then(|app| app.chrome().cloned()) else {
                 return Ok(Vec::new());
             };
-            Ok(app
-                .chrome()
+            Ok(chrome
                 .summary()
                 .await
                 .map_err(|e| e.to_string())?
@@ -318,13 +317,10 @@ impl ConnectionHost for KernelConnectionHost {
 
     fn chrome_disconnect(&self, profile: i64) -> BoxFuture<'_, Result<bool, String>> {
         Box::pin(async move {
-            let Some(app) = self.app() else {
+            let Some(chrome) = self.app().and_then(|app| app.chrome().cloned()) else {
                 return Ok(false);
             };
-            app.chrome()
-                .disconnect(profile)
-                .await
-                .map_err(|e| e.to_string())
+            chrome.disconnect(profile).await.map_err(|e| e.to_string())
         })
     }
 
@@ -335,16 +331,16 @@ impl ConnectionHost for KernelConnectionHost {
     ) -> BoxFuture<'a, Option<i64>> {
         Box::pin(async move {
             let app = self.app()?;
-            app.chrome().connection_profile(said, task).await
+            app.chrome()?.connection_profile(said, task).await
         })
     }
 
     fn mac_health(&self) -> BoxFuture<'_, HostMacHealth> {
         Box::pin(async move {
-            let Some(app) = self.app() else {
+            let Some(mac) = self.app().and_then(|app| app.mac().cloned()) else {
                 return HostMacHealth::NotSetUp;
             };
-            match app.mac().helper().health().await {
+            match mac.helper().health().await {
                 Err(crate::services::mac::MacError::NotSetUp) => HostMacHealth::NotSetUp,
                 Ok(_) => HostMacHealth::Online,
                 Err(_) => HostMacHealth::Offline,
@@ -355,25 +351,25 @@ impl ConnectionHost for KernelConnectionHost {
     fn gmail_error<'a>(&'a self, account: &'a str) -> BoxFuture<'a, Option<String>> {
         Box::pin(async move {
             let app = self.app()?;
-            app.messaging().gmail().state(account).await.error
+            app.messaging()?.gmail().state(account).await.error
         })
     }
 
     fn slack_saved_workspaces(&self) -> BoxFuture<'_, Vec<String>> {
         Box::pin(async move {
-            let Some(app) = self.app() else {
+            let Some(messaging) = self.app().and_then(|app| app.messaging().cloned()) else {
                 return Vec::new();
             };
-            app.messaging().slack().saved_workspaces().await
+            messaging.slack().saved_workspaces().await
         })
     }
 
     fn whatsapp_connection(&self) -> BoxFuture<'_, HostWhatsAppConnection> {
         Box::pin(async move {
-            let Some(app) = self.app() else {
+            let Some(messaging) = self.app().and_then(|app| app.messaging().cloned()) else {
                 return HostWhatsAppConnection::default();
             };
-            let w = app.messaging().whatsapp().connection().await;
+            let w = messaging.whatsapp().connection().await;
             HostWhatsAppConnection {
                 set_up: w.set_up,
                 number: w.number,
@@ -404,10 +400,10 @@ impl ConnectionHost for KernelConnectionHost {
 
     fn has_morning_brief_routine(&self) -> BoxFuture<'_, Result<bool, String>> {
         Box::pin(async move {
-            let Some(app) = self.app() else {
+            let Some(routines) = self.app().and_then(|app| app.routines().cloned()) else {
                 return Ok(false);
             };
-            let list = app.routines().routines().await.map_err(|e| e.to_string())?;
+            let list = routines.routines().await.map_err(|e| e.to_string())?;
             Ok(list.iter().any(|r| briefs::is_morning_brief(&r.what)))
         })
     }

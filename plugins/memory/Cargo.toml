@@ -21,14 +21,19 @@ opensecond-revision = { workspace = true }
 futures-util = { workspace = true, features = ["alloc"] }
 garde = { workspace = true, features = ["derive"] }
 jiff = { workspace = true, features = ["std"] }
+reqwest = { workspace = true, features = ["http2", "rustls-no-provider", "stream"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
 tracing = { workspace = true }
 utoipa = { workspace = true, features = ["macros"] }
 utoipa-axum = { workspace = true }
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+zip = { workspace = true, features = ["deflate-flate2"] }
 
 [dev-dependencies]
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

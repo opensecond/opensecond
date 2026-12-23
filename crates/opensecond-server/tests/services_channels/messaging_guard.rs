@@ -122,7 +122,7 @@ async fn a_card_waits_a_day_and_a_send_it_counts_for_an_hour() {
 #[tokio::test]
 async fn tasks_asking_and_sending_at_once_keep_every_card_and_post_each_once() {
     let kit = &connect(Kit::new().await).await;
-    let slack = kit.app.state.messaging().slack();
+    let slack = kit.app.state.messaging().unwrap().slack();
     let tasks: Vec<i64> = (70..80).collect();
     let asked = join_all(
         tasks

@@ -15,8 +15,12 @@ use opensecond_core::task::Who;
 use opensecond_core::{ManualClock, RoomId};
 use opensecond_db::messaging::Outcome;
 use opensecond_db::{Database, NewTask, OwnerNote};
-use opensecond_server::services::facts::{FactService, ProjectChange, SetFact, SetPerson};
-use opensecond_server::services::recall::{Embedder, RecallParts, RecallService};
+use opensecond_server::services::facts::{
+    FactService, ProjectChange, SetFact, SetPerson, build_fact_service,
+};
+use opensecond_server::services::recall::{
+    Embedder, KernelRecallParts, RecallService, build_recall_service,
+};
 use serde_json::{Value, json};
 
 use crate::corpus::{Corpus, Line};
@@ -69,20 +73,26 @@ impl Hut {
         let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
         let db = Database::connect(&url).await.unwrap();
         let clock = Arc::new(ManualClock::new(at("2026-09-01T00:00:00Z")));
-        let facts = FactService::new(dir.path().join("context"), clock.clone(), db.events());
+        let facts =
+            build_fact_service(dir.path().join("context"), clock.clone(), db.events(), None);
         let transcripts = dir.path().join("transcripts");
         std::fs::create_dir_all(&transcripts).unwrap();
-        let recall = RecallService::new(RecallParts {
-            store: db.recall(),
-            conversation: db.conversation(),
-            notes: db.notes(),
-            facts: facts.clone(),
-            tasks: db.tasks(),
-            voice: db.voice_notes(),
-            embedder,
-            transcripts: Some(transcripts.clone()),
-            zone: jiff::tz::TimeZone::UTC,
-        });
+        let recall = build_recall_service(
+            KernelRecallParts {
+                store: db.recall(),
+                conversation: db.conversation(),
+                notes: db.notes(),
+                facts: facts.clone(),
+                tasks: db.tasks(),
+                voice: db.voice_notes(),
+                scopes: None,
+                embedder,
+                transcripts: Some(transcripts.clone()),
+                zone: jiff::tz::TimeZone::UTC,
+            },
+            None,
+            None,
+        );
         let mut refs = HashMap::new();
         let mut fact_ids = HashMap::new();
 

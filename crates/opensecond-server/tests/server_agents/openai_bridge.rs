@@ -720,6 +720,7 @@ async fn a_bridged_provider_is_something_to_think_with_so_a_routine_runs_through
     }];
     app.state
         .routines()
+        .unwrap()
         .set(Some(&routines), None)
         .await
         .unwrap();

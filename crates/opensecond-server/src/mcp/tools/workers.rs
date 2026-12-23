@@ -437,7 +437,9 @@ impl Tool for WorkerDone {
             ));
         }
         ctx.app.tasks().done(task, &a.summary, Who::Worker).await?;
-        ctx.app.browser().release_task(task.get());
+        if let Some(browser) = ctx.app.browser() {
+            browser.release_task(task.get());
+        }
         ctx.app
             .guard()
             .outward_ended(task)

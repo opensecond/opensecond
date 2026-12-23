@@ -66,6 +66,7 @@ pub mod theme;
 pub mod thread;
 mod token;
 pub mod trace;
+pub mod transcripts;
 pub mod tree;
 pub mod ultra;
 pub mod upload;

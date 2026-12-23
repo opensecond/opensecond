@@ -679,11 +679,16 @@ impl SessionEnvelope {
             .map(|known| (known.id.get(), known.name.clone()))
             .collect();
         let rules = match &self.rules {
-            Some(learning) => {
-                let text = learning.rules_text().await?;
-                let text = text.trim();
-                (!text.is_empty()).then(|| text.to_owned())
-            }
+            Some(learning) => match learning.rules_text().await {
+                Ok(text) => {
+                    let text = text.trim();
+                    (!text.is_empty()).then(|| text.to_owned())
+                }
+                Err(error) => {
+                    tracing::warn!(%room, %error, "the standing rules could not be read");
+                    None
+                }
+            },
             None => None,
         };
         // Build one audience snapshot and reuse it for channel visibility, memory partitions,
@@ -1419,12 +1424,13 @@ mod tests {
             .await
             .unwrap();
 
-        let facts = crate::services::facts::FactService::new(
+        let facts = crate::services::facts::build_fact_service(
             dir.path().join("facts"),
             Arc::clone(&clock),
             db.events(),
+            None,
         );
-        let profile = crate::services::profile::ProfileService::new(
+        let profile = crate::services::profile::build_profile_service(
             facts,
             db.projects(),
             Arc::clone(&clock),

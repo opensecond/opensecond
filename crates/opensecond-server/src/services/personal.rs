@@ -20,7 +20,7 @@ use crate::services::calls::{
     CallService, CallTranscriber, CallsConfig, KernelCallParams, KernelLiveCallParams,
     NoTranscriber, build_call_service, build_live_call_service,
 };
-use crate::services::health_data::{HealthDataService, HealthParts, WalkTasks};
+use crate::services::health_data::{HealthDataService, WalkTasks, build_health_data_service};
 use crate::services::live_call::{
     Copilot, LiveCallService, LiveTranscriber, NoCopilot, NoLiveTranscriber,
 };
@@ -101,6 +101,10 @@ impl PersonalServices {
     /// telling the time with `clock`, making ids with `random`, reaching the Mac's recorder
     /// through `mac`, reading the server's `tasks` where `dependencies` names no others.
     #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "wires every personal service once in AppState::new"
+    )]
     pub fn new(
         db: &Database,
         tasks: &TaskService,
@@ -109,6 +113,7 @@ impl PersonalServices {
         random: &Arc<dyn RandomSource>,
         mac: &Arc<dyn MacHelper>,
         dependencies: PersonalDependencies,
+        health_plugin: Option<&opensecond_plugin_health::HealthPlugin>,
     ) -> Self {
         let PersonalDependencies {
             calendar,
@@ -158,13 +163,14 @@ impl PersonalServices {
             zone: zone.clone(),
             config: voice_config,
         });
-        let health_data = HealthDataService::new(HealthParts {
-            store: db.health_data(),
-            settings: db.settings(),
-            activity: activity.clone(),
-            walks: walk_tasks,
-            clock: Arc::clone(clock),
-        });
+        let health_data = build_health_data_service(
+            db.health_data(),
+            db.settings(),
+            activity.clone(),
+            walk_tasks,
+            Arc::clone(clock),
+            health_plugin,
+        );
         let calendar = build_calendar_service(CalendarParts {
             provider: calendar,
             items: calendar_items,

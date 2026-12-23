@@ -1,265 +1,182 @@
-//! Learning from corrections (`opensecond_core::memory::learning`): backwards-compatible kernel
-//! shim delegating domain rules to `opensecond-plugin-memory`.
+//! Kernel adapter bridging `opensecond-plugin-memory`'s [`LearningService`] to `opensecond-db`.
 
 use std::sync::Arc;
 
-use jiff::SignedDuration;
-use opensecond_core::memory::learning::{
-    ChatLine, ChatPage, Correction, Lesson, Trial, TrialJudge, trial_window,
-};
-use opensecond_core::{Clock, RoomId};
-use opensecond_db::{ConversationStore, CorrectionStore, DbError, SettingKey, SettingStore};
-use opensecond_plugin_memory::MemoryPlugin;
+use futures_util::future::BoxFuture;
+use jiff::Timestamp;
+use opensecond_core::Clock;
+use opensecond_core::memory::learning::{Correction, NewCorrection, TrialJudge};
+use opensecond_db::{ConversationStore, CorrectionStore, SettingKey, SettingStore};
 pub use opensecond_plugin_memory::learning::LogCorrection;
-use opensecond_plugin_memory::learning::{
-    StoredLesson, apply_lesson_drop, apply_lesson_upsert, build_new_correction, decode_lessons,
-    detect_correction_candidate, format_chat_log_page, format_rules_text, select_open_trials,
+use opensecond_plugin_memory::learning::StoredLesson;
+pub use opensecond_plugin_memory::{
+    LearningService, LearningStorage, MemoryStorageError, SaidRecord,
 };
 
-/// The standing rules: `[{ id, text, at }]`.
 const LESSONS: SettingKey<Vec<StoredLesson>> = SettingKey::new("lessons");
 
-/// Keeps what the assistant learns.
-#[derive(Clone, Debug)]
-pub struct LearningService {
+/// Builds a [`LearningService`] backed by kernel SQLite stores.
+#[must_use]
+pub fn build_learning_service(
     corrections: CorrectionStore,
     settings: SettingStore,
     conversation: ConversationStore,
     clock: Arc<dyn Clock>,
-    memory: Option<MemoryPlugin>,
-}
-
-impl LearningService {
-    /// A service over these stores.
-    #[must_use]
-    pub fn new(
-        corrections: CorrectionStore,
-        settings: SettingStore,
-        conversation: ConversationStore,
-        clock: Arc<dyn Clock>,
-    ) -> Self {
-        Self {
+) -> LearningService {
+    LearningService::new(
+        Arc::new(KernelLearningStorage {
             corrections,
             settings,
             conversation,
-            clock,
-            memory: None,
-        }
-    }
+        }),
+        clock,
+    )
+}
 
-    /// Attaches [`MemoryPlugin`] to the learning shim.
-    #[must_use]
-    pub fn with_memory(mut self, memory: MemoryPlugin) -> Self {
-        self.memory = Some(memory);
-        self
-    }
+#[derive(Clone, Debug)]
+struct KernelLearningStorage {
+    corrections: CorrectionStore,
+    settings: SettingStore,
+    conversation: ConversationStore,
+}
 
-    /// Logs a correction the assistant gives; its id (its lesson's trial rule is `T<id>`).
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn log(&self, correction: LogCorrection) -> Result<i64, DbError> {
-        let entry = build_new_correction(correction, self.clock.now());
-        self.corrections.log(entry).await
-    }
-
-    /// Logs the owner's message `said` as a candidate correction when it sounds like one,
-    /// with the assistant's answer before it; its id, when it was logged.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn notice(
+impl LearningStorage for KernelLearningStorage {
+    fn log_correction(
         &self,
-        said: &str,
-        last_answer: Option<&str>,
-    ) -> Result<Option<i64>, DbError> {
-        let Some(candidate) = detect_correction_candidate(said, last_answer, self.clock.now())
-        else {
-            return Ok(None);
-        };
-        let id = self.corrections.log(candidate).await?;
-        Ok(Some(id))
+        entry: NewCorrection,
+    ) -> BoxFuture<'_, Result<i64, MemoryStorageError>> {
+        Box::pin(async move {
+            self.corrections
+                .log(entry)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
     }
 
-    /// The corrections of the last `days` days, oldest first.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn corrections(&self, days: i64) -> Result<Vec<Correction>, DbError> {
-        self.corrections
-            .since(self.clock.now() - SignedDuration::from_hours(24 * days))
-            .await
+    fn corrections_since(
+        &self,
+        after: Timestamp,
+    ) -> BoxFuture<'_, Result<Vec<Correction>, MemoryStorageError>> {
+        Box::pin(async move {
+            self.corrections
+                .since(after)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
     }
 
-    /// The candidates the server noticed in the last `days` days that no review has looked at
-    /// yet, oldest first.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn untriaged(&self, days: i64) -> Result<Vec<Correction>, DbError> {
-        self.corrections
-            .untriaged(self.clock.now() - SignedDuration::from_hours(24 * days))
-            .await
+    fn untriaged_since(
+        &self,
+        after: Timestamp,
+    ) -> BoxFuture<'_, Result<Vec<Correction>, MemoryStorageError>> {
+        Box::pin(async move {
+            self.corrections
+                .untriaged(after)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
     }
 
-    /// The review of noticed candidate `id`: noise (no `lesson`), or a real correction, whose
-    /// lesson goes on trial. `false` when there is no such candidate left to review.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn triage(
+    fn triage<'a>(
+        &'a self,
+        id: i64,
+        lesson: Option<&'a str>,
+        lesson_to_owner: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<bool, MemoryStorageError>> {
+        Box::pin(async move {
+            self.corrections
+                .triage(id, lesson, lesson_to_owner)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
+    }
+
+    fn open_trials(
+        &self,
+        after: Timestamp,
+    ) -> BoxFuture<'_, Result<Vec<Correction>, MemoryStorageError>> {
+        Box::pin(async move {
+            self.corrections
+                .open_trials(after)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
+    }
+
+    fn keep_trial(
         &self,
         id: i64,
-        lesson: Option<&str>,
-        lesson_to_owner: Option<&str>,
-    ) -> Result<bool, DbError> {
-        self.corrections.triage(id, lesson, lesson_to_owner).await
+        lesson_id: i64,
+        by: TrialJudge,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<(), MemoryStorageError>> {
+        Box::pin(async move {
+            self.corrections
+                .keep_trial(id, lesson_id, by, now)
+                .await
+                .map(|_| ())
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
     }
 
-    /// The standing rules, by number.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn lessons(&self) -> Result<Vec<Lesson>, DbError> {
-        Ok(decode_lessons(self.stored_lessons().await?))
-    }
-
-    async fn stored_lessons(&self) -> Result<Vec<StoredLesson>, DbError> {
-        Ok(self.settings.get(&LESSONS).await?.unwrap_or_default())
-    }
-
-    /// Keeps a standing rule: a new one (no `id`), or rule `id` reworded. With `trial`, it is
-    /// that trial rule kept: its trial ends as kept, as this rule. Its number.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn set_lesson(
+    fn drop_trial(
         &self,
-        id: Option<i64>,
-        text: &str,
-        trial: Option<i64>,
-    ) -> Result<i64, DbError> {
-        self.keep_rule(id, text, trial.map(|trial| (trial, TrialJudge::Review)))
-            .await
+        id: i64,
+        by: TrialJudge,
+        now: Timestamp,
+        after: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, MemoryStorageError>> {
+        Box::pin(async move {
+            self.corrections
+                .drop_trial(id, by, now, after)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
     }
 
-    /// Keeps trial rule `id` now, as `by` decided, before the weekly review: its lesson becomes
-    /// a new standing rule, as worded. The standing rule's number; none when no such trial runs
-    /// (it was kept, dropped, or its days are over).
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn keep_trial(&self, id: i64, by: TrialJudge) -> Result<Option<i64>, DbError> {
-        let Some(trial) = self
-            .trials()
-            .await?
-            .into_iter()
-            .find(|trial| trial.id == id)
-        else {
-            return Ok(None);
-        };
-        self.keep_rule(None, &trial.text, Some((id, by)))
-            .await
-            .map(Some)
+    fn get_stored_lessons(&self) -> BoxFuture<'_, Result<Vec<StoredLesson>, MemoryStorageError>> {
+        Box::pin(async move {
+            Ok(self
+                .settings
+                .get(&LESSONS)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))?
+                .unwrap_or_default())
+        })
     }
 
-    /// Keeps standing rule `id` (none: a new one) as `text`; with `trial`, that trial ends as
-    /// kept, as this rule, by whoever kept it. Its number.
-    async fn keep_rule(
+    fn set_stored_lessons(
         &self,
-        id: Option<i64>,
-        text: &str,
-        trial: Option<(i64, TrialJudge)>,
-    ) -> Result<i64, DbError> {
-        let now = self.clock.now();
-        let mut stored = self.stored_lessons().await?;
-        let id = apply_lesson_upsert(&mut stored, id, text, now);
-        self.settings.set(&LESSONS, &stored).await?;
-        if let Some((trial, by)) = trial {
-            self.corrections.keep_trial(trial, id, by, now).await?;
-        }
-        Ok(id)
+        lessons: Vec<StoredLesson>,
+    ) -> BoxFuture<'_, Result<(), MemoryStorageError>> {
+        Box::pin(async move {
+            self.settings
+                .set(&LESSONS, &lessons)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
     }
 
-    /// Drops standing rule `id` (nothing when there is none).
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn drop_lesson(&self, id: i64) -> Result<(), DbError> {
-        let mut stored = self.stored_lessons().await?;
-        if apply_lesson_drop(&mut stored, id) {
-            self.settings.set(&LESSONS, &stored).await?;
-        }
-        Ok(())
-    }
-
-    /// The rules on trial now, oldest first.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn trials(&self) -> Result<Vec<Trial>, DbError> {
-        let rows = self
-            .corrections
-            .open_trials(trial_window(self.clock.now()))
-            .await?;
-        Ok(select_open_trials(&rows))
-    }
-
-    /// Takes trial rule `id` out of the prompt, as `by` decided; `false` when no such trial
-    /// runs (it was kept, dropped, or its days are over).
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn drop_trial(&self, id: i64, by: TrialJudge) -> Result<bool, DbError> {
-        let now = self.clock.now();
-        self.corrections
-            .drop_trial(id, by, now, trial_window(now))
-            .await
-    }
-
-    /// The standing and trial rules as the assistant's prompt carries them (empty: none).
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn rules_text(&self) -> Result<String, DbError> {
-        Ok(format_rules_text(
-            &self.lessons().await?,
-            &self.trials().await?,
-        ))
-    }
-
-    /// A page of the chat with the assistant over the last `days` days, every room, oldest
-    /// first, after the instant `after` (the last page's `next`).
-    ///
-    /// # Errors
-    ///
-    /// [`DbError`].
-    pub async fn chat_log(&self, days: i64, after: Option<&str>) -> Result<ChatPage, DbError> {
-        let since = self.clock.now() - SignedDuration::from_hours(24 * days);
-        let lines: Vec<ChatLine> = self
-            .conversation
-            .said_since(since)
-            .await?
-            .into_iter()
-            .map(|said| ChatLine {
-                at: said.at,
-                mine: said.mine,
-                room: (said.room != RoomId::MAIN).then_some(said.room_name),
-                text: said.text,
-            })
-            .collect();
-        Ok(format_chat_log_page(&lines, after))
+    fn said_since(
+        &self,
+        after: Timestamp,
+    ) -> BoxFuture<'_, Result<Vec<SaidRecord>, MemoryStorageError>> {
+        Box::pin(async move {
+            Ok(self
+                .conversation
+                .said_since(after)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))?
+                .into_iter()
+                .map(|said| SaidRecord {
+                    id: said.id,
+                    room: said.room,
+                    room_name: said.room_name,
+                    mine: said.mine,
+                    text: said.text,
+                    at: said.at,
+                })
+                .collect())
+        })
     }
 }

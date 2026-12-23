@@ -104,6 +104,7 @@ async fn the_owner_corrects_marks_and_forgets_facts() {
     let card = app
         .state
         .facts()
+        .unwrap()
         .person_for("wa:662")
         .await
         .unwrap()
@@ -116,6 +117,7 @@ async fn the_owner_corrects_marks_and_forgets_facts() {
     let card = app
         .state
         .facts()
+        .unwrap()
         .person_for("wa:662")
         .await
         .unwrap()
@@ -133,7 +135,12 @@ async fn the_owner_corrects_marks_and_forgets_facts() {
     let dropped = app.call(settings(json!({ "factDrop": "home/keys" }))).await;
     assert_eq!(dropped.status, 200);
     assert_eq!(
-        app.state.facts().facts(Some("home")).await.unwrap(),
+        app.state
+            .facts()
+            .unwrap()
+            .facts(Some("home"))
+            .await
+            .unwrap(),
         [] as [opensecond_core::memory::facts::Fact; 0]
     );
     let missing = app.call(settings(json!({ "factDrop": "home/keys" }))).await;
@@ -180,7 +187,10 @@ async fn the_owner_drops_a_rule_on_trial() {
             .await;
         assert_eq!(answer.status, 200);
     }
-    assert_eq!(app.state.learning().trials().await.unwrap().len(), 1);
+    assert_eq!(
+        app.state.learning().unwrap().trials().await.unwrap().len(),
+        1
+    );
 
     let answer = app
         .call(
@@ -228,9 +238,12 @@ async fn the_owner_keeps_a_rule_on_trial_before_the_review() {
             .await;
         assert_eq!(answer.status, 200, "{}", answer.text);
     }
-    assert_eq!(app.state.learning().trials().await.unwrap().len(), 1);
     assert_eq!(
-        app.state.learning().lessons().await.unwrap(),
+        app.state.learning().unwrap().trials().await.unwrap().len(),
+        1
+    );
+    assert_eq!(
+        app.state.learning().unwrap().lessons().await.unwrap(),
         [] as [opensecond_core::memory::learning::Lesson; 0]
     );
 
@@ -266,7 +279,7 @@ async fn the_owner_keeps_a_rule_on_trial_before_the_review() {
         .await;
     assert_eq!(again.status, 200);
     assert_eq!(
-        app.state.learning().lessons().await.unwrap().len(),
+        app.state.learning().unwrap().lessons().await.unwrap().len(),
         1,
         "kept once"
     );

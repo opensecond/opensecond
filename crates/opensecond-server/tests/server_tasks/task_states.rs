@@ -1038,7 +1038,12 @@ async fn thread_events(app: &TestApp, room: RoomId) -> Vec<Event> {
 #[tokio::test]
 pub(crate) async fn a_followed_sessions_end_wakes_main_and_its_task_hands_off_between_turns() {
     let app = app(true).await;
-    app.state.routines().set(Some(&[]), None).await.unwrap();
+    app.state
+        .routines()
+        .unwrap()
+        .set(Some(&[]), None)
+        .await
+        .unwrap();
     app.assistant.answers(&[], None);
     let id = working_task(&app, "the lexer").await;
     app.state

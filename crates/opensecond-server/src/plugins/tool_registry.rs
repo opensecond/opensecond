@@ -55,12 +55,14 @@ impl ToolRegistry {
     #[must_use]
     pub fn new() -> Self {
         let mut core_names = HashSet::new();
+        // `agent_worker_tools` intentionally does not accept plugin tools and shadows owner
+        // `"facts"` with agent-scoped `AgentFacts` (matching `agent_tools`), so exclude it from
+        // the plugin collision set.
         for set in [
             room_tools(),
             worker_tools(true),
             family_tools(),
             runner_tools(),
-            agent_worker_tools(true),
         ] {
             for t in set.iter() {
                 core_names.insert(t.name().to_owned());

@@ -29,6 +29,7 @@ async fn the_owner_s_new_quick_notes_ride_along_with_main_s_next_turn_once() {
     app.assistant.answers(&[], Some("OK."));
     app.state
         .notes()
+        .unwrap()
         .save("note-0001", "Buy milk on the way home", None)
         .await
         .unwrap();
@@ -59,6 +60,7 @@ async fn a_message_that_sounds_like_a_correction_is_logged_with_the_answer_befor
     assert!(
         app.state
             .learning()
+            .unwrap()
             .corrections(7)
             .await
             .unwrap()
@@ -66,7 +68,7 @@ async fn a_message_that_sounds_like_a_correction_is_logged_with_the_answer_befor
         "nothing that sounds like a correction yet"
     );
     say(&app, "That's wrong, it moved to six").await;
-    let logged = app.state.learning().corrections(7).await.unwrap();
+    let logged = app.state.learning().unwrap().corrections(7).await.unwrap();
     assert_eq!(logged.len(), 1);
     assert_eq!(logged[0].said, "That's wrong, it moved to six");
     assert_eq!(
@@ -87,6 +89,7 @@ async fn the_owner_s_rules_are_in_each_session_s_boot_envelope() {
     let app = TestApp::with_agent(agent(&cli, config(&[]))).await;
     app.state
         .learning()
+        .unwrap()
         .set_lesson(None, "Say which file you changed.", None)
         .await
         .unwrap();
@@ -171,7 +174,7 @@ async fn recall_indexes_the_tasks_their_history_and_the_voice_notes() {
         .await
         .unwrap();
 
-    app.state.recall().sync().await.unwrap();
+    app.state.recall().unwrap().sync().await.unwrap();
     let recall = db.recall();
     assert!(
         recall.count_of("task").await.unwrap() >= 2,
@@ -196,6 +199,6 @@ async fn recall_indexes_the_tasks_their_history_and_the_voice_notes() {
 
     // Indexed once: a second pass adds nothing.
     let before = recall.count().await.unwrap();
-    app.state.recall().sync().await.unwrap();
+    app.state.recall().unwrap().sync().await.unwrap();
     assert_eq!(recall.count().await.unwrap(), before);
 }

@@ -61,7 +61,7 @@ pub(crate) async fn family_rooms_are_off_and_every_way_into_one_refuses() {
         );
     }
     assert!(app.assistant.turns().is_empty(), "nothing was said");
-    let made = app.state.family().rooms("sam", None).await;
+    let made = app.state.family().unwrap().rooms("sam", None).await;
     assert!(
         matches!(made, Err(FamilyError::NotAvailable)),
         "no room is made: {made:?}"
@@ -69,7 +69,7 @@ pub(crate) async fn family_rooms_are_off_and_every_way_into_one_refuses() {
 
     // A family room already in the database gets no tools and pushes to no one.
     let now = app.state.clock().now();
-    let store = app.state.family().store();
+    let store = app.state.family().unwrap().store();
     let home = store.home_room("sam", now).await.unwrap();
     let phone = ApnsToken::parse(&"ab".repeat(32)).unwrap();
     store
@@ -306,7 +306,7 @@ pub(crate) async fn a_family_member_s_theme_is_their_own() {
     assert_eq!(state(&app, SAM, "").await.theme.preset, "teal");
     assert_eq!(state(&app, LEE, "").await.theme.preset, "monochrome");
     assert_eq!(
-        app.state.theme().choice().await.unwrap().preset,
+        app.state.theme().unwrap().choice().await.unwrap().preset,
         "monochrome",
         "the owner's"
     );

@@ -16,12 +16,11 @@ use opensecond_core::memory::facts::{CATEGORIES, origin};
 use opensecond_core::memory::recall::{Filter, LIMITS, base_reference, read_bound, render};
 use opensecond_plugin_memory::dto::MemoryGraphQuery;
 use opensecond_plugin_memory::profile::build_prompt_profile_in_space;
-use opensecond_plugin_memory::{MEMORY_PLUGIN_ID, MemoryPlugin};
+use opensecond_plugin_memory::{MEMORY_PLUGIN_ID, MemoryPlugin, RecallSource};
 use opensecond_plugin_sdk::PluginError;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::recall::RecallSource;
 use super::{AnyTool, Tool, ToolContext, ToolError, ToolOutput, tool};
 use crate::services::connections::inbound::InboundCaller;
 use crate::services::facts::{FactError, ProjectChange, SetFact, SpaceChange};
@@ -105,9 +104,11 @@ impl Tool for ExternalMemoryProfile {
         args: ExternalMemoryProfileArgs,
     ) -> Result<ToolOutput, ToolError> {
         let (_caller, space) = require_inbound(ctx)?;
-        let safe_facts: Vec<_> = ctx
+        let facts = ctx
             .app
             .facts()
+            .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
+        let safe_facts: Vec<_> = facts
             .facts_in_space(None, Some(space))
             .await
             .map_err(fact_error)?
@@ -169,15 +170,17 @@ impl Tool for ExternalMemoryFacts {
         args: ExternalMemoryFactsArgs,
     ) -> Result<ToolOutput, ToolError> {
         let (_caller, space) = require_inbound(ctx)?;
-        let facts: Vec<_> = ctx
+        let facts_service = ctx
             .app
             .facts()
+            .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
+        let facts: Vec<_> = facts_service
             .facts_in_space(args.category.as_deref(), Some(space))
             .await
             .map_err(fact_error)?
             .into_iter()
             .filter(is_external_readable_fact)
-            .map(|fact| ctx.app.facts().enrich_fact(fact))
+            .map(|fact| facts_service.enrich_fact(fact))
             .collect();
         ToolOutput::json(&json!({
             "space": space.get(),
@@ -238,17 +241,21 @@ impl Tool for ExternalMemoryRecall {
             space: Some(space),
             exclude_sensitive_facts: true,
         };
-        let mut found = ctx
+        let recall = ctx
             .app
             .recall()
+            .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
+        let facts_service = ctx
+            .app
+            .facts()
+            .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
+        let mut found = recall
             .search(&args.q, args.limit, &filter)
             .await
             .map_err(ToolError::failed)?;
 
         // Defense-in-depth Gate 4 post-filter for fact hits.
-        let safe_fact_ids: HashSet<String> = ctx
-            .app
-            .facts()
+        let safe_fact_ids: HashSet<String> = facts_service
             .facts_in_space(None, Some(space))
             .await
             .map_err(fact_error)?
@@ -325,9 +332,11 @@ impl Tool for ExternalMemoryGraph {
         args: ExternalMemoryGraphArgs,
     ) -> Result<ToolOutput, ToolError> {
         let (_caller, space) = require_inbound(ctx)?;
-        let excluded_fact_ids: HashSet<String> = ctx
+        let facts_service = ctx
             .app
             .facts()
+            .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
+        let excluded_fact_ids: HashSet<String> = facts_service
             .facts(None)
             .await
             .map_err(fact_error)?
@@ -411,7 +420,11 @@ impl Tool for ExternalMemoryRemember {
             )));
         }
         let id = args.id.filter(|value| !value.is_empty());
-        let all_facts = ctx.app.facts().facts(None).await.map_err(fact_error)?;
+        let facts_service = ctx
+            .app
+            .facts()
+            .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
+        let all_facts = facts_service.facts(None).await.map_err(fact_error)?;
         if let Some(existing_id) = id.as_deref() {
             let Some(existing) = all_facts.iter().find(|f| f.id == existing_id) else {
                 return Err(ToolError::refused(format!("no fact {existing_id}")));
@@ -442,9 +455,7 @@ impl Tool for ExternalMemoryRemember {
             .source
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| format!("external:{}", caller.client_id));
-        let outcome = ctx
-            .app
-            .facts()
+        let outcome = facts_service
             .set_fact_with_outcome(SetFact {
                 id,
                 category: args.category.clone(),
@@ -498,7 +509,11 @@ impl Tool for ExternalMemoryForget {
         args: ExternalMemoryForgetArgs,
     ) -> Result<ToolOutput, ToolError> {
         let (_caller, space) = require_inbound(ctx)?;
-        let all_facts = ctx.app.facts().facts(None).await.map_err(fact_error)?;
+        let facts_service = ctx
+            .app
+            .facts()
+            .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
+        let all_facts = facts_service.facts(None).await.map_err(fact_error)?;
         let allowed = all_facts.iter().any(|fact| {
             fact.id == args.id
                 && fact.effective_space_id() == Some(space.get())
@@ -507,8 +522,7 @@ impl Tool for ExternalMemoryForget {
         if !allowed {
             return Err(ToolError::refused(format!("no fact {}", args.id)));
         }
-        ctx.app
-            .facts()
+        facts_service
             .drop_fact(&args.id)
             .await
             .map_err(fact_error)?;

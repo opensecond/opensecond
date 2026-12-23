@@ -105,19 +105,35 @@ async fn a_failed_voice_note_says_so_and_is_tried_again_later() {
     );
 
     kit.transcriber.hears("all good now");
-    kit.app.state.messaging().voice().tick().await.unwrap();
     kit.app
         .state
         .messaging()
+        .unwrap()
+        .voice()
+        .tick()
+        .await
+        .unwrap();
+    kit.app
+        .state
+        .messaging()
+        .unwrap()
         .voice()
         .settle(std::time::Duration::from_secs(5), None)
         .await;
     assert_eq!(kit.transcriber.heard().len(), 2, "not before its time");
     kit.later(61);
-    kit.app.state.messaging().voice().tick().await.unwrap();
     kit.app
         .state
         .messaging()
+        .unwrap()
+        .voice()
+        .tick()
+        .await
+        .unwrap();
+    kit.app
+        .state
+        .messaging()
+        .unwrap()
         .voice()
         .settle(std::time::Duration::from_secs(5), None)
         .await;

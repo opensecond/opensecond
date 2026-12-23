@@ -282,7 +282,7 @@ pub(crate) async fn a_profile_pairs_with_its_link_into_chrome_devices_and_says_h
     assert_eq!(state["chrome"][0]["version"], "0.6.5");
     assert_eq!(state["chrome"][0]["grant"]["by"], "paired");
     assert_eq!(state["chromeLatest"], "0");
-    let rows = app.state.chrome().summary().await.unwrap();
+    let rows = app.state.chrome().unwrap().summary().await.unwrap();
     assert_eq!(rows.len(), 1, "one row in chrome_devices");
 }
 
@@ -394,6 +394,7 @@ pub(crate) async fn a_task_s_own_browser_in_chrome_tasks_is_where_its_tools_act(
     let said = app
         .state
         .chrome()
+        .unwrap()
         .set_task_browser(21, "chrome:work")
         .await
         .unwrap();
@@ -411,6 +412,7 @@ pub(crate) async fn a_task_s_own_browser_in_chrome_tasks_is_where_its_tools_act(
     assert!(
         app.state
             .chrome()
+            .unwrap()
             .set_task_browser(22, "firefox")
             .await
             .is_err()
@@ -418,6 +420,7 @@ pub(crate) async fn a_task_s_own_browser_in_chrome_tasks_is_where_its_tools_act(
     assert_eq!(
         app.state
             .chrome()
+            .unwrap()
             .set_task_browser(22, "assistant")
             .await
             .unwrap(),
@@ -843,7 +846,12 @@ fn keep_folder(app: &TestApp) -> (CancellationToken, JoinHandle<()>) {
 /// [`keep_folder`], a round every `every`.
 fn keep_folder_every(app: &TestApp, every: Duration) -> (CancellationToken, JoinHandle<()>) {
     let stop = CancellationToken::new();
-    let round = app.state.chrome().clone().keep_folder(every, stop.clone());
+    let round = app
+        .state
+        .chrome()
+        .unwrap()
+        .clone()
+        .keep_folder(every, stop.clone());
     (stop, tokio::spawn(round))
 }
 

@@ -112,16 +112,32 @@ impl HandsPluginState {
         self.inner.browser.get().cloned()
     }
 
+    pub(crate) fn browser_ref(&self) -> Option<&BrowserService> {
+        self.inner.browser.get()
+    }
+
     pub(crate) fn chrome(&self) -> Option<ChromeService> {
         self.inner.chrome.get().cloned()
+    }
+
+    pub(crate) fn chrome_ref(&self) -> Option<&ChromeService> {
+        self.inner.chrome.get()
     }
 
     pub(crate) fn hands(&self) -> Option<HandsService> {
         self.inner.hands.get().cloned()
     }
 
+    pub(crate) fn hands_ref(&self) -> Option<&HandsService> {
+        self.inner.hands.get()
+    }
+
     pub(crate) fn mac(&self) -> Option<MacService> {
         self.inner.mac.get().cloned()
+    }
+
+    pub(crate) fn mac_ref(&self) -> Option<&MacService> {
+        self.inner.mac.get()
     }
 
     pub(crate) fn remote_discovery(&self) -> Arc<dyn RemoteChromeDiscoveryPort> {
@@ -203,6 +219,30 @@ impl HandsPlugin {
     ) {
         self.state
             .bind_services(browser, chrome, hands, mac, remote_discovery, gate_control);
+    }
+
+    /// Returns the bound [`BrowserService`], if available.
+    #[must_use]
+    pub fn browser(&self) -> Option<&BrowserService> {
+        self.state.browser_ref()
+    }
+
+    /// Returns the bound [`ChromeService`], if available.
+    #[must_use]
+    pub fn chrome(&self) -> Option<&ChromeService> {
+        self.state.chrome_ref()
+    }
+
+    /// Returns the bound [`HandsService`], if available.
+    #[must_use]
+    pub fn hands(&self) -> Option<&HandsService> {
+        self.state.hands_ref()
+    }
+
+    /// Returns the bound [`MacService`], if available.
+    #[must_use]
+    pub fn mac(&self) -> Option<&MacService> {
+        self.state.mac_ref()
     }
 }
 

@@ -88,8 +88,8 @@ pub(crate) struct ThemePluginState {
 }
 
 impl ThemePluginState {
-    pub(crate) fn service(&self) -> Option<ThemeService> {
-        self.inner.service.get().cloned()
+    pub(crate) fn service(&self) -> Option<&ThemeService> {
+        self.inner.service.get()
     }
 
     pub(crate) fn bind_service(&self, service: ThemeService) {
@@ -136,6 +136,12 @@ impl ThemePlugin {
     /// Binds the host-adapted [`ThemeService`] used by `/api/theme` and the `theme` tool.
     pub fn bind_service(&self, service: ThemeService) {
         self.state.bind_service(service);
+    }
+
+    /// Returns the bound [`ThemeService`], if available.
+    #[must_use]
+    pub fn service(&self) -> Option<&ThemeService> {
+        self.state.service()
     }
 }
 

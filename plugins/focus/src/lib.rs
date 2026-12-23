@@ -5,6 +5,7 @@
 
 pub mod dto;
 mod hooks;
+pub mod http_extractor;
 mod hygiene;
 pub mod lab;
 mod routes;

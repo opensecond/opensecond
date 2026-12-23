@@ -102,6 +102,10 @@ impl CalendarPluginState {
         self.inner.service.get().cloned()
     }
 
+    pub(crate) fn service_ref(&self) -> Option<&CalendarService> {
+        self.inner.service.get()
+    }
+
     pub(crate) fn cloud(&self) -> Option<Arc<dyn CloudCalendarBridge>> {
         self.inner.cloud.get().cloned()
     }
@@ -159,6 +163,12 @@ impl CalendarPlugin {
     /// Binds an optional Space-scoped [`CloudCalendarBridge`] for cloud calendar connectors.
     pub fn bind_cloud(&self, cloud: Arc<dyn CloudCalendarBridge>) {
         self.state.bind_cloud(cloud);
+    }
+
+    /// Returns the bound [`CalendarService`], if available.
+    #[must_use]
+    pub fn service(&self) -> Option<&CalendarService> {
+        self.state.service_ref()
     }
 
     /// Returns `true` after [`OpenSecondPlugin::init`] has succeeded.

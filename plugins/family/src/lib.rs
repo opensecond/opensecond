@@ -98,6 +98,10 @@ impl FamilyPluginState {
         self.inner.service.get().cloned()
     }
 
+    pub(crate) fn service_ref(&self) -> Option<&FamilyService> {
+        self.inner.service.get()
+    }
+
     pub(crate) fn host(&self) -> Option<Arc<dyn FamilyHostBridge>> {
         self.inner.host.get().cloned()
     }
@@ -155,6 +159,12 @@ impl FamilyPlugin {
     /// Binds the host bridge providing presence, live SSE, talk, and read receipts.
     pub fn bind_host(&self, host: Arc<dyn FamilyHostBridge>) {
         self.state.bind_host(host);
+    }
+
+    /// Returns the bound [`FamilyService`], if available.
+    #[must_use]
+    pub fn service(&self) -> Option<&FamilyService> {
+        self.state.service_ref()
     }
 }
 

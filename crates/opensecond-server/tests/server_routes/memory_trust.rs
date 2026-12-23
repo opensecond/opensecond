@@ -33,6 +33,7 @@ async fn turn_running(app: &TestApp) {
 async fn facts(app: &TestApp) -> Vec<opensecond_api::facts::Fact> {
     app.state
         .facts()
+        .unwrap()
         .facts(None)
         .await
         .unwrap()
@@ -104,8 +105,9 @@ async fn what_a_turn_the_owner_did_not_start_keeps_waits_for_the_owner() {
         fact.from.as_deref(),
         Some(format!("chat #{}", started.message.get()).as_str())
     );
-    app.state.nightly().run().await.unwrap();
-    let profile = std::fs::read_to_string(app.state.facts().folder().join("_profile.md")).unwrap();
+    app.state.nightly().unwrap().run().await.unwrap();
+    let profile =
+        std::fs::read_to_string(app.state.facts().unwrap().folder().join("_profile.md")).unwrap();
     assert!(
         !profile.contains("preferences/orders"),
         "not in the profile while it waits"
@@ -155,9 +157,10 @@ async fn what_a_turn_the_owner_did_not_start_keeps_waits_for_the_owner() {
         .await
         .read_as();
     assert!(page.facts.iter().all(|fact| !fact.pending));
-    let shown = app.state.nightly().run().await.unwrap();
+    let shown = app.state.nightly().unwrap().run().await.unwrap();
     assert!(shown.asked.is_none(), "nothing to decide: {shown:?}");
-    let profile = std::fs::read_to_string(app.state.facts().folder().join("_profile.md")).unwrap();
+    let profile =
+        std::fs::read_to_string(app.state.facts().unwrap().folder().join("_profile.md")).unwrap();
     assert!(profile.contains("[preferences/orders]"), "{profile}");
     assert!(profile.contains("[people/dr-rami]"), "{profile}");
 
@@ -168,8 +171,9 @@ async fn what_a_turn_the_owner_did_not_start_keeps_waits_for_the_owner() {
             .json(&json!({ "factProfile": { "id": "people/dr-rami", "profile": "hide" } })),
     )
     .await;
-    app.state.nightly().run().await.unwrap();
-    let profile = std::fs::read_to_string(app.state.facts().folder().join("_profile.md")).unwrap();
+    app.state.nightly().unwrap().run().await.unwrap();
+    let profile =
+        std::fs::read_to_string(app.state.facts().unwrap().folder().join("_profile.md")).unwrap();
     assert!(!profile.contains("[people/dr-rami]"), "{profile}");
     let odd = app
         .call(
@@ -208,7 +212,7 @@ pub(crate) async fn forgetting_a_fact_takes_what_said_it_and_the_export_holds_th
         json!({ "category": "health", "title": "Iron", "text": "Ferritin is low; takes iron tablets daily" }),
     )
     .await;
-    app.state.recall().index().await.unwrap();
+    app.state.recall().unwrap().index().await.unwrap();
 
     // What would go with it.
     let ask = |id: &str| Call::get(paths::FACT_FORGET).query(&format!("id={id}"));
@@ -288,14 +292,14 @@ pub(crate) async fn forgetting_a_fact_takes_what_said_it_and_the_export_holds_th
     let found = app.call_tool("recall", json!({ "q": "ferritin" })).await;
     assert!(text(&found).contains("Nothing found"), "{}", text(&found));
     let tombstones =
-        std::fs::read_to_string(app.state.facts().folder().join(".forgotten")).unwrap();
+        std::fs::read_to_string(app.state.facts().unwrap().folder().join(".forgotten")).unwrap();
     assert!(!tombstones.contains("ferritin"), "hashes, not the words");
 }
 
 #[tokio::test]
 async fn the_nightly_review_keeps_quiet_trials_and_asks_what_needs_deciding() {
     let app = TestApp::new().await;
-    let learning = app.state.learning();
+    let learning = app.state.learning().unwrap();
     // Two lessons from 14 days ago: one never repeated, one the owner corrected again since.
     app.clock.set("2026-11-07T09:00:00Z".parse().unwrap());
     let quiet = learning
@@ -337,7 +341,7 @@ async fn the_nightly_review_keeps_quiet_trials_and_asks_what_needs_deciding() {
     // the owner; the candidate is asked about.
     app.clock.set("2026-11-21T03:30:00Z".parse().unwrap());
     app.assistant.answers(&[], Some("NO_REPLY"));
-    let night = app.state.nightly().run().await.unwrap();
+    let night = app.state.nightly().unwrap().run().await.unwrap();
     assert_eq!(night.kept, [quiet]);
     assert_eq!(night.held, [again]);
     assert_eq!(night.triage, 1);
@@ -371,7 +375,7 @@ async fn the_nightly_review_keeps_quiet_trials_and_asks_what_needs_deciding() {
 
     // Sunday: the weekly card, with the trials still running and their advice to make.
     app.clock.set("2026-11-22T03:30:00Z".parse().unwrap());
-    let night = app.state.nightly().run().await.unwrap();
+    let night = app.state.nightly().unwrap().run().await.unwrap();
     assert!(night.weekly);
     let asked = night.asked.unwrap();
     assert!(asked.contains("What I learned this week"), "{asked}");
@@ -395,5 +399,5 @@ async fn the_nightly_review_keeps_quiet_trials_and_asks_what_needs_deciding() {
         )
         .await;
     assert_eq!(off.status, 200);
-    assert!(!app.state.nightly().is_on().await.unwrap());
+    assert!(!app.state.nightly().unwrap().is_on().await.unwrap());
 }

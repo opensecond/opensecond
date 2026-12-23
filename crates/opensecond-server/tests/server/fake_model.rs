@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use futures_util::future::BoxFuture;
-use opensecond_server::services::chat_model::{
+use opensecond_server::services::dark::chat_model::{
     ChatModel, ChatModelError, ChatPiece, ChatReply, ChatRequest, Pieces,
 };
 use tokio::sync::Notify;

@@ -715,11 +715,11 @@ async fn browser_locking_isolates_concurrent_workers_and_rooms_per_surface() {
         "{}",
         text(&room_now)
     );
-    assert_eq!(app.state.browser().summary().await.task, None);
+    assert_eq!(app.state.browser().unwrap().summary().await.task, None);
 
     // Cross-task `browser_takeback` refusal: when Worker A hands off `assistant`, Worker B
     // cannot take it back, while Worker A can.
-    app.state.browser().release_room(RoomId::MAIN);
+    app.state.browser().unwrap().release_room(RoomId::MAIN);
     let handed = worker_tool(
         &app,
         worker_a,

@@ -178,7 +178,7 @@ pub(crate) async fn an_account_is_signed_in_through_google_and_its_mail_is_read(
         .await;
     assert_eq!(used.status, 404, "the link works once");
 
-    kit.app.state.messaging().gmail().collect().await;
+    kit.app.state.messaging().unwrap().gmail().collect().await;
     assert!(
         kit.google
             .paths()
@@ -332,7 +332,7 @@ pub(crate) async fn mail_reads_fall_back_to_what_is_kept_when_google_refuses() {
     // An older plaintext sign-in moves into the vault on first use.
     kit.secret("gmail-home-refresh", "refresh-1");
     kit.google.token(400, json!({ "error": "invalid_grant" }));
-    kit.app.state.messaging().gmail().collect().await;
+    kit.app.state.messaging().unwrap().gmail().collect().await;
     assert_eq!(
         kit.read_secret("gmail-home-refresh"),
         None,

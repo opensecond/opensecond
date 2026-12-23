@@ -400,7 +400,12 @@ async fn no_reply_puts_nothing_in_the_chat_and_an_event_reaches_the_session() {
         vec![init("s-1"), result(answer)]
     });
     let app = TestApp::with_agent(agent(&cli, config(&[]))).await;
-    app.state.routines().set(Some(&[]), None).await.unwrap();
+    app.state
+        .routines()
+        .unwrap()
+        .set(Some(&[]), None)
+        .await
+        .unwrap();
     let session = app.sign_in().await;
     let told = app
         .call(
@@ -523,7 +528,12 @@ async fn a_session_in_a_turn_counts_toward_the_cap() {
 async fn a_room_s_idle_session_closes_at_the_tick() {
     let cli = echoing();
     let app = TestApp::with_agent(agent(&cli, config(&[]))).await;
-    app.state.routines().set(Some(&[]), None).await.unwrap();
+    app.state
+        .routines()
+        .unwrap()
+        .set(Some(&[]), None)
+        .await
+        .unwrap();
     let db = opensecond_db::Database::connect(&app.url).await.unwrap();
     let room = db.rooms().create("Atlas", app.clock_now()).await.unwrap();
     let talk = app.state.talk();

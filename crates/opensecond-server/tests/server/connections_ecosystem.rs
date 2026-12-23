@@ -527,6 +527,7 @@ pub(crate) async fn external_memory_sharing_enforces_all_four_gates_and_logs_led
     let work_id = app
         .state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "work".to_owned(),
             title: "Release Cadence".to_owned(),
@@ -540,6 +541,7 @@ pub(crate) async fn external_memory_sharing_enforces_all_four_gates_and_logs_led
     let health_id = app
         .state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "health".to_owned(),
             title: "Blood Pressure".to_owned(),
@@ -553,6 +555,7 @@ pub(crate) async fn external_memory_sharing_enforces_all_four_gates_and_logs_led
     let money_id = app
         .state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "money".to_owned(),
             title: "Annual Bonus".to_owned(),
@@ -566,6 +569,7 @@ pub(crate) async fn external_memory_sharing_enforces_all_four_gates_and_logs_led
     let sensitive_work_id = app
         .state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "work".to_owned(),
             title: "Private Offer".to_owned(),
@@ -579,6 +583,7 @@ pub(crate) async fn external_memory_sharing_enforces_all_four_gates_and_logs_led
     let personal_id = app
         .state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "home".to_owned(),
             title: "Garage Code".to_owned(),

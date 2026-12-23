@@ -25,7 +25,12 @@ async fn state(app: &TestApp) -> State {
 )]
 async fn quiet_app() -> TestApp {
     let app = TestApp::new().await;
-    app.state.routines().set(Some(&[]), None).await.unwrap();
+    app.state
+        .routines()
+        .unwrap()
+        .set(Some(&[]), None)
+        .await
+        .unwrap();
     app
 }
 
@@ -371,7 +376,15 @@ async fn two_routines(
             day: Some(6),
         },
     ];
-    app.state.routines().set(Some(&routines), None).await
+    #[expect(
+        clippy::unwrap_used,
+        reason = "test fixture registers all built-in plugins"
+    )]
+    app.state
+        .routines()
+        .unwrap()
+        .set(Some(&routines), None)
+        .await
 }
 
 #[tokio::test]

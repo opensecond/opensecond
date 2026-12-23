@@ -35,10 +35,10 @@ use opensecond_plugin_sdk::TurnContextInput;
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
 use opensecond_server::plugins::builtin_plugins;
-use opensecond_server::services::chat_model::{
+use opensecond_server::services::dark::DarkModels;
+use opensecond_server::services::dark::chat_model::{
     ChatModel, ChatModelError, ChatPiece, ChatReply, ChatRequest, Pieces,
 };
-use opensecond_server::services::dark::DarkModels;
 use opensecond_server::services::health_data::{HealthProject, WalkTaskError, WalkTasks};
 use opensecond_server::services::personal::PersonalDependencies;
 use serde_json::{Value, json};
@@ -602,6 +602,7 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     for disabled_id in [
         HEALTH_PLUGIN_ID,
         DARK_PLUGIN_ID,
+        opensecond_plugin_memory::MEMORY_PLUGIN_ID,
         "calendar",
         "voice",
         "routines",
@@ -641,6 +642,22 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
                 summary_st, 404,
                 "disabled plugin {disabled_id} route must not mount"
             );
+            if disabled_id == HEALTH_PLUGIN_ID {
+                let (h_st, _) = post_json(&r, paths::HEALTH_DAYS, &tok, json!({})).await;
+                assert_eq!(h_st, 404, "disabled health upload route must not mount");
+                let (s_st, _) = post_json(&r, paths::SCREENTIME, &tok, json!({})).await;
+                assert_eq!(s_st, 404, "disabled screentime route must not mount");
+            }
+        } else if disabled_id == opensecond_plugin_memory::MEMORY_PLUGIN_ID {
+            for path in [
+                "/api/plugins/memory/summary",
+                paths::FACTS,
+                "/api/facts/forget?id=x",
+                paths::MEMORY_EXPORT,
+            ] {
+                let (mem_st, _) = get_json(&r, path, &tok).await;
+                assert_eq!(mem_st, 404, "disabled memory route {path} must not mount");
+            }
         } else if disabled_id == "calendar" {
             let (cal_st, _) =
                 get_json(&r, "/api/calendar?from=2026-10-21&to=2026-10-21", &tok).await;
@@ -720,8 +737,36 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         let names: Vec<&str> = tools.tools.iter().map(|t| t.name.as_str()).collect();
         if disabled_id == HEALTH_PLUGIN_ID {
             assert!(!names.contains(&"health_plugin_summary"));
+            assert!(!names.contains(&"health"));
+            assert!(!names.contains(&"screen_time"));
         } else {
             assert!(names.contains(&"health_plugin_summary"));
+            assert!(names.contains(&"health"));
+            assert!(names.contains(&"screen_time"));
+        }
+        if disabled_id == opensecond_plugin_memory::MEMORY_PLUGIN_ID {
+            for tool in [
+                "facts",
+                "fact_set",
+                "recall",
+                "corrections",
+                "memory_summary",
+            ] {
+                assert!(
+                    !names.contains(&tool),
+                    "{tool} must not mount when memory disabled"
+                );
+            }
+        } else {
+            for tool in [
+                "facts",
+                "fact_set",
+                "recall",
+                "corrections",
+                "memory_summary",
+            ] {
+                assert!(names.contains(&tool), "{tool} must stay mounted");
+            }
         }
         if disabled_id == "calendar" {
             for tool in ["calendar", "reminders", "add_event", "add_reminder"] {
@@ -815,8 +860,12 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
 
         let (legacy_health_st, _) = get_json(&r, paths::HEALTH, &tok).await;
         assert_eq!(legacy_health_st, 200);
-        let (legacy_dark_st, _) = get_json(&r, paths::DARK, &tok).await;
-        assert_eq!(legacy_dark_st, 200);
+        let (dark_st, _) = get_json(&r, paths::DARK, &tok).await;
+        if disabled_id == DARK_PLUGIN_ID {
+            assert_eq!(dark_st, 404, "disabled dark route must not mount");
+        } else {
+            assert_eq!(dark_st, 200, "dark route must stay mounted");
+        }
 
         disabled
             .state

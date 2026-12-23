@@ -1036,6 +1036,7 @@ async fn whatsapp_web_types_a_draft_reads_it_back_and_sends_it_on_its_own() {
     let unlinked = app
         .state
         .browser()
+        .unwrap()
         .whatsapp_draft(
             &WaChat {
                 name: "Book club".into(),
@@ -1052,6 +1053,7 @@ async fn whatsapp_web_types_a_draft_reads_it_back_and_sends_it_on_its_own() {
     );
     app.state
         .browser()
+        .unwrap()
         .input(&opensecond_server::services::browser::BrowserInput {
             kind: Some("handback".into()),
             ..Default::default()
@@ -1067,6 +1069,7 @@ async fn whatsapp_web_types_a_draft_reads_it_back_and_sends_it_on_its_own() {
     let to = app
         .state
         .browser()
+        .unwrap()
         .whatsapp_draft(&chat, "hi\nthere", Some(5))
         .await;
     assert_eq!(to, Ok("Book club".to_owned()));
@@ -1088,7 +1091,11 @@ async fn whatsapp_web_types_a_draft_reads_it_back_and_sends_it_on_its_own() {
         "nothing sent while drafting"
     );
     assert_eq!(
-        app.state.browser().whatsapp_send("hi\nthere").await,
+        app.state
+            .browser()
+            .unwrap()
+            .whatsapp_send("hi\nthere")
+            .await,
         Ok(WaTick::Delivered)
     );
     let nobody = WaChat {
@@ -1099,6 +1106,7 @@ async fn whatsapp_web_types_a_draft_reads_it_back_and_sends_it_on_its_own() {
     let none = app
         .state
         .browser()
+        .unwrap()
         .whatsapp_draft(&nobody, "hi", Some(5))
         .await;
     assert!(

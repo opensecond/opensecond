@@ -16,8 +16,6 @@ use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::http::read_body;
-
 /// Who said a line of a conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatRole {
@@ -203,6 +201,22 @@ const HEALTH: Duration = Duration::from_secs(4);
 /// The longest refusal read: its first 200 characters are kept.
 const REFUSAL_LIMIT: usize = 64 << 10;
 
+async fn read_body_text(mut response: reqwest::Response, limit: usize) -> String {
+    let mut bytes = Vec::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        let room = limit.saturating_sub(bytes.len());
+        if room == 0 {
+            break;
+        }
+        if chunk.len() > room {
+            bytes.extend_from_slice(&chunk[..room]);
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 /// An OpenAI-style chat completions endpoint, streamed.
 #[derive(Clone)]
 pub struct OpenAiChat {
@@ -314,11 +328,9 @@ impl OpenAiChat {
         let status = response.status();
         let mut reader = StreamReader::default();
         if !status.is_success() {
-            let text = tokio::time::timeout(IDLE, read_body(response, REFUSAL_LIMIT))
+            let text = tokio::time::timeout(IDLE, read_body_text(response, REFUSAL_LIMIT))
                 .await
-                .ok()
-                .and_then(Result::ok)
-                .map_or_else(String::new, |body| body.text());
+                .unwrap_or_default();
             return Err(ChatModelError::Refused {
                 status: status.as_u16(),
                 text: text.chars().take(200).collect(),
@@ -516,7 +528,6 @@ mod tests {
             "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3}}\n",
             "data: [DONE]\n",
         );
-        // Split mid-line, as a network would.
         let (a, b) = stream.split_at(70);
         reader.feed(a.as_bytes(), &pieces).unwrap();
         reader.feed(b.as_bytes(), &pieces).unwrap();
@@ -545,14 +556,27 @@ mod tests {
         ));
     }
 
+    fn test_client() -> reqwest::Client {
+        #[expect(
+            deprecated,
+            reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+        )]
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let tls = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        reqwest::Client::builder()
+            .tls_backend_preconfigured(tls)
+            .no_proxy()
+            .build()
+            .unwrap()
+    }
+
     #[test]
     fn the_body_has_the_system_prompt_first_and_asks_for_usage() {
-        let chat = OpenAiChat::new(
-            crate::http::shared_client().unwrap(),
-            "http://127.0.0.1:9/v1/",
-            None,
-        )
-        .with_model("m1");
+        let chat = OpenAiChat::new(test_client(), "http://127.0.0.1:9/v1/", None).with_model("m1");
         let mut sampling = Map::new();
         sampling.insert("temperature".to_owned(), json!(0.1));
         let body = chat.body(ChatRequest {

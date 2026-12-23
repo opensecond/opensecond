@@ -107,8 +107,16 @@ impl CallsPluginState {
         self.inner.calls.get().cloned()
     }
 
+    pub(crate) fn calls_ref(&self) -> Option<&CallService> {
+        self.inner.calls.get()
+    }
+
     pub(crate) fn live_calls(&self) -> Option<LiveCallService> {
         self.inner.live_calls.get().cloned()
+    }
+
+    pub(crate) fn live_calls_ref(&self) -> Option<&LiveCallService> {
+        self.inner.live_calls.get()
     }
 
     pub(crate) async fn resolve_room(&self, asked: RoomId) -> Result<RoomId, PluginError> {
@@ -173,6 +181,18 @@ impl CallsPlugin {
     pub fn bind_services(&self, calls: CallService, live_calls: LiveCallService) {
         self.state.bind_calls(calls);
         self.state.bind_live_calls(live_calls);
+    }
+
+    /// Returns the bound [`CallService`], if available.
+    #[must_use]
+    pub fn calls(&self) -> Option<&CallService> {
+        self.state.calls_ref()
+    }
+
+    /// Returns the bound [`LiveCallService`], if available.
+    #[must_use]
+    pub fn live_calls(&self) -> Option<&LiveCallService> {
+        self.state.live_calls_ref()
     }
 }
 
