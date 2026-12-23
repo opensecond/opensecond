@@ -5,16 +5,17 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::join_all;
 use http_body_util::BodyExt as _;
+use jiff::{SignedDuration, Timestamp};
 use opensecond_api::headers;
 use opensecond_api::live::TurnEndReason;
 use opensecond_api::state::State;
 use opensecond_api::time::Timestamp as ApiTimestamp;
-use opensecond_core::Clock as _;
-use opensecond_core::RoomId;
 use opensecond_core::agents::AgentId;
 use opensecond_core::approvals::{ActionKind, Decision};
 use opensecond_core::message::{Author, NewMessage};
+use opensecond_core::session::SEEN_RESOLUTION;
 use opensecond_core::task::{Owner, Who};
+use opensecond_core::{Clock as _, ManualClock, RoomId};
 use opensecond_db::{Database, NewTask};
 use opensecond_server::services::approvals::{Asked, StepAsk};
 use opensecond_server::services::tasks::AskInput;
@@ -76,6 +77,28 @@ async fn assert_invalidates(
     let next_etag = res.header("etag").to_owned();
     assert_ne!(next_etag, prev_etag, "{label}: ETag must change");
     (res.read_as(), next_etag)
+}
+
+/// Advances `clock` to an exact 10-minute boundary (`rem_euclid(600) == 0`, zero subseconds)
+/// strictly more than [`SEEN_RESOLUTION`] ahead of the current instant.
+///
+/// Stepping past `SEEN_RESOLUTION` guarantees that the next authenticated state request refreshes
+/// `devices.seen_at` into the aligned 10-minute bucket even when the test starts in minute `:x9`
+/// (where the nearest 10-minute boundary is only `1..=60s` away, leaving `seen_is_stale` false
+/// until a later `+60s` tick). Clearing subseconds also prevents sub-millisecond SQLite timestamp
+/// truncation from making `aligned + 60s` appear stale by microseconds.
+fn align_to_ten_minute_bucket(clock: &ManualClock) {
+    let second = clock.now().as_second();
+    let rem = second.rem_euclid(600);
+    let mut step = 600 - rem;
+    if step <= SEEN_RESOLUTION.as_secs() {
+        step += 600;
+    }
+    if let Ok(aligned) = Timestamp::from_second(second + step) {
+        clock.set(aligned);
+    } else {
+        clock.advance(SignedDuration::from_secs(step));
+    }
 }
 
 #[tokio::test]
@@ -404,16 +427,13 @@ async fn every_major_mutation_immediately_invalidates_state_etag() {
         assert_invalidates(&app, &session, "room=1", &etag, "external sqlite write").await;
     assert!(state.chat.iter().any(|m| m.text == "external writer"));
 
-    // 11. Align to the start of a 10-minute bucket, refresh baselines, then advance 1 minute:
-    // full state invalidates while slim=1 stays 304 within the same 10-minute bucket.
-    let rem = app.clock.now().as_second().rem_euclid(600);
-    if rem > 0 {
-        app.clock
-            .advance(jiff::SignedDuration::from_secs(600 - rem));
-    }
+    // 11. Align to the start of a 10-minute bucket past `SEEN_RESOLUTION`, refresh baselines
+    // (updating `devices.seen_at` into that bucket), then advance 1 minute: full state invalidates
+    // while slim=1 stays 304 within the same 10-minute bucket.
+    align_to_ten_minute_bucket(&app.clock);
     (_, etag) = fetch_fresh(&app, &session, "room=1").await;
     let (_, slim_etag) = fetch_fresh(&app, &session, "room=1&slim=1").await;
-    app.clock.advance(jiff::SignedDuration::from_secs(60));
+    app.clock.advance(SignedDuration::from_secs(60));
     (_, _) = assert_invalidates(&app, &session, "room=1", &etag, "1-minute clock rollover").await;
     let slim_check = app
         .call(
@@ -622,4 +642,135 @@ async fn concurrent_200_polls_share_serialization_and_return_identical_json() {
     }
     assert_eq!(versioner.build_count(), builds_after_cold);
     assert!(versioner.cache_hit_200_count() - cache_hits_before >= 8);
+}
+
+#[tokio::test]
+async fn x9_minute_boundary_deferred_seen_rollover_and_aligned_slim_304() {
+    // Part 1: reproduce the exact :x9 failure mechanism and verify production stays fresh.
+    let app = TestApp::new().await;
+    app.clock.set("2026-12-23T16:49:31.500Z".parse().unwrap());
+    let session = app.sign_in().await;
+
+    // Advancing only 29s (<= SEEN_RESOLUTION) crosses into 16:50 without marking the device seen.
+    app.clock.advance(SignedDuration::from_secs(29));
+    let (slim_at_50, slim_etag_50) = fetch_fresh(&app, &session, "room=1&slim=1").await;
+    assert_eq!(
+        slim_at_50.auth.as_ref().unwrap().devices[0]
+            .seen
+            .as_ref()
+            .unwrap()
+            .as_str(),
+        "2026-12-23T16:40:00.000Z"
+    );
+
+    // Advancing +60s crosses SEEN_RESOLUTION (89s > 60s), so mark_seen bumps DB version and moves
+    // devices.seen_at into the 16:50 bucket; slim=1 must invalidate and serve the new seen value.
+    app.clock.advance(SignedDuration::from_secs(60));
+    let (slim_at_51, slim_etag_51) = assert_invalidates(
+        &app,
+        &session,
+        "room=1&slim=1",
+        &slim_etag_50,
+        "deferred device seen rollover into 16:50 bucket",
+    )
+    .await;
+    assert_eq!(
+        slim_at_51.auth.as_ref().unwrap().devices[0]
+            .seen
+            .as_ref()
+            .unwrap()
+            .as_str(),
+        "2026-12-23T16:50:00.000Z"
+    );
+
+    // Another +61s still lands in 16:50: mark_seen bumps PRAGMA data_version, while rounded seen
+    // stays unchanged, so slim=1 still answers 304.
+    app.clock.advance(SignedDuration::from_secs(61));
+    let slim_same_bucket = app
+        .call(
+            Call::get("/api/state")
+                .query("room=1&slim=1")
+                .token(&session)
+                .header(headers::IF_NONE_MATCH, &slim_etag_51),
+        )
+        .await;
+    assert_eq!(slim_same_bucket.status, 304);
+
+    // Part 2: verify align_to_ten_minute_bucket keeps slim=1 at a short-circuited 304 across
+    // critical minute-boundary starts.
+    for start in [
+        "2026-12-23T16:48:59.999999999Z",
+        "2026-12-23T16:49:00.000Z",
+        "2026-12-23T16:49:31.500Z",
+        "2026-12-23T16:49:59.999999999Z",
+        "2026-12-23T16:50:00.500Z",
+    ] {
+        let app = TestApp::new().await;
+        app.clock.set(start.parse().unwrap());
+        let session = app.sign_in().await;
+        let talk = app
+            .call(
+                Call::post("/api/talk")
+                    .token(&session)
+                    .json(&json!({ "text": "boundary check" })),
+            )
+            .await;
+        assert_eq!(talk.status, 200, "{start}: {}", talk.text);
+        app.settle().await;
+
+        align_to_ten_minute_bucket(&app.clock);
+        let (_, etag) = fetch_fresh(&app, &session, "room=1").await;
+        let (_, slim_etag) = fetch_fresh(&app, &session, "room=1&slim=1").await;
+        let builds_before = app.state.state_versioner().build_count();
+
+        app.clock.advance(SignedDuration::from_secs(60));
+        (_, _) = assert_invalidates(&app, &session, "room=1", &etag, start).await;
+        let slim_check = app
+            .call(
+                Call::get("/api/state")
+                    .query("room=1&slim=1")
+                    .token(&session)
+                    .header(headers::IF_NONE_MATCH, &slim_etag),
+            )
+            .await;
+        assert_eq!(
+            slim_check.status, 304,
+            "{start}: slim=1 should stay 304 across 1-minute tick after alignment"
+        );
+        assert_eq!(
+            app.state.state_versioner().build_count(),
+            builds_before + 1,
+            "{start}: only full state should rebuild; slim=1 must short-circuit 304"
+        );
+    }
+}
+
+#[test]
+fn align_to_ten_minute_bucket_covers_all_minute_offsets() {
+    let base = Timestamp::from_second(1_798_041_600).unwrap();
+    for minute in 0..60 {
+        for second in [0, 1, 31, 59] {
+            for nanos in [0, 500_000_000, 999_999_999] {
+                let start = base
+                    + SignedDuration::from_secs(minute * 60 + second)
+                    + SignedDuration::from_nanos(nanos);
+                let clock = ManualClock::new(start);
+                align_to_ten_minute_bucket(&clock);
+                let aligned = clock.now();
+                assert_eq!(aligned.as_second().rem_euclid(600), 0, "{start}");
+                assert_eq!(aligned.subsec_nanosecond(), 0, "{start}");
+                assert!(aligned > start, "{start}");
+                assert!(aligned - start <= SignedDuration::from_secs(660), "{start}");
+                let stored_seen = Timestamp::from_millisecond(start.as_millisecond()).unwrap();
+                assert!(stored_seen < aligned - SEEN_RESOLUTION, "{start}");
+                let after_tick = aligned + SignedDuration::from_secs(60);
+                assert_eq!(
+                    aligned.as_second().div_euclid(600),
+                    after_tick.as_second().div_euclid(600),
+                    "{start}"
+                );
+                assert!(aligned >= after_tick - SEEN_RESOLUTION, "{start}");
+            }
+        }
+    }
 }
