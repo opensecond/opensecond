@@ -94,10 +94,28 @@ async fn as_room(
     call(app, ROOM_PATH, token.as_str(), session, name, arguments).await
 }
 
-/// A tool call as `task`'s worker.
+/// A tool call as `task`'s runner session on `/mcp/runner`.
 async fn as_worker(app: &TestApp, task: TaskId, name: &str, arguments: Value) -> CallToolResult {
-    let token = app.issue_worker_token(task).await;
-    call(app, "/mcp/worker", token.as_str(), None, name, arguments).await
+    let sid = "r-aabbccdd11223344";
+    let db = opensecond_db::Database::connect(&app.url).await.unwrap();
+    let thread_room = db.rooms().of_task(task).await.unwrap().unwrap().id;
+    let token = app.issue_runner_token(task, sid, "box").await;
+    let body = json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": { "name": name, "arguments": arguments },
+    });
+    let answer = app
+        .call(
+            Call::post(opensecond_api::paths::MCP_RUNNER)
+                .header("authorization", &format!("Bearer {}", token.as_str()))
+                .header(SESSION_HEADER, sid)
+                .header("x-opensecond-thread", &thread_room.get().to_string())
+                .json(&body),
+        )
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+    let reply: RpcResponse = answer.read_as();
+    serde_json::from_value(reply.result.unwrap()).unwrap()
 }
 
 async fn tool_names(app: &TestApp) -> Vec<String> {
@@ -356,7 +374,7 @@ pub(crate) async fn a_worker_and_a_runner_session_keep_their_own_tasks_plan() {
     .await;
     assert_ne!(worker.is_error, Some(true), "{worker:?}");
     let history = app.state.tasks().history_of(mine).await.unwrap();
-    assert_eq!(history.last().unwrap().who, Who::Worker);
+    assert_eq!(history.last().unwrap().who, Who::Assistant);
     let elsewhere = as_worker(
         &app,
         mine,
@@ -793,33 +811,6 @@ pub(crate) async fn every_brief_asks_for_the_plan_only_when_plans_are_kept() {
         } else {
             assert_eq!(prompt, "The build fails on main.");
         }
-    }
-
-    // A worker's brief.
-    for on in [true, false] {
-        let cli = crate::worker_common::answering_cli("Done.");
-        let spawner = std::sync::Arc::clone(&cli);
-        let app = TestApp::with_dependencies(AuthMode::Enforce, move |deps, _| Dependencies {
-            task_plans: on,
-            worker_setup: opensecond_server::app::WorkerSetup {
-                runtime: Some(opensecond_server::services::workers::WorkerRuntime {
-                    spawner,
-                    config: crate::worker_common::worker_config(),
-                }),
-                ..opensecond_server::app::WorkerSetup::default()
-            },
-            ..deps
-        })
-        .await;
-        let id = crate::worker_common::assistant_task(&app, "the parser review", false).await;
-        app.state.tasks().start_worker(id).await.unwrap();
-        crate::worker_common::until_ended(&app, id).await;
-        let brief = &cli.said()[0];
-        assert_eq!(
-            brief.contains(opensecond_server::services::tasks::WORKER_RULE),
-            on,
-            "{brief}"
-        );
     }
 }
 

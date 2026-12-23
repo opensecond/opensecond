@@ -66,7 +66,8 @@ impl From<crate::rooms::RoomStoreError> for TaskStoreError {
             | crate::rooms::RoomStoreError::MainProtected
             | crate::rooms::RoomStoreError::AgentRoomProtected
             | crate::rooms::RoomStoreError::FamilyRoomProtected
-            | crate::rooms::RoomStoreError::TaskThreadNotChannel) => {
+            | crate::rooms::RoomStoreError::TaskThreadNotChannel
+            | crate::rooms::RoomStoreError::InvalidSpace(_)) => {
                 Self::Db(DbError::Query(DbErr::Custom(other.to_string())))
             }
         }

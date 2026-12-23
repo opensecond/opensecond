@@ -916,3 +916,62 @@ pub(crate) async fn supervision_hierarchy_budgets_and_actions_work_end_to_end() 
         200
     );
 }
+
+#[tokio::test]
+pub(crate) async fn agent_dm_statuses() {
+    use opensecond_api::ids::ConfiguredAgentId;
+    use opensecond_api::paths;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let dm_path = paths::agent_dm(&ConfiguredAgentId::new("dm-bot"));
+    let missing_path = paths::agent_dm(&ConfiguredAgentId::new("missing-bot"));
+
+    // 401 without session.
+    assert_eq!(app.call(Call::get(&dm_path)).await.status, 401);
+    assert_eq!(
+        app.call(Call::post(&dm_path).json(&json!({}))).await.status,
+        401
+    );
+    // 404 for unknown agent.
+    assert_eq!(
+        app.call(Call::get(&missing_path).token(&session))
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        app.call(Call::post(&missing_path).token(&session).json(&json!({})))
+            .await
+            .status,
+        404
+    );
+    // Create headless agent -> GET 200, invalid POST 400, valid POST 200.
+    assert_eq!(
+        app.call(Call::post(paths::AGENTS).token(&session).json(&json!({
+            "id": "dm-bot",
+            "name": "DM Bot",
+            "principal": "owner",
+            "createDmRoom": false
+        })))
+        .await
+        .status,
+        200
+    );
+    assert_eq!(
+        app.call(Call::get(&dm_path).token(&session)).await.status,
+        200
+    );
+    assert_eq!(
+        app.call(Call::post(&dm_path).token(&session).raw("{not-json"))
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        app.call(Call::post(&dm_path).token(&session).json(&json!({})))
+            .await
+            .status,
+        200
+    );
+}

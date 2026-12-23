@@ -320,6 +320,9 @@ pub struct RoomPatch {
 pub struct NewRoom {
     /// Display name for the room.
     pub name: String,
+    /// Owning Space id (`None` defaults to `SpaceId::PERSONAL` and is validated if `SpaceStore`
+    /// is attached).
+    pub space_id: Option<SpaceId>,
     /// Optional numeric project id to link.
     pub project_id: Option<ProjectId>,
     /// Optional project name (or numeric id text) to link.
@@ -383,6 +386,7 @@ pub struct RoomsService {
     agents: Option<AgentStore>,
     family: Option<FamilyStore>,
     targets: Arc<OnceLock<RoomTargetService>>,
+    post_rate: Arc<std::sync::Mutex<std::collections::HashMap<AgentId, Vec<Timestamp>>>>,
     live_events: RoomsEvents,
 }
 
@@ -407,6 +411,7 @@ impl RoomsService {
             agents: None,
             family: None,
             targets: Arc::new(OnceLock::new()),
+            post_rate: Arc::default(),
             live_events: RoomsEvents::default(),
         }
     }
@@ -504,6 +509,93 @@ impl RoomsService {
         Ok(pick_room(&rooms, &raw_key, &key).cloned())
     }
 
+    /// Finds a room by id or name for a configured agent across rooms it can see (including
+    /// bounded threads and non-owner Spaces where it holds membership or a guest grant).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn find_for_agent(&self, agent: &Agent, name: &str) -> Result<Option<Room>, DbError> {
+        let trimmed = name.trim();
+        let trimmed = trimmed
+            .strip_prefix("thread-")
+            .or_else(|| trimmed.strip_prefix("THREAD-"))
+            .unwrap_or(trimmed);
+        if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit()) {
+            return match trimmed.parse::<i64>() {
+                Ok(id) => self.rooms.get(RoomId::new(id)).await,
+                Err(_) => Ok(None),
+            };
+        }
+        let raw_key = trimmed.to_lowercase();
+        let mut key = raw_key.clone();
+        for ending in ["'s room", " room"] {
+            if let Some(cut) = key.strip_suffix(ending) {
+                key = cut.trim_end().to_owned();
+            }
+        }
+        if key.is_empty() && raw_key.is_empty() {
+            return Ok(None);
+        }
+        if key == "main" || raw_key == "main" {
+            return self.rooms.get(RoomId::MAIN).await;
+        }
+        let all = self.rooms.list().await?;
+        let mut visible = Vec::new();
+        for room in all {
+            let member = if let Some(scopes) = &self.scopes {
+                scopes
+                    .roster(room.id)
+                    .await?
+                    .iter()
+                    .any(|e| e.agent == agent.id)
+            } else {
+                false
+            };
+            if member || agent.dm_room_id == Some(room.id) {
+                visible.push(room);
+            }
+        }
+        Ok(pick_room(&visible, &raw_key, &key).cloned())
+    }
+
+    /// Checks and records an unprompted post for `agent` against the rolling hourly cap.
+    ///
+    /// # Errors
+    ///
+    /// Returns a human-readable rate-limit message if the cap is exceeded.
+    pub fn check_and_record_agent_post(&self, agent: &AgentId) -> Result<(), String> {
+        use opensecond_core::room_post::{
+            MAX_UNPROMPTED_POSTS_PER_HOUR, RateLimitDecision, UNPROMPTED_POST_WINDOW,
+            check_unprompted_post_rate,
+        };
+        let now = self.clock.now();
+        let mut map = self
+            .post_rate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let history = map.entry(agent.clone()).or_default();
+        history.retain(|&at| at <= now && now.duration_since(at) < UNPROMPTED_POST_WINDOW);
+        match check_unprompted_post_rate(
+            history,
+            now,
+            UNPROMPTED_POST_WINDOW,
+            MAX_UNPROMPTED_POSTS_PER_HOUR,
+        ) {
+            RateLimitDecision::Allowed { .. } => {
+                history.push(now);
+                Ok(())
+            }
+            RateLimitDecision::Exceeded {
+                count,
+                cap,
+                retry_after_secs,
+            } => Err(format!(
+                "rate_limited: Agent '{agent}' hit the unprompted post limit ({count}/{cap} per hour). Retry in {retry_after_secs}s."
+            )),
+        }
+    }
+
     /// The owner's room a number names, as a program sends it for a project: the room of the
     /// project with that id, else the room with that id; none when neither is the owner's (a
     /// family member's room is never one).
@@ -530,6 +622,15 @@ impl RoomsService {
     /// does not exist, or storage fails.
     pub async fn create(&self, input: NewRoom) -> Result<ManagedRoom, RoomManageError> {
         let name = validate_room_name(&input.name)?;
+        let space_id = match &self.spaces {
+            Some(spaces) => {
+                let valid: Vec<SpaceId> = spaces.list().await?.into_iter().map(|s| s.id).collect();
+                let requested = input.space_id.or(Some(SpaceId::PERSONAL));
+                opensecond_core::space::validate_room_space(requested, &valid)
+                    .map_err(|err| RoomManageError::Refused(err.to_string()))?
+            }
+            None => input.space_id.unwrap_or(SpaceId::PERSONAL),
+        };
         let project = self
             .resolve_project_ref(input.project_id, input.project_name.as_deref())
             .await?;
@@ -537,7 +638,7 @@ impl RoomsService {
         let now = self.clock.now();
         let room = self
             .rooms
-            .create_owner(&name, project.as_ref().map(|(id, _)| *id), now)
+            .create_owner_in_space(&name, project.as_ref().map(|(id, _)| *id), space_id, now)
             .await?;
         let saved_target = if let Some(target) = target {
             let Some(targets) = self.targets.get() else {

@@ -30,13 +30,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::proposals::{ProposeTaskArgs, propose};
+use super::runner_tasks::{WorkerAskArgs, ask as worker_ask, may_write};
 use super::runners::{
     ThreadStartArgs, brief_for, link_now, pick_thread_machine, resolve_thread_compute, worktree_of,
 };
 use super::tasks::{
     NoteKindArg, OwnerArg, SizeArg, StateArg, StatusArg, days, patch, valid_runner, whole,
 };
-use super::workers::{WorkerAskArgs, ask as worker_ask, may_write};
 use super::{AnyTool, Tool, ToolContext, ToolError, ToolOutput, room_tools};
 use crate::services::runner_api::by;
 use crate::services::runners::{SessionId, WorkSession};
@@ -913,7 +913,39 @@ impl Tool for ThreadAsk {
     }
 
     async fn call(&self, ctx: &ToolContext, a: ThreadAskArgs) -> Result<ToolOutput, ToolError> {
-        let (_room_id, task_id) = resolve_thread(ctx, a.thread.as_ref(), true).await?;
+        let (room_id, task_id) = resolve_thread(ctx, a.thread.as_ref(), true).await?;
+        let caller = super::agent_set::calling_agent(ctx).await?;
+        if !caller.id.is_main() {
+            let owns = super::agent_set::own_task(ctx, &caller, task_id)
+                .await
+                .is_ok();
+            let member = if owns {
+                true
+            } else {
+                ctx.app
+                    .agent_turns()
+                    .scopes()
+                    .store()
+                    .roster(room_id)
+                    .await
+                    .map_err(ToolError::failed)?
+                    .iter()
+                    .any(|e| e.agent == caller.id)
+            };
+            if !member {
+                return Err(ToolError::refused(format!(
+                    "{} isn't one of your tasks or rooms.",
+                    task_id.key()
+                )));
+            }
+            let mut value = serde_json::to_value(&a).map_err(ToolError::failed)?;
+            if let Value::Object(map) = &mut value {
+                map.remove("thread");
+            }
+            let worker_args: WorkerAskArgs =
+                serde_json::from_value(value).map_err(ToolError::failed)?;
+            return worker_ask(ctx, task_id, Who::Assistant, &worker_args).await;
+        }
         if ctx.worker.is_some() || ctx.runner || a.not_covered.is_some() {
             let mut value = serde_json::to_value(&a).map_err(ToolError::failed)?;
             if let Value::Object(map) = &mut value {

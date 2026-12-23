@@ -28,7 +28,6 @@
 pub mod engine;
 mod transcript;
 mod wire;
-pub mod worker;
 
 use opensecond_core::execution::ExecutionLaneKey;
 use std::collections::{HashMap, HashSet};

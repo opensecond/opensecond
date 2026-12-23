@@ -23,7 +23,6 @@ use opensecond_core::room_target::{ResolvedTarget, dropped_mid_turn_line, handov
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{DbError, MessageStore, MessageTraceStore, SettingStore};
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
 use crate::convert::room_to_api;
 use crate::mcp::execution_tokens::ExecutionTokenRegistry;
@@ -104,50 +103,6 @@ enum HutError {
     Db(#[from] DbError),
     #[error("{0}")]
     Random(#[from] opensecond_core::RandomError),
-}
-
-/// Input for one task worker turn running on a pinned runner hut via `kind: "room"` + `/mcp/hut`.
-#[derive(Clone, Debug)]
-pub(crate) struct HutWorkerTurn {
-    /// Task thread room id (used for `/mcp/hut` token, live hub updates, and MCP context).
-    pub room: RoomId,
-    /// Backing task id bound to this hut worker lease.
-    pub task_id: opensecond_core::task::TaskId,
-    /// Verified Agent principal executing this hut worker turn.
-    pub actor_agent_id: opensecond_core::agents::AgentId,
-    /// Authoritative DB fence token bound to this hut worker turn.
-    pub fence_token: u64,
-    /// Runner machine hosting the turn.
-    pub machine: String,
-    /// Working directory on the runner machine.
-    pub cwd: String,
-    /// Whether to create/use a worktree on the hut.
-    pub worktree: bool,
-    /// Prompt or follow-up message for the worker.
-    pub prompt: String,
-    /// Worker system prompt.
-    pub system: Option<String>,
-    /// Inherited or task-specific model id.
-    pub model: Option<String>,
-    /// Resolved Claude account id when running on a Claude model (none for Auto or ACP).
-    pub account: Option<String>,
-    /// Existing runner session id when resuming.
-    pub existing_session: Option<String>,
-    /// Cancellation token to interrupt the worker cleanly.
-    pub stop: CancellationToken,
-}
-
-/// Output produced by [`HutAssistant::run_worker_turn`].
-#[derive(Clone, Debug)]
-pub(crate) struct HutWorkerResult {
-    /// Runner session id assigned by the runner.
-    pub session_id: String,
-    /// Final assistant answer text.
-    pub answer: String,
-    /// Recorded masked tool/thinking trace for the turn, if any.
-    pub trace: Option<RecordedTrace>,
-    /// `true` when interrupted/cancelled before normal completion.
-    pub cancelled: bool,
 }
 
 /// Runs room turns on pinned runner huts.
@@ -1219,36 +1174,6 @@ impl HutAssistant {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "reconciles live SSE tail with GET /sessions/{id} final state and context"
-    )]
-    async fn finish_live_answer(
-        &self,
-        room: RoomId,
-        machine: &str,
-        session_id: &str,
-        turn_id: &str,
-        answer: String,
-        delta_text: String,
-        outcome: &str,
-    ) -> Result<String, HutError> {
-        self.finish_live_answer_with_usage(
-            room,
-            machine,
-            session_id,
-            turn_id,
-            answer,
-            delta_text,
-            outcome,
-            None,
-            false,
-            None,
-            &[],
-        )
-        .await
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
         reason = "reconciles live SSE tail with GET /sessions/{id} final state, context, and turn usage"
     )]
     async fn finish_live_answer_with_usage(
@@ -1359,305 +1284,6 @@ impl HutAssistant {
         };
         assistant.room_prompt(room).await
     }
-
-    /// Runs a task worker turn on a pinned runner hut using `kind: "room"` and `/mcp/hut`,
-    /// streaming live steps into `req.room`'s [`LiveSink`] and honoring `req.stop`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a readable refusal/error message if the turn cannot start or fails on the hut.
-    pub(crate) async fn run_worker_turn(
-        &self,
-        req: HutWorkerTurn,
-    ) -> Result<HutWorkerResult, String> {
-        let permission = self
-            .turn_permission(&req.machine, false)
-            .await
-            .map_err(|e| e.to_string())?;
-        let identity = opensecond_core::execution::ExecutionIdentity {
-            actor_agent_id: req.actor_agent_id.clone(),
-            space_id: opensecond_core::SpaceId::PERSONAL,
-            scope_id: req.room,
-            thread_id: Some(req.room),
-            run_id: None,
-            session_id: req.existing_session.clone(),
-            runtime_kind: opensecond_core::execution::RuntimeKind::GuardedWorker,
-            policy: opensecond_core::execution::ExecutionPolicy::Guarded,
-            lane: opensecond_core::execution::ExecutionLaneKey::ThreadWork {
-                thread_id: req.room,
-                agent_id: req.actor_agent_id.clone(),
-            },
-            fence_token: req.fence_token,
-            delegation: None,
-        };
-        let token = self
-            .parts
-            .execution_tokens
-            .issue_or_reuse_chat(
-                identity,
-                opensecond_core::execution::EndpointKind::Hut,
-                Some(req.task_id),
-                Some(req.machine.clone()),
-            )
-            .map_err(|e| e.to_string())?;
-        let (session_id, turn_id) = match req.existing_session.as_deref() {
-            Some(id) => {
-                match self
-                    .send_existing(
-                        &req.machine,
-                        id,
-                        &req.prompt,
-                        by::ASSISTANT,
-                        &[],
-                        token.as_str(),
-                        permission.clone(),
-                    )
-                    .await
-                {
-                    Ok(tid) => (id.to_owned(), tid),
-                    Err(RunnerError::Refused(_)) => self
-                        .open_and_send(
-                            req.room,
-                            &req.machine,
-                            &req.cwd,
-                            req.worktree,
-                            &req.prompt,
-                            by::ASSISTANT,
-                            &[],
-                            (req.model.as_deref(), None),
-                            req.account.as_deref(),
-                            req.system.as_deref(),
-                            token.as_str(),
-                            None,
-                            permission,
-                        )
-                        .await
-                        .map_err(|e| e.to_string())?,
-                    Err(error) => return Err(error.to_string()),
-                }
-            }
-            None => self
-                .open_and_send(
-                    req.room,
-                    &req.machine,
-                    &req.cwd,
-                    req.worktree,
-                    &req.prompt,
-                    by::ASSISTANT,
-                    &[],
-                    (req.model.as_deref(), None),
-                    req.account.as_deref(),
-                    req.system.as_deref(),
-                    token.as_str(),
-                    None,
-                    permission,
-                )
-                .await
-                .map_err(|e| e.to_string())?,
-        };
-        self.active().insert(
-            req.room,
-            ActiveSession {
-                machine: req.machine.clone(),
-                session_id: session_id.clone(),
-                used_at: self.parts.clock.now(),
-                dropped: None,
-            },
-        );
-        self.follow_worker_live(&req, &session_id, &turn_id).await
-    }
-
-    async fn follow_worker_live(
-        &self,
-        req: &HutWorkerTurn,
-        session_id: &str,
-        turn_id: &str,
-    ) -> Result<HutWorkerResult, String> {
-        let sink = LiveSink::new(self.parts.live.clone(), req.room)
-            .with_private(self.parts.private.clone());
-        let mut activity = Activity::new(sink.clone());
-        activity.set_session(session_id);
-        let Ok(mut stream) = self
-            .parts
-            .api
-            .stream(
-                &req.machine,
-                &format!("/sessions/{session_id}/live?after=0"),
-            )
-            .await
-        else {
-            self.parts.live.set(req.room, None);
-            return self
-                .recover_worker_turn(req.room, &req.machine, session_id, turn_id)
-                .await;
-        };
-
-        let mut live = LiveFollowState::default();
-        let mut interrupted = false;
-
-        loop {
-            let chunk = tokio::select! {
-                biased;
-                () = req.stop.cancelled(), if !interrupted => {
-                    interrupted = true;
-                    drop(
-                        self.parts
-                            .api
-                            .call(&req.machine, Verb::Post, &format!("/sessions/{session_id}/interrupt"), None)
-                            .await,
-                    );
-                    break;
-                }
-                next = stream.next() => next,
-            };
-            let Some(item) = chunk else {
-                break;
-            };
-            let Ok(bytes) = item else {
-                self.parts.live.set(req.room, None);
-                return self
-                    .recover_worker_turn(req.room, &req.machine, session_id, turn_id)
-                    .await;
-            };
-            if self
-                .process_live_chunk(req.room, &mut live, turn_id, &mut activity, &bytes)
-                .await
-            {
-                break;
-            }
-        }
-
-        if interrupted
-            || matches!(
-                live.end_outcome.as_deref(),
-                Some("interrupted" | "cancelled")
-            )
-        {
-            activity.finish();
-            self.parts.live.set(req.room, None);
-            return Ok(HutWorkerResult {
-                session_id: session_id.to_owned(),
-                answer: String::new(),
-                trace: sink.take_trace(),
-                cancelled: true,
-            });
-        }
-
-        let Some(outcome) = live.end_outcome else {
-            self.parts.live.set(req.room, None);
-            return self
-                .recover_worker_turn(req.room, &req.machine, session_id, turn_id)
-                .await;
-        };
-
-        let answer = self
-            .finish_live_answer(
-                req.room,
-                &req.machine,
-                session_id,
-                turn_id,
-                live.last_text,
-                live.delta_text,
-                &outcome,
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-        activity.finish();
-        self.parts.live.set(req.room, None);
-        Ok(HutWorkerResult {
-            session_id: session_id.to_owned(),
-            answer,
-            trace: sink.take_trace(),
-            cancelled: false,
-        })
-    }
-
-    async fn process_live_chunk(
-        &self,
-        room: RoomId,
-        state: &mut LiveFollowState,
-        turn_id: &str,
-        activity: &mut Activity,
-        bytes: &[u8],
-    ) -> bool {
-        state.buf.extend_from_slice(bytes);
-        let mut context_updates = Vec::new();
-        drain_sse_buf(
-            &mut state.buf,
-            turn_id,
-            activity,
-            &mut state.delta_text,
-            &mut state.last_text,
-            &mut state.end_outcome,
-            &mut context_updates,
-        );
-        for ctx in context_updates {
-            self.record_remote_context(room, ctx).await;
-        }
-        state.end_outcome.is_some()
-    }
-
-    async fn recover_worker_turn(
-        &self,
-        room: RoomId,
-        machine: &str,
-        session_id: &str,
-        turn_id: &str,
-    ) -> Result<HutWorkerResult, String> {
-        let state = self
-            .parts
-            .api
-            .call(machine, Verb::Get, &format!("/sessions/{session_id}"), None)
-            .await
-            .map_err(|e| e.to_string())?;
-        if let Some(ctx_val) = state.get("context")
-            && let Ok(ctx) = serde_json::from_value::<opensecond_api::room_context::RoomContextUsage>(
-                ctx_val.clone(),
-            )
-        {
-            self.record_remote_context(room, ctx).await;
-        }
-        let Some(turn_obj) = state
-            .get("turns")
-            .and_then(Value::as_array)
-            .and_then(|turns| {
-                turns
-                    .iter()
-                    .find(|t| t.get("id").and_then(Value::as_str) == Some(turn_id))
-            })
-        else {
-            return Err("hut worker turn dropped before reporting status".to_owned());
-        };
-        let outcome = turn_obj
-            .get("outcome")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if outcome == "interrupted" || outcome == "cancelled" {
-            return Ok(HutWorkerResult {
-                session_id: session_id.to_owned(),
-                answer: String::new(),
-                trace: None,
-                cancelled: true,
-            });
-        }
-        if outcome != "completed" {
-            return Err(format!("hut worker turn ended with outcome {outcome}"));
-        }
-        let answer = turn_obj
-            .get("last")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let trace = self
-            .recover_trace(RoomId::MAIN, machine, session_id, turn_id)
-            .await;
-        Ok(HutWorkerResult {
-            session_id: session_id.to_owned(),
-            answer,
-            trace,
-            cancelled: false,
-        })
-    }
 }
 
 impl Assistant for HutAssistant {
@@ -1734,14 +1360,7 @@ impl Assistant for HutAssistant {
     }
 }
 
-#[derive(Default)]
-struct LiveFollowState {
-    buf: Vec<u8>,
-    delta_text: String,
-    last_text: String,
-    end_outcome: Option<String>,
-}
-
+#[cfg(test)]
 fn drain_sse_buf(
     buf: &mut Vec<u8>,
     turn_id: &str,
@@ -2343,6 +1962,7 @@ mod tests {
             messages: db.messages(),
             agents: db.agents(),
             family: db.family(),
+            spaces: db.spaces(),
             runners,
             links: RunnerLinks::new(),
             machines,

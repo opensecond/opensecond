@@ -5,13 +5,158 @@
 //! does what the worker endpoint's tool of the same name does, written as the assistant: a
 //! runner session works for the assistant.
 
-use opensecond_core::task::Who;
+use opensecond_core::task::{TaskId, Who};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::task_plan::{TaskArg, task_of};
-use super::workers::{self, WorkerAskArgs};
-use super::{Tool, ToolContext, ToolError, ToolOutput};
+use super::{AnyTool, Tool, ToolContext, ToolError, ToolOutput, room_tools};
+use crate::services::agents::scope::TaskOwner;
+use crate::services::guard::ask_guard::TaskAsk as GuardAsk;
+
+/// Whether a session/worker assigned `own` may write on `other`: its own task, or one its brief
+/// names.
+pub(super) async fn may_write(
+    ctx: &ToolContext,
+    own: TaskId,
+    other: TaskId,
+) -> Result<bool, ToolError> {
+    if own == other {
+        return Ok(true);
+    }
+    let guard = ctx.app.guard();
+    let owner = guard.task_owner(own).await.map_err(ToolError::failed)?;
+    if owner != TaskOwner::Owner
+        && guard.task_owner(other).await.map_err(ToolError::failed)? != owner
+    {
+        return Ok(false);
+    }
+    let detail = ctx.app.tasks().detail(own).await?;
+    let key = other.key();
+    Ok(detail.is_some_and(|d| {
+        let text = format!("{}\n{}", d.task.body.unwrap_or_default(), d.task.title);
+        opensecond_core::guard::chat_ok::names_key(&text, &key)
+    }))
+}
+
+/// Shared `task_ask` / `thread_ask` input passed through the ask guard.
+#[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema, garde::Validate)]
+pub(crate) struct WorkerAskArgs {
+    /// What the owner should do, short: the card's headline.
+    #[garde(length(min = 1, max = 300))]
+    action: String,
+    /// Your advice and what the cards don't say.
+    #[garde(length(min = 1))]
+    question: String,
+    /// The answers: 2-3 plain strings, or cards (label, title, summary, fields, badge, pick +
+    /// why, then, files) to compare.
+    #[garde(length(min = 1, max = 6))]
+    #[schema(value_type = Vec<Object>)]
+    options: Vec<Value>,
+    /// Why now, a line.
+    #[garde(length(max = 400))]
+    context: Option<String>,
+    /// approve, choose or do.
+    #[garde(skip)]
+    kind: Option<String>,
+    /// 2-4 short bullets: only what they need to decide.
+    #[garde(length(max = 4), inner(length(max = 160)))]
+    brief: Option<Vec<String>>,
+    /// Plain answers: one line per option, what happens if they pick it.
+    #[garde(inner(length(max = 140)))]
+    notes: Option<Vec<String>>,
+    /// The index of the option you advise.
+    #[garde(skip)]
+    recommend: Option<usize>,
+    /// What backs the decision.
+    #[garde(skip)]
+    files: Option<Vec<String>>,
+    /// The ask the owner already has, re-checked.
+    #[garde(skip)]
+    same: Option<bool>,
+    /// The day the owner really has to decide by.
+    #[garde(skip)]
+    decide_by: Option<String>,
+    /// The exact message the owner would send, plain text.
+    #[garde(skip)]
+    draft: Option<String>,
+    /// Where the draft goes (a chat's id).
+    #[garde(skip)]
+    chat: Option<String>,
+    /// Only after this ask came back "covered, do it" and the owner's quoted words really
+    /// don't cover it: why. Then it reaches them, and your reason is noted on the task.
+    #[garde(length(max = 300))]
+    not_covered: Option<String>,
+}
+
+/// Calls the room endpoint's tool `name` with `args`, its task's id put in as `field`.
+async fn room_call(
+    ctx: &ToolContext,
+    name: &str,
+    args: &impl Serialize,
+    field: &str,
+    task: TaskId,
+) -> Result<ToolOutput, ToolError> {
+    let mut value = serde_json::to_value(args).map_err(ToolError::failed)?;
+    if let Value::Object(map) = &mut value {
+        map.retain(|_, v| !v.is_null());
+        map.remove("task_id");
+        map.insert(field.to_owned(), Value::from(task.get()));
+    }
+    let tools = room_tools();
+    let Some(tool) = tools.get(name) else {
+        return Err(ToolError::refused(format!("no tool {name}")));
+    };
+    let tool: &dyn AnyTool = tool;
+    tool.call(ctx, value).await
+}
+
+/// Asks `task`'s decision with `a`, as `by`: through the ask guard first (an ask the owner's
+/// words already cover comes back unasked), then as the room endpoint's `task_ask` does.
+pub(super) async fn ask(
+    ctx: &ToolContext,
+    task: TaskId,
+    by: Who,
+    a: &WorkerAskArgs,
+) -> Result<ToolOutput, ToolError> {
+    let options: Vec<String> = a
+        .options
+        .iter()
+        .filter_map(|o| match o {
+            Value::String(s) => Some(s.clone()),
+            Value::Object(card) => card.get("label").and_then(Value::as_str).map(str::to_owned),
+            _ => None,
+        })
+        .collect();
+    let check = GuardAsk {
+        action: Some(a.action.clone()),
+        context: a.context.clone(),
+        question: a.question.clone(),
+        brief: a.brief.clone().unwrap_or_default(),
+        options,
+        draft: a.draft.clone(),
+        chat: a.chat.clone(),
+        kind: a.kind.clone(),
+        same: a.same.unwrap_or(false),
+        not_covered: a.not_covered.clone(),
+    };
+    let back = ctx
+        .app
+        .guard()
+        .task_ask(task, by, &check)
+        .await
+        .map_err(ToolError::failed)?;
+    if let Some(back) = back {
+        return Ok(ToolOutput::text(back));
+    }
+    let asked = room_call(ctx, "task_ask", a, "id", task).await?;
+    if asked.is_error {
+        return Ok(asked);
+    }
+    Ok(ToolOutput::text(
+        "Asked. Stop now; you'll be resumed with their answer.",
+    ))
+}
 
 /// `task_note`'s arguments on the runner endpoint.
 #[derive(Clone, Debug, Deserialize, utoipa::ToSchema, garde::Validate)]
@@ -136,8 +281,8 @@ impl Tool for RunnerAsk {
         if let Value::Object(map) = &mut fields {
             map.remove("task");
         }
-        let ask: WorkerAskArgs = serde_json::from_value(fields).map_err(ToolError::failed)?;
-        workers::ask(ctx, task, Who::Assistant, &ask).await
+        let ask_args: WorkerAskArgs = serde_json::from_value(fields).map_err(ToolError::failed)?;
+        ask(ctx, task, Who::Assistant, &ask_args).await
     }
 }
 

@@ -18,6 +18,8 @@ pub const ROOM_TASKS: u64 = 60;
 pub struct RoomTask {
     /// The room it is made in: the agent's.
     pub room: RoomId,
+    /// The agent's id, when known (sets `thread_work.assignee_agent_id`).
+    pub agent_id: Option<String>,
     /// The agent's name, as the task's history says it.
     pub agent: String,
     /// A few words.
@@ -61,11 +63,32 @@ impl TaskService {
                     room: Some(new.room),
                     requested_by: Some(requested_by.to_string()),
                     verified_requester,
+                    thread: Some(opensecond_db::NewTaskThread {
+                        parent: new.room,
+                        anchor: None,
+                        name: None,
+                    }),
                     ..NewTask::default()
                 },
                 Who::Assistant,
             )
             .await?;
+        if let Some(agent_id) = new
+            .agent_id
+            .as_deref()
+            .and_then(|raw| opensecond_core::agents::AgentId::parse(raw).ok())
+            && let Ok(Some(thread_room)) = self.rooms.of_task(made.id).await
+            && let Err(err) = self
+                .tasks
+                .assign_thread(
+                    thread_room.id,
+                    &opensecond_core::task::ThreadAssignee::Agent(agent_id),
+                    self.now(),
+                )
+                .await
+        {
+            tracing::warn!(%err, task = made.id.get(), room = %thread_room.id, "failed assigning agent thread");
+        }
         self.note(
             made.id,
             Who::Assistant,

@@ -52,6 +52,7 @@ pub mod refs;
 pub mod room;
 pub mod room_context;
 pub mod room_notifications;
+pub mod room_post;
 pub mod room_target;
 pub mod runner;
 pub mod schedule;

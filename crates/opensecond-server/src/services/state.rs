@@ -138,8 +138,6 @@ pub struct Sections {
     pub voice: VoiceService,
     /// `healthAt`, `health` and `screentimeAt`: the phone's health and the Mac's screen time.
     pub health_data: HealthDataService,
-    /// `working` and `agentsNow`: the work in flight, and the agents running now.
-    pub workers: crate::services::workers::WorkerService,
     /// `browser`, `chrome`, `chromePairing` and `chromeLatest`: the assistant's browser and the
     /// owner's Chrome profiles.
     pub browser: BrowserService,
@@ -485,7 +483,7 @@ impl StateService {
                 tokio::join!(
                     self.sections.wake.is_on(),
                     self.sections.wake.pending(),
-                    self.sections.workers.agents_now(),
+                    async { Vec::<api::runner::agents::AgentNow>::new() },
                     self.sections.theme.choice(),
                     self.sections.ember_name.name(),
                     self.sections.room_targets.badge(room),
@@ -571,7 +569,7 @@ impl StateService {
                 now,
             );
         }
-        let working = self.sections.workers.working(&plan.issues, &threads);
+        let working = crate::services::tasks::working::working(&plan.issues, &threads);
         let (needs_res, scopes_res) = tokio::join!(
             self.needs_and_views(now, &working, &plan.issues),
             self.with_scopes(rows),
@@ -804,7 +802,7 @@ impl StateService {
             earlier: snapshot.earlier,
             issues: plan.issues,
             working,
-            agents_now: agents_now_res?,
+            agents_now: agents_now_res,
             executions,
             sessions,
             today: plan.today,

@@ -164,19 +164,24 @@ async fn the_agents_policy_decides_a_final_step_and_a_hard_one_stays_the_owners(
     );
 }
 
+async fn guard_bash(desk: &AgentDesk, task: TaskId, command: &str, cwd: &str) -> Option<String> {
+    let guard = desk.app.state.guard();
+    let check = guard.agent_outward(task, command, cwd).await.unwrap();
+    match check {
+        AgentCheck::Owner | AgentCheck::Through(_) => None,
+        AgentCheck::Held(why) => Some(why),
+    }
+}
+
 #[tokio::test]
 async fn an_agents_merge_and_deploy_are_its_policies_to_decide() {
     let desk = AgentDesk::new(&["task_create"]).await;
     let task = agents_task(&desk, "Example person").await;
-    let workers = desk.app.state.workers();
-    let bash = |command: &str| json!({ "tool_name": "Bash", "tool_input": { "command": command }, "cwd": "/tmp" });
     // `merge` needs nobody's approval for this agent.
-    assert_eq!(workers.gate(task, &bash("git push")).await.unwrap(), None);
+    assert_eq!(guard_bash(&desk, task, "git push", "/tmp").await, None);
     // `deploy` has no policy: an approval request to the owner, never their outward card.
-    let owners = workers
-        .gate(task, &bash("npm publish"))
+    let owners = guard_bash(&desk, task, "npm publish", "/tmp")
         .await
-        .unwrap()
         .unwrap();
     assert!(owners.contains("waits on the owner's approval"), "{owners}");
     desk.app
@@ -191,10 +196,8 @@ async fn an_agents_merge_and_deploy_are_its_policies_to_decide() {
         { "kind": "deploy", "approver": "example-lead" },
     ]))
     .await;
-    let held = workers
-        .gate(task, &bash("npm publish"))
+    let held = guard_bash(&desk, task, "npm publish", "/tmp")
         .await
-        .unwrap()
         .unwrap();
     assert!(held.contains("waits on the approver's approval"), "{held}");
     let agent = AgentId::parse("client-a").unwrap();
@@ -218,12 +221,9 @@ async fn an_agents_merge_and_deploy_are_its_policies_to_decide() {
         .await
         .unwrap();
     desk.approve(&stored).await;
-    assert_eq!(
-        workers.gate(task, &bash("npm publish")).await.unwrap(),
-        None
-    );
+    assert_eq!(guard_bash(&desk, task, "npm publish", "/tmp").await, None);
     // A command with no outward step is never held.
-    assert_eq!(workers.gate(task, &bash("git status")).await.unwrap(), None);
+    assert_eq!(guard_bash(&desk, task, "git status", "/tmp").await, None);
 }
 
 #[tokio::test]
@@ -306,15 +306,7 @@ async fn agent_outward_gate_allows_safe_local_commands_holds_unsure_locally_and_
     ]))
     .await;
     let task = agents_task(&desk, "Example person").await;
-    let workers = desk.app.state.workers();
     let approvals = desk.app.state.approvals();
-    let bash = |command: &str| {
-        json!({
-            "tool_name": "Bash",
-            "tool_input": { "command": command },
-            "cwd": "/tmp",
-        })
-    };
 
     let env_dir = desk.app.dir().join(".config").join("example");
     std::fs::create_dir_all(&env_dir).unwrap();
@@ -329,11 +321,7 @@ async fn agent_outward_gate_allows_safe_local_commands_holds_unsure_locally_and_
         "git rebase main",
         sourced_curl,
     ] {
-        assert_eq!(
-            workers.gate(task, &bash(safe)).await.unwrap(),
-            None,
-            "{safe}"
-        );
+        assert_eq!(guard_bash(&desk, task, safe, "/tmp").await, None, "{safe}");
     }
     assert_eq!(
         approvals
@@ -350,10 +338,8 @@ async fn agent_outward_gate_allows_safe_local_commands_holds_unsure_locally_and_
         "./helper.sh",
         "git -c core.hooksPath=/tmp/h commit -m x",
     ] {
-        let held = workers
-            .gate(task, &bash(local_unsure))
+        let held = guard_bash(&desk, task, local_unsure, "/tmp")
             .await
-            .unwrap()
             .expect("local unsure should be held");
         assert!(held.contains("Held:"), "{local_unsure}: {held}");
         assert!(
@@ -381,10 +367,8 @@ async fn agent_outward_gate_allows_safe_local_commands_holds_unsure_locally_and_
         "npm publish",
         "ssh prod.example 'systemctl restart app'",
     ] {
-        let held = workers
-            .gate(task, &bash(external))
+        let held = guard_bash(&desk, task, external, "/tmp")
             .await
-            .unwrap()
             .expect("external write should be held");
         assert!(
             held.contains("waits on the approver's approval"),
@@ -411,21 +395,10 @@ async fn agent_outward_gate_consults_judge_for_unsure_local_commands_only() {
     ]))
     .await;
     let task = agents_task(&desk, "Example person").await;
-    let workers = desk.app.state.workers();
     let approvals = desk.app.state.approvals();
-    let bash = |command: &str| {
-        json!({
-            "tool_name": "Bash",
-            "tool_input": { "command": command },
-            "cwd": "/tmp",
-        })
-    };
 
     assert_eq!(
-        workers
-            .gate(task, &bash("python3 scripts/check.py"))
-            .await
-            .unwrap(),
+        guard_bash(&desk, task, "python3 scripts/check.py", "/tmp").await,
         None
     );
     assert_eq!(judge.prompts.lock().unwrap().len(), 1);
@@ -437,10 +410,8 @@ async fn agent_outward_gate_consults_judge_for_unsure_local_commands_only() {
         []
     );
 
-    let held = workers
-        .gate(task, &bash("npm publish"))
+    let held = guard_bash(&desk, task, "npm publish", "/tmp")
         .await
-        .unwrap()
         .unwrap();
     assert!(held.contains("waits on the approver's approval"), "{held}");
     assert_eq!(
@@ -470,7 +441,6 @@ async fn an_agents_local_render_is_judged_with_its_script_and_its_task_folder() 
     ]))
     .await;
     let task = agents_task(&desk, "Example person").await;
-    let workers = desk.app.state.workers();
     let approvals = desk.app.state.approvals();
     let folder = desk.app.dir().join("render-scratch");
     std::fs::create_dir_all(folder.join("tools")).unwrap();
@@ -481,13 +451,9 @@ async fn an_agents_local_render_is_judged_with_its_script_and_its_task_folder() 
     )
     .unwrap();
     let cwd = folder.to_string_lossy().into_owned();
-    let render = json!({
-        "tool_name": "Bash",
-        "tool_input": { "command": "node tools/render.mjs page.pdf" },
-        "cwd": cwd,
-    });
+    let render = "node tools/render.mjs page.pdf";
 
-    assert_eq!(workers.gate(task, &render).await.unwrap(), None);
+    assert_eq!(guard_bash(&desk, task, render, &cwd).await, None);
     {
         let prompts = judge.prompts.lock().unwrap();
         assert_eq!(prompts.len(), 1);
@@ -505,10 +471,10 @@ async fn an_agents_local_render_is_judged_with_its_script_and_its_task_folder() 
     }
 
     // The same command over the same script isn't read again; an edited script is.
-    assert_eq!(workers.gate(task, &render).await.unwrap(), None);
+    assert_eq!(guard_bash(&desk, task, render, &cwd).await, None);
     assert_eq!(judge.prompts.lock().unwrap().len(), 1);
     std::fs::write(&script, "// page.html to page.png\n").unwrap();
-    assert_eq!(workers.gate(task, &render).await.unwrap(), None);
+    assert_eq!(guard_bash(&desk, task, render, &cwd).await, None);
     assert_eq!(judge.prompts.lock().unwrap().len(), 2);
 
     assert_eq!(
@@ -530,7 +496,6 @@ async fn an_agents_work_branch_pull_request_and_staging_preview_go_through_and_m
     ]))
     .await;
     let task = agents_task(&desk, "Example person").await;
-    let workers = desk.app.state.workers();
     let approvals = desk.app.state.approvals();
     let repo = desk.app.dir().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -553,13 +518,6 @@ async fn an_agents_work_branch_pull_request_and_staging_preview_go_through_and_m
     git(&["commit", "-q", "--allow-empty", "-m", "first"]);
     git(&["tag", "v1.0"]);
     let cwd = repo.to_string_lossy().into_owned();
-    let bash = |command: &str| {
-        json!({
-            "tool_name": "Bash",
-            "tool_input": { "command": command },
-            "cwd": cwd,
-        })
-    };
 
     for work in [
         "git push -u origin feature/card-parent",
@@ -568,11 +526,7 @@ async fn an_agents_work_branch_pull_request_and_staging_preview_go_through_and_m
         "dotnet run tools/deploy/deploy.cs -- staging-cc --execute",
         r#"curl -s -X POST https://api-staging.example.com/v1/tags --data '{"name":"a"}'"#,
     ] {
-        assert_eq!(
-            workers.gate(task, &bash(work)).await.unwrap(),
-            None,
-            "{work}"
-        );
+        assert_eq!(guard_bash(&desk, task, work, &cwd).await, None, "{work}");
     }
     assert_eq!(
         approvals
@@ -594,10 +548,8 @@ async fn an_agents_work_branch_pull_request_and_staging_preview_go_through_and_m
         "dotnet run tools/deploy/deploy.cs -- prod-cc --execute",
     ];
     for merge in merges {
-        let held = workers
-            .gate(task, &bash(merge))
+        let held = guard_bash(&desk, task, merge, &cwd)
             .await
-            .unwrap()
             .expect("a merge waits");
         assert!(
             held.contains("waits on the approver's approval"),
@@ -635,7 +587,6 @@ async fn an_agents_exemptions_free_the_targets_they_name_and_nothing_else() {
     ]))
     .await;
     let task = agents_task(&desk, "Example person").await;
-    let workers = desk.app.state.workers();
     let approvals = desk.app.state.approvals();
     let repo = desk.app.dir().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -663,13 +614,6 @@ async fn an_agents_exemptions_free_the_targets_they_name_and_nothing_else() {
         "https://github.com/example/app.git",
     ]);
     let cwd = repo.to_string_lossy().into_owned();
-    let bash = |command: &str| {
-        json!({
-            "tool_name": "Bash",
-            "tool_input": { "command": command },
-            "cwd": cwd,
-        })
-    };
 
     for exempt in [
         "git push origin HEAD:staging",
@@ -678,7 +622,7 @@ async fn an_agents_exemptions_free_the_targets_they_name_and_nothing_else() {
         r#"curl -s -X POST --data '{"title":"t","app":"staging-1"}' https://deploy.example.com/api/application.deploy"#,
     ] {
         assert_eq!(
-            workers.gate(task, &bash(exempt)).await.unwrap(),
+            guard_bash(&desk, task, exempt, &cwd).await,
             None,
             "{exempt}"
         );
@@ -714,10 +658,8 @@ async fn an_agents_exemptions_free_the_targets_they_name_and_nothing_else() {
         r"curl -s -X POST --data @deploy.json https://deploy.example.com/api/application.deploy",
     ];
     for step in held {
-        let line = workers
-            .gate(task, &bash(step))
+        let line = guard_bash(&desk, task, step, &cwd)
             .await
-            .unwrap()
             .expect("not exempt: it waits");
         assert!(
             line.contains("waits on the approver's approval"),

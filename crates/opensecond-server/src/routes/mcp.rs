@@ -374,7 +374,11 @@ pub(super) async fn mcp_runner(
         Ok(body) => body,
         Err(rejection) => return too_big(&rejection),
     };
-    let mut tools = app.plugins().tools().runner_tools();
+    let mut tools = if app.task_plans() {
+        app.plugins().tools().runner_tools()
+    } else {
+        app.plugins().tools().runner_tools().without(&PLAN_TOOLS)
+    };
     if is_guest {
         tools = tools.without(GUEST_STRIPPED_TOOLS);
     }
@@ -477,14 +481,13 @@ pub(super) async fn mcp_hut(
     };
     let (worker, tools) = match task {
         Some(task_id) => {
-            let ultra = app
-                .tasks()
-                .detail(task_id)
-                .await
-                .ok()
-                .flatten()
-                .is_some_and(|d| d.task.ultra);
-            let set = super::workers::worker_tools_for_agent(&app, &identity.actor_agent_id, ultra);
+            let set = if identity.actor_agent_id.is_main() {
+                app.plugins().tools().runner_tools()
+            } else if identity.actor_agent_id.is_legacy_orphaned() {
+                ToolSet::new(Vec::new())
+            } else {
+                app.plugins().tools().agent_task_tools()
+            };
             (Some(task_id), set.with_send_file())
         }
         None => (

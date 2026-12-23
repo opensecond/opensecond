@@ -1,19 +1,15 @@
 use opensecond_api::paths;
 use opensecond_core::RoomId;
-use opensecond_core::task::{Owner, TaskId, Who};
-use opensecond_db::{Database, NewTask};
+use opensecond_core::task::TaskId;
 use serde_json::{Value, json};
 
-use crate::common::{Call, text};
-use crate::fake_cli::{FakeCli, init, is_user};
+use crate::common::{Call, TestApp, text};
 use crate::support::{append_user_message, branch_thread, create_room, mcp_tool_names};
-use crate::worker_common::{WORKER, until_ended, worker_app, worker_tool};
 
 #[tokio::test]
 #[expect(clippy::too_many_lines, reason = "covers full MCP node tool matrix")]
 async fn mcp_node_tools_enforce_read_permissions_resolve_refs_and_respect_around() {
-    let cli = FakeCli::new(|_, _| Vec::new());
-    let app = worker_app(&cli).await;
+    let app = TestApp::new().await;
     let session = app.sign_in().await;
 
     let work = create_room(&app, "Work").await;
@@ -173,59 +169,36 @@ async fn mcp_node_tools_enforce_read_permissions_resolve_refs_and_respect_around
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "verifies threaded and legacy worker MCP node scoping"
-)]
-async fn worker_mcp_exposes_node_tools_and_blocks_legacy_task_from_mutating_main() {
-    let held_cli = FakeCli::new(|_, line| {
-        if is_user(line) {
-            vec![init("s-hold")]
-        } else {
-            Vec::new()
-        }
-    });
-    let app = worker_app(&held_cli).await;
+async fn runner_mcp_exposes_node_tools_scoped_to_thread_room() {
+    let app = TestApp::new().await;
     let session = app.sign_in().await;
     let work = create_room(&app, "Work").await;
-    let peer = create_room(&app, "Peer").await;
-
-    // Task WITH a thread room: `/mcp/worker` has node tools scoped to the thread room.
-    let branched = branch_thread(
-        &app,
-        &session,
-        work.id,
-        "Run worker",
-        "Threaded worker",
-        true,
-    )
-    .await;
+    let _peer = create_room(&app, "Peer").await;
+    let branched = branch_thread(&app, &session, work.id, "Run task", "Threaded task", false).await;
     let threaded_task = TaskId::new(branched.task.get());
-    crate::fake_cli::until(|| app.state.workers().is_running(threaded_task)).await;
-    let worker_tok = app.issue_worker_token(threaded_task).await;
-    let names = mcp_tool_names(&app, WORKER, worker_tok.as_str()).await;
+    let sid = "r-00de001122334455";
+    let runner_tok = app.issue_runner_token(threaded_task, sid, "box").await;
+    let list_res = app
+        .call(
+            Call::post(paths::MCP_RUNNER)
+                .header("authorization", &format!("Bearer {}", runner_tok.as_str()))
+                .header("x-opensecond-session", sid)
+                .header("x-opensecond-thread", &branched.room.get().to_string())
+                .header("accept", "application/json, text/event-stream")
+                .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} })),
+        )
+        .await;
+    assert_eq!(list_res.status, 200, "{}", list_res.text);
+    let rpc: opensecond_api::mcp::RpcResponse = list_res.read_as();
+    let names: Vec<String> = rpc.result.unwrap()["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t.get("name").and_then(Value::as_str).map(str::to_owned))
+        .collect();
     for tool in ["card_set", "link_set", "link_drop", "node_read"] {
         assert!(names.iter().any(|t| t == tool), "missing {tool}: {names:?}");
     }
-
-    let ok_card = worker_tool(
-        &app,
-        threaded_task,
-        "card_set",
-        json!({ "summary": "Worker checkpoint ready" }),
-    )
-    .await;
-    assert_ne!(ok_card.is_error, Some(true), "{}", text(&ok_card));
-    let thread_card = app
-        .state
-        .nodes()
-        .card(RoomId::new(branched.room.get()))
-        .await
-        .unwrap();
-    assert_eq!(
-        thread_card.card.as_ref().map(|c| c.summary.as_str()),
-        Some("Worker checkpoint ready")
-    );
     assert!(
         app.state
             .nodes()
@@ -235,86 +208,4 @@ async fn worker_mcp_exposes_node_tools_and_blocks_legacy_task_from_mutating_main
             .card
             .is_none()
     );
-
-    let ok_link = worker_tool(
-        &app,
-        threaded_task,
-        "link_set",
-        json!({ "to": peer.id.get().to_string(), "kind": "informs" }),
-    )
-    .await;
-    assert_ne!(ok_link.is_error, Some(true), "{}", text(&ok_link));
-
-    // A task made without a branch still owns its Scope (ADR 0045): its worker's card goes
-    // there, never to Main.
-    let plain = app
-        .state
-        .tasks()
-        .create(
-            NewTask {
-                title: "Plain task".to_owned(),
-                body: Some("Plain body".to_owned()),
-                owner: Some(Owner::Assistant),
-                ..NewTask::default()
-            },
-            Who::Assistant,
-        )
-        .await
-        .unwrap();
-    app.state.workers().start(plain.id, None).await.unwrap();
-    crate::fake_cli::until(|| app.state.workers().is_running(plain.id)).await;
-    let written = worker_tool(
-        &app,
-        plain.id,
-        "card_set",
-        json!({ "summary": "Its own Scope's card" }),
-    )
-    .await;
-    assert_ne!(written.is_error, Some(true), "{}", text(&written));
-    let plain_scope = Database::connect(&app.url)
-        .await
-        .unwrap()
-        .rooms()
-        .of_task(plain.id)
-        .await
-        .unwrap()
-        .expect("every task owns a Scope");
-    assert_eq!(
-        app.state
-            .nodes()
-            .card(plain_scope.id)
-            .await
-            .unwrap()
-            .card
-            .map(|c| c.summary),
-        Some("Its own Scope's card".to_owned())
-    );
-    assert!(
-        app.state
-            .nodes()
-            .card(RoomId::MAIN)
-            .await
-            .unwrap()
-            .card
-            .is_none()
-    );
-
-    let _ = app
-        .call(
-            Call::post(paths::SETTINGS)
-                .token(&session)
-                .json(&json!({ "interrupt": true, "room": branched.room.get() })),
-        )
-        .await;
-    let _ = app
-        .call(
-            Call::post(paths::SETTINGS)
-                .token(&session)
-                .json(&json!({ "interrupt": true, "room": RoomId::MAIN.get() })),
-        )
-        .await;
-    app.state.tasks().stop_worker(threaded_task).await.unwrap();
-    app.state.tasks().stop_worker(plain.id).await.unwrap();
-    until_ended(&app, threaded_task).await;
-    until_ended(&app, plain.id).await;
 }

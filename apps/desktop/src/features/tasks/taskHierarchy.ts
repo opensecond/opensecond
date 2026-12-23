@@ -417,6 +417,16 @@ export function deriveTaskIdleDiagnostic(issue: Issue, emberName: string): TaskI
         return { code: idle.code, title: "Hut offline", message: idle.message, actionLabel: "Open Huts", actionKind: "open_huts" };
       case "agent_disabled":
         return { code: idle.code, title: "Agent disabled", message: idle.message, actionLabel: "Open Agents", actionKind: "open_agents" };
+      case "placement_failed":
+        return { code: idle.code, title: "Placement failed", message: idle.message, actionLabel: "Open Huts", actionKind: "open_huts" };
+      case "start_deadline_exceeded":
+        return {
+          code: idle.code,
+          title: "Start deadline exceeded",
+          message: idle.message,
+          actionLabel: "Retry now",
+          actionKind: "start_now",
+        };
       case "parked":
         return { code: idle.code, title: "Parked", message: idle.message, actionLabel: "Start now", actionKind: "start_now" };
       case "ready_to_start":

@@ -11,8 +11,8 @@ use opensecond_plugin_sdk::{
 use serde_json::Value;
 
 use crate::mcp::tools::{
-    AnyTool, ToolContext, ToolError, ToolOutput, ToolSet, agent_tools, agent_worker_tools,
-    family_tools, room_tools, runner_tools, worker_tools,
+    AnyTool, ToolContext, ToolError, ToolOutput, ToolSet, agent_task_tools, agent_tools,
+    family_tools, room_tools, runner_tools,
 };
 
 #[derive(Default)]
@@ -55,15 +55,10 @@ impl ToolRegistry {
     #[must_use]
     pub fn new() -> Self {
         let mut core_names = HashSet::new();
-        // `agent_worker_tools` intentionally does not accept plugin tools and shadows owner
+        // `agent_task_tools` intentionally does not accept plugin tools and shadows owner
         // `"facts"` with agent-scoped `AgentFacts` (matching `agent_tools`), so exclude it from
         // the plugin collision set.
-        for set in [
-            room_tools(),
-            worker_tools(true),
-            family_tools(),
-            runner_tools(),
-        ] {
+        for set in [room_tools(), family_tools(), runner_tools()] {
             for t in set.iter() {
                 core_names.insert(t.name().to_owned());
             }
@@ -181,17 +176,6 @@ impl ToolRegistry {
         set
     }
 
-    /// Projects the owner worker `ToolSet` (core worker tools + [`ToolScope::Worker`] plugin tools).
-    #[must_use]
-    pub(crate) fn worker_tools(&self, ultra: bool) -> ToolSet {
-        let mut set = worker_tools(ultra);
-        let extra = self.tools_for_scope(ToolScope::Worker);
-        if !extra.is_empty() {
-            set.extend(extra);
-        }
-        set
-    }
-
     /// Projects a configured agent room `ToolSet` (core agent tools + [`ToolScope::Agent`] plugin tools).
     #[must_use]
     pub(crate) fn agent_tools(&self, agent: &Agent, listed: &[AgentTool]) -> ToolSet {
@@ -203,15 +187,14 @@ impl ToolRegistry {
         set
     }
 
-    /// Projects a configured agent worker `ToolSet` (owner-scoped [`ToolScope::Worker`] plugin
-    /// tools are intentionally excluded so agent workers never read owner state).
+    /// Projects a configured agent bounded task `ToolSet` (owner-scoped plugin tools are excluded).
     #[expect(
         clippy::unused_self,
         reason = "keeps projection method signature consistent with sibling ToolRegistry methods"
     )]
     #[must_use]
-    pub(crate) fn agent_worker_tools(&self, ultra: bool) -> ToolSet {
-        agent_worker_tools(ultra)
+    pub(crate) fn agent_task_tools(&self) -> ToolSet {
+        agent_task_tools()
     }
 }
 

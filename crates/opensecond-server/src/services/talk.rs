@@ -1387,6 +1387,18 @@ impl TalkService {
         self.after_routing(room, said, routed);
     }
 
+    /// Pushes an agent-posted room message to live clients and runs multi-agent turn routing
+    /// (including same-Space `@mention` resolution), returning whether the room's own agent
+    /// should answer it.
+    pub async fn dispatch_agent_post(&self, room: RoomId, said: &Message) -> bool {
+        self.push_chat_message(room, None, said, &[], &[], Vec::new(), None)
+            .await;
+        let routed = self.route(room, said).await;
+        let own = routed.own_answers;
+        self.after_routing(room, said, routed);
+        own
+    }
+
     /// Routes `said`, just written in `room`, between the room's Agents; the room's own Agent
     /// alone when there is no router or it fails.
     async fn route(&self, room: RoomId, said: &Message) -> crate::services::agent_turns::Routed {
@@ -2676,18 +2688,6 @@ impl TalkService {
     /// running there (or the next one), in place of any offered before in that turn.
     pub(crate) fn suggest_replies(&self, room: RoomId, replies: Vec<SuggestedReply>) {
         self.turns().entry(room).or_default().replies = replies;
-    }
-
-    /// Takes any files queued via `send_file` for `room`.
-    pub(crate) fn take_outbox(&self, room: RoomId) -> Vec<Attachment> {
-        let mut turns = self.turns();
-        match turns.get_mut(&room) {
-            Some(entry) => std::mem::take(&mut entry.outbox)
-                .into_iter()
-                .map(|attached| attached.attachment)
-                .collect(),
-            None => Vec::new(),
-        }
     }
 
     /// The assistant itself.

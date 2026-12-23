@@ -324,8 +324,6 @@ fn the_document_lists_the_slice_s_routes() {
         ("POST", "/api/whatsapp/in"),
         ("GET", "/wa/{token}"),
         ("GET", "/gmail/callback"),
-        ("POST", paths::MCP_WORKER),
-        ("POST", paths::ULTRA_GATE),
         ("GET", paths::BROWSER_SESSION),
         ("GET", paths::BROWSER_FRAME),
         ("POST", paths::BROWSER_INPUT),

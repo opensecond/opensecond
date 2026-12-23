@@ -71,4 +71,28 @@ impl TaskStore {
             .await?;
         find_many_ordered(&self.conn, &ids).await
     }
+
+    /// The tasks assigned to `agent_id` (via `thread_work.assignee_agent_id`), newest first, at
+    /// most `limit`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn of_assignee(
+        &self,
+        agent_id: &opensecond_core::agents::AgentId,
+        limit: u64,
+    ) -> Result<Vec<Task>, DbError> {
+        let ids: Vec<i64> = thread_work::Entity::find()
+            .select_only()
+            .column(thread_work::Column::TaskId)
+            .filter(thread_work::Column::AssigneeAgentId.eq(agent_id.as_str()))
+            .order_by_desc(thread_work::Column::Updated)
+            .order_by_desc(thread_work::Column::TaskId)
+            .limit(limit)
+            .into_tuple()
+            .all(&self.conn)
+            .await?;
+        find_many_ordered(&self.conn, &ids).await
+    }
 }

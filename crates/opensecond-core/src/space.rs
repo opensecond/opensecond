@@ -57,6 +57,37 @@ impl Space {
     }
 }
 
+/// Why creating or moving a room failed Space validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RoomSpaceError {
+    /// No Space was supplied for the room.
+    #[error("every room must belong to a Space")]
+    MissingSpace,
+    /// The supplied Space id does not exist.
+    #[error("no Space {0}")]
+    UnknownSpace(SpaceId),
+}
+
+/// Validates that a room belongs to an existing Space in `valid_spaces`.
+///
+/// # Errors
+///
+/// Returns [`RoomSpaceError::MissingSpace`] when `space` is `None`, or
+/// [`RoomSpaceError::UnknownSpace`] when the id is not present in `valid_spaces`.
+pub fn validate_room_space(
+    space: Option<SpaceId>,
+    valid_spaces: &[SpaceId],
+) -> Result<SpaceId, RoomSpaceError> {
+    let Some(id) = space else {
+        return Err(RoomSpaceError::MissingSpace);
+    };
+    if valid_spaces.contains(&id) {
+        Ok(id)
+    } else {
+        Err(RoomSpaceError::UnknownSpace(id))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +121,27 @@ mod tests {
                 ..space
             }
             .is_personal()
+        );
+    }
+
+    #[test]
+    fn validate_room_space_rejects_missing_or_unknown_spaces() {
+        let valid = [SpaceId::PERSONAL, SpaceId::new(2)];
+        assert_eq!(
+            validate_room_space(Some(SpaceId::PERSONAL), &valid),
+            Ok(SpaceId::PERSONAL)
+        );
+        assert_eq!(
+            validate_room_space(Some(SpaceId::new(2)), &valid),
+            Ok(SpaceId::new(2))
+        );
+        assert_eq!(
+            validate_room_space(None, &valid),
+            Err(RoomSpaceError::MissingSpace)
+        );
+        assert_eq!(
+            validate_room_space(Some(SpaceId::new(99)), &valid),
+            Err(RoomSpaceError::UnknownSpace(SpaceId::new(99)))
         );
     }
 }

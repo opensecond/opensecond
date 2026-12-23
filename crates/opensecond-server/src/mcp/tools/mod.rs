@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use crate::app::AppState;
 
-pub(crate) use agent_set::{AGENT_TOOLS, agent_tools, agent_worker_tools};
+pub(crate) use agent_set::{AGENT_TOOLS, agent_task_tools, agent_tools};
 pub(crate) use external_memory::tools as external_memory_tools;
 pub(crate) use runners::SESSION_MOVE;
 pub(crate) use task_plan::PLAN_TOOLS;
@@ -46,9 +46,7 @@ mod task_plan;
 mod tasks;
 mod thread_ops;
 mod threads;
-mod ultra;
 mod wake;
-mod workers;
 
 /// The tools a room's agent session gets: canonical tools eagerly in `tools/list`, plus legacy
 /// aliases and fail-closed stubs behind `more_tools` / `use_tool` so existing prompts and callers
@@ -136,57 +134,6 @@ pub(crate) fn room_tools() -> ToolSet {
     ToolSet::with_lazy(eager, lazy)
 }
 
-/// The room tools a worker reads with: what the owner's facts, plan and tasks say, nothing that
-/// acts. Messaging read tools and browser/Mac execution tools are supplied by the `messaging` and
-/// `hands` plugins under [`ToolScope::Worker`](opensecond_plugin_sdk::ToolScope::Worker).
-const WORKER_READS: [&str; 7] = [
-    "thread_list",
-    "threads",
-    "machines",
-    "context",
-    "plan",
-    "tasks",
-    "projects",
-];
-
-/// The core tools a worker's session gets, in order: the room's read tools, its own task's tools,
-/// and an ultra run's lead's when it is one. Plugin-contributed worker tools (browser, Mac, and
-/// messaging read tools) are attached by [`crate::plugins::ToolRegistry::worker_tools`].
-pub(crate) fn worker_tools(ultra: bool) -> ToolSet {
-    let mut tools: Vec<Box<dyn AnyTool>> = room_tools()
-        .into_all_tools()
-        .into_iter()
-        .filter(|t| WORKER_READS.contains(&t.name()))
-        .collect();
-    tools.extend([
-        tool(thread_ops::ThreadRead),
-        tool(thread_ops::ThreadReply),
-        tool(thread_ops::ThreadAsk),
-        tool(thread_ops::ThreadUpdate),
-        tool(workers::WorkerTask),
-        tool(workers::WorkerNote),
-        tool(workers::WorkerFindings),
-        tool(workers::WorkerAsk),
-        tool(workers::TaskRunner),
-        tool(workers::WorkerDone),
-        tool(task_plan::PlanSet),
-        tool(task_plan::PlanStepTool),
-        tool(task_plan::PlanRead),
-        tool(nodes::CardSet),
-        tool(nodes::LinkSet),
-        tool(nodes::LinkDrop),
-        tool(nodes::NodeRead),
-    ]);
-    if ultra {
-        tools.extend([
-            tool(ultra::UltraPlan),
-            tool(ultra::UltraLane),
-            tool(ultra::UltraWait),
-        ]);
-    }
-    ToolSet::new(tools)
-}
-
 /// The tools a family member's room gets (a short list): their reminders
 /// (check-ins in their room), what the assistant knows and keeps about the home, and passing
 /// something on. Nothing that acts as the owner (their messages, tasks, browser, Mac).
@@ -212,7 +159,7 @@ pub(crate) fn family_tools() -> ToolSet {
 
 /// The room tools the runners' sessions get with the runner sessions' token: the task in full
 /// and its plan.
-const RUNNER_ROOM_TOOLS: [&str; 8] = [
+const RUNNER_ROOM_TOOLS: [&str; 12] = [
     "thread_reply",
     "thread_ask",
     "thread_update",
@@ -221,6 +168,10 @@ const RUNNER_ROOM_TOOLS: [&str; 8] = [
     "plan_set",
     "plan_step",
     "plan_read",
+    "card_set",
+    "link_set",
+    "link_drop",
+    "node_read",
 ];
 
 /// The tools a runner session gets on its own endpoint: [`RUNNER_ROOM_TOOLS`], in order,
@@ -630,7 +581,10 @@ mod tests {
             let schema = tool.input_schema();
             assert_eq!(schema["type"], "object", "{}", tool.name());
             assert_refs_resolve(tool.name(), &schema, &schema);
-            if tool.name() != "task" {
+            if !matches!(
+                tool.name(),
+                "task" | "card_set" | "link_set" | "link_drop" | "node_read"
+            ) {
                 assert!(
                     schema["properties"]["thread"].is_object()
                         || schema["properties"]["task"].is_object(),
@@ -655,41 +609,6 @@ mod tests {
             assert!(schema["properties"].is_object(), "{}", tool.name());
             assert!(!tool.description().is_empty(), "{}", tool.name());
             assert_refs_resolve(tool.name(), &schema, &schema);
-        }
-    }
-
-    #[test]
-    fn worker_tools_exclude_outward_room_tools() {
-        for ultra in [false, true] {
-            let tools = worker_tools(ultra);
-            let mut names: Vec<&str> = tools.iter().map(AnyTool::name).collect();
-            let count = names.len();
-            names.sort_unstable();
-            names.dedup();
-            assert_eq!(names.len(), count);
-            for excluded in [
-                "task_create",
-                "thread_open",
-                "thread_propose",
-                "slack_send",
-                "whatsapp_send",
-                "wa_group_reply",
-                "room_send",
-                "tell_owner",
-                "gmail_connect",
-            ] {
-                assert!(
-                    tools.get(excluded).is_none(),
-                    "{excluded} must stay excluded from worker_tools"
-                );
-            }
-            for tool in tools.iter() {
-                let schema = tool.input_schema();
-                assert_eq!(schema["type"], "object", "{}", tool.name());
-                assert!(schema["properties"].is_object(), "{}", tool.name());
-                assert!(!tool.description().is_empty(), "{}", tool.name());
-                assert_refs_resolve(tool.name(), &schema, &schema);
-            }
         }
     }
 

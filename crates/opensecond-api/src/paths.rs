@@ -420,17 +420,9 @@ pub fn message_trace(id: crate::ids::MessageId) -> String {
     format!("/api/messages/{id}/trace")
 }
 
-/// The MCP endpoint a worker's session calls, with its task's token: its tools act on its own
-/// task.
-pub const MCP_WORKER: &str = "/mcp/worker";
-
 /// `POST`: the MCP endpoint the runners' sessions call, with the runner sessions' token: a
 /// task's plan and the task. The path is in [`crate::wire`].
 pub const MCP_RUNNER: &str = crate::wire::mcp::RUNNER_PATH;
-
-/// The ultra gate an ultra run's lead's hook asks before each new sub-agent and shell
-/// command, with its task's token.
-pub const ULTRA_GATE: &str = "/ultra/gate";
 
 /// `GET`: the owner's Mac, as its row shows it: online, locked, idle ([`crate::mac::MacStatus`]).
 pub const MAC: &str = "/api/mac";

@@ -872,7 +872,7 @@ async fn legacy_kernel_shims_and_export_remain_intact() {
 
 #[tokio::test]
 async fn mcp_tools_register_without_collision_and_filter_worker_notes() {
-    let (dir, _clock, _assistant, state) = setup_app().await;
+    let (_dir, _clock, _assistant, state) = setup_app().await;
     let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
 
     state
@@ -1062,7 +1062,7 @@ async fn mcp_tools_register_without_collision_and_filter_worker_notes() {
     assert_ne!(room_search.is_error, Some(true));
     assert!(format!("{:?}", room_search.content).contains("Private diary reminder"));
 
-    let task = state
+    let _task = state
         .tasks()
         .create(
             NewTask {
@@ -1073,70 +1073,6 @@ async fn mcp_tools_register_without_collision_and_filter_worker_notes() {
         )
         .await
         .unwrap();
-    let worker_token = {
-        let db =
-            Database::connect(&DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap())
-                .await
-                .unwrap();
-        let (room_id, assignee) = db.tasks().assignee_of_task(task.id).await.unwrap().unwrap();
-        let actor_agent_id = match assignee {
-            opensecond_core::task::ThreadAssignee::Agent(id) => id,
-            opensecond_core::task::ThreadAssignee::Human => opensecond_core::agents::AgentId::MAIN,
-        };
-        let fence_token = db
-            .tasks()
-            .fence_token_of_task(task.id)
-            .await
-            .unwrap()
-            .unwrap_or(1);
-        state
-            .execution_tokens()
-            .issue_in_memory(
-                opensecond_core::execution::ExecutionIdentity {
-                    actor_agent_id: actor_agent_id.clone(),
-                    space_id: SpaceId::PERSONAL,
-                    scope_id: room_id,
-                    thread_id: Some(room_id),
-                    run_id: None,
-                    session_id: None,
-                    runtime_kind: opensecond_core::execution::RuntimeKind::GuardedWorker,
-                    policy: opensecond_core::execution::ExecutionPolicy::Guarded,
-                    lane: opensecond_core::execution::ExecutionLaneKey::ThreadWork {
-                        thread_id: room_id,
-                        agent_id: actor_agent_id,
-                    },
-                    fence_token,
-                    delegation: None,
-                },
-                opensecond_core::execution::EndpointKind::Worker,
-                Some(task.id),
-                None,
-            )
-            .unwrap()
-    };
-    let worker_bearer = format!("Bearer {}", worker_token.as_str());
-    let worker_search: CallToolResult = serde_json::from_value(
-        mcp_call_at(
-            &router,
-            paths::MCP_WORKER,
-            &worker_bearer,
-            8,
-            "tools/call",
-            json!({
-                "name": "memory_recall_search",
-                "arguments": { "query": "microkernel" }
-            }),
-        )
-        .await,
-    )
-    .unwrap();
-    assert_ne!(worker_search.is_error, Some(true));
-    let worker_txt = format!("{:?}", worker_search.content);
-    assert!(worker_txt.contains("OpenSecond Phase2b"), "{worker_txt}");
-    assert!(
-        !worker_txt.contains("Private diary reminder"),
-        "worker saw private owner note: {worker_txt}"
-    );
 }
 
 #[tokio::test]

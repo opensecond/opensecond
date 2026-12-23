@@ -16,13 +16,12 @@ use opensecond_api::paths;
 use opensecond_api::setup::{SetupItemId, SetupPage, SetupState};
 use opensecond_core::RoomId;
 use opensecond_core::session::Session;
-use opensecond_server::app::{Dependencies, WorkerSetup};
+use opensecond_server::app::Dependencies;
 use opensecond_server::services::agent_provider::ProviderStore;
 use opensecond_server::services::claude::{CANT_THINK, ClaudeAssistant};
 use opensecond_server::services::messaging::secrets::Secrets;
 use opensecond_server::services::routines::Routine;
 use opensecond_server::services::talk::Assistant;
-use opensecond_server::services::workers::WorkerRuntime;
 use serde_json::json;
 
 use crate::common::{Call, TestApp};
@@ -61,13 +60,7 @@ async fn fresh(cli: &Arc<FakeCli>) -> TestApp {
             ) as Arc<dyn Assistant>
         },
         |dependencies, _| Dependencies {
-            worker_setup: WorkerSetup {
-                runtime: Some(WorkerRuntime {
-                    spawner: FakeCli::new(|_, _| Vec::new()),
-                    config: crate::worker_common::worker_config(),
-                }),
-                ..WorkerSetup::default()
-            },
+            agent_configured: true,
             ..dependencies
         },
     )

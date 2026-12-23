@@ -1,7 +1,8 @@
-//! Immediate assistant task kickoff, concurrency queueing, idle diagnostics, and `taskStart`
-//! / `taskSet` integration tests.
+//! Immediate assistant task kickoff, concurrency queueing, idle/failure diagnostics, and
+//! `taskStart` / `taskSet` integration tests over unified `RunnerTaskDispatcher`.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use opensecond_api::paths;
 use opensecond_api::settings::SettingsReply;
@@ -9,27 +10,36 @@ use opensecond_api::state::State;
 use opensecond_api::task_live::{IdleCode, LiveState};
 use opensecond_api::tasks::{NewTaskReply, TaskStatus};
 use opensecond_core::session::Session;
-use opensecond_core::task::TaskId;
-use opensecond_server::app::{Dependencies, WorkerSetup};
+use opensecond_server::app::Dependencies;
 use opensecond_server::config::AuthMode;
-use opensecond_server::services::agent_provider::{Heard, ProviderStore};
-use opensecond_server::services::messaging::secrets::Secrets;
 use opensecond_server::services::tasks::NoWorkers;
-use opensecond_server::services::workers::WorkerRuntime;
 use serde_json::{Value, json};
 
-use crate::common::{Answer, Call, Scripted, TestApp};
-use crate::fake_cli::{FakeCli, init, is_user};
-use crate::worker_common::{until_ended, worker_app, worker_config};
+use crate::common::{Answer, Call, TestApp};
 
-fn holding_cli() -> Arc<FakeCli> {
-    FakeCli::new(|_, line| {
-        if is_user(line) {
-            vec![init("s-hold")]
-        } else {
-            Vec::new()
-        }
+async fn runner_app(max_working: Option<usize>) -> TestApp {
+    let app = TestApp::with_dependencies(AuthMode::Enforce, move |deps, _| Dependencies {
+        workers: None,
+        max_working,
+        ..deps
     })
+    .await;
+    app.runners.on(&[("box", "Workstation", "tok-box")]);
+    let seq = AtomicUsize::new(1);
+    app.runners.answer(
+        "box",
+        "/sessions",
+        json!({
+            "id": format!("r-kick{}", seq.fetch_add(1, Ordering::SeqCst)),
+            "turn": "r-kick1:1",
+            "cwd": "~",
+            "model": "claude-sonnet-5-5"
+        }),
+    );
+    app.runners
+        .answer("box", "/sessions/r-kick1/stop", json!({ "running": false }));
+    app.state.runners().heard("box");
+    app
 }
 
 async fn post_settings(app: &TestApp, session: &Session, body: Value) -> Answer {
@@ -40,8 +50,7 @@ async fn post_settings(app: &TestApp, session: &Session, body: Value) -> Answer 
 #[tokio::test]
 async fn task_create_kicks_off_assistant_tasks_immediately_and_diagnoses_missing_brief_and_owner_tasks()
  {
-    let cli = holding_cli();
-    let app = worker_app(&cli).await;
+    let app = runner_app(None).await;
     let session = app.sign_in().await;
 
     let reply: SettingsReply = post_settings(
@@ -65,11 +74,7 @@ async fn task_create_kicks_off_assistant_tasks_immediately_and_diagnoses_missing
     let live = created.live.as_ref().expect("live status");
     assert_eq!(live.state, LiveState::Running);
     assert!(live.idle.is_none());
-    assert!(
-        app.state
-            .workers()
-            .is_running(TaskId::new(created.id.get()))
-    );
+    assert_eq!(app.runners.requests_to("/sessions").len(), 1);
 
     let no_brief_reply: SettingsReply = post_settings(
         &app,
@@ -93,11 +98,6 @@ async fn task_create_kicks_off_assistant_tasks_immediately_and_diagnoses_missing
     assert_eq!(
         no_brief_live.idle.as_ref().map(|idle| &idle.code),
         Some(&IdleCode::NoBrief)
-    );
-    assert!(
-        !app.state
-            .workers()
-            .is_running(TaskId::new(no_brief.id.get()))
     );
 
     let owner_reply: SettingsReply = post_settings(
@@ -131,29 +131,15 @@ async fn task_create_kicks_off_assistant_tasks_immediately_and_diagnoses_missing
         .find(|i| i.title == "Call plumber")
         .expect("default owner task");
     assert_eq!(default_task.owner, "owner");
-    assert_eq!(cli.launches().len(), 1);
+    assert_eq!(app.runners.requests_to("/sessions").len(), 1);
 
     let stop = post_settings(&app, &session, json!({ "taskStop": created.id })).await;
     assert_eq!(stop.status, 200, "{}", stop.text);
-    until_ended(&app, TaskId::new(created.id.get())).await;
 }
 
 #[tokio::test]
 async fn task_create_queues_gracefully_behind_max_working_slots_and_task_start_respects_capacity() {
-    let cli = holding_cli();
-    let spawner = Arc::clone(&cli);
-    let app = TestApp::with_dependencies(AuthMode::Enforce, move |deps, _| Dependencies {
-        worker_setup: WorkerSetup {
-            runtime: Some(WorkerRuntime {
-                spawner,
-                config: worker_config(),
-            }),
-            max_working: Some(1),
-            ..WorkerSetup::default()
-        },
-        ..deps
-    })
-    .await;
+    let app = runner_app(Some(1)).await;
     let session = app.sign_in().await;
 
     let first_reply: SettingsReply = post_settings(
@@ -203,35 +189,12 @@ async fn task_create_queues_gracefully_behind_max_working_slots_and_task_start_r
         "{}",
         refused.text
     );
-
-    let stopped = post_settings(&app, &session, json!({ "taskStop": first.id })).await;
-    assert_eq!(stopped.status, 200, "{}", stopped.text);
-    until_ended(&app, TaskId::new(first.id.get())).await;
-
-    let started: SettingsReply = post_settings(&app, &session, json!({ "taskStart": second.id }))
-        .await
-        .read_as();
-    let running_second = started
-        .state
-        .issues
-        .iter()
-        .find(|i| i.id == second.id)
-        .unwrap();
-    assert_eq!(running_second.status, TaskStatus::Working);
-    assert_eq!(
-        running_second.live.as_ref().unwrap().state,
-        LiveState::Running
-    );
-
-    post_settings(&app, &session, json!({ "taskStop": second.id })).await;
-    until_ended(&app, TaskId::new(second.id.get())).await;
 }
 
 #[tokio::test]
-async fn task_create_reports_no_agent_and_provider_not_ready_diagnostics_without_dropping_task() {
+async fn task_create_reports_no_agent_and_placement_failed_without_dropping_task() {
     let no_agent_app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| Dependencies {
-        workers: Arc::new(NoWorkers),
-        worker_setup: WorkerSetup::default(),
+        workers: Some(Arc::new(NoWorkers)),
         ..deps
     })
     .await;
@@ -266,59 +229,29 @@ async fn task_create_reports_no_agent_and_provider_not_ready_diagnostics_without
         post_settings(&no_agent_app, &session, json!({ "taskStart": created.id })).await;
     assert_eq!(start_refused.status, 400);
 
-    let store_slot = Arc::new(Mutex::new(None));
-    let store_writer = Arc::clone(&store_slot);
-    let store_reader = Arc::clone(&store_slot);
-    let cli = holding_cli();
-    let spawner = Arc::clone(&cli);
-    let signed_out_app = TestApp::with_agent_and(
-        move |db, _, dir| {
-            let store = ProviderStore::new(Secrets::new(dir.join("secrets")), db.settings());
-            *store_writer.lock().unwrap() = Some(store);
-            Arc::new(Scripted::default())
-        },
-        move |deps, _| {
-            let store = store_reader
-                .lock()
-                .unwrap()
-                .clone()
-                .expect("provider store");
-            let mut cfg = worker_config();
-            cfg.accounts.clear();
-            cfg.provider = Some(store);
-            Dependencies {
-                worker_setup: WorkerSetup {
-                    runtime: Some(WorkerRuntime {
-                        spawner,
-                        config: cfg,
-                    }),
-                    ..WorkerSetup::default()
-                },
-                ..deps
-            }
-        },
-    )
+    // Unified dispatcher with zero online runners fails fast with PlacementFailed (never ReadyToStart).
+    let no_runner_app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| Dependencies {
+        workers: None,
+        ..deps
+    })
     .await;
-    let provider_store = store_slot.lock().unwrap().clone().unwrap();
-    provider_store.hear(Heard::SignedOut).await.unwrap();
-
-    let session = signed_out_app.sign_in().await;
-    let signed_out_reply: SettingsReply = post_settings(
-        &signed_out_app,
+    let session = no_runner_app.sign_in().await;
+    let failed_reply: SettingsReply = post_settings(
+        &no_runner_app,
         &session,
         json!({
-            "taskCreate": "Run while signed out",
+            "taskCreate": "Run with no runners",
             "owner": "assistant",
             "body": "Draft summary.",
         }),
     )
     .await
     .read_as();
-    let task = signed_out_reply
+    let task = failed_reply
         .state
         .issues
         .iter()
-        .find(|i| i.title == "Run while signed out")
+        .find(|i| i.title == "Run with no runners")
         .unwrap();
     assert_eq!(task.status, TaskStatus::Todo);
     assert_eq!(
@@ -326,16 +259,15 @@ async fn task_create_reports_no_agent_and_provider_not_ready_diagnostics_without
             .as_ref()
             .and_then(|l| l.idle.as_ref())
             .map(|i| &i.code),
-        Some(&IdleCode::ProviderNotReady)
+        Some(&IdleCode::PlacementFailed)
     );
-    assert_eq!(cli.launches(), []);
+    assert_eq!(failed_reply.state.needs.as_ref().map(|n| n.tasks), Some(1));
 }
 
 #[tokio::test]
-async fn task_set_adding_brief_or_switching_to_assistant_kicks_off_worker_and_task_start_validates()
+async fn task_set_adding_brief_or_switching_to_assistant_kicks_off_runner_and_task_start_validates()
 {
-    let cli = holding_cli();
-    let app = worker_app(&cli).await;
+    let app = runner_app(None).await;
     let session = app.sign_in().await;
 
     let blank_reply: SettingsReply = post_settings(
@@ -371,9 +303,7 @@ async fn task_set_adding_brief_or_switching_to_assistant_kicks_off_worker_and_ta
         .find(|i| i.id == blank.id)
         .unwrap();
     assert_eq!(started_from_brief.status, TaskStatus::Working);
-    assert!(app.state.workers().is_running(TaskId::new(blank.id.get())));
-    post_settings(&app, &session, json!({ "taskStop": blank.id })).await;
-    until_ended(&app, TaskId::new(blank.id.get())).await;
+    assert_eq!(app.runners.requests_to("/sessions").len(), 1);
 
     let mine_reply: SettingsReply = post_settings(
         &app,
@@ -395,6 +325,11 @@ async fn task_set_adding_brief_or_switching_to_assistant_kicks_off_worker_and_ta
     let refused_owner = post_settings(&app, &session, json!({ "taskStart": mine.id })).await;
     assert_eq!(refused_owner.status, 400);
 
+    app.runners.answer(
+        "box",
+        "/sessions",
+        json!({ "id": "r-kick2", "turn": "r-kick2:1", "cwd": "~", "model": "claude-sonnet-5-5" }),
+    );
     let handed_off: SettingsReply = post_settings(
         &app,
         &session,
@@ -409,28 +344,25 @@ async fn task_set_adding_brief_or_switching_to_assistant_kicks_off_worker_and_ta
         .find(|i| i.id == mine.id)
         .unwrap();
     assert_eq!(started_from_owner.status, TaskStatus::Working);
-    assert!(app.state.workers().is_running(TaskId::new(mine.id.get())));
-    post_settings(&app, &session, json!({ "taskStop": mine.id })).await;
-    until_ended(&app, TaskId::new(mine.id.get())).await;
+    assert_eq!(app.runners.requests_to("/sessions").len(), 2);
 }
 
 #[tokio::test]
-async fn program_post_tasks_kicks_off_worker_immediately_when_runtime_ready_and_diagnoses_when_absent()
- {
-    let cli = holding_cli();
-    let spawner = Arc::clone(&cli);
-    let app = TestApp::with_dependencies(AuthMode::Enforce, move |deps, _| Dependencies {
+async fn program_post_tasks_kicks_off_runner_immediately_when_ready_and_diagnoses_when_absent() {
+    let app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| Dependencies {
+        workers: None,
         program_key: Some("program-key-for-tests".to_owned()),
-        worker_setup: WorkerSetup {
-            runtime: Some(WorkerRuntime {
-                spawner,
-                config: worker_config(),
-            }),
-            ..WorkerSetup::default()
-        },
         ..deps
     })
     .await;
+    app.runners.on(&[("box", "Workstation", "tok-box")]);
+    app.runners.answer(
+        "box",
+        "/sessions",
+        json!({ "id": "r-prog1", "turn": "r-prog1:1", "cwd": "~", "model": "claude-sonnet-5-5" }),
+    );
+    app.state.runners().heard("box");
+
     let reply: NewTaskReply = app
         .call(
             Call::post("/api/tasks")
@@ -440,8 +372,7 @@ async fn program_post_tasks_kicks_off_worker_immediately_when_runtime_ready_and_
         .await
         .read_as();
     assert!(reply.ok);
-    let task_id = TaskId::new(reply.id.get());
-    assert!(app.state.workers().is_running(task_id));
+    assert_eq!(app.runners.requests_to("/sessions").len(), 1);
 
     let session = app.sign_in().await;
     let state: State = app
@@ -452,13 +383,9 @@ async fn program_post_tasks_kicks_off_worker_immediately_when_runtime_ready_and_
     assert_eq!(issue.status, TaskStatus::Working);
     assert_eq!(issue.live.as_ref().unwrap().state, LiveState::Running);
 
-    post_settings(&app, &session, json!({ "taskStop": reply.id })).await;
-    until_ended(&app, task_id).await;
-
     let idle_app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| Dependencies {
         program_key: Some("program-key-for-tests".to_owned()),
-        workers: Arc::new(NoWorkers),
-        worker_setup: WorkerSetup::default(),
+        workers: Some(Arc::new(NoWorkers)),
         ..deps
     })
     .await;

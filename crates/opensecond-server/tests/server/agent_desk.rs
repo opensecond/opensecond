@@ -14,17 +14,15 @@ use opensecond_api::mcp::{CallToolResult, RpcResponse};
 use opensecond_core::RoomId;
 use opensecond_core::approvals::{ApprovalRequest, webhook};
 use opensecond_core::session::Session;
-use opensecond_server::app::{Dependencies, WorkerSetup};
+use opensecond_server::app::Dependencies;
 use opensecond_server::config::AuthMode;
 use opensecond_server::services::agents::slack::{AgentSlack, Place, ThreadMessage};
 use opensecond_server::services::approvals::channels::{ApprovalDeps, ChannelError, DmFile};
 use opensecond_server::services::guard::Judge;
-use opensecond_server::services::workers::WorkerRuntime;
 use serde_json::{Value, json};
 
 use crate::approvals_common::{FakeSlackDm, FakeWebhook, TEAM, USER, WEBHOOK_SECRET, WEBHOOK_URL};
 use crate::common::{Answer, Call, TestApp};
-use crate::fake_cli::FakeCli;
 
 /// The agent's Slack channel, and its bridge's token.
 pub(crate) const CHANNEL: &str = "C0EXAMPLE";
@@ -108,42 +106,15 @@ pub(crate) struct AgentDesk {
 impl AgentDesk {
     /// The app with `client-a` listing `tools` (server tools by name).
     pub(crate) async fn new(tools: &[&str]) -> Self {
-        Self::build(tools, None, None, None).await
+        Self::build(tools, None).await
     }
 
     /// [`Self::new`], with a custom read-only command `judge` in the guard rails.
     pub(crate) async fn with_judge(tools: &[&str], judge: Arc<dyn Judge>) -> Self {
-        Self::build(tools, None, None, Some(judge)).await
+        Self::build(tools, Some(judge)).await
     }
 
-    /// [`Self::new`], its workers run on `cli`.
-    pub(crate) async fn with_workers(tools: &[&str], cli: &Arc<FakeCli>) -> Self {
-        let runtime = WorkerRuntime {
-            spawner: Arc::clone(cli) as _,
-            config: crate::worker_common::worker_config(),
-        };
-        Self::build(tools, Some(runtime), None, None).await
-    }
-
-    /// [`Self::with_workers`], and the ACP agent `acp` for the workers on its models.
-    pub(crate) async fn with_acp_workers(
-        tools: &[&str],
-        cli: &Arc<FakeCli>,
-        acp: opensecond_server::services::acp::worker::AcpWorkers,
-    ) -> Self {
-        let runtime = WorkerRuntime {
-            spawner: Arc::clone(cli) as _,
-            config: crate::worker_common::worker_config(),
-        };
-        Self::build(tools, Some(runtime), Some(acp), None).await
-    }
-
-    async fn build(
-        tools: &[&str],
-        runtime: Option<WorkerRuntime>,
-        acp: Option<opensecond_server::services::acp::worker::AcpWorkers>,
-        judge: Option<Arc<dyn Judge>>,
-    ) -> Self {
+    async fn build(tools: &[&str], judge: Option<Arc<dyn Judge>>) -> Self {
         let slack = Arc::new(FakeAgentSlack::default());
         let deps = ApprovalDeps {
             slack: Arc::new(FakeSlackDm::default()),
@@ -152,14 +123,6 @@ impl AgentDesk {
         };
         let agent_slack: Arc<dyn AgentSlack> = Arc::clone(&slack) as _;
         let app = TestApp::with_dependencies(AuthMode::Enforce, move |dependencies, dir| {
-            let worker_setup = match runtime {
-                Some(runtime) => WorkerSetup {
-                    runtime: Some(runtime),
-                    acp,
-                    ..WorkerSetup::default()
-                },
-                None => dependencies.worker_setup,
-            };
             let mut guard = dependencies.guard;
             guard.config.home = Some(dir.to_path_buf());
             if let Some(judge) = judge {
@@ -168,7 +131,6 @@ impl AgentDesk {
             Dependencies {
                 approvals: deps,
                 agent_slack,
-                worker_setup,
                 guard,
                 ..dependencies
             }

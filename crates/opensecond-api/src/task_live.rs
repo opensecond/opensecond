@@ -66,6 +66,10 @@ open_enum! {
         AgentDisabled = "agent_disabled",
         /// The task is parked until a later time.
         Parked = "parked",
+        /// Host placement or provider compatibility check failed at dispatch time.
+        PlacementFailed = "placement_failed",
+        /// Task failed to acquire a live runner before its 2-minute start deadline.
+        StartDeadlineExceeded = "start_deadline_exceeded",
         /// The task is ready to start when kicked off or picked up by the worker loop.
         ReadyToStart = "ready_to_start",
     }

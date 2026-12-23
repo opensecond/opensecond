@@ -36,6 +36,10 @@ pub const GUEST_STRIPPED_TOOLS: &[&str] = &[
 
 /// Baseline tools permitted by `(ExecutionPolicy, RuntimeKind)`.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "declarative tool allowlist table per policy and runtime kind"
+)]
 pub fn policy_tools(policy: ExecutionPolicy, runtime_kind: RuntimeKind) -> BTreeSet<String> {
     let list: &[&str] = match (policy, runtime_kind) {
         (ExecutionPolicy::Guarded, _) => &[
@@ -46,6 +50,10 @@ pub fn policy_tools(policy: ExecutionPolicy, runtime_kind: RuntimeKind) -> BTree
             "plan_set",
             "plan_step",
             "plan_read",
+            "card_set",
+            "link_set",
+            "link_drop",
+            "node_read",
             "thread_reply",
             "thread_read",
             "thread_assign",
@@ -66,6 +74,10 @@ pub fn policy_tools(policy: ExecutionPolicy, runtime_kind: RuntimeKind) -> BTree
             "plan_set",
             "plan_step",
             "plan_read",
+            "card_set",
+            "link_set",
+            "link_drop",
+            "node_read",
             "thread_reply",
             "thread_read",
             "thread_assign",
@@ -78,6 +90,43 @@ pub fn policy_tools(policy: ExecutionPolicy, runtime_kind: RuntimeKind) -> BTree
             "facts",
         ],
         (ExecutionPolicy::Direct, _) => &[],
+        (ExecutionPolicy::Interactive, RuntimeKind::ChatTurn) => &[
+            "approval_request",
+            "approval_status",
+            "approval_withdraw",
+            "approval_use",
+            "agent_reply",
+            "agent_thread",
+            "facts",
+            "fact_set",
+            "fact_drop",
+            "wake_me_at",
+            "list_checkins",
+            "cancel_checkin",
+            "watch",
+            "watch_note",
+            "list_watches",
+            "stop_watch",
+            "send_file",
+            "room_send",
+            "tasks",
+            "task_create",
+            "task_send",
+            "task_stop",
+            "task_cancel",
+            "thread_open",
+            "thread_reply",
+            "thread_ask",
+            "thread_update",
+            "thread_read",
+            "thread_list",
+            "thread_propose",
+            "thread_assign",
+            "thread_delegate",
+            "plan_set",
+            "plan_step",
+            "plan_read",
+        ],
         (ExecutionPolicy::Interactive | ExecutionPolicy::Coding, _) => &[
             "approval_request",
             "approval_status",

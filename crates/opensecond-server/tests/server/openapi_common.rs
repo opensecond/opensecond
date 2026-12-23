@@ -122,7 +122,6 @@ const AGENTS_SHARD_PATHS: &[&str] = &[
     "/api/whatsapp",
     "/api/whatsapp/in",
     "/wa/{token}",
-    paths::ULTRA_GATE,
     "/gmail/callback",
 ];
 
@@ -167,7 +166,6 @@ const ROUTES_SHARD_PATHS: &[&str] = &[
     paths::PROVIDER_REGISTRY_INSTALL,
     paths::PROVIDER_REGISTRY_UPDATE,
     paths::MCP_RUNNER,
-    paths::MCP_WORKER,
     "/api/runner/events",
     "/api/runner/machine",
     "/api/runner/mcp",

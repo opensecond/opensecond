@@ -27,8 +27,6 @@ use opensecond_server::services::compute::{
 use serde_json::json;
 
 use crate::common::TestApp;
-use crate::fake_cli::FakeCli;
-use crate::worker_common::worker_app;
 
 fn sample_claude(device: &str, id: &str) -> ComputeTarget {
     ComputeTarget {
@@ -94,8 +92,7 @@ fn setup_mixed_providers(app: &TestApp) {
 
 #[tokio::test]
 async fn legacy_migration_is_idempotent_and_preserves_explicit_overrides() {
-    let cli = FakeCli::new(|_, _| Vec::new());
-    let app = worker_app(&cli).await;
+    let app = TestApp::new().await;
     setup_mixed_providers(&app);
 
     let db = Database::connect(&app.url).await.unwrap();
@@ -212,8 +209,7 @@ async fn legacy_migration_is_idempotent_and_preserves_explicit_overrides() {
 
 #[tokio::test]
 async fn hysteresis_failover_and_recovery_prevents_thrashing() {
-    let cli = FakeCli::new(|_, _| Vec::new());
-    let app = worker_app(&cli).await;
+    let app = TestApp::new().await;
     setup_mixed_providers(&app);
 
     let db = Database::connect(&app.url).await.unwrap();
@@ -348,8 +344,7 @@ async fn hysteresis_failover_and_recovery_prevents_thrashing() {
 
 #[tokio::test]
 async fn lossless_cross_engine_handoff_preserves_worktree_plan_and_scrubs_secrets() {
-    let cli = FakeCli::new(|_, _| Vec::new());
-    let app = worker_app(&cli).await;
+    let app = TestApp::new().await;
     setup_mixed_providers(&app);
 
     let db = Database::connect(&app.url).await.unwrap();
@@ -687,8 +682,7 @@ fn sample_acp(device: &str, id: &str, model: &str) -> ComputeTarget {
 
 #[tokio::test]
 async fn two_role_brain_lowers_events_routes_work_and_enforces_strict_provider() {
-    let cli = FakeCli::new(|_, _| Vec::new());
-    let app = worker_app(&cli).await;
+    let app = TestApp::new().await;
     setup_gemini_and_claude_providers(&app);
 
     let db = Database::connect(&app.url).await.unwrap();

@@ -55,8 +55,21 @@ impl Tool for AgentTasks {
             own_task(ctx, &agent, id).await?;
             return ToolOutput::json(&ctx.app.tasks().task_json(id).await?);
         }
+        let mut tasks = ctx
+            .app
+            .tasks()
+            .store()
+            .of_assignee(&agent.id, crate::services::tasks::rooms::ROOM_TASKS)
+            .await
+            .map_err(ToolError::failed)?;
+        let mut seen: std::collections::BTreeSet<i64> = tasks.iter().map(|t| t.id.get()).collect();
         let home_room = agent.dm_room_id.unwrap_or(ctx.room);
-        let tasks = ctx.app.tasks().in_room(home_room).await?;
+        for task in ctx.app.tasks().in_room(home_room).await? {
+            if seen.insert(task.id.get()) {
+                tasks.push(task);
+            }
+        }
+        tasks.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.id.cmp(&a.id)));
         if tasks.is_empty() {
             return Ok(ToolOutput::text("No tasks yet."));
         }
@@ -116,13 +129,18 @@ impl Tool for AgentTaskCreate {
         args: AgentTaskCreateArgs,
     ) -> Result<ToolOutput, ToolError> {
         let agent = enabled(ctx).await?;
-        let home_room = agent.dm_room_id.unwrap_or(ctx.room);
-        let verified_requester = ctx.app.talk().verified_sender(home_room);
+        let origin_room = ctx.room;
+        let verified_requester = ctx.app.talk().verified_sender(origin_room).or_else(|| {
+            agent
+                .dm_room_id
+                .and_then(|dm| ctx.app.talk().verified_sender(dm))
+        });
         let made = ctx
             .app
             .tasks()
             .create_in_room(RoomTask {
-                room: home_room,
+                room: origin_room,
+                agent_id: Some(agent.id.as_str().to_owned()),
                 agent: agent.name.clone(),
                 title: args.title,
                 brief: args.brief,
@@ -131,10 +149,16 @@ impl Tool for AgentTaskCreate {
                 project: agent.project,
             })
             .await?;
-        Ok(ToolOutput::text(format!(
-            "{} created. A worker starts on it within a minute.",
-            made.key()
-        )))
+        let msg = match ctx.app.tasks().workers().kickoff(made.id).await {
+            crate::services::tasks::KickoffOutcome::Started
+            | crate::services::tasks::KickoffOutcome::AlreadyRunning => {
+                format!("{} created and started on its runner.", made.key())
+            }
+            crate::services::tasks::KickoffOutcome::Deferred(idle) => {
+                format!("{} created, not yet running: {}", made.key(), idle.message)
+            }
+        };
+        Ok(ToolOutput::text(msg))
     }
 }
 

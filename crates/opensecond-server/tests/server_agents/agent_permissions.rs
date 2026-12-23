@@ -5,14 +5,12 @@ use opensecond_api::agent_permissions::{AgentPermissionMode, AgentPermissions};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::mcp::SERVER_NAME;
 use opensecond_api::paths;
-use opensecond_server::app::{Dependencies, WorkerSetup};
+use opensecond_server::app::Dependencies;
 use opensecond_server::config::AuthMode;
-use opensecond_server::services::workers::WorkerRuntime;
 use serde_json::json;
 
 use crate::common::{Call, TestApp};
 use crate::fake_cli::{FakeCli, agent, config, init, is_user, result};
-use crate::worker_common::{answering_cli, assistant_task, until_ended, worker_config};
 
 fn echoing() -> std::sync::Arc<FakeCli> {
     FakeCli::new(|launch, line| {
@@ -260,93 +258,6 @@ async fn claude_sessions_restart_with_updated_permission_flags_when_mode_changes
     assert_eq!(launches[2].flag("--permission-mode"), Some("dontAsk"));
     assert_eq!(
         launches[2].flag("--allowedTools"),
-        Some(format!("mcp__{SERVER_NAME}__*").as_str())
-    );
-}
-
-#[tokio::test]
-async fn workers_respect_persisted_modes_and_operator_override() {
-    let cli = answering_cli("Done.");
-    let spawner = std::sync::Arc::clone(&cli);
-    let app = TestApp::with_dependencies(AuthMode::Enforce, move |deps, _| Dependencies {
-        worker_setup: WorkerSetup {
-            runtime: Some(WorkerRuntime {
-                spawner,
-                config: worker_config(),
-            }),
-            ..WorkerSetup::default()
-        },
-        ..deps
-    })
-    .await;
-    let session = app.sign_in().await;
-
-    app.call(
-        Call::put(paths::AGENT_PERMISSIONS)
-            .token(&session)
-            .json(&json!({ "mode": "web_and_tools" })),
-    )
-    .await;
-    let web_task = assistant_task(&app, "research the topic", false).await;
-    app.state.tasks().start_worker(web_task).await.unwrap();
-    until_ended(&app, web_task).await;
-
-    app.call(
-        Call::put(paths::AGENT_PERMISSIONS)
-            .token(&session)
-            .json(&json!({ "mode": "strict" })),
-    )
-    .await;
-    let strict_task = assistant_task(&app, "strict task", false).await;
-    app.state.tasks().start_worker(strict_task).await.unwrap();
-    until_ended(&app, strict_task).await;
-
-    let launches = cli.launches();
-    assert_eq!(launches.len(), 2);
-    assert_eq!(launches[0].flag("--permission-mode"), Some("dontAsk"));
-    assert_eq!(
-        launches[0].flag("--allowedTools"),
-        Some(format!("mcp__{SERVER_NAME}__*,WebSearch,WebFetch").as_str())
-    );
-    assert_eq!(launches[1].flag("--permission-mode"), Some("dontAsk"));
-    assert_eq!(
-        launches[1].flag("--allowedTools"),
-        Some(format!("mcp__{SERVER_NAME}__*").as_str())
-    );
-
-    // Operator override on WorkerConfig still overrides persisted mode.
-    let cli_override = answering_cli("Done.");
-    let spawner_override = std::sync::Arc::clone(&cli_override);
-    let override_app = TestApp::with_dependencies(AuthMode::Enforce, move |deps, _| {
-        let mut cfg = worker_config();
-        cfg.permission_mode = Some("dontAsk".to_owned());
-        Dependencies {
-            agent_permission_override: Some("dontAsk".to_owned()),
-            worker_setup: WorkerSetup {
-                runtime: Some(WorkerRuntime {
-                    spawner: spawner_override,
-                    config: cfg,
-                }),
-                ..WorkerSetup::default()
-            },
-            ..deps
-        }
-    })
-    .await;
-    let override_task = assistant_task(&override_app, "overridden task", false).await;
-    override_app
-        .state
-        .tasks()
-        .start_worker(override_task)
-        .await
-        .unwrap();
-    until_ended(&override_app, override_task).await;
-    assert_eq!(
-        cli_override.launches()[0].flag("--permission-mode"),
-        Some("dontAsk")
-    );
-    assert_eq!(
-        cli_override.launches()[0].flag("--allowedTools"),
         Some(format!("mcp__{SERVER_NAME}__*").as_str())
     );
 }

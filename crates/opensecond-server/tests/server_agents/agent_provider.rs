@@ -22,18 +22,16 @@ use opensecond_api::setup::{SetupItemId, SetupPage, SetupState};
 use opensecond_core::RoomId;
 use opensecond_core::session::Session;
 use opensecond_db::Database;
-use opensecond_server::app::{Dependencies, WorkerSetup};
+use opensecond_server::app::Dependencies;
 use opensecond_server::services::agent_provider::{
     ClaudeCliProbe, ClaudeProbeRequest, HttpProviderApi, OLLAMA_TOKEN, ProviderStore,
 };
 use opensecond_server::services::claude::judge::CliJudge;
-use opensecond_server::services::claude::worker::{WorkerConfig, WorkerLaunch};
 use opensecond_server::services::claude::{ClaudeAssistant, Launch};
 use opensecond_server::services::guard::Judge as _;
 use opensecond_server::services::messaging::secrets::Secrets;
 use opensecond_server::services::messaging::web::WebClient;
 use opensecond_server::services::talk::Assistant;
-use opensecond_server::services::workers::WorkerRuntime;
 use serde_json::{Value, json};
 
 use crate::common::{Answer, Call, TestApp, http_client};
@@ -186,10 +184,6 @@ pub(crate) fn store_of(dir: &std::path::Path, db: &Database) -> ProviderStore {
 /// `stand` (Anthropic's API there too).
 async fn app_on(stand: &str, cli: &Arc<FakeCli>, accounts: &[(&str, &str)]) -> TestApp {
     let settings = config(accounts);
-    let worker = WorkerConfig {
-        accounts: settings.accounts.clone(),
-        ..crate::worker_common::worker_config()
-    };
     let cli = Arc::clone(cli);
     let stand = stand.to_owned();
     TestApp::with_agent_and(
@@ -201,13 +195,7 @@ async fn app_on(stand: &str, cli: &Arc<FakeCli>, accounts: &[(&str, &str)]) -> T
         },
         move |dependencies, _| Dependencies {
             provider_api: Arc::new(HttpProviderApi::new(WebClient::new(http_client()), &stand)),
-            worker_setup: WorkerSetup {
-                runtime: Some(WorkerRuntime {
-                    spawner: FakeCli::new(|_, _| Vec::new()),
-                    config: worker,
-                }),
-                ..WorkerSetup::default()
-            },
+            agent_configured: true,
             ..dependencies
         },
     )
@@ -471,41 +459,6 @@ async fn workers_and_the_guard_s_judge_run_on_the_saved_provider_too() {
     assert_eq!(put(&app, &session, &body).await.status, 200);
     let db = Database::connect(&app.url).await.unwrap();
     let store = store_of(app.dir(), &db);
-
-    let worker = WorkerConfig {
-        provider: Some(store.clone()),
-        ..crate::worker_common::worker_config()
-    };
-    let provider = worker.session_provider().await.unwrap();
-    let run = WorkerLaunch {
-        brief: "Do it".to_owned(),
-        resume: None,
-        ultra: true,
-        deny_outward: true,
-        model: Some("claude-haiku-5-5".to_owned()),
-        folder: app.dir().join("task-1"),
-        account: None,
-        agent: None,
-        fence_token: None,
-        swarm_budget: None,
-    };
-    let launch = worker.launch(&run, "worker-token", provider.as_ref());
-    assert_eq!(launch.var("ANTHROPIC_BASE_URL"), Some(base.as_str()));
-    assert_eq!(launch.var("ANTHROPIC_AUTH_TOKEN"), Some(TOKEN));
-    assert_eq!(launch.var("ANTHROPIC_MODEL"), Some("z-ai/glm-5"));
-    assert_eq!(
-        launch.flag("--model"),
-        None,
-        "a task's Claude model isn't sent elsewhere"
-    );
-    assert_eq!(launch.var("OPENSECOND_MCP_TOKEN"), Some("worker-token"));
-    assert_stripped_and_off_the_command_line(&launch, TOKEN);
-    // A worker on a configured account runs on that account's login.
-    let on_account = WorkerConfig {
-        accounts: config(&[("work", "/cfg/work")]).accounts,
-        ..worker
-    };
-    assert_eq!(on_account.session_provider().await.unwrap(), None);
 
     let judging = FakeCli::new(|_, line| {
         if is_user(line) {
@@ -1119,10 +1072,6 @@ pub(crate) async fn claude_cli_status_probes_all_states_and_overrides() {
     let probe = FakeClaudeProbe::new(claude_status(ClaudeCliState::NotInstalled));
     let cli = echoing();
     let settings = config(&[]);
-    let worker = WorkerConfig {
-        accounts: settings.accounts.clone(),
-        ..crate::worker_common::worker_config()
-    };
     let cli_clone = Arc::clone(&cli);
     let probe_arc: Arc<dyn ClaudeCliProbe> = Arc::new(probe.clone());
     let app = TestApp::with_agent_and(
@@ -1134,13 +1083,7 @@ pub(crate) async fn claude_cli_status_probes_all_states_and_overrides() {
         },
         move |dependencies, _| Dependencies {
             claude_probe: probe_arc,
-            worker_setup: WorkerSetup {
-                runtime: Some(WorkerRuntime {
-                    spawner: FakeCli::new(|_, _| Vec::new()),
-                    config: worker,
-                }),
-                ..WorkerSetup::default()
-            },
+            agent_configured: true,
             ..dependencies
         },
     )

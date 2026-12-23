@@ -67,7 +67,15 @@ pub(crate) fn needs_count(
 ) -> NeedsCount {
     let rows: Vec<&WorkRow> = working
         .iter()
-        .filter(|r| r.needs_you() && waits(r, issues))
+        .filter(|r| {
+            (r.needs_you() && waits(r, issues))
+                || r.task.is_some_and(|tid| {
+                    issues
+                        .iter()
+                        .find(|i| i.id == tid)
+                        .is_some_and(super::working::is_actionable_failure)
+                })
+        })
         .collect();
     // A row standing for another row's ask is the same ask twice.
     let copy = |row: &WorkRow| {

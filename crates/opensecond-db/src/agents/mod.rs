@@ -291,6 +291,14 @@ impl AgentStore {
             return Err(AgentStoreError::NoAgent(id.clone()));
         };
         if let Some(existing) = row.dm_room_id {
+            if let Some(dm_room) = room::Entity::find_by_id(existing).one(&txn).await?
+                && dm_room.space_id != row.home_space
+            {
+                let mut room_active: room::ActiveModel = dm_room.into();
+                room_active.space_id = Set(row.home_space);
+                room_active.update(&txn).await?;
+                txn.commit().await?;
+            }
             return Ok((RoomId::new(existing), false));
         }
         let inserted = room::ActiveModel {

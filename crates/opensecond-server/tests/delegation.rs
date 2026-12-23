@@ -683,14 +683,23 @@ async fn six_concurrent_sibling_completions_emit_exactly_one_rollup() {
         .await
         .unwrap()
         .messages;
-    assert_eq!(messages.len(), 1);
+    let handoffs: Vec<_> = messages
+        .iter()
+        .filter(|m| m.text.contains('\u{2192}'))
+        .collect();
+    let rollups: Vec<_> = messages
+        .iter()
+        .filter(|m| !m.text.contains('\u{2192}'))
+        .collect();
+    assert_eq!(handoffs.len(), 6, "one quiet handoff line per child");
+    assert_eq!(rollups.len(), 1);
     let blocks = db
         .message_blocks()
-        .of_messages(&[messages[0].id])
+        .of_messages(&[rollups[0].id])
         .await
         .unwrap();
     assert_eq!(blocks.len(), 1);
-    assert_eq!(blocks[&messages[0].id][0].kind, "delegation_group");
+    assert_eq!(blocks[&rollups[0].id][0].kind, "delegation_group");
 }
 
 // 5. Crash between rollup_claimed_at commit and parent wake heals cleanly on sweep_recovery.
@@ -872,7 +881,17 @@ async fn on_each_terminal_emits_exactly_once_per_child() {
         .await
         .unwrap()
         .messages;
-    assert_eq!(messages.len(), 2);
+    let handoffs = messages
+        .iter()
+        .filter(|m| m.text.contains('\u{2192}'))
+        .count();
+    let terminals = messages
+        .iter()
+        .filter(|m| !m.text.contains('\u{2192}'))
+        .count();
+    assert_eq!(handoffs, 2, "one quiet handoff line per child");
+    assert_eq!(terminals, 2);
+    assert_eq!(messages.len(), 4);
 }
 
 // 7. Agent MCP allow_reentry returns 403 human_owner_required, External->Internal returns 403,

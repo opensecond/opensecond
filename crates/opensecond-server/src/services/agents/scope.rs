@@ -130,14 +130,18 @@ impl AgentRoots {
             tracing::warn!(agent = %agent.id, %error, "an agent's folder couldn't be made");
         }
         let mut roots = vec![folder];
+        let mut seen_tasks = std::collections::BTreeSet::new();
+        for task in self.tasks.of_assignee(&agent.id, ROOT_TASKS).await? {
+            if seen_tasks.insert(task.id) {
+                roots.push(self.work_dir.join(task.key()));
+            }
+        }
         if let Some(dm_room) = agent.dm_room_id {
-            roots.extend(
-                self.tasks
-                    .in_room(dm_room, ROOT_TASKS)
-                    .await?
-                    .iter()
-                    .map(|task| self.work_dir.join(task.key())),
-            );
+            for task in self.tasks.in_room(dm_room, ROOT_TASKS).await? {
+                if seen_tasks.insert(task.id) {
+                    roots.push(self.work_dir.join(task.key()));
+                }
+            }
         }
         Ok(roots)
     }

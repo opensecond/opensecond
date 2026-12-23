@@ -54,6 +54,7 @@ mod shape;
 pub mod stale;
 mod stalls;
 mod views;
+pub mod working;
 
 pub use asks::{AskInput, MessageFile};
 pub use changes::{FindingsItem, ProgressItem, QuickAdd, reply_posts};
@@ -65,6 +66,7 @@ pub use rooms::RoomTask;
 pub use session_tasks::{SessionMove, SessionMoveError, SessionTask};
 pub use sessions::SessionTurn;
 pub use stale::{StaleReport, StaleRun, StaleRuns, Workers};
+pub use stalls::START_DEADLINE_SWEEP_EVERY;
 
 /// `GET /api/tasks`'s query, read leniently: every value is
 /// text, and one that isn't what it should be narrows nothing.
@@ -224,9 +226,19 @@ pub trait TaskWorkers: fmt::Debug + Send + Sync {
     ) -> BoxFuture<'a, Option<api::task_live::TaskIdle>> {
         Box::pin(async { None })
     }
-    /// Whether this implementation is [`NoWorkers`].
-    fn is_noop(&self) -> bool {
-        false
+    /// Latest hard placement or dispatch failure recorded for `task`, if any.
+    fn failure_of(
+        &self,
+        _task: TaskId,
+    ) -> Option<opensecond_core::task::lifecycle::TaskFailureCause> {
+        None
+    }
+    /// Records a hard placement, dispatch, or start-deadline failure for `task`.
+    fn record_failure(
+        &self,
+        _task: TaskId,
+        _cause: opensecond_core::task::lifecycle::TaskFailureCause,
+    ) {
     }
 }
 
@@ -307,10 +319,6 @@ impl TaskWorkers for NoWorkers {
                 message: "No agent CLI is configured on this server yet. Open Setup to configure Claude or a model provider.".to_owned(),
             })
         })
-    }
-
-    fn is_noop(&self) -> bool {
-        true
     }
 }
 
@@ -1269,11 +1277,24 @@ impl TaskService {
                     send: inputs.sends.get(&t.id.get().to_string()).map(send_to_api),
                     plan: plans.remove(&t.id),
                     thread_room: inputs.thread_rooms.get(&t.id).map(|r| room_to_api(r.id)),
-                    agent: inputs
-                        .made_in
-                        .get(&t.id)
-                        .and_then(|room| inputs.agent_rooms.get(room))
-                        .cloned(),
+                    agent: t
+                        .assignee_agent_id
+                        .as_ref()
+                        .filter(|id| !id.is_main())
+                        .and_then(|id| {
+                            inputs
+                                .all_agents
+                                .iter()
+                                .find(|a| a.id == *id)
+                                .map(|a| a.name.clone())
+                        })
+                        .or_else(|| {
+                            inputs
+                                .made_in
+                                .get(&t.id)
+                                .and_then(|room| inputs.agent_rooms.get(room))
+                                .cloned()
+                        }),
                 },
             );
             self.enrich_issue_live(t, &mut issue, &inputs.active_watches)
@@ -2789,10 +2810,12 @@ impl TaskService {
     /// [`TaskError`].
     pub async fn stop_worker(&self, id: TaskId) -> Result<(), TaskError> {
         let task = self.task(id).await?;
+        let should_stop =
+            task.worker.is_some() || task.status == Status::Working || self.workers.is_starting(id);
+        if should_stop && let Err(error) = self.workers.stop(id).await {
+            tracing::warn!(%error, task = id.get(), "the worker didn't stop; gone already?");
+        }
         if let Some(unit) = task.worker.as_deref() {
-            if let Err(error) = self.workers.stop(id).await {
-                tracing::warn!(%error, task = id.get(), "the worker didn't stop; gone already?");
-            }
             self.worker_ended(unit).await?;
         }
         if task.status == Status::Working {

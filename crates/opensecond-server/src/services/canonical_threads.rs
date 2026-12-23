@@ -550,9 +550,10 @@ impl CanonicalThreadService {
             .or_else(|| room.task.and_then(|tid| ctx.sessions_by_task.get(&tid)));
         let live_now = self.app.live().now(room.id);
         let room_busy = live_now.is_some()
+            || linked_session.is_some_and(|s| s.status == "running")
             || room
                 .task
-                .is_some_and(|tid| self.app.workers().is_running(tid));
+                .is_some_and(|tid| self.app.tasks().workers().is_starting(tid));
         let has_tool_step = has_active_tool_step(live_now.as_ref());
         let room_doing = live_now.as_ref().and_then(|l| l.doing.as_deref());
         let has_pending_approval = room
