@@ -285,8 +285,8 @@ impl Tool for FocusSet {
 
     fn description(&self) -> &'static str {
         "Add a watch item (no id: title and line) or update one (id; fields left out stay). A watch \
-         item is anything you keep an eye on behind the scenes; the user's projects and their tasks \
-         are project_set and task_create, not this. line: where it stands now. next: its next \
+         item is anything you keep an eye on behind the scenes; the user's projects and threads \
+         are project_set and thread_open, not this. line: where it stands now. next: its next \
          step. goal: the goal id it serves. section: needs_you, moving, personal, quiet. \
          parked_until: the date the user parks it until (null brings it back), with parked_why. \
          tags: 1-3 chips. links: what it ties to. happened: a short timeline line. pinned: only \

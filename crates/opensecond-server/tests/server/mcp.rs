@@ -468,3 +468,303 @@ pub(crate) async fn mcp_room_enforces_disabled_agent_and_stale_fence() {
         .await;
     assert_eq!(conflict.status, 409, "{}", conflict.text);
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies standard/flat catalogs and executes all 18 demoted aliases directly and via use_tool"
+)]
+async fn slimmed_room_tools_demotes_legacy_aliases_and_keeps_direct_and_use_tool_execution() {
+    use opensecond_server::mcp::flat::{FLAT_HEADER, MORE_TOOLS, USE_TOOL};
+
+    const DEMOTED: [&str; 18] = [
+        "agent_dm",
+        "propose_task",
+        "session_move",
+        "session_read",
+        "session_send",
+        "session_send_file",
+        "session_stop",
+        "task",
+        "task_ask",
+        "task_create",
+        "task_done",
+        "task_findings",
+        "task_note",
+        "task_progress",
+        "task_stop",
+        "task_update",
+        "task_work",
+        "tasks",
+    ];
+    const KEPT_EAGER: [&str; 28] = [
+        "thread_open",
+        "thread_reply",
+        "thread_ask",
+        "thread_update",
+        "thread_read",
+        "thread_list",
+        "thread_propose",
+        "thread_assign",
+        "thread_delegate",
+        "projects",
+        "project_set",
+        "area_set",
+        "goal_set",
+        "room_send",
+        "rooms",
+        "threads",
+        "thread_start",
+        "thread_send",
+        "follow",
+        "watch",
+        "watch_note",
+        "stop_watch",
+        "plan_set",
+        "plan_step",
+        "plan_read",
+        "send_file",
+        "machines",
+        "assistant_account",
+    ];
+
+    let app = TestApp::with_dependencies(
+        opensecond_server::config::AuthMode::Enforce,
+        |dependencies, _| opensecond_server::app::Dependencies {
+            task_plans: true,
+            ..dependencies
+        },
+    )
+    .await;
+    let std_list: ToolsList = serde_json::from_value(
+        app.rpc("tools/list", json!({}))
+            .await
+            .read_as::<RpcResponse>()
+            .result
+            .unwrap(),
+    )
+    .unwrap();
+    let std_names: Vec<&str> = std_list.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(
+        std_names.iter().filter(|&&n| n == MORE_TOOLS).count(),
+        1,
+        "expected exactly one more_tools in standard mode"
+    );
+    assert_eq!(
+        std_names.iter().filter(|&&n| n == USE_TOOL).count(),
+        1,
+        "expected exactly one use_tool in standard mode"
+    );
+    let std_more_desc = std_list
+        .tools
+        .iter()
+        .find(|t| t.name == MORE_TOOLS)
+        .unwrap()
+        .description
+        .as_str();
+    for demoted in DEMOTED {
+        assert!(!std_names.contains(&demoted), "{demoted} leaked eagerly");
+        assert!(
+            std_more_desc.contains(demoted),
+            "{demoted} missing from more_tools description"
+        );
+    }
+    for kept in KEPT_EAGER {
+        assert!(std_names.contains(&kept), "{kept} missing from eager list");
+    }
+
+    // Flat mode emits a single more_tools / use_tool pair covering both deferred and overflow tools.
+    let token = app.issue_room_token(RoomId::MAIN).await;
+    let bearer = format!("Bearer {}", token.as_str());
+    let flat_list_resp = app
+        .call(
+            Call::post(MCP)
+                .header("authorization", &bearer)
+                .header(FLAT_HEADER, "flat")
+                .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} })),
+        )
+        .await;
+    assert_eq!(flat_list_resp.status, 200, "{}", flat_list_resp.text);
+    let flat_list: ToolsList =
+        serde_json::from_value(flat_list_resp.read_as::<RpcResponse>().result.unwrap()).unwrap();
+    let flat_names: Vec<&str> = flat_list.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(flat_names.iter().filter(|&&n| n == MORE_TOOLS).count(), 1);
+    assert_eq!(flat_names.iter().filter(|&&n| n == USE_TOOL).count(), 1);
+    let flat_more_desc = flat_list
+        .tools
+        .iter()
+        .find(|t| t.name == MORE_TOOLS)
+        .unwrap()
+        .description
+        .as_str();
+    for demoted in DEMOTED {
+        assert!(!flat_names.contains(&demoted), "flat leaked {demoted}");
+        assert!(
+            flat_more_desc.contains(demoted),
+            "flat more_tools missing {demoted}"
+        );
+    }
+
+    // `more_tools` describes every demoted alias in standard mode and flattens schemas in flat mode.
+    for demoted in DEMOTED {
+        let info = app.call_tool(MORE_TOOLS, json!({ "name": demoted })).await;
+        assert_ne!(info.is_error, Some(true), "{demoted}: {info:?}");
+        assert!(
+            text(&info).starts_with(&format!("{demoted}: "))
+                && text(&info).contains("Arguments (JSON schema): "),
+            "{demoted}: {}",
+            text(&info)
+        );
+    }
+    let flat_ask = app
+        .call(
+            Call::post(MCP)
+                .header("authorization", &bearer)
+                .header(FLAT_HEADER, "flat")
+                .json(&json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": { "name": MORE_TOOLS, "arguments": { "name": "task_ask" } }
+                })),
+        )
+        .await;
+    let flat_ask_res: opensecond_api::mcp::CallToolResult =
+        serde_json::from_value(flat_ask.read_as::<RpcResponse>().result.unwrap()).unwrap();
+    let flat_schema = text(&flat_ask_res);
+    assert!(
+        !flat_schema.contains("\"$ref\"")
+            && !flat_schema.contains("\"$defs\"")
+            && !flat_schema.contains("\"oneOf\"")
+            && !flat_schema.contains("\"anyOf\""),
+        "flat more_tools schema was not flattened: {flat_schema}"
+    );
+
+    // Execute every single demoted alias both directly and through `use_tool`.
+    let created_direct = app
+        .call_tool(
+            "task_create",
+            json!({ "title": "Direct legacy", "owner": "assistant" }),
+        )
+        .await;
+    assert_ne!(created_direct.is_error, Some(true), "{created_direct:?}");
+    let created_via_use = app
+        .call_tool(
+            USE_TOOL,
+            json!({
+                "name": "task_create",
+                "arguments": { "title": "UseTool legacy", "owner": "assistant" }
+            }),
+        )
+        .await;
+    assert_ne!(created_via_use.is_error, Some(true), "{created_via_use:?}");
+
+    let calls: [(&str, Value, bool); 17] = [
+        ("tasks", json!({}), true),
+        ("task", json!({ "id": 1 }), true),
+        (
+            "task_update",
+            json!({ "id": 1, "title": "Direct legacy v2" }),
+            true,
+        ),
+        (
+            "task_progress",
+            json!({ "parent_id": 1, "items": [{ "title": "Step A", "progress": 1, "total": 2 }] }),
+            true,
+        ),
+        ("task_note", json!({ "id": 1, "text": "Legacy note" }), true),
+        (
+            "task_ask",
+            json!({ "id": 1, "action": "Pick one", "question": "Proceed?", "options": ["Yes", "No"] }),
+            true,
+        ),
+        (
+            "task_findings",
+            json!({ "scan_id": 1, "items": [{ "title": "Finding 1" }] }),
+            true,
+        ),
+        ("task_work", json!({ "id": 2 }), true),
+        ("task_stop", json!({ "id": 2 }), true),
+        (
+            "task_done",
+            json!({ "id": 1, "summary": "Completed legacy test" }),
+            true,
+        ),
+        (
+            "propose_task",
+            json!({ "title": "Legacy proposal", "summary": "Offer a follow-up." }),
+            true,
+        ),
+        ("session_read", json!({ "thread": "r-deadbeef" }), true),
+        (
+            "session_send",
+            json!({ "thread": "r-deadbeef", "message": "hi" }),
+            true,
+        ),
+        (
+            "session_send_file",
+            json!({ "thread": "r-deadbeef", "path": "/tmp/missing.txt" }),
+            true,
+        ),
+        ("session_stop", json!({ "thread": "r-deadbeef" }), true),
+        (
+            "session_move",
+            json!({ "thread": "r-deadbeef", "task_id": 2 }),
+            true,
+        ),
+        ("agent_dm", json!({ "agent": "main" }), false),
+    ];
+    for (name, args, expect_ok) in calls {
+        let direct = app.call_tool(name, args.clone()).await;
+        let via_use = app
+            .call_tool(USE_TOOL, json!({ "name": name, "arguments": args }))
+            .await;
+        for (mode, res) in [("direct", &direct), ("use_tool", &via_use)] {
+            assert!(
+                !text(res).contains("not found"),
+                "{name} ({mode}) returned not found: {res:?}"
+            );
+            if expect_ok {
+                assert_ne!(res.is_error, Some(true), "{name} ({mode}): {res:?}");
+            } else {
+                assert_eq!(res.is_error, Some(true), "{name} ({mode}): {res:?}");
+                assert!(
+                    text(res).contains("use_thread_delegate"),
+                    "{name} ({mode}): {res:?}"
+                );
+            }
+        }
+    }
+
+    // `use_tool` rejects recursion and non-object arguments in standard and flat modes.
+    for bad in [
+        json!({ "name": USE_TOOL, "arguments": { "name": "tasks" } }),
+        json!({ "name": MORE_TOOLS, "arguments": { "name": "tasks" } }),
+        json!({ "name": "tasks", "arguments": "not-an-object" }),
+        json!({ "name": "" }),
+    ] {
+        let std_bad = app.call_tool(USE_TOOL, bad.clone()).await;
+        assert_eq!(std_bad.is_error, Some(true), "std bad={bad}: {std_bad:?}");
+        let flat_bad = app
+            .call(
+                Call::post(MCP)
+                    .header("authorization", &bearer)
+                    .header(FLAT_HEADER, "flat")
+                    .json(&json!({
+                        "jsonrpc": "2.0",
+                        "id": 3,
+                        "method": "tools/call",
+                        "params": { "name": USE_TOOL, "arguments": bad }
+                    })),
+            )
+            .await;
+        assert_eq!(flat_bad.status, 200, "{}", flat_bad.text);
+        let flat_bad_res: opensecond_api::mcp::CallToolResult =
+            serde_json::from_value(flat_bad.read_as::<RpcResponse>().result.unwrap()).unwrap();
+        assert_eq!(
+            flat_bad_res.is_error,
+            Some(true),
+            "flat bad={bad}: {flat_bad_res:?}"
+        );
+    }
+}

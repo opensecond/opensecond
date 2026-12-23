@@ -53,9 +53,11 @@ mod ultra;
 mod wake;
 mod workers;
 
-/// The tools a room's agent session gets, in the order `tools/list` gives them.
+/// The tools a room's agent session gets: canonical tools eagerly in `tools/list`, plus legacy
+/// aliases and fail-closed stubs behind `more_tools` / `use_tool` so existing prompts and callers
+/// remain 100% compatible without inflating every turn's prompt schema.
 pub(crate) fn room_tools() -> ToolSet {
-    let tools = vec![
+    let eager = vec![
         tool(thread_ops::ThreadOpen),
         tool(thread_ops::ThreadReply),
         tool(thread_ops::ThreadAsk),
@@ -65,22 +67,10 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(thread_ops::ThreadPropose),
         tool(thread_ops::ThreadAssign),
         tool(delegation::ThreadDelegate),
-        tool(agents::AgentDm),
         tool(secret_links::SecretLink),
         tool(threads::Threads),
         tool(threads::ThreadSend),
         tool(threads::Follow),
-        tool(tasks::Tasks),
-        tool(tasks::TaskTool),
-        tool(tasks::TaskCreate),
-        tool(tasks::TaskUpdate),
-        tool(tasks::TaskProgress),
-        tool(tasks::TaskNote),
-        tool(tasks::TaskAsk),
-        tool(tasks::TaskFindings),
-        tool(tasks::TaskDone),
-        tool(tasks::TaskWork),
-        tool(tasks::TaskStop),
         tool(tasks::Projects),
         tool(tasks::ProjectSet),
         tool(tasks::AreaSet),
@@ -103,7 +93,6 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(wake::ListCheckins),
         tool(wake::CancelCheckin),
         tool(files::SendFile),
-        tool(proposals::ProposeTask),
         tool(suggested_replies::SuggestReplies),
         tool(alerts::TellOwner),
         tool(rooms::RoomSend),
@@ -130,11 +119,6 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(learning::LessonDrop),
         tool(learning::TrialDropTool),
         tool(runners::ThreadStart),
-        tool(runners::SessionRead),
-        tool(runners::SessionSend),
-        tool(runners::SessionSendFile),
-        tool(runners::SessionStop),
-        tool(runners::SessionMove),
         tool(runners::Machines),
         tool(runners::AssistantAccount),
         tool(health_data::Health),
@@ -147,7 +131,27 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(agents::AgentThread),
         tool(agents::Agents),
     ];
-    ToolSet::new(tools)
+    let lazy = vec![
+        tool(agents::AgentDm),
+        tool(tasks::Tasks),
+        tool(tasks::TaskTool),
+        tool(tasks::TaskCreate),
+        tool(tasks::TaskUpdate),
+        tool(tasks::TaskProgress),
+        tool(tasks::TaskNote),
+        tool(tasks::TaskAsk),
+        tool(tasks::TaskFindings),
+        tool(tasks::TaskDone),
+        tool(tasks::TaskWork),
+        tool(tasks::TaskStop),
+        tool(proposals::ProposeTask),
+        tool(runners::SessionRead),
+        tool(runners::SessionSend),
+        tool(runners::SessionSendFile),
+        tool(runners::SessionStop),
+        tool(runners::SessionMove),
+    ];
+    ToolSet::with_lazy(eager, lazy)
 }
 
 /// The room tools a worker reads with: what the owner's facts, plan and tasks say, nothing that
@@ -174,7 +178,7 @@ const WORKER_READS: [&str; 13] = [
 /// messaging read tools) are attached by [`crate::plugins::ToolRegistry::worker_tools`].
 pub(crate) fn worker_tools(ultra: bool) -> ToolSet {
     let mut tools: Vec<Box<dyn AnyTool>> = room_tools()
-        .tools
+        .into_all_tools()
         .into_iter()
         .filter(|t| WORKER_READS.contains(&t.name()))
         .collect();
@@ -227,7 +231,7 @@ const FAMILY_TOOLS: [&str; 9] = [
 pub(crate) fn family_tools() -> ToolSet {
     ToolSet::new(
         room_tools()
-            .tools
+            .into_all_tools()
             .into_iter()
             .filter(|t| FAMILY_TOOLS.contains(&t.name()))
             .collect(),
@@ -237,24 +241,28 @@ pub(crate) fn family_tools() -> ToolSet {
 /// The room tools the runners' sessions get with the runner sessions' token: the task in full
 /// and its plan.
 const RUNNER_ROOM_TOOLS: [&str; 8] = [
-    "thread_read",
     "thread_reply",
     "thread_ask",
     "thread_update",
+    "thread_read",
     "task",
     "plan_set",
     "plan_step",
     "plan_read",
 ];
 
-/// The tools a runner session gets on its own endpoint: [`RUNNER_ROOM_TOOLS`], in the room
-/// tools' order, then its task's note, ask and done, on the task it works on (as the plan tools
-/// find it). Nothing that sends, browses or reaches past tasks.
+/// The tools a runner session gets on its own endpoint: [`RUNNER_ROOM_TOOLS`], in order,
+/// then its task's note, ask and done, on the task it works on (as the plan tools find it).
+/// Nothing that sends, browses or reaches past tasks.
 pub(crate) fn runner_tools() -> ToolSet {
-    let mut tools: Vec<Box<dyn AnyTool>> = room_tools()
-        .tools
-        .into_iter()
-        .filter(|t| RUNNER_ROOM_TOOLS.contains(&t.name()))
+    let mut all = room_tools().into_all_tools();
+    let mut tools: Vec<Box<dyn AnyTool>> = RUNNER_ROOM_TOOLS
+        .iter()
+        .filter_map(|name| {
+            all.iter()
+                .position(|t| t.name() == *name)
+                .map(|index| all.swap_remove(index))
+        })
         .collect();
     tools.extend([
         tool(runner_tasks::RunnerNote),
@@ -524,37 +532,79 @@ fn point_refs_at_defs(value: &mut Value) {
     }
 }
 
-/// The tools one endpoint serves.
+/// The tools one endpoint serves: eager tools advertised in `tools/list`, plus optional lazy
+/// tools kept callable via `tools/call` and progressive disclosure (`more_tools` / `use_tool`).
 #[derive(Debug)]
 pub(crate) struct ToolSet {
     tools: Vec<Box<dyn AnyTool>>,
+    lazy: Vec<Box<dyn AnyTool>>,
 }
 
 impl ToolSet {
     /// These tools; of two with one name, the later one.
     pub(crate) fn new(tools: Vec<Box<dyn AnyTool>>) -> Self {
+        Self::with_lazy(tools, Vec::new())
+    }
+
+    /// Builds a tool set with eager `tools` and deferred `lazy` tools; of duplicates, the later
+    /// entry wins, and any lazy tool matching an eager name is dropped.
+    pub(crate) fn with_lazy(tools: Vec<Box<dyn AnyTool>>, lazy: Vec<Box<dyn AnyTool>>) -> Self {
         let mut set: Vec<Box<dyn AnyTool>> = Vec::with_capacity(tools.len());
         for tool in tools {
             set.retain(|kept| kept.name() != tool.name());
             set.push(tool);
         }
-        Self { tools: set }
+        let mut deferred: Vec<Box<dyn AnyTool>> = Vec::with_capacity(lazy.len());
+        for tool in lazy {
+            if set.iter().any(|kept| kept.name() == tool.name()) {
+                continue;
+            }
+            deferred.retain(|kept| kept.name() != tool.name());
+            deferred.push(tool);
+        }
+        Self {
+            tools: set,
+            lazy: deferred,
+        }
     }
 
-    /// Every tool, in order.
+    /// Every tool (eager then lazy), in order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &dyn AnyTool> {
+        self.tools.iter().chain(self.lazy.iter()).map(AsRef::as_ref)
+    }
+
+    /// Eager tools advertised directly in `tools/list`, in order.
+    pub(crate) fn iter_eager(&self) -> impl Iterator<Item = &dyn AnyTool> {
         self.tools.iter().map(AsRef::as_ref)
     }
 
-    /// The tool called `name`.
+    /// Deferred lazy tools disclosed via `more_tools` and executed via `use_tool` or direct
+    /// `tools/call`, in order.
+    pub(crate) fn iter_lazy(&self) -> impl Iterator<Item = &dyn AnyTool> {
+        self.lazy.iter().map(AsRef::as_ref)
+    }
+
+    /// Whether this set has any deferred lazy tools.
+    pub(crate) fn has_lazy(&self) -> bool {
+        !self.lazy.is_empty()
+    }
+
+    /// Consumes this set into a flat vector containing both eager and lazy tools.
+    pub(crate) fn into_all_tools(mut self) -> Vec<Box<dyn AnyTool>> {
+        self.tools.append(&mut self.lazy);
+        self.tools
+    }
+
+    /// The tool called `name` (eager or lazy).
     pub(crate) fn get(&self, name: &str) -> Option<&dyn AnyTool> {
         self.iter().find(|tool| tool.name() == name)
     }
 
-    /// These tools without the ones called one of `names`.
+    /// These tools (eager and lazy) without the ones called one of `names`.
     #[must_use]
     pub(crate) fn without(mut self, names: &[&str]) -> Self {
         self.tools.retain(|tool| !names.contains(&tool.name()));
+        self.lazy.retain(|tool| !names.contains(&tool.name()));
         self
     }
 
@@ -568,10 +618,12 @@ impl ToolSet {
         self
     }
 
-    /// Appends `extra` tools, replacing any earlier entry with the same name.
+    /// Appends `extra` tools as eager entries, replacing any earlier eager or lazy entry with
+    /// the same name.
     pub(crate) fn extend(&mut self, extra: Vec<Box<dyn AnyTool>>) {
         for tool in extra {
             self.tools.retain(|kept| kept.name() != tool.name());
+            self.lazy.retain(|kept| kept.name() != tool.name());
             self.tools.push(tool);
         }
     }
@@ -739,5 +791,169 @@ mod tests {
             assert!(!tool.description().is_empty(), "{}", tool.name());
             assert_refs_resolve(tool.name(), &schema, &schema);
         }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "verifies eager/lazy snapshot and measures core + full plugin schema budgets"
+    )]
+    fn room_tools_eager_catalog_snapshot_and_schema_budget() {
+        use opensecond_api::mcp::{ToolInfo, ToolsList};
+
+        let to_info = |tool: &dyn AnyTool| ToolInfo {
+            name: tool.name().to_owned(),
+            description: tool.description().to_owned(),
+            input_schema: tool.input_schema(),
+        };
+        let tools = room_tools();
+        let eager: Vec<&str> = tools.iter_eager().map(AnyTool::name).collect();
+        let lazy: Vec<&str> = tools.iter_lazy().map(AnyTool::name).collect();
+        assert_eq!(eager.len(), 72, "unexpected eager count: {eager:?}");
+        assert_eq!(lazy.len(), 18, "unexpected lazy count: {lazy:?}");
+        assert_eq!(tools.iter().count(), 90);
+
+        let mut sorted_lazy = lazy.clone();
+        sorted_lazy.sort_unstable();
+        let mut expected_lazy = vec![
+            "agent_dm",
+            "propose_task",
+            "session_move",
+            "session_read",
+            "session_send",
+            "session_send_file",
+            "session_stop",
+            "task",
+            "task_ask",
+            "task_create",
+            "task_done",
+            "task_findings",
+            "task_note",
+            "task_progress",
+            "task_stop",
+            "task_update",
+            "task_work",
+            "tasks",
+        ];
+        expected_lazy.sort_unstable();
+        assert_eq!(sorted_lazy, expected_lazy);
+        for demoted in &expected_lazy {
+            assert!(
+                !eager.contains(demoted),
+                "{demoted} must stay out of eager room_tools()"
+            );
+            assert!(
+                tools.get(demoted).is_some(),
+                "{demoted} must stay callable via ToolSet::get()"
+            );
+        }
+
+        for required_eager in [
+            "thread_open",
+            "thread_reply",
+            "thread_ask",
+            "thread_update",
+            "thread_read",
+            "thread_list",
+            "thread_propose",
+            "thread_assign",
+            "thread_delegate",
+            "projects",
+            "project_set",
+            "area_set",
+            "goal_set",
+            "room_send",
+            "rooms",
+            "threads",
+            "thread_start",
+            "thread_send",
+            "follow",
+            "watch",
+            "watch_note",
+            "stop_watch",
+            "plan_set",
+            "plan_step",
+            "plan_read",
+            "send_file",
+            "machines",
+            "assistant_account",
+        ] {
+            assert!(
+                eager.contains(&required_eager),
+                "{required_eager} must stay eager in room_tools()"
+            );
+        }
+
+        let before = ToolsList {
+            tools: tools.iter().map(to_info).collect(),
+        };
+        let mut after_list: Vec<ToolInfo> = tools.iter_eager().map(to_info).collect();
+        after_list.push(crate::mcp::flat::more_tools_info(&lazy));
+        after_list.push(crate::mcp::flat::use_tool_info());
+        let after = ToolsList { tools: after_list };
+
+        let before_bytes = serde_json::to_vec(&before).unwrap_or_default().len();
+        let after_bytes = serde_json::to_vec(&after).unwrap_or_default().len();
+        let saved_bytes = before_bytes.saturating_sub(after_bytes);
+        println!(
+            "CORE room_tools() before={} ({} bytes, ~{} tok) after={} ({} eager + 2 meta, {} bytes, ~{} tok) saved={} bytes (~{} tok)",
+            before.tools.len(),
+            before_bytes,
+            before_bytes.div_ceil(4),
+            after.tools.len(),
+            eager.len(),
+            after_bytes,
+            after_bytes.div_ceil(4),
+            saved_bytes,
+            saved_bytes.div_ceil(4),
+        );
+        assert!(
+            after_bytes * 100 <= before_bytes * 75,
+            "expected >=25% byte reduction, got before={before_bytes} after={after_bytes}"
+        );
+
+        let registry = crate::plugins::ToolRegistry::new();
+        for plugin in crate::plugins::builtin_plugins() {
+            let mut registrar = opensecond_plugin_sdk::PluginToolRegistrar::new(plugin.manifest());
+            if plugin.register_tools(&mut registrar).is_ok() {
+                registry
+                    .register_plugin_tools(registrar.into_tools())
+                    .unwrap_or_else(|err| panic!("plugin tool registration failed: {err}"));
+            }
+        }
+        let full = registry.room_tools();
+        let full_lazy: Vec<&str> = full.iter_lazy().map(AnyTool::name).collect();
+        let full_before = ToolsList {
+            tools: full.iter().map(to_info).collect(),
+        };
+        let mut full_after_list: Vec<ToolInfo> = full.iter_eager().map(to_info).collect();
+        full_after_list.push(crate::mcp::flat::more_tools_info(&full_lazy));
+        full_after_list.push(crate::mcp::flat::use_tool_info());
+        let full_after = ToolsList {
+            tools: full_after_list,
+        };
+        let full_before_bytes = serde_json::to_vec(&full_before).unwrap_or_default().len();
+        let full_after_bytes = serde_json::to_vec(&full_after).unwrap_or_default().len();
+        let full_saved = full_before_bytes.saturating_sub(full_after_bytes);
+        println!(
+            "FULL room_tools()+plugins before={} ({} bytes, ~{} tok) after={} ({} eager + 2 meta, {} bytes, ~{} tok) saved={} bytes (~{} tok)",
+            full_before.tools.len(),
+            full_before_bytes,
+            full_before_bytes.div_ceil(4),
+            full_after.tools.len(),
+            full.iter_eager().count(),
+            full_after_bytes,
+            full_after_bytes.div_ceil(4),
+            full_saved,
+            full_saved.div_ceil(4),
+        );
+
+        let without_move = room_tools().without(&[SESSION_MOVE]);
+        assert!(without_move.get(SESSION_MOVE).is_none());
+        assert!(
+            !without_move
+                .iter_lazy()
+                .any(|tool| tool.name() == SESSION_MOVE)
+        );
     }
 }

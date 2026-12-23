@@ -66,6 +66,8 @@ impl ToolRegistry {
                 core_names.insert(t.name().to_owned());
             }
         }
+        core_names.insert(crate::mcp::flat::MORE_TOOLS.to_owned());
+        core_names.insert(crate::mcp::flat::USE_TOOL.to_owned());
         Self {
             core_names,
             state: Arc::default(),

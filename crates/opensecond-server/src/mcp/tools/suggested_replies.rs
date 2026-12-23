@@ -44,7 +44,7 @@ impl Tool for SuggestReplies {
          exact text a tap sends (default: the label). They go out with your reply (call it \
          before you finish; a second call replaces the first) and disappear once the user \
          writes. Nothing else happens: no task, nothing under Needs you. Skip it on NO_REPLY and \
-         on replies that need no answer; use propose_task for work to start in its own thread."
+         on replies that need no answer; use thread_propose for work to start in its own thread."
     }
 
     fn call(

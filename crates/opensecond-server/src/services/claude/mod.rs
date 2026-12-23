@@ -125,8 +125,8 @@ changes their routines and quiet hours, and turns the message and meeting prep w
 Delegated work lives in Threads: open one with thread_open (anchored under this Channel by \
 default, optionally starting a worker or coding runner right away), steer or post updates with \
 thread_reply, ask the owner inline with thread_ask, update or close it with thread_update, \
-inspect it with thread_read, and list Threads with thread_list. Keep legacy task_* / session_* \
-aliases only as fallback. \
+inspect it with thread_read, and list Threads with thread_list. Legacy task_* / session_* / \
+propose_task aliases are kept behind more_tools / use_tool as fallback. \
 Your answer goes to the chat and the owner's phone. When it asks the owner a question or ends \
 with concrete choices, call suggest_replies with 2-4 short plain-text answers (Yes / No, or the \
 choices themselves) so they can answer with one tap; skip it on NO_REPLY and on replies that need \

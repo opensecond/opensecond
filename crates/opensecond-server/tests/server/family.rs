@@ -443,11 +443,13 @@ pub(crate) async fn a_family_room_has_its_own_tools_stays_off_the_owner_s_list_a
     assert_eq!(alert.title(), "From Sam: The door is open");
     assert_eq!(alert.room(), Some(RoomId::MAIN));
     let main = app.rpc("tools/list", json!({})).await.json();
+    let main_tools = main["result"]["tools"].as_array().unwrap();
+    assert!(main_tools.iter().any(|t| t["name"] == "thread_open"));
     assert!(
-        main["result"]["tools"]
-            .as_array()
-            .unwrap()
+        main_tools
             .iter()
-            .any(|t| t["name"] == "task_create")
+            .find(|t| t["name"] == "more_tools")
+            .and_then(|t| t["description"].as_str())
+            .is_some_and(|desc| desc.contains("task_create"))
     );
 }
