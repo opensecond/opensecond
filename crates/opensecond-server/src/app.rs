@@ -183,10 +183,6 @@ pub(crate) struct Inner {
     stopping: CancellationToken,
     mac: MacService,
     backups: BackupService,
-    workspace_transfer: crate::services::workspace_transfer::WorkspaceTransferService,
-    provisioning: crate::services::provisioning::ProvisioningService,
-    cloud_vm: crate::services::cloud_vm::CloudVmService,
-    live_screen: crate::services::live_screen::LiveScreenService,
     builds: BuildService,
     activity: ActivityLog,
     plan: PlanService,
@@ -1172,9 +1168,11 @@ impl AppState {
             worker_sessions
         };
         let cloud_vm =
-            crate::services::cloud_vm::CloudVmService::new(db.settings(), Arc::clone(&clock));
-        execution_gate.add_revoker(Arc::new(cloud_vm.clone()));
-        let live_screen = crate::services::live_screen::LiveScreenService::new(
+            crate::services::cloud_vm::build_cloud_vm_service(db.settings(), Arc::clone(&clock));
+        execution_gate.add_revoker(Arc::new(crate::services::cloud_vm::KernelCloudVmRevoker(
+            cloud_vm.clone(),
+        )));
+        let live_screen = crate::services::live_screen::build_live_screen_service(
             cloud_vm.clone(),
             Arc::clone(&clock),
             Arc::clone(&random),
@@ -1245,27 +1243,29 @@ impl AppState {
             &live_screen,
         );
         let backups = BackupService::new(db.backups(), Arc::clone(&clock), stopping.clone());
-        let workspace_transfer = crate::services::workspace_transfer::WorkspaceTransferService::new(
-            crate::services::workspace_transfer::WorkspaceTransferDeps {
-                backups: db.backups(),
-                settings: db.settings(),
-                paths: crate::services::workspace_transfer::archive::WorkspacePaths::from_locations(
-                    db.backups().file().to_path_buf(),
-                    workspace_secrets_dir,
-                    machine_key_path,
-                ),
-                public_url: workspace_public_url,
-                machine: machine.clone(),
-                clock: Arc::clone(&clock),
-                random: Arc::clone(&random),
-                http: crate::http::shared_client().unwrap_or_default(),
-                stopping: stopping.clone(),
-                relay_domain,
-                directory_url,
-            },
-        );
-        let provisioning = crate::services::provisioning::ProvisioningService::new(
-            crate::services::provisioning::ProvisioningDeps {
+        let (workspace_transfer, workspace_transfer_hooks) =
+            crate::services::workspace_transfer::build_workspace_transfer_service(
+                crate::services::workspace_transfer::KernelWorkspaceTransferParts {
+                    backups: db.backups(),
+                    settings: db.settings(),
+                    paths:
+                        crate::services::workspace_transfer::archive::WorkspacePaths::from_locations(
+                            db.backups().file().to_path_buf(),
+                            workspace_secrets_dir,
+                            machine_key_path,
+                        ),
+                    public_url: workspace_public_url,
+                    machine: machine.clone(),
+                    clock: Arc::clone(&clock),
+                    random: Arc::clone(&random),
+                    http: crate::http::shared_client().unwrap_or_default(),
+                    stopping: stopping.clone(),
+                    relay_domain,
+                    directory_url,
+                },
+            );
+        let provisioning = crate::services::provisioning::build_provisioning_service(
+            crate::services::provisioning::KernelProvisioningParts {
                 settings: db.settings(),
                 workspace_transfer: workspace_transfer.clone(),
                 live: live.clone(),
@@ -1543,6 +1543,25 @@ impl AppState {
         ) {
             plugin.bind_service(connections.clone());
         }
+        if let Some(plugin) = plugins
+            .plugin_as::<opensecond_plugin_workspace_transfer::WorkspaceTransferPlugin>(
+                opensecond_plugin_workspace_transfer::WORKSPACE_TRANSFER_PLUGIN_ID,
+            )
+        {
+            plugin.bind_service(workspace_transfer);
+        }
+        if let Some(plugin) = plugins
+            .plugin_as::<opensecond_plugin_provisioning::ProvisioningPlugin>(
+                opensecond_plugin_provisioning::PROVISIONING_PLUGIN_ID,
+            )
+        {
+            plugin.bind_services(provisioning, cloud_vm);
+        }
+        if let Some(plugin) = plugins.plugin_as::<opensecond_plugin_screen::ScreenPlugin>(
+            opensecond_plugin_screen::SCREEN_PLUGIN_ID,
+        ) {
+            plugin.bind_service(live_screen);
+        }
         let report_log = match briefings {
             Some(plugin) => ReportLog::with_tracker(Arc::clone(&clock), plugin.report_tracker()),
             None => ReportLog::new(Arc::clone(&clock)),
@@ -1593,10 +1612,6 @@ impl AppState {
             stopping,
             mac: mac_service,
             backups,
-            workspace_transfer,
-            provisioning,
-            cloud_vm,
-            live_screen,
             builds,
             activity,
             plan,
@@ -1665,6 +1680,7 @@ impl AppState {
         readiness_reader.bind(Arc::downgrade(&inner));
         onboarding_host.bind(Arc::downgrade(&inner));
         connections_host.bind(Arc::downgrade(&inner));
+        workspace_transfer_hooks.bind(Arc::downgrade(&inner));
         Self { inner }
     }
 
@@ -2126,30 +2142,15 @@ impl AppState {
         &self.inner.backups
     }
 
-    /// Sealed workspace export, atomic restore, primary handover, and migration jobs.
+    /// Live-screen session, single-use token, and `Selkies` signaling service, when enabled.
     #[must_use]
-    pub fn workspace_transfer(
-        &self,
-    ) -> &crate::services::workspace_transfer::WorkspaceTransferService {
-        &self.inner.workspace_transfer
-    }
-
-    /// Self-hosted server provisioning (`DigitalOcean`, Hetzner, generic Linux).
-    #[must_use]
-    pub fn provisioning(&self) -> &crate::services::provisioning::ProvisioningService {
-        &self.inner.provisioning
-    }
-
-    /// Zero-open-ports managed cloud VM lifecycle service.
-    #[must_use]
-    pub fn cloud_vm(&self) -> &crate::services::cloud_vm::CloudVmService {
-        &self.inner.cloud_vm
-    }
-
-    /// Live-screen session, single-use token, and `Selkies` signaling service.
-    #[must_use]
-    pub fn live_screen(&self) -> &crate::services::live_screen::LiveScreenService {
-        &self.inner.live_screen
+    pub fn live_screen(&self) -> Option<&crate::services::live_screen::LiveScreenService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_screen::ScreenPlugin>(
+                opensecond_plugin_screen::SCREEN_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_screen::ScreenPlugin::service)
     }
 
     /// The newest builds of the app.
@@ -2775,8 +2776,12 @@ fn wire_state_versioner(
     runners.use_versioner(versioner.clone());
     runner_links.use_versioner(versioner.clone());
     workers.use_versioner(versioner.clone());
-    cloud_vm.use_versioner(versioner.clone());
-    live_screen.use_versioner(versioner.clone());
+    cloud_vm.use_state_notifier(crate::services::cloud_vm::cloud_vm_state_notifier(
+        versioner.clone(),
+    ));
+    live_screen.use_state_notifier(crate::services::live_screen::live_screen_state_notifier(
+        versioner.clone(),
+    ));
 }
 
 /// Drops a client's request id that is too long or not plain visible ASCII, so the server

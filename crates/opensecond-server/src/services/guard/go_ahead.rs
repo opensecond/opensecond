@@ -169,38 +169,19 @@ pub struct Request {
 }
 
 fn list(steps: &[String]) -> String {
-    steps
-        .iter()
-        .map(|s| format!("\"{s}\""))
-        .collect::<Vec<_>>()
-        .join(", ")
+    rules::format_step_list(steps)
 }
 
 /// A planned job's Go ahead card: its question, action, lines and what each answer does.
 fn plan_card(task: TaskId, job: &str, ok: &[String], at: Timestamp) -> GateWait {
+    let card = rules::build_plan_card(&task.key(), job, ok);
     GateWait {
-        what: job.to_owned(),
+        what: card.what,
         at,
-        question: format!(
-            "The assistant's browser job on {}: {job}. The final steps it will click: {}. OK the whole job?",
-            task.key(),
-            list(ok)
-        ),
-        action: format!("OK the job: {job}").chars().take(90).collect(),
-        brief: vec![
-            format!("Job: {job}").chars().take(160).collect(),
-            format!("Final steps: {}", list(ok))
-                .chars()
-                .take(160)
-                .collect(),
-            "Payments, purchases, passwords and account security still ask you each time"
-                .to_owned(),
-        ],
-        notes: Some(vec![
-            "Every step of this job goes through, in the browser and on your Mac, no card for each"
-                .to_owned(),
-            "Nothing is clicked".to_owned(),
-        ]),
+        question: card.question,
+        action: card.action,
+        brief: card.brief,
+        notes: Some(card.notes),
         draft: None,
     }
 }

@@ -270,6 +270,23 @@ pub fn pre_allowed(app: &str) -> bool {
 /// Minutes the owner's Mac has been idle after which the whole screen starts without asking.
 pub const IDLE_MINUTES: u64 = 5;
 
+/// Seconds after the owner stopped whole-screen access before idle grace applies again.
+pub const SCREEN_STOPPED_COOLDOWN_SECS: f64 = 600.0;
+
+/// Returns the approval line when whole-screen access is allowed purely from Mac idle time,
+/// respecting the post-stop cooldown (`stopped_secs < SCREEN_STOPPED_COOLDOWN_SECS`).
+#[must_use]
+pub fn screen_idle_ok(idle_secs: Option<f64>, stopped_secs: Option<f64>) -> Option<String> {
+    if stopped_secs.is_some_and(|s| s < SCREEN_STOPPED_COOLDOWN_SECS) {
+        return None;
+    }
+    #[expect(clippy::cast_precision_loss, reason = "a few minutes")]
+    let idle_for = (IDLE_MINUTES * 60) as f64;
+    idle_secs
+        .filter(|idle| *idle >= idle_for)
+        .map(|idle| format!("your Mac idle for {} minutes", (idle / 60.0).floor()))
+}
+
 /// Every pattern here compiles.
 #[must_use]
 pub fn patterns_compile() -> bool {
@@ -292,4 +309,24 @@ pub fn patterns_compile() -> bool {
     ]
     .iter()
     .all(|re| re.is_some())
+}
+
+#[cfg(test)]
+mod screen_idle_tests {
+    use super::screen_idle_ok;
+
+    #[test]
+    fn screen_idle_requires_threshold_and_respects_stop_cooldown() {
+        assert_eq!(screen_idle_ok(Some(299.0), None), None);
+        assert_eq!(
+            screen_idle_ok(Some(300.0), None).as_deref(),
+            Some("your Mac idle for 5 minutes")
+        );
+        assert_eq!(screen_idle_ok(Some(900.0), Some(599.0)), None);
+        assert_eq!(
+            screen_idle_ok(Some(900.0), Some(600.0)).as_deref(),
+            Some("your Mac idle for 15 minutes")
+        );
+        assert_eq!(screen_idle_ok(None, None), None);
+    }
 }

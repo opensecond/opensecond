@@ -5,8 +5,9 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::Json;
-use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::body::{Body, Bytes};
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -20,14 +21,104 @@ use opensecond_api::workspace::{
     WorkspaceRestoreResponse,
 };
 use opensecond_core::workspace_transfer::decode_token_b64;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-use crate::app::AppState;
-use crate::error::ApiError;
-use crate::extract::{Invalid, SignedIn, Valid};
-use crate::services::workspace_transfer::WorkspaceTransferError;
+use crate::WorkspaceTransferPluginState;
+use crate::host::ExportAuth;
+use crate::service::{WorkspaceTransferError, WorkspaceTransferService};
 
 const NO_BUFFERING: (&str, &str) = ("x-accel-buffering", "no");
 const PING_INTERVAL_SECS: u64 = 15;
+
+fn refusal(status: StatusCode, error: &str) -> Response {
+    (status, Json(ErrorBody::new(error))).into_response()
+}
+
+fn internal_error() -> Response {
+    refusal(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Something went wrong on the server.",
+    )
+}
+
+fn service_or_500(
+    state: &WorkspaceTransferPluginState,
+) -> Result<&WorkspaceTransferService, Box<Response>> {
+    state.service().ok_or_else(|| {
+        tracing::error!("workspace-transfer plugin route called before service binding");
+        Box::new(internal_error())
+    })
+}
+
+fn fail(err: &WorkspaceTransferError) -> Response {
+    if let WorkspaceTransferError::Internal(why) = err {
+        tracing::error!(error = %why, "workspace transfer request failed");
+        return internal_error();
+    }
+    let status = match err {
+        WorkspaceTransferError::InvalidTicket
+        | WorkspaceTransferError::ExpiredTicket
+        | WorkspaceTransferError::Unauthorized => StatusCode::UNAUTHORIZED,
+        WorkspaceTransferError::BadRequest(_) | WorkspaceTransferError::CorruptArchive(_) => {
+            StatusCode::BAD_REQUEST
+        }
+        WorkspaceTransferError::TicketAlreadyUsed | WorkspaceTransferError::PrimaryConflict(_) => {
+            StatusCode::CONFLICT
+        }
+        WorkspaceTransferError::Upstream(_) => StatusCode::BAD_GATEWAY,
+        WorkspaceTransferError::NotFound => StatusCode::NOT_FOUND,
+        WorkspaceTransferError::Busy => StatusCode::SERVICE_UNAVAILABLE,
+        WorkspaceTransferError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    refusal(status, &err.to_string())
+}
+
+fn parse_valid_body<T>(raw: Result<Bytes, BytesRejection>) -> Result<T, Box<Response>>
+where
+    T: DeserializeOwned + garde::Validate<Context = ()>,
+{
+    let bytes = raw.map_err(|rejection| {
+        if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            Box::new(refusal(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "The request is too large.",
+            ))
+        } else {
+            Box::new(refusal(
+                StatusCode::BAD_REQUEST,
+                "The request body could not be read.",
+            ))
+        }
+    })?;
+    let value = if bytes.iter().all(u8::is_ascii_whitespace) {
+        Value::Object(Map::new())
+    } else {
+        serde_json::from_slice(&bytes).map_err(|err| {
+            Box::new(refusal(
+                StatusCode::BAD_REQUEST,
+                &format!("Not a request this route takes: {err}"),
+            ))
+        })?
+    };
+    let parsed: T = serde_json::from_value(value).map_err(|err| {
+        Box::new(refusal(
+            StatusCode::BAD_REQUEST,
+            &format!("Not a request this route takes: {err}"),
+        ))
+    })?;
+    if let Err(report) = parsed.validate() {
+        let message = report
+            .iter()
+            .map(|(path, err)| format!("{path}: {err}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(Box::new(refusal(StatusCode::BAD_REQUEST, &message)));
+    }
+    Ok(parsed)
+}
 
 /// Mint a single-use, short-lived transfer code bound to an ephemeral AEAD key.
 #[utoipa::path(
@@ -42,24 +133,29 @@ const PING_INTERVAL_SECS: u64 = 15;
         (status = 401, description = "No signed-in device", body = ErrorBody),
     )
 )]
-pub(super) async fn transfer_code(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-    body: Result<Valid<TransferCodeRequest>, Invalid>,
-) -> Result<Json<TransferCodeResponse>, ApiError> {
-    let SignedIn(device_id) = super::acting(device)?;
-    let Valid(request) = body.map_err(ApiError::Invalid)?;
-    let response = app
-        .workspace_transfer()
-        .create_transfer_code(request)
-        .await?;
-    tracing::info!(
-        device = device_id.get(),
-        fingerprint = %response.fingerprint,
-        include_machine_key = response.include_machine_key,
-        "minted workspace transfer code"
-    );
-    Ok(Json(response))
+async fn transfer_code(
+    State(state): State<WorkspaceTransferPluginState>,
+    raw: Result<Bytes, BytesRejection>,
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    let request: TransferCodeRequest = match parse_valid_body(raw) {
+        Ok(req) => req,
+        Err(resp) => return *resp,
+    };
+    match service.create_transfer_code(request).await {
+        Ok(response) => {
+            tracing::info!(
+                fingerprint = %response.fingerprint,
+                include_machine_key = response.include_machine_key,
+                "minted workspace transfer code"
+            );
+            Json(response).into_response()
+        }
+        Err(err) => fail(&err),
+    }
 }
 
 /// Stream an end-to-end AEAD-encrypted workspace bundle (`opensecond.db`, `DATA_ENTRIES`,
@@ -82,27 +178,34 @@ pub(super) async fn transfer_code(
         (status = 409, description = "Transfer ticket was already redeemed", body = ErrorBody),
     )
 )]
-pub(super) async fn export(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-    body: Result<Valid<WorkspaceExportRequest>, Invalid>,
-) -> Result<Response, ApiError> {
-    let is_signed_in = super::acting(device).is_ok();
-    let Valid(request) = body.map_err(ApiError::Invalid)?;
-    let (fingerprint, stream) = app
-        .workspace_transfer()
-        .start_export(request, is_signed_in)
-        .await?;
+async fn export(
+    State(state): State<WorkspaceTransferPluginState>,
+    auth: Option<Extension<ExportAuth>>,
+    raw: Result<Bytes, BytesRejection>,
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    let is_signed_in = auth.is_some_and(|Extension(a)| a.is_signed_in);
+    let request: WorkspaceExportRequest = match parse_valid_body(raw) {
+        Ok(req) => req,
+        Err(resp) => return *resp,
+    };
+    let (fingerprint, stream) = match service.start_export(request, is_signed_in).await {
+        Ok(pair) => pair,
+        Err(err) => return fail(&err),
+    };
+    let Ok(header_val) = HeaderValue::from_str(&fingerprint) else {
+        return internal_error();
+    };
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, WORKSPACE_BUNDLE_CONTENT_TYPE)
         .header(header::CACHE_CONTROL, "no-store")
-        .header(
-            FINGERPRINT_HEADER,
-            HeaderValue::from_str(&fingerprint).map_err(|_| ApiError::Internal)?,
-        )
+        .header(FINGERPRINT_HEADER, header_val)
         .body(Body::from_stream(stream))
-        .map_err(|_| ApiError::Internal)
+        .unwrap_or_else(|_| internal_error())
 }
 
 /// Decrypt, verify (`OSWT` AEAD + manifest SHA-256 + SQLite `PRAGMA integrity_check`), and
@@ -123,38 +226,46 @@ pub(super) async fn export(
         (status = 401, description = "No signed-in device", body = ErrorBody),
     )
 )]
-pub(super) async fn restore(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
+async fn restore(
+    State(state): State<WorkspaceTransferPluginState>,
     headers: HeaderMap,
     body: Body,
-) -> Result<Json<WorkspaceRestoreResponse>, ApiError> {
-    let SignedIn(device_id) = super::acting(device)?;
-    let raw_key = headers
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    let Some(raw_key) = headers
         .get(TRANSFER_KEY_HEADER)
         .and_then(|value| value.to_str().ok())
-        .ok_or_else(|| {
-            ApiError::WorkspaceTransfer(WorkspaceTransferError::BadRequest(format!(
-                "missing required {TRANSFER_KEY_HEADER} header"
-            )))
-        })?;
-    let key = decode_token_b64(raw_key).map_err(WorkspaceTransferError::from)?;
+    else {
+        return fail(&WorkspaceTransferError::BadRequest(format!(
+            "missing required {TRANSFER_KEY_HEADER} header"
+        )));
+    };
+    let key = match decode_token_b64(raw_key) {
+        Ok(k) => k,
+        Err(err) => return fail(&WorkspaceTransferError::from(err)),
+    };
     let restore_machine_key = headers
         .get(RESTORE_MACHINE_KEY_HEADER)
         .and_then(|value| value.to_str().ok())
         .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
-    let response = app
-        .workspace_transfer()
+    match service
         .restore_from_stream(*key, restore_machine_key, body)
-        .await?;
-    app.notify_onboarding_changed().await;
-    tracing::info!(
-        device = device_id.get(),
-        machine_key_restored = response.machine_key_restored,
-        entries = response.manifest.entries.len(),
-        "restored workspace archive atomically"
-    );
-    Ok(Json(response))
+        .await
+    {
+        Ok(response) => {
+            service.notify_workspace_changed().await;
+            tracing::info!(
+                machine_key_restored = response.machine_key_restored,
+                entries = response.manifest.entries.len(),
+                "restored workspace archive atomically"
+            );
+            Json(response).into_response()
+        }
+        Err(err) => fail(&err),
+    }
 }
 
 /// Sign or commit a primary-role identity handover using single-use tokens tied to a transfer
@@ -171,14 +282,25 @@ pub(super) async fn restore(
         (status = 409, description = "Token already redeemed or server already demoted", body = ErrorBody),
     )
 )]
-pub(super) async fn handover(
-    State(app): State<AppState>,
-    request: Result<Valid<WorkspaceHandoverRequest>, Invalid>,
-) -> Result<Json<WorkspaceHandoverResponse>, ApiError> {
-    let Valid(request) = request.map_err(ApiError::Invalid)?;
-    let response = app.workspace_transfer().handle_handover(request).await?;
-    app.notify_onboarding_changed().await;
-    Ok(Json(response))
+async fn handover(
+    State(state): State<WorkspaceTransferPluginState>,
+    raw: Result<Bytes, BytesRejection>,
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    let request: WorkspaceHandoverRequest = match parse_valid_body(raw) {
+        Ok(req) => req,
+        Err(resp) => return *resp,
+    };
+    match service.handle_handover(request).await {
+        Ok(response) => {
+            service.notify_workspace_changed().await;
+            Json(response).into_response()
+        }
+        Err(err) => fail(&err),
+    }
 }
 
 /// Start an asynchronous sealed workspace pull, verification, atomic restore, and optional
@@ -195,21 +317,29 @@ pub(super) async fn handover(
         (status = 401, description = "No signed-in device", body = ErrorBody),
     )
 )]
-pub(super) async fn start_migration(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-    request: Result<Valid<StartMigrationRequest>, Invalid>,
-) -> Result<(StatusCode, Json<WorkspaceMigrationJob>), ApiError> {
-    let SignedIn(device_id) = super::acting(device)?;
-    let Valid(request) = request.map_err(ApiError::Invalid)?;
-    let snapshot = app.workspace_transfer().start_migration(request).await?;
-    tracing::info!(
-        device = device_id.get(),
-        job_id = %snapshot.id,
-        promote = snapshot.promote_primary,
-        "started workspace migration job"
-    );
-    Ok((StatusCode::ACCEPTED, Json(snapshot)))
+async fn start_migration(
+    State(state): State<WorkspaceTransferPluginState>,
+    raw: Result<Bytes, BytesRejection>,
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    let request: StartMigrationRequest = match parse_valid_body(raw) {
+        Ok(req) => req,
+        Err(resp) => return *resp,
+    };
+    match service.start_migration(request).await {
+        Ok(snapshot) => {
+            tracing::info!(
+                job_id = %snapshot.id,
+                promote = snapshot.promote_primary,
+                "started workspace migration job"
+            );
+            (StatusCode::ACCEPTED, Json(snapshot)).into_response()
+        }
+        Err(err) => fail(&err),
+    }
 }
 
 /// Fetch the current snapshot of a workspace migration job.
@@ -225,20 +355,18 @@ pub(super) async fn start_migration(
         (status = 404, description = "Migration job not found", body = ErrorBody),
     )
 )]
-pub(super) async fn get_migration(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
+async fn get_migration(
+    State(state): State<WorkspaceTransferPluginState>,
     Path(id): Path<String>,
-) -> Result<Json<WorkspaceMigrationJob>, ApiError> {
-    let _device = super::acting(device)?;
-    let job =
-        app.workspace_transfer()
-            .get_migration(&id)
-            .await
-            .ok_or(ApiError::WorkspaceTransfer(
-                WorkspaceTransferError::NotFound,
-            ))?;
-    Ok(Json(job))
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    match service.get_migration(&id).await {
+        Some(job) => Json(job).into_response(),
+        None => fail(&WorkspaceTransferError::NotFound),
+    }
 }
 
 /// Stream structured migration progress events (`preparing` -> `completed` | `failed` |
@@ -260,27 +388,25 @@ pub(super) async fn get_migration(
         (status = 404, description = "Migration job not found", body = ErrorBody),
     )
 )]
-pub(super) async fn migration_events(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
+async fn migration_events(
+    State(state): State<WorkspaceTransferPluginState>,
     Path(id): Path<String>,
-) -> Result<impl IntoResponse, ApiError> {
-    let _device = super::acting(device)?;
-    let (history, rx) = app
-        .workspace_transfer()
-        .subscribe_migration(&id)
-        .await
-        .ok_or(ApiError::WorkspaceTransfer(
-            WorkspaceTransferError::NotFound,
-        ))?;
-
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    let Some((history, rx)) = service.subscribe_migration(&id).await else {
+        return fail(&WorkspaceTransferError::NotFound);
+    };
     let keep_alive = KeepAlive::new()
         .interval(Duration::from_secs(PING_INTERVAL_SECS))
         .text("ping");
-    Ok((
+    (
         [NO_BUFFERING],
         Sse::new(migration_event_stream(history, rx)).keep_alive(keep_alive),
-    ))
+    )
+        .into_response()
 }
 
 fn migration_event_stream(
@@ -337,4 +463,16 @@ fn to_sse_event(ev: &WorkspaceMigrationEvent) -> Event {
         .id(ev.seq.to_string())
         .event(WORKSPACE_MIGRATION_EVENT)
         .data(json)
+}
+
+pub(crate) fn router(state: WorkspaceTransferPluginState) -> OpenApiRouter<()> {
+    OpenApiRouter::new()
+        .routes(routes!(transfer_code))
+        .routes(routes!(export))
+        .routes(routes!(restore))
+        .routes(routes!(handover))
+        .routes(routes!(start_migration))
+        .routes(routes!(get_migration))
+        .routes(routes!(migration_events))
+        .with_state(state)
 }

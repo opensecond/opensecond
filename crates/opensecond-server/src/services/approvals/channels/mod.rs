@@ -13,7 +13,6 @@ mod webhook;
 
 use std::sync::Arc;
 
-pub(crate) use slack::{APPROVE_ACTION, REJECT_ACTION};
 pub use slack::{DmFile, DmMessage, HttpSlackDm, NoSlackDm, SlackDm};
 pub use webhook::{HttpWebhook, NoWebhook, SignedCall, Webhook};
 

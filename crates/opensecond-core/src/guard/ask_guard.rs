@@ -336,8 +336,62 @@ pub fn outcome(verdict: Option<&Verdict>, overridden: bool) -> &'static str {
     }
 }
 
+/// Parses the judge's JSON object from the first `{` to the last `}` of `said`.
+#[must_use]
+pub fn read_answer(said: &str) -> Option<JudgeAnswer> {
+    use serde_json::Value;
+
+    let start = said.find('{')?;
+    let end = said.rfind('}')?;
+    let value: Value = serde_json::from_str(said.get(start..=end)?).ok()?;
+    let text = |key: &str| match value.get(key) {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Null) | None => None,
+        Some(other) => Some(other.to_string()),
+    };
+    Some(JudgeAnswer {
+        covered: value
+            .get("covered")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        reserved: text("reserved"),
+        answer: text("answer"),
+        quote: text("quote"),
+        tag: text("tag"),
+        why: text("why").unwrap_or_default(),
+    })
+}
+
 /// Every pattern here compiles.
 #[must_use]
 pub fn patterns_compile() -> bool {
     hard_words::patterns_compile() && MERGE.is_some() && DELETE.is_some() && ASKING.is_some()
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use super::read_answer;
+
+    #[test]
+    fn parses_fenced_and_coerced_judge_answers() {
+        let parsed = read_answer(
+            "verdict:\n```json\n{\"covered\": true, \"quote\": \"go ahead\", \"tag\": 3, \"why\": \"explicit\"}\n```",
+        )
+        .unwrap();
+        assert!(parsed.covered);
+        assert_eq!(parsed.quote.as_deref(), Some("go ahead"));
+        assert_eq!(parsed.tag.as_deref(), Some("3"));
+        assert_eq!(parsed.reserved, None);
+        assert_eq!(parsed.why, "explicit");
+    }
+
+    #[test]
+    fn rejects_non_json_and_defaults_missing_fields() {
+        assert_eq!(read_answer("no braces"), None);
+        assert_eq!(read_answer("{bad json}"), None);
+        let empty = read_answer("{}").unwrap();
+        assert!(!empty.covered);
+        assert_eq!(empty.why, "");
+        assert_eq!(empty.answer, None);
+    }
 }

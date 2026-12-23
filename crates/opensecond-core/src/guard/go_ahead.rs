@@ -45,8 +45,78 @@ pub fn matches(step: &str, label: &str) -> bool {
         && (a.iter().all(|w| b.contains(w)) || b.iter().all(|w| a.contains(w)))
 }
 
+/// Formatted content for a planned job's Go ahead approval card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanCardContent {
+    /// Short name of the job.
+    pub what: String,
+    /// Card question shown to the owner.
+    pub question: String,
+    /// Short action line.
+    pub action: String,
+    /// Summary bullet lines.
+    pub brief: Vec<String>,
+    /// Descriptions of each answer button.
+    pub notes: Vec<String>,
+}
+
+/// Quotes and comma-joins a list of step labels.
+#[must_use]
+pub fn format_step_list(steps: &[String]) -> String {
+    steps
+        .iter()
+        .map(|s| format!("\"{s}\""))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Builds the text content for a planned browser/Mac job's Go ahead card.
+#[must_use]
+pub fn build_plan_card(task_key: &str, job: &str, steps: &[String]) -> PlanCardContent {
+    let joined = format_step_list(steps);
+    PlanCardContent {
+        what: job.to_owned(),
+        question: format!(
+            "The assistant's browser job on {task_key}: {job}. The final steps it will click: {joined}. OK the whole job?"
+        ),
+        action: format!("OK the job: {job}").chars().take(90).collect(),
+        brief: vec![
+            format!("Job: {job}").chars().take(160).collect(),
+            format!("Final steps: {joined}").chars().take(160).collect(),
+            "Payments, purchases, passwords and account security still ask you each time"
+                .to_owned(),
+        ],
+        notes: vec![
+            "Every step of this job goes through, in the browser and on your Mac, no card for each"
+                .to_owned(),
+            "Nothing is clicked".to_owned(),
+        ],
+    }
+}
+
 /// Every pattern here compiles.
 #[must_use]
 pub fn patterns_compile() -> bool {
     TAPPED.is_some()
+}
+
+#[cfg(test)]
+mod plan_card_tests {
+    use super::{build_plan_card, format_step_list};
+
+    #[test]
+    fn formats_steps_and_builds_plan_card_content() {
+        let steps = vec!["Create app".to_owned(), "Enable webhook".to_owned()];
+        assert_eq!(
+            format_step_list(&steps),
+            r#""Create app", "Enable webhook""#
+        );
+        let card = build_plan_card("K-12", "Setup Slack app", &steps);
+        assert_eq!(card.what, "Setup Slack app");
+        assert!(card.question.contains("K-12"));
+        assert!(card.question.contains(r#""Create app", "Enable webhook""#));
+        assert_eq!(card.action, "OK the job: Setup Slack app");
+        assert_eq!(card.brief.len(), 3);
+        assert_eq!(card.notes.len(), 2);
+    }
 }

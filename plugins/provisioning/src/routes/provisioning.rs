@@ -4,10 +4,12 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::Json;
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
 use futures_util::Stream;
 use opensecond_api::error::ErrorBody;
 use opensecond_api::provisioning::{
@@ -18,13 +20,19 @@ use opensecond_api::provisioning::{
 };
 use zeroize::Zeroizing;
 
-use crate::app::AppState;
-use crate::error::ApiError;
-use crate::extract::{Invalid, SignedIn, Valid};
-use crate::services::provisioning::ProvisioningError;
+use super::{internal_error, parse_valid_body, provisioning_error};
+use crate::ProvisioningPluginState;
+use crate::service::{ProvisioningError, ProvisioningService};
 
 const NO_BUFFERING: (&str, &str) = ("x-accel-buffering", "no");
 const PING_INTERVAL_SECS: u64 = 15;
+
+fn service_or_500(state: &ProvisioningPluginState) -> Result<&ProvisioningService, Box<Response>> {
+    state.provisioning().ok_or_else(|| {
+        tracing::error!("provisioning plugin route called before service binding");
+        Box::new(internal_error())
+    })
+}
 
 /// List supported open-core self-hosting providers (`DigitalOcean`, Hetzner, and generic Linux)
 /// along with allow-listed regions, sizes, open firewall ports, and SSH key rules.
@@ -38,12 +46,12 @@ const PING_INTERVAL_SECS: u64 = 15;
         (status = 401, description = "No signed-in device", body = ErrorBody),
     )
 )]
-pub(super) async fn providers(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-) -> Result<Json<ProvisionProvidersResponse>, ApiError> {
-    let _device = super::acting(device)?;
-    Ok(Json(app.provisioning().providers()))
+pub(super) async fn providers(State(state): State<ProvisioningPluginState>) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    Json(service.providers()).into_response()
 }
 
 /// Render deterministic hardened cloud-init YAML and/or a one-line `curl ... | sudo sh` command,
@@ -61,21 +69,29 @@ pub(super) async fn providers(
     )
 )]
 pub(super) async fn render(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-    body: Result<Valid<RenderProvisionRequest>, Invalid>,
-) -> Result<Json<RenderProvisionResponse>, ApiError> {
-    let SignedIn(device_id) = super::acting(device)?;
-    let Valid(request) = body.map_err(ApiError::Invalid)?;
+    State(state): State<ProvisioningPluginState>,
+    raw: Result<Bytes, BytesRejection>,
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    let request: RenderProvisionRequest = match parse_valid_body(raw) {
+        Ok(req) => req,
+        Err(resp) => return *resp,
+    };
     let provider = request.provider;
-    let response = app.provisioning().render(request).await?;
-    tracing::info!(
-        device = device_id.get(),
-        provider = %provider,
-        minted_join_transfer = response.join_transfer.is_some(),
-        "rendered provisioning template"
-    );
-    Ok(Json(response))
+    match service.render(request).await {
+        Ok(response) => {
+            tracing::info!(
+                provider = %provider,
+                minted_join_transfer = response.join_transfer.is_some(),
+                "rendered provisioning template"
+            );
+            Json(response).into_response()
+        }
+        Err(err) => provisioning_error(&err),
+    }
 }
 
 /// Validate a provisioning specification, optionally mint a Wave 3A single-use transfer ticket,
@@ -93,22 +109,30 @@ pub(super) async fn render(
     )
 )]
 pub(super) async fn start_run(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-    body: Result<Valid<CreateProvisionRunRequest>, Invalid>,
-) -> Result<(StatusCode, Json<ProvisionRunSnapshot>), ApiError> {
-    let SignedIn(device_id) = super::acting(device)?;
-    let Valid(request) = body.map_err(ApiError::Invalid)?;
-    let snapshot = app.provisioning().start_run(request).await?;
-    tracing::info!(
-        device = device_id.get(),
-        run_id = %snapshot.id,
-        provider = %snapshot.spec.provider,
-        region = %snapshot.spec.region,
-        size = %snapshot.spec.size,
-        "started server provisioning run"
-    );
-    Ok((StatusCode::ACCEPTED, Json(snapshot)))
+    State(state): State<ProvisioningPluginState>,
+    raw: Result<Bytes, BytesRejection>,
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    let request: CreateProvisionRunRequest = match parse_valid_body(raw) {
+        Ok(req) => req,
+        Err(resp) => return *resp,
+    };
+    match service.start_run(request).await {
+        Ok(snapshot) => {
+            tracing::info!(
+                run_id = %snapshot.id,
+                provider = %snapshot.spec.provider,
+                region = %snapshot.spec.region,
+                size = %snapshot.spec.size,
+                "started server provisioning run"
+            );
+            (StatusCode::ACCEPTED, Json(snapshot)).into_response()
+        }
+        Err(err) => provisioning_error(&err),
+    }
 }
 
 /// List non-secret provisioning runs ordered newest-first.
@@ -122,12 +146,15 @@ pub(super) async fn start_run(
         (status = 401, description = "No signed-in device", body = ErrorBody),
     )
 )]
-pub(super) async fn list_runs(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-) -> Result<Json<ProvisionRunsPage>, ApiError> {
-    let _device = super::acting(device)?;
-    Ok(Json(app.provisioning().list_runs().await?))
+pub(super) async fn list_runs(State(state): State<ProvisioningPluginState>) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    match service.list_runs().await {
+        Ok(page) => Json(page).into_response(),
+        Err(err) => provisioning_error(&err),
+    }
 }
 
 /// Read the current non-secret snapshot of a provisioning run.
@@ -144,12 +171,17 @@ pub(super) async fn list_runs(
     )
 )]
 pub(super) async fn get_run(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
+    State(state): State<ProvisioningPluginState>,
     Path(id): Path<String>,
-) -> Result<Json<ProvisionRunSnapshot>, ApiError> {
-    let _device = super::acting(device)?;
-    Ok(Json(app.provisioning().get_run(&id).await?))
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    match service.get_run(&id).await {
+        Ok(snapshot) => Json(snapshot).into_response(),
+        Err(err) => provisioning_error(&err),
+    }
 }
 
 /// Stream structured provisioning progress events over Server-Sent Events (`event: provision`).
@@ -171,19 +203,25 @@ pub(super) async fn get_run(
     )
 )]
 pub(super) async fn run_events(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
+    State(state): State<ProvisioningPluginState>,
     Path(id): Path<String>,
-) -> Result<impl IntoResponse, ApiError> {
-    let _device = super::acting(device)?;
-    let (history, rx) = app.provisioning().subscribe_run(&id).await?;
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    let (history, rx) = match service.subscribe_run(&id).await {
+        Ok(pair) => pair,
+        Err(err) => return provisioning_error(&err),
+    };
     let keep_alive = KeepAlive::new()
         .interval(Duration::from_secs(PING_INTERVAL_SECS))
         .text("ping");
-    Ok((
+    (
         [NO_BUFFERING],
         Sse::new(provision_event_stream(history, rx)).keep_alive(keep_alive),
-    ))
+    )
+        .into_response()
 }
 
 /// Cancel an active provisioning run (triggering rollback) or destroy the cloud server created
@@ -204,22 +242,30 @@ pub(super) async fn run_events(
     )
 )]
 pub(super) async fn destroy_run(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
+    State(state): State<ProvisioningPluginState>,
     Path(id): Path<String>,
-    body: Result<Valid<DestroyProvisionRunRequest>, Invalid>,
-) -> Result<Json<DestroyProvisionRunResponse>, ApiError> {
-    let SignedIn(device_id) = super::acting(device)?;
-    let Valid(request) = body.map_err(ApiError::Invalid)?;
-    let response = app.provisioning().destroy_run(&id, request).await?;
-    tracing::info!(
-        device = device_id.get(),
-        run_id = %response.id,
-        canceled = response.canceled,
-        destroyed = response.destroyed,
-        "processed provisioning teardown"
-    );
-    Ok(Json(response))
+    raw: Result<Bytes, BytesRejection>,
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    let request: DestroyProvisionRunRequest = match parse_valid_body(raw) {
+        Ok(req) => req,
+        Err(resp) => return *resp,
+    };
+    match service.destroy_run(&id, request).await {
+        Ok(response) => {
+            tracing::info!(
+                run_id = %response.id,
+                canceled = response.canceled,
+                destroyed = response.destroyed,
+                "processed provisioning teardown"
+            );
+            Json(response).into_response()
+        }
+        Err(err) => provisioning_error(&err),
+    }
 }
 
 /// Remove a provisioning run record, optionally passing `x-provider-api-token` to destroy an
@@ -243,36 +289,41 @@ pub(super) async fn destroy_run(
     )
 )]
 pub(super) async fn delete_run(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
+    State(state): State<ProvisioningPluginState>,
     Path(id): Path<String>,
     headers: HeaderMap,
-) -> Result<Json<DeleteProvisionRunResponse>, ApiError> {
-    let SignedIn(device_id) = super::acting(device)?;
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
     let api_token = match headers.get(PROVIDER_API_TOKEN_HEADER) {
         Some(value) => {
-            let text = value.to_str().map_err(|_| {
-                ApiError::Provisioning(ProvisioningError::BadRequest(format!(
+            let Ok(text) = value.to_str() else {
+                return provisioning_error(&ProvisioningError::BadRequest(format!(
                     "{PROVIDER_API_TOKEN_HEADER} header must be valid ASCII"
-                )))
-            })?;
+                )));
+            };
             if text.trim().is_empty() {
-                return Err(ApiError::Provisioning(ProvisioningError::BadRequest(
-                    format!("{PROVIDER_API_TOKEN_HEADER} header must not be empty"),
+                return provisioning_error(&ProvisioningError::BadRequest(format!(
+                    "{PROVIDER_API_TOKEN_HEADER} header must not be empty"
                 )));
             }
             Some(Zeroizing::new(text.to_owned()))
         }
         None => None,
     };
-    let response = app.provisioning().delete_run(&id, api_token).await?;
-    tracing::info!(
-        device = device_id.get(),
-        run_id = %response.id,
-        destroyed_server = response.destroyed_server_id.is_some(),
-        "deleted provisioning run record"
-    );
-    Ok(Json(response))
+    match service.delete_run(&id, api_token).await {
+        Ok(response) => {
+            tracing::info!(
+                run_id = %response.id,
+                destroyed_server = response.destroyed_server_id.is_some(),
+                "deleted provisioning run record"
+            );
+            Json(response).into_response()
+        }
+        Err(err) => provisioning_error(&err),
+    }
 }
 
 fn provision_event_stream(

@@ -128,6 +128,31 @@ impl LinkClaims {
     }
 }
 
+/// Resolves which external approver a valid signed link authorizes for `request` at `now`.
+///
+/// Returns `None` when the claims do not match the request/hash, the request is no longer open,
+/// or the approver does not belong to `request`'s external approver set.
+#[must_use]
+pub fn resolve_link_approver(
+    request: &super::request::ApprovalRequest,
+    claims: &LinkClaims,
+    linked_approver: Option<super::approver::ApproverId>,
+    now: Timestamp,
+) -> Option<super::approver::ApproverId> {
+    if !claims.is_for(request.id, &request.payload_hash) || !request.is_open(now) {
+        return None;
+    }
+    match linked_approver {
+        Some(id) => request.approver.contains_external(&id).then_some(id),
+        None => match &request.approver {
+            super::approver::Approver::External(id) => Some(id.clone()),
+            super::approver::Approver::AnyOf(_)
+            | super::approver::Approver::Owner
+            | super::approver::Approver::Nobody => None,
+        },
+    }
+}
+
 /// Compared in constant time.
 impl PartialEq for LinkNonce {
     fn eq(&self, other: &Self) -> bool {
@@ -349,5 +374,62 @@ mod tests {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         );
         assert!(crate::secret_link::looks_like_token(&token));
+    }
+
+    #[test]
+    fn resolves_link_approver_for_external_and_any_of_requests() {
+        use super::super::approver::{Approver, ApproverId};
+        use super::super::kind::ActionKind;
+        use super::super::request::ApprovalRequest;
+        use super::super::state::RequestState;
+        use crate::agents::AgentId;
+
+        let f = fixture();
+        let alice = ApproverId::parse("alice").unwrap();
+        let bob = ApproverId::parse("bob").unwrap();
+        let claims = verify(&f.key, &token_for(&f, 7), f.now).unwrap();
+        let mut req = ApprovalRequest {
+            id: ApprovalId::new(7),
+            agent: AgentId::MAIN,
+            kind: ActionKind::Deploy,
+            target: "org/repo".to_owned(),
+            summary: "Deploy".to_owned(),
+            text: None,
+            files: Vec::new(),
+            payload_hash: f.hash,
+            approver: Approver::External(alice.clone()),
+            amount_cents: None,
+            task: None,
+            state: RequestState::Pending,
+            state_reason: None,
+            source_ref: None,
+            created_at: f.now,
+            decided: None,
+            used: None,
+            closed_at: None,
+            shown: None,
+            slack_posts: Vec::new(),
+        };
+        assert_eq!(
+            resolve_link_approver(&req, &claims, None, f.now),
+            Some(alice.clone())
+        );
+        assert_eq!(
+            resolve_link_approver(&req, &claims, Some(bob.clone()), f.now),
+            None
+        );
+
+        req.approver = Approver::AnyOf(vec![alice.clone(), bob.clone()]);
+        assert_eq!(resolve_link_approver(&req, &claims, None, f.now), None);
+        assert_eq!(
+            resolve_link_approver(&req, &claims, Some(bob.clone()), f.now),
+            Some(bob)
+        );
+
+        req.state = RequestState::Expired;
+        assert_eq!(
+            resolve_link_approver(&req, &claims, Some(alice), f.now),
+            None
+        );
     }
 }

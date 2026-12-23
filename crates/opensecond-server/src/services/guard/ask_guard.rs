@@ -10,13 +10,12 @@ use std::fmt;
 
 use futures_util::future::BoxFuture;
 use jiff::SignedDuration;
-use opensecond_core::guard::ask_guard::{self as rules, Ask, JudgeAnswer, Line, Verdict};
+use opensecond_core::guard::ask_guard::{self as rules, Ask, Line, Verdict};
 use opensecond_core::message::Author;
 use opensecond_core::task::{TaskId, Who};
 use opensecond_core::{MessageId, RoomId};
 use opensecond_db::SettingKey;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::{Guard, GuardError};
 
@@ -319,7 +318,7 @@ impl Guard {
         let Some(said) = self.inner.judge.judge(rules::RULES, &prompt).await else {
             return Ok(None);
         };
-        let Some(answer) = read_answer(&said) else {
+        let Some(answer) = rules::read_answer(&said) else {
             tracing::info!("the ask guard's judge didn't answer in JSON");
             return Ok(None);
         };
@@ -498,27 +497,4 @@ impl Guard {
             .filter(|v| v.covered)
             .map(|v| rules::reply_back(&v, reply)))
     }
-}
-
-/// The judge's JSON object, from the first `{` to the last `}` of what it said.
-fn read_answer(said: &str) -> Option<JudgeAnswer> {
-    let start = said.find('{')?;
-    let end = said.rfind('}')?;
-    let value: Value = serde_json::from_str(said.get(start..=end)?).ok()?;
-    let text = |key: &str| match value.get(key) {
-        Some(Value::String(s)) => Some(s.clone()),
-        Some(Value::Null) | None => None,
-        Some(other) => Some(other.to_string()),
-    };
-    Some(JudgeAnswer {
-        covered: value
-            .get("covered")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        reserved: text("reserved"),
-        answer: text("answer"),
-        quote: text("quote"),
-        tag: text("tag"),
-        why: text("why").unwrap_or_default(),
-    })
 }

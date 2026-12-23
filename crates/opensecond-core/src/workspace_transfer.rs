@@ -30,6 +30,15 @@ pub const MAX_TTL_SECS: u64 = 3_600;
 /// Maximum number of active tickets held in memory at once.
 pub const MAX_ACTIVE_TICKETS: usize = 64;
 
+/// Data directory entries archived alongside the SQLite database during backups and transfers.
+pub const DATA_ENTRIES: &[&str] = &["uploads", "files", "context", "calls", "browser", "mac"];
+
+/// Database snapshot filename inside workspace backup and transfer archives.
+pub const DATABASE_MEMBER: &str = "opensecond.db";
+
+/// Machine identity key filename beside the database.
+pub const MACHINE_KEY: &str = "machine.key";
+
 const KEY_DOMAIN: &[u8] = b"opensecond-workspace-transfer-aead-v1\0";
 const REDEEM_DOMAIN: &[u8] = b"opensecond-workspace-transfer-redeem-v1\0";
 const HANDOVER_DOMAIN: &[u8] = b"opensecond-workspace-transfer-handover-v1\0";

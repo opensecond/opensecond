@@ -30,7 +30,6 @@ mod auth;
 mod backup;
 mod builtin_ai;
 mod canonical_threads;
-mod cloud_vm;
 mod compute;
 mod connect;
 mod dark;
@@ -48,7 +47,6 @@ mod intake_privacy;
 mod jobs;
 mod link;
 pub(crate) mod live;
-mod live_screen;
 mod mcp;
 mod memory;
 mod nodes;
@@ -60,7 +58,6 @@ mod plugins_external;
 mod pools;
 mod proposals;
 mod providers;
-mod provisioning;
 mod push;
 mod room_notifications;
 mod room_target;
@@ -81,7 +78,6 @@ mod trace;
 mod uploads;
 mod waitlist;
 mod workers;
-mod workspace;
 
 /// The name of the bearer security scheme the protected routes name.
 const BEARER: &str = "bearer";
@@ -199,54 +195,9 @@ fn connection_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState>
         })
 }
 
-#[inline(never)]
-fn workspace_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
-    router
-        .routes(routes!(workspace::transfer_code))
-        .routes(routes!(workspace::export))
-        .routes(routes!(workspace::restore))
-        .routes(routes!(workspace::handover))
-        .routes(routes!(workspace::start_migration))
-        .routes(routes!(workspace::get_migration))
-        .routes(routes!(workspace::migration_events))
-}
-
-#[inline(never)]
-fn provisioning_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
-    router
-        .routes(routes!(provisioning::providers))
-        .routes(routes!(provisioning::render))
-        .routes(routes!(provisioning::list_runs, provisioning::start_run))
-        .routes(routes!(provisioning::get_run, provisioning::delete_run))
-        .routes(routes!(provisioning::run_events))
-        .routes(routes!(provisioning::destroy_run))
-}
-
-#[inline(never)]
-fn cloud_vm_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
-    router
-        .routes(routes!(cloud_vm::list, cloud_vm::create))
-        .routes(routes!(cloud_vm::get, cloud_vm::delete))
-        .routes(routes!(cloud_vm::wake))
-        .routes(routes!(cloud_vm::sleep))
-        .routes(routes!(cloud_vm::activity))
-}
-
-#[inline(never)]
-fn live_screen_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
-    router
-        .routes(routes!(live_screen::list, live_screen::create))
-        .routes(routes!(live_screen::get, live_screen::close))
-        .routes(routes!(live_screen::signal))
-        .routes(routes!(live_screen::takeover))
-        .routes(routes!(live_screen::handback))
-}
-
 /// Every route, with its document.
 fn api() -> OpenApiRouter<AppState> {
-    let router = live_screen_routes(cloud_vm_routes(provisioning_routes(workspace_routes(
-        connection_routes(OpenApiRouter::with_openapi(ApiDoc::openapi())),
-    ))));
+    let router = connection_routes(OpenApiRouter::with_openapi(ApiDoc::openapi()));
     let router = core_chat_routes(router);
     let router = provider_and_compute_routes(router);
     let router = task_and_goal_routes(router);
@@ -539,6 +490,10 @@ fn is_custom_auth_plugin_route(plugin_id: &str, path: &str) -> bool {
         opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID => {
             path == opensecond_api::paths::CONNECTION_OAUTH_CALLBACK
         }
+        opensecond_plugin_workspace_transfer::WORKSPACE_TRANSFER_PLUGIN_ID => matches!(
+            path,
+            opensecond_api::paths::WORKSPACE_EXPORT | opensecond_api::paths::WORKSPACE_HANDOVER
+        ),
         _ => false,
     }
 }
@@ -552,6 +507,9 @@ fn requires_acting_on_get(plugin_id: &str, path: &str) -> bool {
         opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID => {
             path != opensecond_api::paths::CONNECTION_OAUTH_CALLBACK
         }
+        opensecond_plugin_workspace_transfer::WORKSPACE_TRANSFER_PLUGIN_ID
+        | opensecond_plugin_provisioning::PROVISIONING_PLUGIN_ID
+        | opensecond_plugin_screen::SCREEN_PLUGIN_ID => true,
         _ => false,
     }
 }
@@ -569,6 +527,16 @@ async fn plugin_route_auth(
 ) -> Response {
     let method = request.method();
     let path = request.uri().path();
+    if plugin_id == opensecond_plugin_workspace_transfer::WORKSPACE_TRANSFER_PLUGIN_ID
+        && path == opensecond_api::paths::WORKSPACE_EXPORT
+    {
+        let (mut parts, body) = request.into_parts();
+        let is_signed_in = acting(SignedIn::from_request_parts(&mut parts, &app).await).is_ok();
+        parts
+            .extensions
+            .insert(opensecond_plugin_workspace_transfer::ExportAuth { is_signed_in });
+        return next.run(Request::from_parts(parts, body)).await;
+    }
     if is_hmac_signed_plugin_webhook(&plugin_id, method, path)
         || is_family_plugin_route(&plugin_id, path)
         || is_custom_auth_plugin_route(&plugin_id, path)

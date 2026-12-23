@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use opensecond_core::ApprovalId;
 use opensecond_core::agents::AgentId;
-use opensecond_core::approvals::{ActionKind, ApprovalRequest, Payload, PayloadHash, RequestState};
+use opensecond_core::approvals::{ActionKind, ApprovalRequest, Payload, PayloadHash};
 use opensecond_db::{ApprovalStoreError, StepToUse};
 use tokio_util::sync::CancellationToken;
 
@@ -144,28 +144,18 @@ impl ApprovalService {
         request: &ApprovalRequest,
         hash: &PayloadHash,
     ) -> Result<String, ApprovalError> {
-        if request.payload_hash != *hash {
-            return Ok(
-                "The step is not what was approved: its words, target or files changed. \
-                       Ask again for this payload."
-                    .to_owned(),
-            );
-        }
-        if request.state != RequestState::Approved {
-            return Ok(format!("The request is {}, not approved.", request.state));
-        }
         let now_approver = self
             .inner
             .agents
             .approver_for(&request.agent, request.kind)
             .await?;
-        if now_approver != request.approver {
-            return Ok("The agent's policy names another approver now: ask again.".to_owned());
-        }
-        if request.expires_at().is_none_or(|at| self.now() >= at) {
-            return Ok("The approval has expired: ask again.".to_owned());
-        }
-        Ok("The approval was used already.".to_owned())
+        Ok(opensecond_core::approvals::state::why_cannot_use(
+            request,
+            hash,
+            &now_approver,
+            self.now(),
+        )
+        .to_string())
     }
 
     /// The guard rails' check of `agent`'s step `ask`, used by `by`: through when nobody

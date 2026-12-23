@@ -11,12 +11,13 @@ use std::collections::HashSet;
 
 use jiff::Timestamp;
 use opensecond_core::ApprovalId;
-use opensecond_core::agents::{Agent, AgentId, ChannelKind, plain};
+use opensecond_core::agents::{Agent, AgentId, ChannelKind};
 use opensecond_core::approvals::link::{LinkNonce, link_token};
-use opensecond_core::approvals::shown::visible;
+use opensecond_core::approvals::shown::{
+    format_outcome, shown_summary, shown_target, shown_text, truncate_chars, visible,
+};
 use opensecond_core::approvals::{
-    ApprovalRequest, Approver, ApproverId, ApproverRecord, Decision, NOTE_MAX, RequestState,
-    webhook,
+    ApprovalRequest, Approver, ApproverId, ApproverRecord, NOTE_MAX, webhook,
 };
 use serde::Serialize;
 
@@ -572,7 +573,7 @@ impl ApprovalService {
             } else {
                 return;
             };
-        let outcome = outcome(request, &self.inner.zone);
+        let outcome = format_outcome(request, &self.inner.zone);
         for entry in posts {
             let told = async {
                 let Some(slack) = self
@@ -611,18 +612,6 @@ impl ApprovalService {
                 );
             }
         }
-    }
-}
-
-/// Truncates `text` to at most `max_chars` characters, appending `...` when truncated.
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    let mut chars = text.chars();
-    let truncated: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() && max_chars >= 3 {
-        let prefix: String = truncated.chars().take(max_chars - 3).collect();
-        format!("{prefix}...")
-    } else {
-        truncated
     }
 }
 
@@ -687,57 +676,4 @@ async fn dm_message(
         files: attached,
         button_value: format!("{}.{}", request.id, request.payload_hash),
     }
-}
-
-/// What became of `request`, in one line for its DM.
-fn outcome(request: &ApprovalRequest, zone: &jiff::tz::TimeZone) -> String {
-    let at = |at: Timestamp| zone.to_datetime(at).strftime("%H:%M").to_string();
-    let what = match (&request.decided, request.state) {
-        (_, RequestState::Withdrawn) => "Withdrawn.".to_owned(),
-        (_, RequestState::Expired) => format!(
-            "Expired: {}.",
-            request
-                .state_reason
-                .as_deref()
-                .unwrap_or("not answered in time")
-        ),
-        (Some(decided), state) => format!(
-            "{} by {} at {}{}",
-            match decided.decision {
-                Decision::Approve => "Approved",
-                Decision::Reject => "Rejected",
-            },
-            decided.by,
-            at(decided.at),
-            if state == RequestState::Used {
-                ", and used."
-            } else {
-                "."
-            }
-        ),
-        (None, state) => format!("{state}."),
-    };
-    format!("{}: {what}", shown_summary(request))
-}
-
-/// What an external approver is told `request` does: its summary when that is plain words
-/// ([`plain::is_plain`]), else its kind alone ("A deploy step").
-fn shown_summary(request: &ApprovalRequest) -> String {
-    if plain::is_plain(&request.summary) {
-        request.summary.clone()
-    } else {
-        format!("A {} step", request.kind.as_str().replace('_', " "))
-    }
-}
-
-/// Where `request` goes, for an external approver: its target when that is plain words (a
-/// repository, a page), none when it names a path, a command or a hash.
-fn shown_target(request: &ApprovalRequest) -> Option<&str> {
-    Some(request.target.as_str()).filter(|target| !target.is_empty() && plain::is_plain(target))
-}
-
-/// `request`'s exact words for an external approver (a post's text), none when they name a
-/// path, a command or a hash: a held command's line stays in the owner's apps.
-fn shown_text(request: &ApprovalRequest) -> Option<&str> {
-    request.text.as_deref().filter(|text| plain::is_plain(text))
 }
