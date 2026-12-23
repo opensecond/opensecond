@@ -1637,7 +1637,7 @@ impl Tool for AreaSet {
          it (status done), pause it or bring it back (active), set its goal (what done looks like) \
          and about. An area holds a stream of related work: its tasks, their subtasks at any depth, \
          and the findings its scans file. Put tasks in it with task_create or task_update area_id \
-         (a subtask sits in its parent's area). Ask the user before closing one with open work."
+         (via use_tool) (a subtask sits in its parent's area). Ask the user before closing one with open work."
     }
 
     async fn call(&self, ctx: &ToolContext, a: AreaSetArgs) -> Result<ToolOutput, ToolError> {

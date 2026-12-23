@@ -43,8 +43,29 @@ pub(crate) enum Answer {
     Accepted,
 }
 
+#[derive(Clone, Copy)]
+enum ListMode {
+    Standard,
+    EagerOnly,
+}
+
 /// The answer to `body`, one JSON-RPC message, from `room`'s session, with `tools`.
 pub(crate) async fn answer(body: &[u8], tools: &ToolSet, ctx: &ToolContext) -> Answer {
+    answer_with_mode(body, tools, ctx, ListMode::Standard).await
+}
+
+/// Like [`answer`], except `tools/list` returns only eager tools without appending
+/// `more_tools` / `use_tool` so flat mode can merge deferred tools into a single pair.
+pub(crate) async fn answer_eager_list(body: &[u8], tools: &ToolSet, ctx: &ToolContext) -> Answer {
+    answer_with_mode(body, tools, ctx, ListMode::EagerOnly).await
+}
+
+async fn answer_with_mode(
+    body: &[u8],
+    tools: &ToolSet,
+    ctx: &ToolContext,
+    mode: ListMode,
+) -> Answer {
     let message: Value = match serde_json::from_slice(body) {
         Ok(message) => message,
         Err(error) => {
@@ -82,7 +103,7 @@ pub(crate) async fn answer(body: &[u8], tools: &ToolSet, ctx: &ToolContext) -> A
     let Some(id) = request.id else {
         return Answer::Accepted;
     };
-    match respond(id, &request.method, request.params, tools, ctx).await {
+    match respond(id, &request.method, request.params, tools, ctx, mode).await {
         Ok(resp) => Answer::Reply(resp),
         Err((code, message)) => Answer::Forbidden { code, message },
     }
@@ -94,11 +115,12 @@ async fn respond(
     params: Option<Value>,
     tools: &ToolSet,
     ctx: &ToolContext,
+    mode: ListMode,
 ) -> Result<RpcResponse, (&'static str, String)> {
     let result = match method {
         methods::INITIALIZE => to_value(&initialize(params)),
         methods::PING => Value::Object(Map::new()),
-        methods::TOOLS_LIST => to_value(&list(tools)),
+        methods::TOOLS_LIST => to_value(&list(tools, mode)),
         methods::TOOLS_CALL => {
             let Some(params) = params.and_then(|params| serde_json::from_value(params).ok()) else {
                 return Ok(RpcResponse::error(
@@ -138,26 +160,115 @@ fn initialize(params: Option<Value>) -> InitializeResult {
     }
 }
 
-fn list(tools: &ToolSet) -> ToolsList {
-    ToolsList {
-        tools: tools
-            .iter()
-            .map(|tool| ToolInfo {
-                name: tool.name().to_owned(),
-                description: tool.description().to_owned(),
-                input_schema: tool.input_schema(),
-            })
-            .collect(),
+fn list(tools: &ToolSet, mode: ListMode) -> ToolsList {
+    let mut listed: Vec<ToolInfo> = tools
+        .iter_eager()
+        .map(|tool| ToolInfo {
+            name: tool.name().to_owned(),
+            description: tool.description().to_owned(),
+            input_schema: tool.input_schema(),
+        })
+        .collect();
+    if matches!(mode, ListMode::Standard) && tools.has_lazy() {
+        let lazy_names: Vec<&str> = tools.iter_lazy().map(tools::AnyTool::name).collect();
+        listed.push(flat::more_tools_info(&lazy_names));
+        listed.push(flat::use_tool_info());
     }
+    ToolsList { tools: listed }
+}
+
+/// Returns a tool's description and JSON schema (optionally flattened) for `more_tools`.
+pub(crate) fn describe_tool_schema(wanted: &str, tools: &ToolSet, flatten: bool) -> String {
+    tools.get(wanted).map_or_else(
+        || format!("No tool is called {wanted}."),
+        |tool| {
+            let schema = if flatten {
+                flat::flatten(&tool.input_schema())
+            } else {
+                tool.input_schema()
+            };
+            format!(
+                "{}: {}\nArguments (JSON schema): {schema}",
+                tool.name(),
+                tool.description()
+            )
+        },
+    )
+}
+
+/// Validates and extracts the target tool name for a `more_tools` call.
+pub(crate) fn extract_more_tools_name(args: Option<&Map<String, Value>>) -> Result<&str, String> {
+    args.and_then(|map| map.get("name"))
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| "name must be a non-empty string".to_owned())
+}
+
+/// Validates and unwraps a `use_tool` call into the target tool's [`CallToolParams`], rejecting
+/// recursive meta-tool calls and non-object `arguments`.
+pub(crate) fn unwrap_use_tool_args(
+    args: Option<&Map<String, Value>>,
+) -> Result<CallToolParams, String> {
+    let target = args
+        .and_then(|map| map.get("name"))
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| "name must be a non-empty string".to_owned())?;
+    if target == flat::USE_TOOL || target == flat::MORE_TOOLS {
+        return Err(format!("cannot invoke {target} through {}", flat::USE_TOOL));
+    }
+    let forwarded = match args.and_then(|map| map.get("arguments")) {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(map)) => Some(map.clone()),
+        Some(_) => return Err("arguments must be an object".to_owned()),
+    };
+    Ok(CallToolParams {
+        name: target.to_owned(),
+        arguments: forwarded,
+    })
+}
+
+enum MetaDispatch {
+    Forward(CallToolParams),
+    Reply(CallToolResult),
+}
+
+fn dispatch_meta_tool(params: CallToolParams, tools: &ToolSet) -> MetaDispatch {
+    if params.name == flat::MORE_TOOLS {
+        let output = match extract_more_tools_name(params.arguments.as_ref()) {
+            Ok(wanted) => ToolOutput::text(describe_tool_schema(wanted, tools, false)),
+            Err(reason) => ToolOutput::error(format!(
+                "MCP error -32602: Input validation error: Invalid arguments for tool {}: {reason}",
+                flat::MORE_TOOLS
+            )),
+        };
+        return MetaDispatch::Reply(result(output));
+    }
+    if params.name == flat::USE_TOOL {
+        return match unwrap_use_tool_args(params.arguments.as_ref()) {
+            Ok(unwrapped) => MetaDispatch::Forward(unwrapped),
+            Err(reason) => MetaDispatch::Reply(result(ToolOutput::error(format!(
+                "MCP error -32602: Input validation error: Invalid arguments for tool {}: {reason}",
+                flat::USE_TOOL
+            )))),
+        };
+    }
+    MetaDispatch::Forward(params)
 }
 
 /// `tools/call`: every outcome is a result; an error is one with `isError`, worded the way
 /// MCP libraries word it where the agent may match on it.
 async fn call(
-    params: CallToolParams,
+    mut params: CallToolParams,
     tools: &ToolSet,
     ctx: &ToolContext,
 ) -> Result<CallToolResult, (&'static str, String)> {
+    if ctx.inbound.is_none() && tools.has_lazy() {
+        match dispatch_meta_tool(params, tools) {
+            MetaDispatch::Forward(next) => params = next,
+            MetaDispatch::Reply(reply) => return Ok(reply),
+        }
+    }
     let name = params.name;
     let Some(tool) = tools.get(&name) else {
         return Ok(result(ToolOutput::error(format!(

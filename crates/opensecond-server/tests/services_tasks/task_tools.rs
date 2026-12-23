@@ -339,8 +339,20 @@ async fn an_ask_lays_out_its_cards_and_its_pick() {
             .unwrap(),
     )
     .unwrap();
-    let ask = list.tools.iter().find(|t| t.name == "task_ask").unwrap();
-    let option = &ask.input_schema["$defs"]["AskOption"];
+    assert!(
+        list.tools.iter().any(|t| t.name == "thread_ask"),
+        "canonical thread_ask must stay eager"
+    );
+    assert!(
+        list.tools.iter().all(|t| t.name != "task_ask"),
+        "legacy task_ask must be demoted behind more_tools"
+    );
+    let described = say(&app, "more_tools", json!({ "name": "task_ask" })).await;
+    let Some((_, schema_json)) = described.split_once("Arguments (JSON schema): ") else {
+        panic!("missing schema suffix: {described}");
+    };
+    let schema: Value = serde_json::from_str(schema_json).unwrap();
+    let option = &schema["$defs"]["AskOption"];
     assert_eq!(
         option["oneOf"].as_array().map(Vec::len),
         Some(2),

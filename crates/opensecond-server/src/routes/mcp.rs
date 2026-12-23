@@ -190,42 +190,54 @@ pub(super) async fn reply_flat(body: &[u8], tools: &ToolSet, ctx: &ToolContext) 
     if is_call && called.as_deref() == Some(mcp::flat::USE_TOOL) {
         let args = message
             .pointer("/params/arguments")
-            .cloned()
-            .unwrap_or_default();
-        let name = args.get("name").cloned().unwrap_or_default();
-        let arguments = args
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({}));
-        message["params"] = serde_json::json!({ "name": name, "arguments": arguments });
+            .and_then(serde_json::Value::as_object);
+        let unwrapped = match mcp::unwrap_use_tool_args(args) {
+            Ok(params) => params,
+            Err(reason) => {
+                let id = message.get("id").cloned().unwrap_or_default();
+                let text = format!(
+                    "MCP error -32602: Input validation error: Invalid arguments for tool {}: {reason}",
+                    mcp::flat::USE_TOOL
+                );
+                let answer = serde_json::json!({ "jsonrpc": "2.0", "id": id,
+                    "result": { "content": [{ "type": "text", "text": text }], "isError": true } });
+                return (StatusCode::OK, Json(answer)).into_response();
+            }
+        };
+        let arguments = unwrapped
+            .arguments
+            .map_or_else(|| serde_json::json!({}), serde_json::Value::Object);
+        message["params"] = serde_json::json!({ "name": unwrapped.name, "arguments": arguments });
         let body = message.to_string();
         return reply(body.as_bytes(), tools, ctx).await;
     }
     if is_call && called.as_deref() == Some(mcp::flat::MORE_TOOLS) {
-        let wanted = message
-            .pointer("/params/arguments/name")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default();
-        let text = tools.iter().find(|tool| tool.name() == wanted).map_or_else(
-            || format!("No tool is called {wanted}."),
-            |tool| {
-                format!(
-                    "{}: {}\nArguments (JSON schema): {}",
-                    tool.name(),
-                    tool.description(),
-                    mcp::flat::flatten(&tool.input_schema())
-                )
-            },
-        );
+        let args = message
+            .pointer("/params/arguments")
+            .and_then(serde_json::Value::as_object);
         let id = message.get("id").cloned().unwrap_or_default();
-        let answer = serde_json::json!({ "jsonrpc": "2.0", "id": id,
-            "result": { "content": [{ "type": "text", "text": text }] } });
+        let answer = match mcp::extract_more_tools_name(args) {
+            Ok(wanted) => {
+                let text = mcp::describe_tool_schema(wanted, tools, true);
+                serde_json::json!({ "jsonrpc": "2.0", "id": id,
+                    "result": { "content": [{ "type": "text", "text": text }] } })
+            }
+            Err(reason) => {
+                let text = format!(
+                    "MCP error -32602: Input validation error: Invalid arguments for tool {}: {reason}",
+                    mcp::flat::MORE_TOOLS
+                );
+                serde_json::json!({ "jsonrpc": "2.0", "id": id,
+                    "result": { "content": [{ "type": "text", "text": text }], "isError": true } })
+            }
+        };
         return (StatusCode::OK, Json(answer)).into_response();
     }
-    match mcp::answer(body, tools, ctx).await {
+    let deferred: Vec<&str> = tools.iter_lazy().map(mcp::tools::AnyTool::name).collect();
+    match mcp::answer_eager_list(body, tools, ctx).await {
         Answer::Reply(mut reply) => {
             if let Some(result) = reply.result.as_mut() {
-                mcp::flat::flatten_list(result);
+                mcp::flat::flatten_list_with_deferred(result, &deferred);
             }
             (StatusCode::OK, Json(reply)).into_response()
         }

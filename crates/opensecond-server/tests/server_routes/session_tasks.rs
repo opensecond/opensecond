@@ -330,11 +330,41 @@ pub(crate) async fn with_the_flag_off_no_session_gets_a_task() {
     let moved = move_to(&app, "r-1e8", &json!({ "task": 1 })).await;
     assert_eq!(moved.status, 404, "{}", moved.text);
     assert!(!tool_names(&app).await.contains(&"session_move".to_owned()));
+    let off_more = app
+        .call_tool("more_tools", json!({ "name": "session_move" }))
+        .await;
+    assert_eq!(text(&off_more), "No tool is called session_move.");
+    let off_call = app
+        .call_tool("session_move", json!({ "thread": "r-1e8", "task_id": 1 }))
+        .await;
+    assert_eq!(off_call.is_error, Some(true));
+    assert!(text(&off_call).contains("not found"));
+
+    let on = self::app(true).await;
+    let on_names = tool_names(&on).await;
+    assert!(!on_names.contains(&"session_move".to_owned()));
+    let on_list = on
+        .rpc("tools/list", json!({}))
+        .await
+        .read_as::<RpcResponse>()
+        .result
+        .unwrap();
+    let more_desc = on_list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "more_tools")
+        .and_then(|t| t["description"].as_str())
+        .unwrap();
     assert!(
-        tool_names(&self::app(true).await)
-            .await
-            .contains(&"session_move".to_owned())
+        more_desc.contains("session_move"),
+        "expected session_move in more_tools: {more_desc}"
     );
+    let on_more = on
+        .call_tool("more_tools", json!({ "name": "session_move" }))
+        .await;
+    assert_ne!(on_more.is_error, Some(true));
+    assert!(text(&on_more).starts_with("session_move:"));
 }
 
 async fn tool_names(app: &TestApp) -> Vec<String> {

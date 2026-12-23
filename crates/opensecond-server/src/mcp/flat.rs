@@ -4,6 +4,7 @@
 //! keywords those agents refuse. A session asks for it with [`FLAT_HEADER`]; the tools are the
 //! same, and the server checks every call's arguments as it always does.
 
+use opensecond_api::mcp::ToolInfo;
 use serde_json::{Map, Value};
 
 /// The header (`x-opensecond-schemas: flat`) that asks for flat tool schemas.
@@ -90,10 +91,53 @@ const FIRST: [&str; 32] = [
     "browser_handoff",
 ];
 
+/// The `more_tools` meta-tool definition listing deferred tool names.
+#[must_use]
+pub(crate) fn more_tools_info(names: &[&str]) -> ToolInfo {
+    ToolInfo {
+        name: MORE_TOOLS.to_owned(),
+        description: format!(
+            "More tools of this server, not listed here to keep the list short: {}. Call with \
+             a name to read that tool's description and arguments, then call it with {USE_TOOL}.",
+            names.join(", ")
+        ),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "name": { "type": "string", "description": "The tool." }
+            },
+            "required": ["name"]
+        }),
+    }
+}
+
+/// The `use_tool` meta-tool definition for invoking a deferred tool by name.
+#[must_use]
+pub(crate) fn use_tool_info() -> ToolInfo {
+    ToolInfo {
+        name: USE_TOOL.to_owned(),
+        description: format!("Call one of the tools {MORE_TOOLS} names, with its arguments."),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "name": { "type": "string", "description": "The tool." },
+                "arguments": { "type": "object", "description": "Its arguments, as its schema says." }
+            },
+            "required": ["name"]
+        }),
+    }
+}
+
 /// A `tools/list` result made flat: every schema flattened, the tools that fit [`BUDGET`] in
 /// full (`FIRST` first, then in the list's order), and the rest named in [`MORE_TOOLS`],
 /// whose details it gives, and called through [`USE_TOOL`].
 pub fn flatten_list(result: &mut Value) {
+    flatten_list_with_deferred(result, &[]);
+}
+
+/// Like [`flatten_list`], also folding `deferred` lazy tool names into the single
+/// [`MORE_TOOLS`] / [`USE_TOOL`] pair so flat mode never emits duplicate meta-tools.
+pub fn flatten_list_with_deferred(result: &mut Value, deferred: &[&str]) {
     let Some(tools) = result.get_mut("tools").and_then(Value::as_array_mut) else {
         return;
     };
@@ -129,29 +173,23 @@ pub fn flatten_list(result: &mut Value) {
             left.push(name(&tools[index]));
         }
     }
+    for extra in deferred {
+        if !left.iter().any(|existing| existing == extra) {
+            left.push((*extra).to_owned());
+        }
+    }
     if left.is_empty() {
         return;
     }
     kept.sort_unstable();
     let mut listed: Vec<Value> = kept.into_iter().map(|index| tools[index].clone()).collect();
-    listed.push(serde_json::json!({
-        "name": MORE_TOOLS,
-        "description": format!(
-            "More tools of this server, not listed here to keep the list short: {}. Call with \
-             a name to read that tool's description and arguments, then call it with {USE_TOOL}.",
-            left.join(", ")
-        ),
-        "inputSchema": { "type": "object", "properties": {
-            "name": { "type": "string", "description": "The tool." } }, "required": ["name"] },
-    }));
-    listed.push(serde_json::json!({
-        "name": USE_TOOL,
-        "description": format!("Call one of the tools {MORE_TOOLS} names, with its arguments."),
-        "inputSchema": { "type": "object", "properties": {
-            "name": { "type": "string", "description": "The tool." },
-            "arguments": { "type": "object", "description": "Its arguments, as its schema says." } },
-            "required": ["name"] },
-    }));
+    let left_refs: Vec<&str> = left.iter().map(String::as_str).collect();
+    if let Ok(more) = serde_json::to_value(more_tools_info(&left_refs)) {
+        listed.push(more);
+    }
+    if let Ok(use_tool) = serde_json::to_value(use_tool_info()) {
+        listed.push(use_tool);
+    }
     *tools = listed;
 }
 
@@ -375,5 +413,44 @@ mod tests {
         });
         let flat = flatten(&schema);
         assert!(!flat.to_string().contains("$ref"));
+    }
+
+    #[test]
+    fn deferred_tools_emit_single_meta_pair_under_and_over_budget() {
+        let mut under = json!({ "tools": [{ "name": "thread_open", "description": "Open.",
+            "inputSchema": { "type": "object" } }] });
+        flatten_list_with_deferred(&mut under, &["task_create", "session_send"]);
+        let under_tools = under["tools"].as_array().unwrap_or_else(|| panic!("tools"));
+        let under_names: Vec<&str> = under_tools
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(under_names, vec!["thread_open", MORE_TOOLS, USE_TOOL]);
+        let more_desc = under_tools[1]["description"].as_str().unwrap_or_default();
+        assert!(more_desc.contains("task_create"));
+        assert!(more_desc.contains("session_send"));
+
+        let big = |name: &str| {
+            json!({ "name": name, "description": "y".repeat(2_000),
+                "inputSchema": { "type": "object" } })
+        };
+        let mut items: Vec<Value> = (0..30).map(|i| big(&format!("extra_{i}"))).collect();
+        items.push(big("thread_open"));
+        let mut over = json!({ "tools": items });
+        flatten_list_with_deferred(&mut over, &["task_create", "extra_29"]);
+        let over_tools = over["tools"].as_array().unwrap_or_else(|| panic!("tools"));
+        let more_count = over_tools
+            .iter()
+            .filter(|t| t["name"] == MORE_TOOLS)
+            .count();
+        let use_count = over_tools.iter().filter(|t| t["name"] == USE_TOOL).count();
+        assert_eq!((more_count, use_count), (1, 1));
+        let over_more = over_tools
+            .iter()
+            .find(|t| t["name"] == MORE_TOOLS)
+            .and_then(|t| t["description"].as_str())
+            .unwrap_or_default();
+        assert!(over_more.contains("task_create"));
+        assert_eq!(over_more.matches("extra_29").count(), 1);
     }
 }

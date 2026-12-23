@@ -139,7 +139,7 @@ fn its_task_tool(name: &str) -> Option<Box<dyn AnyTool>> {
 /// The tools `agent`'s room gets, its lists being `listed`.
 pub(crate) fn agent_tools(agent: &Agent, listed: &[AgentTool]) -> ToolSet {
     let mut tools = own();
-    let mut room = room_tools();
+    let mut room = room_tools().into_all_tools();
     for listed in listed {
         let AgentTool::Server { name } = listed else {
             continue;
@@ -152,9 +152,9 @@ pub(crate) fn agent_tools(agent: &Agent, listed: &[AgentTool]) -> ToolSet {
         {
             tools.push(scoped);
         } else if IN_ITS_ROOM.contains(&name)
-            && let Some(at) = room.tools.iter().position(|t| t.name() == name)
+            && let Some(at) = room.iter().position(|t| t.name() == name)
         {
-            tools.push(room.tools.swap_remove(at));
+            tools.push(room.swap_remove(at));
         } else if !AGENT_TOOLS.contains(&name) {
             tracing::warn!(agent = %agent.id, tool = name, "a tool that reaches past the agent's own room is not served to it");
         }
