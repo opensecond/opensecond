@@ -247,6 +247,7 @@ mod tests {
             session: None,
             runner: false,
             hut: None,
+            inbound_space: None,
         };
         let status = mac_record
             .tool

@@ -215,6 +215,7 @@ mod tests {
             session: None,
             runner: false,
             hut: None,
+            inbound_space: None,
         };
 
         let saved = tool

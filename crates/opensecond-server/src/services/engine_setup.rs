@@ -122,8 +122,11 @@ impl SpaceBinder for AppSpaces {
                     device: instance.device.clone(),
                     instance: instance.id.clone(),
                 };
-                app.connections()
-                    .bind_spaces(app, &source, &spaces)
+                let Some(connections) = app.connections() else {
+                    return Err("Connections service unavailable.".to_owned());
+                };
+                connections
+                    .bind_spaces(&source, &spaces)
                     .await
                     .map_err(|e| e.to_string())?;
                 bound += 1;

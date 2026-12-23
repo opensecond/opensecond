@@ -158,6 +158,7 @@ pub(crate) async fn an_account_is_signed_in_through_google_and_its_mail_is_read(
         kit.app
             .state
             .connections()
+            .unwrap()
             .broker()
             .signed_in("gmail:home")
             .await
@@ -285,6 +286,7 @@ pub(crate) async fn a_refused_or_unknown_sign_in_saves_nothing() {
         !kit.app
             .state
             .connections()
+            .unwrap()
             .broker()
             .signed_in("gmail:work")
             .await
@@ -305,6 +307,7 @@ pub(crate) async fn a_refused_or_unknown_sign_in_saves_nothing() {
         !kit.app
             .state
             .connections()
+            .unwrap()
             .broker()
             .signed_in("gmail:work")
             .await
@@ -418,6 +421,7 @@ async fn a_sign_in_works_once_even_for_two_callbacks_at_once_and_not_after_ten_m
         !kit.app
             .state
             .connections()
+            .unwrap()
             .broker()
             .signed_in("gmail:home")
             .await

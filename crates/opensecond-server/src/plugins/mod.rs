@@ -130,6 +130,8 @@ fn builtin_plugins_around(
         Arc::new(opensecond_plugin_calls::CallsPlugin::new()),
         Arc::new(opensecond_plugin_hands::HandsPlugin::new()),
         Arc::new(opensecond_plugin_messaging::MessagingPlugin::new()),
+        Arc::new(opensecond_plugin_lab::LabPlugin::new()),
+        Arc::new(opensecond_plugin_connections::ConnectionsPlugin::new()),
     ]
 }
 

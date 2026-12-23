@@ -158,14 +158,13 @@ impl KernelCloudCalendar {
     }
 
     async fn caller_space(&self, room: RoomId, worker: Option<TaskId>) -> SpaceId {
-        let scopes = self.connections.scopes();
         if let Some(task) = worker
-            && let Ok(all) = scopes.all_meta().await
+            && let Ok(all) = self.connections.scopes_all_meta().await
             && let Some(meta) = all.into_iter().find(|m| m.task == Some(task))
         {
             return meta.space;
         }
-        match scopes.meta(room).await {
+        match self.connections.scope_meta(room).await {
             Ok(Some(meta)) => meta.space,
             _ => SpaceId::PERSONAL,
         }

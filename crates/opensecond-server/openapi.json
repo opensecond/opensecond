@@ -13,1643 +13,6 @@
     "version": "0.1.0"
   },
   "paths": {
-    "/api/spaces": {
-      "get": {
-        "tags": [
-          "spaces"
-        ],
-        "summary": "Every Space, the Personal Space first.",
-        "operationId": "list",
-        "responses": {
-          "200": {
-            "description": "Every Space",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SpacesPage"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "spaces"
-        ],
-        "summary": "Makes a shared Space.",
-        "operationId": "create",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SpaceWrite"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "The new Space",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SpaceView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "A name, short name or colour it doesn't take",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/spaces/{id}": {
-      "delete": {
-        "tags": [
-          "spaces"
-        ],
-        "summary": "Deletes a Space and its bindings. The Personal Space, and a Space rooms still belong to,\nare never deleted.",
-        "operationId": "delete",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The Space's id",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Deleted"
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such Space",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The Personal Space, or a Space rooms still belong to",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "patch": {
-        "tags": [
-          "spaces"
-        ],
-        "summary": "Changes a Space: each field given replaces its own; an empty string clears an optional one.",
-        "operationId": "update",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The Space's id",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SpacePatch"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The Space as it is now",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SpaceView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "A name, short name or colour it doesn't take",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such Space",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "Every connection (apps, MCP servers, AI accounts and pools, devices) with its state, health,\nSpaces, group policies and actions this week, and the week's numbers from the action ledger.",
-        "operationId": "list",
-        "parameters": [
-          {
-            "name": "space",
-            "in": "query",
-            "description": "Only connections usable from this Space.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "kind",
-            "in": "query",
-            "description": "Only connections of this kind (`app`, `mcp`, `ai`, `device`).",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The connections and the week's numbers",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionsPage"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Query parameters it doesn't take",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/events": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "The live stream: a `connection.changed` event (its data a `ConnectionEvent` with the\nconnection as it is now) when a connection's pause, label, Spaces or policies change,\n`connection.removed` when one is disconnected, `connection.flow` as a sign-in goes,\n`connection.auth_expired` when a sign-in expires (its Needs-you item up, the steps waiting\non it blocked) and `connection.recovered` when one that was out works again (the item\nwithdrawn, the steps it blocked resumed).",
-        "operationId": "events",
-        "responses": {
-          "200": {
-            "description": "A text/event-stream of connection.changed, connection.removed, connection.flow, connection.auth_expired and connection.recovered events",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionEvent"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/{id}": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "One connection, with what waits on it in detail (`impact`): its open tasks, their steps\nthat used it or that it blocked, and the routines that read through it.",
-        "operationId": "get",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The connection's id (`chrome:3`, `github:work`)",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The connection, with its impact",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionView"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such connection",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "Disconnects a connection where it lives and forgets its Spaces, policies and lifecycle;\nits action ledger stays.",
-        "operationId": "delete",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The connection's id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Disconnected: its tokens revoked at the provider where it takes that, its secrets deleted from the vault, its Spaces and policies forgotten; its ledger stays"
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such connection",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "It is disconnected where it is set up (an AI account, the Mac, a legacy account)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "patch": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "Changes a connection: its label, pause, snooze, Spaces, scope and group policies, each\nwhere it lives. Signing in again later keeps all of it.",
-        "operationId": "patch",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The connection's id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConnectionPatch"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The connection as it is now",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "A change it doesn't take (an unknown Space, a bad instant)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such connection",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "fixed_core: a fixed-core group (paying, sending as the owner) set to allow",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "A group the connection doesn't have, or an unknown policy",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/{id}/activity": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "A connection's action ledger: every gate decision on it, refusals included, newest first.",
-        "operationId": "activity",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The connection's id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "description": "Rows before this row id.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The rows, newest first",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionActivityPage"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such connection",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/{id}/dependencies": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "What waits on a connection: its dependency links, each a task, plan step or routine that\nneeds one of its capabilities, `declared` by a routine or `observed` by the gate.",
-        "operationId": "dependencies",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The connection's id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Its links, by subject",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionDependenciesPage"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such connection",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/{id}/reauth": {
-      "post": {
-        "tags": [
-          "connections"
-        ],
-        "operationId": "reauth",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The connection's id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The sign-in flow: send the owner to authorizeUrl",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionFlow"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "No OAuth client to sign in with",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such connection",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "It signs in where it is set up, not here",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/oauth/start": {
-      "post": {
-        "tags": [
-          "connections"
-        ],
-        "operationId": "oauth_start",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConnectionStart"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "description": "The sign-in flow: send the owner to authorizeUrl",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionFlow"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "An app not signed in here, a bad name, an unknown Space, or no OAuth client",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/oauth/callback": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "operationId": "oauth_callback",
-        "parameters": [
-          {
-            "name": "code",
-            "in": "query",
-            "description": "The authorization code.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "state",
-            "in": "query",
-            "description": "The flow's state token.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "error",
-            "in": "query",
-            "description": "The provider's refusal (`access_denied`).",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "error_description",
-            "in": "query",
-            "description": "The provider's words for it.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Signed in: the tokens are sealed in the vault",
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Nothing was saved: the provider refused, or the flow waited too long",
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No sign-in this server started has that state",
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "The provider's token endpoint refused the code",
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/connections/flows/{flowId}": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "operationId": "flow",
-        "parameters": [
-          {
-            "name": "flowId",
-            "in": "path",
-            "description": "The flow's id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The flow as it is now",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionFlow"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such flow (or it ended long ago)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/mcp/probe": {
-      "post": {
-        "tags": [
-          "connections"
-        ],
-        "operationId": "mcp_probe",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/McpProbeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "What the server is and offers; nothing was saved",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/McpProbe"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Not one server (a url or a command), or a command not run here",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "An address never reached: not https, or private, loopback or link-local",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "The server couldn't be reached or answered wrong",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/mcp": {
-      "post": {
-        "tags": [
-          "connections"
-        ],
-        "operationId": "mcp_add",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/McpAddRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Added and connected",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionView"
-                }
-              }
-            }
-          },
-          "202": {
-            "description": "Added; it signs in first: send the owner to authorizeUrl",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionFlow"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Not one server, a server that takes a key and got none, or an unknown Space",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "install_needs_ok: a local command runs only with confirmInstall; or the name is taken",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "An address never reached: not https, or private, loopback or link-local",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "The server couldn't be reached, refused the key, or refused the client registration",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/imap": {
-      "post": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "Validates and connects an `IMAP`/`SMTP` mailbox using an app-specific password sealed in\nthe vault.",
-        "operationId": "imap_connect",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ImapConnectRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Connected; app password sealed in the vault and folders discovered",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid preset, TLS endpoint, scope, unknown Space, or rejected credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "The mail server could not be reached",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/connectors/{connector}/routing": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "Reads the multi-account routing rules for `connector`, hydrated with live accounts.",
-        "operationId": "get_routing",
-        "parameters": [
-          {
-            "name": "connector",
-            "in": "path",
-            "description": "Connector slug (`gmail`, `outlook`, `slack`)",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The connector's multi-account routing rules",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectorRoutingView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Malformed connector slug",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "put": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "Replaces the multi-account routing rules for `connector`.",
-        "operationId": "put_routing",
-        "parameters": [
-          {
-            "name": "connector",
-            "in": "path",
-            "description": "Connector slug (`gmail`, `outlook`, `slack`)",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConnectorRoutingWrite"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The updated routing rules",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectorRoutingView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Malformed connector slug or invalid connection/project mapping",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "patch": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "Partially updates the multi-account routing rules for `connector` (e.g. setting a project\ndefault from an inline chat account picker).",
-        "operationId": "patch_routing",
-        "parameters": [
-          {
-            "name": "connector",
-            "in": "path",
-            "description": "Connector slug (`gmail`, `outlook`, `slack`)",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConnectorRoutingPatch"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The updated routing rules",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectorRoutingView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Malformed connector slug or invalid connection/project mapping",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/catalog": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "The Browse catalog: the connector library's apps, well-known remote MCP servers, and the\nAI accounts and devices, each with its sign-in, action groups (and the policies they start\nat), \"Try asking\" prompts and whether it is connected in the Space. `category` keeps one\ncategory; `q` keeps the entries every word of it matches (by name, tags, what they can do\nor the prompts), best match first.",
-        "operationId": "catalog",
-        "parameters": [
-          {
-            "name": "category",
-            "in": "query",
-            "description": "Only this category (one of [`CATEGORIES`]).",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "q",
-            "in": "query",
-            "description": "Search text or intent: every word must match the entry's title,\ndescription, tags, capabilities, action groups or \"Try asking\" prompts.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "space",
-            "in": "query",
-            "description": "The Space whose connections the status is read in; left out: the Personal Space.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The catalog, its categories with their counts, and the status in the Space",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CatalogPage"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "An unknown category or Space, or a parameter it doesn't take",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/suggestions": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "The connectors suggested for a Space, best first, each with why (calls refused there for\nwant of it, the kind of work the Space does, what it works with, its Channels); and \"Try\nasking\" prompts for the connections usable from the Space.",
-        "operationId": "suggestions",
-        "parameters": [
-          {
-            "name": "space",
-            "in": "query",
-            "description": "The Space to suggest for; left out: the Personal Space.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The suggestions and prompts",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuggestionsPage"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "An unknown Space, or a parameter it doesn't take",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/requests": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "Requested apps and MCP servers (\"Requested by you\"), newest first.",
-        "operationId": "requests",
-        "responses": {
-          "200": {
-            "description": "Every request, newest first",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectorRequestsPage"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "Asks for an app or MCP server that isn't in the catalog yet.",
-        "operationId": "request",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConnectorRequestWrite"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Requested",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectorRequestView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "No name, an address that isn't https://, or an unknown category",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/requests/{id}": {
-      "delete": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "Withdraws a request.",
-        "operationId": "withdraw",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The request's id",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Withdrawn"
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
     "/api/connections/inbound": {
       "get": {
         "tags": [
@@ -5906,316 +4269,6 @@
           },
           "401": {
             "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/lab/trace": {
-      "get": {
-        "tags": [
-          "lab"
-        ],
-        "summary": "The gates' receipts in the window (Perceive's decisions, Focus's routings, Beliefs'\nwithdrawals), newest first, each with the numbers behind it and its label.",
-        "operationId": "trace",
-        "parameters": [
-          {
-            "name": "stage",
-            "in": "query",
-            "description": "Only this stage.",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/LabStage"
-            }
-          },
-          {
-            "name": "q",
-            "in": "query",
-            "description": "Only receipts whose summary, decision or facts contain this (any case).",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "anomalies",
-            "in": "query",
-            "description": "Only decisions worth a look.",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "name": "unlabeled",
-            "in": "query",
-            "description": "Only receipts not labeled yet.",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "name": "decisions",
-            "in": "query",
-            "description": "Only gate decisions (no task syncs or sweeps).",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "name": "message",
-            "in": "query",
-            "description": "Only receipts about this message (the one a turn read).",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "days",
-            "in": "query",
-            "description": "The window, in days (default 7, at most 90).",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "The most receipts listed (default 200, at most 1000).",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The receipts and the thresholds in effect",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LabTrace"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/lab/labels": {
-      "get": {
-        "tags": [
-          "lab"
-        ],
-        "summary": "Every label the owner gave, newest first.",
-        "operationId": "labels",
-        "responses": {
-          "200": {
-            "description": "The labels",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LabLabels"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "lab"
-        ],
-        "summary": "Keeps the owner's verdict on a receipt; labeling it again replaces the verdict.",
-        "operationId": "label",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LabLabelRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The label, kept",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LabLabel"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Not a receipt id, a verdict, or a short enough note",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/lab/scoreboard": {
-      "get": {
-        "tags": [
-          "lab"
-        ],
-        "summary": "The window measured: each gate's counts, the owner's labels, and the gates against an\nequal-budget random pick from the same candidates.",
-        "operationId": "scoreboard",
-        "parameters": [
-          {
-            "name": "days",
-            "in": "query",
-            "description": "The window, in days (default 7, at most 90).",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The scoreboard",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LabScoreboard"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/lab/replay": {
-      "post": {
-        "tags": [
-          "lab"
-        ],
-        "summary": "The window's Perceive decisions and Focus routings decided again under candidate\nthresholds, side by side with what was decided. Nothing live changes.",
-        "operationId": "replay",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LabReplayRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Before and after",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LabReplay"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Thresholds out of range",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device",
             "content": {
               "application/json": {
                 "schema": {
@@ -24783,6 +22836,1953 @@
             }
           }
         }
+      }
+    },
+    "/api/lab/trace": {
+      "get": {
+        "tags": [
+          "lab"
+        ],
+        "summary": "The gates' receipts in the window (Perceive's decisions, Focus's routings, Beliefs'\nwithdrawals), newest first, each with the numbers behind it and its label.",
+        "operationId": "trace",
+        "parameters": [
+          {
+            "name": "stage",
+            "in": "query",
+            "description": "Only this stage.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/LabStage"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only receipts whose summary, decision or facts contain this (any case).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "anomalies",
+            "in": "query",
+            "description": "Only decisions worth a look.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "unlabeled",
+            "in": "query",
+            "description": "Only receipts not labeled yet.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "decisions",
+            "in": "query",
+            "description": "Only gate decisions (no task syncs or sweeps).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "message",
+            "in": "query",
+            "description": "Only receipts about this message (the one a turn read).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "The window, in days (default 7, at most 90).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The most receipts listed (default 200, at most 1000).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The receipts and the thresholds in effect",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabTrace"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/lab/labels": {
+      "get": {
+        "tags": [
+          "lab"
+        ],
+        "summary": "Every label the owner gave, newest first.",
+        "operationId": "labels",
+        "responses": {
+          "200": {
+            "description": "The labels",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabLabels"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "lab"
+        ],
+        "summary": "Keeps the owner's verdict on a receipt; labeling it again replaces the verdict.",
+        "operationId": "label",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabLabelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The label, kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabLabel"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a receipt id, a verdict, or a short enough note",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/lab/scoreboard": {
+      "get": {
+        "tags": [
+          "lab"
+        ],
+        "summary": "The window measured: each gate's counts, the owner's labels, and the gates against an\nequal-budget random pick from the same candidates.",
+        "operationId": "scoreboard",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "description": "The window, in days (default 7, at most 90).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The scoreboard",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabScoreboard"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/lab/replay": {
+      "post": {
+        "tags": [
+          "lab"
+        ],
+        "summary": "The window's Perceive decisions and Focus routings decided again under candidate\nthresholds, side by side with what was decided. Nothing live changes.",
+        "operationId": "replay",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabReplayRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Before and after",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabReplay"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Thresholds out of range",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/spaces": {
+      "get": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "Every Space, the Personal Space first.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "Every Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "Makes a shared Space.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpaceWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The new Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A name, short name or colour it doesn't take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/spaces/{id}": {
+      "delete": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "Deletes a Space and its bindings. The Personal Space, and a Space rooms still belong to,\nare never deleted.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The Space's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The Personal Space, or a Space rooms still belong to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "Changes a Space: each field given replaces its own; an empty string clears an optional one.",
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The Space's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpacePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The Space as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A name, short name or colour it doesn't take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Every connection (apps, MCP servers, AI accounts and pools, devices) with its state, health,\nSpaces, group policies and actions this week, and the week's numbers from the action ledger.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "query",
+            "description": "Only connections usable from this Space.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only connections of this kind (`app`, `mcp`, `ai`, `device`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The connections and the week's numbers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query parameters it doesn't take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/events": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "The live stream: a `connection.changed` event (its data a `ConnectionEvent` with the\nconnection as it is now) when a connection's pause, label, Spaces or policies change,\n`connection.removed` when one is disconnected, `connection.flow` as a sign-in goes,\n`connection.auth_expired` when a sign-in expires (its Needs-you item up, the steps waiting\non it blocked) and `connection.recovered` when one that was out works again (the item\nwithdrawn, the steps it blocked resumed).",
+        "operationId": "events",
+        "responses": {
+          "200": {
+            "description": "A text/event-stream of connection.changed, connection.removed, connection.flow, connection.auth_expired and connection.recovered events",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionEvent"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/{id}": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "One connection, with what waits on it in detail (`impact`): its open tasks, their steps\nthat used it or that it blocked, and the routines that read through it.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id (`chrome:3`, `github:work`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The connection, with its impact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Disconnects a connection where it lives and forgets its Spaces, policies and lifecycle;\nits action ledger stays.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Disconnected: its tokens revoked at the provider where it takes that, its secrets deleted from the vault, its Spaces and policies forgotten; its ledger stays"
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is disconnected where it is set up (an AI account, the Mac, a legacy account)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Changes a connection: its label, pause, snooze, Spaces, scope and group policies, each\nwhere it lives. Signing in again later keeps all of it.",
+        "operationId": "patch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The connection as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A change it doesn't take (an unknown Space, a bad instant)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "fixed_core: a fixed-core group (paying, sending as the owner) set to allow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A group the connection doesn't have, or an unknown policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/{id}/activity": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "A connection's action ledger: every gate decision on it, refusals included, newest first.",
+        "operationId": "activity",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Rows before this row id.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionActivityPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/{id}/dependencies": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "What waits on a connection: its dependency links, each a task, plan step or routine that\nneeds one of its capabilities, `declared` by a routine or `observed` by the gate.",
+        "operationId": "dependencies",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its links, by subject",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDependenciesPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/{id}/reauth": {
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "operationId": "reauth",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The sign-in flow: send the owner to authorizeUrl",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionFlow"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No OAuth client to sign in with",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It signs in where it is set up, not here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/oauth/start": {
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "operationId": "oauth_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The sign-in flow: send the owner to authorizeUrl",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionFlow"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An app not signed in here, a bad name, an unknown Space, or no OAuth client",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/oauth/callback": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "operationId": "oauth_callback",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "description": "The authorization code.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "The flow's state token.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "description": "The provider's refusal (`access_denied`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error_description",
+            "in": "query",
+            "description": "The provider's words for it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed in: the tokens are sealed in the vault",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nothing was saved: the provider refused, or the flow waited too long",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No sign-in this server started has that state",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider's token endpoint refused the code",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/connections/flows/{flowId}": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "operationId": "flow",
+        "parameters": [
+          {
+            "name": "flowId",
+            "in": "path",
+            "description": "The flow's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The flow as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionFlow"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such flow (or it ended long ago)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/mcp/probe": {
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "operationId": "mcp_probe",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpProbeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the server is and offers; nothing was saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpProbe"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not one server (a url or a command), or a command not run here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An address never reached: not https, or private, loopback or link-local",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The server couldn't be reached or answered wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/mcp": {
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "operationId": "mcp_add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpAddRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added and connected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionView"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Added; it signs in first: send the owner to authorizeUrl",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionFlow"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not one server, a server that takes a key and got none, or an unknown Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "install_needs_ok: a local command runs only with confirmInstall; or the name is taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An address never reached: not https, or private, loopback or link-local",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The server couldn't be reached, refused the key, or refused the client registration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/imap": {
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Validates and connects an `IMAP`/`SMTP` mailbox using an app-specific password sealed in\nthe vault.",
+        "operationId": "imap_connect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImapConnectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Connected; app password sealed in the vault and folders discovered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid preset, TLS endpoint, scope, unknown Space, or rejected credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The mail server could not be reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/connectors/{connector}/routing": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Reads the multi-account routing rules for `connector`, hydrated with live accounts.",
+        "operationId": "get_routing",
+        "parameters": [
+          {
+            "name": "connector",
+            "in": "path",
+            "description": "Connector slug (`gmail`, `outlook`, `slack`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The connector's multi-account routing rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorRoutingView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed connector slug",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Replaces the multi-account routing rules for `connector`.",
+        "operationId": "put_routing",
+        "parameters": [
+          {
+            "name": "connector",
+            "in": "path",
+            "description": "Connector slug (`gmail`, `outlook`, `slack`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorRoutingWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The updated routing rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorRoutingView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed connector slug or invalid connection/project mapping",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Partially updates the multi-account routing rules for `connector` (e.g. setting a project\ndefault from an inline chat account picker).",
+        "operationId": "patch_routing",
+        "parameters": [
+          {
+            "name": "connector",
+            "in": "path",
+            "description": "Connector slug (`gmail`, `outlook`, `slack`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorRoutingPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The updated routing rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorRoutingView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed connector slug or invalid connection/project mapping",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/catalog": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "The Browse catalog: the connector library's apps, well-known remote MCP servers, and the\nAI accounts and devices, each with its sign-in, action groups (and the policies they start\nat), \"Try asking\" prompts and whether it is connected in the Space. `category` keeps one\ncategory; `q` keeps the entries every word of it matches (by name, tags, what they can do\nor the prompts), best match first.",
+        "operationId": "catalog",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Only this category (one of [`CATEGORIES`]).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search text or intent: every word must match the entry's title,\ndescription, tags, capabilities, action groups or \"Try asking\" prompts.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "space",
+            "in": "query",
+            "description": "The Space whose connections the status is read in; left out: the Personal Space.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The catalog, its categories with their counts, and the status in the Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown category or Space, or a parameter it doesn't take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/suggestions": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "The connectors suggested for a Space, best first, each with why (calls refused there for\nwant of it, the kind of work the Space does, what it works with, its Channels); and \"Try\nasking\" prompts for the connections usable from the Space.",
+        "operationId": "suggestions",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "query",
+            "description": "The Space to suggest for; left out: the Personal Space.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The suggestions and prompts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown Space, or a parameter it doesn't take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/requests": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Requested apps and MCP servers (\"Requested by you\"), newest first.",
+        "operationId": "requests",
+        "responses": {
+          "200": {
+            "description": "Every request, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorRequestsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Asks for an app or MCP server that isn't in the catalog yet.",
+        "operationId": "request",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorRequestWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Requested",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorRequestView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No name, an address that isn't https://, or an unknown category",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/requests/{id}": {
+      "delete": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Withdraws a request.",
+        "operationId": "withdraw",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Withdrawn"
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     }
   },

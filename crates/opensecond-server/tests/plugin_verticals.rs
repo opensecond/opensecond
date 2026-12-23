@@ -361,7 +361,7 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     let (st, body) = get_json(&router, paths::PLUGINS, &bearer).await;
     assert_eq!(st, 200);
     let page: PluginsPage = serde_json::from_str(&body).unwrap();
-    assert_eq!(page.plugins.len(), 20);
+    assert_eq!(page.plugins.len(), 22);
     for id in [
         "focus",
         "briefings",
@@ -383,6 +383,8 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         "calls",
         "hands",
         "messaging",
+        "lab",
+        "connections",
     ] {
         let p = page
             .plugins
@@ -418,6 +420,17 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     let calendar = page.plugins.iter().find(|p| p.id == "calendar").unwrap();
     assert_eq!(calendar.route_prefix.as_deref(), Some("/api/calendar"));
     assert_eq!(calendar.ui_slots.len(), 1);
+
+    let lab = page.plugins.iter().find(|p| p.id == "lab").unwrap();
+    assert_eq!(lab.route_prefix.as_deref(), Some("/api/lab"));
+    assert_eq!(lab.ui_slots.len(), 1);
+
+    let connections = page.plugins.iter().find(|p| p.id == "connections").unwrap();
+    assert_eq!(
+        connections.route_prefix.as_deref(),
+        Some("/api/connections")
+    );
+    assert_eq!(connections.ui_slots.len(), 1);
 
     let voice = page.plugins.iter().find(|p| p.id == "voice").unwrap();
     assert_eq!(voice.route_prefix.as_deref(), Some("/api/voice"));
@@ -572,6 +585,8 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         "calls",
         "hands",
         "messaging",
+        "lab",
+        "connections",
     ] {
         let disabled = setup_app_with(&[disabled_id]).await;
         let tok = sign_in_bearer(&disabled.state).await;

@@ -1,0 +1,55 @@
+[package]
+name = "opensecond-plugin-connections"
+description = "Built-in Connections & Spaces microkernel plugin: composite connections view, Space isolation, action gate, vault, OAuth broker, IMAP/MCP/Drive connectors, inbound gateway, /api/connections/*, /api/spaces/*, and 9 MCP tools."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { workspace = true, features = ["json", "query", "tokio"] }
+base64 = { workspace = true }
+futures-util = { workspace = true, features = ["alloc"] }
+garde = { workspace = true, features = ["derive"] }
+jiff = { workspace = true, features = ["std"] }
+jsonwebtoken = { workspace = true, features = ["rust_crypto"] }
+opensecond-api = { workspace = true, features = ["openapi", "validate"] }
+opensecond-capability = { workspace = true }
+opensecond-connector-core = { workspace = true }
+opensecond-connector-github = { workspace = true }
+opensecond-connector-gmail = { workspace = true }
+opensecond-connector-google-calendar = { workspace = true }
+opensecond-connector-google-drive = { workspace = true }
+opensecond-connector-imap = { workspace = true }
+opensecond-connector-mcp = { workspace = true }
+opensecond-connector-oauth = { workspace = true }
+opensecond-connector-outlook = { workspace = true }
+opensecond-connector-slack = { workspace = true }
+opensecond-core = { workspace = true, features = ["serde"] }
+opensecond-plugin-sdk = { workspace = true }
+opensecond-rebac = { workspace = true }
+reqwest = { workspace = true, features = ["http2", "rustls-no-provider", "stream"] }
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing = { workspace = true }
+url = { workspace = true, features = ["serde"] }
+utoipa = { workspace = true, features = ["macros"] }
+utoipa-axum = { workspace = true }
+webpki-roots = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tower = { workspace = true, features = ["util"] }
+
+[lints]
+workspace = true

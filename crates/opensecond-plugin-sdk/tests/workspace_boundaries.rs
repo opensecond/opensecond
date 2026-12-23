@@ -431,6 +431,8 @@ fn workspace_plugin_boundaries_hold() {
         "calls",
         "hands",
         "messaging",
+        "lab",
+        "connections",
     ] {
         assert!(
             layout.plugin_dirs.contains(plugin),

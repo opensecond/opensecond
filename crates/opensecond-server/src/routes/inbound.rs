@@ -24,10 +24,20 @@ use crate::extract::{Invalid, SignedIn, Valid};
 use crate::mcp::tools::{ToolContext, ToolSet};
 use crate::mcp::{self, Answer};
 use crate::services::connections::ConnectionError;
+use crate::services::connections::ConnectionService;
 use crate::services::connections::inbound::{
     EXTERNAL_MEMORY_READ_TOOLS, EXTERNAL_MEMORY_WRITE_TOOLS, EXTERNAL_TOOLS, InboundCaller,
     InboundRefusal, is_external_memory_tool,
 };
+
+fn connections_or_503(app: &AppState) -> Result<&ConnectionService, Box<Response>> {
+    app.connections().ok_or_else(|| {
+        Box::new(opensecond_plugin_connections::routes::refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Connections service unavailable.",
+        ))
+    })
+}
 
 /// RFC 9728 protected-resource metadata for the server: its one protected resource,
 /// `/mcp/external`, the authorization server that issues tokens for it, and its scopes.
@@ -40,7 +50,11 @@ use crate::services::connections::inbound::{
     )
 )]
 pub(super) async fn protected_resource(State(app): State<AppState>) -> Response {
-    Json(app.connections().protected_resource()).into_response()
+    let connections = match connections_or_503(&app) {
+        Ok(connections) => connections,
+        Err(response) => return *response,
+    };
+    Json(connections.protected_resource()).into_response()
 }
 
 /// RFC 9728 protected-resource metadata for `/mcp/external` (RFC 9728 Section 3.1: the
@@ -54,7 +68,11 @@ pub(super) async fn protected_resource(State(app): State<AppState>) -> Response 
     )
 )]
 pub(super) async fn protected_resource_mcp(State(app): State<AppState>) -> Response {
-    Json(app.connections().protected_resource()).into_response()
+    let connections = match connections_or_503(&app) {
+        Ok(connections) => connections,
+        Err(response) => return *response,
+    };
+    Json(connections.protected_resource()).into_response()
 }
 
 /// One MCP message (JSON-RPC 2.0) from an outside AI client: `initialize`, `ping`,
@@ -101,7 +119,11 @@ pub(super) async fn mcp_external(
     request: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let caller = match app.connections().inbound_caller(bearer(&request)).await {
+    let connections = match connections_or_503(&app) {
+        Ok(connections) => connections,
+        Err(response) => return *response,
+    };
+    let caller = match connections.inbound_caller(bearer(&request)).await {
         Ok(caller) => caller,
         Err(refusal) => return challenge(&app, &refusal),
     };
@@ -117,13 +139,11 @@ pub(super) async fn mcp_external(
         }
     };
     let tools = external_tools(&app);
-    let memory_settings = app
-        .connections()
+    let memory_settings = connections
         .external_memory_settings()
         .await
         .unwrap_or_default();
-    let room = app
-        .connections()
+    let room = connections
         .home_room(caller.default_space())
         .await
         .unwrap_or(opensecond_core::RoomId::MAIN);
@@ -231,7 +251,13 @@ fn with_space_argument(
 
 /// `401` (or `403` for a token without a gateway scope) with the RFC 9728 challenge.
 fn challenge(app: &AppState, refusal: &InboundRefusal) -> Response {
-    let metadata = app.connections().inbound_metadata_url();
+    let Some(connections) = app.connections() else {
+        return opensecond_plugin_connections::routes::refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Connections service unavailable.",
+        );
+    };
+    let metadata = connections.inbound_metadata_url();
     let (status, value, words) = match refusal {
         InboundRefusal::Missing => (
             StatusCode::UNAUTHORIZED,
@@ -284,9 +310,13 @@ pub(super) async fn list(
     if let Err(error) = SignedIn::acting(device) {
         return error.into_response();
     }
-    match app.connections().inbound_clients().await {
+    let connections = match connections_or_503(&app) {
+        Ok(connections) => connections,
+        Err(response) => return *response,
+    };
+    match connections.inbound_clients().await {
         Ok(page) => Json(page).into_response(),
-        Err(error) => super::connections::failure(&error),
+        Err(error) => opensecond_plugin_connections::routes::failure(&error),
     }
 }
 
@@ -316,9 +346,13 @@ pub(super) async fn create(
         Ok(Valid(create)) => create,
         Err(error) => return error.into_response(),
     };
-    match app.connections().create_inbound(&create).await {
+    let connections = match connections_or_503(&app) {
+        Ok(connections) => connections,
+        Err(response) => return *response,
+    };
+    match connections.create_inbound(&create).await {
         Ok(made) => (StatusCode::CREATED, Json(made)).into_response(),
-        Err(error) => super::connections::failure(&error),
+        Err(error) => opensecond_plugin_connections::routes::failure(&error),
     }
 }
 
@@ -345,14 +379,22 @@ pub(super) async fn revoke(
         return error.into_response();
     }
     let Ok(Path(id)) = path else {
-        return super::connections::refusal(StatusCode::NOT_FOUND, "No such client grant.");
+        return opensecond_plugin_connections::routes::refusal(
+            StatusCode::NOT_FOUND,
+            "No such client grant.",
+        );
     };
-    match app.connections().revoke_inbound(id).await {
+    let connections = match connections_or_503(&app) {
+        Ok(connections) => connections,
+        Err(response) => return *response,
+    };
+    match connections.revoke_inbound(id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(ConnectionError::NotFound) => {
-            super::connections::refusal(StatusCode::NOT_FOUND, "No such client grant.")
-        }
-        Err(error) => super::connections::failure(&error),
+        Err(ConnectionError::NotFound) => opensecond_plugin_connections::routes::refusal(
+            StatusCode::NOT_FOUND,
+            "No such client grant.",
+        ),
+        Err(error) => opensecond_plugin_connections::routes::failure(&error),
     }
 }
 
@@ -374,9 +416,13 @@ pub(super) async fn memory_config(
     if let Err(error) = SignedIn::acting(device) {
         return error.into_response();
     }
-    match app.connections().inbound_memory_config().await {
+    let connections = match connections_or_503(&app) {
+        Ok(connections) => connections,
+        Err(response) => return *response,
+    };
+    match connections.inbound_memory_config().await {
         Ok(config) => Json(config).into_response(),
-        Err(error) => super::connections::failure(&error),
+        Err(error) => opensecond_plugin_connections::routes::failure(&error),
     }
 }
 
@@ -406,12 +452,12 @@ pub(super) async fn update_memory_config(
         Ok(Valid(config)) => config,
         Err(error) => return error.into_response(),
     };
-    match app
-        .connections()
-        .update_inbound_memory_config(&config)
-        .await
-    {
+    let connections = match connections_or_503(&app) {
+        Ok(connections) => connections,
+        Err(response) => return *response,
+    };
+    match connections.update_inbound_memory_config(&config).await {
         Ok(saved) => Json(saved).into_response(),
-        Err(error) => super::connections::failure(&error),
+        Err(error) => opensecond_plugin_connections::routes::failure(&error),
     }
 }

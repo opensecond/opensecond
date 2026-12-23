@@ -161,8 +161,6 @@ pub(crate) struct Inner {
     ember_models: crate::services::ember_model::EmberModels,
     room_targets: crate::services::room_target::RoomTargetService,
     pools: PoolService,
-    /// Connections and Spaces (ADR 0046): the composite view and the one gate.
-    connections: crate::services::connections::ConnectionService,
     agent_account_ids: Vec<String>,
     room_notifications: crate::services::room_notifications::RoomNotificationService,
     room_context: crate::services::room_context::RoomContextService,
@@ -246,7 +244,6 @@ pub(crate) struct Inner {
     plugins: PluginRegistry,
     ember_lite: crate::services::ember_lite::EmberLite,
     builtin_ai: crate::services::builtin_ai::BuiltinAi,
-    lab: crate::services::lab::LabService,
     intake_privacy: crate::services::intake_privacy::IntakePrivacyService,
     hosting: crate::config::HostingConfig,
     public_url: String,
@@ -1279,17 +1276,18 @@ impl AppState {
                 config: provisioning_config,
             },
         );
-        let connections = crate::services::connections::ConnectionService::new(
-            db,
-            crate::services::connections::ConnectionParts {
-                clock: Arc::clone(&clock),
-                random: Arc::clone(&random),
-                secrets_dir: connections_secrets_dir,
-                public_url: connections_public_url,
-                google_redirect: messaging.gmail_callback.clone(),
-                deps: connections_deps,
-            },
-        );
+        let (connections, connections_host) =
+            crate::services::connections::build_connection_service(
+                db,
+                crate::services::connections::ConnectionParts {
+                    clock: Arc::clone(&clock),
+                    random: Arc::clone(&random),
+                    secrets_dir: connections_secrets_dir,
+                    public_url: connections_public_url,
+                    google_redirect: messaging.gmail_callback.clone(),
+                    deps: connections_deps,
+                },
+            );
         // Sending as the owner through WhatsApp Web goes through the server's own browser
         // whenever none other was given; without a browser it reads `read_only`.
         if !messaging.wa_web.available() {
@@ -1316,11 +1314,17 @@ impl AppState {
                     Arc::clone(&clock),
                 )),
                 facts: Some(facts.clone()),
-                mail_auth: Arc::new(connections.clone()),
-                slack_poster: Arc::new(connections.clone()),
+                mail_auth: Arc::new(crate::services::connections::KernelConnectionsMailAuth(
+                    connections.clone(),
+                )),
+                slack_poster: Arc::new(crate::services::connections::KernelConnectionsSlackPoster(
+                    connections.clone(),
+                )),
             },
         );
-        messaging.use_ledger(Arc::new(connections.clone()));
+        messaging.use_ledger(Arc::new(
+            crate::services::connections::KernelConnectionsSendLedger(connections.clone()),
+        ));
         tasks.hand_answers_to(Arc::new(WhatsAppAnswers(messaging.whatsapp().clone())));
         let mut server_accounts = worker_runtime
             .as_ref()
@@ -1539,6 +1543,19 @@ impl AppState {
                 Arc::clone(&messaging_connection_host) as _,
             );
         }
+        if let Some(plugin) = plugins
+            .plugin_as::<opensecond_plugin_lab::LabPlugin>(opensecond_plugin_lab::LAB_PLUGIN_ID)
+        {
+            plugin.bind_service(crate::services::lab::build_lab_service(
+                db.lab(),
+                Arc::clone(&clock),
+            ));
+        }
+        if let Some(plugin) = plugins.plugin_as::<opensecond_plugin_connections::ConnectionsPlugin>(
+            opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID,
+        ) {
+            plugin.bind_service(connections.clone());
+        }
         let report_log = match briefings {
             Some(plugin) => ReportLog::with_tracker(Arc::clone(&clock), plugin.report_tracker()),
             None => ReportLog::new(Arc::clone(&clock)),
@@ -1567,7 +1584,6 @@ impl AppState {
             ember_models,
             room_targets,
             pools,
-            connections: connections.clone(),
             agent_account_ids,
             room_notifications,
             room_context,
@@ -1652,7 +1668,6 @@ impl AppState {
             plugins,
             ember_lite,
             builtin_ai,
-            lab: crate::services::lab::LabService::new(db.lab()),
             intake_privacy: crate::services::intake_privacy::IntakePrivacyService::new(
                 db.settings(),
                 db.rooms(),
@@ -1663,7 +1678,7 @@ impl AppState {
         });
         readiness_reader.bind(Arc::downgrade(&inner));
         onboarding_host.bind(Arc::downgrade(&inner));
-        messaging_connection_host.bind(Arc::downgrade(&inner));
+        connections_host.bind(Arc::downgrade(&inner));
         Self { inner }
     }
 
@@ -1715,12 +1730,6 @@ impl AppState {
     #[must_use]
     pub fn engine_setup(&self) -> &crate::services::engine_setup::EngineSetupService {
         &self.inner.engine_setup
-    }
-
-    /// Developer mode's Lab: the gates' receipts, labels, scoreboard and replay.
-    #[must_use]
-    pub fn lab(&self) -> &crate::services::lab::LabService {
-        &self.inner.lab
     }
 
     /// The owner's intake privacy policy: local-only chats, sources and rooms, and overrides.
@@ -1794,8 +1803,13 @@ impl AppState {
     /// Connections and Spaces (ADR 0046): the composite view, the Space bindings and the gate
     /// every connection-bound tool call goes through.
     #[must_use]
-    pub fn connections(&self) -> &crate::services::connections::ConnectionService {
-        &self.inner.connections
+    pub fn connections(&self) -> Option<&crate::services::connections::ConnectionService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_connections::ConnectionsPlugin>(
+                opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_connections::ConnectionsPlugin::service)
     }
 
     /// Unified failover pools and failover history.

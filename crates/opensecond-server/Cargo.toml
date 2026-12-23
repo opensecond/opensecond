@@ -19,20 +19,8 @@ anyhow = { workspace = true }
 axum = { workspace = true, features = ["http1", "json", "matched-path", "query", "tokio", "tracing", "ws"] }
 base64 = { workspace = true }
 opensecond-agent-turn = { workspace = true }
-opensecond-capability = { workspace = true }
-opensecond-connector-core = { workspace = true }
-opensecond-connector-github = { workspace = true }
-opensecond-connector-gmail = { workspace = true }
-opensecond-connector-google-calendar = { workspace = true }
-opensecond-connector-google-drive = { workspace = true }
-opensecond-connector-imap = { workspace = true }
-opensecond-connector-mcp = { workspace = true }
-opensecond-connector-oauth = { workspace = true }
-opensecond-connector-outlook = { workspace = true }
-opensecond-connector-slack = { workspace = true }
 opensecond-durable = { workspace = true }
 opensecond-fleet = { workspace = true }
-opensecond-rebac = { workspace = true }
 opensecond-provisioner = { workspace = true }
 opensecond-screen = { workspace = true }
 opensecond-vault = { workspace = true }
@@ -42,8 +30,6 @@ flate2 = { workspace = true, features = ["rust_backend"] }
 futures-util = { workspace = true }
 garde = { workspace = true }
 jiff = { workspace = true, features = ["std", "tz-system", "tzdb-zoneinfo"] }
-# Account tokens for /mcp/external, checked against the issuer's keys (ADR 0046).
-jsonwebtoken = { workspace = true, features = ["rust_crypto"] }
 qrcode = { workspace = true, features = ["svg"] }
 regex = { workspace = true, features = ["perf", "std", "unicode"] }
 ring = { workspace = true }
@@ -99,11 +85,13 @@ opensecond-plugin-briefings = { workspace = true }
 opensecond-plugin-calendar = { workspace = true }
 opensecond-plugin-calls = { workspace = true }
 opensecond-plugin-compact = { workspace = true }
+opensecond-plugin-connections = { workspace = true }
 opensecond-plugin-dark = { workspace = true }
 opensecond-plugin-family = { workspace = true }
 opensecond-plugin-focus = { workspace = true }
 opensecond-plugin-hands = { workspace = true }
 opensecond-plugin-health = { workspace = true }
+opensecond-plugin-lab = { workspace = true }
 opensecond-plugin-connectors = { workspace = true }
 opensecond-plugin-memory = { workspace = true }
 opensecond-plugin-messaging = { workspace = true }
@@ -131,6 +119,11 @@ winapi-util = "0.1.11"
 
 [dev-dependencies]
 http-body-util = { workspace = true }
+jsonwebtoken = { workspace = true, features = ["rust_crypto"] }
+opensecond-connector-core = { workspace = true }
+opensecond-connector-google-drive = { workspace = true }
+opensecond-connector-imap = { workspace = true }
+opensecond-connector-oauth = { workspace = true }
 sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-sqlite"] }
 jsonschema = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "test-util"] }

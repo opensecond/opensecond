@@ -318,11 +318,9 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     );
     let calls_work = tokio::spawn(state.calls().clone().keep_working(state.stopping().clone()));
     // Connections going out and coming back: the steps waiting on them, their Needs-you items.
-    let watching_connections = tokio::spawn(state.connections().clone().keep_watching(
-        state.clone(),
-        CONNECTIONS_TICK,
-        state.stopping().clone(),
-    ));
+    let watching_connections = state.connections().cloned().map(|connections| {
+        tokio::spawn(connections.keep_watching(CONNECTIONS_TICK, state.stopping().clone()))
+    });
     let working = tokio::spawn(
         state
             .workers()
@@ -461,7 +459,9 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     reviewing.abort();
     looking.abort();
     calls_work.abort();
-    watching_connections.abort();
+    if let Some(task) = watching_connections {
+        task.abort();
+    }
     live_ticks.abort();
     live_activities.abort();
     keeping_folder.abort();

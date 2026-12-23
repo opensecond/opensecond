@@ -433,6 +433,7 @@ mod tests {
             session: None,
             runner: false,
             hut: None,
+            inbound_space: None,
         };
         let bad = registered[0]
             .tool

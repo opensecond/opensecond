@@ -485,7 +485,7 @@ impl OutageReader for KernelOutageReader {
     fn skipped(&self, routine: &str) -> BoxFuture<'_, Result<Vec<SkippedSource>, PluginError>> {
         let routine = routine.to_owned();
         Box::pin(async move {
-            let out = crate::services::connections::dependencies::skipped(&self.store, &routine)
+            let out = crate::services::connections::skipped_for_routine(&self.store, &routine)
                 .await
                 .map_err(|e| PluginError::Internal(e.to_string()))?;
             Ok(out
@@ -895,14 +895,17 @@ impl WorkspaceReadinessReader for KernelWorkspaceReadinessReader {
                     .any(|d| is_mobile_platform(d.platform.as_deref()));
             let hosting =
                 read_hosting_readiness(&self.db, &app, saturating_u32(devices.len())).await?;
-            let spaces_count = saturating_u32(
-                app.connections()
-                    .spaces()
-                    .await
-                    .map_err(|err| PluginError::Storage(err.to_string()))?
-                    .spaces
-                    .len(),
-            );
+            let spaces_count = match app.connections() {
+                Some(connections) => saturating_u32(
+                    connections
+                        .spaces()
+                        .await
+                        .map_err(|err| PluginError::Storage(err.to_string()))?
+                        .spaces
+                        .len(),
+                ),
+                None => 0,
+            };
             let goals_count = saturating_u32(
                 app.plan()
                     .goals()
@@ -1028,9 +1031,11 @@ async fn read_ai_readiness(app: &AppState) -> Result<AiReadiness, PluginError> {
 async fn read_connections(
     app: &AppState,
 ) -> Result<(u32, u32, Vec<FeaturedConnectorReadiness>), PluginError> {
-    let views = app
-        .connections()
-        .list(app, &ConnectionsQuery::default())
+    let Some(connections) = app.connections() else {
+        return Ok((0, 0, Vec::new()));
+    };
+    let views = connections
+        .list(&ConnectionsQuery::default())
         .await
         .map_err(|err| PluginError::Internal(err.to_string()))?;
     let non_ai_connections_count = saturating_u32(
@@ -1044,9 +1049,8 @@ async fn read_connections(
             .count(),
     );
 
-    let catalog = app
-        .connections()
-        .catalog(app, &CatalogQuery::default())
+    let catalog = connections
+        .catalog(&CatalogQuery::default())
         .await
         .map_err(|err| PluginError::Internal(err.to_string()))?;
     let catalog_total_count = saturating_u32(catalog.entries.len());

@@ -63,7 +63,13 @@ pub(super) async fn start(
     }
     // The Spaces are checked before anything starts, so a wrong one signs nothing in.
     let spaces = request.wanted_spaces();
-    match app.connections().unknown_spaces(&spaces).await {
+    let Some(connections) = app.connections() else {
+        return refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Connections service unavailable.",
+        );
+    };
+    match connections.unknown_spaces(&spaces).await {
         Ok(unknown) if unknown.is_empty() => {}
         Ok(unknown) => {
             let ids: Vec<String> = unknown.iter().map(ToString::to_string).collect();
