@@ -140,7 +140,15 @@ export function threadDetailToTaskPage(detail: ThreadDetail): TaskPage {
     title: detail.title,
     body: work?.brief ?? null,
     owner: work?.owner ?? "assistant",
-    status: work?.taskStatus ?? (detail.status === "done" ? "done" : detail.status === "needs_you" ? "waiting" : "working"),
+    status:
+      work?.taskStatus ??
+      (detail.status === "done"
+        ? "done"
+        : detail.status === "needs_you"
+          ? "waiting"
+          : detail.status === "archived"
+            ? "canceled"
+            : "working"),
     priority: work?.priority ?? 0,
     size: work?.size ?? null,
     due: work?.due ?? null,
@@ -149,7 +157,11 @@ export function threadDetailToTaskPage(detail: ThreadDetail): TaskPage {
     goal: work?.goal ?? null,
     pid: work?.project ?? null,
     today: work?.today ?? false,
+    parkedUntil: work?.parkedUntil ?? null,
+    eta: work?.eta ?? null,
     model: work?.model ?? null,
+    tracked: work?.tracked ?? false,
+    ultra: work?.ultra ?? false,
     progress: work?.progress ?? null,
     total: work?.total ?? null,
     unit: work?.unit ?? null,
@@ -157,6 +169,7 @@ export function threadDetailToTaskPage(detail: ThreadDetail): TaskPage {
     decision: work?.decision ?? null,
     plan: work?.plan ?? detail.plan?.summary ?? null,
     updated: detail.updatedAt,
+    spaceId: detail.spaceId,
     threadRoom: detail.id,
     channelId: detail.channelId,
     artifacts: detail.artifacts ?? [],

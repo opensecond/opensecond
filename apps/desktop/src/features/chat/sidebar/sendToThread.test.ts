@@ -73,6 +73,25 @@ describe("sendToThread", () => {
     expect(base.steerThread).not.toHaveBeenCalled();
   });
 
+  it("routes task-only targets to POST /api/threads/task:{id}/messages without calling messageTask", async () => {
+    const base = makeClient();
+    const sendThreadMessage = vi.fn().mockResolvedValue({
+      ok: true,
+      threadId: 40,
+      delivery: "worker",
+      queued: false,
+      started: true,
+      status: "active",
+      activity: "thinking",
+    });
+    const client: ThreadSendClient = { ...base.client, sendThreadMessage };
+    await expect(sendToThread(client, { threadRoomId: null, parentRoomId: 1, taskId: 19 }, payload)).resolves.toEqual({
+      transport: "thread_messages",
+    });
+    expect(sendThreadMessage).toHaveBeenCalledWith("task:19", payload);
+    expect(base.messageTask).not.toHaveBeenCalled();
+  });
+
   it("falls back cleanly to legacy routes on 404/405/501 from older servers", async () => {
     const base = makeClient();
     const sendThreadMessage = vi.fn().mockRejectedValue({ status: 404 });

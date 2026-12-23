@@ -28,11 +28,71 @@ import type {
   UpdateThreadRequest,
   UpdateThreadWorkRequest,
 } from "../types.ts";
-import { TASK_PATH } from "../wire.ts";
+import { ASSISTANT, TASK_PATH } from "../wire.ts";
+import { ApiError } from "./errors.ts";
 import type { ApiTransport } from "./transport.ts";
 import { T30, enc, filesFor, type QueryParams } from "./types.ts";
 
+function isUnsupportedThreadRoute(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 404 || err.status === 405 || err.status === 501);
+}
+
+function threadDetailToIssue(detail: ThreadDetail, fallbackTaskId: number): Issue {
+  const work = detail.work;
+  return {
+    id: work?.taskId ?? fallbackTaskId,
+    key: work?.key ?? detail.handle,
+    title: detail.title,
+    body: work?.brief ?? null,
+    owner: work?.owner ?? ASSISTANT,
+    status:
+      work?.taskStatus ??
+      (detail.status === "done"
+        ? "done"
+        : detail.status === "needs_you"
+          ? "waiting"
+          : detail.status === "archived"
+            ? "canceled"
+            : "working"),
+    priority: work?.priority ?? 0,
+    size: work?.size ?? null,
+    due: work?.due ?? null,
+    hard: work?.hard ?? false,
+    deadline: work?.deadline ?? null,
+    goal: work?.goal ?? null,
+    pid: work?.project ?? null,
+    today: work?.today ?? false,
+    parkedUntil: work?.parkedUntil ?? null,
+    eta: work?.eta ?? null,
+    model: work?.model ?? null,
+    tracked: work?.tracked ?? false,
+    ultra: work?.ultra ?? false,
+    progress: work?.progress ?? null,
+    total: work?.total ?? null,
+    unit: work?.unit ?? null,
+    action: work?.action ?? null,
+    decision: work?.decision ?? null,
+    plan: work?.plan ?? detail.plan?.summary ?? null,
+    updated: detail.updatedAt,
+    spaceId: detail.spaceId,
+    channelId: detail.channelId,
+    threadRoom: detail.id,
+    artifacts: detail.artifacts ?? [],
+  };
+}
+
 export function createThreadsEndpoints(t: ApiTransport) {
+  async function renameViaThread(id: number, title: string, roomId?: number | null): Promise<Issue> {
+    const ref = roomId != null ? String(roomId) : `task:${id}`;
+    try {
+      const detail = await t.patch<ThreadDetail>(`threads/${enc(ref)}`, { title });
+      return threadDetailToIssue(detail, id);
+    } catch (err) {
+      if (!isUnsupportedThreadRoute(err)) throw err;
+      return t.patch<Issue>(`${TASK_PATH}${id}`, { title });
+    }
+  }
+
   return {
     listThreads(query: ThreadListQuery = {}, signal?: AbortSignal): Promise<ThreadListResponse> {
       return t.get<ThreadListResponse>("threads", query as QueryParams, signal);
@@ -91,6 +151,9 @@ export function createThreadsEndpoints(t: ApiTransport) {
     },
 
     patchTask(id: number, patch: TaskPatch): Promise<Issue> {
+      if (typeof patch.title === "string" && patch.spaceId === undefined && patch.channelId === undefined) {
+        return renameViaThread(id, patch.title);
+      }
       return t.patch<Issue>(`${TASK_PATH}${id}`, patch);
     },
 
@@ -98,8 +161,8 @@ export function createThreadsEndpoints(t: ApiTransport) {
       return t.get<TaskPage>(`tasks/${id}`, undefined, { signal });
     },
 
-    renameTask(id: number, title: string): Promise<Issue> {
-      return t.patch<Issue>(`${TASK_PATH}${id}`, { title });
+    renameTask(id: number, title: string, roomId?: number | null): Promise<Issue> {
+      return renameViaThread(id, title, roomId);
     },
 
     messageTask(id: number, request: TaskMessageRequest): Promise<TaskMessageResult> {

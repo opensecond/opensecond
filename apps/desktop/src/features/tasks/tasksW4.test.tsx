@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Issue, TaskArtifact } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { buildPreviewState } from "@/state/previewFixtures.ts";
@@ -13,6 +13,7 @@ import { liveDetailModel, livePlan, liveRounds, taskTeammate, whenLabel } from "
 afterEach(() => {
   cleanup();
   resetRoomSidebar();
+  vi.unstubAllGlobals();
   window.history.replaceState(null, "", "/");
 });
 
@@ -161,6 +162,110 @@ describe("Tasks W4.1 from the workspace's own tasks", () => {
     renderPage(<TasksPage />, store);
     expect(screen.getByTestId("tasks-detail-empty")).toBeInTheDocument();
     expect(screen.queryByTestId("tasks-detail")).not.toBeInTheDocument();
+  });
+
+  it("hydrates the selected task plan from canonical GET /api/threads and falls back to /api/tasks/{id} on 404", async () => {
+    const paths: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+        paths.push(u.pathname);
+        if (u.pathname === "/api/tasks") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ tasks: [] }), { status: 200, headers: { "content-type": "application/json" } }),
+          );
+        }
+        if (u.pathname === "/api/threads/task%3A7001") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: 88,
+                handle: "thread-88",
+                title: waitingTask.title,
+                spaceId: 1,
+                channelId: 1,
+                status: "needs_you",
+                activity: "idle",
+                threadGroup: "waiting",
+                threadState: "waiting",
+                surface: "home_direct",
+                statusLabel: "Needs you",
+                statusSummary: "Waiting",
+                createdAt: "2026-12-21T09:00:00Z",
+                updatedAt: "2026-12-21T09:05:00Z",
+                messages: [],
+                earlier: false,
+                work: { taskId: 7001, key: "E-7001", owner: "assistant", taskStatus: "waiting", priority: 2 },
+                plan: {
+                  steps: [
+                    { id: 1, title: "Canonical step one", state: "done", updated: "2026-12-21T09:00:00Z" },
+                    { id: 2, title: "Canonical step two", state: "doing", updated: "2026-12-21T09:02:00Z" },
+                  ],
+                  summary: { done: 1, total: 2 },
+                },
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }));
+      }),
+    );
+
+    const store = storeWith([waitingTask]);
+    store.setState({ connectionMode: "live", activeUrl: "http://127.0.0.1:18990" });
+    renderPage(<TasksPage />, store);
+    await waitFor(() => expect(paths).toContain("/api/threads/task%3A7001"));
+    expect(paths).not.toContain("/api/tasks/7001");
+    expect(await screen.findByText("Canonical step one")).toBeInTheDocument();
+
+    cleanup();
+    const fallbackPaths: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+        fallbackPaths.push(u.pathname);
+        if (u.pathname === "/api/tasks") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ tasks: [] }), { status: 200, headers: { "content-type": "application/json" } }),
+          );
+        }
+        if (u.pathname === "/api/threads/task%3A7001") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ error: "missing" }), { status: 404, headers: { "content-type": "application/json" } }),
+          );
+        }
+        if (u.pathname === "/api/tasks/7001") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                ...waitingTask,
+                history: [],
+                subtasks: [],
+                findings: [],
+                links: [],
+                runs: [],
+                sessions: [],
+                fullPlan: {
+                  steps: [{ id: 1, title: "Legacy fallback step", state: "doing", updated: "2026-12-21T09:00:00Z" }],
+                  summary: { done: 0, total: 1 },
+                },
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }));
+      }),
+    );
+
+    const olderStore = storeWith([waitingTask]);
+    olderStore.setState({ connectionMode: "live", activeUrl: "http://127.0.0.1:18990" });
+    renderPage(<TasksPage />, olderStore);
+    await waitFor(() => expect(fallbackPaths).toContain("/api/tasks/7001"));
+    expect(await screen.findByText("Legacy fallback step")).toBeInTheDocument();
   });
 });
 

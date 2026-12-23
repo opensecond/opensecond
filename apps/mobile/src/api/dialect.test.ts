@@ -154,9 +154,11 @@ describe("the API client, built with a dialect", () => {
     expect(Object.fromEntries(server.to("/api/tasks")[0]!.url.searchParams)).toEqual({ q: "K-4", owner: "person" });
     expect(tasks).toEqual([{ id: 4, key: "T-4", owner: "owner", title: "Ship" }]);
 
-    server.on("POST", "/api/tasks/4/message", () => json(200, { ok: true }));
+    server.on("POST", "/api/threads/task%3A4/messages", () =>
+      json(200, { ok: true, delivery: "room_turn", queued: false, started: true, status: "active", activity: "thinking" }),
+    );
     await api.tasks.message(4, { text: "about T-3", files: [] });
-    expect(server.to("/api/tasks/4/message")[0]!.body).toEqual({ text: "about K-3", files: [] });
+    expect(server.to("/api/threads/task%3A4/messages")[0]!.body).toEqual({ text: "about K-3", files: [] });
 
     server.on("GET", "/api/state", () => json(200, { room: 1, chat: [], helperAccount: { on: "a-1" } }));
     const state: OpenSecondState = await api.state.get({ room: 1, looking: true });

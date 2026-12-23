@@ -7,6 +7,8 @@ import { getDesktopBridge } from "@/platform/bridge.ts";
 import { WarmPageHeader } from "@/features/shell/WarmPageHeader.tsx";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
+import { canonicalThreadRef, tryThreadRoute } from "@/features/chat/sidebar/sendToThread.ts";
+import { threadDetailToTaskPage } from "@/features/chat/sidebar/threadModel.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { connectionOutageLabel } from "./connectionBlocking.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
@@ -277,19 +279,29 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
     return open.find((t) => t.id === selectedId) ?? open[0] ?? null;
   }, [running, selectedId, waiting]);
   const selectedTaskId = selected?.id ?? null;
+  const selectedThreadRoom = selected?.threadRoom ?? null;
 
-  // Its whole plan comes with its page.
+  // Its whole plan comes with its thread detail (falling back to GET /api/tasks/{id} on older servers).
   useEffect(() => {
     if (!client || selectedTaskId == null || demo) return undefined;
     const ctrl = new AbortController();
-    client
-      .getTask(selectedTaskId, ctrl.signal)
+    const ref = canonicalThreadRef({ threadRoomId: selectedThreadRoom, taskId: selectedTaskId });
+    tryThreadRoute(
+      ref,
+      client.getThread &&
+        ((r) =>
+          client.getThread(r, ctrl.signal).then((detail) => {
+            const page = threadDetailToTaskPage(detail);
+            return page ?? (detail?.plan ? ({ id: selectedTaskId, fullPlan: detail.plan } as TaskPage) : null);
+          })),
+      () => client.getTask(selectedTaskId, ctrl.signal),
+    )
       .then((page) => {
-        if (!ctrl.signal.aborted) setSelectedPage({ id: selectedTaskId, page });
+        if (!ctrl.signal.aborted && page) setSelectedPage({ id: selectedTaskId, page });
       })
       .catch(() => undefined);
     return () => ctrl.abort();
-  }, [client, demo, selectedTaskId]);
+  }, [client, demo, selectedTaskId, selectedThreadRoom]);
 
   // Bigger work: active projects with a deadline, with how many of their tasks are done.
   const bigger = useMemo(() => {

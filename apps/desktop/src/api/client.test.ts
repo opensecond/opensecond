@@ -808,6 +808,110 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
     expect(calls[5]?.body).toMatchObject({ spaceId: 2, channelId: 12 });
   });
 
+  it("migrates task renames and title-only patches onto canonical PATCH /api/threads/{id} with legacy fallback", async () => {
+    const makeDetail = (title: string) => ({
+      id: 42,
+      handle: "thread-42",
+      title,
+      spaceId: 1,
+      channelId: 2,
+      status: "active",
+      activity: "idle",
+      threadGroup: "idle",
+      threadState: "ready",
+      surface: "home_direct",
+      statusLabel: "Ready",
+      statusSummary: "Ready",
+      createdAt: "2026-12-22T10:00:00Z",
+      updatedAt: "2026-12-22T10:05:00Z",
+      messages: [],
+      earlier: false,
+      work: {
+        taskId: 77,
+        key: "E-77",
+        owner: "assistant",
+        taskStatus: "todo",
+        priority: 0,
+        today: false,
+      },
+    });
+
+    const calls: Array<{ method: string; url: string; body?: unknown }> = [];
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      fetchImpl: (input, init) => {
+        const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+        const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        calls.push({ method: init?.method ?? "GET", url: `${u.pathname}${u.search}`, body });
+        return Promise.resolve(
+          new Response(JSON.stringify(makeDetail((body as { title?: string } | undefined)?.title ?? "")), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      },
+    });
+
+    await expect(client.renameTask(77, "Renamed")).resolves.toMatchObject({ id: 77, title: "Renamed", threadRoom: 42 });
+    await expect(client.renameTask(77, "Room rename", 42)).resolves.toMatchObject({ id: 77, title: "Room rename", threadRoom: 42 });
+    await expect(client.patchTask(77, { title: "Title only" })).resolves.toMatchObject({ id: 77, title: "Title only", threadRoom: 42 });
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "PATCH /api/threads/task%3A77",
+      "PATCH /api/threads/42",
+      "PATCH /api/threads/task%3A77",
+    ]);
+
+    for (const status of [404, 405, 501]) {
+      const fallbackCalls: string[] = [];
+      const older = new OpenSecondApiClient({
+        baseUrl: "http://127.0.0.1:18990",
+        fetchImpl: (input, init) => {
+          const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+          fallbackCalls.push(`${init?.method ?? "GET"} ${u.pathname}`);
+          if (u.pathname.startsWith("/api/threads/")) {
+            return Promise.resolve(
+              new Response(JSON.stringify({ error: "unsupported" }), { status, headers: { "Content-Type": "application/json" } }),
+            );
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: 77,
+                key: "E-77",
+                title: "Fallback",
+                owner: "assistant",
+                status: "todo",
+                priority: 0,
+                today: false,
+                updated: "",
+              }),
+              {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+              },
+            ),
+          );
+        },
+      });
+      await expect(older.renameTask(77, "Fallback")).resolves.toMatchObject({ id: 77, title: "Fallback" });
+      expect(fallbackCalls).toEqual(["PATCH /api/threads/task%3A77", "PATCH /api/tasks/77"]);
+    }
+
+    const badCalls: string[] = [];
+    const strict = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      fetchImpl: (input, init) => {
+        const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+        badCalls.push(`${init?.method ?? "GET"} ${u.pathname}`);
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: "invalid title" }), { status: 400, headers: { "Content-Type": "application/json" } }),
+        );
+      },
+    });
+    await expect(strict.renameTask(77, "")).rejects.toMatchObject({ status: 400 });
+    expect(badCalls).toEqual(["PATCH /api/threads/task%3A77"]);
+  });
+
   it("delivers goals SSE frames to onGoals", async () => {
     const controller = new AbortController();
     const events: unknown[] = [];

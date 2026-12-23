@@ -40,6 +40,7 @@ import { openRoomSidebarThread, patchRoomPreviewEdits, useRoomPreviewEdits } fro
 import { canonicalThreadRef, sendToThread, tryThreadRoute } from "./sendToThread.ts";
 import {
   planStepsToViews,
+  threadDetailToTaskPage,
   type ChannelThreadItem,
   type ThreadDecisionView,
   type ThreadMessageView,
@@ -437,59 +438,6 @@ function sessionStepsToTools(steps: readonly SessionStep[]): ThreadToolStepView[
     });
   }
   return out;
-}
-
-function threadDetailToTaskPage(d: ThreadDetail): TaskPage | null {
-  const w = d.work;
-  if (!w) return null;
-  const x = d.execution;
-  return {
-    ...w,
-    id: w.taskId,
-    title: d.title,
-    body: w.brief ?? null,
-    status: w.taskStatus,
-    priority: w.priority ?? 0,
-    pid: w.project ?? null,
-    project: null,
-    today: !!w.today,
-    updated: d.updatedAt,
-    threadRoom: d.id,
-    channelId: d.channelId,
-    artifacts: d.artifacts ?? [],
-    links: d.links ?? [],
-    runs: d.runs ?? [],
-    history: d.history ?? [],
-    fullPlan: d.plan ?? undefined,
-    subtasks: [],
-    live: x
-      ? {
-          state: d.threadState,
-          alarm: false,
-          doing: x.doing ?? null,
-          runner: x.runner ?? null,
-          since: x.since ?? null,
-          run: x.machine
-            ? {
-                machine: x.machine,
-                place: x.place ?? null,
-                thread: x.sessionId ?? d.handle,
-                worker: !!x.worker,
-                session: x.sessionId ?? null,
-              }
-            : null,
-          workState: d.workState ?? null,
-          threadState: d.threadState,
-          threadGroup: d.threadGroup,
-          surface: d.surface,
-          drawerLead: d.drawerLead ?? null,
-          statusLabel: d.statusLabel,
-          statusSummary: d.statusSummary,
-          threadStatus: d.status,
-          executionActivity: d.activity,
-        }
-      : null,
-  };
 }
 
 function ThreadDetailsPanel({
