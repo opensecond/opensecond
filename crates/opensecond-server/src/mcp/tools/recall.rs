@@ -91,15 +91,15 @@ impl Tool for Recall {
     }
 
     async fn call(&self, ctx: &ToolContext, args: RecallArgs) -> Result<ToolOutput, ToolError> {
-        let space = ctx
-            .app
-            .connections()
-            .scopes()
-            .meta(ctx.room)
-            .await
-            .ok()
-            .flatten()
-            .map_or(opensecond_core::SpaceId::PERSONAL, |m| m.space);
+        let space = match ctx.app.connections() {
+            Some(connections) => connections
+                .scope_meta(ctx.room)
+                .await
+                .ok()
+                .flatten()
+                .map_or(opensecond_core::SpaceId::PERSONAL, |m| m.space),
+            None => opensecond_core::SpaceId::PERSONAL,
+        };
         let filter = Filter {
             source: args.source.map(|kind| kind.as_str().to_owned()),
             since: args.since.as_deref().and_then(read_bound),

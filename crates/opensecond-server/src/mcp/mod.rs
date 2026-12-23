@@ -174,13 +174,12 @@ async fn call(
     let pass = if let Some(caller) = &ctx.inbound
         && crate::services::connections::inbound::is_external_memory_tool(&name)
     {
-        match Box::pin(
-            ctx.app
-                .connections()
-                .admit_external_memory(caller, &name, &args),
-        )
-        .await
-        {
+        let Some(connections) = ctx.app.connections() else {
+            return Ok(result(ToolOutput::error(
+                "Connections service unavailable.",
+            )));
+        };
+        match Box::pin(connections.admit_external_memory(caller, &name, &args)).await {
             crate::services::connections::Admission::Run(pass) => Some(pass),
             crate::services::connections::Admission::Refused(why) => {
                 return Ok(result(ToolOutput::error(why)));
@@ -190,7 +189,7 @@ async fn call(
         // Every call that touches a connection goes through the one gate (ADR 0046): lifecycle,
         // Space, policy, then the call, then its ledger row.
         // Both boxed: the gate's look-ups are deep futures, and every tool call awaits them.
-        let bound = Box::pin(crate::services::connections::gate::bind(
+        let bound = Box::pin(crate::services::connections::bind_gate(
             &name, &args, &call_ctx,
         ))
         .await;
@@ -209,12 +208,19 @@ async fn call(
             (None, bound) => bound,
         };
         match bound {
-            Some(gated) => match Box::pin(ctx.app.connections().admit(&ctx.app, &gated)).await {
-                crate::services::connections::Admission::Run(pass) => Some(pass),
-                crate::services::connections::Admission::Refused(why) => {
-                    return Ok(result(ToolOutput::error(why)));
+            Some(gated) => {
+                let Some(connections) = ctx.app.connections() else {
+                    return Ok(result(ToolOutput::error(
+                        "Connections service unavailable.",
+                    )));
+                };
+                match Box::pin(connections.admit(&gated)).await {
+                    crate::services::connections::Admission::Run(pass) => Some(pass),
+                    crate::services::connections::Admission::Refused(why) => {
+                        return Ok(result(ToolOutput::error(why)));
+                    }
                 }
-            },
+            }
             None => None,
         }
     };
@@ -246,7 +252,9 @@ async fn call(
                 })
                 .unwrap_or_default()
         });
-        ctx.app.connections().finish(pass, error).await;
+        if let Some(connections) = ctx.app.connections() {
+            connections.finish(pass, error).await;
+        }
     }
     Ok(result(output))
 }

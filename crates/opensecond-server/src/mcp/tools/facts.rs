@@ -11,10 +11,11 @@ use crate::services::facts::{
 };
 
 async fn caller_room_space(ctx: &ToolContext) -> opensecond_core::SpaceId {
-    ctx.app
-        .connections()
-        .scopes()
-        .meta(ctx.room)
+    let Some(connections) = ctx.app.connections() else {
+        return opensecond_core::SpaceId::PERSONAL;
+    };
+    connections
+        .scope_meta(ctx.room)
         .await
         .ok()
         .flatten()

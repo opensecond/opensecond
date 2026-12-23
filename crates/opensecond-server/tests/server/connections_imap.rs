@@ -177,6 +177,7 @@ pub(crate) async fn imap_connections_seal_passwords_discover_folders_and_gate_ma
     let sealed = app
         .state
         .connections()
+        .unwrap()
         .broker()
         .vault()
         .get("imap:alice", DEFAULT_PASSWORD_SECRET_KEY)
@@ -451,6 +452,7 @@ pub(crate) async fn imap_connections_seal_passwords_discover_folders_and_gate_ma
     let purged = app
         .state
         .connections()
+        .unwrap()
         .broker()
         .vault()
         .get("imap:alice", DEFAULT_PASSWORD_SECRET_KEY)

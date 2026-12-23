@@ -21,7 +21,6 @@ use crate::app::AppState;
 
 pub(crate) use agent_set::{AGENT_TOOLS, agent_tools, agent_worker_tools};
 pub(crate) use external_memory::tools as external_memory_tools;
-pub(crate) use mcp_servers::server_id as mcp_server_id;
 pub(crate) use runners::SESSION_MOVE;
 pub(crate) use task_plan::PLAN_TOOLS;
 
@@ -35,10 +34,8 @@ mod delegation;
 mod external_memory;
 mod facts;
 mod files;
-mod gdrive;
 mod health_data;
 mod learning;
-mod mcp_servers;
 mod nodes;
 mod plan;
 mod proposals;
@@ -57,10 +54,6 @@ mod wake;
 mod workers;
 
 /// The tools a room's agent session gets, in the order `tools/list` gives them.
-#[expect(
-    clippy::too_many_lines,
-    reason = "single declarative registry of room tools in canonical order"
-)]
 pub(crate) fn room_tools() -> ToolSet {
     let tools = vec![
         tool(thread_ops::ThreadOpen),
@@ -146,15 +139,6 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(runners::AssistantAccount),
         tool(health_data::Health),
         tool(health_data::ScreenTime),
-        tool(gdrive::GdriveList),
-        tool(gdrive::GdriveSearch),
-        tool(gdrive::GdriveRead),
-        tool(gdrive::GdriveCreateDoc),
-        tool(gdrive::GdriveUpdateDoc),
-        tool(gdrive::GdriveShare),
-        tool(gdrive::GdriveTrash),
-        tool(mcp_servers::McpTools),
-        tool(mcp_servers::McpCall),
         tool(approvals::ApprovalRequest),
         tool(approvals::ApprovalStatus),
         tool(approvals::ApprovalWithdraw),

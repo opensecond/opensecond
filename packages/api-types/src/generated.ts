@@ -565,7 +565,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Withdraws a request, pending or approved and unused, from a signed-in device. */
-        post: operations["withdraw__post_api_approvals_id_withdraw"];
+        post: operations["withdraw"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1156,11 +1156,11 @@ export interface paths {
             cookie?: never;
         };
         /** Read a single cloud VM snapshot. */
-        get: operations["get__get_api_cloud_vms_id"];
+        get: operations["get"];
         put?: never;
         post?: never;
         /** Shut down, destroy, and remove a cloud VM record. */
-        delete: operations["delete__delete_api_cloud_vms_id"];
+        delete: operations["delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1176,7 +1176,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Record activity or advance idle timers on a cloud VM. */
-        post: operations["activity__post_api_cloud_vms_id_activity"];
+        post: operations["activity"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1343,7 +1343,7 @@ export interface paths {
          * One connection, with what waits on it in detail (`impact`): its open tasks, their steps
          *     that used it or that it blocked, and the routines that read through it.
          */
-        get: operations["get"];
+        get: operations["get__get_api_connections_id"];
         put?: never;
         post?: never;
         /**
@@ -1357,7 +1357,7 @@ export interface paths {
          * Changes a connection: its label, pause, snooze, Spaces, scope and group policies, each
          *     where it lives. Signing in again later keeps all of it.
          */
-        patch: operations["patch"];
+        patch: operations["patch__patch_api_connections_id"];
         trace?: never;
     };
     "/api/connections/{id}/activity": {
@@ -1368,7 +1368,7 @@ export interface paths {
             cookie?: never;
         };
         /** A connection's action ledger: every gate decision on it, refusals included, newest first. */
-        get: operations["activity"];
+        get: operations["activity__get_api_connections_id_activity"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1473,7 +1473,7 @@ export interface paths {
          *     on it blocked) and `connection.recovered` when one that was out works again (the item
          *     withdrawn, the steps it blocked resumed).
          */
-        get: operations["events"];
+        get: operations["events__get_api_connections_events"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1529,13 +1529,13 @@ export interface paths {
          * Every outside AI client's grant: its Spaces and scopes, when it last called, and whether
          *     it was revoked.
          */
-        get: operations["list__get_api_connections_inbound"];
+        get: operations["list"];
         put?: never;
         /**
          * Makes a revocable grant for an outside AI client, bound to the Spaces and scopes chosen.
          *     Its bearer token is in this answer only: the server keeps only its SHA-256.
          */
-        post: operations["create__post_api_connections_inbound"];
+        post: operations["create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1676,7 +1676,7 @@ export interface paths {
         put?: never;
         post?: never;
         /** Withdraws a request. */
-        delete: operations["withdraw"];
+        delete: operations["withdraw__delete_api_connections_requests_id"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1818,7 +1818,7 @@ export interface paths {
          *     names when the server has it, in Main otherwise. A name (`Atlas`) is a room's name; a number
          *     (`4` or `"4"`) is a project's id, its room, else a room's id.
          */
-        post: operations["events__post_api_events"];
+        post: operations["events"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2118,7 +2118,7 @@ export interface paths {
          * The gates' receipts in the window (Perceive's decisions, Focus's routings, Beliefs'
          *     withdrawals), newest first, each with the numbers behind it and its label.
          */
-        get: operations["trace"];
+        get: operations["trace__get_api_lab_trace"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2297,7 +2297,7 @@ export interface paths {
             cookie?: never;
         };
         /** An answer's full step-by-step trace: files touched, diffs rendered, and command outputs. */
-        get: operations["trace__get_api_messages_id_trace"];
+        get: operations["trace"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3693,7 +3693,7 @@ export interface paths {
          * Updates an existing failover pool policy, preserving live cooldowns and synchronizing member
          *     policy fields to runners.
          */
-        put: operations["update__put_api_pools_id"];
+        put: operations["update"];
         post?: never;
         /** Deletes a failover pool by id. */
         delete: operations["delete__delete_api_pools_id"];
@@ -4163,7 +4163,7 @@ export interface paths {
          * Partially updates a room's notification preferences (delivery mode, temporary mute window,
          *     priority, sound, preview policy, custom title, and room icon).
          */
-        patch: operations["patch__patch_api_rooms_id_notifications"];
+        patch: operations["patch"];
         trace?: never;
     };
     "/api/rooms/{id}/picker": {
@@ -5088,10 +5088,10 @@ export interface paths {
             cookie?: never;
         };
         /** Every Space, the Personal Space first. */
-        get: operations["list"];
+        get: operations["list__get_api_spaces"];
         put?: never;
         /** Makes a shared Space. */
-        post: operations["create"];
+        post: operations["create__post_api_spaces"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5112,11 +5112,11 @@ export interface paths {
          * Deletes a Space and its bindings. The Personal Space, and a Space rooms still belong to,
          *     are never deleted.
          */
-        delete: operations["delete"];
+        delete: operations["delete__delete_api_spaces_id"];
         options?: never;
         head?: never;
         /** Changes a Space: each field given replaces its own; an empty string clears an optional one. */
-        patch: operations["update"];
+        patch: operations["update__patch_api_spaces_id"];
         trace?: never;
     };
     "/api/spaces/{id}/compute": {
@@ -25484,7 +25484,7 @@ export interface operations {
             };
         };
     };
-    withdraw__post_api_approvals_id_withdraw: {
+    withdraw: {
         parameters: {
             query?: never;
             header?: never;
@@ -26952,7 +26952,7 @@ export interface operations {
             };
         };
     };
-    get__get_api_cloud_vms_id: {
+    get: {
         parameters: {
             query?: never;
             header?: never;
@@ -26993,7 +26993,7 @@ export interface operations {
             };
         };
     };
-    delete__delete_api_cloud_vms_id: {
+    delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -27034,7 +27034,7 @@ export interface operations {
             };
         };
     };
-    activity__post_api_cloud_vms_id_activity: {
+    activity: {
         parameters: {
             query?: never;
             header?: never;
@@ -27604,7 +27604,7 @@ export interface operations {
             };
         };
     };
-    get: {
+    get__get_api_connections_id: {
         parameters: {
             query?: never;
             header?: never;
@@ -27693,7 +27693,7 @@ export interface operations {
             };
         };
     };
-    patch: {
+    patch__patch_api_connections_id: {
         parameters: {
             query?: never;
             header?: never;
@@ -27765,7 +27765,7 @@ export interface operations {
             };
         };
     };
-    activity: {
+    activity__get_api_connections_id_activity: {
         parameters: {
             query?: {
                 /** @description Rows before this row id. */
@@ -28088,7 +28088,7 @@ export interface operations {
             };
         };
     };
-    events: {
+    events__get_api_connections_events: {
         parameters: {
             query?: never;
             header?: never;
@@ -28209,7 +28209,7 @@ export interface operations {
             };
         };
     };
-    list__get_api_connections_inbound: {
+    list: {
         parameters: {
             query?: never;
             header?: never;
@@ -28238,7 +28238,7 @@ export interface operations {
             };
         };
     };
-    create__post_api_connections_inbound: {
+    create: {
         parameters: {
             query?: never;
             header?: never;
@@ -28697,7 +28697,7 @@ export interface operations {
             };
         };
     };
-    withdraw: {
+    withdraw__delete_api_connections_requests_id: {
         parameters: {
             query?: never;
             header?: never;
@@ -29106,7 +29106,7 @@ export interface operations {
             };
         };
     };
-    events__post_api_events: {
+    events: {
         parameters: {
             query?: never;
             header?: never;
@@ -29915,7 +29915,7 @@ export interface operations {
             };
         };
     };
-    trace: {
+    trace__get_api_lab_trace: {
         parameters: {
             query?: {
                 /** @description Only decisions worth a look. */
@@ -30308,7 +30308,7 @@ export interface operations {
             };
         };
     };
-    trace__get_api_messages_id_trace: {
+    trace: {
         parameters: {
             query?: never;
             header?: never;
@@ -33744,7 +33744,7 @@ export interface operations {
             };
         };
     };
-    update__put_api_pools_id: {
+    update: {
         parameters: {
             query?: never;
             header?: never;
@@ -35573,7 +35573,7 @@ export interface operations {
             };
         };
     };
-    patch__patch_api_rooms_id_notifications: {
+    patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -38178,7 +38178,7 @@ export interface operations {
             };
         };
     };
-    list: {
+    list__get_api_spaces: {
         parameters: {
             query?: never;
             header?: never;
@@ -38207,7 +38207,7 @@ export interface operations {
             };
         };
     };
-    create: {
+    create__post_api_spaces: {
         parameters: {
             query?: never;
             header?: never;
@@ -38249,7 +38249,7 @@ export interface operations {
             };
         };
     };
-    delete: {
+    delete__delete_api_spaces_id: {
         parameters: {
             query?: never;
             header?: never;
@@ -38297,7 +38297,7 @@ export interface operations {
             };
         };
     };
-    update: {
+    update__patch_api_spaces_id: {
         parameters: {
             query?: never;
             header?: never;

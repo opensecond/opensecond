@@ -33,8 +33,6 @@ mod canonical_threads;
 mod cloud_vm;
 mod compute;
 mod connect;
-pub(crate) mod connections;
-mod connections_browse;
 mod dark;
 mod delegation;
 mod document;
@@ -48,7 +46,6 @@ mod history;
 mod inbound;
 mod intake_privacy;
 mod jobs;
-mod lab;
 mod link;
 pub(crate) mod live;
 mod live_screen;
@@ -74,7 +71,6 @@ mod secret_links;
 mod settings;
 mod settings_pages;
 mod setup;
-mod spaces;
 mod state;
 mod talk;
 mod task_threads;
@@ -189,36 +185,6 @@ impl Modify for BearerScheme {
 #[inline(never)]
 fn connection_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
     router
-        .routes(routes!(spaces::list, spaces::create))
-        .routes(routes!(spaces::update, spaces::delete))
-        .routes(routes!(connections::list))
-        .routes(routes!(connections::events))
-        .routes(routes!(
-            connections::get,
-            connections::patch,
-            connections::delete
-        ))
-        .routes(routes!(connections::activity))
-        .routes(routes!(connections::dependencies))
-        .routes(routes!(connections::reauth))
-        .routes(routes!(connections::oauth_start))
-        .routes(routes!(connections::oauth_callback))
-        .routes(routes!(connections::flow))
-        .routes(routes!(connections::mcp_probe))
-        .routes(routes!(connections::mcp_add))
-        .routes(routes!(connections::imap_connect))
-        .routes(routes!(
-            connections::get_routing,
-            connections::put_routing,
-            connections::patch_routing
-        ))
-        .routes(routes!(connections_browse::catalog))
-        .routes(routes!(connections_browse::suggestions))
-        .routes(routes!(
-            connections_browse::requests,
-            connections_browse::request
-        ))
-        .routes(routes!(connections_browse::withdraw))
         .routes(routes!(inbound::list, inbound::create))
         .routes(routes!(
             inbound::memory_config,
@@ -318,10 +284,6 @@ fn core_chat_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> 
         .routes(routes!(builtin_ai::get, builtin_ai::put))
         .routes(routes!(builtin_ai::test))
         .routes(routes!(intake_privacy::get, intake_privacy::put))
-        .routes(routes!(lab::trace))
-        .routes(routes!(lab::labels, lab::label))
-        .routes(routes!(lab::scoreboard))
-        .routes(routes!(lab::replay))
         .routes(routes!(picker::page, picker::change))
         .routes(routes!(room_notifications::get, room_notifications::patch))
         .routes(routes!(scopes::create_channel))
@@ -573,6 +535,9 @@ fn is_custom_auth_plugin_route(plugin_id: &str, path: &str) -> bool {
         opensecond_plugin_messaging::MESSAGING_PLUGIN_ID => {
             matches!(path, "/api/whatsapp/in" | "/gmail/callback") || path.starts_with("/wa/")
         }
+        opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID => {
+            path == opensecond_api::paths::CONNECTION_OAUTH_CALLBACK
+        }
         _ => false,
     }
 }
@@ -583,6 +548,9 @@ fn requires_acting_on_get(plugin_id: &str, path: &str) -> bool {
             matches!(path, "/api/browser/session" | "/api/chrome/discovered")
         }
         opensecond_plugin_messaging::MESSAGING_PLUGIN_ID => path == "/api/whatsapp",
+        opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID => {
+            path != opensecond_api::paths::CONNECTION_OAUTH_CALLBACK
+        }
         _ => false,
     }
 }

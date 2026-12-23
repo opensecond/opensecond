@@ -255,6 +255,7 @@ pub(crate) async fn a_paused_connection_blocks_the_steps_waiting_on_it_and_resum
     assert_eq!(
         app.state
             .connections()
+            .unwrap()
             .brief_skips("morning_brief")
             .await
             .unwrap(),
@@ -307,6 +308,7 @@ pub(crate) async fn a_paused_connection_blocks_the_steps_waiting_on_it_and_resum
     assert_eq!(
         app.state
             .connections()
+            .unwrap()
             .brief_skips("morning_brief")
             .await
             .unwrap()
@@ -347,14 +349,14 @@ pub(crate) async fn an_expired_sign_in_raises_one_needs_you_item_that_snoozes_an
                 .request(),
         )
         .await;
-    let connections = app.state.connections();
+    let connections = app.state.connections().unwrap();
 
     // Out: one item, however often it is looked at.
     assert_eq!(
-        connections.reconcile(&app.state).await.unwrap(),
+        connections.reconcile().await.unwrap(),
         [LifecycleEvent::AuthExpired(id.to_owned())]
     );
-    assert_eq!(connections.reconcile(&app.state).await.unwrap().len(), 0);
+    assert_eq!(connections.reconcile().await.unwrap().len(), 0);
     let expired = frame_named(&mut events, "connection.auth_expired").await;
     assert!(
         expired.contains("\"kind\":\"connection_auth\""),
@@ -386,7 +388,7 @@ pub(crate) async fn an_expired_sign_in_raises_one_needs_you_item_that_snoozes_an
     // Looked at again after another failure: still the same one item.
     stored.failures = 2;
     db.connectors().put(&stored, app.clock_now()).await.unwrap();
-    assert_eq!(connections.reconcile(&app.state).await.unwrap().len(), 0);
+    assert_eq!(connections.reconcile().await.unwrap().len(), 0);
     let again: ConnectionView = app
         .call(Call::get(&paths::connection(id)).token(&session))
         .await
@@ -422,7 +424,7 @@ pub(crate) async fn an_expired_sign_in_raises_one_needs_you_item_that_snoozes_an
     assert_eq!(page.kpis.needs_you, 0, "a snoozed one isn't counted");
     app.advance_minutes(3 * 60);
     let session = app.sign_in().await;
-    assert_eq!(connections.reconcile(&app.state).await.unwrap().len(), 0);
+    assert_eq!(connections.reconcile().await.unwrap().len(), 0);
     let item = db.tasks().get(task).await.unwrap().unwrap();
     assert_eq!(item.status, Status::Waiting, "back once the snooze ended");
     assert_eq!(item.parked_until, None);
@@ -441,7 +443,7 @@ pub(crate) async fn an_expired_sign_in_raises_one_needs_you_item_that_snoozes_an
     stored.last_error = None;
     db.connectors().put(&stored, app.clock_now()).await.unwrap();
     assert_eq!(
-        connections.reconcile(&app.state).await.unwrap(),
+        connections.reconcile().await.unwrap(),
         [LifecycleEvent::Recovered(id.to_owned())]
     );
     let item = db.tasks().get(task).await.unwrap().unwrap();

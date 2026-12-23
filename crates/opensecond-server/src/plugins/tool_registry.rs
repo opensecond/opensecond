@@ -247,6 +247,7 @@ impl AnyTool for PluginToolAdapter {
             session: ctx.session.clone(),
             runner: ctx.runner,
             hut: ctx.hut.clone(),
+            inbound_space: ctx.inbound_space,
         };
         Box::pin(async move {
             let output = self

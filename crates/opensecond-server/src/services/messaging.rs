@@ -3,10 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::Arc;
 
-use axum::http::StatusCode;
-use axum::response::{IntoResponse as _, Response};
+use axum::response::Response;
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use opensecond_api::connections::{ConnectionStart, OAuthCallbackQuery};
@@ -37,7 +36,6 @@ pub use opensecond_plugin_messaging::{
 use opensecond_plugin_sdk::{PluginToolContext, SignalEvent};
 use serde_json::Value;
 
-use crate::app::{AppState, Inner};
 use crate::plugins::HookBus;
 use crate::services::connections::ConnectionService;
 use crate::services::facts::FactService;
@@ -914,33 +912,23 @@ impl SignalDispatcher for KernelSignalDispatcher {
 #[derive(Clone, Debug)]
 pub struct KernelMessagingConnectionHost {
     connections: ConnectionService,
-    inner: Arc<OnceLock<Weak<Inner>>>,
 }
 
 impl KernelMessagingConnectionHost {
-    /// Wraps `connections`; call `Self::bind` once `AppState`'s `Inner` exists.
+    /// Wraps `connections`.
     #[must_use]
     pub fn new(connections: ConnectionService) -> Self {
-        Self {
-            connections,
-            inner: Arc::new(OnceLock::new()),
-        }
-    }
-
-    /// Binds a weak reference to `AppState`'s `Inner` for rendering `GET /gmail/callback`.
-    pub(crate) fn bind(&self, inner: Weak<Inner>) {
-        drop(self.inner.set(inner));
+        Self { connections }
     }
 
     async fn caller_space(&self, room: RoomId, worker: Option<TaskId>) -> SpaceId {
-        let scopes = self.connections.scopes();
         if let Some(task) = worker
-            && let Ok(all) = scopes.all_meta().await
+            && let Ok(all) = self.connections.scopes_all_meta().await
             && let Some(meta) = all.into_iter().find(|m| m.task == Some(task))
         {
             return meta.space;
         }
-        match scopes.meta(room).await {
+        match self.connections.scope_meta(room).await {
             Ok(Some(meta)) => meta.space,
             _ => SpaceId::PERSONAL,
         }
@@ -970,15 +958,7 @@ impl MessagingConnectionHost for KernelMessagingConnectionHost {
 
     fn oauth_callback_page<'a>(&'a self, query: &'a OAuthCallbackQuery) -> BoxFuture<'a, Response> {
         Box::pin(async move {
-            let Some(inner) = self.inner.get().and_then(Weak::upgrade) else {
-                return (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Connections service unavailable",
-                )
-                    .into_response();
-            };
-            let app = AppState::from_inner(inner);
-            crate::routes::connections::callback_page(&app, query).await
+            opensecond_plugin_connections::routes::callback_page(&self.connections, query).await
         })
     }
 

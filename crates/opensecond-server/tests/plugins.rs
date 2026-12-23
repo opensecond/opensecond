@@ -1575,7 +1575,10 @@ async fn the_wake_plugin_keeps_a_shadow_receipt_and_joins_the_turn_outcome() {
         &db,
         Arc::clone(&clock),
         Arc::clone(&assistant) as Arc<dyn Assistant>,
-        vec![Arc::new(opensecond_plugin_wake::WakePlugin::new()) as Arc<dyn OpenSecondPlugin>],
+        vec![
+            Arc::new(opensecond_plugin_wake::WakePlugin::new()) as Arc<dyn OpenSecondPlugin>,
+            Arc::new(opensecond_plugin_lab::LabPlugin::new()) as Arc<dyn OpenSecondPlugin>,
+        ],
     )
     .await;
     let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
@@ -1677,7 +1680,10 @@ async fn an_active_wake_gate_holds_a_batch_below_its_floor() {
         &db,
         Arc::clone(&clock),
         Arc::clone(&assistant) as Arc<dyn Assistant>,
-        vec![Arc::new(opensecond_plugin_wake::WakePlugin::new()) as Arc<dyn OpenSecondPlugin>],
+        vec![
+            Arc::new(opensecond_plugin_wake::WakePlugin::new()) as Arc<dyn OpenSecondPlugin>,
+            Arc::new(opensecond_plugin_lab::LabPlugin::new()) as Arc<dyn OpenSecondPlugin>,
+        ],
     )
     .await;
     let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));

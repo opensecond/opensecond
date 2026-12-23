@@ -136,7 +136,7 @@ impl RoutineStorage for KernelRoutineStorage {
 
     fn skipped_morning_brief(&self) -> BoxFuture<'_, Result<Vec<String>, RoutineStorageError>> {
         Box::pin(async move {
-            crate::services::connections::dependencies::skipped(
+            crate::services::connections::skipped_for_routine(
                 &self.dependencies,
                 crate::services::connections::dependencies::MORNING_BRIEF,
             )

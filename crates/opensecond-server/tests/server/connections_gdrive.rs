@@ -651,6 +651,7 @@ pub(crate) async fn google_drive_connects_enforces_folder_scope_and_gates_writes
     let purged = app
         .state
         .connections()
+        .unwrap()
         .broker()
         .vault()
         .get("google-drive:rw", DEFAULT_OAUTH_ACCESS_TOKEN_KEY)

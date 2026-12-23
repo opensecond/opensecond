@@ -192,6 +192,7 @@ pub(crate) async fn apps_sign_in_through_the_broker_with_their_spaces_picked_fir
     assert!(
         app.state
             .connections()
+            .unwrap()
             .broker()
             .signed_in("google-calendar:work")
             .await,
@@ -228,6 +229,7 @@ pub(crate) async fn apps_sign_in_through_the_broker_with_their_spaces_picked_fir
     assert!(
         !app.state
             .connections()
+            .unwrap()
             .broker()
             .signed_in("google-calendar:work")
             .await

@@ -768,6 +768,7 @@ mod tests {
             session: None,
             runner: false,
             hut: None,
+            inbound_space: None,
         };
         let bad = tools[0]
             .tool

@@ -229,6 +229,7 @@ mod tests {
             session: None,
             runner: false,
             hut: None,
+            inbound_space: None,
         };
 
         svc.save("note-0001", "Insomnia again", None).await.unwrap();

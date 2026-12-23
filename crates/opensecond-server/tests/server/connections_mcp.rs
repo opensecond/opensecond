@@ -468,7 +468,7 @@ pub(crate) async fn an_mcp_server_that_signs_in_gets_a_flow_and_its_tools_after_
     let app = app().await;
     let session = app.sign_in().await;
     let fake = FakeMcp::serve(true).await;
-    let mut events = app.state.connections().subscribe();
+    let mut events = app.state.connections().unwrap().subscribe();
 
     let probed: McpProbe = app
         .call(
@@ -600,6 +600,7 @@ pub(crate) async fn an_mcp_server_that_signs_in_gets_a_flow_and_its_tools_after_
     assert!(
         !app.state
             .connections()
+            .unwrap()
             .broker()
             .signed_in("mcp:tracker")
             .await

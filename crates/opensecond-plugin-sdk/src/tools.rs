@@ -71,6 +71,8 @@ pub struct PluginToolContext {
     pub runner: bool,
     /// Runner hut machine label when invoked via `/mcp/hut`.
     pub hut: Option<String>,
+    /// Space selected by an external `/mcp/external` caller, when applicable.
+    pub inbound_space: Option<opensecond_core::SpaceId>,
 }
 
 /// Result returned by a plugin MCP tool invocation.
