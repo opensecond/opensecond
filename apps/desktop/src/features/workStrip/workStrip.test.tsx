@@ -11,7 +11,6 @@ import type { RoomAgentThread } from "@/features/shell/liveAgentWork.ts";
 import { resetRoomFocusStates } from "@/plugins/focus/roomFocusState.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
-import { FocusToggle } from "./FocusToggle.tsx";
 import { WorkStrip, requestCloseTab } from "./WorkStrip.tsx";
 import { buildStripItems } from "./workStripItems.ts";
 import { closeSplit, finishStripTask, openSplit, resetWorkStrip, setFocusOpen, workStripStore } from "./workStripStore.ts";
@@ -223,19 +222,14 @@ describe("Work strip", () => {
     expect(screen.queryByTestId("work-strip-tab-task-301")).not.toBeInTheDocument();
   });
 
-  it("⌥-click docks a task beside Chat as one Chat ◫ Task tab, tucks Focus into the header and brings it back on unsplit", async () => {
-    const store = roomThree(
-      <>
-        <WorkStrip isMac={false} />
-        <FocusToggle roomId={3} />
-      </>,
-    );
+  it("⌥-click docks a task beside Chat as one Chat ◫ Task tab, tucks Focus while split and brings it back on unsplit", async () => {
+    const store = roomThree();
     act(() => {
       store.setState({ plugins: [FOCUS_PLUGIN] });
       setFocusOpen(true);
     });
     await screen.findByTestId("work-strip-tab-chat");
-    expect(screen.getByTestId("chat-inspector-toggle")).toHaveAttribute("aria-expanded", "true");
+    expect(workStripStore.getState()).toMatchObject({ focusOpen: true, focusPeek: false });
 
     fireEvent.click(within(screen.getByTestId("work-strip-tab-task-301")).getByRole("tab"), { altKey: true });
     expect(workStripStore.getState().rooms[3]?.split).toBe(301);
@@ -243,12 +237,7 @@ describe("Work strip", () => {
     const pair = screen.getByTestId("work-strip-pair");
     expect(pair).toHaveTextContent("Chat");
     expect(pair).toHaveTextContent("Ship the onboarding checklist redesign");
-    const toggle = screen.getByTestId("chat-inspector-toggle");
-    expect(toggle).toHaveAttribute("data-tucked", "true");
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    // Tucked, the chip peeks Focus instead of reopening the rail beside the chat.
-    fireEvent.click(toggle);
-    expect(workStripStore.getState()).toMatchObject({ focusPeek: true, focusOpen: false });
+    expect(workStripStore.getState()).toMatchObject({ focusOpen: false, focusPeek: false });
 
     fireEvent.click(screen.getByTestId("work-strip-unsplit"));
     expect(workStripStore.getState().rooms[3]?.split).toBeNull();

@@ -1,10 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { ChatMsg, LabReplay, LabReplayRequest, LabTrace, LabTraceQuery } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { SettingsAdvancedPane } from "@/features/settings/SettingsPrivacyUpdatesShortcutsPanes.tsx";
-import { WorkspaceSidebar } from "@/features/shell/WorkspaceSidebar.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore, readDeveloperMode } from "@/state/workspaceStore.ts";
 import { LabPage } from "./LabPage.tsx";
@@ -34,29 +33,21 @@ beforeEach(() => localStorage.clear());
 afterEach(() => cleanup());
 
 describe("Developer Mode", () => {
-  it("is off by default, shows no Lab, and turning it on in Advanced adds the Lab and persists", () => {
+  it("is off by default, and turning it on in Advanced persists and leaves the Lab when turned off", () => {
     expect(readDeveloperMode()).toBe(false);
     const store = createWorkspaceStore({ demoMode: null });
     expect(store.getState().developerMode).toBe(false);
-    renderIn(
-      store,
-      <>
-        <WorkspaceSidebar isMac={false} />
-        <SettingsAdvancedPane isMac={false} />
-      </>,
-    );
-    expect(screen.queryByTestId("sidebar-nav-lab")).toBeNull();
+    renderIn(store, <SettingsAdvancedPane isMac={false} />);
 
     fireEvent.click(screen.getByRole("switch", { name: "Show the Lab" }));
     expect(store.getState().developerMode).toBe(true);
     expect(readDeveloperMode()).toBe(true);
-    fireEvent.click(screen.getByTestId("sidebar-nav-lab"));
+    act(() => store.getState().navigate({ kind: "lab" }));
     expect(store.getState().route).toEqual({ kind: "lab" });
 
     // Turning it off leaves the Lab and forgets the choice.
     fireEvent.click(screen.getByRole("switch", { name: "Show the Lab" }));
     expect(store.getState().route.kind).not.toBe("lab");
-    expect(screen.queryByTestId("sidebar-nav-lab")).toBeNull();
     expect(localStorage.getItem("opensecond:developer-mode")).toBeNull();
   });
 });

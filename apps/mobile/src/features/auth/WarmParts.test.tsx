@@ -97,7 +97,6 @@ vi.mock("@/ui", () => ({
 }));
 
 const { CAST_SPOTS, CastCluster, ChoiceRow, FootNote, InkPill, OutlinePill, SandField } = await import("./WarmParts");
-const { PushPrimer } = await import("@/push/PushPrimer");
 
 describe("the welcome's cast", () => {
   it("draws all five, the lead last (in front) and largest", () => {
@@ -157,25 +156,5 @@ describe("the sand field and the foot note", () => {
   it("sets the note after a lock", () => {
     const html = renderToStaticMarkup(<FootNote>Only your own devices can pair</FootNote>);
     expect(html.indexOf('data-icon="lock-closed-outline"')).toBeLessThan(html.indexOf("Only your own devices can pair"));
-  });
-});
-
-describe("the notification ask after pairing", () => {
-  it("shows the paired chip, the lead with a bell, the heading, two samples, and the two choices", () => {
-    const html = renderToStaticMarkup(<PushPrimer pairedWith="Studio Mac" onTurnOn={() => {}} onNotNow={() => {}} onBack={() => {}} />);
-    expect(html).toContain("Paired with Studio Mac");
-    expect(html).toContain('data-icon="notifications-outline"');
-    expect(html).toContain("Let me tap you when it’s <em>your turn.</em>");
-    expect(html).toContain("What it looks like");
-    expect([...html.matchAll(/data-role="(\w+)"/g)].map((m) => m[1])).toEqual(["lead", "lead", "coder"]);
-    expect(html).toContain('data-testid="push-primer-turn-on"');
-    expect(html).toContain('data-testid="push-primer-not-now"');
-    expect(html).toContain('data-testid="push-primer-back"');
-  });
-
-  it("has no chip without a computer's name", () => {
-    const html = renderToStaticMarkup(<PushPrimer onTurnOn={() => {}} onNotNow={() => {}} />);
-    expect(html).not.toContain("push-primer-paired");
-    expect(html).not.toContain("push-primer-back");
   });
 });

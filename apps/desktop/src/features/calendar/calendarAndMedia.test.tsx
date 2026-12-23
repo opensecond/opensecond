@@ -2,7 +2,6 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { BrowserPage } from "@/features/browser/BrowserPage.tsx";
-import { DarkRoomPage } from "@/features/darkRoom/DarkRoomPage.tsx";
 import { DiaryPage } from "@/features/diary/DiaryPage.tsx";
 import { QuickNoteModal } from "@/features/quickNote/QuickNoteModal.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
@@ -34,7 +33,7 @@ function renderWithWorkspace(node: React.ReactNode, customize?: (store: ReturnTy
   };
 }
 
-describe("Calendar, Diary, QuickNote, DarkRoom & Browser views", () => {
+describe("Calendar, Diary, QuickNote & Browser views", () => {
   it("renders CalendarPage with conflict badge and opens Add Event dialog", () => {
     renderWithWorkspace(<CalendarPage />);
     expect(screen.getByTestId("calendar-page")).toBeInTheDocument();
@@ -56,20 +55,6 @@ describe("Calendar, Diary, QuickNote, DarkRoom & Browser views", () => {
     expect(store.getState().quickNoteOpen).toBe(false);
   });
 
-  it("renders DarkRoomPage, shows ActivityLoader while thinking, and toggles Zen mode", () => {
-    renderWithWorkspace(<DarkRoomPage />);
-    const root = screen.getByTestId("dark-room-page");
-    expect(root.getAttribute("data-scheme")).toBe("dark");
-    expect(root.getAttribute("data-zen")).toBe("false");
-    fireEvent.click(screen.getByRole("button", { name: /Enter Zen mode/i }));
-    expect(root.getAttribute("data-zen")).toBe("true");
-
-    fireEvent.change(screen.getByPlaceholderText("Message off the record…"), { target: { value: "Verify local note" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send off-the-record message" }));
-    const loader = screen.getByTestId("dark-room-activity-loader");
-    expect(loader).toHaveTextContent("Thinking…");
-  });
-
   it("renders BrowserPage URL bar and agent takeover/handback transition", () => {
     renderWithWorkspace(<BrowserPage />);
     expect(screen.getByTestId("browser-page")).toBeInTheDocument();
@@ -78,13 +63,7 @@ describe("Calendar, Diary, QuickNote, DarkRoom & Browser views", () => {
     expect(screen.getByTestId("browser-handback-btn")).toBeInTheDocument();
   });
 
-  it("avoids trailing dot in DarkRoom header when model is blank and collapses idle live browser chrome", () => {
-    renderWithWorkspace(<DarkRoomPage />, (store) => {
-      store.setState({ connectionMode: "live" });
-    });
-    expect(screen.getByText("· Off the record")).toBeInTheDocument();
-    cleanup();
-
+  it("collapses idle live browser chrome", () => {
     renderWithWorkspace(<BrowserPage />, (store) => {
       const base = store.getState().state!;
       store.setState({

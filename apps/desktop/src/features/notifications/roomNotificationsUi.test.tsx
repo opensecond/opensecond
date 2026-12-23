@@ -2,8 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { SettingsPrivacyPane } from "@/features/settings/SettingsPrivacyUpdatesShortcutsPanes.tsx";
+import { UnifiedSidebar } from "@/features/shell/UnifiedSidebar.tsx";
 import { WorkspaceHeader } from "@/features/shell/WorkspaceHeader.tsx";
-import { WorkspaceSidebar } from "@/features/shell/WorkspaceSidebar.tsx";
 import type { OpenSecondBridge, NotificationPayload } from "@/shared/ipc.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
@@ -166,7 +166,7 @@ describe("Per-room notification UI & Settings overview", () => {
     expect(screen.getByText("Room icon & notifications · Desktop Shell")).toBeInTheDocument();
   });
 
-  it("dispatches customized test notification via Electron bridge and renders sidebar room icon badges and mute indicator", async () => {
+  it("dispatches customized test notification via Electron bridge", async () => {
     const dispatched: NotificationPayload[] = [];
     Object.defineProperty(window, "opensecond", {
       configurable: true,
@@ -183,26 +183,7 @@ describe("Per-room notification UI & Settings overview", () => {
       } satisfies Partial<OpenSecondBridge>,
     });
 
-    const { store } = renderWithStore(
-      <div>
-        <WorkspaceSidebar isMac={false} />
-        <WorkspaceHeader isMac={false} />
-      </div>,
-    );
-
-    // Channel rows show # (public) or a lock (private), not their icons; a muted channel says so
-    act(() =>
-      store.setState({
-        roomNotificationsByRoom: {
-          ...store.getState().roomNotificationsByRoom,
-          4: { mode: "muted", priority: "passive", sound: "silent", preview: "room_only" },
-        },
-      }),
-    );
-    expect(screen.getByTestId("sidebar-room-2")).toHaveAttribute("data-visibility", "public");
-    expect(screen.getByTestId("sidebar-room-3")).toHaveAttribute("data-visibility", "public");
-    expect(screen.getByTestId("sidebar-room-6")).toHaveAttribute("data-visibility", "private");
-    expect(screen.getByLabelText("Muted")).toBeInTheDocument();
+    const { store } = renderWithStore(<WorkspaceHeader isMac={false} />);
 
     // Select room 2 (Important only, Time-Sensitive, Chime, orbit geometry) and click Send test inside modal
     act(() => store.getState().selectRoom(2));
@@ -262,11 +243,11 @@ describe("Per-room notification UI & Settings overview", () => {
     });
   });
 
-  it("opens the room icon picker from a sidebar room's context menu", () => {
-    renderWithStore(<WorkspaceSidebar isMac={false} />);
-    fireEvent.contextMenu(screen.getByTestId("sidebar-room-3"));
-    fireEvent.click(screen.getByRole("menuitem", { name: /Channel icon & notifications/ }));
-    expect(screen.getByText("Room icon & notifications · Design System")).toBeInTheDocument();
+  it("opens the room icon picker from a sidebar room's context menu", async () => {
+    renderWithStore(<UnifiedSidebar isMac={false} />);
+    fireEvent.contextMenu(screen.getByTestId("sidebar-row-3"));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Icon & notifications/ }));
+    expect(await screen.findByText("Room icon & notifications · Design System")).toBeInTheDocument();
     expect(screen.getByTestId("room-geometry-hex")).toHaveAttribute("aria-pressed", "true");
   });
 });
