@@ -13,6 +13,7 @@ import {
   modeOf,
   rosterName,
   rosterOf,
+  spaceAgents,
   starredRows,
   visibilityOf,
 } from "./channels";
@@ -158,5 +159,43 @@ describe("channels", () => {
     expect(canDeleteChannel(room(9, { task: 12 }), { mainId: 1, agents })).toBe(false);
     expect(canDeleteChannel(room(10, { kind: "bounded" }), { mainId: 1, agents })).toBe(false);
     expect(canDeleteChannel(undefined, { mainId: 1, agents })).toBe(false);
+  });
+});
+
+describe("spaceAgents", () => {
+  const agents = [
+    { id: "main", name: "Main", principal: "owner", room: 1, enabled: true, pendingApprovals: 0, homeSpace: 1 },
+    { id: "helper", name: "Helper", principal: "owner", room: 2, enabled: true, pendingApprovals: 0, homeSpace: 1 },
+    { id: "legacy-personal", name: "Legacy Personal", principal: "owner", room: 3, enabled: true, pendingApprovals: 0 },
+    { id: "builder", name: "Builder", principal: "owner", room: 4, enabled: true, pendingApprovals: 0, homeSpace: 2 },
+    { id: "disabled-builder", name: "Disabled Builder", principal: "owner", room: 5, enabled: false, pendingApprovals: 0, homeSpace: 2 },
+    { id: "liaison", name: "Liaison", principal: "partner", room: 6, enabled: true, pendingApprovals: 0, homeSpace: 3 },
+  ];
+
+  it("offers main plus enabled agents belonging to the channel's Space", () => {
+    expect(spaceAgents(agents, "Chief", 2)).toEqual([
+      { id: "main", name: "Chief" },
+      { id: "builder", name: "Builder" },
+    ]);
+  });
+
+  it("includes agents without homeSpace under Space 1 and excludes other Spaces", () => {
+    expect(spaceAgents(agents, "Chief", 1)).toEqual([
+      { id: "main", name: "Chief" },
+      { id: "helper", name: "Helper" },
+      { id: "legacy-personal", name: "Legacy Personal" },
+    ]);
+  });
+
+  it("falls back to all enabled agents without duplicating main when space is null or undefined", () => {
+    const expected = [
+      { id: "main", name: "Chief" },
+      { id: "helper", name: "Helper" },
+      { id: "legacy-personal", name: "Legacy Personal" },
+      { id: "builder", name: "Builder" },
+      { id: "liaison", name: "Liaison" },
+    ];
+    expect(spaceAgents(agents, "Chief", null)).toEqual(expected);
+    expect(spaceAgents(agents, "Chief", undefined)).toEqual(expected);
   });
 });

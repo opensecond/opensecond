@@ -8,19 +8,15 @@ import { queryKeys } from "@/state/query";
 import { minTap, useTheme } from "@/theme";
 import { Icon, Segmented, Sheet, Text, TextField } from "@/ui";
 import { AgentEmblem } from "./AgentMarks";
-import { MODE_LABEL, MODE_LINE, channelSlug, isBounded, modeOf, rosterName, visibilityOf } from "./channels";
+import { MODE_LABEL, MODE_LINE, channelSlug, isBounded, modeOf, rosterName, spaceAgents, visibilityOf } from "./channels";
+
+export { spaceAgents } from "./channels";
 
 const MODES: readonly { value: AgentMode; label: string }[] = [
   { value: "active", label: MODE_LABEL.active },
   { value: "listen", label: MODE_LABEL.listen },
   { value: "mention", label: MODE_LABEL.mention },
 ];
-
-/** The Space's Agents to pick from: the owner's assistant first (`main`), then every enabled agent. */
-export function spaceAgents(agents: readonly AgentRow[] | null | undefined, assistant: string): { id: string; name: string }[] {
-  const others = (agents ?? []).filter((a) => a.id !== "main" && a.enabled).map((a) => ({ id: a.id, name: a.name }));
-  return [{ id: "main", name: assistant }, ...others];
-}
 
 function failed(title: string) {
   return (error: unknown) => Alert.alert(title, error instanceof Error ? error.message : undefined);
@@ -87,12 +83,14 @@ export function CreateChannelSheet({
   onCreated,
   agents,
   assistant,
+  space,
 }: {
   visible: boolean;
   onClose: () => void;
   onCreated: (scope: ScopeView) => void;
   agents: readonly AgentRow[] | null | undefined;
   assistant: string;
+  space?: number | null;
 }) {
   const { colors, spacing } = useTheme();
   const client = useQueryClient();
@@ -110,7 +108,7 @@ export function CreateChannelSheet({
     }
   }
   const name = channelSlug(typed);
-  const choices = useMemo(() => spaceAgents(agents, assistant), [agents, assistant]);
+  const choices = useMemo(() => spaceAgents(agents, assistant, space ?? 1), [agents, assistant, space]);
   const create = useMutation({
     mutationFn: () =>
       api.scopes.createChannel({
@@ -334,6 +332,7 @@ export function RosterSheet({
   const { colors, spacing } = useTheme();
   const client = useQueryClient();
   const [roster, setRoster] = useState<ScopeAgent[]>(room?.agents ?? []);
+  const [scopeSpace, setScopeSpace] = useState<number | null>(room?.space ?? null);
   const [adding, setAdding] = useState(false);
   // Each time it opens on a Scope: the state's roster at once, then the server's own, fresher one.
   const showing = visible ? (room?.id ?? null) : null;
@@ -342,6 +341,7 @@ export function RosterSheet({
     setOpened(showing);
     if (showing !== null) {
       setRoster(room?.agents ?? []);
+      setScopeSpace(room?.space ?? null);
       setAdding(false);
     }
   }
@@ -350,7 +350,10 @@ export function RosterSheet({
     const ctrl = new AbortController();
     api.scopes
       .get(showing, ctrl.signal)
-      .then((scope) => setRoster(scope.agents))
+      .then((scope) => {
+        setRoster(scope.agents);
+        setScopeSpace(scope.space);
+      })
       .catch(() => undefined);
     return () => ctrl.abort();
   }, [showing]);
@@ -372,7 +375,8 @@ export function RosterSheet({
     setRoster(next);
     save.mutate(next, { onError: () => setRoster(before) });
   };
-  const others = spaceAgents(agents, assistant).filter((a) => !roster.some((r) => r.agent === a.id));
+  const channelSpace = scopeSpace ?? room?.space ?? null;
+  const others = spaceAgents(agents, assistant, channelSpace).filter((a) => !roster.some((r) => r.agent === a.id));
   const bounded = room ? isBounded(room) : false;
   const privateChannel = room ? !bounded && visibilityOf(room) === "private" : false;
   return (

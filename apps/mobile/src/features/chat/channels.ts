@@ -170,3 +170,22 @@ export function canDeleteChannel(
   if ((options.agents ?? []).some((a) => (a.dmRoomId ?? a.room) === room.id)) return false;
   return true;
 }
+
+/**
+ * The Space's Agents to pick from: the owner's assistant (`main`) first, then every enabled agent belonging to
+ * `space` (falling back to all enabled agents when `space` is null/unknown, e.g. on older servers).
+ */
+export function spaceAgents(
+  agents: readonly AgentRow[] | null | undefined,
+  assistant: string,
+  space?: number | null,
+): { id: string; name: string }[] {
+  const others = (agents ?? [])
+    .filter((a) => {
+      if (a.id === "main" || !a.enabled) return false;
+      if (space != null && space > 0) return (a.homeSpace ?? 1) === space;
+      return true;
+    })
+    .map((a) => ({ id: a.id, name: a.name }));
+  return [{ id: "main", name: assistant }, ...others];
+}
