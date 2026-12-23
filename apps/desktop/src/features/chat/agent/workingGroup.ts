@@ -1,5 +1,6 @@
 import type { Live, LiveActivityGroup, LiveStep } from "@/api/types.ts";
 import { LIVE_STEP_KIND } from "@/api/wire.ts";
+import { phaseWord } from "./agentSurfaces.ts";
 import type { LiveAgentLabel } from "./liveAgents.ts";
 
 /** A live turn and the Agent whose it is (`null` when the list was not told whose). */
@@ -14,28 +15,58 @@ export interface WorkingTurn {
   agent: LiveAgentLabel;
 }
 
-/** How many circles the grouped working row stacks before it shows `+N`. */
+/** How many circles the grouped typing bubble stacks before it shows `+N`. */
 export const WORKING_FACES = 3;
 
+/** Avoids flicker on instant cache/ack replies before showing the typing bubble. */
+export const TYPING_DEBOUNCE_MS = 150;
+
+/** Shows a plain muted tool hint line beneath the typing dots after this delay. */
+export const TOOL_HINT_DELAY_MS = 3_000;
+
+/** Aligns with mobile `liveActivity.ts` `LONG_TURN_MS`: shows elapsed reassurance after 20s. */
+export const LONG_TURN_MS = 20_000;
+
 /**
- * Splits a Channel's live turns: those already streaming a reply (or not known to be whose) keep their own readable row;
- * the rest, still thinking or working, share one grouped working row.
+ * Splits a Channel's live turns for Phase 1 WhatsApp-style client-buffered delivery:
+ * every attributed turn stays in the calm typing bubble until its complete message arrives
+ * (no char-by-char mid-word streaming in room chats). Unattributed raw turns remain in `streaming`.
  */
 export function splitLiveTurns(turns: readonly AttributedLive[]): { streaming: AttributedLive[]; working: WorkingTurn[] } {
   const streaming: AttributedLive[] = [];
   const working: WorkingTurn[] = [];
   for (const turn of turns) {
-    if (turn.agent && turn.live.text.trim().length === 0) working.push({ live: turn.live, agent: turn.agent });
+    if (turn.agent) working.push({ live: turn.live, agent: turn.agent });
     else streaming.push(turn);
   }
   return { streaming, working };
 }
 
-/** The pill's names: `A`, `A & B`, or `A, B +N`. */
+/** WhatsApp-style typing caption: `"Maya is typing…"`, `"Maya and Designer are typing…"`, `"Maya, Designer, and 2 others are typing…"`. */
+export function typingCaption(names: readonly string[]): string {
+  const clean = names.map((n) => n.trim()).filter(Boolean);
+  if (clean.length === 0) return "Typing…";
+  if (clean.length === 1) return `${clean[0]} is typing…`;
+  if (clean.length === 2) return `${clean[0]} and ${clean[1]} are typing…`;
+  const rest = clean.length - 2;
+  return `${clean[0]}, ${clean[1]}, and ${rest} ${rest === 1 ? "other" : "others"} are typing…`;
+}
+
+/** Legacy compact pill names helper (`A`, `A & B`, `A, B +N`). */
 export function workingNames(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   if (names.length === 2) return `${names[0]} & ${names[1]}`;
   return `${names[0]}, ${names[1]} +${names.length - 2}`;
+}
+
+/** Plain lowercase tool hint shown after >3s, or null when only generic `"Thinking"` / `"Working"` is present. */
+export function toolHintFor(live: Pick<Live, "doing" | "thinkingHeading" | "steps" | "groups" | "text">): string | null {
+  const word = phaseWord(live);
+  if (!word || word.toLowerCase() === "thinking" || word.toLowerCase() === "working") {
+    return null;
+  }
+  const clean = word.trim().replace(/(?:…|\.\.\.)$/, "");
+  return clean ? `${clean.charAt(0).toLowerCase()}${clean.slice(1)}…` : null;
 }
 
 /** The circles a stack shows, and how many more hide behind `+N`. */

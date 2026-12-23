@@ -128,6 +128,7 @@ followed by prose.`;
     const { container, rerender } = render(
       <ThemeProvider initialReducedMotion={true}>
         <LiveTurnView
+          streamRaw
           onOpenLink={vi.fn()}
           live={{ turn: 1, doing: "Writing…", startedAt, text: String.raw`$$R(t, S) = \left(1 + \frac{19}{81}` }}
         />
@@ -139,6 +140,7 @@ followed by prose.`;
     rerender(
       <ThemeProvider initialReducedMotion={true}>
         <LiveTurnView
+          streamRaw
           onOpenLink={vi.fn()}
           live={{
             turn: 1,

@@ -90,3 +90,39 @@ export function replyingTo(messages: readonly ChatMsg[], index: number, handles:
 function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+/** Finds all candidates currently mentioned in `text`, preserving first-seen order without duplicates. */
+export function extractMentions(text: string, candidates: readonly MentionCandidate[]): MentionCandidate[] {
+  const lower = text.toLowerCase();
+  const seen = new Set<string>();
+  const out: MentionCandidate[] = [];
+  for (const c of candidates) {
+    const key = `${c.kind}:${c.id}`;
+    if (seen.has(key)) continue;
+    if (new RegExp(`(^|[^\\p{L}\\p{N}_.])@${escape(c.handle.toLowerCase())}(?![\\p{L}\\p{N}_-])`, "u").test(lower)) {
+      seen.add(key);
+      out.push(c);
+    }
+  }
+  return out;
+}
+
+/** Removes `@handle` (and a single adjacent space) from the draft. */
+export function removeMentionHandle(text: string, handle: string): string {
+  return text
+    .replace(new RegExp(`(^|\\s)@${escape(handle)}(?![\\p{L}\\p{N}_-])\\s?`, "giu"), "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/^\s+/, "");
+}
+
+/** Finds a trailing `@handle` (optionally followed by one space) at the end of `text` for atomic Backspace deletion. */
+export function trailingMentionToken(text: string, handles: readonly string[]): { handle: string; start: number; end: number } | null {
+  const clean = [...new Set(handles.map((h) => h.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
+  for (const handle of clean) {
+    const match = new RegExp(`(^|\\s)(@${escape(handle)})(\\s?)$`, "iu").exec(text);
+    if (!match) continue;
+    const leadLen = match[1]?.length ?? 0;
+    return { handle, start: match.index + leadLen, end: text.length };
+  }
+  return null;
+}

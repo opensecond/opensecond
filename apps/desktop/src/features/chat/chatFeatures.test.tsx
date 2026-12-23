@@ -143,23 +143,20 @@ describe("Flagship Chat UI surfaces", () => {
       </ThemeProvider>,
     );
 
-    const phase = screen.getByTestId("live-turn-phase");
-    expect(phase).toHaveTextContent("Verifying SSE handoff");
-    expect(phase.querySelector("[data-slot=phase]")).toHaveClass("eh-phase-shimmer");
-    const chip = screen.getByTestId("helper-chip");
-    expect(chip).toHaveTextContent("API Reviewer");
-    expect(chip).toHaveTextContent("working");
-    expect(screen.getByText("All invariants verified cleanly.")).toBeInTheDocument();
+    expect(screen.getByTestId("working-group-label")).toHaveTextContent("Assistant is typing…");
+    expect(screen.getByTestId("working-group-hint")).toHaveTextContent("verifying SSE handoff…");
+    expect(screen.queryByTestId("streaming-bubble")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Show 1 step/i }));
-    expect(screen.getByTestId("chronicle-spine-drawer")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("working-group-pill"));
+    expect(screen.getByTestId("working-group-drawer")).toBeInTheDocument();
     expect(screen.getByText("Read 2 files")).toBeInTheDocument();
+    expect(screen.getByTestId("helper-chip")).toHaveTextContent("API Reviewer");
 
     fireEvent.click(screen.getByRole("button", { name: /Turn plan: 1 of 2 done/i }));
     expect(screen.getByText("Wire API client")).toBeInTheDocument();
   });
 
-  it("shows the phase word without a ticking timer and streams markdown without a stray pulsing dot", async () => {
+  it("renders a plain muted tool hint after >3s and no shimmer wipe or mid-word streaming bubble", () => {
     render(
       <ThemeProvider initialReducedMotion={false}>
         <LiveTurnView
@@ -174,21 +171,12 @@ describe("Flagship Chat UI surfaces", () => {
       </ThemeProvider>,
     );
 
-    const phase = screen.getByTestId("live-turn-phase");
-    expect(phase).toHaveTextContent("Running: vitest");
-    expect(phase.querySelector("[data-slot=phase]")).toHaveClass("eh-phase-shimmer");
-    expect(phase.textContent).not.toMatch(/\d+s\b/);
-    expect(screen.queryByTestId("live-turn-activity-loader")).toBeNull();
-
-    const bubble = await waitFor(() => {
-      const el = screen.getByTestId("streaming-bubble");
-      expect(el).toHaveTextContent("Partial streamed reply while tools are running.");
-      return el;
-    });
-
-    expect(bubble.children).toHaveLength(1);
-    expect(bubble.querySelector(".animate-pulse")).toBeNull();
-    expect(bubble.querySelector('[aria-hidden="true"]')).toBeNull();
+    expect(screen.getByTestId("working-group-label")).toHaveTextContent("Assistant is typing…");
+    const hint = screen.getByTestId("working-group-hint");
+    expect(hint).toHaveTextContent("running: vitest…");
+    expect(hint).not.toHaveClass("eh-phase-shimmer");
+    expect(screen.queryByTestId("streaming-bubble")).toBeNull();
+    expect(screen.queryByTestId("working-group-long-cue")).toBeNull();
   });
 
   it("supports QueuedMessagesTray Run now / Cancel and Composer Queue-vs-Interrupt toggle", async () => {
@@ -706,7 +694,7 @@ describe("QueuedMessagesTray standalone", () => {
     );
 
     const refs204 = screen.getAllByTestId("task-ref-204");
-    expect(refs204).toHaveLength(3);
+    expect(refs204).toHaveLength(2);
     for (const el of refs204) {
       expect(el).toHaveAttribute("title", "Verify SSE handoff");
       resetRoomSidebar();

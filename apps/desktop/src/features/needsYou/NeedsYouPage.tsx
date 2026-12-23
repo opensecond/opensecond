@@ -14,6 +14,7 @@ import {
   usePhase3Client,
 } from "@/features/phase3Data.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
+import { castRoleFor } from "@/features/shell/castRole.ts";
 import { listSidebarRooms, roomAgent } from "@/features/shell/sidebarRooms.ts";
 import { openThreadInPane, resolveTaskHostRoomId, resolveTaskThreadRoomId } from "@/features/chat/sidebar/openThread.ts";
 import { sendToThread } from "@/features/chat/sidebar/sendToThread.ts";
@@ -815,6 +816,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
         tier3Reason={item.tier3Reason}
         isBlocking={item.horizon === "blocking"}
         agentName={emberName}
+        agentRole={item.approval ? castRoleFor({ id: item.approval.agent, name: item.approval.agentName }) : "lead"}
         approval={item.approval}
         evidence={{
           body: iss?.body ?? null,

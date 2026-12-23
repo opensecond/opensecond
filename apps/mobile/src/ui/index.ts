@@ -9,6 +9,19 @@ export {
   type ActivityLoaderTone,
   type ActivityPalette,
 } from "./ActivityLoader";
+export {
+  AgentMentionChip,
+  MENTION_CHIP_PALETTE,
+  MentionAvatar,
+  mentionInitials,
+  type AgentMentionChipProps,
+  type MentionChipRole,
+  type MentionChipSize,
+  type MentionMeta,
+  type MentionPaletteEntry,
+  type MentionPresence,
+  type MentionToneTokens,
+} from "./AgentMentionChip";
 export { Button, type ButtonProps, type ButtonVariant } from "./Button";
 export { Card, type CardProps } from "./Card";
 export { Chip, type ChipProps, type ChipTone } from "./Chip";

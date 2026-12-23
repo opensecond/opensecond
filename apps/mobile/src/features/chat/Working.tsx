@@ -1,18 +1,7 @@
 import * as Haptics from "expo-haptics";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
-import Animated, {
-  Easing,
-  FadeIn,
-  LinearTransition,
-  cancelAnimation,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from "react-native-reanimated";
+import Animated, { FadeIn, LinearTransition, useReducedMotion } from "react-native-reanimated";
 import type { LiveActivityGroup, LiveStep, LiveSubagent } from "@/api";
 import { inBackground } from "@/log";
 import { monoFont, useTheme } from "@/theme";
@@ -187,27 +176,7 @@ export function GroupRow({
   const { colors } = theme;
   const ink = chatInk(theme);
   const [open, setOpen] = useState(false);
-  const pulse = useSharedValue(1);
   const mark = stepMark({ status: group.status });
-
-  useEffect(() => {
-    if (reduced || mark !== "running") {
-      cancelAnimation(pulse);
-      pulse.value = 1;
-      return;
-    }
-    pulse.value = withRepeat(
-      withSequence(
-        withTiming(0.35, { duration: 700, easing: Easing.inOut(Easing.sin) }),
-        withTiming(1, { duration: 700, easing: Easing.inOut(Easing.sin) }),
-      ),
-      -1,
-      false,
-    );
-    return () => cancelAnimation(pulse);
-  }, [reduced, mark, pulse]);
-
-  const metaStyle = useAnimatedStyle(() => ({ opacity: pulse.value }));
   const childSteps = (group.stepIds ?? []).map((id) => stepById.get(id)).filter((s): s is LiveStep => s !== undefined);
   const firstStep = childSteps[0];
   const singleSubline = group.count <= 1 ? stepDetailSubline(firstStep?.detail) : null;
@@ -239,9 +208,9 @@ export function GroupRow({
           ) : null}
         </View>
         {meta ? (
-          <Animated.View style={mark === "running" ? metaStyle : undefined}>
+          <View>
             <Text style={[styles.meta, { color: metaColor }]}>{meta.text}</Text>
-          </Animated.View>
+          </View>
         ) : null}
         {multiExpandable ? <Icon name={open ? "chevron-down" : "chevron-forward"} size={12} color={colors.textTertiary} /> : null}
       </Pressable>

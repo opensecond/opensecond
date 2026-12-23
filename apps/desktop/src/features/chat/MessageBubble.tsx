@@ -2,11 +2,14 @@ import { Suspense, lazy, useCallback, useState } from "react";
 import type { AnchorThread, ChatFile, ChatMsg, MessageRef } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
 import {
+  AgentMentionChip,
   Badge,
   CastTile,
   ContextMenu,
   IconButton,
   Markdown,
+  MentionAvatar,
+  Popover,
   cn,
   useToast,
   type MenuEntry,
@@ -16,6 +19,7 @@ import {
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import { roomAgent } from "@/features/shell/sidebarRooms.ts";
 import { resolveMessageAuthor } from "./messageAuthor.ts";
+import { useMentionProfiles } from "./useComposerMentions.tsx";
 import type { ReplyTarget } from "@/state/workspaceStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { CHAT_PROSE, recapLabel } from "./agent/agentSurfaces.ts";
@@ -104,6 +108,71 @@ export function MessageBubble({
   const resolveTaskTitle = useCallback((taskId: number) => issues?.find((issue) => issue.id === taskId)?.title, [issues]);
   const rooms = useWorkspace((s) => s.state?.rooms);
   const agents = useWorkspace((s) => s.state?.agents);
+  const mentionProfiles = useMentionProfiles(roomId);
+  const renderMention = useCallback(
+    (name: string, _raw: string, key: string) => {
+      const profile = mentionProfiles.get(name.toLowerCase());
+      const role = profile?.role ?? castRoleFor({ id: name, name });
+      const presence = profile?.presence;
+      const presenceText = presence === "waiting" ? "Waiting for you" : presence === "busy" ? "Busy" : "Online";
+      const detail = profile?.detail ?? (role === "human" ? "Member" : "Teammate");
+      const tooltipText = `${name} · ${detail}`;
+      return (
+        <Popover
+          key={key}
+          align="start"
+          side="top"
+          className="w-[240px] p-3"
+          trigger={({ toggle, open, "aria-controls": controls }) => (
+            <AgentMentionChip
+              name={name}
+              role={role}
+              size="inline"
+              presence={presence}
+              onUserBubble={message.mine}
+              tooltip={tooltipText}
+              aria-expanded={open}
+              aria-controls={controls}
+              data-testid="mention-chip"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggle();
+              }}
+            />
+          )}
+        >
+          {(close) => (
+            <div data-testid="mention-profile-popover" className="flex flex-col gap-2.5">
+              <div className="flex items-center gap-2.5">
+                <MentionAvatar role={role} name={name} size={28} presence={presence} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-list font-semibold text-[var(--eh-text)]">@{name}</div>
+                  <div className="truncate text-caption text-[var(--eh-text-muted)]">
+                    {detail} · {presenceText}
+                  </div>
+                </div>
+              </div>
+              {profile?.dmRoomId != null && (
+                <button
+                  type="button"
+                  data-testid="mention-popover-dm"
+                  onClick={() => {
+                    close();
+                    store.getState().selectRoom(profile.dmRoomId!);
+                  }}
+                  className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-full bg-[var(--eh-cta)] px-3 text-caption font-semibold text-[var(--eh-cta-fg)] transition-opacity hover:opacity-90"
+                >
+                  <Icon name="message" className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Send DM</span>
+                </button>
+              )}
+            </div>
+          )}
+        </Popover>
+      );
+    },
+    [mentionProfiles, message.mine, store],
+  );
   // A thread is drawn as whoever works it: the teammate whose room it runs in, else the one writing.
   const threadRole = (t: AnchorThread): TeammateRole => {
     const agent = roomAgent(t.room, rooms ?? [], agents);
@@ -394,6 +463,8 @@ export function MessageBubble({
                 taskRefs
                 resolveTaskTitle={resolveTaskTitle}
                 mentions={mentions}
+                renderMention={renderMention}
+                onUserBubble
                 className={CHAT_PROSE}
               />
             )}
@@ -494,6 +565,7 @@ export function MessageBubble({
               taskRefs
               resolveTaskTitle={resolveTaskTitle}
               mentions={mentions}
+              renderMention={renderMention}
               className={CHAT_PROSE}
             />
             {sharedAttachments}

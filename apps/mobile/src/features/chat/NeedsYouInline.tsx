@@ -1,12 +1,17 @@
 import * as Haptics from "expo-haptics";
-import { Alert, Pressable, StyleSheet, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Pressable, StyleSheet, View } from "react-native";
 import type { AgentRow, Approval } from "@/api";
 import { decideOn } from "@/features/approvals/decision";
-import { agentName, approveQuestion, decisionFailure, visible } from "@/features/approvals/model";
+import { agentName, decisionFailure, visible } from "@/features/approvals/model";
 import { useDecision } from "@/features/approvals/useDecision";
+import { HoldToConfirmButton } from "@/features/needsYou/HoldToConfirmButton";
+import { MintUndoStrip, UNDO_WINDOW_MS } from "@/features/needsYou/MintUndoStrip";
+import { NeedsYouHeader } from "@/features/needsYou/NeedsYouHeader";
 import { inBackground } from "@/log";
 import { useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
+import { castRoleFor } from "@/ui/cast";
 import { approvalNeedsFullReview } from "./agentSurfaces";
 import { chatInk } from "./chatCard";
 import { warmAssistantSurface } from "./chatSurface";
@@ -14,26 +19,49 @@ import { warmAssistantSurface } from "./chatSurface";
 export interface NeedsYouInlineProps {
   approval: Approval;
   agents?: readonly AgentRow[];
-  /** Opens the whole request (money, credentials, files, or a tap on the card). */
+  /** Opens the whole request (money, credentials, files, or a tap on the card header). */
   onReview: (id: number) => void;
 }
 
 /**
- * A request waiting on you, asked in the conversation above the composer as the frames ask a question: a reply bubble
- * with what it would do (a sun dot and who asks under it), a sun Approve and an outlined Reject, and "or reply to change
- * anything". Approve still asks once (as the request screen does) and sends the payload hash on screen; money,
- * credentials and files open the whole request instead. Answered, it folds to one row.
+ * Unified inline Needs You card above the mobile composer: agent mention chip + live "Waiting N min" badge.
+ * Tier 1/2 uses 1-tap sun Approve -> 5s mint Undo strip (no blocking Alert.alert).
+ * Tier 3 (payments, credentials, secrets, account security, attached files) uses deliberate 1.2s HoldToConfirmButton.
  */
 export function NeedsYouInline({ approval, agents = [], onReview }: NeedsYouInlineProps) {
   const theme = useTheme();
   const { colors, warm } = theme;
   const ink = chatInk(theme);
   const decision = useDecision(approval.id);
+  const [undoRemaining, setUndoRemaining] = useState<number | null>(null);
+  const timersRef = useRef<{ timeout: ReturnType<typeof setTimeout>; interval: ReturnType<typeof setInterval> } | null>(null);
+
+  const clearTimers = useCallback(() => {
+    if (!timersRef.current) return;
+    clearTimeout(timersRef.current.timeout);
+    clearInterval(timersRef.current.interval);
+    timersRef.current = null;
+  }, []);
+
+  useEffect(() => () => clearTimers(), [clearTimers]);
+
   // Folded only once the server took the answer: a refused one (changed meanwhile, gone) stays open and says why.
   const answered = decision.data?.state === "approved" ? "approved" : decision.data?.state === "rejected" ? "rejected" : null;
   const failure = decision.isError ? decisionFailure(decision.error).message : null;
-  const review = approvalNeedsFullReview(approval);
+  const isTier3 = approvalNeedsFullReview(approval);
   const busy = decision.isPending;
+
+  const commitApprove = useCallback(() => {
+    clearTimers();
+    setUndoRemaining(null);
+    decision.send(decideOn(approval, "approve"), true);
+  }, [approval, clearTimers, decision]);
+
+  const cancelUndo = useCallback(() => {
+    clearTimers();
+    setUndoRemaining(null);
+    decision.turn.release();
+  }, [clearTimers, decision.turn]);
 
   if (answered) {
     const yes = answered === "approved";
@@ -53,90 +81,113 @@ export function NeedsYouInline({ approval, agents = [], onReview }: NeedsYouInli
     );
   }
 
-  const approve = () => {
-    if (review) {
-      onReview(approval.id);
-      return;
-    }
-    if (!decision.turn.take()) return;
-    const { title, message } = approveQuestion(approval, [...agents]);
-    Alert.alert(
-      title,
-      message,
-      [
-        { text: "Cancel", style: "cancel", onPress: () => decision.turn.release() },
-        {
-          text: "Approve",
-          onPress: () => {
-            inBackground(Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success), "NeedsYouInline: haptics");
-            decision.send(decideOn(approval, "approve"), true);
-          },
-        },
-      ],
-      { cancelable: true, onDismiss: () => decision.turn.release() },
+  if (undoRemaining !== null) {
+    return (
+      <MintUndoStrip
+        label={`Approved · ${visible(approval.summary || approval.target)}`}
+        remainingSec={undoRemaining}
+        onUndo={cancelUndo}
+        testID="needs-you-undo-strip"
+      />
     );
+  }
+
+  const approve = () => {
+    if (isTier3) return;
+    if (!decision.turn.take()) return;
+    inBackground(Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success), "NeedsYouInline: haptics");
+    clearTimers();
+    const startedAt = Date.now();
+    setUndoRemaining(UNDO_WINDOW_MS / 1000);
+    const interval = setInterval(() => {
+      const left = Math.max(0, (UNDO_WINDOW_MS - (Date.now() - startedAt)) / 1000);
+      setUndoRemaining(left);
+    }, 250);
+    const timeout = setTimeout(commitApprove, UNDO_WINDOW_MS);
+    timersRef.current = { timeout, interval };
   };
+
+  const holdConfirm = () => {
+    if (!decision.turn.take()) return;
+    inBackground(Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success), "NeedsYouInline: haptics");
+    decision.send(decideOn(approval, "approve"), true);
+  };
+
   const reject = () => {
     decision.send(decideOn(approval, "reject"));
   };
 
   const who = agentName(approval, [...agents]);
-  const context = [who, visible(approval.target)].filter(Boolean).join(" · ");
+  const role = castRoleFor({ id: approval.agent, name: who });
 
   return (
     <View testID="needs-you-card" style={[warmAssistantSurface(ink, false).surface, styles.card]}>
       <Pressable onPress={() => onReview(approval.id)} accessibilityRole="button" accessibilityHint="Opens the whole request">
+        <NeedsYouHeader agentName={who} role={role} context={visible(approval.target)} askedAt={approval.createdAt} />
         <Text numberOfLines={3} style={[styles.question, { color: colors.text }]}>
           {visible(approval.summary || approval.target)}
         </Text>
-        {context ? (
-          <View style={styles.context}>
-            <View style={[styles.dot, { backgroundColor: warm.sun }]} />
-            <Text numberOfLines={2} style={[styles.contextWords, { color: colors.textSecondary }]}>
-              {context}
-            </Text>
-          </View>
-        ) : null}
       </Pressable>
       {failure ? (
         <Text variant="footnote" tone="danger">
           {failure}
         </Text>
       ) : null}
-      <View style={styles.ask}>
-        <Pressable
-          testID={review ? "needs-you-review" : "needs-you-approve"}
-          disabled={busy}
-          onPress={approve}
-          accessibilityRole="button"
-          accessibilityLabel={review ? "Review the request" : "Approve"}
-          style={({ pressed }) => [styles.pill, { backgroundColor: pressed ? warm.sunPressed : warm.sun, opacity: busy ? 0.6 : 1 }]}
-        >
-          <Text style={[styles.pillWords, styles.strong, { color: warm.sunInk }]}>{review ? "Review" : "Yes, approve"}</Text>
-        </Pressable>
-        <Pressable
-          testID="needs-you-reject"
-          disabled={busy}
-          onPress={reject}
-          accessibilityRole="button"
-          accessibilityLabel="Reject"
-          style={({ pressed }) => [styles.pill, styles.outline, { borderColor: ink.line2, opacity: pressed || busy ? 0.6 : 1 }]}
-        >
-          <Text style={[styles.pillWords, { color: colors.text }]}>Reject</Text>
-        </Pressable>
-      </View>
+      {isTier3 ? (
+        <View style={styles.holdWrap}>
+          <HoldToConfirmButton
+            testID="needs-you-hold-approve"
+            label="Hold to approve"
+            hint="High-stakes action — press and hold 1.2s"
+            loading={busy}
+            onConfirm={holdConfirm}
+          />
+          <Pressable
+            testID="needs-you-reject"
+            disabled={busy}
+            onPress={reject}
+            accessibilityRole="button"
+            accessibilityLabel="Reject"
+            style={({ pressed }) => [styles.rejectLink, { opacity: pressed || busy ? 0.6 : 1 }]}
+          >
+            <Text style={[styles.rejectLinkWords, { color: colors.textSecondary }]}>Reject</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <View style={styles.ask}>
+          <Pressable
+            testID="needs-you-approve"
+            disabled={busy}
+            onPress={approve}
+            accessibilityRole="button"
+            accessibilityLabel="Approve"
+            style={({ pressed }) => [styles.pill, { backgroundColor: pressed ? warm.sunPressed : warm.sun, opacity: busy ? 0.6 : 1 }]}
+          >
+            <Text style={[styles.pillWords, styles.strong, { color: warm.sunInk }]}>Yes, approve</Text>
+          </Pressable>
+          <Pressable
+            testID="needs-you-reject"
+            disabled={busy}
+            onPress={reject}
+            accessibilityRole="button"
+            accessibilityLabel="Reject"
+            style={({ pressed }) => [styles.pill, styles.outline, { borderColor: ink.line2, opacity: pressed || busy ? 0.6 : 1 }]}
+          >
+            <Text style={[styles.pillWords, { color: colors.text }]}>Reject</Text>
+          </Pressable>
+        </View>
+      )}
       <Text style={[styles.hint, { color: colors.textTertiary }]}>or reply to change anything</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  // The question bubble's own width: as wide as its words, up to 88% of the column.
-  card: { maxWidth: "88%", gap: 0 },
-  question: { fontSize: 16, lineHeight: 22.5 },
-  context: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 },
-  dot: { width: 6, height: 6, borderRadius: 3 },
-  contextWords: { flexShrink: 1, fontSize: 13, lineHeight: 18 },
+  card: { maxWidth: "92%", gap: 0 },
+  question: { fontSize: 16, lineHeight: 22.5, marginTop: 8 },
+  holdWrap: { marginTop: 12, gap: 6 },
+  rejectLink: { alignSelf: "center", minHeight: 36, paddingHorizontal: 14, justifyContent: "center" },
+  rejectLinkWords: { fontSize: 14, fontWeight: "500" },
   ask: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 11 },
   pill: { height: 42, paddingHorizontal: 19, borderRadius: 999, alignItems: "center", justifyContent: "center" },
   outline: { borderWidth: 1 },

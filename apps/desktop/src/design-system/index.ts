@@ -9,6 +9,7 @@ export * from "./theme/types.ts";
 export * from "./utils/cn.ts";
 
 export * from "./primitives/ActivityLoader.tsx";
+export * from "./primitives/AgentMentionChip.tsx";
 export * from "./primitives/Badge.tsx";
 export * from "./primitives/Button.tsx";
 export * from "./primitives/Card.tsx";

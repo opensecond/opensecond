@@ -118,10 +118,19 @@ function setup() {
     geo.scrollTop = top;
     fireEvent.scroll(el);
   };
-  /** The reply streams on and the content grows. */
+  /** A new complete message lands and the content grows. */
+  let seq = 100;
+  const landed: ChatMsg[] = [...baseMessages];
   const stream = (text: string, grow = 400) => {
+    seq += 1;
     geo.scrollHeight += grow;
-    view.rerender(list({ liveTurn: live(text) }));
+    landed.push({ id: seq, mine: false, text, at: "2026-12-23T12:00:00Z", time: "12:00" });
+    view.rerender(
+      list({
+        messages: [...landed],
+        liveTurn: null,
+      }),
+    );
   };
   flushFrames();
   // The snap's own scroll event must not read as the user.
@@ -288,21 +297,20 @@ const writer = { id: "writer", name: "Writer" };
 const said = (el: Element | null) => el?.textContent?.replace(/\s+/g, " ").trim();
 
 describe("MessageList grouped working row", () => {
-  it("shows one Agent working alone as a compact circle beside its typing pill", () => {
+  it("shows one Agent typing as a WhatsApp-style bubble with avatar and caption", () => {
     store = createWorkspaceStore({ demoMode: null });
     render(list({ liveTurn: null, liveTurns: [{ live: { turn: 3, doing: null, text: "" }, agent: assistant }] }));
     const group = screen.getByTestId("working-group");
     expect(group).toHaveAttribute("data-count", "1");
     expect(group.className).toContain("self-start");
     expect(screen.getAllByTestId("working-group-dots")).toHaveLength(1);
-    expect(said(screen.getByTestId("working-group-label"))).toBe("Your assistant · Thinking");
+    expect(said(screen.getByTestId("working-group-label"))).toBe("Your assistant is typing…");
     expect(within(screen.getByTestId("working-group-faces")).getByTestId("agent-emblem-main")).toHaveAttribute("data-cutout", "true");
-    // No step trail yet: the chevron alone still opens the drawer.
     expect(screen.queryByTestId("working-group-steps")).not.toBeInTheDocument();
     expect(screen.queryByTestId("live-turn-spine")).not.toBeInTheDocument();
   });
 
-  it("groups two Agents in one pill, and opens each one's phase and steps beneath it", () => {
+  it("groups two Agents in one typing bubble, and opens each one's phase and steps beneath it", () => {
     store = createWorkspaceStore({ demoMode: null });
     render(
       list({
@@ -334,13 +342,12 @@ describe("MessageList grouped working row", () => {
       }),
     );
     const pill = screen.getByTestId("working-group-pill");
-    expect(said(screen.getByTestId("working-group-label"))).toBe("Research Analyst & Release Ops");
-    expect(said(screen.getByTestId("working-group-steps"))).toBe("· 3");
+    expect(said(screen.getByTestId("working-group-label"))).toBe("Research Analyst and Release Ops are typing…");
+    expect(said(screen.getByTestId("working-group-steps"))).toBe("3 steps");
     const faces = within(screen.getByTestId("working-group-faces"));
     expect(faces.getByTestId("agent-emblem-analyst")).toHaveAttribute("data-role", "scout");
     expect(faces.getByTestId("agent-emblem-analyst").querySelector("svg path[data-part='hair']")).not.toBeNull();
     expect(faces.getByTestId("agent-emblem-release-ops").querySelector("svg path[data-part='hair']")).not.toBeNull();
-    // Stacked circles take no breathing ring, so nothing crosses inside the overlap.
     expect(screen.getByTestId("working-group-faces").querySelector('[data-slot="agent-ring"]')).toBeNull();
     expect(pill).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByTestId("working-group-drawer")).not.toBeInTheDocument();
@@ -355,14 +362,14 @@ describe("MessageList grouped working row", () => {
     expect(drawer.getByText("Run checks")).toBeInTheDocument();
   });
 
-  it("stacks three circles and a +N circle past three, naming two and counting the rest", () => {
+  it("stacks three circles and a +N circle past three, with WhatsApp-style multi-agent caption", () => {
     store = createWorkspaceStore({ demoMode: null });
     const turns: AttributedLive[] = [analyst, releaseOps, designer, writer].map((agent, i) => ({
       live: { turn: 10 + i, doing: null, text: "" },
       agent,
     }));
     render(list({ liveTurn: null, liveTurns: turns }));
-    expect(said(screen.getByTestId("working-group-label"))).toBe("Research Analyst, Release Ops +2");
+    expect(said(screen.getByTestId("working-group-label"))).toBe("Research Analyst, Release Ops, and 2 others are typing…");
     const faces = screen.getByTestId("working-group-faces");
     expect(faces.querySelectorAll('[data-testid^="agent-emblem-"]')).toHaveLength(3);
     expect(within(faces).getByTestId("working-group-more").textContent).toBe("+1");
@@ -370,7 +377,7 @@ describe("MessageList grouped working row", () => {
     expect(within(faces).queryByTestId("agent-emblem-writer")).not.toBeInTheDocument();
   });
 
-  it("keeps a streaming reply readable on its own row while the others stay grouped below it", () => {
+  it("keeps buffered replies inside the shared typing bubble until complete (no mid-word streaming)", () => {
     store = createWorkspaceStore({ demoMode: null });
     render(
       list({
@@ -382,22 +389,16 @@ describe("MessageList grouped working row", () => {
         ],
       }),
     );
-    const rows = screen.getAllByTestId("live-turn-spine");
-    expect(rows.map((r) => r.getAttribute("data-agent"))).toEqual(["main"]);
-    expect(screen.getByTestId("streaming-bubble")).toHaveTextContent("Here is the launch summary");
-    expect(screen.getByTestId("working-group")).toHaveAttribute("data-count", "2");
-    expect(said(screen.getByTestId("working-group-label"))).toBe("Research Analyst & Release Ops");
-    // The streaming row comes first, the grouped pill beneath it.
-    const order = screen.getByTestId("live-turns").children;
-    expect(order[0]).toHaveAttribute("data-testid", "live-turn-spine");
-    expect(order[order.length - 1]).toHaveAttribute("data-testid", "working-group");
+    expect(screen.queryByTestId("streaming-bubble")).not.toBeInTheDocument();
+    expect(screen.getByTestId("working-group")).toHaveAttribute("data-count", "3");
+    expect(said(screen.getByTestId("working-group-label"))).toBe("Your assistant, Research Analyst, and 1 other are typing…");
   });
 
-  it("still shows an unattributed live turn alone when no list of turns is given", () => {
+  it("still renders an unattributed live turn via the calm typing bubble when no list of turns is given", () => {
     store = createWorkspaceStore({ demoMode: null });
     render(list({ liveTurn: live("Half") }));
-    expect(screen.getAllByTestId("live-turn-spine")).toHaveLength(1);
-    expect(screen.queryByTestId("live-turn-agent")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("working-group")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("streaming-bubble")).not.toBeInTheDocument();
+    expect(screen.getByTestId("working-group")).toHaveAttribute("data-count", "1");
+    expect(screen.getByTestId("working-group-label")).toHaveTextContent("Assistant is typing…");
   });
 });

@@ -9,7 +9,7 @@ import type {
   TaskArtifact,
   TaskMoment,
 } from "@/api/types.ts";
-import { Badge, Button, Card, CardBody, Chip, Icon, Input, Textarea, cn } from "@/design-system/index.ts";
+import { Badge, Button, Card, CardBody, Chip, Icon, Input, Textarea, cn, type TeammateRole } from "@/design-system/index.ts";
 import { XReplyCard } from "@/features/chat/XReplyCard.tsx";
 import {
   copyToClipboard,
@@ -24,6 +24,7 @@ import {
 } from "@/features/phase3Data.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import { HoldToConfirmButton } from "./HoldToConfirmButton.tsx";
+import { NeedsYouHeader } from "./NeedsYouHeader.tsx";
 import { dayDiffFromToday } from "./needsGrouping.ts";
 import { classifyDecisionGate, classifyRiskTier, gateMetadata, type DecisionGate, type RiskTier } from "./needsModel.ts";
 
@@ -84,6 +85,7 @@ export interface DecisionCardProps {
   tier3Reason?: string | null;
   isBlocking?: boolean;
   agentName?: string;
+  agentRole?: TeammateRole;
   approval?: Approval | null;
   evidence?: DecisionEvidenceData | null;
   browserHandoff?: { url?: string | null; control?: string | null; onOpenBrowser?: () => void } | null;
@@ -143,6 +145,7 @@ export function DecisionCard({
   tier3Reason: tier3ReasonOverride,
   isBlocking = false,
   agentName = "Ember",
+  agentRole = "lead",
   approval = null,
   evidence = null,
   browserHandoff = null,
@@ -306,7 +309,7 @@ export function DecisionCard({
   const renderConfirmBtn = (label: string, onClick: () => void, shortcut?: string, extraCls?: string) => (
     <Button
       size="sm"
-      variant="primary"
+      variant="yes"
       shortcut={shortcut}
       loading={submitting}
       disabled={submitting}
@@ -524,7 +527,7 @@ export function DecisionCard({
             )}
             <Button
               size="sm"
-              variant="primary"
+              variant="yes"
               shortcut={onDeferLater ? "A" : undefined}
               loading={submitting}
               disabled={submitting || (hasDraft && !draftText.trim())}
@@ -998,6 +1001,14 @@ export function DecisionCard({
       )}
 
       <CardBody className={cn("flex flex-col gap-3", compact ? "p-3.5" : "p-4.5")}>
+        {/* Unified Needs You header */}
+        <NeedsYouHeader
+          agentName={approval?.agentName ?? agentName}
+          role={agentRole}
+          context={isBlocking ? `Blocks ${agentName}` : projectName}
+          askedAt={asked ?? decision.asked ?? approval?.createdAt ?? null}
+        />
+
         {/* Card header metadata */}
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -1030,7 +1041,6 @@ export function DecisionCard({
                   {hardBy ? `${dayLabel} · Hard` : dayLabel}
                 </Badge>
               )}
-              {asked && <span className="text-micro text-[var(--eh-text-faint)]">{formatRelativeTime(asked)}</span>}
             </div>
 
             {onOpenTask ? (

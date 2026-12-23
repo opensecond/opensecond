@@ -31,7 +31,7 @@ import { inBackground } from "@/log";
 import { useOpenLink } from "@/navigation/links";
 import { resolveChatBack } from "@/navigation/openChat";
 import type { ChatTeammateContext, RootScreenProps } from "@/navigation/types";
-import { api, chatStore, liteStore, prefsStore, talkStore } from "@/services";
+import { api, chatStore, liteStore, liveStore, prefsStore, talkStore } from "@/services";
 import { offlineReason } from "@/state/connection";
 import {
   useActiveAgentIds,
@@ -74,6 +74,7 @@ import {
   ErrorState,
   Icon,
   Loading,
+  MentionAvatar,
   Screen,
   Sheet,
   TeammateAvatar,
@@ -84,6 +85,7 @@ import {
   floatingBarBottom,
   useBarInsets,
   useSeeThrough,
+  type MentionMeta,
 } from "@/ui";
 import { isDefaultRoomNotificationPrefs, isRoomMuted } from "@/features/notifications/model";
 import { ConnectionPill, useConnectionStatus } from "@/features/connection/ConnectionPill";
@@ -170,6 +172,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const doingSeq = useLive((s) => s.doingSeq[room] ?? 1);
   const thinkingHeading = useLive((s) => s.thinkingHeading[room] ?? null);
   const handedOffId = useLive((s) => s.handedOffId[room] ?? null);
+  const lastOutcome = useLive((s) => s.lastOutcomeByRoom[room] ?? null);
   const working = useLive((s) =>
     isRoomWorking(s, room, {
       here,
@@ -345,6 +348,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const [rosterOpen, setRosterOpen] = useState(false);
   const [invitingOutside, setInvitingOutside] = useState(false);
   const [configAgent, setConfigAgent] = useState<{ id: string; name: string } | null>(null);
+  const [selectedMention, setSelectedMention] = useState<MentionMeta | null>(null);
   const openRoster = useCallback(() => setRosterOpen(true), []);
   const queryClient = useQueryClient();
   const roster = useMemo(() => rosterOf(current, agent?.id), [current, agent?.id]);
@@ -367,6 +371,37 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const activeKeys = useActiveAgentIds(room, here ? data?.live : null);
   const ownAgentId = agent?.id ?? null;
   const workingHere = useMemo(() => workingRosterIds(activeKeys, ownAgentId), [activeKeys, ownAgentId]);
+  const mentionProfiles = useMemo<MentionMeta[]>(() => {
+    const waitingAgents = new Set((data?.approvals ?? []).filter((a) => a.state === "pending" && a.agent).map((a) => a.agent));
+    const out: MentionMeta[] = [];
+    for (const a of roster) {
+      const label = rosterName(a, data?.agents, assistant);
+      const agentRow = data?.agents?.find((row) => row.id === a.agent);
+      const presence = waitingAgents.has(a.agent) ? "waiting" : workingHere.has(a.agent) ? "busy" : "online";
+      out.push({
+        id: a.agent,
+        handle: handleOf(label),
+        name: label,
+        role: castRoleFor({ id: a.agent, name: label }),
+        presence,
+        detail: a.agent === "main" ? "Orchestrator" : "Teammate",
+        dmRoomId: agentRow?.dmRoomId ?? agentRow?.room ?? null,
+      });
+    }
+    for (const g of guests) {
+      const label = g.name?.trim() || g.address;
+      out.push({
+        id: g.address,
+        handle: handleOf(g.name?.trim() || g.address.split("@")[0]!),
+        name: label,
+        role: "human",
+        presence: "online",
+        detail: "Member",
+        dmRoomId: null,
+      });
+    }
+    return out;
+  }, [roster, guests, data?.agents, data?.approvals, assistant, workingHere]);
   const agentNames = useMemo(
     () => ({ assistant, ownAgent: ownAgentId, agents: data?.agents, roster }),
     [assistant, ownAgentId, data?.agents, roster],
@@ -811,10 +846,19 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             insets={{ top: topInset, bottom: bottomInset }}
             waiting={waiting}
             mentionHandles={mentionHandles}
+            mentions={mentionProfiles}
+            onMentionPress={setSelectedMention}
             agents={data?.agents ?? undefined}
             roomRow={current}
             isDirectDm={isDirectDm}
             liveDelegations={liveDelegations}
+            lastOutcome={lastOutcome}
+            onDismissOutcome={() => liveStore.getState().clearOutcome(room)}
+            onRetryOutcome={() => {
+              const lastUser = [...(chat ?? [])].reverse().find((m) => m.mine && !m.event && m.text.trim());
+              liveStore.getState().clearOutcome(room);
+              if (lastUser) send(lastUser.text, []);
+            }}
             onCancelDelegation={(parentThreadId) => {
               cancelDelegation.mutate(
                 { threadId: parentThreadId, request: { mode: "cascade" } },
@@ -1193,6 +1237,39 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
                 placeholder="e.g. Audit retry headers"
                 accessibilityLabel="Thread title"
               />
+            </View>
+          </Sheet>
+        ) : null}
+        {selectedMention ? (
+          <Sheet
+            visible
+            title={`@${selectedMention.name}`}
+            onClose={() => setSelectedMention(null)}
+            right={
+              selectedMention.dmRoomId != null
+                ? {
+                    label: "Send DM",
+                    strong: true,
+                    onPress: () => {
+                      const targetRoom = selectedMention.dmRoomId!;
+                      setSelectedMention(null);
+                      openRoom(targetRoom);
+                    },
+                  }
+                : undefined
+            }
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8 }}>
+              <MentionAvatar role={selectedMention.role} name={selectedMention.name} size={36} presence={selectedMention.presence} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text variant="headline">{selectedMention.name}</Text>
+                <Text variant="footnote" tone="secondary">
+                  {selectedMention.detail ?? (selectedMention.role === "human" ? "Member" : "Teammate")}
+                  {selectedMention.presence
+                    ? ` · ${selectedMention.presence === "waiting" ? "Waiting for you" : selectedMention.presence === "busy" ? "Busy" : "Online"}`
+                    : ""}
+                </Text>
+              </View>
             </View>
           </Sheet>
         ) : null}

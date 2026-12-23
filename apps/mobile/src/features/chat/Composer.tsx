@@ -1,12 +1,12 @@
-import { useCallback, useState, type ComponentRef, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useMemo, useState, type ComponentRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import * as Haptics from "expo-haptics";
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import type { BusySendMode, ChatFile, ChatQuote } from "@/api";
 import { inBackground } from "@/log";
 import { monoFont, useTheme } from "@/theme";
-import { ActionSheet, GlassPill, Icon, Text, type IconName } from "@/ui";
+import { ActionSheet, AgentMentionChip, GlassPill, Icon, Text, castRoleFor, type IconName } from "@/ui";
 import { appendSaid, busySendHint, sendAction, slashMatches, slopFor, type SlashShortcut } from "./composerText";
-import { insertMention, mentionAt, type MentionCandidate } from "./mentions";
+import { extractMentions, insertMention, mentionAt, removeMentionHandle, trailingMentionToken, type MentionCandidate } from "./mentions";
 import { MentionList } from "./MentionList";
 import { errorBannerSurfaceStyle, sendButtonTone, uploadStripSurfaceStyle } from "./composerSurface";
 import { QuoteView } from "./QuoteView";
@@ -103,6 +103,7 @@ export function Composer({
 }: ComposerProps) {
   const { colors, spacing } = useTheme();
   const [attaching, setAttaching] = useState(false);
+  const [armedHandle, setArmedHandle] = useState<string | null>(null);
   const uploads = useUploads();
   const voice = useDictation(useCallback((said: string) => setText((typed) => appendSaid(typed, said)), [setText]));
   const action = sendAction({
@@ -115,6 +116,27 @@ export function Composer({
   const shortcuts = slashMatches(text, slash);
   const typing = mentionables ? mentionAt(text) : null;
   const mentions = typing && mentionables ? mentionables(typing.query) : [];
+  const allCandidates = useMemo(() => (mentionables ? mentionables("") : []), [mentionables]);
+  const mentionedCandidates = useMemo(() => extractMentions(text, allCandidates), [text, allCandidates]);
+  const mentionedHandles = useMemo(() => mentionedCandidates.map((c) => c.handle), [mentionedCandidates]);
+
+  const handleChangeText = (next: string) => {
+    // Atomic Backspace for trailing `@handle`: first press arms/selects the chip, second deletes the whole token.
+    if (next.length === text.length - 1 && text.startsWith(next) && mentionedHandles.length > 0) {
+      const hit = trailingMentionToken(text, mentionedHandles);
+      if (hit) {
+        if (armedHandle && armedHandle.toLowerCase() === hit.handle.toLowerCase()) {
+          setText(text.slice(0, hit.start));
+          setArmedHandle(null);
+          return;
+        }
+        setArmedHandle(hit.handle);
+        return;
+      }
+    }
+    setArmedHandle(null);
+    setText(next);
+  };
   // A shortcut being picked isn't a message yet: Queue and Send now wait for it, and Stop stays.
   const choosing = turn !== null && action === "send" && shortcuts.length === 0;
   const stopOnly = turn !== null && (action === "stop" || (action === "send" && shortcuts.length > 0));
@@ -184,6 +206,31 @@ export function Composer({
           messages and pictures under it and can't be read. So the glass (and the field in it, whose text is the screen's)
           is made afresh once the box is shown, at full opacity. */}
       <GlassPill key={hidden ? "hidden" : "shown"} style={styles.composerBox}>
+        {mentionedCandidates.length > 0 && (
+          <View testID="composer-mention-chips" style={styles.mentionChipStrip}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.mentionChipScroll}
+            >
+              {mentionedCandidates.map((c) => (
+                <AgentMentionChip
+                  key={`${c.kind}:${c.id}`}
+                  testID="composer-mention-chip"
+                  name={c.name}
+                  role={c.kind === "person" ? "human" : castRoleFor({ id: c.id, name: c.name })}
+                  size="composer"
+                  selected={armedHandle?.toLowerCase() === c.handle.toLowerCase()}
+                  onRemove={() => {
+                    setText((now) => removeMentionHandle(now, c.handle));
+                    setArmedHandle(null);
+                  }}
+                />
+              ))}
+            </ScrollView>
+          </View>
+        )}
         {activeQuotes.length > 0 && (
           <View testID="composer-reply-bar" style={styles.quoteTray}>
             <ScrollView
@@ -236,7 +283,7 @@ export function Composer({
             <TextInput
               ref={inputRef}
               value={text}
-              onChangeText={setText}
+              onChangeText={handleChangeText}
               placeholder={placeholder}
               placeholderTextColor={colors.textTertiary}
               multiline
@@ -553,6 +600,8 @@ const styles = StyleSheet.create({
   dock: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 6 },
   // A capsule while it holds one line; its corners stay round (27) as it grows.
   composerBox: { flexDirection: "column", borderRadius: 27 },
+  mentionChipStrip: { paddingTop: 10, paddingBottom: 2 },
+  mentionChipScroll: { paddingHorizontal: 12, gap: 6, alignItems: "center" },
   quoteTray: { paddingTop: 10, paddingBottom: 2 },
   quoteScroll: { paddingHorizontal: 10, alignItems: "flex-start" },
   clearAllPill: {

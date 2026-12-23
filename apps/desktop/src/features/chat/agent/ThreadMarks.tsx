@@ -39,7 +39,7 @@ export function PhaseWord({
   return (
     <div data-testid={testId} role="status" aria-live="polite" className={cn("inline-flex min-w-0 items-center gap-[8px]", className)}>
       {lead ?? <LiveMark working />}
-      <span data-slot="phase" className="eh-phase-shimmer min-w-0 truncate text-chat">
+      <span data-slot="phase" className="min-w-0 truncate text-chat text-[var(--eh-text-muted)]">
         {label}
       </span>
     </div>

@@ -4,7 +4,10 @@ const INITIAL_DT_SEC = 0.016;
 const BASE_RATE_PER_SEC = 110;
 const CATCH_UP_GAIN = 7.5;
 
-/** Adaptive 60fps text reveal pacer for streaming responses. */
+/**
+ * @deprecated Retired from room chats in favor of Phase 1 client-buffered single-bubble delivery (`WorkingGroupRow`).
+ * Retained solely for opt-in raw terminal/code-inspection streaming views.
+ */
 export class TextPacer {
   private turnId: number | null = null;
   private target = "";

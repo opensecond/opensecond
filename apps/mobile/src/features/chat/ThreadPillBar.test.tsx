@@ -18,8 +18,21 @@ vi.mock("react-native", () => ({
     return <button data-testid={testID}>{children}</button>;
   },
 }));
+vi.mock("react-native-reanimated", () => ({
+  default: { View: ({ children, testID }: { children?: ReactNode; testID?: string }) => <div data-testid={testID}>{children}</div> },
+  View: ({ children, testID }: { children?: ReactNode; testID?: string }) => <div data-testid={testID}>{children}</div>,
+  LinearTransition: { duration: () => undefined },
+  useReducedMotion: () => false,
+}));
+vi.mock("react-native-svg", () => ({
+  default: ({ children }: { children?: ReactNode }) => <svg>{children}</svg>,
+  Svg: ({ children }: { children?: ReactNode }) => <svg>{children}</svg>,
+  Circle: () => <circle />,
+}));
 vi.mock("@/theme", () => ({
+  MOTION: { base: 180 },
   useTheme: () => ({
+    scheme: "light",
     colors: {
       surface: "#111",
       border: "#333",
@@ -75,7 +88,7 @@ describe("ThreadPillBar", () => {
     );
 
     expect(html).toContain('data-testid="thread-status-pill"');
-    expect(html).toContain("Working");
+    expect(html).toContain("Running");
     expect(html).toContain('data-testid="thread-plan-pill"');
     expect(html).toContain("3/6");
     expect(html).toContain('data-testid="thread-outputs-pill"');
@@ -89,6 +102,33 @@ describe("ThreadPillBar", () => {
     expect(onOpenPlan).toHaveBeenCalledOnce();
     expect(onOpenOutputs).toHaveBeenCalledOnce();
     expect(onOpenLiveScreen).toHaveBeenCalledOnce();
+  });
+
+  it("renders quiet phase labels for In CI · 5/7, Merging…, Waiting for you, and Blocked", () => {
+    const base: ThreadPillSummary = {
+      state: "running",
+      label: "In CI · 5/7",
+      planDone: 0,
+      planTotal: 0,
+      showPlan: false,
+      plan: null,
+      outputsCount: 0,
+      outputs: [],
+      media: [],
+      logs: [],
+      prLinks: [],
+      liveScreen: null,
+      waitingDecision: null,
+      waitingApproval: undefined,
+      assigneeLabel: "Maya",
+    };
+    const renderLabel = (summary: ThreadPillSummary) =>
+      renderToStaticMarkup(<ThreadPillBar summary={summary} onOpenPlan={vi.fn()} onOpenOutputs={vi.fn()} onOpenLiveScreen={vi.fn()} />);
+
+    expect(renderLabel(base)).toContain("In CI · 5/7");
+    expect(renderLabel({ ...base, label: "Merging branch" })).toContain("Merging…");
+    expect(renderLabel({ ...base, state: "waiting", label: "Needs you" })).toContain("Waiting for you");
+    expect(renderLabel({ ...base, label: "Blocked on Seattle deploy" })).toContain("Blocked");
   });
 
   it("omits live screen pill when inactive and shows Details label when outputsCount is 0", () => {

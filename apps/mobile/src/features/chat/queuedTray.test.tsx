@@ -25,8 +25,17 @@ vi.mock("react-native", () => ({
   View: ({ children, testID }: { children?: ReactNode; testID?: string }) => <div data-testid={testID}>{children}</div>,
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
+vi.mock("react-native-reanimated", () => ({
+  default: { View: ({ children, testID }: { children?: ReactNode; testID?: string }) => <div data-testid={testID}>{children}</div> },
+  View: ({ children, testID }: { children?: ReactNode; testID?: string }) => <div data-testid={testID}>{children}</div>,
+  FadeIn: { duration: () => undefined },
+  FadeOut: { duration: () => undefined },
+  LinearTransition: { duration: () => undefined },
+  useReducedMotion: () => false,
+}));
 vi.mock("@/theme", () => ({
   monoFont: "monospace",
+  MOTION: { fast: 140, base: 180 },
   useTheme: () => ({
     scheme: "dark" as const,
     chatStyle: "open" as const,

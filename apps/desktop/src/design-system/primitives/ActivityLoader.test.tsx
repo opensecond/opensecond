@@ -7,7 +7,7 @@ afterEach(() => {
 });
 
 describe("ActivityLoader primitive", () => {
-  it("renders kinetic starburst glyph and shimmering status text with tabular elapsed clock", () => {
+  it("renders quiet 3-dot wave and plain muted label (no shimmer or starburst loops) with tabular elapsed clock", () => {
     render(
       <ThemeProvider initialAppearance="dark" initialReducedMotion={false}>
         <ActivityLoader label="Reading files…" elapsed="14s" />
@@ -20,20 +20,16 @@ describe("ActivityLoader primitive", () => {
     expect(loader).toHaveAttribute("data-size", "md");
     expect(loader).toHaveAttribute("data-reduced-motion", "false");
 
-    const svg = loader.querySelector("svg");
-    expect(svg).not.toBeNull();
-    expect(svg).toHaveAttribute("width", "18");
-    expect(svg).toHaveAttribute("height", "18");
+    const dots = loader.querySelectorAll("[data-dot]");
+    expect(dots).toHaveLength(3);
+    expect(dots[0]).toHaveClass("eh-typing-dot");
+    expect(loader.querySelector("svg")).toBeNull();
     expect(loader.querySelector(".animate-spin")).toBeNull();
-    expect(loader.querySelector(".animate-pulse")).toBeNull();
-    expect(loader.querySelector(".eh-activity-halo")).not.toBeNull();
-    expect(loader.querySelector(".eh-activity-star-orbit")).not.toBeNull();
-    expect(loader.querySelector(".eh-activity-facet-orbit")).not.toBeNull();
-    expect(loader.querySelector(".eh-activity-core")).not.toBeNull();
+    expect(loader.querySelector(".eh-activity-halo")).toBeNull();
 
     const label = screen.getByText("Reading files…");
-    expect(label).toHaveAttribute("data-shimmer", "true");
-    expect(label).toHaveClass("eh-activity-shimmer");
+    expect(label).not.toHaveClass("eh-activity-shimmer");
+    expect(label).toHaveClass("text-[var(--eh-text-muted)]");
 
     const elapsed = screen.getByText("14s");
     expect(elapsed).toHaveClass("tabular-nums");
@@ -48,53 +44,30 @@ describe("ActivityLoader primitive", () => {
 
     const loader = screen.getByTestId("activity-loader");
     expect(loader).toHaveAttribute("data-size", "sm");
-    const svg = loader.querySelector("svg");
-    expect(svg).toHaveAttribute("width", "14");
-    expect(svg).toHaveAttribute("height", "14");
+    const dots = loader.querySelectorAll("[data-dot]");
+    expect(dots[0]).toHaveStyle({ width: "4px", height: "4px" });
     expect(loader.querySelector('[data-slot="elapsed"]')).toBeNull();
   });
 
-  it("renders a static glyph and muted text without shimmer when reducedMotion is enabled", () => {
-    const { rerender } = render(
+  it("renders static stepped dots (0.4/0.7/1.0) without animation when reducedMotion is enabled", () => {
+    render(
       <ThemeProvider initialAppearance="dark" initialReducedMotion={true}>
         <ActivityLoader label="Running checks…" elapsed="1m 05s" />
       </ThemeProvider>,
     );
 
-    let loader = screen.getByTestId("activity-loader");
+    const loader = screen.getByTestId("activity-loader");
     expect(loader).toHaveAttribute("data-reduced-motion", "true");
-    expect(loader.querySelector(".eh-activity-halo")).toBeNull();
-    expect(loader.querySelector(".eh-activity-star-orbit")).toBeNull();
-    expect(loader.querySelector(".eh-activity-facet-orbit")).toBeNull();
-    expect(loader.querySelector(".eh-activity-core")).toBeNull();
-    expect(loader.querySelector(".eh-activity-facet-static")).not.toBeNull();
-
-    let label = screen.getByText("Running checks…");
-    expect(label).toHaveAttribute("data-shimmer", "false");
-    expect(label).not.toHaveClass("eh-activity-shimmer");
-
-    // Explicit prop override also enforces reduced motion even if ThemeProvider has motion enabled
-    rerender(
-      <ThemeProvider initialAppearance="dark" initialReducedMotion={false}>
-        <ActivityLoader label="Running checks…" reducedMotion={true} />
-      </ThemeProvider>,
-    );
-    loader = screen.getByTestId("activity-loader");
-    expect(loader).toHaveAttribute("data-reduced-motion", "true");
-    label = screen.getByText("Running checks…");
-    expect(label).not.toHaveClass("eh-activity-shimmer");
+    const dots = loader.querySelectorAll("[data-dot]");
+    expect(dots).toHaveLength(3);
+    expect(dots[0]).not.toHaveClass("eh-typing-dot");
+    expect(dots[0]).toHaveStyle({ opacity: "0.4" });
+    expect(dots[1]).toHaveStyle({ opacity: "0.7" });
+    expect(dots[2]).toHaveStyle({ opacity: "1" });
   });
 
-  it("draws the glyph in the ink, or in a colour it is given", () => {
-    expect(resolveActivityPalette().core).toBe("var(--eh-text)");
+  it("resolves palette cleanly with default muted ink or explicit override", () => {
+    expect(resolveActivityPalette().core).toBe("var(--eh-text-muted)");
     expect(resolveActivityPalette("#38BDF8").core).toBe("#38BDF8");
-
-    render(
-      <ThemeProvider initialAppearance="dark">
-        <ActivityLoader label="Syncing…" />
-      </ThemeProvider>,
-    );
-    const paths = screen.getByTestId("activity-loader").querySelectorAll("path");
-    expect(Array.from(paths).some((p) => p.getAttribute("fill") === "var(--eh-text)")).toBe(true);
   });
 });

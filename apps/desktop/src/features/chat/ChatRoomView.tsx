@@ -58,6 +58,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   const queued = useWorkspace((s) => s.queuedByRoom[roomId] ?? EMPTY_QUEUED);
   const liveTurn = useWorkspace((s) => s.liveTurn);
   const liveLanes = useWorkspace((s) => (s.liveState.following[roomId] ? s.liveState.lanes[roomId] : undefined) ?? EMPTY_LANES);
+  const lastOutcome = useWorkspace((s) => s.liveState.lastOutcomeByRoom[roomId] ?? null);
   const failedSends = useWorkspace((s) => s.failedSends[roomId] ?? EMPTY_FAILED);
   const hasEarlier = useWorkspace((s) => Boolean(s.roomHasEarlier[roomId]));
   const loadingEarlier = useWorkspace((s) => Boolean(s.loadingEarlier[roomId]));
@@ -343,6 +344,20 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                   connectionMode={connectionMode}
                   isMac={isMac}
                   topClearance={hasIsland ? ROOM_ISLAND_CLEARANCE : undefined}
+                  lastOutcome={lastOutcome}
+                  onDismissOutcome={() => store.getState().liveState.clearOutcome(roomId)}
+                  onRetryOutcome={() => {
+                    const lastUser = [...messages].reverse().find((m) => m.mine && !m.event && m.text.trim());
+                    store.getState().liveState.clearOutcome(roomId);
+                    if (lastUser) {
+                      store
+                        .getState()
+                        .sendPrompt(roomId, lastUser.text)
+                        .catch((err) => {
+                          pushToast({ title: "Retry failed", description: err instanceof Error ? err.message : "Error", tone: "danger" });
+                        });
+                    }
+                  }}
                 />
 
                 {liveTurn?.plan && liveTurn.plan.length > 0 && <LivePlanDock items={liveTurn.plan} />}

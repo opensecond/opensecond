@@ -2,7 +2,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useMemo, useRef, useState, type WheelEvent } from "react";
 import type { AnchorThread, ChatMsg, Live } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
-import { Button, EmptyState, IconButton, Icon, type TeammateRole } from "@/design-system/index.ts";
+import { Button, EmptyState, IconButton, Icon, useTheme, type TeammateRole } from "@/design-system/index.ts";
 import { EmberMark } from "@/ui/EmberMark.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { replyingToLine } from "@/features/shell/channels.ts";
@@ -13,7 +13,8 @@ import { buildRows, type Row } from "./eventRows.ts";
 import { workedDurationMs } from "./agent/agentSurfaces.ts";
 import { LiveTurnView } from "./LiveTurnView.tsx";
 import { splitLiveTurns, type AttributedLive } from "./agent/workingGroup.ts";
-import { WorkingGroupRow } from "./WorkingGroupRow.tsx";
+import { TurnOutcomeRow, WorkingGroupRow } from "./WorkingGroupRow.tsx";
+import type { TurnOutcome } from "@/state/liveStore.ts";
 import { MessageBubble, isHtmlReportTarget } from "./MessageBubble.tsx";
 import { QuoteExcerpt, QuoteField } from "./QuoteCard.tsx";
 import { readDomMessageSelection, type DomMessageSelection } from "./quoteSelection.ts";
@@ -61,6 +62,10 @@ export interface MessageListProps {
   isMac: boolean;
   /** Space kept above the first message for something floating over the list's top (the room's island). */
   topClearance?: number;
+  /** Terminal outcome for a stopped or failed turn so the UI shows it in-place with optional Retry. */
+  lastOutcome?: TurnOutcome | null;
+  onRetryOutcome?: () => void;
+  onDismissOutcome?: () => void;
 }
 
 /** How close to the bottom a scroll back down must come to follow the conversation again. */
@@ -107,8 +112,12 @@ export function MessageList({
   connectionMode = "preview",
   topClearance,
   isMac,
+  lastOutcome = null,
+  onRetryOutcome,
+  onDismissOutcome,
 }: MessageListProps) {
   const store = useWorkspaceStoreApi();
+  const { reducedMotion } = useTheme();
   const issues = useWorkspace((s) => s.state?.issues);
   const mentionInfo = useMentionNames(roomId);
   const resolveTaskTitle = useCallback((taskId: number) => issues?.find((issue) => issue.id === taskId)?.title, [issues]);
@@ -201,13 +210,28 @@ export function MessageList({
     if (snapFrameRef.current !== null) cancelAnimationFrame(snapFrameRef.current);
     snapFrameRef.current = null;
   }, []);
+  // Track messages present on initial room mount so only newly arriving turns animate with a soft settle.
+  const [seenOnMount, setSeenOnMount] = useState<{ room: number; ids: Set<number> }>(() => ({
+    room: roomId,
+    ids: new Set(messages.map((m) => m.id)),
+  }));
+  if (seenOnMount.room !== roomId) {
+    setSeenOnMount({ room: roomId, ids: new Set(messages.map((m) => m.id)) });
+  }
+
   // Our own writes record the resulting scrollTop, so the scroll event they cause never reads as the user moving up.
-  const snapToBottom = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el || !pinnedRef.current) return;
-    el.scrollTop = el.scrollHeight;
-    lastScrollTopRef.current = el.scrollTop;
-  }, []);
+  const snapToBottom = useCallback(
+    (smooth = false) => {
+      const el = scrollRef.current;
+      if (!el || !pinnedRef.current) return;
+      if (smooth && !reducedMotion && typeof el.scrollTo === "function") {
+        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      }
+      el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
+    },
+    [reducedMotion],
+  );
   const setPinned = useCallback(
     (pinned: boolean) => {
       pinnedRef.current = pinned;
@@ -234,23 +258,26 @@ export function MessageList({
 
   const totalVirtualHeight = virtualizer.getTotalSize();
   const shownLive: readonly AttributedLive[] = liveTurns ?? (liveTurn ? [{ live: liveTurn, agent: null }] : []);
-  const liveTextLength = shownLive.reduce((n, t) => n + t.live.text.length, 0);
   const liveSplit = splitLiveTurns(shownLive);
-  const tailSignature = `${roomId}:${rows.length}:${messages.length}:${shownLive.length}:${liveTextLength}:${failedSends.length}:${totalVirtualHeight}`;
+  // Client-buffered Phase 1: exclude per-token live text length so SSE deltas never trigger scroll thrash.
+  const tailSignature = `${roomId}:${rows.length}:${messages.length}:${shownLive.length}:${lastOutcome ? lastOutcome.kind : ""}:${failedSends.length}:${totalVirtualHeight}`;
+  const prevMsgCountRef = useRef(messages.length);
   useEffect(() => {
+    const grew = messages.length > prevMsgCountRef.current;
+    prevMsgCountRef.current = messages.length;
     if (!pinnedRef.current) return undefined;
     snapFrameRef.current = requestAnimationFrame(() => {
       snapFrameRef.current = null;
-      snapToBottom();
+      snapToBottom(grew);
     });
     return cancelSnap;
-  }, [tailSignature, snapToBottom, cancelSnap]);
+  }, [tailSignature, messages.length, snapToBottom, cancelSnap]);
 
-  const isEmpty = messages.length === 0 && shownLive.length === 0 && failedSends.length === 0;
+  const isEmpty = messages.length === 0 && shownLive.length === 0 && failedSends.length === 0 && !lastOutcome;
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return undefined;
-    const ro = new ResizeObserver(snapToBottom);
+    const ro = new ResizeObserver(() => snapToBottom(false));
     ro.observe(el);
     if (el.firstElementChild) ro.observe(el.firstElementChild);
     return () => ro.disconnect();
@@ -342,32 +369,42 @@ export function MessageList({
     const prev = at > 0 ? messages[at - 1] : undefined;
     return prev?.mine ? replyingToLine(prev.text, mentionInfo.agentNames, "you") : null;
   };
-  const renderBubble = (msg: ChatMsg) => (
-    <MessageBubble
-      mentions={mentionInfo.names}
-      replyingTo={replyLine(msg)}
-      message={msg}
-      authorLabel={authorLabel}
-      authorRole={authorRole}
-      authorTitle={authorTitle}
-      isDirectDm={isDirectDm}
-      isPinned={Boolean(msg.pinned) || pinnedIds.has(msg.id)}
-      isHighlighted={highlightedId === msg.id}
-      onReply={onReply}
-      onJumpToMessage={onJumpToMessage}
-      onPinToggle={onPinToggle}
-      onOpenReport={onOpenReport}
-      onOpenTrace={onOpenTrace}
-      onBranchAsTask={onBranchAsTask}
-      onExplainSimply={onExplainSimply}
-      onNavigate={onNavigate}
-      onOpenExternal={onOpenExternal}
-      onOpenThread={onOpenThread}
-      workedMs={workedById.get(msg.id) ?? null}
-      roomId={roomId}
-      onQuickReply={onQuickReply && msg.id === quickId ? (text) => onQuickReply(msg.id, text) : undefined}
-    />
-  );
+  const renderBubble = (msg: ChatMsg) => {
+    const isNew = seenOnMount.room === roomId && !seenOnMount.ids.has(msg.id);
+    const bubble = (
+      <MessageBubble
+        mentions={mentionInfo.names}
+        replyingTo={replyLine(msg)}
+        message={msg}
+        authorLabel={authorLabel}
+        authorRole={authorRole}
+        authorTitle={authorTitle}
+        isDirectDm={isDirectDm}
+        isPinned={Boolean(msg.pinned) || pinnedIds.has(msg.id)}
+        isHighlighted={highlightedId === msg.id}
+        onReply={onReply}
+        onJumpToMessage={onJumpToMessage}
+        onPinToggle={onPinToggle}
+        onOpenReport={onOpenReport}
+        onOpenTrace={onOpenTrace}
+        onBranchAsTask={onBranchAsTask}
+        onExplainSimply={onExplainSimply}
+        onNavigate={onNavigate}
+        onOpenExternal={onOpenExternal}
+        onOpenThread={onOpenThread}
+        workedMs={workedById.get(msg.id) ?? null}
+        roomId={roomId}
+        onQuickReply={onQuickReply && msg.id === quickId ? (text) => onQuickReply(msg.id, text) : undefined}
+      />
+    );
+    return isNew ? (
+      <div className={msg.mine ? "eh-msg-send" : "eh-msg-settle"} data-testid={`msg-enter-${msg.id}`}>
+        {bubble}
+      </div>
+    ) : (
+      bubble
+    );
+  };
 
   const renderRow = (row: Row) => {
     if (row.kind === "events") {
@@ -559,6 +596,10 @@ export function MessageList({
               ))}
               {liveSplit.working.length > 0 && <WorkingGroupRow turns={liveSplit.working} />}
             </div>
+          )}
+
+          {shownLive.length === 0 && lastOutcome && (
+            <TurnOutcomeRow outcome={lastOutcome} onRetry={onRetryOutcome} onDismiss={onDismissOutcome} />
           )}
         </div>
       </div>

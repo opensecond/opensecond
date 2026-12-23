@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CircularProgressRing, Icon, Popover, Tooltip, cn } from "@/design-system/index.ts";
 import { RoomIconBadge } from "@/features/notifications/RoomIconBadge.tsx";
+import { useRoomIsland } from "@/features/chat/roomIslandStore.ts";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { livePillLabel, useLiveAgentWork, type LiveAgentWorkItem } from "./liveAgentWork.ts";
@@ -22,7 +23,7 @@ export function formatRunningFor(since: string | null, nowMs = Date.now()): stri
 function BreathingDot({ className }: { className?: string }) {
   return (
     <span aria-hidden="true" className={cn("relative inline-flex h-2 w-2 shrink-0", className)}>
-      <span className="eh-ember-glow-working absolute inset-0 rounded-full bg-[var(--eh-text)] opacity-40" />
+      <span className="eh-breathe-dot absolute inset-0 rounded-full bg-[var(--eh-text)] opacity-40" />
       <span className="relative m-auto h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
     </span>
   );
@@ -117,11 +118,15 @@ function LiveWorkPopoverBody({ items, close }: { items: readonly LiveAgentWorkIt
 
 /**
  * The sidebar's ambient pill, right above Settings (or, on the 52px rail, a breathing dot with its count): nothing at all
- * while the assistant is idle; while it runs, it opens the list of what runs where.
+ * while the assistant is idle, or when the active room's visible RoomIsland already covers every running item.
  */
 function LiveAgent({ rail }: { rail?: boolean }) {
   const items = useLiveAgentWork();
+  const route = useWorkspace((s) => s.route);
+  const activeRoomId = route.kind === "room" ? route.roomId : null;
+  const island = useRoomIsland(activeRoomId ?? -1);
   if (items.length === 0) return null;
+  if (activeRoomId !== null && island.visible && items.every((item) => item.roomId === activeRoomId)) return null;
   const label = livePillLabel(items);
   return (
     <Popover

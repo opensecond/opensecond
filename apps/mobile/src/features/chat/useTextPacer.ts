@@ -13,8 +13,8 @@ export interface TextPacerResult {
 }
 
 /**
- * Adaptive 60fps text reveal hook: smooths bursty SSE chunks into steady frame-paced reveals,
- * speeding up automatically when buffered backlog grows, and snapping immediately under Reduce Motion.
+ * @deprecated Retired from room chats in favor of WhatsApp-style client-buffered single-bubble delivery.
+ * Adaptive 60fps text reveal hook retained solely for opt-in raw log views.
  */
 export function useTextPacer(turnId: number | null | undefined, targetText: string): TextPacerResult {
   const reducedMotion = useReducedMotion();

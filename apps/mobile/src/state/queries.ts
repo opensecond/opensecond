@@ -1694,7 +1694,7 @@ export function useRoomLive(room: number) {
                 break;
               }
               case "turn_end":
-                state.endTurn(room, event.payload.turn, event.payload.agentId);
+                state.endTurn(room, event.payload.turn, event.payload.agentId, event.payload.reason);
                 if ((liveStore.getState().byRoom[room] ?? null) === null) clearCachedLive();
                 refresh();
                 break;

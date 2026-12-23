@@ -9,7 +9,10 @@ import { hasMarkdownBlockSyntax } from "./streamingLayout";
 import { useTextPacer } from "./useTextPacer";
 import { useWarmChat } from "./warmChat";
 
-/** Live streaming assistant reply with 60fps reveal pacer, matching open or bubble chat layout. */
+/**
+ * @deprecated Retired from room chats in favor of WhatsApp-style client-buffered single-bubble delivery (`WorkingGroup`).
+ * Retained solely for opt-in raw log streaming.
+ */
 export const StreamingBubble = memo(function StreamingBubble({
   text,
   turnId,

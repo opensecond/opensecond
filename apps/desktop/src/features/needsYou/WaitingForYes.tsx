@@ -1,7 +1,9 @@
-import { useState, type ReactNode } from "react";
-import { Button, Icon, TEAMMATE_CAST, TeammateAvatar, cn, useTheme, type TeammateRole } from "@/design-system/index.ts";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Button, Icon, TEAMMATE_CAST, TeammateAvatar, cn } from "@/design-system/index.ts";
 import { markForConnector } from "@/features/connections/connectorMarks.ts";
 import { HoldToConfirmButton } from "./HoldToConfirmButton.tsx";
+import { NeedsYouHeader } from "./NeedsYouHeader.tsx";
+import { UNDO_WINDOW_MS, UndoStrip } from "./UndoStrip.tsx";
 import { arrangeWaitingCards, editorialHeading, type WaitingAsker, type WaitingCard } from "./waitingCards.ts";
 import type { NeedsItem } from "./needsModel.ts";
 
@@ -21,41 +23,16 @@ const CARD = "relative rounded-[20px] border border-[var(--eh-border-subtle)] bg
 const BTN = "text-body! tracking-[-0.01em]!";
 const QUIET = "text-body! tracking-[-0.01em]! px-3! text-[var(--eh-text-muted)]! hover:bg-transparent! hover:text-[var(--eh-text)]!";
 
-/** A teammate's face on its own soft tile: a wash of its colour in the Morning, a faint well in the Evening. */
-function AskerTile({ role, size = 24 }: { role: TeammateRole; size?: number }) {
-  const { scheme } = useTheme();
-  const disc = TEAMMATE_CAST[role].disc;
-  return (
-    <span
-      aria-hidden="true"
-      className="grid shrink-0 place-items-center rounded-[7px]"
-      style={{
-        width: size,
-        height: size,
-        background: scheme === "dark" ? "var(--eh-control-fill-hover)" : `color-mix(in srgb, ${disc} 20%, var(--eh-card-bg))`,
-      }}
-    >
-      <TeammateAvatar role={role} size={Math.round(size * 0.72)} decorative />
-    </span>
-  );
-}
-
-/** "Scout · Home & Reno ··· 8 min ago" */
+/** Unified Needs You card header (28px chip + context + live tabular-nums "Waiting N min"). */
 function FromLine({ card }: { card: WaitingCard }) {
   return (
-    <div className="flex items-center gap-[9px] text-list text-[var(--eh-text-muted)]" data-testid="waiting-card-from">
-      <AskerTile role={card.asker.role} />
-      <span>{card.asker.name}</span>
-      {card.context && (
-        <>
-          <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-            ·
-          </span>
-          <span className="truncate">{card.context}</span>
-        </>
-      )}
-      {card.when && <span className="ml-auto shrink-0 text-[var(--eh-text-faint)]">{card.when}</span>}
-    </div>
+    <NeedsYouHeader
+      agentName={card.asker.name}
+      role={card.asker.role}
+      context={card.context}
+      askedAt={card.item.askedAt}
+      trailing={card.kind === "pay" && card.when ? <span>{card.when}</span> : undefined}
+    />
   );
 }
 
@@ -286,13 +263,105 @@ function LeadPeek() {
   );
 }
 
+type PendingUndo = { label: string; remainingSec: number; commit: () => void };
+
 /**
  * "Waiting for your yes" when only a few things wait: an editorial line that counts them ("Three quick answers, then
  * you're clear."), the Lead peeking over the first card, and each ask as a card answered in place.
+ * Tier 1/2 confirmations show a 5s mint Undo strip before committing; Tier 3 payments use 1.2s Hold.
  */
 export function WaitingForYes(props: WaitingForYesProps) {
   const { hero, rest } = arrangeWaitingCards(props.cards);
   const heading = editorialHeading(props.cards.length);
+  const [pending, setPending] = useState<Record<string, PendingUndo>>({});
+  const timersRef = useRef<Record<string, { timeout: number; interval: number }>>({});
+
+  const clearCardTimer = useCallback((id: string) => {
+    const t = timersRef.current[id];
+    if (!t) return;
+    window.clearTimeout(t.timeout);
+    window.clearInterval(t.interval);
+    delete timersRef.current[id];
+  }, []);
+
+  useEffect(
+    () => () => {
+      for (const id of Object.keys(timersRef.current)) {
+        const t = timersRef.current[id];
+        if (!t) continue;
+        window.clearTimeout(t.timeout);
+        window.clearInterval(t.interval);
+      }
+      timersRef.current = {};
+    },
+    [],
+  );
+
+  const scheduleUndo = useCallback(
+    (id: string, label: string, commit: () => void) => {
+      clearCardTimer(id);
+      const startedAt = Date.now();
+      const finish = () => {
+        clearCardTimer(id);
+        setPending((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        commit();
+      };
+      setPending((prev) => ({ ...prev, [id]: { label, remainingSec: UNDO_WINDOW_MS / 1000, commit: finish } }));
+      const interval = window.setInterval(() => {
+        const left = Math.max(0, (UNDO_WINDOW_MS - (Date.now() - startedAt)) / 1000);
+        setPending((prev) => (prev[id] ? { ...prev, [id]: { ...prev[id], remainingSec: left } } : prev));
+      }, 250);
+      const timeout = window.setTimeout(finish, UNDO_WINDOW_MS);
+      timersRef.current[id] = { timeout, interval };
+    },
+    [clearCardTimer],
+  );
+
+  const cancelUndo = useCallback(
+    (id: string) => {
+      clearCardTimer(id);
+      setPending((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    },
+    [clearCardTimer],
+  );
+
+  const wrappedProps: WaitingForYesProps = {
+    ...props,
+    onChoose: (item, choice) => scheduleUndo(item.id, `Approved · ${choice}`, () => props.onChoose(item, choice)),
+    onApproval: (item, decision) => {
+      if (decision === "approve" && item.tier !== 3) {
+        const label = item.approval?.summary || item.title;
+        scheduleUndo(item.id, `Approved · ${label}`, () => props.onApproval(item, decision));
+        return;
+      }
+      props.onApproval(item, decision);
+    },
+  };
+
+  const renderCardInner = (card: WaitingCard) => {
+    const undo = pending[card.item.id];
+    return (
+      <>
+        {undo && (
+          <div className="mt-3">
+            <UndoStrip label={undo.label} remainingSec={undo.remainingSec} onUndo={() => cancelUndo(card.item.id)} />
+          </div>
+        )}
+        <div className={undo ? "hidden" : undefined}>
+          <CardBody card={card} props={wrappedProps} />
+        </div>
+      </>
+    );
+  };
+
   return (
     <div data-testid="waiting-for-yes" className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[920px] px-6 pt-[34px] pb-12">
@@ -310,7 +379,7 @@ export function WaitingForYes(props: WaitingForYesProps) {
             <LeadPeek />
             <div className="relative z-[1]">
               <FromLine card={hero} />
-              <CardBody card={hero} props={props} />
+              {renderCardInner(hero)}
             </div>
           </section>
         )}
@@ -324,7 +393,7 @@ export function WaitingForYes(props: WaitingForYesProps) {
                 aria-label={card.asker.name}
               >
                 <FromLine card={card} />
-                <CardBody card={card} props={props} />
+                {renderCardInner(card)}
               </section>
             ))}
           </div>
