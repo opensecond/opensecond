@@ -232,7 +232,22 @@ impl StateService {
         room: RoomId,
         viewer: Option<opensecond_core::DeviceId>,
     ) -> Result<State, StateError> {
-        let mut state = self.state(room).await?;
+        self.state_for_shape(room, viewer, false).await
+    }
+
+    /// Like [`Self::state_for`], skipping work whose output `slim` discards (finding details and
+    /// source freshness).
+    ///
+    /// # Errors
+    ///
+    /// [`StateError`] when a store fails.
+    pub async fn state_for_shape(
+        &self,
+        room: RoomId,
+        viewer: Option<opensecond_core::DeviceId>,
+        slim: bool,
+    ) -> Result<State, StateError> {
+        let mut state = Box::pin(self.build(room, slim)).await?;
         if viewer.is_none() {
             state.agents.clear();
             state.approvals.clear();
@@ -274,10 +289,13 @@ impl StateService {
         Ok((approvals, needs, views))
     }
 
-    async fn plan_state(&self) -> Result<crate::services::tasks::PlanState, StateError> {
+    async fn plan_state(
+        &self,
+        slim: bool,
+    ) -> Result<crate::services::tasks::PlanState, StateError> {
         self.sections
             .tasks
-            .plan_state()
+            .plan_state_for(slim)
             .await
             .map_err(StateError::section)
     }
@@ -328,7 +346,7 @@ impl StateService {
     /// [`StateError`] when a store fails.
     pub async fn state(&self, room: RoomId) -> Result<State, StateError> {
         // Boxed: the state's own future is large, and many callers await it.
-        Box::pin(self.build(room)).await
+        Box::pin(self.build(room, false)).await
     }
 
     /// [`Self::state`]'s work.
@@ -336,17 +354,93 @@ impl StateService {
         clippy::too_many_lines,
         reason = "every section of the state, read in one place in the order it is written"
     )]
-    async fn build(&self, room: RoomId) -> Result<State, StateError> {
+    async fn build(&self, room: RoomId, slim: bool) -> Result<State, StateError> {
         let now = self.clock.now();
         let labelled_at = whole_minutes(now, 1);
-        let (snapshot, mut chat) = self.load_chat(room, labelled_at).await?;
-        let unread = snapshot.current_unread > 0;
         let live = self.live.now(room);
-        let threads = self.sections.threads.recent().await?;
-        let followed = self.sections.threads.followed().await?;
-        let running = self.sections.threads.running(room).await?;
-        let mut plan = self.plan_state().await?;
-        let mut agents = self.sections.agents.state_rows().await?;
+        let (
+            chat_res,
+            threads_res,
+            followed_res,
+            running_res,
+            plan_res,
+            agents_res,
+            all_rooms_res,
+            thread_stats_res,
+            extras_res,
+            room_context_res,
+            show_context_res,
+            runner_sessions_res,
+            meta_res,
+        ) = tokio::join!(
+            self.load_chat(room, labelled_at),
+            self.sections.threads.recent(),
+            self.sections.threads.followed(),
+            self.sections.threads.running(room),
+            self.plan_state(slim),
+            self.sections.agents.state_rows(),
+            self.rooms.list(),
+            self.rooms.all_task_thread_stats(),
+            self.load_room_extras(room),
+            self.sections.room_context.get(room),
+            self.sections.room_context.show_indicator(),
+            self.sections.runners.state_and_my_sessions(),
+            async {
+                tokio::join!(
+                    self.sections.wake.is_on(),
+                    self.sections.wake.pending(),
+                    self.sections.workers.agents_now(),
+                    self.sections.theme.choice(),
+                    self.sections.ember_name.name(),
+                    self.sections.room_targets.badge(room),
+                    self.sections.display.ui(),
+                    self.sections.accounts.state_account(),
+                    self.auth_info(),
+                    self.push_ready(),
+                    self.sections.builds.latest(),
+                    self.sections.plan.loops(),
+                    self.sections.plan.focus(),
+                    self.sections.plan.jobs(),
+                    self.sections.wake.checkins(),
+                    self.sections.wake.watches(),
+                    self.did(labelled_at),
+                    async {
+                        if slim {
+                            Ok(Vec::new())
+                        } else {
+                            self.sections.awareness.sources(now).await
+                        }
+                    },
+                    self.sections.context.context_at(),
+                    self.sections.accounts.all(),
+                    self.sections.accounts.usage_card(),
+                    self.sections.accounts.assistant(),
+                    self.sections.voice.ready(),
+                    self.sections.voice.last_call(),
+                    self.sections.calls.recording(),
+                    self.sections.health_data.health_at(),
+                    self.health_now(),
+                    self.sections.health_data.screentime_at(),
+                    self.sections.browser.summary(),
+                    self.sections.browser.chrome().summary(),
+                    self.sections.cloud_vm.state_summary(),
+                    self.sections.live_screen.state_summary(),
+                )
+            },
+        );
+        let (snapshot, mut chat) = chat_res?;
+        let unread = snapshot.current_unread > 0;
+        let threads = threads_res?;
+        let followed = followed_res?;
+        let running = running_res?;
+        let mut plan = plan_res?;
+        let mut agents = agents_res?;
+        let all_rooms = all_rooms_res?;
+        let thread_stats = thread_stats_res?;
+        let (node_card, node_links, queued, busy_send_mode) = extras_res?;
+        let room_context = room_context_res?;
+        let show_context_indicator = show_context_res?;
+        let (sessions, my_sessions) = runner_sessions_res?;
         let supervision_tree = crate::services::executions::build_agent_tree(&agents);
         let name_to_id: BTreeMap<String, String> = agents
             .iter()
@@ -361,9 +455,15 @@ impl StateService {
                 now,
             );
         }
-        let (thread, mut task_threads, rows) = self
-            .load_thread_rows(room, &snapshot, &plan, &mut chat, now)
+        let (thread, mut task_threads, rollups) = self
+            .load_thread_rows(room, &all_rooms, &thread_stats, &plan, &mut chat)
             .await?;
+        let mut rows = self.room_rows(&snapshot, &plan, now);
+        for row in &mut rows {
+            if let Some(&extra) = rollups.get(&crate::convert::room_from_api(row.id)) {
+                row.unread = row.unread.saturating_add(extra);
+            }
+        }
         let issue_by_id: BTreeMap<i64, &api::tasks::Issue> =
             plan.issues.iter().map(|i| (i.id.get(), i)).collect();
         for anchor in &mut task_threads {
@@ -376,10 +476,20 @@ impl StateService {
             );
         }
         let working = self.sections.workers.working(&plan.issues, &threads);
-        let (approvals, needs, task_views) =
-            self.needs_and_views(now, &working, &plan.issues).await?;
-        let (sessions, my_sessions, executions) =
-            Box::pin(self.load_sessions(&plan.issues, &supervision_tree, &name_to_id, now)).await?;
+        let (needs_res, scopes_res) = tokio::join!(
+            self.needs_and_views(now, &working, &plan.issues),
+            self.with_scopes(rows),
+        );
+        let (approvals, needs, task_views) = needs_res?;
+        let (rows, starred, external_connections) = scopes_res?;
+        let executions = crate::services::executions::executions_with_tree(
+            &plan.issues,
+            sessions.iter().chain(&my_sessions),
+            &all_rooms,
+            &supervision_tree,
+            &name_to_id,
+            now,
+        );
         let budgets = opensecond_core::supervise::compute_budget_summaries(
             &supervision_tree,
             agents
@@ -548,96 +658,104 @@ impl StateService {
                 .copied()
                 .map(crate::services::agents::wire::work_summary_to_api);
         }
-        let (node_card, node_links, queued, busy_send_mode) = self.load_room_extras(room).await?;
-        let room_context = self.sections.room_context.get(room).await?;
-        let show_context_indicator = self.sections.room_context.show_indicator().await?;
         let live_busy =
             live.is_some() || !queued.is_empty() || thread.as_ref().is_some_and(|t| t.running);
-        let (rows, starred, external_connections) = self.with_scopes(rows).await?;
+        let (
+            wake_on_res,
+            pending_res,
+            agents_now_res,
+            theme_res,
+            ember_name_res,
+            room_target_res,
+            ui_res,
+            account_res,
+            auth_res,
+            push_ready,
+            builds_res,
+            loops_res,
+            focus_res,
+            jobs_res,
+            checkins_res,
+            watches_res,
+            did_res,
+            awareness_res,
+            context_at_res,
+            all_accounts_res,
+            usage_res,
+            assistant_account_res,
+            voice_ready,
+            last_call_res,
+            recording_res,
+            health_at_res,
+            health_res,
+            screentime_at_res,
+            browser_summary,
+            chrome_res,
+            cloud_vms_res,
+            live_screen_summary,
+        ) = meta_res;
         Ok(State {
             room: room_to_api(room),
             rooms: rows,
             starred,
             external_connections,
-            on: self.sections.wake.is_on().await?,
+            on: wake_on_res?,
             busy: live_busy,
             live,
             unread,
-            pending: u32::try_from(self.sections.wake.pending().await?).unwrap_or(u32::MAX),
+            pending: u32::try_from(pending_res?).unwrap_or(u32::MAX),
             chat,
             earlier: snapshot.earlier,
             issues: plan.issues,
             working,
-            agents_now: self.sections.workers.agents_now().await?,
+            agents_now: agents_now_res?,
             executions,
             sessions,
             today: plan.today,
             today_spaces: plan.today_spaces,
             projects: plan.projects,
             goals: plan.goals,
-            theme: Some(
-                self.sections
-                    .theme
-                    .choice()
-                    .await
-                    .map_err(StateError::section)?,
-            ),
-            ember_name: Some(self.sections.ember_name.name().await?),
-            room_target: Some(self.sections.room_targets.badge(room).await?),
-            ui: Some(self.sections.display.ui().await?),
-            account: Some(self.sections.accounts.state_account().await?),
+            theme: Some(theme_res.map_err(StateError::section)?),
+            ember_name: Some(ember_name_res?),
+            room_target: Some(room_target_res?),
+            ui: Some(ui_res?),
+            account: Some(account_res?),
             room_notifications: snapshot
                 .notifications
                 .get(&room)
                 .filter(|prefs| !prefs.is_default())
                 .map(prefs_to_api),
-            auth: Some(self.auth_info().await?),
-            push: self.push_ready().await,
-            builds: Some(self.sections.builds.latest().await?),
+            auth: Some(auth_res?),
+            push: push_ready,
+            builds: Some(builds_res?),
             threads,
             followed,
             t3_running: running,
-            loops: self.sections.plan.loops().await?,
+            loops: loops_res?,
             todos: plan.todos,
             week_start: plan.week_start,
-            focus: self.sections.plan.focus().await?,
+            focus: focus_res?,
             areas: plan.areas,
             report: plan.report,
-            tasks: self.sections.plan.jobs().await?,
-            checkins: self.sections.wake.checkins().await?,
-            watches: self.sections.wake.watches().await?,
-            did: self.did(labelled_at).await?,
-            awareness: self.sections.awareness.sources(now).await?,
-            context_at: self.sections.context.context_at().await?,
+            tasks: jobs_res?,
+            checkins: checkins_res?,
+            watches: watches_res?,
+            did: did_res?,
+            awareness: awareness_res?,
+            context_at: context_at_res?,
             my_sessions,
             machines: self.machine_errors(),
-            accounts: self.sections.accounts.all().await?,
-            usage: self.sections.accounts.usage_card().await?,
-            assistant_account: Some(self.sections.accounts.assistant().await?),
-            voice: self.sections.voice.ready().await,
-            last_call: self
-                .sections
-                .voice
-                .last_call()
-                .await
-                .map_err(StateError::section)?,
-            recording: self
-                .sections
-                .calls
-                .recording()
-                .await
-                .map_err(StateError::section)?,
-            health_at: self.sections.health_data.health_at().await?,
-            health: Some(self.health_now().await?),
-            screentime_at: self.sections.health_data.screentime_at().await?,
-            browser: Some(self.sections.browser.summary().await),
-            chrome: self
-                .sections
-                .browser
-                .chrome()
-                .summary()
-                .await
-                .map_err(StateError::section)?,
+            accounts: all_accounts_res?,
+            usage: usage_res?,
+            assistant_account: Some(assistant_account_res?),
+            voice: voice_ready,
+            last_call: last_call_res.map_err(StateError::section)?,
+            recording: recording_res.map_err(StateError::section)?,
+            health_at: health_at_res?,
+            health: Some(health_res?),
+            screentime_at: screentime_at_res?,
+            browser: Some(browser_summary),
+            chrome: chrome_res.map_err(StateError::section)?,
             chrome_pairing: self.sections.browser.chrome().pairings(),
             chrome_latest: Some(self.sections.browser.chrome().latest()),
             agents,
@@ -653,46 +771,12 @@ impl StateService {
             busy_send_mode: Some(busy_send_mode),
             room_context,
             show_context_indicator: Some(show_context_indicator),
-            cloud_vms: self
-                .sections
-                .cloud_vm
-                .state_summary()
-                .await
-                .map_err(StateError::section)?,
-            live_screen: self.sections.live_screen.state_summary().await,
+            cloud_vms: cloud_vms_res.map_err(StateError::section)?,
+            live_screen: live_screen_summary,
             api_version: api::compat::API_VERSION,
             min_api_version: api::compat::MIN_CLIENT_API_VERSION,
             features: api::compat::features(),
         })
-    }
-
-    /// The runners' sessions (`sessions`, `mySessions`) and the work going on as one list
-    /// (`executions`, ADR 0044) over them and `issues`.
-    async fn load_sessions(
-        &self,
-        issues: &[api::tasks::Issue],
-        supervision_tree: &opensecond_core::supervise::SupervisionTree,
-        name_to_id: &BTreeMap<String, String>,
-        now: jiff::Timestamp,
-    ) -> Result<
-        (
-            Vec<api::work::RunnerSession>,
-            Vec<api::work::RunnerSession>,
-            Vec<api::execution::Execution>,
-        ),
-        StateError,
-    > {
-        let sessions = self.sections.runners.state_sessions().await?;
-        let my_sessions = self.sections.runners.my_sessions().await?;
-        let executions = crate::services::executions::executions_with_tree(
-            issues,
-            sessions.iter().chain(&my_sessions),
-            &self.rooms.list().await?,
-            supervision_tree,
-            name_to_id,
-            now,
-        );
-        Ok((sessions, my_sessions, executions))
     }
 
     async fn load_chat(
@@ -739,37 +823,33 @@ impl StateService {
     async fn load_thread_rows(
         &self,
         room: RoomId,
-        snapshot: &opensecond_db::Snapshot,
+        all_rooms: &[opensecond_core::room::Room],
+        thread_stats: &BTreeMap<RoomId, opensecond_db::ThreadStats>,
         plan: &crate::services::tasks::PlanState,
         chat: &mut [api::chat::ChatMessage],
-        now: jiff::Timestamp,
     ) -> Result<
         (
             Option<api::task_thread::ThreadMeta>,
             Vec<api::task_thread::AnchorThread>,
-            Vec<RoomRow>,
+            BTreeMap<RoomId, u32>,
         ),
         DbError,
     > {
-        self.sections
-            .task_threads
-            .fill_anchors(chat, &plan.issues)
-            .await?;
-        let thread = self.sections.task_threads.thread_meta(room).await?;
-        let mut task_threads = self
-            .sections
-            .task_threads
-            .all_anchor_threads(&plan.issues)
-            .await?;
-        keep_threads(&mut task_threads, &plan.issues);
-        let rollups = self.sections.task_threads.unread_rollup_by_root().await?;
-        let mut rows = self.room_rows(snapshot, plan, now);
-        for row in &mut rows {
-            if let Some(&extra) = rollups.get(&crate::convert::room_from_api(row.id)) {
-                row.unread = row.unread.saturating_add(extra);
-            }
-        }
-        Ok((thread, task_threads, rows))
+        let (_, thread_res, threads_rollups_res) = tokio::join!(
+            self.sections.task_threads.fill_anchors(chat, &plan.issues),
+            self.sections.task_threads.thread_meta(room),
+            self.sections
+                .task_threads
+                .state_threads_and_rollups_with_stats(
+                    all_rooms,
+                    thread_stats,
+                    &plan.issues,
+                    THREADS_KEPT,
+                ),
+        );
+        let thread = thread_res?;
+        let (task_threads, rollups) = threads_rollups_res?;
+        Ok((thread, task_threads, rollups))
     }
 
     /// The activity log's newest [`DID_LINES`] lines, newest first.
@@ -913,9 +993,41 @@ impl StateService {
         StateError,
     > {
         let scopes = &self.sections.scopes;
-        let snapshot = scopes.snapshot().await?;
-        let stars = scopes.store().stars(STAR_USER).await?;
-        let names = scopes.agent_names().await?;
+        let row_ids: Vec<RoomId> = rows.iter().map(|row| RoomId::new(row.id.get())).collect();
+        let (metas_res, rosters_res, external_res, stars_res, snapshot_agents_res) = tokio::join!(
+            scopes.store().metas_of(&row_ids),
+            scopes.store().rosters_of(&row_ids),
+            scopes.store().external(),
+            scopes.store().stars(STAR_USER),
+            scopes.agents_and_names(),
+        );
+        let mut metas = metas_res?;
+        let mut stored = rosters_res?;
+        let external_all = external_res?;
+        let stars = stars_res?;
+        let (agents, names, dm_agents) = snapshot_agents_res?;
+        // Resolve any parent rooms needed for bounded rows not already in `row_ids`.
+        let mut missing_parents: Vec<RoomId> = metas
+            .values()
+            .filter(|m| m.lifetime == opensecond_core::scope::ScopeLifetime::Bounded)
+            .filter_map(|m| m.parent)
+            .filter(|p| !metas.contains_key(p))
+            .collect();
+        missing_parents.sort();
+        missing_parents.dedup();
+        if !missing_parents.is_empty() {
+            metas.extend(scopes.store().metas_of(&missing_parents).await?);
+            stored.extend(scopes.store().rosters_of(&missing_parents).await?);
+        }
+        let snapshot = crate::services::scopes::ScopeSnapshot {
+            metas,
+            stored,
+            external: external_all,
+            dm_agents,
+            agents,
+            at: Some(self.clock.now()),
+        };
+        let starred_set: BTreeSet<RoomId> = stars.iter().map(|(id, _)| *id).collect();
         for row in &mut rows {
             let id = RoomId::new(row.id.get());
             let Some(meta) = snapshot.metas.get(&id) else {
@@ -924,7 +1036,7 @@ impl StateService {
             row.space = Some(meta.space.get());
             row.visibility = Some(meta.visibility.as_str().to_owned());
             row.kind = Some(meta.lifetime.as_str().to_owned());
-            row.starred = Some(stars.iter().any(|(starred, _)| *starred == id));
+            row.starred = Some(starred_set.contains(&id));
             row.agents = Some(scope_agents(&snapshot.roster(id), &names, &snapshot.agents));
             let external: Vec<_> = snapshot.external_of(id).map(external_to_api).collect();
             row.external_connections = (!external.is_empty()).then_some(external);
@@ -974,6 +1086,7 @@ pub(crate) fn whole_minutes(at: jiff::Timestamp, minutes: i64) -> jiff::Timestam
 
 /// Keeps, of every task thread (newest first), the state's tasks' own, the unread ones and the
 /// newest [`THREADS_KEPT`].
+#[cfg(test)]
 fn keep_threads(threads: &mut Vec<api::task_thread::AnchorThread>, issues: &[api::tasks::Issue]) {
     let listed: BTreeSet<_> = issues.iter().map(|issue| issue.id).collect();
     let mut place = 0;

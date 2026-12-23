@@ -824,6 +824,62 @@ impl RunnerService {
         Ok(mine)
     }
 
+    /// Reads both `state_sessions` and `my_sessions` while loading `runner_threads()` and
+    /// `usage.all()` only once.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn state_and_my_sessions(
+        &self,
+    ) -> Result<(Vec<api::work::RunnerSession>, Vec<api::work::RunnerSession>), DbError> {
+        let mut all_threads = self.runner_threads().await?;
+        all_threads.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at));
+        let mut state_threads: Vec<CodingThread> =
+            all_threads.iter().take(LIST_LENGTH).cloned().collect();
+        let mut mine_threads: Vec<CodingThread> = all_threads
+            .into_iter()
+            .filter(|thread| thread.direct)
+            .take(STATE_MINE)
+            .collect();
+        let plans = self.parts.tasks.keeps_plans();
+        let accounts = self.parts.usage.all().await?;
+        let tasks = if plans || self.threads.get().is_some() {
+            let ids: Vec<String> = state_threads
+                .iter()
+                .chain(mine_threads.iter())
+                .map(|thread| thread.id.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            self.parts.tasks.sessions_tasks(&ids).await?
+        } else {
+            BTreeMap::new()
+        };
+        let thread_rooms = self.thread_rooms_map(&tasks).await?;
+        let map_row = |thread: &CodingThread| {
+            let list = tasks.get(&thread.id);
+            let thread_room = list.and_then(|ids| {
+                ids.iter()
+                    .find_map(|task_id| thread_rooms.get(task_id).copied())
+            });
+            self.row(thread, &accounts, list, thread_room)
+        };
+        let all_state: Vec<api::work::RunnerSession> =
+            state_threads.drain(..).map(|t| map_row(&t)).collect();
+        let busy =
+            |row: &api::work::RunnerSession| matches!(row.status.as_str(), "running" | "queued");
+        let running = all_state.iter().filter(|row| busy(row)).count();
+        let (first, rest): (Vec<_>, Vec<_>) = all_state.into_iter().partition(busy);
+        let state_sessions = first
+            .into_iter()
+            .chain(rest)
+            .take(STATE_SESSIONS.max(running))
+            .collect();
+        let my_sessions = mine_threads.drain(..).map(|t| map_row(&t)).collect();
+        Ok((state_sessions, my_sessions))
+    }
+
     fn row(
         &self,
         thread: &CodingThread,

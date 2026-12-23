@@ -1336,10 +1336,8 @@ impl TalkService {
         let Some(turns) = self.inner.agent_turns.get() else {
             return true;
         };
-        match turns.scopes().snapshot().await {
-            Ok(snapshot) => snapshot
-                .audience()
-                .is_none_or(|audience| audience.space_memory_allowed(room)),
+        match turns.scopes().space_memory_allowed(room).await {
+            Ok(allowed) => allowed,
             Err(error) => {
                 tracing::warn!(%room, %error, "the Scope's audience wasn't read: no Space memory");
                 false

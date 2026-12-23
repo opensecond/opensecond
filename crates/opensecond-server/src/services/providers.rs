@@ -160,12 +160,25 @@ pub struct ProviderParts {
     pub live_pools: LivePools,
 }
 
+/// How long a cached listing of runner provider instances stands before asking runners again.
+const RUNNER_PROVIDERS_FRESH: SignedDuration = SignedDuration::from_secs(10);
+
+/// Cached runner provider listing keyed by the sorted list of known runner machines.
+#[derive(Clone, Debug)]
+struct CachedRunnerInstances {
+    machines: Vec<String>,
+    at: Timestamp,
+    instances: Vec<ProviderInstance>,
+    unreachable: Vec<String>,
+}
+
 /// Provider instances on every device, and changes to a runner's.
 #[derive(Clone, Debug)]
 pub struct ProviderService {
     parts: Arc<ProviderParts>,
     health: Arc<Mutex<BTreeMap<String, Probed>>>,
     probing: Arc<Mutex<BTreeSet<String>>>,
+    runner_cache: Arc<Mutex<Option<CachedRunnerInstances>>>,
 }
 
 impl ProviderService {
@@ -176,18 +189,36 @@ impl ProviderService {
             parts: Arc::new(parts),
             health: Arc::default(),
             probing: Arc::default(),
+            runner_cache: Arc::default(),
         }
+    }
+
+    fn invalidate_runner_cache(&self) {
+        *self
+            .runner_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// The drivers this server knows and every instance: the server's own first, then each
     /// runner's, runners by name, each runner's in its own order. A runner that doesn't answer
     /// within [`RUNNER_WAIT`] is named in `unreachable`.
     pub async fn page(&self) -> ProvidersPage {
+        self.page_inner(false).await
+    }
+
+    /// Same as [`Self::page`], reusing a short-lived cache of runner provider listings for
+    /// read-only UI routes (`GET /api/providers`, model picker).
+    pub async fn page_cached(&self) -> ProvidersPage {
+        self.page_inner(true).await
+    }
+
+    async fn page_inner(&self, allow_cache: bool) -> ProvidersPage {
         let (pool_res, (mut instances, (theirs, unreachable), usage_res)) =
             tokio::join!(self.parts.pools.all(), async {
                 tokio::join!(
                     self.server_instances(),
-                    self.runner_instances(),
+                    self.runner_instances(allow_cache),
                     self.parts.usage.all(),
                 )
             });
@@ -354,6 +385,7 @@ impl ProviderService {
         let instance = InstanceId::new(id).map_err(|_| unknown(device, id))?;
         let route = format!("/providers/{instance}");
         self.forward(device, id, Verb::Delete, &route, None).await?;
+        self.invalidate_runner_cache();
         if let Err(error) = self.parts.runners.refresh_accounts(device).await {
             tracing::debug!(%device, %error, "a runner's accounts could not be read after a removal");
         }
@@ -802,6 +834,7 @@ impl ProviderService {
                 "The runner on {device} answered with something that isn't a provider."
             ))
         })?;
+        self.invalidate_runner_cache();
         if let Err(error) = self.parts.runners.refresh_accounts(device).await {
             tracing::debug!(%device, %error, "a runner's accounts could not be read after a change");
         }
@@ -1004,20 +1037,45 @@ impl ProviderService {
     }
 
     /// Every runner's instances, runners by name, and the names of the ones that didn't
-    /// answer.
-    async fn runner_instances(&self) -> (Vec<ProviderInstance>, Vec<String>) {
+    /// answer. Cached for [`RUNNER_PROVIDERS_FRESH`] keyed on the sorted runner list and
+    /// invalidated on mutations.
+    async fn runner_instances(&self, allow_cache: bool) -> (Vec<ProviderInstance>, Vec<String>) {
         let mut machines = self.parts.runners.machines();
         machines.sort();
         machines.dedup();
+        let now = self.parts.clock.now();
+        if allow_cache
+            && let Some(cached) = self
+                .runner_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .filter(|entry| {
+                    entry.machines == machines
+                        && now.duration_since(entry.at) >= SignedDuration::ZERO
+                        && now.duration_since(entry.at) < RUNNER_PROVIDERS_FRESH
+                })
+        {
+            return (cached.instances.clone(), cached.unreachable.clone());
+        }
         let lists = join_all(machines.iter().map(|machine| self.listed(machine))).await;
         let mut instances = Vec::new();
         let mut unreachable = Vec::new();
-        for (machine, listed) in machines.into_iter().zip(lists) {
+        for (machine, listed) in machines.iter().cloned().zip(lists) {
             match listed {
                 Some(listed) => instances.extend(listed),
                 None => unreachable.push(machine),
             }
         }
+        *self
+            .runner_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(CachedRunnerInstances {
+            machines,
+            at: now,
+            instances: instances.clone(),
+            unreachable: unreachable.clone(),
+        });
         (instances, unreachable)
     }
 

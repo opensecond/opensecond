@@ -140,7 +140,26 @@ impl ScopeSnapshot {
             .into_iter()
             .map(|space| (space, owner.clone()))
             .collect();
-        match Audience::build_with_agents(nodes, members, self.agents.values()) {
+        // Skip disabled agents and corrupt personal-space external principals so one orphaned row
+        // cannot break Audience construction for the entire workspace.
+        let valid_agents = self.agents.values().filter(|agent| {
+            if !agent.enabled {
+                tracing::debug!(agent = %agent.id, "skipping disabled agent in Scope audience");
+                return false;
+            }
+            if agent.principal_kind
+                == opensecond_core::agents::AgentPrincipalKind::ExternalPrincipal
+                && agent.home_space == SpaceId::PERSONAL
+            {
+                tracing::debug!(
+                    agent = %agent.id,
+                    "skipping invalid external_principal agent bound to Personal Space"
+                );
+                return false;
+            }
+            true
+        });
+        match Audience::build_with_agents(nodes, members, valid_agents) {
             Ok(audience) => Some(audience),
             Err(error) => {
                 tracing::warn!(%error, "the Scopes' audience could not be built");
@@ -246,6 +265,88 @@ impl ScopeService {
         Ok(self.spaces.get(space).await?.map(|s| s.kind))
     }
 
+    /// Every Agent record, its display name, and the map from DM room id to Agent id, read once.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn agents_and_names(
+        &self,
+    ) -> Result<
+        (
+            BTreeMap<AgentId, Agent>,
+            BTreeMap<AgentId, String>,
+            BTreeMap<RoomId, AgentId>,
+        ),
+        DbError,
+    > {
+        let all_agents = self.agents.list().await?;
+        let dm_agents = all_agents
+            .iter()
+            .filter_map(|agent| agent.dm_room_id.map(|r| (r, agent.id.clone())))
+            .collect();
+        let mut names: BTreeMap<AgentId, String> = all_agents
+            .iter()
+            .map(|agent| (agent.id.clone(), agent.name.clone()))
+            .collect();
+        names
+            .entry(AgentId::MAIN)
+            .or_insert_with(|| "Main".to_owned());
+        let mut agents: BTreeMap<AgentId, Agent> = all_agents
+            .into_iter()
+            .map(|agent| (agent.id.clone(), agent))
+            .collect();
+        agents.entry(AgentId::MAIN).or_insert_with(Agent::main);
+        Ok((agents, names, dm_agents))
+    }
+
+    /// Fast single-room check matching `ScopeSnapshot::audience().space_memory_allowed(room)` by
+    /// loading only `room` and its ancestor chain instead of all rooms and rosters.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn space_memory_allowed(&self, room: RoomId) -> Result<bool, DbError> {
+        let mut metas = BTreeMap::new();
+        let mut chain = Vec::new();
+        let mut current = room;
+        for _ in 0..=opensecond_core::tree::MAX_TREE_DEPTH {
+            if metas.contains_key(&current) {
+                break;
+            }
+            let Some(meta) = self.scopes.meta(current).await? else {
+                break;
+            };
+            chain.push(current);
+            let next = (!meta.is_top_level()).then_some(meta.parent).flatten();
+            metas.insert(current, meta);
+            match next {
+                Some(parent) => current = parent,
+                None => break,
+            }
+        }
+        if !metas.contains_key(&room) {
+            return Ok(true);
+        }
+        let (stored_res, external_res, agents_res) = tokio::join!(
+            self.scopes.rosters_of(&chain),
+            self.scopes.external(),
+            self.agents_and_names(),
+        );
+        let (agents, _names, dm_agents) = agents_res?;
+        let snapshot = ScopeSnapshot {
+            metas,
+            stored: stored_res?,
+            external: external_res?,
+            dm_agents,
+            agents,
+            at: Some(self.clock.now()),
+        };
+        Ok(snapshot
+            .audience()
+            .is_none_or(|audience| audience.space_memory_allowed(room)))
+    }
+
     /// Every Agent's name, by id (the default Agent's is `Main`).
     ///
     /// # Errors
@@ -343,6 +444,60 @@ mod tests {
         // Main can.
         assert!(!audience.contains(RoomId::new(2), RoomId::MAIN));
         assert!(audience.contains(RoomId::new(5), RoomId::MAIN));
+    }
+
+    #[test]
+    fn audience_skips_disabled_and_corrupt_personal_external_agents() {
+        let mut corrupt = Agent::main();
+        corrupt.id = AgentId::parse("legacy-orphaned").unwrap();
+        corrupt.enabled = false;
+        corrupt.home_space = SpaceId::PERSONAL;
+        corrupt.principal_kind = opensecond_core::agents::AgentPrincipalKind::ExternalPrincipal;
+        let snapshot = ScopeSnapshot {
+            metas: [(RoomId::MAIN, meta(1, ScopeLifetime::Direct, None))]
+                .into_iter()
+                .collect(),
+            agents: BTreeMap::from([
+                (AgentId::MAIN, Agent::main()),
+                (corrupt.id.clone(), corrupt),
+            ]),
+            ..ScopeSnapshot::default()
+        };
+        assert!(snapshot.audience().is_some());
+    }
+
+    #[tokio::test]
+    async fn fast_space_memory_allowed_matches_full_audience() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("scopes.db")).unwrap();
+        let db = Database::connect(&url).await.unwrap();
+        let clock: std::sync::Arc<dyn Clock> = std::sync::Arc::new(opensecond_core::SystemClock);
+        let svc = ScopeService::new(&db, clock);
+        let now = jiff::Timestamp::UNIX_EPOCH;
+        let chan = svc
+            .store()
+            .create_channel(
+                opensecond_db::NewChannel {
+                    name: "general".to_owned(),
+                    space: SpaceId::PERSONAL,
+                    visibility: Visibility::Public,
+                    agents: vec![(AgentId::MAIN, AgentMode::Active)],
+                    by: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        let full = svc.snapshot().await.unwrap().audience().unwrap();
+        assert_eq!(
+            svc.space_memory_allowed(RoomId::MAIN).await.unwrap(),
+            full.space_memory_allowed(RoomId::MAIN)
+        );
+        assert_eq!(
+            svc.space_memory_allowed(chan.id).await.unwrap(),
+            full.space_memory_allowed(chan.id)
+        );
+        db.close().await.unwrap();
     }
 }
 

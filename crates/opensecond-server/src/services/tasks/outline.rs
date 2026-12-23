@@ -41,13 +41,108 @@ impl TaskService {
         &self,
         pid: Option<ProjectId>,
     ) -> Result<Vec<AreaTree>, TaskError> {
-        let mut trees = Vec::new();
-        for a in self.areas.list(pid).await? {
-            trees.push(if a.status == AreaStatus::Done {
-                area::bare(&a)
+        self.area_trees_for(pid, false).await
+    }
+
+    /// Batched area tree builder; omits `body` and skips `unlanded` finding details when `slim`
+    /// is true.
+    pub(super) async fn area_trees_for(
+        &self,
+        pid: Option<ProjectId>,
+        slim: bool,
+    ) -> Result<Vec<AreaTree>, TaskError> {
+        let areas = self.areas.list(pid).await?;
+        let active_ids: Vec<AreaId> = areas
+            .iter()
+            .filter(|a| a.status != AreaStatus::Done)
+            .map(|a| a.id)
+            .collect();
+        let mut by_area = self.tasks.in_areas_light(&active_ids).await?;
+        let mut outside: BTreeSet<TaskId> = BTreeSet::new();
+        if !slim {
+            for rows in by_area.values() {
+                let inside: BTreeSet<TaskId> = rows.iter().map(|t| t.id).collect();
+                for t in rows {
+                    for id in t.parent.into_iter().chain(t.fixed_by) {
+                        if !inside.contains(&id) {
+                            outside.insert(id);
+                        }
+                    }
+                }
+            }
+        }
+        let others: BTreeMap<TaskId, Task> = if outside.is_empty() {
+            BTreeMap::new()
+        } else {
+            let ids: Vec<TaskId> = outside.into_iter().collect();
+            let now = self.now();
+            self.tasks
+                .task_statuses(&ids)
+                .await?
+                .into_iter()
+                .map(|(id, (status, title))| {
+                    let t = Task {
+                        id,
+                        owner: opensecond_core::task::Owner::Person,
+                        status,
+                        goal: None,
+                        pid: None,
+                        size: None,
+                        due: None,
+                        decide_by: None,
+                        created: now,
+                        updated: now,
+                        done_at: None,
+                        parent: None,
+                        area: None,
+                        finding: false,
+                        landed: None,
+                        fixed_by: None,
+                        title,
+                        body: None,
+                        project: None,
+                        hard: false,
+                        priority: 3,
+                        today: false,
+                        parked_until: None,
+                        decision: None,
+                        action: None,
+                        last: None,
+                        progress: None,
+                        total: None,
+                        unit: None,
+                        tracked: false,
+                        eta: None,
+                        ultra: false,
+                        model: None,
+                        runner: None,
+                        next: None,
+                        worker: None,
+                        session: None,
+                        requested: None,
+                        requested_by: None,
+                        verified_requester: None,
+                        space: None,
+                        room: None,
+                        assignee_agent_id: None,
+                        fence_token: 1,
+                    };
+                    (id, t)
+                })
+                .collect()
+        };
+        let mut trees = Vec::with_capacity(areas.len());
+        for a in &areas {
+            if a.status == AreaStatus::Done {
+                trees.push(area::bare(a));
             } else {
-                self.tree_of(&a).await?
-            });
+                let rows = by_area.remove(&a.id).unwrap_or_default();
+                let mut tree = area::tree(a, &rows, |id| others.get(&id));
+                if slim {
+                    tree.findings.unlanded.clear();
+                }
+                trees.push(tree);
+            }
         }
         Ok(trees)
     }

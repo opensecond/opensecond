@@ -14,6 +14,7 @@ use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::room_target::{
     HutStatus, Pinned, ResolvedTarget, RoomKind, Target, can_pin, changed_line, resolve,
 };
+#[cfg(test)]
 use opensecond_core::tree::RoomTree;
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{
@@ -110,16 +111,46 @@ impl RoomTargetService {
         self.inner.parts.runners.is_runner(machine)
     }
 
-    async fn room_tree(&self) -> Result<RoomTree, DbError> {
-        let rooms = self.inner.parts.rooms.list().await?;
-        Ok(RoomTree::from_rooms(&rooms))
+    async fn room_chain(&self, room: RoomId) -> Result<(RoomId, Vec<RoomId>), DbError> {
+        if room == RoomId::MAIN {
+            return Ok((RoomId::MAIN, Vec::new()));
+        }
+        let mut chain = Vec::new();
+        let mut visited = HashSet::new();
+        let mut top = None;
+        let mut cur = room;
+        for _ in 0..=opensecond_core::tree::MAX_TREE_DEPTH {
+            if !visited.insert(cur) {
+                break;
+            }
+            if cur == RoomId::MAIN {
+                top.get_or_insert(RoomId::MAIN);
+                break;
+            }
+            let Some(row) = self.inner.parts.rooms.get(cur).await? else {
+                top = Some(RoomId::MAIN);
+                break;
+            };
+            chain.push(cur);
+            if row.task.is_none() {
+                top.get_or_insert(cur);
+                if row.parent.is_none() || row.parent == Some(RoomId::MAIN) {
+                    break;
+                }
+            }
+            cur = row.parent.unwrap_or(RoomId::MAIN);
+        }
+        Ok((top.unwrap_or(RoomId::MAIN), chain))
     }
 
-    async fn room_kind_in(&self, room: RoomId, tree: &RoomTree) -> Result<RoomKind, DbError> {
+    async fn room_kind_in_chain(
+        &self,
+        room: RoomId,
+        ancestor: RoomId,
+    ) -> Result<RoomKind, DbError> {
         if room == RoomId::MAIN {
             return Ok(RoomKind::Main);
         }
-        let ancestor = tree.root_room(room);
         if self.inner.parts.family.person_of(room).await?.is_some()
             || (ancestor != room && self.inner.parts.family.person_of(ancestor).await?.is_some())
         {
@@ -146,8 +177,8 @@ impl RoomTargetService {
         if room == RoomId::MAIN {
             return Ok(RoomKind::Main);
         }
-        let tree = self.room_tree().await?;
-        self.room_kind_in(room, &tree).await
+        let (top, _chain) = self.room_chain(room).await?;
+        self.room_kind_in_chain(room, top).await
     }
 
     /// Current online/offline status for every known runner hut.
@@ -197,12 +228,12 @@ impl RoomTargetService {
             .unwrap_or(RoomTarget::Auto))
     }
 
-    async fn inherited_pinned(
+    async fn inherited_pinned_in_chain(
         &self,
         room: RoomId,
-        tree: &RoomTree,
+        chain: &[RoomId],
     ) -> Result<Option<Pinned>, DbError> {
-        for ancestor in tree.inheritance_chain(room, false) {
+        for &ancestor in chain {
             if ancestor == room {
                 continue;
             }
@@ -222,11 +253,15 @@ impl RoomTargetService {
         room: RoomId,
         huts: &[HutStatus],
     ) -> Result<(RoomKind, RoomTarget, ResolvedTarget), DbError> {
-        let tree = self.room_tree().await?;
-        let kind = self.room_kind_in(room, &tree).await?;
+        let (top, chain) = if room == RoomId::MAIN {
+            (RoomId::MAIN, Vec::new())
+        } else {
+            self.room_chain(room).await?
+        };
+        let kind = self.room_kind_in_chain(room, top).await?;
         let saved = self.saved_target(room).await?;
         let inherited = if matches!(saved, RoomTarget::Auto) {
-            self.inherited_pinned(room, &tree).await?
+            self.inherited_pinned_in_chain(room, &chain).await?
         } else {
             None
         };
@@ -544,16 +579,7 @@ impl RoomTargetService {
     }
 
     async fn ensure_room_exists(&self, room: RoomId) -> Result<(), RoomTargetError> {
-        if room == RoomId::MAIN
-            || self
-                .inner
-                .parts
-                .rooms
-                .list()
-                .await?
-                .iter()
-                .any(|known| known.id == room)
-        {
+        if room == RoomId::MAIN || self.inner.parts.rooms.get(room).await?.is_some() {
             Ok(())
         } else {
             Err(RoomTargetError::NotFound)
@@ -1116,5 +1142,49 @@ mod tests {
         let after_once = service.badge(room).await.unwrap();
         assert!(!after_once.online);
         assert!(!after_once.waiting);
+    }
+
+    #[tokio::test]
+    async fn room_chain_matches_room_tree_root_and_inheritance() {
+        let now = "2026-12-23T09:00:00Z".parse::<Timestamp>().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::connect(
+            &opensecond_db::DatabaseUrl::from_path(&dir.path().join("chain.db")).unwrap(),
+        )
+        .await
+        .unwrap();
+        let (service, room, _) = setup(&db, now).await;
+        let (_task, child) = db
+            .tasks()
+            .create_with_thread(
+                opensecond_db::NewTask {
+                    title: "child".to_owned(),
+                    room: Some(room),
+                    thread: Some(opensecond_db::NewTaskThread {
+                        parent: room,
+                        anchor: None,
+                        name: Some("child".to_owned()),
+                    }),
+                    ..Default::default()
+                },
+                opensecond_core::task::Who::Person,
+                now,
+            )
+            .await
+            .unwrap();
+        let child = child.unwrap();
+        let all = db.rooms().list().await.unwrap();
+        let tree = RoomTree::from_rooms(&all);
+        for check in [RoomId::MAIN, room, child.id] {
+            let (top, chain) = service.room_chain(check).await.unwrap();
+            assert_eq!(top, tree.root_room(check), "root for {check:?}");
+            assert_eq!(
+                chain,
+                tree.inheritance_chain(check, false),
+                "chain for {check:?}"
+            );
+        }
+        let missing = RoomId::new(999_999);
+        assert_eq!(service.room_chain(missing).await.unwrap().0, RoomId::MAIN);
     }
 }

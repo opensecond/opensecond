@@ -55,9 +55,10 @@ use crate::store::{DEFAULT_CONTEXT_TOKEN_BUDGET, MemoryPersistence};
 const ACTIVE_CUES_LIMIT: usize = 50;
 const RECENT_OBSERVATIONS_LIMIT: usize = 25;
 /// The whole time a turn waits for past conversations; past it, the turn goes without them.
-pub(crate) const EPISODE_BUDGET: Duration = Duration::from_millis(150);
+/// Kept well below `HookBus`'s 150 ms per-plugin budget so hot-cache cues and facts still land.
+pub(crate) const EPISODE_BUDGET: Duration = Duration::from_millis(100);
 /// The embedding model's share of it: slower, the search goes by words alone.
-pub(crate) const EPISODE_EMBED_BUDGET: Duration = Duration::from_millis(100);
+pub(crate) const EPISODE_EMBED_BUDGET: Duration = Duration::from_millis(65);
 /// The time a turn waits for its room's project's name.
 const PROJECT_NAME_BUDGET: Duration = Duration::from_millis(50);
 /// The room's latest messages, already in the conversation, never recalled into it.
@@ -853,10 +854,6 @@ impl MemoryService {
     /// The pieces of past conversations to give the turn: searched for within
     /// [`EPISODE_BUDGET`] (none past it), strictly filtered to `room_space`, without the room's
     /// latest messages, judged and chosen by [`select_episodes`].
-    #[expect(
-        clippy::too_many_lines,
-        reason = "runs bounded episode recall search and enforces Space partition boundaries"
-    )]
     async fn recall_episodes(
         &self,
         input: &TurnContextInput,
@@ -891,21 +888,15 @@ impl MemoryService {
                 Err(_) => Vec::new(),
             }
         };
-        let room_spaces_fut = async {
-            match ctx.room_reader() {
-                Ok(rooms) => rooms.room_spaces().await.unwrap_or_default(),
-                Err(_) => std::collections::HashMap::new(),
-            }
-        };
         let started = Instant::now();
         let searched = tokio::time::timeout(
             EPISODE_BUDGET,
-            futures_util::future::join3(reader.search_episodes(&query), recent, room_spaces_fut),
+            futures_util::future::join(reader.search_episodes(&query), recent),
         )
         .await;
-        let (mut found, recent, room_spaces) = match searched {
-            Ok((Ok(found), recent, room_spaces)) => (found, recent, room_spaces),
-            Ok((Err(err), _, _)) => {
+        let (mut found, recent) = match searched {
+            Ok((Ok(found), recent)) => (found, recent),
+            Ok((Err(err), _)) => {
                 tracing::debug!(%err, "memory: past conversations could not be searched");
                 return Vec::new();
             }
@@ -918,22 +909,28 @@ impl MemoryService {
             }
         };
 
-        // Enforce Space partition boundaries before episode selection.
+        // Enforce Space partition boundaries by looking up only the handful of hit rooms/tasks
+        // instead of scanning every room in the database.
+        let room_reader = ctx.room_reader().ok();
         let task_reader = ctx.task_reader().ok();
-        let mut kept_hits = Vec::with_capacity(found.hits.len());
-        for hit in found.hits {
-            match hit.doc.source.as_str() {
-                "chat" => {
-                    let hit_space = hit.room.map_or(PERSONAL_SPACE_ID, |r| {
-                        room_spaces.get(&r).map_or(PERSONAL_SPACE_ID, |s| s.get())
-                    });
-                    if hit_space == room_space {
-                        kept_hits.push(hit);
-                    }
-                }
-                "task" => {
-                    let task_id = parse_task_id_from_reference(&hit.doc.reference);
-                    let hit_space = match (task_id, &task_reader) {
+        let hit_spaces = futures_util::future::join_all(found.hits.iter().map(|hit| {
+            let room_reader = room_reader.as_ref();
+            let task_reader = task_reader.as_ref();
+            async move {
+                match hit.doc.source.as_str() {
+                    "chat" => match (hit.room, room_reader) {
+                        (Some(r), Some(rr)) => rr
+                            .room_space(r)
+                            .await
+                            .ok()
+                            .flatten()
+                            .map_or(PERSONAL_SPACE_ID, SpaceId::get),
+                        _ => PERSONAL_SPACE_ID,
+                    },
+                    "task" => match (
+                        parse_task_id_from_reference(&hit.doc.reference),
+                        task_reader,
+                    ) {
                         (Some(id), Some(tr)) => tr
                             .get_task(id)
                             .await
@@ -942,19 +939,18 @@ impl MemoryService {
                             .and_then(|t| t.space)
                             .map_or(PERSONAL_SPACE_ID, SpaceId::get),
                         _ => PERSONAL_SPACE_ID,
-                    };
-                    if hit_space == room_space {
-                        kept_hits.push(hit);
-                    }
-                }
-                _ => {
-                    if room_space == PERSONAL_SPACE_ID {
-                        kept_hits.push(hit);
-                    }
+                    },
+                    _ => PERSONAL_SPACE_ID,
                 }
             }
-        }
-        found.hits = kept_hits;
+        }))
+        .await;
+        found.hits = found
+            .hits
+            .into_iter()
+            .zip(hit_spaces)
+            .filter_map(|(hit, hit_space)| (hit_space == room_space).then_some(hit))
+            .collect();
 
         let mut recent: HashSet<i64> = recent.iter().map(|message| message.id.get()).collect();
         recent.insert(input.message_id.get());

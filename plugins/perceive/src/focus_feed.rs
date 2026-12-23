@@ -228,6 +228,34 @@ impl PerceiveFocusFeed {
         observe && kind != BackendKind::Disabled && calibrated
     }
 
+    /// Whether Perceive is configured to observe turns with a live backend (calibration optional).
+    #[must_use]
+    pub fn can_observe(&self) -> bool {
+        self.service.can_observe()
+    }
+
+    /// Reads an already-published signal for `message_id` without waiting.
+    #[must_use]
+    pub fn peek(&self, message_id: MessageId) -> Option<PerceiveFocusSignal> {
+        self.service.focus_feed_state().peek(message_id)
+    }
+
+    /// Evaluates `message_id` in `room` immediately (deduplicated against `after_turn`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`opensecond_plugin_sdk::PluginError`] if the turn could not be read or finalized.
+    pub async fn observe_message(
+        &self,
+        room: RoomId,
+        message_id: MessageId,
+        at: jiff::Timestamp,
+    ) -> Result<(), opensecond_plugin_sdk::PluginError> {
+        self.service
+            .observe_turn_message(room, message_id, at)
+            .await
+    }
+
     /// How long one inference may take before Perceive gives up on a turn.
     #[must_use]
     pub fn inference_timeout(&self) -> Duration {

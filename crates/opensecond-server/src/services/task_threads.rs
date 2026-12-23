@@ -881,14 +881,160 @@ impl TaskThreadService {
         if threads.is_empty() {
             return Ok(Vec::new());
         }
-        let summaries = self.anchor_summaries(&threads, issues).await?;
-        let mut out: Vec<AnchorThread> = summaries.into_values().collect();
+        let stats = self.inner.rooms.all_task_thread_stats().await?;
+        let issue_by_task: BTreeMap<i64, &Issue> = issues.iter().map(|i| (i.id.get(), i)).collect();
+        let missing_ids: Vec<TaskId> = threads
+            .iter()
+            .filter_map(|r| r.task)
+            .filter(|tid| !issue_by_task.contains_key(&tid.get()))
+            .collect();
+        let missing_statuses = self.inner.tasks_store.task_statuses(&missing_ids).await?;
+        let mut out = Vec::with_capacity(threads.len());
+        for r in &threads {
+            let Some(task_id) = r.task else { continue };
+            let issue = issue_by_task.get(&task_id.get()).copied();
+            let status_title = missing_statuses.get(&task_id);
+            let st = stats.get(&r.id).copied().unwrap_or_default();
+            out.push(self.build_anchor_light(r, task_id, issue, status_title, st));
+        }
         out.sort_by(|a, b| {
             b.last_at
                 .cmp(&a.last_at)
                 .then_with(|| b.room.get().cmp(&a.room.get()))
         });
         Ok(out)
+    }
+
+    /// Computes both the kept `taskThreads` (sorted newest first, filtered before querying missing
+    /// task rows or running supervision projections) and root-room unread roll-ups from a single
+    /// `all_task_thread_stats()` SQL aggregate over `all_rooms`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when reading thread stats or missing task statuses fails.
+    pub async fn state_threads_and_rollups(
+        &self,
+        all_rooms: &[Room],
+        issues: &[Issue],
+        keep_limit: usize,
+    ) -> Result<(Vec<AnchorThread>, BTreeMap<RoomId, u32>), DbError> {
+        let has_threads = all_rooms.iter().any(|r| r.task.is_some());
+        if !has_threads {
+            return Ok((Vec::new(), BTreeMap::new()));
+        }
+        let stats = self.inner.rooms.all_task_thread_stats().await?;
+        self.state_threads_and_rollups_with_stats(all_rooms, &stats, issues, keep_limit)
+            .await
+    }
+
+    /// Like [`Self::state_threads_and_rollups`], reusing a pre-fetched `all_task_thread_stats()`
+    /// map so callers can overlap the aggregate query with other state sections.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when reading missing task statuses fails.
+    pub async fn state_threads_and_rollups_with_stats(
+        &self,
+        all_rooms: &[Room],
+        stats: &BTreeMap<RoomId, ThreadStats>,
+        issues: &[Issue],
+        keep_limit: usize,
+    ) -> Result<(Vec<AnchorThread>, BTreeMap<RoomId, u32>), DbError> {
+        let has_threads = all_rooms.iter().any(|r| r.task.is_some());
+        if !has_threads {
+            return Ok((Vec::new(), BTreeMap::new()));
+        }
+        let room_info = room_tree_info(all_rooms);
+
+        let mut rollups: BTreeMap<RoomId, u32> = BTreeMap::new();
+        let mut candidates: Vec<(&Room, TaskId, ThreadStats)> = Vec::new();
+        for r in all_rooms {
+            let Some(task_id) = r.task else { continue };
+            let st = stats.get(&r.id).copied().unwrap_or_default();
+            if st.unread > 0 {
+                let unread = u32::try_from(st.unread).unwrap_or(u32::MAX);
+                let total = rollups.entry(root_room_of(&room_info, r.id)).or_default();
+                *total = total.saturating_add(unread);
+            }
+            candidates.push((r, task_id, st));
+        }
+
+        candidates.sort_by(|(ra, _, sa), (rb, _, sb)| {
+            sb.last_at
+                .cmp(&sa.last_at)
+                .then_with(|| rb.id.get().cmp(&ra.id.get()))
+        });
+
+        let issue_by_task: BTreeMap<i64, &Issue> = issues.iter().map(|i| (i.id.get(), i)).collect();
+        let mut kept: Vec<(&Room, TaskId, ThreadStats)> = Vec::new();
+        for (idx, item) in candidates.into_iter().enumerate() {
+            if idx < keep_limit || item.2.unread > 0 || issue_by_task.contains_key(&item.1.get()) {
+                kept.push(item);
+            }
+        }
+
+        let missing_ids: Vec<TaskId> = kept
+            .iter()
+            .map(|(_, tid, _)| *tid)
+            .filter(|tid| !issue_by_task.contains_key(&tid.get()))
+            .collect();
+        let missing_statuses = self.inner.tasks_store.task_statuses(&missing_ids).await?;
+
+        let out = kept
+            .into_iter()
+            .map(|(r, task_id, st)| {
+                let issue = issue_by_task.get(&task_id.get()).copied();
+                let status_title = missing_statuses.get(&task_id);
+                self.build_anchor_light(r, task_id, issue, status_title, st)
+            })
+            .collect();
+        Ok((out, rollups))
+    }
+
+    fn build_anchor_light(
+        &self,
+        room: &Room,
+        task_id: TaskId,
+        issue: Option<&Issue>,
+        status_title: Option<&(opensecond_core::task::Status, String)>,
+        stats: ThreadStats,
+    ) -> AnchorThread {
+        let running_live =
+            self.inner.live.now(room.id).is_some() || self.inner.workers.is_running(task_id);
+        let live = issue
+            .and_then(|i| i.live.as_ref().map(|l| l.state.clone()))
+            .or_else(|| running_live.then_some(LiveState::Running));
+        let task_status = issue
+            .map(|i| i.status.clone())
+            .or_else(|| status_title.map(|(s, _)| TaskStatus::from(s.as_str())))
+            .unwrap_or(TaskStatus::Todo);
+        let title = issue
+            .map(|i| i.title.clone())
+            .or_else(|| status_title.map(|(_, t)| t.clone()))
+            .unwrap_or_else(|| room.name.clone());
+        let key = issue.map_or_else(|| task_id.key(), |i| i.key.clone());
+        let (plan_done, plan_total) = match issue.and_then(|i| i.plan.as_ref()) {
+            Some(p) => (Some(p.done), Some(p.total)),
+            None => (issue.and_then(|i| i.progress), issue.and_then(|i| i.total)),
+        };
+        AnchorThread {
+            room: room_to_api(room.id),
+            task: task_to_api(task_id),
+            key,
+            title,
+            status: task_status,
+            live,
+            plan_done,
+            plan_total,
+            replies: u32::try_from(stats.replies).unwrap_or(u32::MAX),
+            unread: u32::try_from(stats.unread).unwrap_or(u32::MAX),
+            last_at: stats.last_at.map(timestamp_to_api),
+            thread_group: None,
+            surface: None,
+            status_summary: None,
+            thread_status: None,
+            execution_activity: None,
+        }
     }
 
     /// Rolls up unread assistant reply counts from all descendant task threads to their root
@@ -899,27 +1045,47 @@ impl TaskThreadService {
     /// [`DbError`] when listing rooms or reading thread stats fails.
     pub async fn unread_rollup_by_root(&self) -> Result<BTreeMap<RoomId, u32>, DbError> {
         let rooms = self.inner.rooms.list().await?;
-        let thread_ids: Vec<RoomId> = rooms
-            .iter()
-            .filter(|r| r.task.is_some())
-            .map(|r| r.id)
-            .collect();
-        if thread_ids.is_empty() {
+        if !rooms.iter().any(|r| r.task.is_some()) {
             return Ok(BTreeMap::new());
         }
-        let stats = self.inner.rooms.thread_stats(&thread_ids).await?;
-        let tree = RoomTree::from_rooms(&rooms);
+        let stats = self.inner.rooms.all_task_thread_stats().await?;
+        let room_info = room_tree_info(&rooms);
         let mut out: BTreeMap<RoomId, u32> = BTreeMap::new();
-        for tid in thread_ids {
-            let unread = u32::try_from(stats.get(&tid).map_or(0, |s| s.unread)).unwrap_or(u32::MAX);
-            if unread > 0 {
-                let root = tree.root_room(tid);
+        for (tid, st) in stats {
+            if st.unread > 0 {
+                let root = root_room_of(&room_info, tid);
+                let unread = u32::try_from(st.unread).unwrap_or(u32::MAX);
                 let total = out.entry(root).or_default();
                 *total = total.saturating_add(unread);
             }
         }
         Ok(out)
     }
+}
+
+fn room_tree_info(rooms: &[Room]) -> BTreeMap<RoomId, (Option<RoomId>, bool)> {
+    rooms
+        .iter()
+        .map(|r| (r.id, (r.parent, r.task.is_some())))
+        .collect()
+}
+
+fn root_room_of(room_info: &BTreeMap<RoomId, (Option<RoomId>, bool)>, start: RoomId) -> RoomId {
+    let mut cur = start;
+    let mut visited = std::collections::BTreeSet::new();
+    for _ in 0..=opensecond_core::tree::MAX_TREE_DEPTH {
+        if !visited.insert(cur) {
+            return RoomId::MAIN;
+        }
+        let Some(&(parent, is_thread)) = room_info.get(&cur) else {
+            return RoomId::MAIN;
+        };
+        if cur == RoomId::MAIN || !is_thread {
+            return cur;
+        }
+        cur = parent.unwrap_or(RoomId::MAIN);
+    }
+    RoomId::MAIN
 }
 
 fn title_from_message(text: &str) -> String {
