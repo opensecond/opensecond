@@ -149,6 +149,7 @@ async fn context_budget_prioritizes_ancestors_anchor_chain_links_cap_and_isolate
     let family = app
         .state
         .family()
+        .unwrap()
         .store()
         .home_room("sam", app.clock_now())
         .await

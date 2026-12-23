@@ -34,12 +34,9 @@ mod delegation;
 mod external_memory;
 mod facts;
 mod files;
-mod health_data;
-mod learning;
 mod nodes;
 mod plan;
 mod proposals;
-mod recall;
 mod rooms;
 mod runner_tasks;
 mod runners;
@@ -104,25 +101,10 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(nodes::LinkSet),
         tool(nodes::LinkDrop),
         tool(nodes::NodeRead),
-        tool(facts::Facts),
-        tool(facts::FactSetTool),
-        tool(facts::FactDropTool),
-        tool(facts::FactConfirmTool),
-        tool(facts::PersonSetTool),
         tool(facts::Context),
-        tool(recall::Recall),
-        tool(learning::CorrectionLog),
-        tool(learning::Corrections),
-        tool(learning::ChatLog),
-        tool(learning::LessonSet),
-        tool(learning::CorrectionTriage),
-        tool(learning::LessonDrop),
-        tool(learning::TrialDropTool),
         tool(runners::ThreadStart),
         tool(runners::Machines),
         tool(runners::AssistantAccount),
-        tool(health_data::Health),
-        tool(health_data::ScreenTime),
         tool(approvals::ApprovalRequest),
         tool(approvals::ApprovalStatus),
         tool(approvals::ApprovalWithdraw),
@@ -157,17 +139,11 @@ pub(crate) fn room_tools() -> ToolSet {
 /// The room tools a worker reads with: what the owner's facts, plan and tasks say, nothing that
 /// acts. Messaging read tools and browser/Mac execution tools are supplied by the `messaging` and
 /// `hands` plugins under [`ToolScope::Worker`](opensecond_plugin_sdk::ToolScope::Worker).
-const WORKER_READS: [&str; 13] = [
+const WORKER_READS: [&str; 7] = [
     "thread_list",
     "threads",
     "machines",
-    "health",
-    "screen_time",
     "context",
-    "corrections",
-    "chat_log",
-    "facts",
-    "recall",
     "plan",
     "tasks",
     "projects",
@@ -214,14 +190,10 @@ pub(crate) fn worker_tools(ultra: bool) -> ToolSet {
 /// The tools a family member's room gets (a short list): their reminders
 /// (check-ins in their room), what the assistant knows and keeps about the home, and passing
 /// something on. Nothing that acts as the owner (their messages, tasks, browser, Mac).
-const FAMILY_TOOLS: [&str; 9] = [
+const FAMILY_TOOLS: [&str; 5] = [
     "wake_me_at",
     "list_checkins",
     "cancel_checkin",
-    "facts",
-    "fact_set",
-    "fact_drop",
-    "recall",
     "room_send",
     alerts::TELL_OWNER,
 ];
@@ -753,7 +725,17 @@ mod tests {
 
     #[test]
     fn a_named_type_an_argument_uses_is_in_the_schemas_own_defs() {
-        let schema = room_tools()
+        let registry = crate::plugins::ToolRegistry::new();
+        for plugin in crate::plugins::builtin_plugins() {
+            let mut registrar = opensecond_plugin_sdk::PluginToolRegistrar::new(plugin.manifest());
+            if plugin.register_tools(&mut registrar).is_ok() {
+                registry
+                    .register_plugin_tools(registrar.into_tools())
+                    .unwrap_or_else(|err| panic!("plugin tool registration failed: {err}"));
+            }
+        }
+        let schema = registry
+            .room_tools()
             .get("recall")
             .map_or(Value::Null, AnyTool::input_schema);
         assert!(
@@ -809,9 +791,9 @@ mod tests {
         let tools = room_tools();
         let eager: Vec<&str> = tools.iter_eager().map(AnyTool::name).collect();
         let lazy: Vec<&str> = tools.iter_lazy().map(AnyTool::name).collect();
-        assert_eq!(eager.len(), 72, "unexpected eager count: {eager:?}");
+        assert_eq!(eager.len(), 57, "unexpected eager count: {eager:?}");
         assert_eq!(lazy.len(), 18, "unexpected lazy count: {lazy:?}");
-        assert_eq!(tools.iter().count(), 90);
+        assert_eq!(tools.iter().count(), 75);
 
         let mut sorted_lazy = lazy.clone();
         sorted_lazy.sort_unstable();

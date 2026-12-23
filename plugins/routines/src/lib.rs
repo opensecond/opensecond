@@ -95,6 +95,10 @@ impl RoutinesPluginState {
         self.inner.service.get().cloned()
     }
 
+    pub(crate) fn service_ref(&self) -> Option<&RoutineService> {
+        self.inner.service.get()
+    }
+
     pub(crate) fn control(&self) -> Option<Arc<dyn RoutineControlBridge>> {
         self.inner.control.get().cloned()
     }
@@ -152,6 +156,12 @@ impl RoutinesPlugin {
     /// Binds the control bridge used by `set_routines` to toggle standing wakes and log activity.
     pub fn bind_control(&self, control: Arc<dyn RoutineControlBridge>) {
         self.state.bind_control(control);
+    }
+
+    /// Returns the bound [`RoutineService`], if available.
+    #[must_use]
+    pub fn service(&self) -> Option<&RoutineService> {
+        self.state.service_ref()
     }
 }
 

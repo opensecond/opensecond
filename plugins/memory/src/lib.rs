@@ -1,23 +1,29 @@
-//! Built-in Memory microkernel plugin (`ADR 0042` Phase 2b) owning memory retrieval/profile/
-//! learning/facts orchestration, fast `before_turn_context` cue & fact injection, `after_turn`
-//! observation tracking, dynamic MCP tools, and typed `/api/plugins/memory/*` endpoints.
+//! Built-in Memory microkernel plugin (`ADR 0042` Phase 2b) owning memory retrieval, facts,
+//! profile synthesis, learning rules, pinned memory cues, `GET /api/facts`,
+//! `GET /api/facts/forget`, `GET /api/memory/export`, `/api/plugins/memory/*`, hooks, and tools.
 
 pub mod cognition;
 pub mod dto;
+pub mod export;
+pub mod fact_service;
 pub mod facts;
 mod hooks;
+pub mod host;
 pub mod learning;
+pub mod learning_service;
 pub mod mnemonic;
 pub mod profile;
+pub mod profile_service;
 pub mod recall;
+pub mod recall_service;
 mod routes;
 mod service;
 mod store;
-mod tools;
+pub mod tools;
 
 use std::any::Any;
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use futures_util::future::BoxFuture;
 use opensecond_core::memory::facts::Fact;
@@ -30,9 +36,22 @@ use opensecond_plugin_sdk::{
 };
 
 use crate::cognition::{FactCognitionOutcome, FactGroundingInfo};
-
+pub use crate::fact_service::{FOLDER, FactError, FactService, FactWriteOutcome, write_whole};
 use crate::hooks::MemoryHooks;
+pub use crate::host::{
+    DefaultMemoryToolHost, FactEventSink, LearningStorage, MemoryExportNotesReader,
+    MemoryStorageError, MemoryToolHost, MemoryTurnStart, NoFactEvents, ProjectNameLookup,
+    RecallIndexBatch, RecallStorage, RecallTaskLineRecord, RecallTaskRecord,
+    RecallTranscriptOffset, SaidRecord,
+};
+pub use crate::learning_service::LearningService;
+pub use crate::profile_service::ProfileService;
+pub use crate::recall_service::{
+    EMBED_MARK, EmbedError, Embedder, Forgotten, HttpEmbedder, MAX_PER_PASS, NoEmbedder,
+    RECALL_EVERY, RecallError, RecallParts, RecallService, SLICE_BYTES,
+};
 use crate::service::MemoryService;
+pub use crate::tools::RecallSource;
 
 /// Canonical plugin identifier for Memory (`plugin_memory_*` tables, `/api/plugins/memory/*` routes).
 pub const MEMORY_PLUGIN_ID: &str = "memory";
@@ -117,11 +136,27 @@ const MIGRATION_0001: &str = include_str!("../migrations/0001_memory_tables.sql"
 const MIGRATION_0002: &str = include_str!("../migrations/0002_memory_cognition.sql");
 const MIGRATION_0003: &str = include_str!("../migrations/0003_memory_mnemonic.sql");
 
-/// Built-in OpenSecond microkernel plugin owning memory orchestration, profile synthesis,
-/// retrieval cues, and learning observations.
+/// Bound runtime memory services served by [`MemoryPlugin`] routes, MCP tools, and kernel callers.
+#[derive(Clone, Debug)]
+pub struct MemoryRuntime {
+    /// Context-folder facts service.
+    pub facts: FactService,
+    /// Corrections, standing lessons, trial rules, and chat logs.
+    pub learning: LearningService,
+    /// Hybrid FTS5 + embedding recall index.
+    pub recall: RecallService,
+    /// Quick-notes serializer for `GET /api/memory/export`.
+    pub export_notes: Arc<dyn MemoryExportNotesReader>,
+    /// Turn-provenance and room-space port for memory MCP tools.
+    pub tool_host: Arc<dyn MemoryToolHost>,
+}
+
+/// Built-in OpenSecond microkernel plugin owning memory orchestration, facts, profile synthesis,
+/// retrieval cues, learning rules, and recall search.
 #[derive(Clone, Debug, Default)]
 pub struct MemoryPlugin {
     service: MemoryService,
+    runtime: Arc<OnceLock<MemoryRuntime>>,
 }
 
 impl MemoryPlugin {
@@ -130,6 +165,7 @@ impl MemoryPlugin {
     pub fn new() -> Self {
         Self {
             service: MemoryService::new(),
+            runtime: Arc::new(OnceLock::new()),
         }
     }
 
@@ -138,7 +174,44 @@ impl MemoryPlugin {
     pub fn with_grounding(grounding: Arc<dyn GroundingSource>) -> Self {
         Self {
             service: MemoryService::with_grounding(grounding),
+            runtime: Arc::new(OnceLock::new()),
         }
+    }
+
+    /// Attaches this plugin's `MemoryService` to `facts`.
+    #[must_use]
+    pub fn attach_facts(&self, facts: FactService) -> FactService {
+        facts.with_memory_service(self.service.clone())
+    }
+
+    /// Attaches this plugin's `MemoryService` to `recall`.
+    #[must_use]
+    pub fn attach_recall(&self, recall: RecallService) -> RecallService {
+        recall.with_memory_service(self.service.clone())
+    }
+
+    /// Binds the live [`MemoryRuntime`] backing `/api/facts`, `/api/facts/forget`,
+    /// `/api/memory/export`, and the memory MCP tools.
+    pub fn bind_runtime(&self, runtime: MemoryRuntime) {
+        drop(self.runtime.set(runtime));
+    }
+
+    /// Returns the bound [`FactService`], if available.
+    #[must_use]
+    pub fn facts(&self) -> Option<&FactService> {
+        self.runtime.get().map(|rt| &rt.facts)
+    }
+
+    /// Returns the bound [`LearningService`], if available.
+    #[must_use]
+    pub fn learning(&self) -> Option<&LearningService> {
+        self.runtime.get().map(|rt| &rt.learning)
+    }
+
+    /// Returns the bound [`RecallService`], if available.
+    #[must_use]
+    pub fn recall(&self) -> Option<&RecallService> {
+        self.runtime.get().map(|rt| &rt.recall)
     }
 
     /// Returns `true` after [`OpenSecondPlugin::init`] has succeeded.
@@ -201,7 +274,7 @@ impl MemoryPlugin {
     }
 
     /// Reads the Space-partitioned `ConceptGraph`, optionally excluding sensitive, `health`, and
-    /// `money` nodes (and any edges touching them) for external `/mcp/external` reads.
+    /// `money` nodes for external `/mcp/external` reads.
     ///
     /// # Errors
     ///
@@ -243,11 +316,20 @@ impl OpenSecondPlugin for MemoryPlugin {
     }
 
     fn register_tools(&self, registry: &mut PluginToolRegistrar<'_>) -> Result<(), PluginError> {
-        tools::register(registry, &self.service)
+        tools::register(registry, &self.service, &self.runtime)
+    }
+
+    fn route_prefix(&self) -> Option<&'static str> {
+        Some("/api/plugins/memory")
     }
 
     fn register_routes(&self, router: PluginRouter) -> PluginRouter {
-        router.merge(routes::router(self.service.clone()))
+        router
+            .nest(
+                "/api/plugins/memory",
+                routes::plugin_router(self.service.clone()),
+            )
+            .merge(routes::public_router(Arc::clone(&self.runtime)))
     }
 
     fn register_hooks(&self, hooks: &mut HookRegistrar<'_>) -> Result<(), PluginError> {
@@ -293,6 +375,7 @@ mod tests {
         assert!(manifest.has_hook(HookKind::OnSignalEvent));
         assert_eq!(manifest.ui_slots.len(), 2);
         assert_eq!(plugin.migrations().len(), 3);
+        assert_eq!(plugin.route_prefix(), Some("/api/plugins/memory"));
     }
 
     #[tokio::test]
@@ -309,7 +392,6 @@ mod tests {
             category: "work".to_owned(),
             title: "Deployment".to_owned(),
             text: "Deploys run via GitHub Actions on main".to_owned(),
-            // A project's fact: in no prompt of a room of none, so the turn is given it.
             project: Some("Ops".to_owned()),
             origin: Some(origin::ASSISTANT.to_owned()),
             pending: false,

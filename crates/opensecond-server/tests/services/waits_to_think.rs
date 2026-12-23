@@ -106,6 +106,7 @@ async fn brief_due(app: &TestApp) {
     ];
     app.state
         .routines()
+        .unwrap()
         .set(Some(&routines), None)
         .await
         .unwrap();

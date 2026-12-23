@@ -275,6 +275,7 @@ async fn isolated_family_and_agent_rooms_cannot_link_sideways() {
     let family = app
         .state
         .family()
+        .unwrap()
         .store()
         .home_room("sam", app.clock_now())
         .await

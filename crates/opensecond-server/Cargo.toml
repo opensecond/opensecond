@@ -38,8 +38,6 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 subtle = { workspace = true }
 tar = { workspace = true }
-# The memory export's zip (GET /api/memory/export), deflated with the pure-Rust backend.
-zip = { workspace = true, features = ["deflate-flate2"] }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = [
@@ -129,6 +127,7 @@ sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-sqlite"] }
 jsonschema = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "test-util"] }
 tower = { workspace = true, features = ["util"] }
+zip = { workspace = true, features = ["deflate-flate2"] }
 opensecond-client = { workspace = true }
 opensecond-provisioner = { workspace = true }
 opensecond-route = { workspace = true }

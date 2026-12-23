@@ -95,7 +95,11 @@ pub(crate) async fn connect(kit: Kit) -> Kit {
         &json!([{ "id": "wa:12", "name": "Bo", "unread": 1 }]),
     );
     kit.mac.answers("/search", &json!([]));
-    kit.app.state.messaging().collect().await;
+    #[expect(
+        clippy::unwrap_used,
+        reason = "test fixture registers all built-in plugins"
+    )]
+    kit.app.state.messaging().unwrap().collect().await;
     kit
 }
 
@@ -383,7 +387,7 @@ async fn slack_send_stops_at_cancel_and_at_a_token_that_can_t_post() {
 #[tokio::test]
 async fn a_draft_kept_as_a_card_goes_out_on_the_owner_s_tap_or_a_standing_ok() {
     let kit = acme().await;
-    let slack = kit.app.state.messaging().slack();
+    let slack = kit.app.state.messaging().unwrap().slack();
     let draft = Draft {
         chat: "slack:Acme:Ann".to_owned(),
         text: "Can we move to Monday?".to_owned(),
@@ -477,7 +481,7 @@ async fn with_the_default_guard_nothing_goes_out_as_the_owner_and_nothing_waits(
         );
     }
     assert_eq!(kit.slack.calls("chat.postMessage").len(), 0);
-    let messaging = kit.app.state.messaging();
+    let messaging = kit.app.state.messaging().unwrap();
     assert_eq!(messaging.slack().card(7).await.unwrap(), None);
 
     kit.mac.answers(
@@ -545,7 +549,7 @@ async fn a_go_in_the_chat_or_an_ok_of_the_exact_text_sends_once_and_closes_the_c
         send_ann(&kit, "Lunch at one?", 14).await,
         format!("{went} Logged on task 14.")
     );
-    let slack = kit.app.state.messaging().slack();
+    let slack = kit.app.state.messaging().unwrap().slack();
     assert_eq!(slack.card(14).await.unwrap(), None);
 
     assert!(
@@ -588,7 +592,7 @@ async fn a_go_in_the_chat_or_an_ok_of_the_exact_text_sends_once_and_closes_the_c
 #[tokio::test]
 async fn a_tap_counts_only_for_its_card_and_an_answer_to_another_card_sends_nothing() {
     let kit = acme().await;
-    let slack = kit.app.state.messaging().slack();
+    let slack = kit.app.state.messaging().unwrap().slack();
     let draft = Draft {
         chat: "slack:Acme:Ann".to_owned(),
         text: "Can we move to Monday?".to_owned(),
@@ -685,7 +689,7 @@ async fn a_post_that_slack_refuses_still_spends_the_owner_s_ok() {
         "{:?}",
         kit.tasks.notes(17)
     );
-    let slack = kit.app.state.messaging().slack();
+    let slack = kit.app.state.messaging().unwrap().slack();
     assert_eq!(slack.card(17).await.unwrap(), None);
     kit.slack.answers(
         "chat.postMessage",
@@ -724,7 +728,7 @@ async fn a_post_that_slack_refuses_still_spends_the_owner_s_ok() {
 #[tokio::test]
 async fn a_tap_and_a_slack_send_at_once_post_once() {
     let kit = acme().await;
-    let slack = kit.app.state.messaging().slack();
+    let slack = kit.app.state.messaging().unwrap().slack();
     assert!(
         send_ann(&kit, "On the way", 19)
             .await

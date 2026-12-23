@@ -116,7 +116,7 @@ async fn local_only_chat_never_emits_to_main_or_cloud_room_even_with_override_an
         }]),
     );
 
-    let news = kit.app.state.messaging().news().clone();
+    let news = kit.app.state.messaging().unwrap().news().clone();
     news.tick().await;
 
     assert_eq!(db.events().waiting_rooms().await.unwrap().len(), 0);
@@ -222,7 +222,7 @@ async fn space_bound_slack_and_connector_routed_gmail_skip_main() {
         .unwrap();
 
     kit.mac.answers("/changes", &json!([]));
-    let news = kit.app.state.messaging().news().clone();
+    let news = kit.app.state.messaging().unwrap().news().clone();
     news.tick().await;
 
     assert_eq!(room_events(&db, RoomId::MAIN).await.len(), 0);
@@ -304,7 +304,7 @@ async fn mixed_batch_isolates_local_only_space_bound_and_unassigned_chats() {
         .await
         .unwrap();
 
-    let news = kit.app.state.messaging().news().clone();
+    let news = kit.app.state.messaging().unwrap().news().clone();
     news.tick().await;
 
     let rooms_waiting: BTreeSet<RoomId> = db

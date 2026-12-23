@@ -57,9 +57,9 @@ use config::{
 use identity::{KeyFileError, Machine};
 use services::calendar::{CalendarProvider, HttpMacCalendar, NoCalendar};
 use services::calls::{CallTranscriber, CallsConfig, CommandTranscriber, NoTranscriber};
-use services::chat_model::{ChatModel, NoChatModel, OpenAiChat};
 use services::coding_app::McpCodingApp;
 use services::dark::DarkModels;
+use services::dark::chat_model::{ChatModel, NoChatModel, OpenAiChat};
 use services::family::{HttpFamilyDirectory, NoFamily};
 use services::live_call::{LiveTranscriber, NoLiveTranscriber, ResidentTranscriber};
 use services::mac::{HttpMacHelper, MacHelper, NoMacHelper};
@@ -272,12 +272,10 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     tracing::info!(push = state.push().ready().await, "push services");
     // The coding-thread app's threads are polled by the wake rule, so a followed thread's end
     // wakes Main (a runner session's end wakes its task's project room: TaskService).
-    let collecting = tokio::spawn(
-        state
-            .messaging()
-            .clone()
-            .keep_collecting(state.stopping().clone()),
-    );
+    let collecting = state
+        .messaging()
+        .cloned()
+        .map(|messaging| tokio::spawn(messaging.keep_collecting(state.stopping().clone())));
     let polling = tokio::spawn(
         state
             .wake()
@@ -290,37 +288,33 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
             .clone()
             .keep_ticking(services::wake::TICK_EVERY, state.stopping().clone()),
     );
-    let prepping = tokio::spawn(
-        state
-            .meeting_prep()
-            .clone()
-            .keep_ticking(services::meeting_prep::TICK, state.stopping().clone()),
-    );
+    let prepping = state.meeting_prep().cloned().map(|mp| {
+        tokio::spawn(mp.keep_ticking(services::meeting_prep::TICK, state.stopping().clone()))
+    });
     let ticking = tokio::spawn(
         state
             .tasks()
             .clone()
             .keep_ticking(TASKS_TICK, state.stopping().clone()),
     );
-    let indexing = tokio::spawn(
-        state
-            .recall()
-            .clone()
-            .keep_indexing(RECALL_EVERY, state.stopping().clone()),
-    );
-    let reviewing = tokio::spawn(
-        state
-            .nightly()
-            .clone()
-            .keep_running(state.stopping().clone()),
-    );
+    let indexing = state
+        .recall()
+        .cloned()
+        .map(|recall| tokio::spawn(recall.keep_indexing(RECALL_EVERY, state.stopping().clone())));
+    let reviewing = state
+        .nightly()
+        .cloned()
+        .map(|nightly| tokio::spawn(nightly.keep_running(state.stopping().clone())));
     let looking = tokio::spawn(
         state
             .runners()
             .clone()
             .keep_looking(TICK_EVERY, state.stopping().clone()),
     );
-    let calls_work = tokio::spawn(state.calls().clone().keep_working(state.stopping().clone()));
+    let calls_work = state
+        .calls()
+        .cloned()
+        .map(|calls| tokio::spawn(calls.keep_working(state.stopping().clone())));
     // Connections going out and coming back: the steps waiting on them, their Needs-you items.
     let watching_connections = state.connections().cloned().map(|connections| {
         tokio::spawn(connections.keep_watching(CONNECTIONS_TICK, state.stopping().clone()))
@@ -347,12 +341,10 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
         mcp::execution_tokens::LEASE_SWEEP_EVERY,
         state.stopping().clone(),
     ));
-    let live_ticks = tokio::spawn(
-        state
-            .live_calls()
-            .clone()
-            .keep_ticking(state.stopping().clone()),
-    );
+    let live_ticks = state
+        .live_calls()
+        .cloned()
+        .map(|live_calls| tokio::spawn(live_calls.keep_ticking(state.stopping().clone())));
     let live_activities = tokio::spawn(
         state
             .live_activities()
@@ -405,12 +397,9 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
         })
     };
     // Its first round runs beside start-up, which neither waits for it nor fails with it.
-    let keeping_folder = tokio::spawn(
-        state
-            .chrome()
-            .clone()
-            .keep_folder(services::chrome::FOLDER_EVERY, state.stopping().clone()),
-    );
+    let keeping_folder = state.chrome().cloned().map(|chrome| {
+        tokio::spawn(chrome.keep_folder(services::chrome::FOLDER_EVERY, state.stopping().clone()))
+    });
     match listener.local_addr() {
         Ok(address) => tracing::info!(%address, auth_mode = ?config.auth_mode, "listening"),
         Err(error) => tracing::warn!(%error, "listening, on an address the system won't name"),
@@ -458,22 +447,36 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     polling.abort();
     ticking.abort();
     waking.abort();
-    prepping.abort();
-    indexing.abort();
-    reviewing.abort();
+    if let Some(task) = prepping {
+        task.abort();
+    }
+    if let Some(task) = indexing {
+        task.abort();
+    }
+    if let Some(task) = reviewing {
+        task.abort();
+    }
     looking.abort();
-    calls_work.abort();
+    if let Some(task) = calls_work {
+        task.abort();
+    }
     if let Some(task) = watching_connections {
         task.abort();
     }
-    live_ticks.abort();
+    if let Some(task) = live_ticks {
+        task.abort();
+    }
     live_activities.abort();
-    keeping_folder.abort();
+    if let Some(task) = keeping_folder {
+        task.abort();
+    }
     expiring.abort();
     sweeping_delegations.abort();
     sweeping_leases.abort();
     working.abort();
-    collecting.abort();
+    if let Some(task) = collecting {
+        task.abort();
+    }
     huts_reconnect.abort();
     if let Some(bridging) = bridging {
         bridging.abort();
@@ -1015,17 +1018,18 @@ fn assistant(
             db.log(),
             Arc::clone(clock),
         ))
-        .with_rules(services::learning::LearningService::new(
+        .with_rules(services::learning::build_learning_service(
             db.corrections(),
             db.settings(),
             db.conversation(),
             Arc::clone(clock),
         ))
-        .with_profile(services::profile::ProfileService::new(
-            services::facts::FactService::new(
+        .with_profile(services::profile::build_profile_service(
+            services::facts::build_fact_service(
                 services::facts::FactService::folder_beside(db.path()),
                 Arc::clone(clock),
                 db.events(),
+                None,
             ),
             db.projects(),
             Arc::clone(clock),

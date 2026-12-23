@@ -54,6 +54,7 @@ async fn mcp_node_tools_enforce_read_permissions_resolve_refs_and_respect_around
     let family_room = app
         .state
         .family()
+        .unwrap()
         .store()
         .home_room("sam", app.clock_now())
         .await

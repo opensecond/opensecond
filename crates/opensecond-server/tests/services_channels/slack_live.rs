@@ -204,7 +204,7 @@ async fn a_live_message_is_acknowledged_at_once_and_kept() {
             { "id": "n-beta", "title": "Beta", "subtitle": "#ops", "body": "deploy", "at": at }
         ]),
     );
-    kit.app.state.messaging().collect().await;
+    kit.app.state.messaging().unwrap().collect().await;
     let db = opensecond_db::Database::connect(&kit.app.url)
         .await
         .unwrap();
@@ -272,7 +272,7 @@ async fn a_socket_that_will_not_open_is_tried_again_with_longer_pauses() {
 #[tokio::test]
 async fn without_an_app_token_no_socket_is_opened() {
     let kit = connect(quick().await).await;
-    kit.app.state.messaging().collect().await;
+    kit.app.state.messaging().unwrap().collect().await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(kit.slack.calls("apps.connections.open").len(), 0);
 }
@@ -288,7 +288,7 @@ async fn the_socket_closes_when_the_server_stops() {
     );
     let kit = connect(kit).await;
     socket.connections_reach(1).await;
-    kit.app.state.messaging().slack().stop_live();
+    kit.app.state.messaging().unwrap().slack().stop_live();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
         socket.connections.load(Ordering::SeqCst),

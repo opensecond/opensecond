@@ -143,6 +143,7 @@ impl Change {
             Self::Rules => {
                 app.state
                     .learning()
+                    .unwrap()
                     .set_lesson(None, "Say which file you changed.", None)
                     .await
                     .unwrap();
@@ -378,17 +379,18 @@ fn on_gemini(
 ) -> impl FnOnce(&Database, Arc<opensecond_core::ManualClock>) -> Arc<dyn Assistant> {
     let (cli, acp) = (Arc::clone(cli), Arc::clone(acp));
     move |db, clock| {
-        let rules = opensecond_server::services::learning::LearningService::new(
+        let rules = opensecond_server::services::learning::build_learning_service(
             db.corrections(),
             db.settings(),
             db.conversation(),
             Arc::clone(&clock) as _,
         );
-        let profile = opensecond_server::services::profile::ProfileService::new(
-            opensecond_server::services::facts::FactService::new(
+        let profile = opensecond_server::services::profile::build_profile_service(
+            opensecond_server::services::facts::build_fact_service(
                 opensecond_server::services::facts::FactService::folder_beside(db.path()),
                 Arc::clone(&clock) as _,
                 db.events(),
+                None,
             ),
             db.projects(),
             Arc::clone(&clock) as _,

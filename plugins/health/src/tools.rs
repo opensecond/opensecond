@@ -1,5 +1,6 @@
-//! Dynamic Personal Health MCP tools registered in `ToolRegistry` (avoiding collisions
-//! with legacy `health` and `screen_time`).
+//! Dynamic Personal Health MCP tools registered in `ToolRegistry`.
+
+use std::sync::{Arc, OnceLock};
 
 use futures_util::future::BoxFuture;
 use garde::Validate;
@@ -10,6 +11,7 @@ use opensecond_plugin_sdk::{
 use serde::Deserialize;
 use utoipa::ToSchema;
 
+use crate::data_service::HealthDataService;
 use crate::dto::{HealthConfigUpdateRequest, HealthSyncLogQuery};
 use crate::service::{HealthOpError, HealthPluginService};
 
@@ -18,7 +20,10 @@ const HEALTH_READ_SCOPES: &[ToolScope] = &[ToolScope::Room, ToolScope::Worker];
 pub(crate) fn register(
     registry: &mut PluginToolRegistrar<'_>,
     service: &HealthPluginService,
+    data: &Arc<OnceLock<HealthDataService>>,
 ) -> Result<(), PluginError> {
+    registry.register(HEALTH_READ_SCOPES, HealthTool(Arc::clone(data)))?;
+    registry.register(HEALTH_READ_SCOPES, ScreenTimeTool(Arc::clone(data)))?;
     registry.register(HEALTH_READ_SCOPES, HealthPluginSummaryTool(service.clone()))?;
     registry.register(HEALTH_READ_SCOPES, HealthSyncLogTool(service.clone()))?;
     registry.register(
@@ -32,6 +37,111 @@ fn map_tool_err(err: HealthOpError) -> PluginError {
     match err {
         HealthOpError::BadRequest(msg) => PluginError::ToolRefused(msg),
         HealthOpError::Internal(inner) => inner,
+    }
+}
+
+fn week() -> u32 {
+    7
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, Validate)]
+pub(crate) struct HealthArgs {
+    /// How many days, newest first.
+    #[serde(default = "week")]
+    #[garde(range(min = 1, max = 365))]
+    #[schema(minimum = 1, maximum = 365, default = 7)]
+    days: u32,
+}
+
+#[derive(Debug)]
+struct HealthTool(Arc<OnceLock<HealthDataService>>);
+
+impl PluginTool for HealthTool {
+    type Args = HealthArgs;
+
+    fn name(&self) -> &'static str {
+        "health"
+    }
+
+    fn description(&self) -> &'static str {
+        "The user's Health summaries from their phone, one row per day, newest first: steps, \
+         active energy (kcal), exercise minutes, sleep (minutes asleep, bedtime, wake), resting \
+         heart rate, HRV (ms), weight (kg), workouts. Only their own data; summaries, no raw \
+         samples. notSent: why the phone last sent no days."
+    }
+
+    fn call<'a>(
+        &'a self,
+        _ctx: &'a PluginToolContext,
+        args: Self::Args,
+    ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
+        Box::pin(async move {
+            let service = self
+                .0
+                .get()
+                .ok_or_else(|| PluginError::ToolFailed("health service not bound".to_owned()))?;
+            match service
+                .health_days(u64::from(args.days))
+                .await
+                .map_err(|err| PluginError::ToolFailed(err.to_string()))?
+            {
+                Some(days) => PluginToolOutput::json(&days),
+                None => Ok(PluginToolOutput::text(
+                    "No Health data yet: the user turns on Health sharing in the phone app \
+                     (settings sheet).",
+                )),
+            }
+        })
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, Validate)]
+pub(crate) struct ScreenTimeArgs {
+    /// How many days back.
+    #[serde(default = "week")]
+    #[garde(range(min = 1, max = 90))]
+    #[schema(minimum = 1, maximum = 90, default = 7)]
+    days: u32,
+}
+
+#[derive(Debug)]
+struct ScreenTimeTool(Arc<OnceLock<HealthDataService>>);
+
+impl PluginTool for ScreenTimeTool {
+    type Args = ScreenTimeArgs;
+
+    fn name(&self) -> &'static str {
+        "screen_time"
+    }
+
+    fn description(&self) -> &'static str {
+        "The user's Screen Time, per day and device (phone, Mac), newest first: total minutes \
+         and minutes per app (app ids like com.burbn.instagram = Instagram). From the Mac \
+         helper, which reads the Mac's own usage and the phone's synced usage. Estimates, close \
+         to the Screen Time app. Use it to help them see their patterns; never shame."
+    }
+
+    fn call<'a>(
+        &'a self,
+        _ctx: &'a PluginToolContext,
+        args: Self::Args,
+    ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
+        Box::pin(async move {
+            let service = self
+                .0
+                .get()
+                .ok_or_else(|| PluginError::ToolFailed("health service not bound".to_owned()))?;
+            match service
+                .screentime_days(i64::from(args.days))
+                .await
+                .map_err(|err| PluginError::ToolFailed(err.to_string()))?
+            {
+                Some(days) => PluginToolOutput::json(&days),
+                None => Ok(PluginToolOutput::text(
+                    "No Screen Time yet: the helper on the user's Mac sends it.",
+                )),
+            }
+        })
     }
 }
 

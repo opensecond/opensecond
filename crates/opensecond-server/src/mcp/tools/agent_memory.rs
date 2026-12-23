@@ -67,7 +67,10 @@ impl Tool for AgentFacts {
 
     async fn call(&self, ctx: &ToolContext, _: NoArgs) -> Result<ToolOutput, ToolError> {
         let agent = calling_agent(ctx).await?;
-        let facts = ctx.app.facts();
+        let facts = ctx
+            .app
+            .facts()
+            .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
         let mut shown: Vec<AgentFact> = facts
             .facts(Some(&agent.id.facts_category()))
             .await
@@ -145,9 +148,11 @@ impl Tool for AgentFactSet {
                 "Not yours: your facts' ids start with {prefix}"
             )));
         }
-        let id = ctx
+        let facts = ctx
             .app
             .facts()
+            .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
+        let id = facts
             .set_fact(SetFact {
                 id,
                 category: agent.id.facts_category(),
@@ -198,11 +203,11 @@ impl Tool for AgentFactDrop {
                 "Not yours: your facts' ids start with {prefix}"
             )));
         }
-        ctx.app
+        let facts = ctx
+            .app
             .facts()
-            .drop_fact(&args.id)
-            .await
-            .map_err(fact_error)?;
+            .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
+        facts.drop_fact(&args.id).await.map_err(fact_error)?;
         Ok(ToolOutput::text("Forgotten."))
     }
 }

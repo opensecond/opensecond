@@ -56,6 +56,10 @@ async fn state(app: &TestApp, session: &opensecond_core::session::Session) -> St
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end call recording and transcription test"
+)]
 pub(crate) async fn a_call_recorded_on_the_mac_is_transcribed_into_a_call_event() {
     let fakes = Fakes::default();
     let app = TestApp::with_fakes(&fakes).await;
@@ -107,7 +111,7 @@ pub(crate) async fn a_call_recorded_on_the_mac_is_transcribed_into_a_call_event(
         )
         .await;
     assert_eq!(sys.status, 200);
-    app.state.calls().idle().await;
+    app.state.calls().unwrap().idle().await;
 
     let jobs = fakes.transcriber.jobs();
     assert_eq!(jobs.len(), 1);
@@ -120,6 +124,7 @@ pub(crate) async fn a_call_recorded_on_the_mac_is_transcribed_into_a_call_event(
     let call = app
         .state
         .calls()
+        .unwrap()
         .get(&opensecond_core::calls::CallId::parse(&id).unwrap())
         .await
         .unwrap()
@@ -207,7 +212,7 @@ pub(crate) async fn a_call_the_server_cant_keep_is_ok_false_not_500() {
     let app = TestApp::with_fakes(&fakes).await;
     let session = app.sign_in().await;
     // The calls' folder can't be made: a file is in its place.
-    let dir = app.state.calls().dir().to_path_buf();
+    let dir = app.state.calls().unwrap().dir().to_path_buf();
     if dir.is_dir() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -299,7 +304,7 @@ pub(crate) async fn a_track_needs_a_call_and_a_track_and_an_unknown_call_is_made
             json!({ "error": "not a call being recorded" })
         );
     }
-    app.state.calls().idle().await;
+    app.state.calls().unwrap().idle().await;
     let list: CallList = app
         .call(Call::get(paths::CALLS).token(&session))
         .await
@@ -345,7 +350,7 @@ pub(crate) async fn a_live_call_s_chunks_become_lines_and_the_copilot_gives_hint
             .await;
         assert_eq!(taken.status, 200);
         assert_eq!(taken.json(), json!({ "ok": true }));
-        app.state.live_calls().idle().await;
+        app.state.live_calls().unwrap().idle().await;
     }
     let chunks = fakes.live.chunks();
     assert!(chunks[1].path.ends_with("live/mic-120.wav"));
@@ -370,8 +375,8 @@ pub(crate) async fn a_live_call_s_chunks_become_lines_and_the_copilot_gives_hint
     fakes
         .copilot
         .replies(&["\"Promise: they ship on Friday once the review is done\""]);
-    app.state.live_calls().tick().await.unwrap();
-    app.state.live_calls().idle().await;
+    app.state.live_calls().unwrap().tick().await.unwrap();
+    app.state.live_calls().unwrap().idle().await;
     let opened = fakes.copilot.opened();
     assert_eq!(opened[0].0, id);
     assert!(opened[0].1.contains("silent copilot") && opened[0].1.contains("Main room"));
@@ -404,7 +409,7 @@ pub(crate) async fn a_live_call_s_chunks_become_lines_and_the_copilot_gives_hint
         )
         .await;
     assert_eq!(off.status, 200);
-    app.state.live_calls().idle().await;
+    app.state.live_calls().unwrap().idle().await;
     assert_eq!(fakes.copilot.closed(), std::slice::from_ref(&id));
     let live: CallLive = app
         .call(Call::get(&format!("/api/calls/{id}/live")).token(&session))
@@ -449,11 +454,11 @@ async fn a_transcriber_that_cant_start_is_said_once_and_a_failing_copilot_stops(
         )
         .await;
     assert_eq!(first.status, 200);
-    app.state.live_calls().idle().await;
+    app.state.live_calls().unwrap().idle().await;
 
     fakes.copilot.fails("the account is out of credit");
-    app.state.live_calls().tick().await.unwrap();
-    app.state.live_calls().idle().await;
+    app.state.live_calls().unwrap().tick().await.unwrap();
+    app.state.live_calls().unwrap().idle().await;
     let live: CallLive = app
         .call(Call::get(&format!("/api/calls/{id}/live")).token(&session))
         .await
@@ -476,7 +481,7 @@ async fn a_transcriber_that_cant_start_is_said_once_and_a_failing_copilot_stops(
                 .raw("WAV"),
         )
         .await;
-        app.state.live_calls().idle().await;
+        app.state.live_calls().unwrap().idle().await;
     }
     let down: Vec<Event> = events(&app)
         .await
@@ -532,7 +537,7 @@ async fn the_tools_record_on_the_mac_and_transcribe_a_shared_recording() {
         queued.starts_with("Transcribing Memo with the bank (0.0 MB) on this server, call "),
         "{queued}"
     );
-    app.state.calls().idle().await;
+    app.state.calls().unwrap().idle().await;
     let job = fakes.transcriber.jobs().pop().unwrap();
     assert_eq!(job.tracks.len(), 1);
     assert!(job.tracks[0].0.ends_with("call.m4a"));
@@ -555,11 +560,11 @@ async fn the_tools_record_on_the_mac_and_transcribe_a_shared_recording() {
     let copied = job.tracks[0].0.clone();
     assert!(copied.exists() && memo.exists());
     app.clock.advance(SignedDuration::from_hours(24 * 15));
-    assert_eq!(app.state.calls().sweep().await.unwrap(), 1);
+    assert_eq!(app.state.calls().unwrap().sweep().await.unwrap(), 1);
     assert!(!copied.exists(), "the copy's audio is gone");
     assert!(!memo.exists(), "and the upload it came from");
     assert!(job.out.exists(), "the transcript is kept");
-    assert_eq!(app.state.calls().sweep().await.unwrap(), 0);
+    assert_eq!(app.state.calls().unwrap().sweep().await.unwrap(), 0);
 }
 
 #[tokio::test]

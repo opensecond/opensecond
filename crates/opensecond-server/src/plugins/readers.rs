@@ -863,20 +863,26 @@ impl WorkspaceReadinessReader for KernelWorkspaceReadinessReader {
                 .map_err(|err| PluginError::Storage(err.to_string()))?;
             let custom_agents_count =
                 saturating_u32(agents.iter().filter(|a| !a.id.is_main()).count());
-            let user_facts_count = saturating_u32(
-                app.facts()
-                    .facts(None)
-                    .await
-                    .map_err(|err| PluginError::Storage(err.to_string()))?
-                    .len(),
-            );
-            let user_rules_count = saturating_u32(
-                app.learning()
-                    .lessons()
-                    .await
-                    .map_err(|err| PluginError::Storage(err.to_string()))?
-                    .len(),
-            );
+            let user_facts_count = match app.facts() {
+                Some(facts) => saturating_u32(
+                    facts
+                        .facts(None)
+                        .await
+                        .map_err(|err| PluginError::Storage(err.to_string()))?
+                        .len(),
+                ),
+                None => 0,
+            };
+            let user_rules_count = match app.learning() {
+                Some(learning) => saturating_u32(
+                    learning
+                        .lessons()
+                        .await
+                        .map_err(|err| PluginError::Storage(err.to_string()))?
+                        .len(),
+                ),
+                None => 0,
+            };
             let devices = app
                 .auth()
                 .devices()

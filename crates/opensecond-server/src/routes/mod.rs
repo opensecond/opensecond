@@ -32,7 +32,6 @@ mod builtin_ai;
 mod canonical_threads;
 mod compute;
 mod connect;
-mod dark;
 mod delegation;
 mod document;
 mod ember_name;
@@ -40,7 +39,6 @@ mod engine_setup;
 mod events;
 mod goals;
 mod health;
-mod health_data;
 mod history;
 mod inbound;
 mod intake_privacy;
@@ -48,7 +46,6 @@ mod jobs;
 mod link;
 pub(crate) mod live;
 mod mcp;
-mod memory;
 mod nodes;
 mod pair_sealed;
 mod picker;
@@ -351,9 +348,6 @@ fn task_and_goal_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppSta
         .routes(routes!(task_views::list, task_views::create))
         .routes(routes!(task_views::change, task_views::drop))
         .routes(routes!(events::events))
-        .routes(routes!(memory::facts))
-        .routes(routes!(memory::forget_preview))
-        .routes(routes!(memory::export))
 }
 
 #[inline(never)]
@@ -389,8 +383,6 @@ fn runner_and_media_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
         .routes(routes!(settings_pages::switches, settings_pages::switch))
         .routes(routes!(settings_pages::environments))
         .routes(routes!(settings_pages::check))
-        .routes(routes!(health_data::health))
-        .routes(routes!(health_data::screentime))
         .routes({
             let (schemas, paths, method) = routes!(workers::mcp_worker);
             (schemas, paths, method.fallback(mcp::post_only))
@@ -401,7 +393,6 @@ fn runner_and_media_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
 #[inline(never)]
 fn agent_and_plugin_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
     router
-        .routes(routes!(dark::page, dark::say, dark::clear))
         .routes(routes!(agents::list, agents::create))
         .routes(routes!(agents::page, agents::change, agents::delete))
         .routes(routes!(agents::get_dm, agents::post_dm))
@@ -504,6 +495,7 @@ fn requires_acting_on_get(plugin_id: &str, path: &str) -> bool {
             matches!(path, "/api/browser/session" | "/api/chrome/discovered")
         }
         opensecond_plugin_messaging::MESSAGING_PLUGIN_ID => path == "/api/whatsapp",
+        opensecond_plugin_memory::MEMORY_PLUGIN_ID => path == opensecond_api::paths::MEMORY_EXPORT,
         opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID => {
             path != opensecond_api::paths::CONNECTION_OAUTH_CALLBACK
         }

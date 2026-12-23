@@ -123,12 +123,15 @@ pub(super) async fn mcp_room(
     let is_guest = identity.delegation.as_ref().is_some_and(|d| d.is_guest);
     // A family member's room gets their short list; when it can't be told whose room it is,
     // the short list too.
-    let family = match app.family().store().person_of(room).await {
-        Ok(person) => person.is_some(),
-        Err(error) => {
-            tracing::error!(%room, %error, "could not read whose room an agent session is in");
-            true
-        }
+    let family = match app.family() {
+        Some(family) => match family.store().person_of(room).await {
+            Ok(person) => person.is_some(),
+            Err(error) => {
+                tracing::error!(%room, %error, "could not read whose room an agent session is in");
+                true
+            }
+        },
+        None => false,
     };
     let tools = match (family, FAMILY_ROOMS) {
         (false, _) => tools_of_agent(&app, &identity.actor_agent_id, is_guest).await,

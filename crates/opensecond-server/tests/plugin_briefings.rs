@@ -470,14 +470,14 @@ async fn meeting_prep_shim_delegates_to_plugin_and_respects_toggles() {
     assert_eq!(sse_resp.status(), 200);
     let mut sse_body = sse_resp.into_body();
 
-    let created = state.meeting_prep().tick().await.unwrap();
+    let created = state.meeting_prep().unwrap().tick().await.unwrap();
     assert_eq!(created, 1);
 
     let prep_evt = wait_for_briefings_sse_event(&mut sse_body, "prep_created").await;
     assert_eq!(prep_evt.payload["meetingTitle"], "Architecture Sync");
 
     // Second tick in same window deduplicates existing prep.
-    let deduped = state.meeting_prep().tick().await.unwrap();
+    let deduped = state.meeting_prep().unwrap().tick().await.unwrap();
     assert_eq!(deduped, 0);
 
     let (st, summary_body) = get_json(&router, "/api/plugins/briefings/summary", &bearer).await;
@@ -503,7 +503,7 @@ async fn meeting_prep_shim_delegates_to_plugin_and_respects_toggles() {
     )
     .await;
     assert_eq!(st, 200);
-    assert!(!state.meeting_prep().is_enabled().await.unwrap());
+    assert!(!state.meeting_prep().unwrap().is_enabled().await.unwrap());
 
     // Advance clock past CalendarService's 1m read_mac cache and add another meeting.
     clock.advance(SignedDuration::from_secs(65));
@@ -517,7 +517,7 @@ async fn meeting_prep_shim_delegates_to_plugin_and_respects_toggles() {
         "people": 2,
         "allDay": false
     })]);
-    assert_eq!(state.meeting_prep().tick().await.unwrap(), 0);
+    assert_eq!(state.meeting_prep().unwrap().tick().await.unwrap(), 0);
 
     // Re-enable via MCP tool `set_routines` -> shim + plugin config stay synchronized.
     let agent_token = state
@@ -559,11 +559,16 @@ async fn meeting_prep_shim_delegates_to_plugin_and_respects_toggles() {
         .await,
     )
     .unwrap();
-    assert!(state.meeting_prep().is_enabled().await.unwrap());
-    assert_eq!(state.meeting_prep().tick().await.unwrap(), 1);
+    assert!(state.meeting_prep().unwrap().is_enabled().await.unwrap());
+    assert_eq!(state.meeting_prep().unwrap().tick().await.unwrap(), 1);
 
     // Disable via shim directly -> summary config reflects toggle.
-    state.meeting_prep().set_enabled(false).await.unwrap();
+    state
+        .meeting_prep()
+        .unwrap()
+        .set_enabled(false)
+        .await
+        .unwrap();
     let (st, after_body) = get_json(&router, "/api/plugins/briefings/summary", &bearer).await;
     assert_eq!(st, 200);
     let after: BriefingsSummaryResponse = serde_json::from_str(&after_body).unwrap();
@@ -587,6 +592,7 @@ async fn nightly_shim_delegates_to_plugin_and_records_runs() {
     // 1) Quiet rule near end of trial -> promoted cleanly.
     let kept_id = state
         .learning()
+        .unwrap()
         .log(LogCorrection {
             said: "Header typography was too small".to_owned(),
             wrong: "Used 10pt heading font".to_owned(),
@@ -600,6 +606,7 @@ async fn nightly_shim_delegates_to_plugin_and_records_runs() {
     // 2) Repeated rule with overlapping mistake -> held on weekly card.
     let held_id = state
         .learning()
+        .unwrap()
         .log(LogCorrection {
             said: "Wrong deploy region selected".to_owned(),
             wrong: "Deployed API service to us-west".to_owned(),
@@ -611,6 +618,7 @@ async fn nightly_shim_delegates_to_plugin_and_records_runs() {
         .unwrap();
     state
         .learning()
+        .unwrap()
         .log(LogCorrection {
             said: "API service deployed to wrong region again".to_owned(),
             wrong: "Deployed API service outside eu-central".to_owned(),
@@ -624,6 +632,7 @@ async fn nightly_shim_delegates_to_plugin_and_records_runs() {
     // 3) Untriaged noticed candidate -> queued for triage in Main.
     let noticed = state
         .learning()
+        .unwrap()
         .notice(
             "No, you didn't check the migration script before running tests",
             Some("Finished updating"),
@@ -632,7 +641,7 @@ async fn nightly_shim_delegates_to_plugin_and_records_runs() {
         .unwrap();
     assert!(noticed.is_some());
 
-    let night = state.nightly().run().await.unwrap();
+    let night = state.nightly().unwrap().run().await.unwrap();
     assert_eq!(night.kept, vec![kept_id]);
     assert_eq!(night.held, vec![held_id]);
     assert!(night.triage >= 1);
@@ -673,7 +682,7 @@ async fn nightly_shim_delegates_to_plugin_and_records_runs() {
     )
     .await;
     assert_eq!(st, 200);
-    assert!(!state.nightly().is_on().await.unwrap());
+    assert!(!state.nightly().unwrap().is_on().await.unwrap());
 
     let (st, summary_body) = get_json(&router, "/api/plugins/briefings/summary", &bearer).await;
     assert_eq!(st, 200);
@@ -688,7 +697,7 @@ async fn nightly_shim_delegates_to_plugin_and_records_runs() {
     )
     .await;
     assert_eq!(st, 200);
-    assert!(state.nightly().is_on().await.unwrap());
+    assert!(state.nightly().unwrap().is_on().await.unwrap());
 }
 
 #[tokio::test]
@@ -763,7 +772,7 @@ async fn hooks_before_turn_context_task_event_and_signal_event() {
         "people": 4,
         "allDay": false
     })]);
-    assert_eq!(state.meeting_prep().tick().await.unwrap(), 1);
+    assert_eq!(state.meeting_prep().unwrap().tick().await.unwrap(), 1);
 
     let (st, _) = post_json(
         &router,
@@ -836,6 +845,7 @@ async fn hooks_before_turn_context_task_event_and_signal_event() {
     let at_hh_mm = format!("{:02}:{:02}", local.hour(), local.minute());
     state
         .routines()
+        .unwrap()
         .set(
             Some(&[Routine {
                 at: at_hh_mm,
@@ -846,7 +856,7 @@ async fn hooks_before_turn_context_task_event_and_signal_event() {
         )
         .await
         .unwrap();
-    let woke = state.routines().tick(state.rooms()).await.unwrap();
+    let woke = state.routines().unwrap().tick(state.rooms()).await.unwrap();
     assert_eq!(woke, 1);
 
     state.plugins().hooks().on_signal_event(SignalEvent {

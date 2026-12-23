@@ -72,7 +72,7 @@ async fn a_routine_due_wakes_main_once_that_day_and_a_brief_carries_the_rooms() 
 #[tokio::test]
 async fn a_weekly_routine_waits_for_its_day_and_the_defaults_are_the_brief_and_the_wrap() {
     let app = TestApp::new().await;
-    let routines = app.state.routines();
+    let routines = app.state.routines().unwrap();
     let defaults = routines.routines().await.unwrap();
     assert_eq!(defaults.len(), 2);
     assert!(opensecond_core::briefs::is_morning_brief(&defaults[0].what));

@@ -402,6 +402,7 @@ async fn before_turn_context_matches_facts_respects_trust_and_purges_on_forget()
     // 2) Add confirmed fact, pending fact, unpinned sensitive fact, and hidden fact.
     let confirmed_id = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "people".to_owned(),
             title: "Dr. Rami".to_owned(),
@@ -418,6 +419,7 @@ async fn before_turn_context_matches_facts_respects_trust_and_purges_on_forget()
     // A shared fact is in the profile every session's prompt carries: never repeated.
     state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "people".to_owned(),
             title: "Dr. Huda".to_owned(),
@@ -431,6 +433,7 @@ async fn before_turn_context_matches_facts_respects_trust_and_purges_on_forget()
 
     state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "preferences".to_owned(),
             title: "Unverified Supplier".to_owned(),
@@ -444,6 +447,7 @@ async fn before_turn_context_matches_facts_respects_trust_and_purges_on_forget()
 
     state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "health".to_owned(),
             title: "Blood Pressure".to_owned(),
@@ -457,6 +461,7 @@ async fn before_turn_context_matches_facts_respects_trust_and_purges_on_forget()
 
     let hidden_id = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "preferences".to_owned(),
             title: "Stamp Collection".to_owned(),
@@ -469,6 +474,7 @@ async fn before_turn_context_matches_facts_respects_trust_and_purges_on_forget()
         .unwrap();
     state
         .facts()
+        .unwrap()
         .set_profile(&hidden_id, Some("hide"))
         .await
         .unwrap();
@@ -605,6 +611,7 @@ async fn before_turn_context_matches_facts_respects_trust_and_purges_on_forget()
     // 5) "Forget everywhere" purges the fact, tombstones words, AND cleans linked cues/observations/snapshots.
     let gone = state
         .recall()
+        .unwrap()
         .forget_everywhere("people/dr-rami", None)
         .await
         .unwrap();
@@ -694,7 +701,7 @@ async fn after_turn_task_event_signal_event_without_duplicate_corrections() {
         .unwrap();
     state.plugins().hooks().drain(Duration::from_secs(2)).await;
 
-    let core_corrections = state.learning().corrections(30).await.unwrap();
+    let core_corrections = state.learning().unwrap().corrections(30).await.unwrap();
     assert_eq!(
         core_corrections.len(),
         1,
@@ -778,6 +785,7 @@ async fn legacy_kernel_shims_and_export_remain_intact() {
     // Facts shim
     let fact_id = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "preferences".to_owned(),
             title: "Coffee Order".to_owned(),
@@ -791,11 +799,13 @@ async fn legacy_kernel_shims_and_export_remain_intact() {
     // Learning shim
     let lesson_id = state
         .learning()
+        .unwrap()
         .set_lesson(None, "Use UTC ISO-8601 timestamps in tables.", None)
         .await
         .unwrap();
     let _ = state
         .learning()
+        .unwrap()
         .log(LogCorrection {
             said: "12/06/26".to_owned(),
             wrong: "Ambiguous numeric date".to_owned(),
@@ -809,6 +819,7 @@ async fn legacy_kernel_shims_and_export_remain_intact() {
     // Notes + Recall index shims
     state
         .notes()
+        .unwrap()
         .save(
             "note-coffee-001",
             "Ordered a fresh flat white before planning",
@@ -816,7 +827,7 @@ async fn legacy_kernel_shims_and_export_remain_intact() {
         )
         .await
         .unwrap();
-    state.recall().index().await.unwrap();
+    state.recall().unwrap().index().await.unwrap();
 
     // Legacy /api/facts still returns expected FactsPage shape.
     let (st, facts_body) = get_json(&router, paths::FACTS, &bearer).await;
@@ -866,6 +877,7 @@ async fn mcp_tools_register_without_collision_and_filter_worker_notes() {
 
     state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "projects".to_owned(),
             title: "OpenSecond Phase2b".to_owned(),
@@ -877,6 +889,7 @@ async fn mcp_tools_register_without_collision_and_filter_worker_notes() {
         .unwrap();
     state
         .notes()
+        .unwrap()
         .save(
             "note-microkernel-001",
             "Private diary reminder about microkernel tests",
@@ -884,7 +897,7 @@ async fn mcp_tools_register_without_collision_and_filter_worker_notes() {
         )
         .await
         .unwrap();
-    state.recall().index().await.unwrap();
+    state.recall().unwrap().index().await.unwrap();
 
     let room_token = state
         .execution_tokens()
@@ -1173,6 +1186,7 @@ async fn memory_openapi_routes_cover_every_documented_status() {
 
     state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "people".to_owned(),
             title: "OpenAPI Check".to_owned(),
@@ -1182,7 +1196,7 @@ async fn memory_openapi_routes_cover_every_documented_status() {
         })
         .await
         .unwrap();
-    state.recall().index().await.unwrap();
+    state.recall().unwrap().index().await.unwrap();
 
     let doc: Value = serde_json::to_value(opensecond_server::openapi()).unwrap();
     for schema_name in [
@@ -1448,6 +1462,7 @@ async fn memory_openapi_routes_cover_every_documented_status() {
     // Open a real concurrent conflict so POST /conflicts/resolve covers 404, 400, and 200.
     state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "preferences".to_owned(),
             title: "Shipping".to_owned(),
@@ -1459,6 +1474,7 @@ async fn memory_openapi_routes_cover_every_documented_status() {
         .unwrap();
     state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "preferences".to_owned(),
             title: "Shipping Draft".to_owned(),
@@ -1470,6 +1486,7 @@ async fn memory_openapi_routes_cover_every_documented_status() {
         .unwrap();
     state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             id: Some("preferences/shipping-draft".to_owned()),
             category: "preferences".to_owned(),
@@ -1742,6 +1759,7 @@ async fn before_turn_context_recalls_a_decision_from_another_room_of_the_project
     for name in ["Ali", "Sara", "Omar", "Lina"] {
         state
             .facts()
+            .unwrap()
             .set_fact(SetFact {
                 category: "people".to_owned(),
                 title: name.to_owned(),
@@ -1759,6 +1777,7 @@ async fn before_turn_context_recalls_a_decision_from_another_room_of_the_project
     ] {
         state
             .facts()
+            .unwrap()
             .set_fact(SetFact {
                 category: "work".to_owned(),
                 title: title.to_owned(),
@@ -1770,7 +1789,7 @@ async fn before_turn_context_recalls_a_decision_from_another_room_of_the_project
             .await
             .unwrap();
     }
-    state.recall().index().await.unwrap();
+    state.recall().unwrap().index().await.unwrap();
 
     // Room B, linked to the project, today: no "microservice", no "database", no "Lantern".
     let ask = "Can you put together a proactive plan for the harness with the team? Not sure if \
@@ -1881,6 +1900,7 @@ async fn memory_authority_entrenchment_preserves_owner_fact_against_event_and_as
 
     let owner_id = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "preferences".to_owned(),
             title: "Invoicing".to_owned(),
@@ -1897,6 +1917,7 @@ async fn memory_authority_entrenchment_preserves_owner_fact_against_event_and_as
     // External event claim cannot overwrite owner fact.
     let event_outcome = state
         .facts()
+        .unwrap()
         .set_fact_with_outcome(SetFact {
             category: "preferences".to_owned(),
             title: "Invoicing".to_owned(),
@@ -1918,6 +1939,7 @@ async fn memory_authority_entrenchment_preserves_owner_fact_against_event_and_as
     // Non-pending assistant write also cannot overwrite an owner-stated incumbent.
     let assistant_outcome = state
         .facts()
+        .unwrap()
         .set_fact_with_outcome(SetFact {
             category: "preferences".to_owned(),
             title: "Invoicing".to_owned(),
@@ -1987,6 +2009,7 @@ async fn memory_higher_authority_confirm_auto_supersedes_older_fact_with_receipt
 
     let older_id = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "preferences".to_owned(),
             title: "Coffee Drink".to_owned(),
@@ -2004,6 +2027,7 @@ async fn memory_higher_authority_confirm_auto_supersedes_older_fact_with_receipt
     clock.advance(SignedDuration::from_secs(30));
     let pending_id = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "preferences".to_owned(),
             title: "Coffee Drink".to_owned(),
@@ -2019,9 +2043,9 @@ async fn memory_higher_authority_confirm_auto_supersedes_older_fact_with_receipt
 
     // Owner confirms the newer proposal -> auto-supersedes older assistant fact on disk + API.
     clock.advance(SignedDuration::from_secs(30));
-    state.facts().confirm(&pending_id).await.unwrap();
+    state.facts().unwrap().confirm(&pending_id).await.unwrap();
 
-    let on_disk = state.facts().facts(None).await.unwrap();
+    let on_disk = state.facts().unwrap().facts(None).await.unwrap();
     let older_disk = on_disk.iter().find(|f| f.id == older_id).unwrap();
     assert_eq!(
         older_disk.superseded_by.as_deref(),
@@ -2073,6 +2097,7 @@ async fn memory_conflict_surfacing_resolution_and_restart_persistence() {
 
     state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "work".to_owned(),
             title: "Deploy Window".to_owned(),
@@ -2085,6 +2110,7 @@ async fn memory_conflict_surfacing_resolution_and_restart_persistence() {
         .unwrap();
     state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "work".to_owned(),
             title: "Deploy Window Alt".to_owned(),
@@ -2097,6 +2123,7 @@ async fn memory_conflict_surfacing_resolution_and_restart_persistence() {
         .unwrap();
     state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             id: Some("work/deploy-window-alt".to_owned()),
             category: "work".to_owned(),
@@ -2179,6 +2206,7 @@ async fn memory_forget_everywhere_scrubs_grounding_and_revision_receipts() {
     let text = "Allergic to Brazil nuts and pine resin";
     let id = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "health".to_owned(),
             title: "Nut Allergy".to_owned(),
@@ -2200,7 +2228,12 @@ async fn memory_forget_everywhere_scrubs_grounding_and_revision_receipts() {
     assert_eq!(gr.receipts.len(), 1);
 
     let (words, keys) = distinctive(text, |_| opensecond_core::memory::forget::Rarity::Key);
-    state.facts().forget(&id, &words, &keys).await.unwrap();
+    state
+        .facts()
+        .unwrap()
+        .forget(&id, &words, &keys)
+        .await
+        .unwrap();
 
     let (st, gr_after) = get_json(
         &router,
@@ -2507,6 +2540,7 @@ async fn memory_space_partitions_enforce_strict_isolation_across_api_mcp_and_tur
     // Create Personal-only, Work-only, identical-title per-Space, and globally shared facts.
     let personal_fact = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "home".to_owned(),
             title: "Personal Pet".to_owned(),
@@ -2521,6 +2555,7 @@ async fn memory_space_partitions_enforce_strict_isolation_across_api_mcp_and_tur
 
     let work_fact = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "work".to_owned(),
             title: "Work Oncall".to_owned(),
@@ -2535,6 +2570,7 @@ async fn memory_space_partitions_enforce_strict_isolation_across_api_mcp_and_tur
 
     let policy_personal = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "work".to_owned(),
             title: "Deploy Policy".to_owned(),
@@ -2548,6 +2584,7 @@ async fn memory_space_partitions_enforce_strict_isolation_across_api_mcp_and_tur
 
     let policy_work = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "work".to_owned(),
             title: "Deploy Policy".to_owned(),
@@ -2562,6 +2599,7 @@ async fn memory_space_partitions_enforce_strict_isolation_across_api_mcp_and_tur
 
     let shared_fact = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "preferences".to_owned(),
             title: "Timezone".to_owned(),
@@ -2698,7 +2736,7 @@ async fn memory_space_partitions_enforce_strict_isolation_across_api_mcp_and_tur
         )
         .await
         .unwrap();
-    state.recall().index().await.unwrap();
+    state.recall().unwrap().index().await.unwrap();
 
     // POST /api/plugins/memory/search enforces Space isolation across both facts and chat.
     let (st, sr1_body) = post_json(
@@ -2966,6 +3004,7 @@ async fn memory_concept_graph_links_boost_recall_and_turn_context_within_space()
     // Disjoint vocabulary between seed and neighbor facts in Space 2, plus a noise fact in Space 1.
     let seed_id = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "work".to_owned(),
             title: "Outbox Relay".to_owned(),
@@ -2980,6 +3019,7 @@ async fn memory_concept_graph_links_boost_recall_and_turn_context_within_space()
 
     let neighbor_id = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "work".to_owned(),
             title: "Quarantine Sink".to_owned(),
@@ -2994,6 +3034,7 @@ async fn memory_concept_graph_links_boost_recall_and_turn_context_within_space()
 
     let _personal_seed = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "home".to_owned(),
             title: "Mailbox Paint".to_owned(),
@@ -3005,7 +3046,7 @@ async fn memory_concept_graph_links_boost_recall_and_turn_context_within_space()
         .await
         .unwrap();
 
-    state.recall().index().await.unwrap();
+    state.recall().unwrap().index().await.unwrap();
 
     // Link seed -> neighbor inside Work Space via HTTP API.
     let (st, link_body) = post_json(
@@ -3140,6 +3181,7 @@ async fn memory_fsrs_forgetting_curve_boost_ignore_and_restart_durability() {
 
     let ssl_id = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "work".to_owned(),
             title: "SSL Renewal".to_owned(),
@@ -3152,6 +3194,7 @@ async fn memory_fsrs_forgetting_curve_boost_ignore_and_restart_durability() {
         .unwrap();
     let legacy_id = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "work".to_owned(),
             title: "Legacy Flag".to_owned(),
@@ -3337,6 +3380,7 @@ async fn memory_forget_and_drop_purge_mnemonic_graph_and_retention_rows() {
 
     let id_drop = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "work".to_owned(),
             title: "Temp Staging Host".to_owned(),
@@ -3350,6 +3394,7 @@ async fn memory_forget_and_drop_purge_mnemonic_graph_and_retention_rows() {
     let forget_text = "Confidential cobalt allergy clinical note".to_owned();
     let id_forget = state
         .facts()
+        .unwrap()
         .set_fact(SetFact {
             category: "health".to_owned(),
             title: "Cobalt Sensitivity".to_owned(),
@@ -3387,12 +3432,13 @@ async fn memory_forget_and_drop_purge_mnemonic_graph_and_retention_rows() {
     }
 
     // Drop the first fact and forget-everywhere the second.
-    state.facts().drop_fact(&id_drop).await.unwrap();
+    state.facts().unwrap().drop_fact(&id_drop).await.unwrap();
     let (words, keys) = distinctive(&forget_text, |_| {
         opensecond_core::memory::forget::Rarity::Key
     });
     state
         .facts()
+        .unwrap()
         .forget(&id_forget, &words, &keys)
         .await
         .unwrap();

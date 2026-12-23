@@ -21,6 +21,36 @@ fn fact_error(error: FactError) -> ActionError {
     }
 }
 
+fn require_facts(ctx: &ActionContext) -> Result<&crate::services::facts::FactService, ActionError> {
+    ctx.app
+        .facts()
+        .ok_or_else(|| ActionError::refused("Memory plugin is not available."))
+}
+
+fn require_learning(
+    ctx: &ActionContext,
+) -> Result<&crate::services::learning::LearningService, ActionError> {
+    ctx.app
+        .learning()
+        .ok_or_else(|| ActionError::refused("Memory plugin is not available."))
+}
+
+fn require_recall(
+    ctx: &ActionContext,
+) -> Result<&crate::services::recall::RecallService, ActionError> {
+    ctx.app
+        .recall()
+        .ok_or_else(|| ActionError::refused("Memory plugin is not available."))
+}
+
+fn require_nightly(
+    ctx: &ActionContext,
+) -> Result<&crate::services::nightly::NightlyService, ActionError> {
+    ctx.app
+        .nightly()
+        .ok_or_else(|| ActionError::refused("Briefings plugin is not available."))
+}
+
 /// The text of `value`: a string as it is,
 /// anything else as its JSON.
 fn as_text(value: Option<&Value>) -> String {
@@ -47,7 +77,7 @@ impl Action for FactSet {
             return Ok(());
         };
         let text = |key: &str| change.get(key).and_then(Value::as_str).map(str::to_owned);
-        let facts = ctx.app.facts();
+        let facts = require_facts(ctx)?;
         let day =
             opensecond_core::memory::cut(&opensecond_core::memory::iso(facts.now()), 10).to_owned();
         let set = SetFact {
@@ -96,7 +126,7 @@ impl Action for PersonSet {
             Some(Value::String(text)) => !text.is_empty(),
             Some(_) => true,
         };
-        let facts = ctx.app.facts();
+        let facts = require_facts(ctx)?;
         let id = facts
             .set_person(SetPerson {
                 id: Some(as_text(change.get("id"))),
@@ -165,13 +195,12 @@ async fn forget_everywhere(
     id: &str,
     pieces: Option<Vec<i64>>,
 ) -> Result<(), ActionError> {
-    let forgotten = match ctx.app.recall().forget_everywhere(id, pieces).await {
+    let forgotten = match require_recall(ctx)?.forget_everywhere(id, pieces).await {
         Ok(forgotten) => forgotten,
         Err(crate::services::recall::RecallError::Facts(error)) => return Err(fact_error(error)),
         Err(error) => return Err(ActionError::failed(error)),
     };
-    ctx.app
-        .facts()
+    require_facts(ctx)?
         .tell(format!(
             "The user told you to forget {id} everywhere: it and {} pieces of what was said are \
              gone from your memory. Don't keep it again, and don't bring it up.",
@@ -195,7 +224,7 @@ impl Action for FactConfirm {
         let Some(Value::String(id)) = body.get("factConfirm") else {
             return Ok(());
         };
-        let facts = ctx.app.facts();
+        let facts = require_facts(ctx)?;
         facts.confirm(id).await.map_err(fact_error)?;
         facts
             .tell(format!("The user confirmed {id}."))
@@ -223,8 +252,7 @@ impl Action for FactProfile {
             return Ok(());
         };
         let profile = say.get("profile").and_then(Value::as_str);
-        ctx.app
-            .facts()
+        require_facts(ctx)?
             .set_profile(id, profile)
             .await
             .map_err(fact_error)
@@ -245,8 +273,7 @@ impl Action for MemoryNightly {
         let Some(on) = body.get("memoryNightly").and_then(Value::as_bool) else {
             return Ok(());
         };
-        ctx.app
-            .nightly()
+        require_nightly(ctx)?
             .set_on(on)
             .await
             .map_err(ActionError::failed)
@@ -267,8 +294,7 @@ impl Action for TrialDrop {
         let Some(id) = body.get("trialDrop").and_then(Value::as_i64) else {
             return Ok(());
         };
-        ctx.app
-            .learning()
+        require_learning(ctx)?
             .drop_trial(id, TrialJudge::Owner)
             .await
             .map(|_dropped| ())
@@ -291,8 +317,7 @@ impl Action for TrialKeep {
         let Some(id) = body.get("trialKeep").and_then(Value::as_i64) else {
             return Ok(());
         };
-        ctx.app
-            .learning()
+        require_learning(ctx)?
             .keep_trial(id, TrialJudge::Owner)
             .await
             .map(|_kept| ())

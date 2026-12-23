@@ -103,6 +103,10 @@ impl VoicePluginState {
         self.inner.service.get().cloned()
     }
 
+    pub(crate) fn service_ref(&self) -> Option<&VoiceService> {
+        self.inner.service.get()
+    }
+
     pub(crate) fn talk(&self) -> Option<Arc<dyn VoiceTalkBridge>> {
         self.inner.talk.get().cloned()
     }
@@ -181,6 +185,12 @@ impl VoicePlugin {
     /// Binds the [`VoiceTalkBridge`] forwarding voice asks into the conversation loop.
     pub fn bind_talk(&self, talk: Arc<dyn VoiceTalkBridge>) {
         self.state.bind_talk(talk);
+    }
+
+    /// Returns the bound [`VoiceService`], if available.
+    #[must_use]
+    pub fn service(&self) -> Option<&VoiceService> {
+        self.state.service_ref()
     }
 
     /// Returns `true` after [`OpenSecondPlugin::init`] has succeeded.

@@ -9764,160 +9764,6 @@
         ]
       }
     },
-    "/api/facts": {
-      "get": {
-        "tags": [
-          "memory"
-        ],
-        "summary": "Every fact, most recently changed first, with the standing rules and the rules on trial.",
-        "operationId": "facts",
-        "parameters": [
-          {
-            "name": "spaceId",
-            "in": "query",
-            "description": "Only facts visible in this ADR 0045 Space (plus globally shared facts).",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The facts and rules",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FactsPage"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/facts/forget": {
-      "get": {
-        "tags": [
-          "memory"
-        ],
-        "summary": "What \"Forget everywhere\" would take out with a fact: the fact, and the pieces of the record\n(chat, sessions, voice notes, notes, tasks) that say it. Nothing is changed; `factForget` (or\n`factDrop`, for every piece listed) forgets.",
-        "operationId": "forget_preview",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "query",
-            "description": "The fact's id (`health/blood-test`).",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The fact and the pieces that say it",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ForgetPreview"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "There is no such fact",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/memory/export": {
-      "get": {
-        "tags": [
-          "memory"
-        ],
-        "summary": "Everything the assistant keeps about the person, as one zip: `context/` (one markdown file per\nfact, the profile, the tombstones of what was forgotten) and `memory.json` (the quick notes and\ndiary, the corrections, the standing rules and the rules on trial). Only a signed-in device\ngets it, in either auth mode.",
-        "operationId": "export",
-        "responses": {
-          "200": {
-            "description": "The zip",
-            "headers": {
-              "content-disposition": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "attachment, with the file's name: opensecond-memory-<UTC day>.zip"
-              }
-            },
-            "content": {
-              "application/zip": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
     "/api/runner/events": {
       "post": {
         "tags": [
@@ -11942,118 +11788,6 @@
         ]
       }
     },
-    "/api/health": {
-      "post": {
-        "tags": [
-          "health"
-        ],
-        "summary": "The phone's daily Health summaries, one per day, each kept as it came in place of what the\nday had; `why` when it could send none; `tz`, its time zone. A day without a `YYYY-MM-DD`\ndate is skipped. A real walk closes its walk task.",
-        "operationId": "health",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HealthUpload"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "How many days were kept",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Saved"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Not JSON",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/screentime": {
-      "post": {
-        "tags": [
-          "health"
-        ],
-        "summary": "The Mac helper's screen time, one entry per day and device, each kept in place of what\nthat day and device had. An entry without a `YYYY-MM-DD` date or a `device` is skipped.",
-        "operationId": "screentime",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ScreenTimeUpload"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "How many entries were kept",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Saved"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Not JSON",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
     "/mcp/worker": {
       "post": {
         "tags": [
@@ -12214,160 +11948,6 @@
           },
           "429": {
             "description": "Resolved swarm concurrency or token budget exceeded",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/dark": {
-      "get": {
-        "tags": [
-          "dark"
-        ],
-        "summary": "The room: its model, where it runs, whether a reply is being written, and the chat.",
-        "operationId": "page",
-        "responses": {
-          "200": {
-            "description": "The room",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DarkRoom"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "dark"
-        ],
-        "summary": "A message, and its reply as server-sent events: `{ thinking: true }` while the model\nreasons, `{ delta }` as it writes, then `{ done: message }` or `{ error }`.",
-        "operationId": "say",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DarkRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "A text/event-stream whose every event's data is a DarkEvent, the last one `done` or `error`",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "$ref": "#/components/schemas/DarkEvent"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Nothing said, or a body that isn't JSON",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "A reply is still being written",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The body is over the server's limit",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "dark"
-        ],
-        "summary": "Clears the chat.",
-        "operationId": "clear",
-        "responses": {
-          "200": {
-            "description": "Cleared",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OkReply"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "A reply is still being written",
             "content": {
               "application/json": {
                 "schema": {
@@ -16899,6 +16479,160 @@
         ]
       }
     },
+    "/api/facts": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Every fact, most recently changed first, with the standing rules and the rules on trial.",
+        "operationId": "facts",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "query",
+            "description": "Only facts visible in this ADR 0045 Space (plus globally shared facts).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The facts and rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/facts/forget": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "What \"Forget everywhere\" would take out with a fact: the fact, and the pieces of the record\n(chat, sessions, voice notes, notes, tasks) that say it. Nothing is changed; `factForget` (or\n`factDrop`, for every piece listed) forgets.",
+        "operationId": "forget_preview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "description": "The fact's id (`health/blood-test`).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The fact and the pieces that say it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForgetPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "There is no such fact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/memory/export": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Everything the assistant keeps about the person, as one zip: `context/` (one markdown file per\nfact, the profile, the tombstones of what was forgotten) and `memory.json` (the quick notes and\ndiary, the corrections, the standing rules and the rules on trial). Only a signed-in device\ngets it, in either auth mode.",
+        "operationId": "export",
+        "responses": {
+          "200": {
+            "description": "The zip",
+            "headers": {
+              "content-disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "attachment, with the file's name: opensecond-memory-<UTC day>.zip"
+              }
+            },
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/plugins/health/summary": {
       "get": {
         "tags": [
@@ -17176,6 +16910,118 @@
         ]
       }
     },
+    "/api/health": {
+      "post": {
+        "tags": [
+          "health"
+        ],
+        "summary": "The phone's daily Health summaries, one per day, each kept as it came in place of what the\nday had; `why` when it could send none; `tz`, its time zone. A day without a `YYYY-MM-DD`\ndate is skipped. A real walk closes its walk task.",
+        "operationId": "health",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HealthUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "How many days were kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Saved"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/screentime": {
+      "post": {
+        "tags": [
+          "health"
+        ],
+        "summary": "The Mac helper's screen time, one entry per day and device, each kept in place of what\nthat day and device had. An entry without a `YYYY-MM-DD` date or a `device` is skipped.",
+        "operationId": "screentime",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenTimeUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "How many entries were kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Saved"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/plugins/dark/summary": {
       "get": {
         "tags": [
@@ -17313,6 +17159,160 @@
           },
           "401": {
             "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/dark": {
+      "get": {
+        "tags": [
+          "dark"
+        ],
+        "summary": "The room: its model, where it runs, whether a reply is being written, and the chat.",
+        "operationId": "page",
+        "responses": {
+          "200": {
+            "description": "The room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DarkRoom"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "dark"
+        ],
+        "summary": "A message, and its reply as server-sent events: `{ thinking: true }` while the model\nreasons, `{ delta }` as it writes, then `{ done: message }` or `{ error }`.",
+        "operationId": "say",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DarkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A text/event-stream whose every event's data is a DarkEvent, the last one `done` or `error`",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/DarkEvent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nothing said, or a body that isn't JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A reply is still being written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is over the server's limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "dark"
+        ],
+        "summary": "Clears the chat.",
+        "operationId": "clear",
+        "responses": {
+          "200": {
+            "description": "Cleared",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A reply is still being written",
             "content": {
               "application/json": {
                 "schema": {

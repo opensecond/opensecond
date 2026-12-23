@@ -36,7 +36,12 @@ async fn app() -> TestApp {
     })
     .await;
     app.runners.on(&[("build", "Build box", BUILD)]);
-    app.state.routines().set(Some(&[]), None).await.unwrap();
+    app.state
+        .routines()
+        .unwrap()
+        .set(Some(&[]), None)
+        .await
+        .unwrap();
     app.assistant.answers(&[], None);
     app
 }

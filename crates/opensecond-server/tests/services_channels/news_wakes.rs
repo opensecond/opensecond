@@ -60,7 +60,7 @@ async fn waiting(kit: &Kit) -> Vec<(String, String)> {
 #[tokio::test]
 async fn new_messages_gather_for_the_batch_unless_one_cant_wait() {
     let kit = Kit::new().await;
-    let news = kit.app.state.messaging().news().clone();
+    let news = kit.app.state.messaging().unwrap().news().clone();
 
     // The first look reads the last six hours: older than the batch, so they go now.
     ann_writes(&kit, &[("see you at lunch", false, 30)]);
@@ -120,7 +120,7 @@ async fn new_messages_gather_for_the_batch_unless_one_cant_wait() {
 #[tokio::test]
 async fn someone_marked_important_wakes_at_once_and_a_loop_may_be_answered() {
     let kit = Kit::new().await;
-    let news = kit.app.state.messaging().news().clone();
+    let news = kit.app.state.messaging().unwrap().news().clone();
     quiet(&kit);
     news.tick().await;
     kit.app
@@ -164,7 +164,7 @@ async fn someone_marked_important_wakes_at_once_and_a_loop_may_be_answered() {
 #[tokio::test]
 async fn the_mac_not_answering_keeps_its_mark_and_the_switch_turns_it_off() {
     let kit = Kit::new().await;
-    let news = kit.app.state.messaging().news().clone();
+    let news = kit.app.state.messaging().unwrap().news().clone();
     quiet(&kit);
     news.tick().await;
     let mark = kit.app.call_tool("context", json!({})).await;
@@ -216,7 +216,7 @@ async fn a_meeting_about_an_hour_away_gets_one_prep_task() {
             "calendar": "Home", "people": 0
         }
     ])));
-    let prep = app.state.meeting_prep().clone();
+    let prep = app.state.meeting_prep().unwrap().clone();
     assert_eq!(prep.tick().await.unwrap(), 1);
     assert_eq!(prep.tick().await.unwrap(), 0, "once per meeting");
 

@@ -460,7 +460,7 @@ async fn an_agent_answers_in_its_own_conversations_in_plain_text_and_reads_its_t
 #[tokio::test]
 async fn an_agent_keeps_its_own_facts_and_reads_its_projects() {
     let desk = AgentDesk::new(&[]).await;
-    let facts = desk.app.state.facts();
+    let facts = desk.app.state.facts().unwrap();
     // One of the owner's facts in a project, one not; the agent is scoped to the project.
     let project = desk
         .app

@@ -5,8 +5,11 @@
 pub mod digest;
 pub mod dto;
 mod hooks;
+pub mod host;
 pub mod meeting_prep;
+pub mod meeting_prep_service;
 pub mod nightly;
+pub mod nightly_service;
 pub mod report;
 mod routes;
 mod service;
@@ -15,9 +18,10 @@ mod tools;
 
 use std::any::Any;
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use futures_util::future::BoxFuture;
+use opensecond_core::Clock;
 use opensecond_plugin_sdk::{
     BeforeTurnContextHook, Capability, HookKind, HookRegistrar, MigrationMeta, OnSignalEventHook,
     OnTaskEventHook, OpenSecondPlugin, PluginContext, PluginError, PluginHealth, PluginManifest,
@@ -25,7 +29,10 @@ use opensecond_plugin_sdk::{
 };
 
 use crate::hooks::BriefingsHooks;
+pub use crate::host::{BriefingsHostError, MeetingPrepHost, NightlyHost};
 use crate::meeting_prep::PlannedMeetingPrep;
+pub use crate::meeting_prep_service::{MEETING_PREP_KEY, MeetingPrep, PrepError, TICK};
+pub use crate::nightly_service::{AT, NIGHTLY_ON_KEY, Night, NightlyError, NightlyService, WEEKLY};
 use crate::report::ReportTracker;
 use crate::service::BriefingsService;
 pub use crate::service::MeetingPrepDispatchGuard;
@@ -108,6 +115,8 @@ const MIGRATION_0001: &str = include_str!("../migrations/0001_briefings_tables.s
 #[derive(Clone, Debug, Default)]
 pub struct BriefingsPlugin {
     service: BriefingsService,
+    meeting_prep: Arc<OnceLock<MeetingPrep>>,
+    nightly: Arc<OnceLock<NightlyService>>,
 }
 
 impl BriefingsPlugin {
@@ -116,7 +125,47 @@ impl BriefingsPlugin {
     pub fn new() -> Self {
         Self {
             service: BriefingsService::new(),
+            meeting_prep: Arc::new(OnceLock::new()),
+            nightly: Arc::new(OnceLock::new()),
         }
+    }
+
+    /// Constructs and binds a [`MeetingPrep`] service linked to this plugin.
+    #[must_use]
+    pub fn build_meeting_prep(
+        &self,
+        host: Arc<dyn MeetingPrepHost>,
+        clock: Arc<dyn Clock>,
+    ) -> MeetingPrep {
+        let mp = MeetingPrep::new(host, clock).with_briefings_service(self.service.clone());
+        drop(self.meeting_prep.set(mp.clone()));
+        mp
+    }
+
+    /// Returns the bound [`MeetingPrep`] service, if available.
+    #[must_use]
+    pub fn meeting_prep(&self) -> Option<&MeetingPrep> {
+        self.meeting_prep.get()
+    }
+
+    /// Constructs and binds a [`NightlyService`] linked to this plugin.
+    #[must_use]
+    pub fn build_nightly(
+        &self,
+        host: Arc<dyn NightlyHost>,
+        clock: Arc<dyn Clock>,
+        zone: jiff::tz::TimeZone,
+    ) -> NightlyService {
+        let nightly =
+            NightlyService::new(host, clock, zone).with_briefings_service(self.service.clone());
+        drop(self.nightly.set(nightly.clone()));
+        nightly
+    }
+
+    /// Returns the bound [`NightlyService`], if available.
+    #[must_use]
+    pub fn nightly(&self) -> Option<&NightlyService> {
+        self.nightly.get()
     }
 
     /// Returns `true` after [`OpenSecondPlugin::init`] has succeeded.

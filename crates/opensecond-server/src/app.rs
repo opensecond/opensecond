@@ -1,7 +1,7 @@
 //! The app: its state (the services, wired once) and the router with its middleware.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use axum::Router;
@@ -93,7 +93,7 @@ use crate::services::pools::{LivePools, PoolParts, PoolService};
 use crate::services::presence::Presence;
 use crate::services::push::live_activity::LiveActivityService;
 use crate::services::push::{PushSenders, PushService};
-use crate::services::recall::{Embedder, NoEmbedder, RecallParts, RecallService};
+use crate::services::recall::{Embedder, NoEmbedder};
 use crate::services::report::ReportLog;
 use crate::services::rooms::RoomsService;
 use crate::services::routines::RoutineService;
@@ -139,110 +139,209 @@ pub struct AppState {
 }
 
 #[derive(Debug)]
-pub(crate) struct Inner {
+pub(crate) struct KernelCore {
+    clock: Arc<dyn Clock>,
+    stopping: CancellationToken,
+    lag: LoopMonitor,
+    kernel_events: opensecond_plugin_sdk::KernelEventPublisher,
+    activity: ActivityLog,
+    backups: BackupService,
+    builds: BuildService,
+    hosting: crate::config::HostingConfig,
+    public_url: String,
+    /// The base of the server's MCP URLs, as this machine's agent sessions reach it.
+    local_url: String,
+    has_relay: bool,
+}
+
+#[derive(Debug)]
+pub(crate) struct AuthKernel {
     auth: AuthService,
     pairing: PairingService,
+    auth_mode: AuthMode,
+    report_log: ReportLog,
+    secret_links: SecretLinkService,
+    machine: Option<Arc<Machine>>,
+    pairing_routes: Vec<String>,
+    direct_scheme: Scheme,
+    sealed: crate::sealed::SealedState,
+    setup: SetupService,
+    program_key: Option<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct ChatKernel {
     state: StateService,
     talk: TalkService,
-    task_threads: TaskThreadService,
-    proposals: crate::services::proposals::ProposalService,
-    nodes: NodeService,
-    /// Multi-agent turns between the Agents of a Scope (ADR 0045).
-    agent_turns: crate::services::agent_turns::AgentTurns,
-    threads: ThreadService,
-    live: LiveHub,
-    presence: Presence,
-    report_log: ReportLog,
-    display: DisplayService,
-    theme: ThemeService,
-    waitlist: crate::services::waitlist::WaitlistService,
-    ember_name: EmberNameService,
-    agent_permissions: AgentPermissionsService,
-    ember_models: crate::services::ember_model::EmberModels,
-    room_targets: crate::services::room_target::RoomTargetService,
-    pools: PoolService,
-    agent_account_ids: Vec<String>,
-    room_notifications: crate::services::room_notifications::RoomNotificationService,
-    room_context: crate::services::room_context::RoomContextService,
-    execution_tokens: ExecutionTokenRegistry,
-    execution_gate: ExecutionGateService,
-    budget_ledger: crate::services::budget_ledger::BudgetLedgerService,
-    delegation: crate::services::delegation::DelegationService,
-    kernel_events: opensecond_plugin_sdk::KernelEventPublisher,
+    rooms: RoomsService,
     history: HistoryService,
     messages: MessageStore,
     message_traces: MessageTraceStore,
     pinned_messages: PinnedMessageStore,
     uploads: UploadService,
-    lag: LoopMonitor,
+    live: LiveHub,
+    presence: Presence,
     push: PushService,
     live_activities: LiveActivityService,
-    secret_links: SecretLinkService,
-    clock: Arc<dyn Clock>,
-    auth_mode: AuthMode,
-    stopping: CancellationToken,
-    mac: MacService,
-    backups: BackupService,
-    builds: BuildService,
-    activity: ActivityLog,
-    plan: PlanService,
+    room_notifications: crate::services::room_notifications::RoomNotificationService,
+    room_context: crate::services::room_context::RoomContextService,
+    room_targets: crate::services::room_target::RoomTargetService,
+    display: DisplayService,
+    intake_privacy: crate::services::intake_privacy::IntakePrivacyService,
+}
+
+#[derive(Debug)]
+pub(crate) struct ThreadWorkKernel {
     tasks: TaskService,
+    task_threads: TaskThreadService,
+    proposals: crate::services::proposals::ProposalService,
+    nodes: NodeService,
+    threads: ThreadService,
+    plan: PlanService,
     scheduled: ScheduledService,
-    program_key: Option<String>,
-    rooms: RoomsService,
-    routines: RoutineService,
+    delegation: crate::services::delegation::DelegationService,
     wake: WakeService,
-    meeting_prep: crate::services::meeting_prep::MeetingPrep,
-    facts: FactService,
-    notes: NoteService,
-    learning: LearningService,
-    recall: RecallService,
-    nightly: crate::services::nightly::NightlyService,
     context: ContextService,
+    /// Tasks carry plans.
+    task_plans: bool,
+}
+
+#[derive(Debug)]
+pub(crate) struct AgentKernel {
+    agents: AgentService,
+    /// Multi-agent turns between the Agents of a Scope (ADR 0045).
+    agent_turns: crate::services::agent_turns::AgentTurns,
+    agent_conversations: AgentConversations,
+    agent_permissions: AgentPermissionsService,
+    agent_account_ids: Vec<String>,
+    agent_provider: AgentProviderService,
+    providers: crate::services::providers::ProviderService,
+    pools: PoolService,
+    compute: ComputeService,
+    ember_name: EmberNameService,
+    ember_models: crate::services::ember_model::EmberModels,
+    ember_lite: crate::services::ember_lite::EmberLite,
+    builtin_ai: crate::services::builtin_ai::BuiltinAi,
+    guard: Guard,
+    approvals: ApprovalService,
+    waitlist: crate::services::waitlist::WaitlistService,
+}
+
+#[derive(Debug)]
+pub(crate) struct ExecutionKernel {
+    execution_tokens: ExecutionTokenRegistry,
+    execution_gate: ExecutionGateService,
+    budget_ledger: crate::services::budget_ledger::BudgetLedgerService,
+    workers: WorkerService,
+    worker_sessions: Arc<dyn WorkerSessions>,
+    assistant_tasks: Arc<dyn AssistantTasks>,
+    huts: Arc<crate::services::hut_turns::HutAssistant>,
+}
+
+#[derive(Debug)]
+pub(crate) struct RunnerKernel {
     runners: RunnerService,
     engine_setup: crate::services::engine_setup::EngineSetupService,
     runner_pairing: RunnerPairingService,
     runner_links: RunnerLinks,
-    huts: Arc<crate::services::hut_turns::HutAssistant>,
+    runner_mcp: Option<PathBuf>,
     machines: MachineService,
     accounts: AccountService,
     transfer: TransferService,
-    runner_mcp: Option<PathBuf>,
-    /// The base of the server's MCP URLs, as this machine's agent sessions reach it.
-    local_url: String,
-    /// Tasks carry plans.
-    task_plans: bool,
-    worker_sessions: Arc<dyn WorkerSessions>,
-    assistant_tasks: Arc<dyn AssistantTasks>,
     jobs: JobService,
     switches: SwitchService,
     environments: EnvironmentService,
-    personal: PersonalServices,
-    messaging: Messaging,
-    guard: Guard,
-    workers: WorkerService,
-    browser: BrowserService,
-    hands: HandsService,
-    dark: DarkService,
-    family: FamilyService,
-    machine: Option<Arc<Machine>>,
-    pairing_routes: Vec<String>,
-    direct_scheme: Scheme,
-    setup: SetupService,
-    agent_provider: AgentProviderService,
-    providers: crate::services::providers::ProviderService,
-    compute: ComputeService,
-    agents: AgentService,
-    approvals: ApprovalService,
-    agent_conversations: AgentConversations,
-    sealed: crate::sealed::SealedState,
+}
+
+#[derive(Debug)]
+pub(crate) struct Inner {
+    core: KernelCore,
+    auth: AuthKernel,
+    chat: ChatKernel,
+    threads: ThreadWorkKernel,
+    agents: AgentKernel,
+    execution: ExecutionKernel,
+    runners: RunnerKernel,
     plugins: PluginRegistry,
-    ember_lite: crate::services::ember_lite::EmberLite,
-    builtin_ai: crate::services::builtin_ai::BuiltinAi,
-    intake_privacy: crate::services::intake_privacy::IntakePrivacyService,
-    hosting: crate::config::HostingConfig,
-    public_url: String,
-    has_relay: bool,
+}
+
+#[derive(Clone, Debug)]
+struct KernelMemoryExportNotes(NoteService);
+
+impl opensecond_plugin_memory::MemoryExportNotesReader for KernelMemoryExportNotes {
+    fn list_notes_json(
+        &self,
+    ) -> futures_util::future::BoxFuture<
+        '_,
+        Result<Vec<serde_json::Value>, opensecond_plugin_memory::MemoryStorageError>,
+    > {
+        Box::pin(async move {
+            let notes = self
+                .0
+                .list(None, None)
+                .await
+                .map_err(|err| opensecond_plugin_memory::MemoryStorageError(err.to_string()))?;
+            notes
+                .into_iter()
+                .map(|note| {
+                    serde_json::to_value(crate::services::notes::note_to_api(note)).map_err(|err| {
+                        opensecond_plugin_memory::MemoryStorageError(err.to_string())
+                    })
+                })
+                .collect()
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct KernelMemoryToolHost {
+    inner: Arc<OnceLock<Weak<Inner>>>,
+}
+
+impl KernelMemoryToolHost {
+    fn bind(&self, inner: Weak<Inner>) {
+        drop(self.inner.set(inner));
+    }
+
+    fn app(&self) -> Option<AppState> {
+        self.inner
+            .get()
+            .and_then(Weak::upgrade)
+            .map(AppState::from_inner)
+    }
+}
+
+impl opensecond_plugin_memory::MemoryToolHost for KernelMemoryToolHost {
+    fn room_space(
+        &self,
+        room: opensecond_core::RoomId,
+    ) -> futures_util::future::BoxFuture<'_, opensecond_core::SpaceId> {
+        Box::pin(async move {
+            let Some(app) = self.app() else {
+                return opensecond_core::SpaceId::PERSONAL;
+            };
+            let Some(connections) = app.connections() else {
+                return opensecond_core::SpaceId::PERSONAL;
+            };
+            connections
+                .scope_meta(room)
+                .await
+                .ok()
+                .flatten()
+                .map_or(opensecond_core::SpaceId::PERSONAL, |meta| meta.space)
+        })
+    }
+
+    fn turn_start(
+        &self,
+        room: opensecond_core::RoomId,
+    ) -> Option<opensecond_plugin_memory::MemoryTurnStart> {
+        let start = self.app()?.talk().started(room)?;
+        Some(opensecond_plugin_memory::MemoryTurnStart {
+            by_owner: start.by_owner,
+            message: start.message,
+        })
+    }
 }
 
 /// What the services are built from, besides the database: the dependencies a test swaps.
@@ -649,8 +748,6 @@ impl AppState {
             judge: guard.judge,
             remotes: guard.remotes,
         });
-        let personal =
-            PersonalServices::new(db, &tasks, &activity, &clock, &random, &mac, personal);
         let auth = AuthService::new(db.sessions(), Arc::clone(&clock), Arc::clone(&random));
         let pairing = PairingService::new(db.pairing(), Arc::clone(&clock), Arc::clone(&random));
         let sealed = crate::sealed::SealedState::new(db.device_keys());
@@ -711,6 +808,18 @@ impl AppState {
             live.clone(),
             Arc::clone(&clock),
             registered_plugins,
+        );
+        let personal = PersonalServices::new(
+            db,
+            &tasks,
+            &activity,
+            &clock,
+            &random,
+            &mac,
+            personal,
+            plugins.plugin_as::<opensecond_plugin_health::HealthPlugin>(
+                opensecond_plugin_health::HEALTH_PLUGIN_ID,
+            ),
         );
         let kernel_events = plugins
             .events()
@@ -847,16 +956,12 @@ impl AppState {
                 opensecond_plugin_memory::MEMORY_PLUGIN_ID,
             )
             .cloned();
-        let learning = LearningService::new(
+        let learning = crate::services::learning::build_learning_service(
             db.corrections(),
             db.settings(),
             db.conversation(),
             Arc::clone(&clock),
         );
-        let learning = match memory_plugin.clone() {
-            Some(plugin) => learning.with_memory(plugin),
-            None => learning,
-        };
         let assistant_weak = Arc::downgrade(&assistant);
         let node_service = NodeService::new(db, Arc::clone(&clock));
         tasks.use_nodes(node_service.clone());
@@ -940,24 +1045,16 @@ impl AppState {
             db.tasks(),
         )));
         let scheduled = ScheduledService::new(schedule, db.tasks());
-        let facts = FactService::new(
+        let facts = crate::services::facts::build_fact_service(
             FactService::folder_beside(db.path()),
             Arc::clone(&clock),
             db.events(),
+            memory_plugin.as_ref(),
         );
-        let facts = match memory_plugin.clone() {
-            Some(plugin) => facts.with_memory(plugin),
-            None => facts,
-        };
         plugins.use_time_zone(zone.clone());
         plugins.use_calendar_reader(Arc::new(crate::plugins::KernelCalendarReader::new(
             personal.calendar.clone(),
         )));
-        if let Some(plugin) = plugins.plugin_as::<opensecond_plugin_health::HealthPlugin>(
-            opensecond_plugin_health::HEALTH_PLUGIN_ID,
-        ) {
-            personal.health_data.use_plugin(plugin.clone());
-        }
         plugins.use_health_reader(Arc::new(crate::plugins::KernelHealthReader::new(
             personal.health_data.clone(),
         )));
@@ -967,40 +1064,45 @@ impl AppState {
                 opensecond_plugin_briefings::BRIEFINGS_PLUGIN_ID,
             )
             .cloned();
-        let recall = RecallService::new(RecallParts {
-            store: db.recall(),
-            conversation: db.conversation(),
-            notes: db.notes(),
-            facts: facts.clone(),
-            tasks: db.tasks(),
-            voice: db.voice_notes(),
-            embedder,
-            transcripts,
-            zone: zone.clone(),
-        })
-        .with_clock(Arc::clone(&clock))
-        .with_scopes(db.scopes());
-        let recall = match memory_plugin.clone() {
-            Some(plugin) => recall.with_memory(plugin),
-            None => recall,
-        };
+        let recall = crate::services::recall::build_recall_service(
+            crate::services::recall::KernelRecallParts {
+                store: db.recall(),
+                conversation: db.conversation(),
+                notes: db.notes(),
+                facts: facts.clone(),
+                tasks: db.tasks(),
+                voice: db.voice_notes(),
+                scopes: Some(db.scopes()),
+                embedder,
+                transcripts,
+                zone: zone.clone(),
+            },
+            Some(Arc::clone(&clock)),
+            memory_plugin.as_ref(),
+        );
+        let memory_tool_host = Arc::new(KernelMemoryToolHost::default());
+        if let Some(plugin) = memory_plugin.as_ref() {
+            plugin.bind_runtime(opensecond_plugin_memory::MemoryRuntime {
+                facts: facts.clone(),
+                learning: learning.clone(),
+                recall: recall.clone(),
+                export_notes: Arc::new(KernelMemoryExportNotes(notes.clone())),
+                tool_host: Arc::clone(&memory_tool_host) as _,
+            });
+        }
         plugins.use_memory_reader(Arc::new(
             crate::plugins::KernelMemoryReader::new(learning.clone(), facts.clone())
                 .with_recall(recall.clone())
                 .with_projects(db.projects()),
         ));
-        let profile = crate::services::profile::ProfileService::new(
+        let profile = crate::services::profile::build_profile_service(
             facts.clone(),
             db.projects(),
             Arc::clone(&clock),
             zone.clone(),
         );
-        let profile = match memory_plugin {
-            Some(plugin) => profile.with_memory(plugin),
-            None => profile,
-        };
-        let nightly =
-            crate::services::nightly::NightlyService::new(crate::services::nightly::NightlyParts {
+        drop(crate::services::nightly::build_nightly_service(
+            crate::services::nightly::NightlyParts {
                 settings: db.settings(),
                 learning: learning.clone(),
                 facts: facts.clone(),
@@ -1008,11 +1110,9 @@ impl AppState {
                 talk: talk.clone(),
                 clock: Arc::clone(&clock),
                 zone,
-            });
-        let nightly = match briefings.clone() {
-            Some(plugin) => nightly.with_briefings(plugin),
-            None => nightly,
-        };
+            },
+            briefings.as_ref(),
+        ));
         let context = ContextService::new(db.settings(), Arc::clone(&clock));
         let RunnerArea {
             transfer,
@@ -1417,6 +1517,9 @@ impl AppState {
         });
         guard.use_messaging(messaging.clone());
         crate::services::messaging::attach_hooks(&messaging, plugins.hooks().clone());
+        let dark_plugin = plugins.plugin_as::<opensecond_plugin_dark::DarkPlugin>(
+            opensecond_plugin_dark::DARK_PLUGIN_ID,
+        );
         let (dark, family) = side_apps(
             db,
             &clock,
@@ -1427,15 +1530,9 @@ impl AppState {
                 family_directory,
                 room_reminders,
             },
+            dark_plugin,
         );
-        if let Some(plugin) = plugins
-            .plugin_as::<opensecond_plugin_dark::DarkPlugin>(opensecond_plugin_dark::DARK_PLUGIN_ID)
-        {
-            dark.use_plugin(plugin.clone());
-        }
-        plugins.use_dark_status_reader(Arc::new(crate::plugins::KernelDarkStatusReader::new(
-            dark.clone(),
-        )));
+        plugins.use_dark_status_reader(Arc::new(crate::plugins::KernelDarkStatusReader::new(dark)));
         if let Some(plugin) = plugins.plugin_as::<opensecond_plugin_calendar::CalendarPlugin>(
             opensecond_plugin_calendar::CALENDAR_PLUGIN_ID,
         ) {
@@ -1452,16 +1549,13 @@ impl AppState {
                 crate::services::voice::KernelVoiceTalkBridge::new(talk.clone()),
             ));
         }
-        let meeting_prep = crate::services::meeting_prep::MeetingPrep::new(
+        let meeting_prep = crate::services::meeting_prep::build_meeting_prep(
             personal.calendar.clone(),
             tasks.clone(),
             db.settings(),
             Arc::clone(&clock),
+            briefings.as_ref(),
         );
-        let meeting_prep = match briefings.clone() {
-            Some(plugin) => meeting_prep.with_briefings(plugin),
-            None => meeting_prep,
-        };
         if let Some(plugin) = plugins.plugin_as::<opensecond_plugin_routines::RoutinesPlugin>(
             opensecond_plugin_routines::ROUTINES_PLUGIN_ID,
         ) {
@@ -1567,120 +1661,120 @@ impl AppState {
             None => ReportLog::new(Arc::clone(&clock)),
         };
         let inner = Arc::new(Inner {
-            auth,
-            pairing,
-            state,
-            talk,
-            task_threads,
-            proposals,
-            nodes: node_service,
-            agent_turns,
-            threads,
-            live,
-            presence,
-            report_log,
-            display,
-            theme,
-            waitlist: crate::services::waitlist::WaitlistService::new(
-                db.settings(),
-                Arc::clone(&clock),
-            ),
-            ember_name,
-            agent_permissions,
-            ember_models,
-            room_targets,
-            pools,
-            agent_account_ids,
-            room_notifications,
-            room_context,
-            execution_tokens,
-            execution_gate,
-            budget_ledger,
-            delegation,
-            kernel_events,
-            history,
-            messages: db.messages(),
-            message_traces: db.message_traces(),
-            pinned_messages: db.pinned_messages(),
-            uploads,
-            lag: LoopMonitor::new(),
-            push,
-            live_activities,
-            secret_links,
-            clock,
-            auth_mode,
-            stopping,
-            mac: mac_service,
-            backups,
-            builds,
-            activity,
-            plan,
-            tasks,
-            scheduled,
-            program_key,
-            rooms,
-            routines,
-            meeting_prep,
-            wake,
-            facts,
-            notes,
-            learning,
-            recall,
-            nightly,
-            context,
-            engine_setup: crate::services::engine_setup::EngineSetupService::new(
-                Arc::new(runner_service.clone()),
-                builtin_ai.clone(),
-            ),
-            runners: runner_service,
-            runner_pairing,
-            runner_links,
-            huts,
-            machines,
-            accounts,
-            transfer,
-            runner_mcp,
-            local_url,
-            task_plans,
-            worker_sessions,
-            assistant_tasks,
-            jobs,
-            switches,
-            environments,
-            personal,
-            messaging,
-            guard,
-            workers,
-            browser,
-            hands,
-            dark,
-            family,
-            machine,
-            pairing_routes,
-            direct_scheme,
-            setup,
-            agent_provider,
-            providers,
-            compute,
-            agents,
-            approvals,
-            agent_conversations,
-            sealed,
+            core: KernelCore {
+                clock: Arc::clone(&clock),
+                stopping,
+                lag: LoopMonitor::new(),
+                kernel_events,
+                activity,
+                backups,
+                builds,
+                hosting,
+                public_url: state_public_url,
+                local_url,
+                has_relay,
+            },
+            auth: AuthKernel {
+                auth,
+                pairing,
+                auth_mode,
+                report_log,
+                secret_links,
+                machine,
+                pairing_routes,
+                direct_scheme,
+                sealed,
+                setup,
+                program_key,
+            },
+            chat: ChatKernel {
+                state,
+                talk,
+                rooms,
+                history,
+                messages: db.messages(),
+                message_traces: db.message_traces(),
+                pinned_messages: db.pinned_messages(),
+                uploads,
+                live,
+                presence,
+                push,
+                live_activities,
+                room_notifications,
+                room_context,
+                room_targets,
+                display,
+                intake_privacy: crate::services::intake_privacy::IntakePrivacyService::new(
+                    db.settings(),
+                    db.rooms(),
+                ),
+            },
+            threads: ThreadWorkKernel {
+                tasks,
+                task_threads,
+                proposals,
+                nodes: node_service,
+                threads,
+                plan,
+                scheduled,
+                delegation,
+                wake,
+                context,
+                task_plans,
+            },
+            agents: AgentKernel {
+                agents,
+                agent_turns,
+                agent_conversations,
+                agent_permissions,
+                agent_account_ids,
+                agent_provider,
+                providers,
+                pools,
+                compute,
+                ember_name,
+                ember_models,
+                ember_lite,
+                builtin_ai: builtin_ai.clone(),
+                guard,
+                approvals,
+                waitlist: crate::services::waitlist::WaitlistService::new(
+                    db.settings(),
+                    Arc::clone(&clock),
+                ),
+            },
+            execution: ExecutionKernel {
+                execution_tokens,
+                execution_gate,
+                budget_ledger,
+                workers,
+                worker_sessions,
+                assistant_tasks,
+                huts,
+            },
+            runners: RunnerKernel {
+                engine_setup: crate::services::engine_setup::EngineSetupService::new(
+                    Arc::new(runner_service.clone()),
+                    builtin_ai.clone(),
+                ),
+                runners: runner_service,
+                runner_pairing,
+                runner_links,
+                runner_mcp,
+                machines,
+                accounts,
+                transfer,
+                jobs,
+                switches,
+                environments,
+            },
             plugins,
-            ember_lite,
-            builtin_ai,
-            intake_privacy: crate::services::intake_privacy::IntakePrivacyService::new(
-                db.settings(),
-                db.rooms(),
-            ),
-            hosting,
-            public_url: state_public_url,
-            has_relay,
         });
         readiness_reader.bind(Arc::downgrade(&inner));
         onboarding_host.bind(Arc::downgrade(&inner));
         connections_host.bind(Arc::downgrade(&inner));
         workspace_transfer_hooks.bind(Arc::downgrade(&inner));
+        memory_tool_host.bind(Arc::downgrade(&inner));
         Self { inner }
     }
 
@@ -1691,25 +1785,25 @@ impl AppState {
     /// Configured hosting settings for onboarding `hosting_choices`.
     #[must_use]
     pub fn hosting(&self) -> &crate::config::HostingConfig {
-        &self.inner.hosting
+        &self.inner.core.hosting
     }
 
     /// Base public URL configured on this server.
     #[must_use]
     pub fn public_url(&self) -> &str {
-        &self.inner.public_url
+        &self.inner.core.public_url
     }
 
     /// Whether this server is configured with a relay uplink domain.
     #[must_use]
     pub fn has_relay(&self) -> bool {
-        self.inner.has_relay
+        self.inner.core.has_relay
     }
 
     /// Configured agent CLI account identifiers.
     #[must_use]
     pub fn agent_account_ids(&self) -> &[String] {
-        &self.inner.agent_account_ids
+        &self.inner.agents.agent_account_ids
     }
 
     /// Re-evaluates onboarding readiness and broadcasts `onboarding_changed` when a step or
@@ -1731,31 +1825,31 @@ impl AppState {
     /// Guided engine setup's jobs.
     #[must_use]
     pub fn engine_setup(&self) -> &crate::services::engine_setup::EngineSetupService {
-        &self.inner.engine_setup
+        &self.inner.runners.engine_setup
     }
 
     /// The owner's intake privacy policy: local-only chats, sources and rooms, and overrides.
     #[must_use]
     pub fn intake_privacy(&self) -> &crate::services::intake_privacy::IntakePrivacyService {
-        &self.inner.intake_privacy
+        &self.inner.chat.intake_privacy
     }
 
     /// How the built-in services run their model calls.
     #[must_use]
     pub fn builtin_ai(&self) -> &crate::services::builtin_ai::BuiltinAi {
-        &self.inner.builtin_ai
+        &self.inner.agents.builtin_ai
     }
 
     /// Ember Lite, with the sign-in the apps last forwarded (held in memory only).
     #[must_use]
     pub fn ember_lite(&self) -> &crate::services::ember_lite::EmberLite {
-        &self.inner.ember_lite
+        &self.inner.agents.ember_lite
     }
 
     /// Sealed sessions through the relay: their registry, the device keys and tickets.
     #[must_use]
     pub fn sealed(&self) -> &crate::sealed::SealedState {
-        &self.inner.sealed
+        &self.inner.auth.sealed
     }
 
     /// Microkernel plugin registry, hook bus, tool registry, and kernel event bus.
@@ -1767,13 +1861,13 @@ impl AppState {
     /// The machine's identity, when the server has one (always, when it serves).
     #[must_use]
     pub fn machine(&self) -> Option<&Machine> {
-        self.inner.machine.as_deref()
+        self.inner.auth.machine.as_deref()
     }
 
     /// The routes a pairing link names, best first.
     #[must_use]
     pub fn pairing_routes(&self) -> &[String] {
-        &self.inner.pairing_routes
+        &self.inner.auth.pairing_routes
     }
 
     /// The scheme a direct listener's requests come in with, which a probe's host is
@@ -1781,25 +1875,25 @@ impl AppState {
     /// proxy), and `http` otherwise.
     #[must_use]
     pub fn direct_scheme(&self) -> Scheme {
-        self.inner.direct_scheme
+        self.inner.auth.direct_scheme
     }
 
     /// The setup checklist the apps' onboarding walks.
     #[must_use]
     pub fn setup(&self) -> &SetupService {
-        &self.inner.setup
+        &self.inner.auth.setup
     }
 
     /// The model provider the agent runs on, as the owner saves it from the apps.
     #[must_use]
     pub fn agent_provider(&self) -> &AgentProviderService {
-        &self.inner.agent_provider
+        &self.inner.agents.agent_provider
     }
 
     /// Provider instances on every device, and changes to a runner's.
     #[must_use]
     pub fn providers(&self) -> &crate::services::providers::ProviderService {
-        &self.inner.providers
+        &self.inner.agents.providers
     }
 
     /// Connections and Spaces (ADR 0046): the composite view, the Space bindings and the gate
@@ -1817,13 +1911,13 @@ impl AppState {
     /// Unified failover pools and failover history.
     #[must_use]
     pub fn pools(&self) -> &PoolService {
-        &self.inner.pools
+        &self.inner.agents.pools
     }
 
     /// Authoritative compute routing, hysteresis health, Space grants, Agent Brains, and swarm gating.
     #[must_use]
     pub fn compute(&self) -> &ComputeService {
-        &self.inner.compute
+        &self.inner.agents.compute
     }
 
     /// Idempotently migrates legacy picker/pin settings into compute policies, Space grants, and
@@ -1833,7 +1927,7 @@ impl AppState {
     ///
     /// [`DbError`](opensecond_db::DbError) when reading or writing compute tables fails.
     pub async fn migrate_compute(&self) -> Result<(), opensecond_db::DbError> {
-        match self.inner.compute.migrate_legacy().await {
+        match self.inner.agents.compute.migrate_legacy().await {
             Ok(()) => Ok(()),
             Err(ComputeError::Database(err)) => Err(err),
             Err(other) => {
@@ -1851,221 +1945,253 @@ impl AppState {
     /// [`DbError`](opensecond_db::DbError) when reading preferences or stored pools fails.
     pub async fn seed_pools(&self) -> Result<(), opensecond_db::DbError> {
         self.inner
+            .agents
             .pools
-            .seed_from_agent_accounts(&self.inner.agent_account_ids)
+            .seed_from_agent_accounts(&self.inner.agents.agent_account_ids)
             .await
     }
 
     /// Agents, approvers and trusted requesters, as the owner configures them.
     #[must_use]
     pub fn agents(&self) -> &AgentService {
-        &self.inner.agents
+        &self.inner.agents.agents
     }
 
     /// Configured agents' conversations in their channels: inbound messages, their answers
     /// and the threads they read.
     #[must_use]
     pub fn agent_conversations(&self) -> &AgentConversations {
-        &self.inner.agent_conversations
+        &self.inner.agents.agent_conversations
     }
 
     /// Approval requests: asked for, routed, decided, used and expired.
     #[must_use]
     pub fn approvals(&self) -> &ApprovalService {
-        &self.inner.approvals
+        &self.inner.agents.approvals
     }
 
     /// The assistant's workers and ultra runs.
     #[must_use]
     pub fn workers(&self) -> &WorkerService {
-        &self.inner.workers
+        &self.inner.execution.workers
     }
 
     /// The unified SHA-256 execution token registry.
     #[must_use]
     pub fn execution_tokens(&self) -> &ExecutionTokenRegistry {
-        &self.inner.execution_tokens
+        &self.inner.execution.execution_tokens
     }
 
     /// The thin execution gate adapter enforcing kill-switch, mandatory fence, and revocation.
     #[must_use]
     pub fn execution_gate(&self) -> &ExecutionGateService {
-        &self.inner.execution_gate
+        &self.inner.execution.execution_gate
     }
 
     /// The USD LLM execution and delegation budget ledger service.
     #[must_use]
     pub fn budget_ledger(&self) -> &crate::services::budget_ledger::BudgetLedgerService {
-        &self.inner.budget_ledger
+        &self.inner.execution.budget_ledger
     }
 
     /// The formal 8-state Thread delegation engine service.
     #[must_use]
     pub fn delegation(&self) -> &crate::services::delegation::DelegationService {
-        &self.inner.delegation
+        &self.inner.threads.delegation
     }
 
     /// The kernel-scoped `PluginEvent` publisher (`plugin_id = "kernel"`).
     #[must_use]
     pub fn kernel_events(&self) -> &opensecond_plugin_sdk::KernelEventPublisher {
-        &self.inner.kernel_events
+        &self.inner.core.kernel_events
     }
 
     /// The guard rails: the owner's OKs, outward steps, Go ahead cards, the ask guard and the
     /// cards' Send it.
     #[must_use]
     pub fn guard(&self) -> &Guard {
-        &self.inner.guard
+        &self.inner.agents.guard
     }
 
-    /// The facts: the context folder.
+    /// The facts: the context folder, when the Memory plugin is registered.
     #[must_use]
-    pub fn facts(&self) -> &FactService {
-        &self.inner.facts
+    pub fn facts(&self) -> Option<&FactService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_memory::MemoryPlugin>(
+                opensecond_plugin_memory::MEMORY_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_memory::MemoryPlugin::facts)
     }
 
-    /// The quick notes and the diary.
+    /// The quick notes and the diary, when the Notes plugin is registered.
     #[must_use]
-    pub fn notes(&self) -> &NoteService {
-        &self.inner.notes
+    pub fn notes(&self) -> Option<&NoteService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_notes::NotesPlugin>(
+                opensecond_plugin_notes::NOTES_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_notes::NotesPlugin::service)
     }
 
-    /// The corrections, standing rules, trial rules and the chat log.
+    /// The corrections, standing rules, trial rules and the chat log, when the Memory plugin is
+    /// registered.
     #[must_use]
-    pub fn learning(&self) -> &LearningService {
-        &self.inner.learning
+    pub fn learning(&self) -> Option<&LearningService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_memory::MemoryPlugin>(
+                opensecond_plugin_memory::MEMORY_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_memory::MemoryPlugin::learning)
     }
 
-    /// Recall: the search over everything said.
+    /// Recall: the search over everything said, when the Memory plugin is registered.
     #[must_use]
-    pub fn recall(&self) -> &RecallService {
-        &self.inner.recall
+    pub fn recall(&self) -> Option<&opensecond_plugin_memory::RecallService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_memory::MemoryPlugin>(
+                opensecond_plugin_memory::MEMORY_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_memory::MemoryPlugin::recall)
     }
 
-    /// The nightly memory review.
+    /// The nightly memory review, when the Briefings plugin is registered.
     #[must_use]
-    pub fn nightly(&self) -> &crate::services::nightly::NightlyService {
-        &self.inner.nightly
+    pub fn nightly(&self) -> Option<&crate::services::nightly::NightlyService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_briefings::BriefingsPlugin>(
+                opensecond_plugin_briefings::BRIEFINGS_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_briefings::BriefingsPlugin::nightly)
     }
 
     /// The assistant's running awareness (its open loops and notes).
     #[must_use]
     pub fn context(&self) -> &ContextService {
-        &self.inner.context
+        &self.inner.threads.context
     }
 
     /// Device sessions.
     #[must_use]
     pub fn auth(&self) -> &AuthService {
-        &self.inner.auth
+        &self.inner.auth.auth
     }
 
     /// Pairing codes.
     #[must_use]
     pub fn pairing(&self) -> &PairingService {
-        &self.inner.pairing
+        &self.inner.auth.pairing
     }
 
     /// The app's state for a room.
     #[must_use]
     pub fn state(&self) -> &StateService {
-        &self.inner.state
+        &self.inner.chat.state
     }
 
     /// Epoch and response-cache coordinator backing `GET /api/state`.
     #[must_use]
     pub fn state_versioner(&self) -> &crate::services::state_version::StateVersioner {
-        self.inner.state.versioner()
+        self.inner.chat.state.versioner()
     }
 
     /// Saying something, and the assistant's turns.
     #[must_use]
     pub fn talk(&self) -> &TalkService {
-        &self.inner.talk
+        &self.inner.chat.talk
     }
 
     /// Coding threads and the ones the assistant follows.
     #[must_use]
     pub fn threads(&self) -> &ThreadService {
-        &self.inner.threads
+        &self.inner.threads.threads
     }
 
     /// What the assistant is doing in each room.
     #[must_use]
     pub fn live(&self) -> &LiveHub {
-        &self.inner.live
+        &self.inner.chat.live
     }
 
     /// Which rooms are on screen.
     #[must_use]
     pub fn presence(&self) -> &Presence {
-        &self.inner.presence
+        &self.inner.chat.presence
     }
 
     /// The phones' push addresses, and pushing to them.
     #[must_use]
     pub fn push(&self) -> &PushService {
-        &self.inner.push
+        &self.inner.chat.push
     }
 
     /// The live activities on the iPhones' lock screens.
     #[must_use]
     pub fn live_activities(&self) -> &LiveActivityService {
-        &self.inner.live_activities
+        &self.inner.chat.live_activities
     }
 
     /// One-time secret links.
     #[must_use]
     pub fn secret_links(&self) -> &SecretLinkService {
-        &self.inner.secret_links
+        &self.inner.auth.secret_links
     }
 
     /// Report mode's notes of requests without a session.
     #[must_use]
     pub fn report_log(&self) -> &ReportLog {
-        &self.inner.report_log
+        &self.inner.auth.report_log
     }
 
     /// What the app shows and hides.
     #[must_use]
     pub fn display(&self) -> &DisplayService {
-        &self.inner.display
+        &self.inner.chat.display
     }
 
-    /// The theme choice.
+    /// The theme choice, when the Theme plugin is registered.
     #[must_use]
-    pub fn theme(&self) -> &ThemeService {
-        &self.inner.theme
+    pub fn theme(&self) -> Option<&ThemeService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_theme::ThemePlugin>(
+                opensecond_plugin_theme::THEME_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_theme::ThemePlugin::service)
     }
 
     /// The waitlists kept on this server.
     #[must_use]
     pub fn waitlist(&self) -> &crate::services::waitlist::WaitlistService {
-        &self.inner.waitlist
+        &self.inner.agents.waitlist
     }
 
     /// What the owner calls their ember.
     #[must_use]
     pub fn ember_name(&self) -> &EmberNameService {
-        &self.inner.ember_name
+        &self.inner.agents.ember_name
     }
 
     /// The server's agent permission mode and effective CLI flags.
     #[must_use]
     pub fn agent_permissions(&self) -> &AgentPermissionsService {
-        &self.inner.agent_permissions
+        &self.inner.agents.agent_permissions
     }
 
     /// The ember's model: the default and each room's.
     #[must_use]
     pub fn ember_models(&self) -> &crate::services::ember_model::EmberModels {
-        &self.inner.ember_models
+        &self.inner.agents.ember_models
     }
 
     /// Execution targets for rooms (`Server` vs runner huts).
     #[must_use]
     pub fn room_targets(&self) -> &crate::services::room_target::RoomTargetService {
-        &self.inner.room_targets
+        &self.inner.chat.room_targets
     }
 
     /// Per-room notification preferences and live SSE change events.
@@ -2073,73 +2199,78 @@ impl AppState {
     pub fn room_notifications(
         &self,
     ) -> &crate::services::room_notifications::RoomNotificationService {
-        &self.inner.room_notifications
+        &self.inner.chat.room_notifications
     }
 
     /// Per-room conversation context window usage, visibility preference, and SSE updates.
     #[must_use]
     pub fn room_context(&self) -> &crate::services::room_context::RoomContextService {
-        &self.inner.room_context
+        &self.inner.chat.room_context
     }
 
     /// Pages of a room's chat.
     #[must_use]
     pub fn history(&self) -> &HistoryService {
-        &self.inner.history
+        &self.inner.chat.history
     }
 
     /// The rooms' messages.
     #[must_use]
     pub fn messages(&self) -> &MessageStore {
-        &self.inner.messages
+        &self.inner.chat.messages
     }
 
     /// The answers' tool traces.
     #[must_use]
     pub fn message_traces(&self) -> &MessageTraceStore {
-        &self.inner.message_traces
+        &self.inner.chat.message_traces
     }
 
     /// The rooms' pinned messages.
     #[must_use]
     pub fn pinned_messages(&self) -> &PinnedMessageStore {
-        &self.inner.pinned_messages
+        &self.inner.chat.pinned_messages
     }
 
     /// The chat's files.
     #[must_use]
     pub fn uploads(&self) -> &UploadService {
-        &self.inner.uploads
+        &self.inner.chat.uploads
     }
 
     /// How late the runtime is, and the work that held it.
     #[must_use]
     pub fn lag(&self) -> &LoopMonitor {
-        &self.inner.lag
+        &self.inner.core.lag
     }
 
     /// What time it is.
     #[must_use]
     pub fn clock(&self) -> &dyn Clock {
-        self.inner.clock.as_ref()
+        self.inner.core.clock.as_ref()
     }
 
     /// What happens to a request that needs a session and has none.
     #[must_use]
     pub fn auth_mode(&self) -> AuthMode {
-        self.inner.auth_mode
+        self.inner.auth.auth_mode
     }
 
-    /// The owner's Mac, through its helper.
+    /// The owner's Mac, through its helper, when the Hands plugin is registered.
     #[must_use]
-    pub fn mac(&self) -> &MacService {
-        &self.inner.mac
+    pub fn mac(&self) -> Option<&MacService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_hands::HandsPlugin>(
+                opensecond_plugin_hands::HANDS_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_hands::HandsPlugin::mac)
     }
 
     /// The server's backups.
     #[must_use]
     pub fn backups(&self) -> &BackupService {
-        &self.inner.backups
+        &self.inner.core.backups
     }
 
     /// Live-screen session, single-use token, and `Selkies` signaling service, when enabled.
@@ -2156,115 +2287,126 @@ impl AppState {
     /// The newest builds of the app.
     #[must_use]
     pub fn builds(&self) -> &BuildService {
-        &self.inner.builds
+        &self.inner.core.builds
     }
 
     /// The activity log.
     #[must_use]
     pub fn activity(&self) -> &ActivityLog {
-        &self.inner.activity
+        &self.inner.core.activity
     }
 
     /// The person's plan: goals, the Focus list, open loops, the concern, background jobs.
     #[must_use]
     pub fn plan(&self) -> &PlanService {
-        &self.inner.plan
+        &self.inner.threads.plan
     }
 
     /// The tasks, their projects and areas.
     #[must_use]
     pub fn tasks(&self) -> &TaskService {
-        &self.inner.tasks
+        &self.inner.threads.tasks
     }
 
     /// The Scheduled page.
     #[must_use]
     pub fn scheduled(&self) -> &ScheduledService {
-        &self.inner.scheduled
+        &self.inner.threads.scheduled
     }
 
     /// The key programs on this machine use to hand the assistant a job.
     #[must_use]
     pub fn program_key(&self) -> Option<&str> {
-        self.inner.program_key.as_deref()
+        self.inner.auth.program_key.as_deref()
     }
 
     /// The rooms as the assistant sees them: finding one, handing something to another.
     #[must_use]
     pub fn rooms(&self) -> &RoomsService {
-        &self.inner.rooms
+        &self.inner.chat.rooms
     }
 
-    /// The routines and quiet hours.
+    /// The routines and quiet hours, when the Routines plugin is registered.
     #[must_use]
-    pub fn routines(&self) -> &RoutineService {
-        &self.inner.routines
+    pub fn routines(&self) -> Option<&RoutineService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_routines::RoutinesPlugin>(
+                opensecond_plugin_routines::ROUTINES_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_routines::RoutinesPlugin::service)
     }
 
     /// The wake rule: the switch, check-ins, watches and events.
     #[must_use]
     pub fn wake(&self) -> &WakeService {
-        &self.inner.wake
+        &self.inner.threads.wake
     }
 
-    /// Meeting prep: a task to prepare the owner before each meeting.
+    /// Meeting prep: a task to prepare the owner before each meeting, when the Briefings plugin
+    /// is registered.
     #[must_use]
-    pub fn meeting_prep(&self) -> &crate::services::meeting_prep::MeetingPrep {
-        &self.inner.meeting_prep
+    pub fn meeting_prep(&self) -> Option<&crate::services::meeting_prep::MeetingPrep> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_briefings::BriefingsPlugin>(
+                opensecond_plugin_briefings::BRIEFINGS_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_briefings::BriefingsPlugin::meeting_prep)
     }
 
     /// The runners' sessions.
     #[must_use]
     pub fn runners(&self) -> &RunnerService {
-        &self.inner.runners
+        &self.inner.runners.runners
     }
 
     /// Pairing runners at run time, and the list of every runner the server knows.
     #[must_use]
     pub fn runner_pairing(&self) -> &RunnerPairingService {
-        &self.inner.runner_pairing
+        &self.inner.runners.runner_pairing
     }
 
     /// The runners' own connections to the server, for runners it can't call.
     #[must_use]
     pub fn runner_links(&self) -> &RunnerLinks {
-        &self.inner.runner_links
+        &self.inner.runners.runner_links
     }
 
     /// Runs room turns on pinned runner huts.
     #[must_use]
     pub fn huts(&self) -> &Arc<crate::services::hut_turns::HutAssistant> {
-        &self.inner.huts
+        &self.inner.execution.huts
     }
 
     /// The runner machines' samples and states.
     #[must_use]
     pub fn machines(&self) -> &MachineService {
-        &self.inner.machines
+        &self.inner.runners.machines
     }
 
     /// The assistant's accounts.
     #[must_use]
     pub fn accounts(&self) -> &AccountService {
-        &self.inner.accounts
+        &self.inner.runners.accounts
     }
 
     /// Files to and from the runners' machines.
     #[must_use]
     pub fn transfer(&self) -> &TransferService {
-        &self.inner.transfer
+        &self.inner.runners.transfer
     }
 
     /// The assistant's workers, as the sessions `w-<task>` show them.
     #[must_use]
     pub fn worker_sessions(&self) -> &dyn WorkerSessions {
-        self.inner.worker_sessions.as_ref()
+        self.inner.execution.worker_sessions.as_ref()
     }
 
     /// Slack-style task threads, branching, session promotion, and steering.
     #[must_use]
     pub fn task_threads(&self) -> &TaskThreadService {
-        &self.inner.task_threads
+        &self.inner.threads.task_threads
     }
 
     /// Canonical unified Thread HTTP service (`/api/threads/*`).
@@ -2276,146 +2418,202 @@ impl AppState {
     /// The tasks the assistant proposed in the chat: starting and setting them aside.
     #[must_use]
     pub fn proposals(&self) -> &crate::services::proposals::ProposalService {
-        &self.inner.proposals
+        &self.inner.threads.proposals
     }
 
     /// Node cards, sideways links, permissioned node reads, context assembly, and roll-ups.
     #[must_use]
     pub fn nodes(&self) -> &NodeService {
-        &self.inner.nodes
+        &self.inner.threads.nodes
     }
 
     /// Multi-agent turns between the Agents of a Scope, and the Scopes' rosters (ADR 0045).
     #[must_use]
     pub fn agent_turns(&self) -> &crate::services::agent_turns::AgentTurns {
-        &self.inner.agent_turns
+        &self.inner.agents.agent_turns
     }
 
     /// What the Scope routes do: Channels, rosters, stars and external connections.
     #[must_use]
     pub fn scope_routes(&self) -> crate::services::scopes::ScopeRoutes {
         crate::services::scopes::ScopeRoutes::new(
-            self.inner.agent_turns.clone(),
+            self.inner.agents.agent_turns.clone(),
             self.rooms().store().clone(),
-            Arc::clone(&self.inner.clock),
+            Arc::clone(&self.inner.core.clock),
         )
     }
 
     /// The MCP servers and skills switches.
     #[must_use]
     pub fn switches(&self) -> &SwitchService {
-        &self.inner.switches
+        &self.inner.runners.switches
     }
 
     /// The Environments page.
     #[must_use]
     pub fn environments(&self) -> &EnvironmentService {
-        &self.inner.environments
+        &self.inner.runners.environments
     }
 
     /// The background jobs on the runners' machines.
     #[must_use]
     pub fn jobs(&self) -> &JobService {
-        &self.inner.jobs
+        &self.inner.runners.jobs
     }
 
     /// The assistant's own background tasks.
     #[must_use]
     pub fn assistant_tasks(&self) -> &dyn AssistantTasks {
-        self.inner.assistant_tasks.as_ref()
+        self.inner.execution.assistant_tasks.as_ref()
     }
 
     /// Whether tasks carry plans (`--task-plans`): their fields, the plan tools and the
     /// briefs' words about them are there only then.
     #[must_use]
     pub fn task_plans(&self) -> bool {
-        self.inner.task_plans
+        self.inner.threads.task_plans
     }
 
     /// The file of MCP servers the runners' sessions get too, when one is set.
     #[must_use]
     pub fn runner_mcp(&self) -> Option<&Path> {
-        self.inner.runner_mcp.as_deref()
+        self.inner.runners.runner_mcp.as_deref()
     }
 
     /// The URL of the server's MCP endpoint at `path`, as this machine's agent sessions reach
     /// it.
     #[must_use]
     pub fn mcp_url(&self, path: &str) -> String {
-        format!("{}{path}", self.inner.local_url)
+        format!("{}{path}", self.inner.core.local_url)
     }
 
-    /// The owner's calendar and reminders.
+    /// The owner's calendar and reminders, when the Calendar plugin is registered.
     #[must_use]
-    pub fn calendar(&self) -> &CalendarService {
-        &self.inner.personal.calendar
+    pub fn calendar(&self) -> Option<&CalendarService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_calendar::CalendarPlugin>(
+                opensecond_plugin_calendar::CALENDAR_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_calendar::CalendarPlugin::service)
     }
 
-    /// Recorded and shared calls, and their transcripts.
+    /// Recorded and shared calls, and their transcripts, when the Calls plugin is registered.
     #[must_use]
-    pub fn calls(&self) -> &CallService {
-        &self.inner.personal.calls
+    pub fn calls(&self) -> Option<&CallService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_calls::CallsPlugin>(
+                opensecond_plugin_calls::CALLS_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_calls::CallsPlugin::calls)
     }
 
-    /// Calls being recorded: their live transcript and copilot.
+    /// Calls being recorded: their live transcript and copilot, when the Calls plugin is
+    /// registered.
     #[must_use]
-    pub fn live_calls(&self) -> &LiveCallService {
-        &self.inner.personal.live_calls
+    pub fn live_calls(&self) -> Option<&LiveCallService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_calls::CallsPlugin>(
+                opensecond_plugin_calls::CALLS_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_calls::CallsPlugin::live_calls)
     }
 
-    /// Voice calls and dictation.
+    /// Voice calls and dictation, when the Voice plugin is registered.
     #[must_use]
-    pub fn voice(&self) -> &VoiceService {
-        &self.inner.personal.voice
+    pub fn voice(&self) -> Option<&VoiceService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_voice::VoicePlugin>(
+                opensecond_plugin_voice::VOICE_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_voice::VoicePlugin::service)
     }
 
-    /// The owner's health and screen time.
+    /// The owner's health and screen time, when the Health plugin is registered.
     #[must_use]
-    pub fn health_data(&self) -> &HealthDataService {
-        &self.inner.personal.health_data
+    pub fn health_data(&self) -> Option<&HealthDataService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_health::HealthPlugin>(
+                opensecond_plugin_health::HEALTH_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_health::HealthPlugin::data_service)
     }
 
-    /// The owner's messages from outside the app, and the assistant's own WhatsApp number.
+    /// The owner's messages from outside the app, and the assistant's own WhatsApp number, when
+    /// the Messaging plugin is registered.
     #[must_use]
-    pub fn messaging(&self) -> &Messaging {
-        &self.inner.messaging
+    pub fn messaging(&self) -> Option<&Messaging> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_messaging::MessagingPlugin>(
+                opensecond_plugin_messaging::MESSAGING_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_messaging::MessagingPlugin::service)
     }
 
-    /// The browser the assistant drives.
+    /// The browser the assistant drives, when the Hands plugin is registered.
     #[must_use]
-    pub fn browser(&self) -> &BrowserService {
-        &self.inner.browser
+    pub fn browser(&self) -> Option<&BrowserService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_hands::HandsPlugin>(
+                opensecond_plugin_hands::HANDS_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_hands::HandsPlugin::browser)
     }
 
-    /// The assistant's Mac tools, through the Mac helper.
+    /// The assistant's Mac tools, through the Mac helper, when the Hands plugin is registered.
     #[must_use]
-    pub fn hands(&self) -> &HandsService {
-        &self.inner.hands
+    pub fn hands(&self) -> Option<&HandsService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_hands::HandsPlugin>(
+                opensecond_plugin_hands::HANDS_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_hands::HandsPlugin::hands)
     }
 
-    /// The owner's Chrome profiles with the browser extension.
+    /// The owner's Chrome profiles with the browser extension, when the Hands plugin is
+    /// registered.
     #[must_use]
-    pub fn chrome(&self) -> &ChromeService {
-        self.inner.browser.chrome()
+    pub fn chrome(&self) -> Option<&ChromeService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_hands::HandsPlugin>(
+                opensecond_plugin_hands::HANDS_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_hands::HandsPlugin::chrome)
     }
 
-    /// Family members' rooms, theme and phones.
+    /// Family members' rooms, theme and phones, when the Family plugin is registered.
     #[must_use]
-    pub fn family(&self) -> &FamilyService {
-        &self.inner.family
+    pub fn family(&self) -> Option<&FamilyService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_family::FamilyPlugin>(
+                opensecond_plugin_family::FAMILY_PLUGIN_ID,
+            )
+            .and_then(opensecond_plugin_family::FamilyPlugin::service)
     }
 
-    /// The off-the-record room.
+    /// The off-the-record room, when the Dark plugin is registered.
     #[must_use]
-    pub fn dark(&self) -> &DarkService {
-        &self.inner.dark
+    pub fn dark(&self) -> Option<&DarkService> {
+        self.inner
+            .plugins
+            .plugin_as::<opensecond_plugin_dark::DarkPlugin>(opensecond_plugin_dark::DARK_PLUGIN_ID)
+            .and_then(opensecond_plugin_dark::DarkPlugin::service)
     }
 
     /// Cancelled when the server starts shutting down, so long-lived responses (live streams)
     /// can end instead of holding the shutdown up.
     #[must_use]
     pub fn stopping(&self) -> &CancellationToken {
-        &self.inner.stopping
+        &self.inner.core.stopping
     }
 }
 
@@ -2669,9 +2867,16 @@ fn side_apps(
     stopping: &CancellationToken,
     theme: &ThemeService,
     parts: SideParts,
+    dark_plugin: Option<&opensecond_plugin_dark::DarkPlugin>,
 ) -> (DarkService, FamilyService) {
     let folder = db.path().parent().unwrap_or_else(|| Path::new(""));
-    let dark = DarkService::new(folder, Arc::clone(clock), parts.dark, stopping.clone());
+    let dark = crate::services::dark::build_dark_service(
+        folder,
+        Arc::clone(clock),
+        parts.dark,
+        stopping.clone(),
+        dark_plugin,
+    );
     let family = crate::services::family::build_family_service(
         db.family(),
         Arc::clone(clock),

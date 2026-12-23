@@ -476,7 +476,7 @@ async fn send_file_refuses_what_a_runner_is_never_sent() {
 #[tokio::test]
 async fn set_routines_replaces_the_routines_and_the_quiet_hours() {
     let app = TestApp::new().await;
-    let routines = app.state.routines();
+    let routines = app.state.routines().unwrap();
     let defaults = routines.routines().await.unwrap();
     assert!(defaults[0].what.starts_with("Morning brief"));
     let saved = app
@@ -509,7 +509,7 @@ async fn set_routines_replaces_the_routines_and_the_quiet_hours() {
 #[tokio::test]
 async fn set_routines_keeps_a_weekly_routine_on_its_day() {
     let app = TestApp::new().await;
-    let routines = app.state.routines();
+    let routines = app.state.routines().unwrap();
     let saved = app
         .call_tool(
             "set_routines",

@@ -113,6 +113,10 @@ impl MessagingPluginState {
         self.inner.messaging.get().cloned()
     }
 
+    pub(crate) fn messaging_ref(&self) -> Option<&Messaging> {
+        self.inner.messaging.get()
+    }
+
     pub(crate) fn connections(&self) -> Arc<dyn MessagingConnectionHost> {
         self.inner
             .connections
@@ -167,6 +171,12 @@ impl MessagingPlugin {
         connections: Arc<dyn MessagingConnectionHost>,
     ) {
         self.state.bind_services(messaging, connections);
+    }
+
+    /// Returns the bound [`Messaging`] service, if available.
+    #[must_use]
+    pub fn service(&self) -> Option<&Messaging> {
+        self.state.messaging_ref()
     }
 }
 

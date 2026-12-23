@@ -219,7 +219,12 @@ async fn a_voice_request_while_the_server_stops_is_kept_for_after_the_restart() 
 async fn a_voice_call_s_follow_up_wakes_main_by_the_wake_rule() {
     let fakes = Fakes::default();
     let app = TestApp::with_fakes(&fakes).await;
-    app.state.routines().set(Some(&[]), None).await.unwrap();
+    app.state
+        .routines()
+        .unwrap()
+        .set(Some(&[]), None)
+        .await
+        .unwrap();
     app.assistant.answers(&[], Some("NO_REPLY"));
     let session = app.sign_in().await;
     let done = app

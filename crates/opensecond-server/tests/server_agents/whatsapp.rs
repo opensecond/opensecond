@@ -50,6 +50,7 @@ async fn allowed_group() -> Kit {
         kit.app
             .state
             .messaging()
+            .unwrap()
             .whatsapp()
             .decide(task, "Allow")
             .await
@@ -120,6 +121,7 @@ pub(crate) async fn only_an_allowed_chat_is_kept_and_only_an_ask_wakes_the_assis
     kit.app
         .state
         .messaging()
+        .unwrap()
         .whatsapp()
         .decide(task, "Allow")
         .await
@@ -135,7 +137,15 @@ pub(crate) async fn only_an_allowed_chat_is_kept_and_only_an_ask_wakes_the_assis
     let mention = tell(&kit, &message("g3", "what do you think?", true)).await;
     assert_eq!(mention.json(), json!({ "kept": true, "asked": true }));
 
-    let events = kit.app.state.messaging().whatsapp().state().await.unwrap();
+    let events = kit
+        .app
+        .state
+        .messaging()
+        .unwrap()
+        .whatsapp()
+        .state()
+        .await
+        .unwrap();
     assert_eq!(events.chats[0].status, "allowed");
     let db = opensecond_db::Database::connect(&kit.app.url)
         .await
@@ -356,7 +366,15 @@ pub(crate) async fn wa_chat_set_allows_only_through_the_owner_and_keeps_topics()
         "{}",
         text(&dm)
     );
-    let state = kit.app.state.messaging().whatsapp().state().await.unwrap();
+    let state = kit
+        .app
+        .state
+        .messaging()
+        .unwrap()
+        .whatsapp()
+        .state()
+        .await
+        .unwrap();
     let cy = state.chats.iter().find(|c| c.name == "Cy").unwrap();
     assert_eq!(cy.status, "pending", "never allowed by itself");
     let removed = kit
@@ -520,7 +538,7 @@ async fn a_whatsapp_draft_kept_as_a_card_is_sent_on_the_owner_s_tap() {
         "/wa-contact",
         &json!({ "chat": "wa:12", "name": "Bo Park", "kind": "person", "phone": "15550100500", "me": false }),
     );
-    let send = kit.app.state.messaging().whatsapp_send();
+    let send = kit.app.state.messaging().unwrap().whatsapp_send();
     let draft = Draft {
         chat: "wa:12".to_owned(),
         text: "Running ten minutes late".to_owned(),

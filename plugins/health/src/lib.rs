@@ -1,10 +1,11 @@
 //! Built-in Personal Health microkernel plugin (`ADR 0042` Phase 2c) owning Apple Health and
-//! Screen Time ingestion rules, walk-task matching/closure telemetry, bounded turn-context cues
-//! on health prompts, dynamic MCP tools, and `/api/plugins/health/*` endpoints (kept strictly
-//! distinct from core system `/api/health`).
+//! Screen Time ingestion, walk-task policy/closure telemetry, bounded turn-context cues on health
+//! prompts, `POST /api/health`, `POST /api/screentime`, `/api/plugins/health/*`, and MCP tools.
 
+pub mod data_service;
 pub mod dto;
 mod hooks;
+pub mod host;
 pub mod ingest;
 mod routes;
 mod service;
@@ -13,7 +14,7 @@ mod tools;
 
 use std::any::Any;
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use futures_util::future::BoxFuture;
 use opensecond_api::health_today::HealthToday;
@@ -23,8 +24,13 @@ use opensecond_plugin_sdk::{
     PluginRouter, PluginSlotKind, PluginToolRegistrar, UiSlotDecl,
 };
 
+pub use crate::data_service::{HealthDataService, HealthError, HealthParts};
 use crate::dto::HealthConfigView;
 use crate::hooks::HealthHooks;
+pub use crate::host::{
+    HealthDataStorage, HealthStorageError, NoWalkTasks, WalkTaskError, WalkTasks,
+};
+pub use crate::ingest::HealthProject;
 use crate::service::HealthPluginService;
 
 /// Canonical plugin identifier for Personal Health (`plugin_health_*` tables, `/api/plugins/health/*` routes).
@@ -95,6 +101,7 @@ const MIGRATION_0001: &str = include_str!("../migrations/0001_health_tables.sql"
 #[derive(Clone, Debug, Default)]
 pub struct HealthPlugin {
     service: HealthPluginService,
+    data: Arc<OnceLock<HealthDataService>>,
 }
 
 impl HealthPlugin {
@@ -103,7 +110,27 @@ impl HealthPlugin {
     pub fn new() -> Self {
         Self {
             service: HealthPluginService::new(),
+            data: Arc::new(OnceLock::new()),
         }
+    }
+
+    /// Constructs and binds a [`HealthDataService`] wired directly to this plugin's policy.
+    #[must_use]
+    pub fn build_service(&self, parts: HealthParts) -> HealthDataService {
+        let data = HealthDataService::with_policy(parts, self.service.clone());
+        drop(self.data.set(data.clone()));
+        data
+    }
+
+    /// Binds an externally constructed [`HealthDataService`].
+    pub fn bind_service(&self, data: HealthDataService) {
+        drop(self.data.set(data));
+    }
+
+    /// Returns the bound [`HealthDataService`], if available.
+    #[must_use]
+    pub fn data_service(&self) -> Option<&HealthDataService> {
+        self.data.get()
     }
 
     /// Returns `true` after [`OpenSecondPlugin::init`] has succeeded.
@@ -168,11 +195,20 @@ impl OpenSecondPlugin for HealthPlugin {
     }
 
     fn register_tools(&self, registry: &mut PluginToolRegistrar<'_>) -> Result<(), PluginError> {
-        tools::register(registry, &self.service)
+        tools::register(registry, &self.service, &self.data)
+    }
+
+    fn route_prefix(&self) -> Option<&'static str> {
+        Some("/api/plugins/health")
     }
 
     fn register_routes(&self, router: PluginRouter) -> PluginRouter {
-        router.merge(routes::router(self.service.clone()))
+        router
+            .nest(
+                "/api/plugins/health",
+                routes::plugin_router(self.service.clone()),
+            )
+            .merge(routes::ingest_router(Arc::clone(&self.data)))
     }
 
     fn register_hooks(&self, hooks: &mut HookRegistrar<'_>) -> Result<(), PluginError> {
@@ -212,6 +248,7 @@ mod tests {
         assert!(manifest.has_hook(HookKind::OnTaskEvent));
         assert_eq!(manifest.ui_slots.len(), 2);
         assert_eq!(plugin.migrations().len(), 1);
+        assert_eq!(plugin.route_prefix(), Some("/api/plugins/health"));
     }
 
     #[tokio::test]

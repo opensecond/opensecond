@@ -38,13 +38,14 @@ impl Tool for TellOwner {
 
     async fn call(&self, ctx: &ToolContext, args: TellOwnerArgs) -> Result<ToolOutput, ToolError> {
         // From a family member's room, the alert is theirs, and opens Main.
-        let person = ctx
-            .app
-            .family()
-            .store()
-            .person_of(ctx.room)
-            .await
-            .map_err(ToolError::failed)?;
+        let person = match ctx.app.family() {
+            Some(family) => family
+                .store()
+                .person_of(ctx.room)
+                .await
+                .map_err(ToolError::failed)?,
+            None => None,
+        };
         let (room, title) = match person {
             Some(person) => (
                 RoomId::MAIN,

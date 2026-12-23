@@ -18,7 +18,6 @@ jiff = { workspace = true, features = ["std"] }
 opensecond-api = { workspace = true, features = ["openapi", "validate"] }
 opensecond-core = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }
-regex = { workspace = true, features = ["perf", "std", "unicode"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

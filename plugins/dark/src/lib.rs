@@ -1,23 +1,31 @@
 //! Built-in Dark Room microkernel plugin (`ADR 0042` Phase 2c) owning off-the-record
-//! orchestration helpers, local-first routing policy, and non-sensitive isolation diagnostics
-//! with strictly zero MCP tools and zero turn/memory hooks.
+//! orchestration, local-first routing policy, streaming chat models, `GET/POST/DELETE /api/dark`,
+//! and non-sensitive isolation diagnostics with strictly zero MCP tools and zero turn/memory hooks.
 
+pub mod chat_model;
 pub mod dto;
+pub mod host;
 pub mod orchestration;
+pub mod room;
 mod routes;
 mod service;
 mod store;
 
 use std::any::Any;
 use std::borrow::Cow;
+use std::sync::{Arc, OnceLock};
 
 use futures_util::future::BoxFuture;
+use opensecond_core::Clock;
 use opensecond_plugin_sdk::{
     Capability, HookKind, MigrationMeta, OpenSecondPlugin, PluginContext, PluginError,
     PluginHealth, PluginManifest, PluginMigration, PluginRouter, PluginSlotKind, UiSlotDecl,
 };
+use tokio_util::sync::CancellationToken;
 
 use crate::dto::DarkConfigView;
+pub use crate::host::{DarkLineRecord, DarkLineStore, DarkStoreError, DarkStoreOpener};
+pub use crate::room::{DarkError, DarkModels, DarkService};
 use crate::service::DarkPluginService;
 
 /// Canonical plugin identifier for Dark Room (`plugin_dark_*` tables, `/api/plugins/dark/*` routes).
@@ -69,10 +77,12 @@ pub const DARK_MANIFEST: PluginManifest = PluginManifest {
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_dark_tables.sql");
 
-/// Built-in OpenSecond microkernel plugin owning Dark Room orchestration and routing policy.
+/// Built-in OpenSecond microkernel plugin owning Dark Room orchestration, routing policy, and
+/// off-the-record chat execution.
 #[derive(Clone, Debug, Default)]
 pub struct DarkPlugin {
     service: DarkPluginService,
+    room: Arc<OnceLock<DarkService>>,
 }
 
 impl DarkPlugin {
@@ -81,7 +91,33 @@ impl DarkPlugin {
     pub fn new() -> Self {
         Self {
             service: DarkPluginService::new(),
+            room: Arc::new(OnceLock::new()),
         }
+    }
+
+    /// Constructs and binds a [`DarkService`] wired directly to this plugin's policy service.
+    #[must_use]
+    pub fn build_service(
+        &self,
+        opener: Arc<dyn DarkStoreOpener>,
+        clock: Arc<dyn Clock>,
+        models: DarkModels,
+        stopping: CancellationToken,
+    ) -> DarkService {
+        let room = DarkService::with_policy(opener, clock, models, stopping, self.service.clone());
+        drop(self.room.set(room.clone()));
+        room
+    }
+
+    /// Binds an externally constructed [`DarkService`].
+    pub fn bind_service(&self, room: DarkService) {
+        drop(self.room.set(room));
+    }
+
+    /// Returns the bound [`DarkService`], if available.
+    #[must_use]
+    pub fn service(&self) -> Option<&DarkService> {
+        self.room.get()
     }
 
     /// Returns `true` after [`OpenSecondPlugin::init`] has succeeded.
@@ -125,8 +161,17 @@ impl OpenSecondPlugin for DarkPlugin {
         Box::pin(async move { self.service.init(ctx).await })
     }
 
+    fn route_prefix(&self) -> Option<&'static str> {
+        Some("/api/plugins/dark")
+    }
+
     fn register_routes(&self, router: PluginRouter) -> PluginRouter {
-        router.merge(routes::router(self.service.clone()))
+        router
+            .nest(
+                "/api/plugins/dark",
+                routes::plugin_router(self.service.clone()),
+            )
+            .merge(routes::public_router(Arc::clone(&self.room)))
     }
 
     fn health(&self) -> BoxFuture<'_, PluginHealth> {
@@ -162,6 +207,7 @@ mod tests {
         assert!(manifest.has_capability(Capability::ReadDarkStatus));
         assert_eq!(manifest.ui_slots.len(), 1);
         assert_eq!(plugin.migrations().len(), 1);
+        assert_eq!(plugin.route_prefix(), Some("/api/plugins/dark"));
 
         let mut tools = PluginToolRegistrar::new(manifest);
         plugin.register_tools(&mut tools).unwrap();

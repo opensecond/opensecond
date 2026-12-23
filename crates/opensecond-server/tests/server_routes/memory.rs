@@ -23,7 +23,7 @@ use opensecond_plugin_sdk::EpisodeQuery;
 use opensecond_server::services::context::{Awareness, CONTEXT};
 use opensecond_server::services::facts::{FactService, SetFact};
 use opensecond_server::services::recall::{
-    EmbedError, Embedder, NoEmbedder, RecallParts, RecallService, SLICE_BYTES,
+    EmbedError, Embedder, NoEmbedder, RecallService, SLICE_BYTES,
 };
 use serde_json::{Value, json};
 
@@ -191,7 +191,7 @@ async fn the_diary_tools_write_and_read_the_days() {
     let written = app
         .call_tool("diary_write", json!({ "text": "A slow, quiet day." }))
         .await;
-    let today = app.state.notes().today();
+    let today = app.state.notes().unwrap().today();
     assert_eq!(
         text(&written),
         format!("Written in the user's diary for {today}.")
@@ -358,7 +358,7 @@ async fn corrections_lessons_and_trials_through_the_tools() {
     assert_eq!(log["lessons"][0]["text"], "Read the notes first, always.");
     assert_eq!(log["trials"], json!([]), "one kept, one dropped");
     assert_eq!(
-        app.state.learning().rules_text().await.unwrap(),
+        app.state.learning().unwrap().rules_text().await.unwrap(),
         "\n\nStanding rules the user OKed (from your corrections; follow them always):\n1. \
          Read the notes first, always."
     );
@@ -366,7 +366,7 @@ async fn corrections_lessons_and_trials_through_the_tools() {
     let dropped = app.call_tool("lesson_drop", json!({ "id": 1 })).await;
     assert_eq!(text(&dropped), "Dropped.");
     assert_eq!(
-        app.state.learning().lessons().await.unwrap(),
+        app.state.learning().unwrap().lessons().await.unwrap(),
         [] as [opensecond_core::memory::learning::Lesson; 0]
     );
     assert_eq!(
@@ -380,12 +380,18 @@ async fn corrections_lessons_and_trials_through_the_tools() {
     let noticed = app
         .state
         .learning()
+        .unwrap()
         .notice("You didn't check the calendar", Some("It's free."))
         .await
         .unwrap();
     assert_eq!(noticed, Some(4));
     assert_eq!(
-        app.state.learning().notice("Thanks!", None).await.unwrap(),
+        app.state
+            .learning()
+            .unwrap()
+            .notice("Thanks!", None)
+            .await
+            .unwrap(),
         None
     );
 }
@@ -685,18 +691,28 @@ async fn recall(dir: &Path, embedder: Arc<dyn Embedder>) -> (Database, RecallSer
     let url = opensecond_db::DatabaseUrl::from_path(&dir.join("opensecond.db")).unwrap();
     let db = Database::connect(&url).await.unwrap();
     let clock = Arc::new(ManualClock::new("2026-11-24T10:00:00Z".parse().unwrap()));
-    let facts = FactService::new(dir.join("context"), clock, db.events());
-    let service = RecallService::new(RecallParts {
-        store: db.recall(),
-        conversation: db.conversation(),
-        notes: db.notes(),
-        facts: facts.clone(),
-        tasks: db.tasks(),
-        voice: db.voice_notes(),
-        embedder,
-        transcripts: Some(dir.join("transcripts")),
-        zone: jiff::tz::TimeZone::UTC,
-    });
+    let facts = opensecond_server::services::facts::build_fact_service(
+        dir.join("context"),
+        clock.clone(),
+        db.events(),
+        None,
+    );
+    let service = opensecond_server::services::recall::build_recall_service(
+        opensecond_server::services::recall::KernelRecallParts {
+            store: db.recall(),
+            conversation: db.conversation(),
+            notes: db.notes(),
+            facts: facts.clone(),
+            tasks: db.tasks(),
+            voice: db.voice_notes(),
+            scopes: None,
+            embedder,
+            transcripts: Some(dir.join("transcripts")),
+            zone: jiff::tz::TimeZone::UTC,
+        },
+        Some(clock),
+        None,
+    );
     (db, service, facts)
 }
 
@@ -951,24 +967,31 @@ async fn another_embedding_model_embeds_every_piece_again() {
     assert_eq!(db.recall().vector_ids().await.unwrap().len(), 2);
 
     // The same index, another model: the old vectors go and every piece gets a new one.
-    let second = RecallService::new(RecallParts {
-        store: db.recall(),
-        conversation: db.conversation(),
-        notes: db.notes(),
-        facts: FactService::new(
-            dir.path().join("context"),
-            Arc::new(ManualClock::new("2026-11-24T10:00:00Z".parse().unwrap())),
-            db.events(),
-        ),
-        tasks: db.tasks(),
-        voice: db.voice_notes(),
-        embedder: Arc::new(Named {
-            name: "large",
-            dimension: 6,
-        }),
-        transcripts: None,
-        zone: jiff::tz::TimeZone::UTC,
-    });
+    let clock = Arc::new(ManualClock::new("2026-11-24T10:00:00Z".parse().unwrap()));
+    let second = opensecond_server::services::recall::build_recall_service(
+        opensecond_server::services::recall::KernelRecallParts {
+            store: db.recall(),
+            conversation: db.conversation(),
+            notes: db.notes(),
+            facts: opensecond_server::services::facts::build_fact_service(
+                dir.path().join("context"),
+                clock.clone(),
+                db.events(),
+                None,
+            ),
+            tasks: db.tasks(),
+            voice: db.voice_notes(),
+            scopes: None,
+            embedder: Arc::new(Named {
+                name: "large",
+                dimension: 6,
+            }),
+            transcripts: None,
+            zone: jiff::tz::TimeZone::UTC,
+        },
+        Some(clock),
+        None,
+    );
     second.index().await.unwrap();
     assert_eq!(
         db.recall().mark("embed_model").await.unwrap().as_deref(),
