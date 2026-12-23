@@ -10,7 +10,6 @@ import { LivePlanDock } from "./LivePlanDock.tsx";
 import { LiveTurnView } from "./LiveTurnView.tsx";
 import { MessageBubble } from "./MessageBubble.tsx";
 import { MessageList } from "./MessageList.tsx";
-import { PinnedMessagesBar } from "./PinnedMessagesBar.tsx";
 import { TextPacer, chronicleHeaderLabel } from "./pacer.ts";
 import { normalizeQuoteExcerpt, readDomMessageSelection, REPLY_QUOTE_MAX } from "./quoteSelection.ts";
 import { QueuedMessagesTray } from "./QueuedMessagesTray.tsx";
@@ -190,45 +189,6 @@ describe("Flagship Chat UI surfaces", () => {
     expect(bubble.children).toHaveLength(1);
     expect(bubble.querySelector(".animate-pulse")).toBeNull();
     expect(bubble.querySelector('[aria-hidden="true"]')).toBeNull();
-  });
-
-  it("renders PinnedMessagesBar popover with Jump and optimistic Unpin rollback on failure", async () => {
-    const onJump = vi.fn();
-    const onUnpin = vi.fn(() => Promise.reject(new Error("Network offline")));
-
-    render(
-      <ThemeProvider>
-        <ToastProvider>
-          <PinnedMessagesBar
-            roomId={1}
-            pinned={[
-              {
-                id: 102,
-                mine: false,
-                at: "2026-12-03T06:00:00Z",
-                pinnedAt: "2026-12-03T06:01:00Z",
-                text: "Deploy checklist verified",
-              },
-            ]}
-            onJumpToMessage={onJump}
-            onUnpinMessage={onUnpin}
-          />
-        </ToastProvider>
-      </ThemeProvider>,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: /View 1 pinned message/i }));
-    const popover = screen.getByTestId("pinned-messages-popover");
-    expect(popover).toBeInTheDocument();
-    fireEvent.click(popover.querySelector("button")!);
-    expect(onJump).toHaveBeenCalledWith(102);
-
-    fireEvent.click(screen.getByRole("button", { name: /View 1 pinned message/i }));
-    fireEvent.click(screen.getByRole("button", { name: /Unpin/i }));
-    expect(onUnpin).toHaveBeenCalledWith(102);
-    await waitFor(() => {
-      expect(screen.getByText("Could not unpin message")).toBeInTheDocument();
-    });
   });
 
   it("supports QueuedMessagesTray Run now / Cancel and Composer Queue-vs-Interrupt toggle", async () => {

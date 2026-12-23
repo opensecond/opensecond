@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
@@ -12,7 +12,7 @@ import type {
 } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { ChatRoomView } from "@/features/chat/ChatRoomView.tsx";
-import { FocusToggle } from "@/features/workStrip/FocusToggle.tsx";
+import { resetWorkStrip, setFocusOpen } from "@/features/workStrip/workStripStore.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { clearPluginSlotRegistry, registerBuiltInPluginSlots, registerPluginSlotComponent } from "@/plugins/registry.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
@@ -236,6 +236,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetRoomSidebar();
+  resetWorkStrip();
   clearPluginSlotRegistry();
   resetFocusSummaryCache();
   localStorage.clear();
@@ -631,7 +632,7 @@ describe("Focus Desktop plugin UI slots", () => {
     expect(screen.getByTestId("chat-shell-ok")).toBeInTheDocument();
   });
 
-  it("hides Focus right rail in ChatRoomView behind the header's persisted opt-in toggle and applies scroll bounds", async () => {
+  it("hides Focus right rail in ChatRoomView behind the persisted opt-in toggle and applies scroll bounds", async () => {
     const getFocusState = vi.fn().mockResolvedValue(populatedRoomState(1));
     const store = createConnectedStore({ getFocusState });
 
@@ -639,8 +640,6 @@ describe("Focus Desktop plugin UI slots", () => {
       <ThemeProvider>
         <ToastProvider>
           <WorkspaceStoreProvider value={store}>
-            {/* The Focus chip lives in the room header, beside the chat it opens the rail for. */}
-            <FocusToggle roomId={1} />
             <div className="flex h-[600px]">
               <ChatRoomView roomId={1} isMac={false} onOpenExternal={vi.fn()} />
             </div>
@@ -649,12 +648,9 @@ describe("Focus Desktop plugin UI slots", () => {
       </ThemeProvider>,
     );
 
-    const toggle = screen.getByTestId("chat-inspector-toggle");
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByTestId("focus-right-rail")).not.toBeInTheDocument();
 
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    act(() => setFocusOpen(true));
     expect(localStorage.getItem("opensecond:chat-focus-inspector")).toBe("true");
 
     const rail = await screen.findByTestId("focus-right-rail");

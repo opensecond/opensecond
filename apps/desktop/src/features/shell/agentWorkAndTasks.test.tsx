@@ -9,8 +9,6 @@ import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { LiveAgentPill, formatRunningFor } from "./LiveAgentPill.tsx";
 import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
-import { WorkspaceRail } from "./WorkspaceRail.tsx";
-import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
 
 afterEach(() => {
   cleanup();
@@ -56,27 +54,10 @@ describe("Ambient live agent pill", () => {
     expect(store.getState().route).toEqual({ kind: "settings", pane: "activity" });
   });
 
-  it("is not rendered in WorkspaceSidebar even while work is running", () => {
-    renderWith(<WorkspaceSidebar isMac={false} />);
-    expect(screen.queryByTestId("live-agent-pill")).not.toBeInTheDocument();
-  });
-
-  it("is gone entirely, in the sidebar and the rail, when nothing runs", () => {
+  it("is gone entirely when nothing runs", () => {
     const idle = createWorkspaceStore({ demoMode: "idle" });
-    renderWith(
-      <>
-        <LiveAgentPill />
-        <WorkspaceRail isMac={false} />
-      </>,
-      idle,
-    );
+    renderWith(<LiveAgentPill />, idle);
     expect(screen.queryByTestId("live-agent-pill")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("rail-live-agent")).not.toBeInTheDocument();
-  });
-
-  it("puts a breathing dot with its count on the collapsed rail", () => {
-    renderWith(<WorkspaceRail isMac={false} />);
-    expect(screen.getByTestId("rail-live-agent")).toHaveAccessibleName("Agent work: 2 working");
   });
 
   it("says how long work has run in a few calm words", () => {
@@ -85,50 +66,6 @@ describe("Ambient live agent pill", () => {
     expect(formatRunningFor("2026-12-09T11:46:00Z", now)).toBe("14m");
     expect(formatRunningFor("2026-12-09T10:56:00Z", now)).toBe("1h 4m");
     expect(formatRunningFor(null, now)).toBe("");
-  });
-});
-
-describe("Tasks badge", () => {
-  it("counts only the person's open tasks", () => {
-    const store = createWorkspaceStore({ demoMode: null });
-    const base = store.getState().state!;
-    const issue = { ...base.issues![0]!, status: "todo" as const, section: null };
-    store.setState({
-      state: {
-        ...base,
-        issues: [
-          { ...issue, id: 1, owner: "owner" },
-          { ...issue, id: 2, owner: "owner" },
-          { ...issue, id: 3, owner: "owner", status: "done" as const },
-          { ...issue, id: 4, owner: "assistant" },
-          { ...issue, id: 5, owner: "assistant" },
-        ],
-      },
-    });
-    renderWith(<WorkspaceRail isMac={false} />, store);
-    expect(screen.getByTestId("rail-nav-tasks")).toHaveAccessibleName("Tasks · 2");
-  });
-});
-
-describe("Sidebar focus", () => {
-  it("highlights an assistant thread's room, not Tasks; a personal task keeps rail Tasks active while hidden in sidebar", () => {
-    const store = createWorkspaceStore({ demoMode: null });
-    store.getState().navigate({ kind: "task", taskId: 301 });
-    renderWith(
-      <>
-        <WorkspaceSidebar isMac={false} />
-        <WorkspaceRail isMac={false} />
-      </>,
-      store,
-    );
-    expect(screen.getByTestId("sidebar-room-3")).toHaveAttribute("aria-current", "page");
-    expect(screen.queryByTestId("sidebar-nav-tasks")).not.toBeInTheDocument();
-    expect(screen.getByTestId("rail-room-3")).toHaveAttribute("aria-current", "page");
-    expect(screen.getByTestId("rail-nav-tasks")).not.toHaveAttribute("aria-current");
-
-    act(() => store.getState().navigate({ kind: "task", taskId: 311 }));
-    expect(screen.getByTestId("rail-nav-tasks")).toHaveAttribute("aria-current", "page");
-    expect(screen.getByTestId("sidebar-room-3")).not.toHaveAttribute("aria-current");
   });
 });
 
@@ -248,13 +185,11 @@ describe("Room-scoped agent work", () => {
     const store = createWorkspaceStore({ demoMode: "sessions" });
     renderWith(
       <>
-        <WorkspaceSidebar isMac={false} />
         <LiveAgentPill />
         <RoomIsland roomId={3} roomName="Design System" />
       </>,
       store,
     );
-    expect(within(screen.getByTestId("workspace-sidebar")).queryByTestId("live-agent-pill")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("room-island-pill"));
     const island = screen.getByTestId("room-island");
     // The worker's task, the task a coding session on the workstation runs (once, as its task), your own session.

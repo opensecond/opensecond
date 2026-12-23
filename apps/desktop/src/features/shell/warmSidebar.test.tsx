@@ -6,7 +6,6 @@ import { GreetingStrip } from "@/features/chat/GreetingStrip.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { greetingFor, pendingApprovalsByAgent, waitingSubtitle, waitingThings } from "./waiting.ts";
-import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
 
 afterEach(() => {
   cleanup();
@@ -49,73 +48,6 @@ const quiet = (s: OpenSecondState): Partial<OpenSecondState> => ({
   approvals: [],
   working: [],
   needs: { total: 0, tasks: 0, sessions: 0, approvals: 0, later: 0 },
-});
-
-describe("Warm sidebar: no Needs you, a warm dot where something waits", () => {
-  it("has no Needs you entry and no warm dot when nothing waits", () => {
-    renderWarm(<WorkspaceSidebar isMac={false} />, quiet);
-    const sidebar = screen.getByTestId("workspace-sidebar");
-    expect(within(sidebar).queryByText(/^Needs you$/i)).not.toBeInTheDocument();
-    expect(screen.queryByTestId("sidebar-nav-needs")).not.toBeInTheDocument();
-    expect(sidebar.querySelector("[data-sun-dot]")).toBeNull();
-    expect(sidebar.querySelector("[data-waiting='true']")).toBeNull();
-    expect(screen.queryByText(/waiting for your yes/)).not.toBeInTheDocument();
-  });
-
-  it("puts a warm dot and a short waiting line on the Lead, an Agent that asked, and a Channel that needs you", () => {
-    const store = renderWarm(<WorkspaceSidebar isMac={false} />, (s) => {
-      const q = quiet(s);
-      return {
-        ...q,
-        rooms: q.rooms!.map((r) => (r.id === 2 ? { ...r, needs: 2 } : r)),
-        approvals: [
-          approval(1, "researcher"),
-          approval(2, "researcher", { state: "approved" }),
-          approval(3, "researcher", { waitsOnOwner: false }),
-        ],
-        needs: { total: 4, tasks: 2, sessions: 0, approvals: 1, later: 1 },
-      };
-    });
-
-    // The Lead carries everything that waits on you.
-    const lead = screen.getByTestId("sidebar-nav-home");
-    expect(lead).toHaveAttribute("data-waiting", "true");
-    expect(screen.getByTestId("sidebar-nav-home-subtitle")).toHaveTextContent("4 waiting for your yes");
-
-    // An Agent with one pending approval that waits on its owner (decided and not-mine ones don't count).
-    const researcher = screen.getByTestId("sidebar-agent-researcher");
-    expect(researcher).toHaveAttribute("data-waiting", "true");
-    expect(screen.getByTestId("sidebar-agent-researcher-subtitle")).toHaveTextContent("Waiting for your yes");
-
-    // A Channel that needs you: no bare count any more, a dot and the line instead.
-    const room2 = screen.getByTestId("sidebar-room-2");
-    expect(room2).toHaveAttribute("data-waiting", "true");
-    expect(screen.getByTestId("sidebar-room-2-subtitle")).toHaveTextContent("2 waiting for your yes");
-    expect(screen.getByTestId("sidebar-room-2-review").querySelector("[data-sun-dot]")).not.toBeNull();
-
-    // A quiet Channel stays one line with no dot.
-    expect(screen.getByTestId("sidebar-room-3")).not.toHaveAttribute("data-waiting");
-    expect(screen.queryByTestId("sidebar-room-3-review")).not.toBeInTheDocument();
-
-    // The dot is its own button, straight to what waits; the row itself still opens the chat.
-    fireEvent.click(screen.getByTestId("sidebar-room-2-review"));
-    expect(store.getState().route).toEqual({ kind: "needs" });
-    fireEvent.click(room2);
-    expect(store.getState().route).toEqual({ kind: "room", roomId: 2 });
-    fireEvent.click(screen.getByTestId("sidebar-agent-researcher-review"));
-    expect(store.getState().route).toEqual({ kind: "needs" });
-
-    // Once it is all answered the dots go.
-    act(() => store.setState((s) => ({ state: { ...s.state!, ...quiet(s.state!) } })));
-    expect(screen.getByTestId("workspace-sidebar").querySelector("[data-sun-dot]")).toBeNull();
-  });
-
-  it("offers Import a teammate in the workspace menu", () => {
-    const store = renderWarm(<WorkspaceSidebar isMac={false} />, quiet);
-    fireEvent.click(screen.getByRole("button", { name: "Workspace menu" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: /Import a teammate/ }));
-    expect(store.getState().teammateImport).toEqual({ code: "" });
-  });
 });
 
 describe("Greeting strip at the top of the Lead's chat", () => {

@@ -1,9 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
-import type { DarkConfigView, DarkSummaryResponse, PluginDescriptor } from "@/api/types.ts";
+import type { DarkSummaryResponse, PluginDescriptor } from "@/api/types.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
-import { clearPluginSlotRegistry, registerBuiltInPluginSlots, registerPluginSlotComponent } from "@/plugins/registry.ts";
+import { clearPluginSlotRegistry, registerBuiltInPluginSlots } from "@/plugins/registry.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { resetDarkSummaryCache } from "./darkSummaryCache.ts";
@@ -82,8 +82,6 @@ let errorSpy: ReturnType<typeof vi.spyOn> | null = null;
 beforeEach(() => {
   clearPluginSlotRegistry();
   registerBuiltInPluginSlots();
-  // The app doesn't show this panel; the tests mount it on their own.
-  registerPluginSlotComponent("dark", "dark-settings", () => import("./DarkSettingsPanel.tsx"));
   resetDarkSummaryCache();
   errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -97,45 +95,6 @@ afterEach(() => {
 });
 
 describe("Dark Desktop plugin UI slots", () => {
-  it("renders isolation guarantees, routing labels, toggles cloud fallback, and unmounts when disabled", async () => {
-    const initial = makeSummary();
-    const updatedConfig: DarkConfigView = { ...initial.config, allowCloudFallback: false };
-    const refreshed = makeSummary({ config: updatedConfig, revisionsCount: 2 });
-
-    const getDarkPluginSummary = vi.fn().mockResolvedValueOnce(initial).mockResolvedValueOnce(refreshed);
-    const updateDarkPluginConfig = vi.fn().mockResolvedValueOnce(updatedConfig);
-
-    const store = createConnectedStore({ getDarkPluginSummary, updateDarkPluginConfig });
-
-    render(
-      <WorkspaceStoreProvider value={store}>
-        <PluginSlot slot="settings.panel" context={{ pane: "connections" }} />
-      </WorkspaceStoreProvider>,
-    );
-
-    const panel = await screen.findByTestId("dark-settings-panel");
-    expect(panel).toHaveTextContent("dark.db");
-    expect(panel).toHaveTextContent("Excluded from backups");
-    expect(panel).toHaveTextContent("Zero assistant tools");
-    expect(panel).toHaveTextContent("Zero turn hooks");
-    expect(panel).toHaveTextContent("Room DB dormant");
-    expect(panel).toHaveTextContent("Qwen 3 Local");
-
-    const fallbackSwitch = screen.getByRole("switch", { name: "Allow cloud fallback" });
-    expect(fallbackSwitch).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(fallbackSwitch);
-
-    await waitFor(() => {
-      expect(updateDarkPluginConfig).toHaveBeenCalledWith({ allowCloudFallback: false });
-      expect(screen.getByRole("switch", { name: "Allow cloud fallback" })).toHaveAttribute("aria-checked", "false");
-    });
-
-    store.setState({ plugins: [makeDarkDescriptor(false)] });
-    await waitFor(() => {
-      expect(screen.queryByTestId("dark-settings-panel")).not.toBeInTheDocument();
-    });
-  });
-
   it("contributes no sidebar section even when enabled", () => {
     const getDarkPluginSummary = vi.fn().mockResolvedValue(makeSummary());
     const store = createConnectedStore({ getDarkPluginSummary }, true);

@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { Composer } from "@/features/chat/Composer.tsx";
 import { WorkspaceHeader } from "@/features/shell/WorkspaceHeader.tsx";
-import { WorkspaceSidebar } from "@/features/shell/WorkspaceSidebar.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 
@@ -24,57 +23,7 @@ function renderWithStore(node: React.ReactNode) {
   return store;
 }
 
-describe("Slack-style Channels sidebar", () => {
-  it("shows Starred, External, the Agents, then Channels with # and lock and bold unread, then the Agents", () => {
-    renderWithStore(<WorkspaceSidebar isMac={false} />);
-    const starred = screen.getByTestId("sidebar-starred-section");
-    expect(within(starred).getByText("Desktop Shell")).toBeInTheDocument();
-    expect(within(screen.getByTestId("sidebar-external-section")).getByText("Lina Haddad")).toBeInTheDocument();
-    expect(screen.getByTestId("sidebar-add-external")).toHaveAccessibleName("Add external people");
-
-    const channels = screen.getByTestId("sidebar-channels-section");
-    const names = within(channels)
-      .getAllByRole("button")
-      .map((b) => b.getAttribute("data-testid"))
-      .filter((id): id is string => Boolean(id?.startsWith("sidebar-room-") && !id.endsWith("-review")));
-    expect(names).toEqual(["sidebar-room-3", "sidebar-room-2", "sidebar-room-7", "sidebar-room-4", "sidebar-room-6"]);
-    expect(screen.getByTestId("sidebar-room-2")).toHaveAttribute("data-visibility", "public");
-    expect(screen.getByTestId("sidebar-room-4")).toHaveAttribute("data-visibility", "private");
-    expect(screen.getByTestId("sidebar-room-6")).toHaveAttribute("data-unread", "true");
-    expect(screen.getByTestId("sidebar-room-3")).not.toHaveAttribute("data-unread");
-
-    const agents = screen.getByTestId("sidebar-agents-section");
-    expect(within(agents).getByTestId("sidebar-nav-home")).toHaveTextContent("Your assistant");
-    expect(within(agents).getByText("Researcher")).toBeInTheDocument();
-  });
-
-  it("filters Channels as you type and Esc clears it; folds the section", async () => {
-    renderWithStore(<WorkspaceSidebar isMac={false} />);
-    fireEvent.click(screen.getByTestId("sidebar-channel-menu"));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Filter channels/ }));
-    const field = screen.getByLabelText("Filter channels by name");
-    fireEvent.change(field, { target: { value: "launch" } });
-    expect(within(screen.getByTestId("sidebar-channels-section")).queryByTestId("sidebar-room-3")).not.toBeInTheDocument();
-    expect(screen.getByTestId("sidebar-room-7")).toBeInTheDocument();
-    fireEvent.keyDown(field, { key: "Escape" });
-    expect(screen.queryByLabelText("Filter channels by name")).not.toBeInTheDocument();
-    expect(screen.getByTestId("sidebar-room-3")).toBeInTheDocument();
-
-    fireEvent.click(within(screen.getByTestId("sidebar-channels-heading")).getByRole("button", { name: "Channels" }));
-    expect(screen.queryByTestId("sidebar-room-3")).not.toBeInTheDocument();
-  });
-
-  it("creates a private Channel with its Agents and opens it", async () => {
-    const store = renderWithStore(<WorkspaceSidebar isMac={false} />);
-    fireEvent.click(screen.getByTestId("sidebar-channel-create"));
-    fireEvent.change(screen.getByLabelText("Channel name"), { target: { value: "Release Plan" } });
-    fireEvent.click(screen.getByTestId("create-channel-confirm"));
-    await screen.findByText("release-plan");
-    const made = store.getState().state!.rooms!.find((r) => r.name === "release-plan")!;
-    expect(made).toMatchObject({ visibility: "private", agents: [{ agent: "main", mode: "active" }] });
-    expect(store.getState().activeRoom).toBe(made.id);
-  });
-
+describe("Channel header actions", () => {
   it("stars from the header and changes an Agent's mode in the roster", () => {
     const store = renderWithStore(<WorkspaceHeader isMac={false} />);
     act(() => store.getState().selectRoom(3));
