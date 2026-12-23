@@ -284,7 +284,8 @@ async fn write_test_perceive_artifacts(
 struct MockPerceiveServerState {
     local_calls: Mutex<u32>,
     hosted_calls: Mutex<u32>,
-    saw_gbnf: Mutex<bool>,
+    saw_v2_json_schema: Mutex<bool>,
+    saw_v1_gbnf: Mutex<bool>,
 }
 
 #[expect(
@@ -297,13 +298,66 @@ fn build_mock_backend_router(state: Arc<MockPerceiveServerState>) -> Router {
         .route(
             "/v1/chat/completions",
             post(
-                |State(st): State<Arc<MockPerceiveServerState>>, Json(body): Json<Value>| async move {
+                |State(st): State<Arc<MockPerceiveServerState>>, raw_body: String| async move {
+                    let body: Value = serde_json::from_str(&raw_body).unwrap();
                     *st.local_calls.lock().unwrap() += 1;
-                    let has_grammar = body
-                        .get("grammar")
-                        .and_then(Value::as_str)
-                        .is_some_and(|g| g.contains("track-b") && g.contains("track-a"));
-                    *st.saw_gbnf.lock().unwrap() = has_grammar;
+                    let is_v2_req = body.get("response_format").is_some();
+                    if is_v2_req {
+                        let schema_props =
+                            &body["response_format"]["json_schema"]["schema"]["properties"];
+                        let wire_order_ok = raw_body.find("\"response_format\"").is_some_and(|rf| {
+                            let rf_slice = &raw_body[rf..];
+                            rf_slice.find("\"properties\":{").is_some_and(|rp| {
+                                let root_props = &rf_slice[rp..];
+                                match (
+                                    root_props.find("\"track_b\":{"),
+                                    root_props.find("\"track_a\":{"),
+                                ) {
+                                    (Some(b), Some(a)) if b < a => {
+                                        let a_slice = &root_props[a..];
+                                        a_slice.find("\"properties\":{").is_some_and(|ap| {
+                                            let a_props = &a_slice[ap..];
+                                            matches!(
+                                                (
+                                                    a_props.find("\"dialogue_act\":{"),
+                                                    a_props.find("\"claims\":{"),
+                                                ),
+                                                (Some(act), Some(claims)) if act < claims
+                                            )
+                                        })
+                                    }
+                                    _ => false,
+                                }
+                            })
+                        });
+                        let valid_v2 = body.get("grammar").is_none()
+                            && body.get("repeat_penalty").and_then(Value::as_f64) == Some(1.0)
+                            && body.get("cache_prompt").and_then(Value::as_bool) == Some(true)
+                            && body
+                                .get("max_tokens")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|n| n <= 256)
+                            && body["response_format"]["type"] == "json_schema"
+                            && body["response_format"]["json_schema"]["name"] == "perception_v2"
+                            && body["response_format"]["json_schema"]["strict"] == true
+                            && schema_props.get("track_b").is_some()
+                            && schema_props.get("track_a").is_some()
+                            && wire_order_ok;
+                        if valid_v2 {
+                            *st.saw_v2_json_schema.lock().unwrap() = true;
+                        }
+                    } else {
+                        let has_grammar = body
+                            .get("grammar")
+                            .and_then(Value::as_str)
+                            .is_some_and(|g| g.contains("track-b") && g.contains("track-a"));
+                        if has_grammar {
+                            *st.saw_v1_gbnf.lock().unwrap() = true;
+                        }
+                    }
+                    let mod_fact = if is_v2_req { "Asserted" } else { "Fact" };
+                    let pol_assert = if is_v2_req { "Affirmative" } else { "Assert" };
+                    let mod_plan = if is_v2_req { "Proposed" } else { "Plan" };
                     let user_prompt = body["messages"][1]["content"].as_str().unwrap_or_default();
                     let atlas_value = if user_prompt.contains("Atlas oncall is Tariq") {
                         Some(("Tariq", "Atlas oncall is Tariq"))
@@ -315,51 +369,60 @@ fn build_mock_backend_router(state: Arc<MockPerceiveServerState>) -> Router {
 
                     let (lift_json, tokens) = if let Some((val, quote)) = atlas_value {
                         let json_str = format!(
-                            r#"{{"track_b":{{"social_tone":"neutral","summary_notes":"Reported Atlas oncall {val}"}},"track_a":{{"dialogue_act":"Inform","modality":"Fact","polarity":"Assert","should_mutate_belief":true,"claims":[{{"entity":"Atlas","attribute":"oncall","value":"{val}","polarity":"Assert","evidence_quote":"{quote}"}}]}}}}"#
+                            r#"{{"track_b":{{"social_tone":"neutral","summary_notes":"Reported Atlas oncall {val}"}},"track_a":{{"dialogue_act":"Inform","modality":"{mod_fact}","polarity":"{pol_assert}","should_mutate_belief":true,"claims":[{{"entity":"Atlas","attribute":"oncall","value":"{val}","polarity":"{pol_assert}","evidence_quote":"{quote}"}}]}}}}"#
                         );
                         let tail = format!(
-                            r#", "claims":[{{"entity":"Atlas","attribute":"oncall","value":"{val}","polarity":"Assert","evidence_quote":"{quote}"}}]}}}}"#
+                            r#","claims":[{{"entity":"Atlas","attribute":"oncall","value":"{val}","polarity":"{pol_assert}","evidence_quote":"{quote}"}}]}}}}"#
                         );
                         let toks = json!([
                             { "token": format!(r#"{{"track_b":{{"social_tone":"neutral","summary_notes":"Reported Atlas oncall {val}"}},"track_a":{{"dialogue_act":""#), "logprob": -0.01, "top_logprobs": [] },
                             { "token": "Inform", "logprob": -0.02, "top_logprobs": [{ "token": "Inform", "logprob": -0.02 }, { "token": "Request", "logprob": -4.90 }] },
                             { "token": "\",\"modality\":\"", "logprob": -0.01, "top_logprobs": [] },
-                            { "token": "Fact", "logprob": -0.02, "top_logprobs": [{ "token": "Fact", "logprob": -0.02 }, { "token": "Plan", "logprob": -4.90 }] },
+                            { "token": mod_fact, "logprob": -0.02, "top_logprobs": [{ "token": mod_fact, "logprob": -0.02 }, { "token": mod_plan, "logprob": -4.90 }] },
                             { "token": "\",\"polarity\":\"", "logprob": -0.01, "top_logprobs": [] },
-                            { "token": "Assert", "logprob": -0.02, "top_logprobs": [{ "token": "Assert", "logprob": -0.02 }, { "token": "Neutral", "logprob": -5.10 }] },
+                            { "token": pol_assert, "logprob": -0.02, "top_logprobs": [{ "token": pol_assert, "logprob": -0.02 }, { "token": "Neutral", "logprob": -5.10 }] },
                             { "token": "\",\"should_mutate_belief\":", "logprob": -0.01, "top_logprobs": [] },
                             { "token": "true", "logprob": -0.01, "top_logprobs": [{ "token": "true", "logprob": -0.01 }, { "token": "false", "logprob": -5.60 }] },
                             { "token": tail, "logprob": -0.01, "top_logprobs": [] }
                         ]);
                         (json_str, toks)
                     } else if user_prompt.contains("Meet at 6?") {
-                        let json_str = r#"{"track_b":{"social_tone":"warm","summary_notes":"Confirmed meeting proposal"},"track_a":{"dialogue_act":"Confirm","modality":"Fact","polarity":"Assert","should_mutate_belief":true,"claims":[{"entity":"Maya","attribute":"meeting_time","value":"18:00","polarity":"Assert","evidence_quote":"Meet at 6?"}]}}"#;
+                        let json_str = format!(
+                            r#"{{"track_b":{{"social_tone":"warm","summary_notes":"Confirmed meeting proposal"}},"track_a":{{"dialogue_act":"Confirm","modality":"{mod_fact}","polarity":"{pol_assert}","should_mutate_belief":true,"claims":[{{"entity":"Maya","attribute":"meeting_time","value":"18:00","polarity":"{pol_assert}","evidence_quote":"Meet at 6?"}}]}}}}"#
+                        );
+                        let tail = format!(
+                            r#","claims":[{{"entity":"Maya","attribute":"meeting_time","value":"18:00","polarity":"{pol_assert}","evidence_quote":"Meet at 6?"}}]}}}}"#
+                        );
                         let toks = json!([
                             { "token": "{\"track_b\":{\"social_tone\":\"warm\",\"summary_notes\":\"Confirmed meeting proposal\"},\"track_a\":{\"dialogue_act\":\"", "logprob": -0.01, "top_logprobs": [] },
                             { "token": "Confirm", "logprob": -0.03, "top_logprobs": [{ "token": "Confirm", "logprob": -0.03 }, { "token": "Inform", "logprob": -4.60 }] },
                             { "token": "\",\"modality\":\"", "logprob": -0.01, "top_logprobs": [] },
-                            { "token": "Fact", "logprob": -0.02, "top_logprobs": [{ "token": "Fact", "logprob": -0.02 }, { "token": "Plan", "logprob": -4.80 }] },
+                            { "token": mod_fact, "logprob": -0.02, "top_logprobs": [{ "token": mod_fact, "logprob": -0.02 }, { "token": mod_plan, "logprob": -4.80 }] },
                             { "token": "\",\"polarity\":\"", "logprob": -0.01, "top_logprobs": [] },
-                            { "token": "Assert", "logprob": -0.02, "top_logprobs": [{ "token": "Assert", "logprob": -0.02 }, { "token": "Neutral", "logprob": -5.10 }] },
+                            { "token": pol_assert, "logprob": -0.02, "top_logprobs": [{ "token": pol_assert, "logprob": -0.02 }, { "token": "Neutral", "logprob": -5.10 }] },
                             { "token": "\",\"should_mutate_belief\":", "logprob": -0.01, "top_logprobs": [] },
                             { "token": "true", "logprob": -0.02, "top_logprobs": [{ "token": "true", "logprob": -0.02 }, { "token": "false", "logprob": -5.50 }] },
-                            { "token": ",\"claims\":[{\"entity\":\"Maya\",\"attribute\":\"meeting_time\",\"value\":\"18:00\",\"polarity\":\"Assert\",\"evidence_quote\":\"Meet at 6?\"}]}}", "logprob": -0.01, "top_logprobs": [] }
+                            { "token": tail, "logprob": -0.01, "top_logprobs": [] }
                         ]);
-                        (json_str.to_owned(), toks)
+                        (json_str, toks)
                     } else {
-                        let json_str = r#"{"track_b":{"social_tone":"professional","summary_notes":"Requested verification of OPS-42"},"track_a":{"dialogue_act":"Request","modality":"Question","polarity":"Neutral","should_mutate_belief":false,"claims":[]}}"#;
+                        let act_q = if is_v2_req { "Ask" } else { "Request" };
+                        let mod_q = if is_v2_req { "Uncertain" } else { "Question" };
+                        let json_str = format!(
+                            r#"{{"track_b":{{"social_tone":"professional","summary_notes":"Requested verification of OPS-42"}},"track_a":{{"dialogue_act":"{act_q}","modality":"{mod_q}","polarity":"Neutral","should_mutate_belief":false,"claims":[]}}}}"#
+                        );
                         let toks = json!([
                             { "token": "{\"track_b\":{\"social_tone\":\"professional\",\"summary_notes\":\"Requested verification of OPS-42\"},\"track_a\":{\"dialogue_act\":\"", "logprob": -0.01, "top_logprobs": [] },
-                            { "token": "Request", "logprob": -0.04, "top_logprobs": [{ "token": "Request", "logprob": -0.04 }, { "token": "Inform", "logprob": -4.20 }] },
+                            { "token": act_q, "logprob": -0.04, "top_logprobs": [{ "token": act_q, "logprob": -0.04 }, { "token": "Inform", "logprob": -4.20 }] },
                             { "token": "\",\"modality\":\"", "logprob": -0.01, "top_logprobs": [] },
-                            { "token": "Question", "logprob": -0.03, "top_logprobs": [{ "token": "Question", "logprob": -0.03 }, { "token": "Fact", "logprob": -4.40 }] },
+                            { "token": mod_q, "logprob": -0.03, "top_logprobs": [{ "token": mod_q, "logprob": -0.03 }, { "token": mod_fact, "logprob": -4.40 }] },
                             { "token": "\",\"polarity\":\"", "logprob": -0.01, "top_logprobs": [] },
-                            { "token": "Neutral", "logprob": -0.02, "top_logprobs": [{ "token": "Neutral", "logprob": -0.02 }, { "token": "Assert", "logprob": -4.90 }] },
+                            { "token": "Neutral", "logprob": -0.02, "top_logprobs": [{ "token": "Neutral", "logprob": -0.02 }, { "token": pol_assert, "logprob": -4.90 }] },
                             { "token": "\",\"should_mutate_belief\":", "logprob": -0.01, "top_logprobs": [] },
                             { "token": "false", "logprob": -0.02, "top_logprobs": [{ "token": "false", "logprob": -0.02 }, { "token": "true", "logprob": -5.20 }] },
                             { "token": ",\"claims\":[]}}", "logprob": -0.01, "top_logprobs": [] }
                         ]);
-                        (json_str.to_owned(), toks)
+                        (json_str, toks)
                     };
 
                     Json(json!({
@@ -807,7 +870,7 @@ async fn perceive_local_and_hosted_backends_hooks_mcp_and_sse() {
     assert_eq!(analyzed.decision.cascade_action, "accept_local");
     assert_eq!(analyzed.accepted_claims.len(), 1);
     assert_eq!(analyzed.accepted_claims[0].evidence_quote, "Meet at 6?");
-    assert!(*mock_state.saw_gbnf.lock().unwrap());
+    assert!(*mock_state.saw_v2_json_schema.lock().unwrap());
     let _ = wait_for_perceive_sse_event(&mut sse_body, "perception_recorded").await;
 
     // before_turn_context injects recent dual-track frame + deterministic anchor within 250 ms.
@@ -852,7 +915,7 @@ async fn perceive_local_and_hosted_backends_hooks_mcp_and_sse() {
     assert_eq!(st, 200);
     h.assistant.notify.notified().await;
     let evt = wait_for_perceive_sse_event(&mut sse_body, "perception_recorded").await;
-    assert_eq!(evt.payload["dialogueAct"], "Request");
+    assert_eq!(evt.payload["dialogueAct"], "Question");
 
     let (st, body) = get_json(
         &router,
@@ -958,6 +1021,30 @@ async fn perceive_local_and_hosted_backends_hooks_mcp_and_sse() {
     )
     .await;
     assert_eq!(st, 404);
+
+    // Verify modelVersion "v1" preserves legacy GBNF grammar fallback.
+    let (st, body) = post_json(
+        &router,
+        "/api/plugins/perceive/config",
+        &bearer,
+        json!({ "modelVersion": "v1" }),
+    )
+    .await;
+    assert_eq!(st, 200, "{body}");
+    let (st, body) = post_json(
+        &router,
+        "/api/plugins/perceive/analyze",
+        &bearer,
+        json!({
+            "roomId": 1,
+            "senderName": "Tariq",
+            "text": "Please verify OPS-42 status",
+            "persist": false
+        }),
+    )
+    .await;
+    assert_eq!(st, 200, "{body}");
+    assert!(*mock_state.saw_v1_gbnf.lock().unwrap());
 
     // Switch to HostedHttp backend and verify strict mutation gate quarantines leaked joke claims.
     let (st, body) = post_json(

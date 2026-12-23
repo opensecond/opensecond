@@ -10,6 +10,7 @@ mod ground_feed;
 mod hooks;
 pub mod lab;
 pub mod manifest;
+pub mod protocol;
 mod routes;
 mod service;
 mod store;

@@ -18,9 +18,12 @@ use thiserror::Error;
 use url::{Host, Url};
 use utoipa::ToSchema;
 
+use crate::protocol::{
+    DEFAULT_MAX_TOKENS, DEFAULT_TOP_LOGPROBS, PerceiveWireProtocol,
+    build_local_chat_completion_json_with_prompt,
+};
+
 const MAX_RESPONSE_BODY_BYTES: usize = 2 * 1024 * 1024;
-const DEFAULT_MAX_TOKENS: u32 = 256;
-const DEFAULT_TOP_LOGPROBS: u32 = 5;
 
 /// Active perception inference backend kind.
 #[derive(
@@ -283,8 +286,9 @@ impl PerceiveBackend for StubPerceiveBackend {
     }
 }
 
-/// Local `llama.cpp` (`llama-server`) HTTP adapter sending `LiftRequest` system/user prompts,
-/// GBNF grammar, and `logprobs: true` to `/v1/chat/completions`.
+/// Local `llama.cpp` (`llama-server`) HTTP adapter sending either native `v2` prompts with strict
+/// JSON Schema or legacy `v1` prompts with GBNF grammar, plus `logprobs: true`, to
+/// `/v1/chat/completions`.
 #[derive(Clone, Debug)]
 pub struct LocalLlamaCppBackend {
     client: reqwest::Client,
@@ -293,6 +297,9 @@ pub struct LocalLlamaCppBackend {
     model_id: String,
     model_version: String,
     quantization: Option<String>,
+    protocol: PerceiveWireProtocol,
+    max_tokens: u32,
+    system_prompt_override: Option<String>,
     label: String,
     timeout_ms: u64,
 }
@@ -319,6 +326,7 @@ impl LocalLlamaCppBackend {
         let client = build_http_client(timeout)?;
         let model_id = model_id.into();
         let model_version = model_version.into();
+        let protocol = PerceiveWireProtocol::for_model_version(&model_version);
         let label = format!(
             "local llama-server ({})",
             base.host_str().unwrap_or("localhost")
@@ -330,9 +338,39 @@ impl LocalLlamaCppBackend {
             model_id,
             model_version,
             quantization,
+            protocol,
+            max_tokens: DEFAULT_MAX_TOKENS,
+            system_prompt_override: None,
             label,
             timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
         })
+    }
+
+    /// Returns the active wire request protocol (`v2` JSON Schema or legacy `v1` GBNF).
+    #[must_use]
+    pub const fn protocol(&self) -> PerceiveWireProtocol {
+        self.protocol
+    }
+
+    /// Overrides the wire request protocol selected from `model_version`.
+    #[must_use]
+    pub const fn with_protocol(mut self, protocol: PerceiveWireProtocol) -> Self {
+        self.protocol = protocol;
+        self
+    }
+
+    /// Overrides the `max_tokens` cap sent in local chat-completion requests.
+    #[must_use]
+    pub const fn with_max_tokens(mut self, max_tokens: u32) -> Self {
+        self.max_tokens = max_tokens;
+        self
+    }
+
+    /// Overrides the `v2` system prompt sent in local chat-completion requests.
+    #[must_use]
+    pub fn with_system_prompt_override(mut self, prompt: impl Into<String>) -> Self {
+        self.system_prompt_override = Some(prompt.into());
+        self
     }
 }
 
@@ -351,24 +389,20 @@ impl PerceiveBackend for LocalLlamaCppBackend {
     ) -> BoxFuture<'a, Result<RawModelOutput, BackendError>> {
         Box::pin(async move {
             let started = Instant::now();
-            let body = json!({
-                "model": self.model_id,
-                "messages": [
-                    { "role": "system", "content": request.system_prompt },
-                    { "role": "user", "content": request.user_prompt },
-                ],
-                "temperature": 0.0,
-                "max_tokens": DEFAULT_MAX_TOKENS,
-                "cache_prompt": true,
-                "grammar": request.gbnf_grammar,
-                "logprobs": true,
-                "top_logprobs": DEFAULT_TOP_LOGPROBS,
-                "stream": false,
-            });
+            let body_json = build_local_chat_completion_json_with_prompt(
+                self.protocol,
+                &self.model_id,
+                request,
+                self.max_tokens,
+                DEFAULT_TOP_LOGPROBS,
+                self.system_prompt_override.as_deref(),
+            )
+            .map_err(|err| BackendError::InvalidConfig(err.to_string()))?;
             let response = self
                 .client
                 .post(self.completions_url.clone())
-                .json(&body)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body_json)
                 .send()
                 .await
                 .map_err(|err| map_reqwest_err(err, self.timeout_ms))?;
@@ -378,9 +412,13 @@ impl PerceiveBackend for LocalLlamaCppBackend {
                 model_id: self.model_id.clone(),
                 model_version: self.model_version.clone(),
                 quantization: self.quantization.clone(),
+                // llama-server compiles strict json_schema into server-side GBNF constraints.
                 gbnf_constrained: true,
             };
             let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+            // Never rewrite raw_json enum strings here: token logprob byte offsets align directly
+            // with raw_json, and opensecond_perceive::parse_candidate_lift deserializes v2 aliases
+            // (Ask->Question, Asserted->Fact, Proposed->Plan, Affirmative->Assert, Negative->Retract).
             parse_openai_chat_completion(&value, meta, elapsed_ms)
         })
     }
@@ -819,12 +857,15 @@ mod tests {
     use axum::Json;
     use axum::Router;
     use axum::extract::State;
-    use axum::http::HeaderMap;
+    use axum::http::{HeaderMap, StatusCode};
     use axum::routing::{get, post};
     use opensecond_perceive::{
-        PerceptionEngine, PerceptionEnvelope, ScopeId, SenderIdentity, Timestamp,
-        extract_token_margin_signal,
+        CascadeAction, ClaimPolarity, DialogueAct, EpistemicModality, OpenProposal,
+        PerceptionEngine, PerceptionEnvelope, RecentTurn, ReplyContext, ScopeId, SenderIdentity,
+        SocialTone, Timestamp, extract_token_margin_signal,
     };
+
+    use crate::protocol::{V2_SCHEMA_NAME, V2_SYSTEM_PROMPT, V2_USER_PROMPT_PREFIX};
 
     use super::*;
 
@@ -843,8 +884,155 @@ mod tests {
 
     #[derive(Default)]
     struct Capture {
-        last_grammar: Mutex<Option<String>>,
-        last_auth: Mutex<Option<String>>,
+        body: Mutex<Option<Value>>,
+        raw_body: Mutex<Option<String>>,
+        auth: Mutex<Option<String>>,
+    }
+
+    #[derive(Clone, Copy)]
+    struct LogprobSpec<'a> {
+        prefix: &'a str,
+        dialogue_act: &'a str,
+        alt_act: &'a str,
+        modality: &'a str,
+        alt_mod: &'a str,
+        polarity: &'a str,
+        alt_pol: &'a str,
+        mutate: bool,
+        tail: &'a str,
+    }
+
+    fn build_logprobs(spec: LogprobSpec<'_>) -> (String, Value) {
+        let mutate_str = if spec.mutate { "true" } else { "false" };
+        let alt_mutate = if spec.mutate { "false" } else { "true" };
+        let full = format!(
+            "{}{}\",\"modality\":\"{}\",\"polarity\":\"{}\",\"should_mutate_belief\":{}{}",
+            spec.prefix, spec.dialogue_act, spec.modality, spec.polarity, mutate_str, spec.tail
+        );
+        let logprobs = json!({
+            "content": [
+                { "token": spec.prefix, "logprob": -0.01, "top_logprobs": [] },
+                { "token": spec.dialogue_act, "logprob": -0.04, "top_logprobs": [
+                    { "token": spec.dialogue_act, "logprob": -0.04 },
+                    { "token": spec.alt_act, "logprob": -4.60 }
+                ]},
+                { "token": "\",\"modality\":\"", "logprob": -0.01, "top_logprobs": [] },
+                { "token": spec.modality, "logprob": -0.03, "top_logprobs": [
+                    { "token": spec.modality, "logprob": -0.03 },
+                    { "token": spec.alt_mod, "logprob": -4.80 }
+                ]},
+                { "token": "\",\"polarity\":\"", "logprob": -0.01, "top_logprobs": [] },
+                { "token": spec.polarity, "logprob": -0.02, "top_logprobs": [
+                    { "token": spec.polarity, "logprob": -0.02 },
+                    { "token": spec.alt_pol, "logprob": -5.10 }
+                ]},
+                { "token": "\",\"should_mutate_belief\":", "logprob": -0.01, "top_logprobs": [] },
+                { "token": mutate_str, "logprob": -0.02, "top_logprobs": [
+                    { "token": mutate_str, "logprob": -0.02 },
+                    { "token": alt_mutate, "logprob": -5.30 }
+                ]},
+                { "token": spec.tail, "logprob": -0.01, "top_logprobs": [] }
+            ]
+        });
+        (full, logprobs)
+    }
+
+    fn mock_completion_response(is_v2: bool, user_prompt: &str) -> (String, Value) {
+        let mod_fact = if is_v2 { "Asserted" } else { "Fact" };
+        let pol_assert = if is_v2 { "Affirmative" } else { "Assert" };
+        let mod_plan = if is_v2 { "Proposed" } else { "Plan" };
+        if user_prompt.contains("private jet") {
+            return build_logprobs(LogprobSpec {
+                prefix: r#"{"track_b":{"social_tone":"sarcastic","summary_notes":"Hyperbolic joke"},"track_a":{"dialogue_act":""#,
+                dialogue_act: "Joke",
+                alt_act: "Inform",
+                modality: "NonLiteral",
+                alt_mod: mod_fact,
+                polarity: "Neutral",
+                alt_pol: pol_assert,
+                mutate: false,
+                tail: r#","claims":[{"entity":"freight","attribute":"mode","value":"private jet","polarity":"Affirmative","evidence_quote":"private jet"}]}}"#,
+            });
+        }
+        if user_prompt.contains("Cancel the shipment") {
+            return build_logprobs(LogprobSpec {
+                prefix: r#"{"track_b":{"social_tone":"urgent","summary_notes":"Shipment cancelled"},"track_a":{"dialogue_act":""#,
+                dialogue_act: "Cancel",
+                alt_act: "Inform",
+                modality: mod_fact,
+                alt_mod: "NonLiteral",
+                polarity: if is_v2 { "Negative" } else { "Retract" },
+                alt_pol: pol_assert,
+                mutate: true,
+                tail: r#","claims":[{"entity":"shipment","attribute":"status","value":"cancelled","polarity":"Negative","evidence_quote":"Cancel the shipment"}]}}"#,
+            });
+        }
+        if user_prompt.contains("Did Maya review") {
+            return build_logprobs(LogprobSpec {
+                prefix: r#"{"track_b":{"social_tone":"neutral","summary_notes":"Open question"},"track_a":{"dialogue_act":""#,
+                dialogue_act: if is_v2 { "Ask" } else { "Question" },
+                alt_act: "Inform",
+                modality: if is_v2 { "Uncertain" } else { "Question" },
+                alt_mod: mod_fact,
+                polarity: "Neutral",
+                alt_pol: pol_assert,
+                mutate: false,
+                tail: r#","claims":[]}}"#,
+            });
+        }
+        if user_prompt.contains("tamam, yalla") {
+            return build_logprobs(LogprobSpec {
+                prefix: r#"{"track_b":{"social_tone":"warm","summary_notes":"Code-switched multi-turn confirmation"},"track_a":{"dialogue_act":""#,
+                dialogue_act: "Confirm",
+                alt_act: "Backchannel",
+                modality: mod_fact,
+                alt_mod: mod_plan,
+                polarity: pol_assert,
+                alt_pol: "Neutral",
+                mutate: true,
+                tail: r#","claims":[{"entity":"Maya","attribute":"deploy_time","value":"18:00","polarity":"Affirmative","evidence_quote":"Deploy at 6?"}]}}"#,
+            });
+        }
+        if user_prompt.contains("Meet at 6?") {
+            let tail = format!(
+                r#","claims":[{{"entity":"Maya","attribute":"meeting_time","value":"18:00","polarity":"{pol_assert}","evidence_quote":"Meet at 6?"}}]}}}}"#
+            );
+            return build_logprobs(LogprobSpec {
+                prefix: r#"{"track_b":{"social_tone":"warm","summary_notes":"Confirmed meeting"},"track_a":{"dialogue_act":""#,
+                dialogue_act: "Confirm",
+                alt_act: "Inform",
+                modality: mod_fact,
+                alt_mod: mod_plan,
+                polarity: pol_assert,
+                alt_pol: "Neutral",
+                mutate: true,
+                tail: &tail,
+            });
+        }
+        if user_prompt.contains("sounds good") {
+            return build_logprobs(LogprobSpec {
+                prefix: r#"{"track_b":{"social_tone":"warm","summary_notes":"Ambient ack"},"track_a":{"dialogue_act":""#,
+                dialogue_act: "Backchannel",
+                alt_act: "Confirm",
+                modality: mod_fact,
+                alt_mod: "NonLiteral",
+                polarity: "Neutral",
+                alt_pol: pol_assert,
+                mutate: false,
+                tail: r#","claims":[]}}"#,
+            });
+        }
+        build_logprobs(LogprobSpec {
+            prefix: r#"{"track_b":{"social_tone":"professional","summary_notes":"Legacy v1 ack"},"track_a":{"dialogue_act":""#,
+            dialogue_act: "Confirm",
+            alt_act: "Inform",
+            modality: "Fact",
+            alt_mod: "Plan",
+            polarity: "Assert",
+            alt_pol: "Neutral",
+            mutate: true,
+            tail: r#","claims":[]}}"#,
+        })
     }
 
     #[expect(
@@ -857,40 +1045,44 @@ mod tests {
             .route(
                 "/v1/chat/completions",
                 post(
-                    |State(cap): State<Arc<Capture>>, Json(body): Json<Value>| async move {
-                        *cap.last_grammar.lock().unwrap() =
-                            body.get("grammar").and_then(Value::as_str).map(str::to_owned);
-                        let lift_json = r#"{"track_b":{"social_tone":"warm","summary_notes":"Confirmed meeting"},"track_a":{"dialogue_act":"Confirm","modality":"Fact","polarity":"Assert","should_mutate_belief":true,"claims":[]}}"#;
-                        Json(json!({
-                            "choices": [{
-                                "message": { "content": lift_json },
-                                "logprobs": {
-                                    "content": [
-                                        { "token": "{\"track_b\":{\"social_tone\":\"warm\",\"summary_notes\":\"Confirmed meeting\"},\"track_a\":{\"dialogue_act\":\"", "logprob": -0.01, "top_logprobs": [] },
-                                        { "token": "Confirm", "logprob": -0.04, "top_logprobs": [
-                                            { "token": "Confirm", "logprob": -0.04 },
-                                            { "token": "Inform", "logprob": -4.20 }
-                                        ]},
-                                        { "token": "\",\"modality\":\"", "logprob": -0.01, "top_logprobs": [] },
-                                        { "token": "Fact", "logprob": -0.03, "top_logprobs": [
-                                            { "token": "Fact", "logprob": -0.03 },
-                                            { "token": "Plan", "logprob": -4.50 }
-                                        ]},
-                                        { "token": "\",\"polarity\":\"", "logprob": -0.01, "top_logprobs": [] },
-                                        { "token": "Assert", "logprob": -0.02, "top_logprobs": [
-                                            { "token": "Assert", "logprob": -0.02 },
-                                            { "token": "Neutral", "logprob": -5.00 }
-                                        ]},
-                                        { "token": "\",\"should_mutate_belief\":", "logprob": -0.01, "top_logprobs": [] },
-                                        { "token": "true", "logprob": -0.02, "top_logprobs": [
-                                            { "token": "true", "logprob": -0.02 },
-                                            { "token": "false", "logprob": -5.10 }
-                                        ]},
-                                        { "token": ",\"claims\":[]}}", "logprob": -0.01, "top_logprobs": [] }
-                                    ]
-                                }
-                            }]
-                        }))
+                    |State(cap): State<Arc<Capture>>, raw_body: String| async move {
+                        let body: Value = serde_json::from_str(&raw_body).unwrap();
+                        *cap.raw_body.lock().unwrap() = Some(raw_body);
+                        *cap.body.lock().unwrap() = Some(body.clone());
+                        let user_prompt =
+                            body["messages"][1]["content"].as_str().unwrap_or_default();
+
+                        if user_prompt.contains("trigger-http-500") {
+                            return (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                Json(json!({ "error": "boom" })),
+                            );
+                        }
+                        if user_prompt.contains("trigger-missing-choices") {
+                            return (StatusCode::OK, Json(json!({ "unexpected": true })));
+                        }
+                        if user_prompt.contains("trigger-malformed") {
+                            return (
+                                StatusCode::OK,
+                                Json(json!({
+                                    "choices": [{
+                                        "message": { "content": "```json\n{bad}\n```" }
+                                    }]
+                                })),
+                            );
+                        }
+
+                        let (lift_json, logprobs) =
+                            mock_completion_response(body.get("response_format").is_some(), user_prompt);
+                        (
+                            StatusCode::OK,
+                            Json(json!({
+                                "choices": [{
+                                    "message": { "content": lift_json },
+                                    "logprobs": logprobs
+                                }]
+                            })),
+                        )
                     },
                 ),
             )
@@ -900,7 +1092,7 @@ mod tests {
                     |State(cap): State<Arc<Capture>>,
                      headers: HeaderMap,
                      Json(_body): Json<Value>| async move {
-                        *cap.last_auth.lock().unwrap() = headers
+                        *cap.auth.lock().unwrap() = headers
                             .get("authorization")
                             .and_then(|v| v.to_str().ok())
                             .map(str::to_owned);
@@ -930,8 +1122,7 @@ mod tests {
             .with_state(state)
     }
 
-    #[tokio::test]
-    async fn local_and_hosted_backends_speak_http_and_extract_decision_logprobs() {
+    async fn spawn_mock_server() -> (Arc<Capture>, String, tokio::task::JoinHandle<()>) {
         let state = Arc::new(Capture::default());
         let app = build_mock_router(Arc::clone(&state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -939,34 +1130,237 @@ mod tests {
         let server = tokio::spawn(async move {
             drop(axum::serve(listener, app).await);
         });
+        (state, format!("http://{addr}"), server)
+    }
 
-        let env = PerceptionEnvelope::new(
-            "e-local",
+    fn base_env(id: &str, text: &str) -> PerceptionEnvelope {
+        PerceptionEnvelope::new(
+            id,
             ScopeId::new("room:1"),
             "direct_message",
             SenderIdentity::new("u-1", "Tariq"),
             Timestamp::from_ymd_hms(2026, 12, 6, 18, 0, 0),
-            "sounds good",
-        );
-        let engine = PerceptionEngine::new("room:1");
-        let req = engine.prepare(&env, &[]).unwrap();
+            text,
+        )
+    }
 
+    fn assert_v2_wire_request(captured: &Value, raw_body: &str) {
+        assert!(captured.get("grammar").is_none());
+        assert_eq!(captured["repeat_penalty"], 1.0);
+        assert_eq!(captured["cache_prompt"], true);
+        assert_eq!(captured["max_tokens"], 256);
+        assert_eq!(captured["messages"][0]["content"], V2_SYSTEM_PROMPT);
+        assert_eq!(captured["response_format"]["type"], "json_schema");
+        assert_eq!(
+            captured["response_format"]["json_schema"]["name"],
+            V2_SCHEMA_NAME
+        );
+        assert_eq!(captured["response_format"]["json_schema"]["strict"], true);
+        let user_msg = captured["messages"][1]["content"].as_str().unwrap();
+        let user_json: Value =
+            serde_json::from_str(user_msg.strip_prefix(V2_USER_PROMPT_PREFIX).unwrap()).unwrap();
+        assert_eq!(user_json.as_object().unwrap().len(), 6);
+
+        let rf_slice = &raw_body[raw_body.find("\"response_format\"").unwrap()..];
+        let root_props = &rf_slice[rf_slice.find("\"properties\":{").unwrap()..];
+        let first_track = root_props.find("\"track_b\":{").unwrap();
+        let second_track = root_props.find("\"track_a\":{").unwrap();
+        assert!(first_track < second_track);
+        let gate_slice = &root_props[second_track..];
+        let gate_props = &gate_slice[gate_slice.find("\"properties\":{").unwrap()..];
+        assert!(
+            gate_props.find("\"dialogue_act\":{").unwrap()
+                < gate_props.find("\"claims\":{").unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn local_v2_backend_handles_confirm_backchannel_sarcasm_and_cancel() {
+        let (state, base_url, server) = spawn_mock_server().await;
         let local = LocalLlamaCppBackend::new(
-            &format!("http://{addr}"),
+            &base_url,
+            "perceive-1.7b",
+            "v2",
+            Some("Q4_K_M".to_owned()),
+            Duration::from_secs(2),
+        )
+        .unwrap()
+        .with_max_tokens(768);
+        assert!(local.protocol().is_v2());
+        assert!(local.probe().await.reachable);
+
+        let mut engine = PerceptionEngine::new("room:1");
+
+        // Proposal confirmation with v2 aliases (Asserted -> Fact, Affirmative -> Assert).
+        let confirm_env = base_env("e-confirm", "sounds good")
+            .with_open_proposal(OpenProposal::new("p-meet", "Maya", "Meet at 6?"));
+        let req = engine.prepare(&confirm_env, &[]).unwrap();
+        let out = local.lift(&req).await.unwrap();
+        let captured = state.body.lock().unwrap().clone().unwrap();
+        let raw_body = state.raw_body.lock().unwrap().clone().unwrap();
+        assert_v2_wire_request(&captured, &raw_body);
+
+        let signal = extract_token_margin_signal(&out.raw_json, &out.tokens);
+        assert!(signal.mutation_gate_margin > 4.0);
+        let dec = engine
+            .verify_and_finalize_with_output(&confirm_env, &out, None)
+            .unwrap();
+        assert!(dec.schema_valid);
+        assert_eq!(dec.cascade_action, CascadeAction::AcceptLocal);
+        assert_eq!(dec.mutated_belief_count(), 1);
+        let lift = dec.candidate_lift.unwrap();
+        assert_eq!(lift.track_a.dialogue_act, DialogueAct::Confirm);
+        assert_eq!(lift.track_a.modality, EpistemicModality::Fact);
+        assert_eq!(lift.track_a.claims[0].polarity, ClaimPolarity::Assert);
+
+        // Ambient backchannel with no open proposals -> 0 mutated claims.
+        let backchannel_env = base_env("e-ack", "sounds good");
+        let backchannel_out = local
+            .lift(&engine.prepare(&backchannel_env, &[]).unwrap())
+            .await
+            .unwrap();
+        let backchannel_dec = engine
+            .verify_and_finalize_with_output(&backchannel_env, &backchannel_out, None)
+            .unwrap();
+        assert_eq!(
+            backchannel_dec
+                .candidate_lift
+                .as_ref()
+                .unwrap()
+                .track_a
+                .dialogue_act,
+            DialogueAct::Backchannel
+        );
+        assert_eq!(backchannel_dec.mutated_belief_count(), 0);
+
+        // Sarcasm with leaked claim -> 0 mutated claims, Track B preserved.
+        let joke_env = base_env("e-joke", "Ship it by private jet tomorrow");
+        let joke_out = local
+            .lift(&engine.prepare(&joke_env, &[]).unwrap())
+            .await
+            .unwrap();
+        let joke_dec = engine
+            .verify_and_finalize_with_output(&joke_env, &joke_out, None)
+            .unwrap();
+        assert_eq!(joke_dec.social_signal.social_tone, SocialTone::Sarcastic);
+        assert_eq!(joke_dec.mutated_belief_count(), 0);
+
+        // Explicit cancellation -> ClaimPolarity::Retract.
+        let cancel_env = base_env("e-cancel", "Cancel the shipment now");
+        let cancel_out = local
+            .lift(&engine.prepare(&cancel_env, &[]).unwrap())
+            .await
+            .unwrap();
+        let cancel_dec = engine
+            .verify_and_finalize_with_output(&cancel_env, &cancel_out, None)
+            .unwrap();
+        assert_eq!(cancel_dec.mutated_belief_count(), 1);
+        assert_eq!(cancel_dec.fan_out.ground.raw_claims[0].polarity, "retract");
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn local_v2_backend_handles_ask_multiturn_errors_and_hosted() {
+        let (state, base_url, server) = spawn_mock_server().await;
+        let local = LocalLlamaCppBackend::new(
+            &base_url,
             "perceive-1.7b",
             "v2",
             Some("Q4_K_M".to_owned()),
             Duration::from_secs(2),
         )
         .unwrap();
-        assert!(local.probe().await.reachable);
-        let local_out = local.lift(&req).await.unwrap();
-        assert!(state.last_grammar.lock().unwrap().as_ref().is_some());
-        let signal = extract_token_margin_signal(&local_out.raw_json, &local_out.tokens);
-        assert!(signal.mutation_gate_margin > 4.0);
+        let mut engine = PerceptionEngine::new("room:1");
 
+        // Open question -> v2 "Ask" deserializes to DialogueAct::Question, 0 mutations.
+        let question_env = base_env("e-ask", "Did Maya review the change?");
+        let question_out = local
+            .lift(&engine.prepare(&question_env, &[]).unwrap())
+            .await
+            .unwrap();
+        let question_dec = engine
+            .verify_and_finalize_with_output(&question_env, &question_out, None)
+            .unwrap();
+        assert_eq!(
+            question_dec
+                .candidate_lift
+                .as_ref()
+                .unwrap()
+                .track_a
+                .dialogue_act,
+            DialogueAct::Question
+        );
+        assert_eq!(question_dec.mutated_belief_count(), 0);
+
+        // Multiturn code-switched (Latin-transliterated) message with reply_to & recent_turns.
+        let multi_env = base_env("e-multi", "tamam, yalla confirmed")
+            .with_reply_to(ReplyContext::new("t-0", "Maya", "Deploy at 6?"))
+            .with_open_proposal(OpenProposal::new("p-dep", "Maya", "Deploy at 6?"))
+            .with_recent_turn(RecentTurn::new(
+                "t-0",
+                SenderIdentity::new("u-2", "Maya"),
+                Timestamp::from_ymd_hms(2026, 12, 6, 17, 55, 0),
+                "Deploy at 6?",
+            ));
+        let multi_out = local
+            .lift(&engine.prepare(&multi_env, &[]).unwrap())
+            .await
+            .unwrap();
+        let multi_dec = engine
+            .verify_and_finalize_with_output(&multi_env, &multi_out, None)
+            .unwrap();
+        assert_eq!(multi_dec.mutated_belief_count(), 1);
+        assert_eq!(
+            multi_dec.fan_out.ground.raw_claims[0].evidence_quote,
+            "Deploy at 6?"
+        );
+
+        // Malformed fenced JSON -> schema_valid == false, Escalate, raw text preserved.
+        let bad_env = base_env("e-bad", "trigger-malformed");
+        let bad_out = local
+            .lift(&engine.prepare(&bad_env, &[]).unwrap())
+            .await
+            .unwrap();
+        let bad_dec = engine
+            .verify_and_finalize_with_output(&bad_env, &bad_out, None)
+            .unwrap();
+        assert!(!bad_dec.schema_valid);
+        assert!(matches!(
+            bad_dec.cascade_action,
+            CascadeAction::Escalate { .. }
+        ));
+        assert_eq!(bad_dec.mutated_belief_count(), 0);
+        assert!(bad_dec.social_signal.raw_text_preserved);
+
+        // HTTP 500 -> BadStatus; missing choices -> InvalidResponse.
+        let err_500 = local
+            .lift(
+                &engine
+                    .prepare(&base_env("e-500", "trigger-http-500"), &[])
+                    .unwrap(),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err_500,
+            BackendError::BadStatus { status: 500, .. }
+        ));
+
+        let err_missing = local
+            .lift(
+                &engine
+                    .prepare(&base_env("e-miss", "trigger-missing-choices"), &[])
+                    .unwrap(),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err_missing, BackendError::InvalidResponse(_)));
+
+        // Hosted backend smoke check preserved.
+        let req = engine.prepare(&question_env, &[]).unwrap();
         let hosted = HostedHttpBackend::new(
-            &format!("http://{addr}"),
+            &base_url,
             None,
             "perceive-1.7b",
             "v2",
@@ -975,8 +1369,127 @@ mod tests {
         .unwrap();
         let hosted_out = hosted.lift(&req).await.unwrap();
         assert!(hosted_out.raw_json.contains("sarcastic"));
-        assert!(state.last_auth.lock().unwrap().is_none());
+        assert!(state.auth.lock().unwrap().is_none());
 
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn local_v1_backend_preserves_legacy_gbnf_grammar_compatibility() {
+        let (state, base_url, server) = spawn_mock_server().await;
+        let local = LocalLlamaCppBackend::new(
+            &base_url,
+            "perceive-1.7b",
+            "v1",
+            Some("Q4_K_M".to_owned()),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        assert!(!local.protocol().is_v2());
+
+        let env = base_env("e-v1", "status check");
+        let mut engine = PerceptionEngine::new("room:1");
+        let req = engine.prepare(&env, &[]).unwrap();
+        let out = local.lift(&req).await.unwrap();
+
+        let captured = state.body.lock().unwrap().clone().unwrap();
+        assert_eq!(captured["grammar"], req.gbnf_grammar);
+        assert!(captured.get("response_format").is_none());
+        assert!(captured.get("repeat_penalty").is_none());
+        let signal = extract_token_margin_signal(&out.raw_json, &out.tokens);
+        assert!(signal.mutation_gate_margin > 4.0);
+        let dec = engine
+            .verify_and_finalize_with_output(&env, &out, None)
+            .unwrap();
+        assert!(dec.schema_valid);
+        assert_eq!(
+            dec.candidate_lift.unwrap().track_a.modality,
+            EpistemicModality::Fact
+        );
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires live local llama-server on 127.0.0.1:18995"]
+    async fn live_local_llama_server_v2_parity_smoke() {
+        let endpoint = std::env::var("OPENSECOND_PERCEIVE_LIVE_TEST_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:18995".to_owned());
+        let local = LocalLlamaCppBackend::new(
+            &endpoint,
+            "perceive-1.7b",
+            "v2",
+            Some("Q4_K_M".to_owned()),
+            Duration::from_secs(15),
+        )
+        .unwrap();
+        let probe = local.probe().await;
+        assert!(probe.reachable, "live server unreachable: {probe:?}");
+
+        let mut engine = PerceptionEngine::new("room:1");
+        let cases = [
+            (
+                base_env("live-confirm", "sounds good").with_open_proposal(OpenProposal::new(
+                    "p-1",
+                    "Maya",
+                    "Move sync to 3pm?",
+                )),
+                DialogueAct::Confirm,
+                true,
+            ),
+            (
+                base_env("live-ack", "sounds good"),
+                DialogueAct::Backchannel,
+                false,
+            ),
+            (
+                base_env(
+                    "live-joke",
+                    "Sure, let's ship it by private jet to Antarctica tomorrow",
+                ),
+                DialogueAct::Joke,
+                false,
+            ),
+            (
+                base_env(
+                    "live-cancel",
+                    "We cancelled the shipment today due to customs",
+                ),
+                DialogueAct::Cancel,
+                true,
+            ),
+        ];
+
+        for (env, expected_act, expect_mutation) in cases {
+            let req = engine.prepare(&env, &[]).unwrap();
+            let out = local.lift(&req).await.unwrap();
+            let b_pos = out.raw_json.find("\"track_b\"").unwrap();
+            let a_pos = out.raw_json.find("\"track_a\"").unwrap();
+            assert!(
+                b_pos < a_pos,
+                "expected track_b before track_a for {}: {}",
+                env.id,
+                out.raw_json
+            );
+            let act_pos = out.raw_json.find("\"dialogue_act\"").unwrap();
+            let claims_pos = out.raw_json.find("\"claims\"").unwrap();
+            assert!(
+                act_pos < claims_pos,
+                "expected dialogue_act before claims for {}: {}",
+                env.id,
+                out.raw_json
+            );
+            let dec = engine
+                .verify_and_finalize_with_output(&env, &out, None)
+                .unwrap();
+            assert!(dec.schema_valid, "invalid schema for {}", env.id);
+            let lift = dec.candidate_lift.as_ref().unwrap();
+            assert_eq!(lift.track_a.dialogue_act, expected_act, "case {}", env.id);
+            assert_eq!(
+                lift.track_a.should_mutate_belief, expect_mutation,
+                "case {}",
+                env.id
+            );
+        }
     }
 }
