@@ -37,7 +37,7 @@ export function sessionEndpoints(http: OpenSecondHttp) {
     start(request: NewSessionRequest): Promise<NewSessionResult> {
       return http.post<NewSessionResult>(
         "/api/runner/sessions",
-        { ...request, files: request.files.map(fileForSend) },
+        { ...request, files: (request.files ?? []).map(fileForSend) },
         { timeoutMs: 60_000 },
       );
     },

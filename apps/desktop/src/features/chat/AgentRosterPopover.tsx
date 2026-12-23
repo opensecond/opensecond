@@ -8,6 +8,7 @@ import {
   channelVisibility,
   eligibleRosterAgents,
   isBoundedScope,
+  normalizeAgentMode,
   roomRoster,
   rosterName,
   spaceAgents,
@@ -193,8 +194,8 @@ export function AgentRosterPopover({ roomId, renderTrigger, onShowRoutines }: Ag
                       <SegmentedControl
                         aria-label={`${name} mode`}
                         size="sm"
-                        value={entry.mode}
-                        onChange={(mode) => setMode(entry.agent, mode)}
+                        value={normalizeAgentMode(entry.mode)}
+                        onChange={(mode) => setMode(entry.agent, normalizeAgentMode(mode))}
                         options={MODES}
                       />
                       <span
@@ -204,7 +205,7 @@ export function AgentRosterPopover({ roomId, renderTrigger, onShowRoutines }: Ag
                         {shared ? "Shared across channels" : "This channel"}
                       </span>
                     </div>
-                    <span className="pl-7 text-caption text-[var(--eh-text-muted)]">{AGENT_MODE_LINE[entry.mode]}</span>
+                    <span className="pl-7 text-caption text-[var(--eh-text-muted)]">{AGENT_MODE_LINE[normalizeAgentMode(entry.mode)]}</span>
                   </li>
                 );
               })}

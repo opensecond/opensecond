@@ -593,7 +593,7 @@ export function AgentPermissionsCard() {
     try {
       const updated = await client.setAgentPermissions({ mode: nextMode });
       setPermissions(updated);
-      pushToast({ title: `Agent permissions set to ${permissionModeLabel(updated.mode)}`, tone: "success" });
+      pushToast({ title: `Agent permissions set to ${permissionModeLabel(updated.mode ?? nextMode)}`, tone: "success" });
     } catch (err) {
       setPermissions(prev);
       pushToast({
@@ -614,7 +614,9 @@ export function AgentPermissionsCard() {
             <Icon name="shield-check" className="h-4 w-4 text-[var(--eh-text)]" />
             <span>Agent Permissions</span>
             <Badge tone={permissions.overrideMode ? "warn" : "accent"}>
-              {permissions.overrideMode ? `Server override: ${permissions.overrideMode}` : permissionModeLabel(permissions.mode)}
+              {permissions.overrideMode
+                ? `Server override: ${permissions.overrideMode}`
+                : permissionModeLabel(permissions.mode ?? "default")}
             </Badge>
           </div>
           {loading && <span className="text-[11.5px] text-[var(--eh-text-faint)]">Loading...</span>}
@@ -1054,7 +1056,10 @@ export function SettingsAdvancedPane({ isMac }: { isMac: boolean }) {
   const runLoopCheck = async () => {
     const client = store.getState().getClient();
     if (!client || connectionMode === "preview") {
-      setLoop({ lag: 3, slow: [{ name: "render:room-list", ms: 4 }] });
+      setLoop({
+        lag: { ms: 3, p95_1m: 3, max_1m: 4, p95_5m: 3, max_5m: 4 },
+        slow: [{ what: "render:room-list", n: 1, ms: 4, max: 4 }],
+      });
       return;
     }
     setLoadingLoop(true);
@@ -1155,10 +1160,10 @@ export function SettingsAdvancedPane({ isMac }: { isMac: boolean }) {
 
           {loop && (
             <div className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-3 text-caption">
-              <div className="font-medium text-[var(--eh-text)]">Event-loop lag: {loop.lag} ms</div>
+              <div className="font-medium text-[var(--eh-text)]">Event-loop lag: {loop.lag.ms} ms</div>
               {loop.slow.length > 0 && (
                 <div className="mt-1 text-[var(--eh-text-muted)]">
-                  Slow ticks: {loop.slow.map((s) => `${s.name} (${s.ms} ms)`).join(", ")}
+                  Slow ticks: {loop.slow.map((s) => `${s.what} (${s.ms} ms)`).join(", ")}
                 </div>
               )}
             </div>

@@ -51,8 +51,9 @@ function FindingIcon({ landed }: { landed: string }) {
 export function unwrapAreaNodes(nodes: readonly AreaNode[]): AreaNode[] {
   const out: AreaNode[] = [];
   for (const node of nodes) {
-    if (node.title.trim().endsWith("(area)") && node.kids.length > 0) {
-      out.push(...unwrapAreaNodes(node.kids));
+    const kids = node.kids ?? [];
+    if (node.title.trim().endsWith("(area)") && kids.length > 0) {
+      out.push(...unwrapAreaNodes(kids));
     } else {
       out.push(node);
     }
@@ -69,7 +70,7 @@ function matchesNodeFilter(node: AreaNode, stageFilter: AreaFilterStage, ownerFi
 function filterTree(nodes: readonly AreaNode[], stageFilter: AreaFilterStage, ownerFilter: AreaFilterOwner): AreaNode[] {
   const out: AreaNode[] = [];
   for (const node of nodes) {
-    const kids = filterTree(node.kids, stageFilter, ownerFilter);
+    const kids = filterTree(node.kids ?? [], stageFilter, ownerFilter);
     if (matchesNodeFilter(node, stageFilter, ownerFilter) || kids.length > 0) {
       out.push({ ...node, kids });
     }
@@ -115,7 +116,7 @@ function TreeItemRow({
           <span className="font-mono text-micro text-[var(--eh-text-faint)]">E-{node.id}</span>
         </div>
       </button>
-      {node.kids.map((kid) => (
+      {(node.kids ?? []).map((kid) => (
         <TreeItemRow key={kid.id} node={kid} depth={depth + 1} scheduledIds={scheduledIds} onOpenTask={onOpenTask} />
       ))}
     </div>
@@ -128,21 +129,38 @@ export function AreaTreeView({ area, stageFilter, ownerFilter, scheduledIds, onO
   const [doneOpen, setDoneOpen] = useState(false);
   const [scanFilter, setScanFilter] = useState<string>("all");
 
-  const unwrapped = useMemo(() => unwrapAreaNodes(area.tree), [area.tree]);
+  const counts = useMemo(() => area.counts ?? { done: 0, working: 0, needsYou: 0, notStarted: 0, total: 0 }, [area.counts]);
+  const findings = useMemo(
+    () =>
+      area.findings ?? {
+        total: 0,
+        landed: 0,
+        partly: 0,
+        notLanded: 0,
+        superseded: 0,
+        unchecked: 0,
+        open: 0,
+        unlanded: [],
+      },
+    [area.findings],
+  );
+  const unlanded = useMemo(() => findings.unlanded ?? [], [findings.unlanded]);
+
+  const unwrapped = useMemo(() => unwrapAreaNodes(area.tree ?? []), [area.tree]);
   const filtered = useMemo(() => filterTree(unwrapped, stageFilter, ownerFilter), [unwrapped, stageFilter, ownerFilter]);
   const openNodes = useMemo(() => filtered.filter((n) => n.state !== "done"), [filtered]);
   const doneNodes = useMemo(() => filtered.filter((n) => n.state === "done"), [filtered]);
 
   const scans = useMemo(() => {
     const map = new Map<number, string>();
-    for (const f of area.findings.unlanded) {
+    for (const f of unlanded) {
       map.set(f.scan, f.scanTitle);
     }
     return [...map.entries()].map(([id, title]) => ({ value: String(id), label: title }));
-  }, [area.findings.unlanded]);
+  }, [unlanded]);
 
   const groupedFindings = useMemo(() => {
-    const visible = scanFilter === "all" ? area.findings.unlanded : area.findings.unlanded.filter((f) => String(f.scan) === scanFilter);
+    const visible = scanFilter === "all" ? unlanded : unlanded.filter((f) => String(f.scan) === scanFilter);
     const byKind = new Map<string, AreaFinding[]>();
     for (const f of visible) {
       const list = byKind.get(f.landed) ?? [];
@@ -150,10 +168,10 @@ export function AreaTreeView({ area, stageFilter, ownerFilter, scheduledIds, onO
       byKind.set(f.landed, list);
     }
     return byKind;
-  }, [area.findings.unlanded, scanFilter]);
+  }, [unlanded, scanFilter]);
 
-  const totalItems = area.counts.done + area.counts.working + area.counts.needsYou + area.counts.notStarted;
-  const openFindingsCount = area.findings.notLanded + area.findings.partly + area.findings.unchecked;
+  const totalItems = counts.done + counts.working + counts.needsYou + counts.notStarted;
+  const openFindingsCount = findings.notLanded + findings.partly + findings.unchecked;
 
   if (stageFilter !== "all" && openNodes.length === 0 && doneNodes.length === 0) {
     return null;
@@ -177,7 +195,7 @@ export function AreaTreeView({ area, stageFilter, ownerFilter, scheduledIds, onO
             </Badge>
           )}
           <span className="text-caption tabular-nums text-[var(--eh-text-faint)]">
-            {area.counts.done}/{totalItems}
+            {counts.done}/{totalItems}
           </span>
         </div>
       </div>
@@ -190,7 +208,7 @@ export function AreaTreeView({ area, stageFilter, ownerFilter, scheduledIds, onO
         </div>
       )}
 
-      {area.findings.total > 0 && (
+      {findings.total > 0 && (
         <div className="mt-1 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2.5 py-2">
           <button
             type="button"
@@ -201,10 +219,10 @@ export function AreaTreeView({ area, stageFilter, ownerFilter, scheduledIds, onO
               <Icon name="file-search" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />
               <span>Findings</span>
               <span className="flex items-center gap-2 text-micro tabular-nums text-[var(--eh-text-muted)]">
-                {area.findings.notLanded > 0 && <span>{area.findings.notLanded} not landed</span>}
-                {area.findings.partly > 0 && <span>{area.findings.partly} partly</span>}
-                {area.findings.unchecked > 0 && <span>{area.findings.unchecked} unchecked</span>}
-                {area.findings.landed > 0 && <span>{area.findings.landed} landed</span>}
+                {findings.notLanded > 0 && <span>{findings.notLanded} not landed</span>}
+                {findings.partly > 0 && <span>{findings.partly} partly</span>}
+                {findings.unchecked > 0 && <span>{findings.unchecked} unchecked</span>}
+                {findings.landed > 0 && <span>{findings.landed} landed</span>}
               </span>
             </span>
             {findingsOpen ? (
@@ -234,11 +252,11 @@ export function AreaTreeView({ area, stageFilter, ownerFilter, scheduledIds, onO
 
               {FINDING_ORDER.map((kind) => {
                 const countMap: Record<(typeof FINDING_ORDER)[number], number> = {
-                  not_landed: area.findings.notLanded,
-                  partly: area.findings.partly,
-                  unchecked: area.findings.unchecked,
-                  landed: area.findings.landed,
-                  superseded: area.findings.superseded,
+                  not_landed: findings.notLanded,
+                  partly: findings.partly,
+                  unchecked: findings.unchecked,
+                  landed: findings.landed,
+                  superseded: findings.superseded,
                 };
                 const totalForKind = countMap[kind];
                 if (totalForKind === 0) return null;

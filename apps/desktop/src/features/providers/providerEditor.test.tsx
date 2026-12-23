@@ -166,6 +166,9 @@ describe("Add provider wizard", () => {
       description: "One per device.",
       featured: false,
       multiInstance: false,
+      env: false,
+      fields: [],
+      modes: [],
     });
     client.getProviders.mockResolvedValue(page);
     renderPane(client);

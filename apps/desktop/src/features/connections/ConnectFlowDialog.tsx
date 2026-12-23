@@ -39,7 +39,7 @@ function Steps({ on }: { on: number }) {
   );
 }
 
-function toPolicy(p: ToolPermission | GroupPolicy): ToolPermission {
+function toPolicy(p: string): ToolPermission {
   if (p === "allow") return "allow";
   if (p === "never") return "never";
   return "ask";

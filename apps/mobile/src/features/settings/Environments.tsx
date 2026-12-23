@@ -33,7 +33,7 @@ function EnvRow({ env }: { env: Environment }) {
       title={env.name}
       subtitle={[env.status, env.detail].filter(Boolean).join(" · ")}
       trailing={
-        <Text style={{ color: colors[stateColor[env.state]], fontSize: 18 }} accessibilityLabel={env.state}>
+        <Text style={{ color: colors[stateColor[env.state] ?? "textSecondary"], fontSize: 18 }} accessibilityLabel={env.state}>
           ●
         </Text>
       }

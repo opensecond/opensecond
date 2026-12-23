@@ -89,7 +89,7 @@ describe("One sidebar for every Space (W1)", () => {
   it("marks the Lead working while its chat runs", () => {
     const store = renderShell();
     const patch = (next: Partial<OpenSecondState>) => act(() => store.setState((s) => ({ state: { ...s.state!, ...next } })));
-    const rooms = store.getState().state!.rooms!;
+    const rooms = store.getState().state!.rooms;
     patch({ rooms: rooms.map((r) => (r.id === 1 ? { ...r, busy: false, needs: 0 } : r)), approvals: [] });
     expect(screen.getByTestId("sidebar-row-1")).not.toHaveAttribute("data-working");
     patch({ rooms: rooms.map((r) => (r.id === 1 ? { ...r, busy: true, needs: 0 } : r)), approvals: [] });
@@ -99,7 +99,7 @@ describe("One sidebar for every Space (W1)", () => {
   it("marks a teammate with the warm dot only when it waits on you, never for unread messages", () => {
     const store = renderShell({ agents: [MAIN, { ...PROOF, pendingApprovals: 0 }] });
     const patch = (next: Partial<OpenSecondState>) => act(() => store.setState((s) => ({ state: { ...s.state!, ...next } })));
-    const rooms = store.getState().state!.rooms!;
+    const rooms = store.getState().state!.rooms;
     const dot = () => screen.queryByTestId("sidebar-row-8-waiting");
 
     patch({ rooms: rooms.map((r) => (r.id === 8 ? { ...r, unread: 12, needs: 0 } : r)) });

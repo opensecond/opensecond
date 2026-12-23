@@ -283,7 +283,7 @@ export function BrowserPage() {
         : driverName
           ? `${driverName} is driving`
           : "Watching";
-  const { host, path, secure } = splitUrl(info.url);
+  const { host, path, secure } = splitUrl(info.url ?? "");
   const needsYou = !isMine && (isUnclaimed || Boolean(info.handoff));
 
   const takeOver = () => {
@@ -681,8 +681,8 @@ export function BrowserPage() {
                 className="br-url"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (isMine && urlInput.trim()) {
-                    sendInput({ kind: "go", url: urlInput.trim() }).catch(() => undefined);
+                  if (isMine && (urlInput ?? "").trim()) {
+                    sendInput({ kind: "go", url: (urlInput ?? "").trim() }).catch(() => undefined);
                   }
                 }}
               >

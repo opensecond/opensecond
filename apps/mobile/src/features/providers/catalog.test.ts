@@ -20,7 +20,21 @@ describe("which provider a model runs on", () => {
 
   it("runs a model nothing names on Claude Code, as the server's choices default to", () => {
     expect(driverOfModel("gemini-4-neon", undefined)).toBe("claude");
-    expect(driverOfModel("", [{ driver: "acp", label: "ACP", multiInstance: false, modelPrefixes: [""] }])).toBe("claude");
+    expect(
+      driverOfModel("", [
+        {
+          driver: "acp",
+          label: "ACP",
+          description: "",
+          multiInstance: false,
+          featured: false,
+          fields: [],
+          env: false,
+          modes: [],
+          modelPrefixes: [""],
+        },
+      ]),
+    ).toBe("claude");
   });
 });
 

@@ -29,18 +29,22 @@ function areaStateOf(status: string): AreaState {
 
 /** "8 of 14 done · 2 working · 1 needs you". */
 export function areaProgress(counts: AreaTree["counts"]): string {
-  const total = counts.done + counts.working + counts.needsYou + counts.notStarted;
+  const c = counts ?? { done: 0, working: 0, needsYou: 0, notStarted: 0 };
+  const total = c.done + c.working + c.needsYou + c.notStarted;
   return [
-    total === 0 ? "No tasks yet" : `${counts.done} of ${total} done`,
-    counts.working > 0 ? `${counts.working} working` : null,
-    counts.needsYou > 0 ? `${counts.needsYou} needs you` : null,
-    counts.notStarted > 0 ? `${counts.notStarted} not started` : null,
+    total === 0 ? "No tasks yet" : `${c.done} of ${total} done`,
+    c.working > 0 ? `${c.working} working` : null,
+    c.needsYou > 0 ? `${c.needsYou} needs you` : null,
+    c.notStarted > 0 ? `${c.notStarted} not started` : null,
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
-export const areaTotal = (counts: AreaTree["counts"]): number => counts.done + counts.working + counts.needsYou + counts.notStarted;
+export const areaTotal = (counts: AreaTree["counts"]): number => {
+  const c = counts ?? { done: 0, working: 0, needsYou: 0, notStarted: 0 };
+  return c.done + c.working + c.needsYou + c.notStarted;
+};
 
 /** A task in a lane, with its steps under it. */
 export interface WorkItem {
@@ -73,7 +77,7 @@ export function projectLanes(
   const issues = state?.issues ?? [];
   const gone = options.gone ?? new Set<number>();
   const scheduled = new Set(issues.filter((t) => t.live?.state === "scheduled").map((t) => t.id));
-  const fromNode = (n: AreaTree["tree"][number]): WorkItem => ({
+  const fromNode = (n: NonNullable<AreaTree["tree"]>[number]): WorkItem => ({
     id: n.id,
     title: n.title,
     action: n.action ?? null,
@@ -81,7 +85,7 @@ export function projectLanes(
     hard: false,
     state: scheduled.has(n.id) && n.state === "working" ? "scheduled" : n.state,
     owner: n.owner,
-    kids: n.kids.map(fromNode),
+    kids: (n.kids ?? []).map(fromNode),
   });
   const fromTask = (t: Issue): WorkItem => ({
     id: t.id,
@@ -97,7 +101,7 @@ export function projectLanes(
   const areas = (state?.areas ?? []).filter(
     (a) => a.pid === project && (options.area === undefined ? a.status === "active" : a.id === options.area),
   );
-  const lanes: Lane[] = areas.map((a) => ({ key: `a${a.id}`, title: a.name, area: a, items: unwrap(a.tree.map(fromNode)) }));
+  const lanes: Lane[] = areas.map((a) => ({ key: `a${a.id}`, title: a.name, area: a, items: unwrap((a.tree ?? []).map(fromNode)) }));
   if (options.area === undefined) {
     const loose = (t: Issue) => t.pid === project && t.area == null && t.parent == null && t.kind !== "finding";
     const open = issues.filter((t) => loose(t) && isOpen(t) && !gone.has(t.id));
@@ -128,7 +132,7 @@ export function leaves(item: WorkItem): { done: number; total: number } {
 /** A project's header: its done work this week and in its areas, of all of it. */
 export function projectProgress(project: Project, areas: readonly AreaTree[]): { done: number; total: number } {
   const own = areas.filter((a) => a.pid === project.id && a.status === "active");
-  const done = own.reduce((n, a) => n + a.counts.done, 0) + project.doneWeek;
-  const rest = own.reduce((n, a) => n + areaTotal(a.counts) - a.counts.done, 0);
+  const done = own.reduce((n, a) => n + (a.counts?.done ?? 0), 0) + project.doneWeek;
+  const rest = own.reduce((n, a) => n + areaTotal(a.counts) - (a.counts?.done ?? 0), 0);
   return { done, total: done + project.open + rest };
 }

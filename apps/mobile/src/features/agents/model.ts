@@ -20,7 +20,7 @@ export function policyTarget(policies: readonly Policy[], kind: string): PolicyT
   if (match.approvers && match.approvers.length > 0) {
     return { mode: "external", approvers: [...match.approvers] };
   }
-  const trimmed = match.approver.trim();
+  const trimmed = (match.approver ?? "").trim();
   if (trimmed === "" || trimmed === "owner") return { mode: "owner" };
   if (trimmed === "none") return { mode: "none" };
   if (!trimmed.includes(",")) return { mode: "external", approvers: [trimmed] };

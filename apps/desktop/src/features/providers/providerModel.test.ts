@@ -20,8 +20,18 @@ function inst(over: Partial<ProviderInstance> & Pick<ProviderInstance, "id">): P
 
 const PAGE: ProvidersPage = {
   descriptors: [
-    { driver: "claude", label: "Claude", multiInstance: true },
-    { driver: "acp", label: "ACP", multiInstance: false, modelPrefixes: ["Gem"] },
+    { driver: "claude", label: "Claude", description: "", featured: true, multiInstance: true, env: false, fields: [], modes: [] },
+    {
+      driver: "acp",
+      label: "ACP",
+      description: "",
+      featured: false,
+      multiInstance: false,
+      env: false,
+      fields: [],
+      modes: [],
+      modelPrefixes: ["Gem"],
+    },
   ],
   instances: [
     inst({ id: "personal", device: "server", source: "server" }),

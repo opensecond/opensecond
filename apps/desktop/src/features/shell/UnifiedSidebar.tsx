@@ -102,7 +102,7 @@ export function unifiedRows(
     if (!isCalmHomeAgent(own.agent)) continue;
     const brake = isBudgetBrake(own.agent);
     const escalated = Boolean(own.agent.escalationNote) || brake;
-    const waiting = Math.max(own.room.needs, own.agent.pendingApprovals, approvalsByAgent.get(own.agent.id) ?? 0, escalated ? 1 : 0);
+    const waiting = Math.max(own.room.needs, own.agent.pendingApprovals ?? 0, approvalsByAgent.get(own.agent.id) ?? 0, escalated ? 1 : 0);
     const baseSubtitle =
       waiting > 0
         ? own.agent.escalationNote || (brake ? "Budget brake reached" : subtitleOf(own.room, waiting))

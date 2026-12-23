@@ -400,7 +400,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
         activeUrl: "http://127.0.0.1:18990",
         primaryUrl: "http://127.0.0.1:18990",
         hutStatus: { ...NOOP_HUT, running: true },
-        runners: [{ name: "runner", place: "This computer", platform: "linux", connected: true }],
+        runners: [{ name: "runner", place: "This computer", source: "local", url: "", platform: "linux", connected: true }],
       }).badge,
     ).toBe("Home");
 

@@ -53,13 +53,7 @@ function formatSinceSpan(iso: string | null | undefined, endIso?: string | null)
 }
 
 function jobTaskRef(job: Job): { id: number; title: string } | null {
-  if (job.task && typeof job.task === "object") {
-    return { id: job.task.id, title: job.task.title };
-  }
-  if (typeof job.task === "number") {
-    return { id: job.task, title: job.taskTitle ?? `Task #${job.task}` };
-  }
-  return null;
+  return job.task ? { id: job.task.id, title: job.task.title } : null;
 }
 
 function sessionBadgeTone(status: string): "info" | "accent" | "warn" | "success" | "neutral" {
@@ -145,7 +139,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
 
     const matchesSearch = (job: Job) => {
       if (!q) return true;
-      return `${job.title ?? ""} ${job.name ?? ""} ${job.command ?? ""} ${job.place ?? job.machine ?? ""}`.toLowerCase().includes(q);
+      return `${job.title ?? ""} ${job.name ?? ""} ${job.command ?? ""} ${job.place}`.toLowerCase().includes(q);
     };
 
     const rawWork = allJobs.filter((job) => {
@@ -199,7 +193,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
       const sid = j.id.replace(/^session:/, "");
       if (known.has(sid)) return false;
       if (!q) return true;
-      return `${j.title ?? ""} ${j.name ?? ""} ${j.place ?? j.machine ?? ""}`.toLowerCase().includes(q);
+      return `${j.title ?? ""} ${j.name ?? ""} ${j.place}`.toLowerCase().includes(q);
     });
   }, [page?.jobs, query, runnerSessions]);
 
@@ -221,7 +215,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
         );
         pushToast({ title: action === "stop" ? `Stopped ${job.name ?? job.id}` : `Cleared ${job.name ?? job.id}`, tone: "info" });
       } else {
-        if (action === "stop") await client.stopJob({ id: job.id, machine: job.machine, action: "stop" });
+        if (action === "stop") await client.stopJob({ id: job.id });
         else await client.clearJob(job.id);
         await loadJobs(true);
         pushToast({ title: action === "stop" ? "Job stopped" : "Job cleared", tone: "success" });
@@ -300,9 +294,9 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
                 className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-text)]/40 hover:text-[var(--eh-text)]"
               >
                 <Icon name="server" className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>{job.place ?? job.machine ?? "Hut"}</span>
+                <span>{job.place || "Hut"}</span>
               </button>
-              {job.ports.length > 0 && <span>· ports {job.ports.join(", ")}</span>}
+              {(job.ports ?? []).length > 0 && <span>· ports {(job.ports ?? []).join(", ")}</span>}
             </div>
           </div>
         </div>
@@ -517,7 +511,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
                           {sess.status}
                         </Badge>
                         {sess.model && <Badge tone="neutral">{sess.model}</Badge>}
-                        {sess.tasks.map((taskId) => (
+                        {(sess.tasks ?? []).map((taskId) => (
                           <button
                             key={taskId}
                             type="button"

@@ -100,7 +100,7 @@ export {
 export { ApiError, StorageError, errorCodeOf } from "./errors";
 export { SCOPES_UNSUPPORTED } from "./endpoints/scopes";
 export { IMPORT_UNSUPPORTED, isMissingRoute } from "./endpoints/spaces";
-export { isDelegationTerminal, isUnsupportedThreadRoute } from "./endpoints/threads";
+export { isUnsupportedThreadRoute } from "./endpoints/threads";
 export { isServerPath, type Fetch, type UploadFile } from "./fetch";
 export {
   contractWords,
@@ -140,7 +140,6 @@ export {
   taskKeyPrefixFrom,
   taskKey,
   type Author,
-  type StepState,
 } from "./wire";
 export {
   APPROVALS_EVENT,
@@ -164,4 +163,4 @@ export {
   followSession,
   type RoomLiveOptions,
 } from "./live";
-export type * from "./types";
+export * from "./types";

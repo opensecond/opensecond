@@ -14,10 +14,12 @@ const emit = () => {
   for (const l of listeners) l();
 };
 
-const sharedOf = (p: Partial<PickerPage>) => ({
-  ...(p.favorites !== undefined ? { favorites: p.favorites } : {}),
-  ...(p.modelOrder !== undefined ? { modelOrder: p.modelOrder } : {}),
-  ...(p.hiddenModels !== undefined ? { hiddenModels: p.hiddenModels } : {}),
+const sharedOf = (
+  p: Partial<PickerPage> | Partial<PickerChange>,
+): Pick<Partial<PickerPage>, "favorites" | "modelOrder" | "hiddenModels"> => ({
+  ...(p.favorites != null ? { favorites: p.favorites } : {}),
+  ...(p.modelOrder != null ? { modelOrder: p.modelOrder } : {}),
+  ...(p.hiddenModels != null ? { hiddenModels: p.hiddenModels } : {}),
 });
 
 function syncPages(pages: Record<number, PickerPage | null>, shared: Partial<PickerPage>): Record<number, PickerPage | null> {

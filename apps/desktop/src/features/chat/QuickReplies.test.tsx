@@ -8,12 +8,20 @@ import { MessageList } from "./MessageList.tsx";
 
 afterEach(cleanup);
 
-const older: ChatMsg = { id: 1, mine: false, time: "1m", text: "Group by area?", suggestedReplies: [{ label: "Yes" }, { label: "No" }] };
-const answered: ChatMsg = { id: 2, mine: true, time: "1m", text: "Yes" };
+const older: ChatMsg = {
+  id: 1,
+  mine: false,
+  time: "1m",
+  at: "2026-12-03T09:00:00Z",
+  text: "Group by area?",
+  suggestedReplies: [{ label: "Yes" }, { label: "No" }],
+};
+const answered: ChatMsg = { id: 2, mine: true, time: "1m", at: "2026-12-03T09:01:00Z", text: "Yes" };
 const latest: ChatMsg = {
   id: 3,
   mine: false,
   time: "now",
+  at: "2026-12-03T09:02:00Z",
   text: "Ship it today?",
   suggestedReplies: [{ label: "Yes, ship it" }, { label: "Not yet", message: "Not yet, hold it" }],
 };

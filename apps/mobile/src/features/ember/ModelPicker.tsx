@@ -61,10 +61,9 @@ export function ModelPicker({
   const rows = pickerRows(page, rail, query, { includeHidden });
   const current = selected(page);
 
+  const favorites = page.favorites ?? [];
   const canReorderHere =
-    rail.kind === "favorites"
-      ? page.favorites.length > 1 || Boolean(onHiddenModels)
-      : Boolean(railInstance && (onModelOrder || onHiddenModels));
+    rail.kind === "favorites" ? favorites.length > 1 || Boolean(onHiddenModels) : Boolean(railInstance && (onModelOrder || onHiddenModels));
 
   const choose = (row: PickerRow) => {
     if (reordering || row.current || !row.instance.available) return;
@@ -86,10 +85,10 @@ export function ModelPicker({
   const moveRow = (row: PickerRow, direction: MoveDirection) => {
     const key = keyOf(row);
     if (rail.kind === "favorites") {
-      const idx = page.favorites.findIndex((f) => sameKey(f, key));
+      const idx = favorites.findIndex((f) => sameKey(f, key));
       if (idx < 0) return;
       inBackground(Haptics.selectionAsync(), "ModelPicker: moveFavorite");
-      onFavorites(moveFavorite(page.favorites, idx, direction));
+      onFavorites(moveFavorite(favorites, idx, direction));
       return;
     }
     if (railInstance && onModelOrder) {
@@ -101,8 +100,8 @@ export function ModelPicker({
   const moveBounds = (row: PickerRow, rowIndex: number): { canUp: boolean; canDown: boolean } => {
     if (rail.kind === "favorites") {
       const key = keyOf(row);
-      const idx = page.favorites.findIndex((f) => sameKey(f, key));
-      return { canUp: idx > 0, canDown: idx >= 0 && idx < page.favorites.length - 1 };
+      const idx = favorites.findIndex((f) => sameKey(f, key));
+      return { canUp: idx > 0, canDown: idx >= 0 && idx < favorites.length - 1 };
     }
     if (!onModelOrder || !railInstance) return { canUp: false, canDown: false };
     return { canUp: rowIndex > 0, canDown: rowIndex < rows.length - 1 };

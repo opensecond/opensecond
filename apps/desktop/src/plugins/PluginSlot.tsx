@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useSyncExternalStore } from "react";
-import type { PluginDescriptor, PluginLiveEvent, PluginSlotKind, PluginUiSlot } from "@/api/types/plugins.ts";
+import type { PluginDescriptor, PluginLiveEvent, PluginSlotKind, PluginUiSlot } from "@/api/types.ts";
 import { cn } from "@/design-system/index.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
 import { PluginErrorBoundary } from "./PluginErrorBoundary.tsx";
@@ -36,7 +36,7 @@ export function PluginSlot({ slot, context, inline = false, className }: PluginS
     const matched: ResolvedSlotEntry[] = [];
     for (const plugin of plugins) {
       if (!plugin.enabled) continue;
-      for (const uiSlot of plugin.uiSlots) {
+      for (const uiSlot of plugin.uiSlots ?? []) {
         if (uiSlot.slot !== slot) continue;
         const registered = getPluginSlotComponent(plugin.id, uiSlot.slotId);
         const Component =
@@ -48,7 +48,9 @@ export function PluginSlot({ slot, context, inline = false, className }: PluginS
     }
     matched.sort(
       (a, b) =>
-        b.uiSlot.priority - a.uiSlot.priority || a.plugin.id.localeCompare(b.plugin.id) || a.uiSlot.slotId.localeCompare(b.uiSlot.slotId),
+        (b.uiSlot.priority ?? 0) - (a.uiSlot.priority ?? 0) ||
+        a.plugin.id.localeCompare(b.plugin.id) ||
+        a.uiSlot.slotId.localeCompare(b.uiSlot.slotId),
     );
     return matched;
   }, [plugins, slot, registryVersion]);

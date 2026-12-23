@@ -49,7 +49,7 @@ export function useCastStrip(demoCast: readonly W6CastMember[] | null): W6CastMe
         id: a.id,
         role,
         name: a.name,
-        what: a.pendingApprovals > 0 ? `${a.pendingApprovals} waiting` : TEAMMATE_CAST[role].label,
+        what: (a.pendingApprovals ?? 0) > 0 ? `${a.pendingApprovals} waiting` : TEAMMATE_CAST[role].label,
       });
     }
     return rows.slice(0, 6);

@@ -223,7 +223,8 @@ function buildWork(input: LiveWorkInput, nowMs: number): LiveAgentWorkItem[] {
   for (const s of sessions) {
     const state = sessionState(s)!;
     const doing = text(s.doing) ?? text(s.statusLine);
-    const entry = s.tasks.map((id) => kept.find((t) => t.item.taskId === id)).find(Boolean);
+    const sessionTasks = s.tasks ?? [];
+    const entry = sessionTasks.map((id) => kept.find((t) => t.item.taskId === id)).find(Boolean);
     if (entry) {
       const it = entry.item;
       const live = state === "running" || state === "queued";
@@ -243,7 +244,7 @@ function buildWork(input: LiveWorkInput, nowMs: number): LiveAgentWorkItem[] {
     extra.push(
       withState({
         id: `session:${s.id}`,
-        taskId: s.tasks[0] ?? null,
+        taskId: sessionTasks[0] ?? null,
         sessionId: s.id,
         roomId,
         roomName: roomName(roomId, rooms, mainName),

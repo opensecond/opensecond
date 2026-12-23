@@ -61,14 +61,14 @@ export function MachineCard({
       <Head key="head" machine={machine} isHome={isHome} />
       <Fact key="sessions" label="Sessions" value={sessionsLine(machine)} />
       {resources ? <Fact key="resources" label="Resources" value={age ? `${resources} · ${age}` : resources} dim={asleep} /> : null}
-      {skip || (there && machine.warnings.length > 0) ? (
+      {skip || (there && (machine.warnings?.length ?? 0) > 0) ? (
         <View key="warnings" style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, gap: spacing.xs }}>
           {skip ? (
             <Text variant="footnote" tone="danger" weight="600">
               {skip}
             </Text>
           ) : null}
-          {machine.warnings.map((w, i) => (
+          {(machine.warnings ?? []).map((w, i) => (
             <Text key={i} variant="footnote" tone={levelTone[warningLevel(w)]} weight={w.level === "critical" ? "600" : "500"}>
               {w.text}
             </Text>
@@ -256,13 +256,14 @@ function AccountRow({ account, machine, asleep }: { account: ClaudeAccount; mach
 function Details({ machine, limits }: { machine: Machine; limits: MachineThresholds }) {
   const { spacing } = useTheme();
   const bars = meters(machine, limits);
+  const sessions = machine.sessions ?? [];
   return (
     <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.md, gap: spacing.xs }}>
       {bars.map((m) => (
         <MeterView key={m.key} meter={m} />
       ))}
-      {machine.sessions.length > 0 ? <Sessions machine={machine} /> : null}
-      {bars.length === 0 && machine.sessions.length === 0 ? (
+      {sessions.length > 0 ? <Sessions machine={machine} /> : null}
+      {bars.length === 0 && sessions.length === 0 ? (
         <Text variant="footnote" tone="secondary">
           Nothing measured yet
         </Text>
@@ -302,12 +303,13 @@ function Sessions({ machine }: { machine: Machine }) {
   const navigation = useNavigation();
   const state = useOpenSecondState();
   const { colors, spacing } = useTheme();
+  const sessions = machine.sessions ?? [];
   return (
     <View style={{ gap: spacing.xs, paddingTop: spacing.sm }}>
       <Text variant="footnote" weight="600" tone="secondary">
-        {machine.sessions.length === 1 ? "1 session" : `${machine.sessions.length} sessions`}
+        {sessions.length === 1 ? "1 session" : `${sessions.length} sessions`}
       </Text>
-      {machine.sessions.map((s) => {
+      {sessions.map((s) => {
         const row = sessionRow(s);
         return (
           <Pressable

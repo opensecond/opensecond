@@ -16,8 +16,8 @@ export type RefTarget =
 
 /** Where a tap on a chip goes: a task's page, a report or file on the server in the viewer, a PR or card in the browser. */
 export function refTarget(ref: MessageRef): RefTarget {
-  if (ref.kind === "task" && ref.task !== undefined) return { open: "task", id: ref.task };
-  if (ref.kind === "thread" && ref.room !== undefined) return { open: "thread", room: ref.room };
+  if (ref.kind === "task" && ref.task != null) return { open: "task", id: ref.task };
+  if (ref.kind === "thread" && ref.room != null) return { open: "thread", room: ref.room };
   const url = ref.url ?? "";
   if (isServerPath(url)) return { open: "file", path: url, name: ref.name ?? ref.title ?? "report.html" };
   if (url.startsWith("https://")) return { open: "link", url };

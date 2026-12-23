@@ -211,7 +211,7 @@ export function resolvePreviewTaskPage(taskId: number, issues: readonly Issue[],
       subtasks: subtasks.length > 0 ? subtasks : cached.subtasks,
     };
   }
-  const linkedSessions = sessions.filter((s) => s.tasks.includes(taskId));
+  const linkedSessions = sessions.filter((s) => (s.tasks ?? []).includes(taskId));
   return {
     ...base,
     subtasks: issues.filter((t) => t.parent === taskId),
@@ -219,7 +219,7 @@ export function resolvePreviewTaskPage(taskId: number, issues: readonly Issue[],
     artifacts: base.artifacts ?? [],
     runs: [],
     sessions: linkedSessions,
-    history: base.history ?? [{ at: base.updated, who: base.owner, text: `Task ${base.key} opened.` }],
+    history: (base as TaskPage).history ?? [{ at: base.updated, who: base.owner, text: `Task ${base.key} opened.` }],
     fullPlan: (base as TaskPage).fullPlan
       ? (base as TaskPage).fullPlan
       : base.decision

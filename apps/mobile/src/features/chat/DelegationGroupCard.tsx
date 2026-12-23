@@ -38,7 +38,7 @@ export function DelegationGroupCard({ block, agents, onOpenThread, onCancelGroup
 
   const cappedChildren = children.filter((c) => c.budgetAllocatedCents != null && c.budgetAllocatedCents > 0);
   const totalCap = cappedChildren.reduce((sum, c) => sum + (c.budgetAllocatedCents ?? 0), 0);
-  const totalSpent = cappedChildren.reduce((sum, c) => sum + c.budgetSpentCents, 0);
+  const totalSpent = cappedChildren.reduce((sum, c) => sum + (c.budgetSpentCents ?? 0), 0);
 
   const summaryParts: string[] = [];
   if (running > 0) summaryParts.push(`${running} running`);
@@ -135,7 +135,7 @@ export function DelegationGroupCard({ block, agents, onOpenThread, onCancelGroup
                 {child.title}
               </Text>
               <Text variant="caption" tone="tertiary" numberOfLines={1} style={styles.tabular}>
-                {hasCap ? `${agentName} · ${fmtUsd(child.budgetSpentCents)} / ${fmtUsd(child.budgetAllocatedCents!)}` : agentName}
+                {hasCap ? `${agentName} · ${fmtUsd(child.budgetSpentCents ?? 0)} / ${fmtUsd(child.budgetAllocatedCents!)}` : agentName}
               </Text>
             </View>
             <View testID={`delegation-child-state-${child.threadId}`} style={[styles.statePill, { backgroundColor: badgeBg }]}>

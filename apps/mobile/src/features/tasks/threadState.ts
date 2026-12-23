@@ -82,7 +82,7 @@ export function threadPrimary(task: Pick<Issue, "status" | "live" | "plan" | "de
     case "running":
       return "stop";
     case "waiting":
-      return (task.decision?.options.length ?? 0) > 0 ? "decide" : "markDone";
+      return (task.decision?.options?.length ?? 0) > 0 ? "decide" : "markDone";
     case "done":
       return "reopen";
     case "failed":
@@ -153,7 +153,7 @@ export function isSystemMoment(moment: Pick<TaskMoment, "text"> & Partial<Pick<T
   if (moment.kind === "trace" || moment.kind === "ask") return true;
   if (moment.kind === "checkpoint" || moment.kind === "message") return false;
   if (moment.who === "system") return true;
-  const text = moment.text.trim();
+  const text = (moment.text ?? "").trim();
   return systemWords.has(text) || systemPrefixes.some((p) => text.startsWith(p)) || traceOpenings.test(text);
 }
 
@@ -174,9 +174,9 @@ export function splitHistory<M extends Pick<TaskMoment, "text"> & Partial<Pick<T
 
 /** The conversation on a task: what people and the assistant said, newest last, without the one shown as its result. */
 export function conversation(history: readonly TaskMoment[], result: string | null, max = 6): TaskMoment[] {
-  const said = history.filter((m) => m.text.trim() && !isSystemMoment(m));
+  const said = history.filter((m) => (m.text ?? "").trim() && !isSystemMoment(m));
   const lastWord = [...said].reverse().find((m) => m.who !== OWNER);
-  return said.filter((m) => !(result && m === lastWord && m.text.trim() === result)).slice(-max);
+  return said.filter((m) => !(result && m === lastWord && (m.text ?? "").trim() === result)).slice(-max);
 }
 
 /** A run's log rather than an output: a "Browser log" note, a page capture, a `T-12.md` or `.log` file. */
@@ -221,7 +221,8 @@ export function splitOutputs(artifacts: readonly TaskArtifact[]): {
 export function resultText(task: Pick<Issue, "last">, history: readonly TaskMoment[]): string | null {
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const m = history[i]!;
-    if (m.who !== OWNER && !isSystemMoment(m) && m.text.trim()) return m.text.trim();
+    const text = (m.text ?? "").trim();
+    if (m.who !== OWNER && !isSystemMoment(m) && text) return text;
   }
   return task.last?.trim() || null;
 }

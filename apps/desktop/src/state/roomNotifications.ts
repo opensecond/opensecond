@@ -437,14 +437,16 @@ export function evaluateRoomNotification(input: EvaluateNotificationInput): Eval
     icon = p.icon ?? null;
   }
 
+  const priority = p.priority ?? "normal";
+  const sound = p.sound ?? "default";
   return {
     title,
     body,
     ...(input.deepLink ? { deepLink: input.deepLink } : {}),
-    silent: p.sound === "silent",
-    urgency: priorityToElectronUrgency(p.priority),
-    sound: p.sound,
-    priority: p.priority,
+    silent: sound === "silent",
+    urgency: priorityToElectronUrgency(priority),
+    sound,
+    priority,
     icon,
   };
 }
@@ -522,7 +524,7 @@ export function applyRoomNotificationPatchLocal(
 ): RoomNotificationPage {
   const next: RoomNotificationPrefs = normalizeRoomNotificationPrefs(current);
 
-  if (patch.mode !== undefined) {
+  if (patch.mode != null) {
     if ((patch.mode === "all" || patch.mode === "important") && patch.mutedUntil === undefined) {
       delete next.mutedUntil;
     }
@@ -533,13 +535,13 @@ export function applyRoomNotificationPatchLocal(
   } else if (typeof patch.mutedUntil === "number") {
     next.mutedUntil = Math.max(0, Math.floor(patch.mutedUntil));
   }
-  if (patch.priority !== undefined) {
+  if (patch.priority != null) {
     next.priority = patch.priority;
   }
-  if (patch.sound !== undefined) {
+  if (patch.sound != null) {
     next.sound = patch.sound;
   }
-  if (patch.preview !== undefined) {
+  if (patch.preview != null) {
     next.preview = patch.preview;
   }
   if (patch.customTitle === null) {

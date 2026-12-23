@@ -15,7 +15,7 @@ const live = (src: ProvidersSource) => (src.preview ? null : src.client);
 const secretKeys = (d: ProviderDescriptor | undefined) => (d?.fields ?? []).filter((f) => f.control === "secret").map((f) => f.key);
 const preview = () => import("@/state/previewProviders.ts");
 
-async function registryWrite<R extends { approvalId?: number }>(
+async function registryWrite<R extends { approvalId?: number | null }>(
   src: ProvidersSource,
   req: R,
   send: (client: OpenSecondApiClient, body: R) => Promise<RegistryInstallReply>,

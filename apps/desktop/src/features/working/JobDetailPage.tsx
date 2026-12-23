@@ -67,7 +67,7 @@ export function JobDetailPage({ jobId }: JobDetailPageProps) {
 
   const effectiveState = gone ? "ended" : job.state;
   const taskId = typeof job.task === "number" ? job.task : job.task?.id;
-  const taskTitle = typeof job.task === "object" && job.task ? job.task.title : job.taskTitle;
+  const taskTitle = typeof job.task === "object" && job.task ? job.task.title : undefined;
 
   const performAction = async (action: "stop" | "clear") => {
     setBusy(true);
@@ -81,7 +81,7 @@ export function JobDetailPage({ jobId }: JobDetailPageProps) {
         setJob((prev) => (prev ? { ...prev, state: "ended", ended: new Date().toISOString(), stop: false } : prev));
         setGone(true);
       } else {
-        if (action === "stop") await client.stopJob({ id: job.id, machine: job.machine, action: "stop" });
+        if (action === "stop") await client.stopJob({ id: job.id });
         else await client.clearJob(job.id);
         await client.listJobs(undefined, { fresh: true });
         if (action === "clear") {
@@ -119,7 +119,7 @@ export function JobDetailPage({ jobId }: JobDetailPageProps) {
                 className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-text)]/40 hover:text-[var(--eh-text)]"
               >
                 <Icon name="server" className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>{job.place ?? job.machine ?? "Hut"}</span>
+                <span>{job.place || "Hut"}</span>
               </button>
               {job.exit && <span>· {job.exit}</span>}
             </div>
@@ -182,7 +182,7 @@ export function JobDetailPage({ jobId }: JobDetailPageProps) {
             </div>
             <div>
               <div className="text-micro uppercase tracking-[0.04em] text-[var(--eh-text-faint)]">Ports</div>
-              <div className="font-mono text-[var(--eh-text)]">{job.ports.length > 0 ? job.ports.join(", ") : "None"}</div>
+              <div className="font-mono text-[var(--eh-text)]">{(job.ports ?? []).length > 0 ? (job.ports ?? []).join(", ") : "None"}</div>
             </div>
             {job.cwd && (
               <div className="sm:col-span-2">

@@ -1,15 +1,16 @@
-import { OWNER, type Issue, type RunInfo, type TaskMoment } from "@/api";
+import { OWNER, type Issue, type RunInfo, type TaskMoment, type TaskPage } from "@/api";
 import { askOf } from "@/features/needsYou/model";
 import { isMine, isOpen } from "./model";
 
 // A task's page: its runs, where it stands, the exchange and its buttons.
 
 /** Its runs; an older server sends none, so they are rebuilt from the history lines a finished turn leaves. */
-export function timeline(task: Issue): RunInfo[] {
+export function timeline(task: TaskPage): RunInfo[] {
   if (task.runs) return task.runs;
   return (task.history ?? [])
     .flatMap((moment, i): RunInfo[] => {
-      const at = moment.text.indexOf(" · STATUS:");
+      const text = moment.text ?? "";
+      const at = text.indexOf(" · STATUS:");
       if (at < 0) return [];
       return [
         {
@@ -19,8 +20,8 @@ export function timeline(task: Issue): RunInfo[] {
           thread: "",
           title: null,
           asked: null,
-          answer: moment.text.slice(0, at),
-          status: moment.text.slice(at + 3),
+          answer: text.slice(0, at),
+          status: text.slice(at + 3),
           requested: null,
           started: null,
           ended: moment.at,
@@ -54,7 +55,7 @@ export function runStatus(line: string | null | undefined): RunStatus | null {
 }
 
 /** Where it stands, from the latest run that answered, and what's left (its STATUS line), unless it's done. */
-export function standing(task: Issue, runs: readonly RunInfo[]): { line: string; left: string | null } | null {
+export function standing(task: TaskPage, runs: readonly RunInfo[]): { line: string; left: string | null } | null {
   const answered = runs.find((r) => (r.answer ?? "").trim() !== "");
   if ((task.runs == null && task.live?.last?.line) || !answered?.answer) {
     const last = task.live?.last?.line;
@@ -84,12 +85,13 @@ const quietSteps = new Set([
 export function exchange(history: readonly TaskMoment[]): TaskMoment[] {
   let last = -1;
   history.forEach((m, i) => {
-    if (m.who === OWNER && !quietSteps.has(m.text) && !m.text.startsWith("Chose: ")) last = i;
+    const text = m.text ?? "";
+    if (m.who === OWNER && !quietSteps.has(text) && !text.startsWith("Chose: ")) last = i;
   });
   if (last < 0) return [];
   return history
     .slice(last)
-    .filter((m) => !quietSteps.has(m.text))
+    .filter((m) => !quietSteps.has(m.text ?? ""))
     .slice(0, 4);
 }
 

@@ -180,7 +180,7 @@ export function taskLine(task: Issue, project?: string | null, plans = false, ag
     plans && isOpen(task) ? planLine(task.plan) : null,
     countText(task),
     task.sub ? rollupSummary(task.sub) : null,
-    task.sub && task.sub.waiting.length > 0 ? `${task.sub.waiting.length} needs you` : null,
+    task.sub && (task.sub.waiting?.length ?? 0) > 0 ? `${task.sub.waiting!.length} needs you` : null,
     task.size ? `${task.size} · ${sizes[task.size] ?? ""}` : null,
   ]
     .filter(Boolean)

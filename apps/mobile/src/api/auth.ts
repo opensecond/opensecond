@@ -1,7 +1,7 @@
 import { checkMachine, notTheMachine, type MachineKey } from "@/connect/machineId";
 import { reasonOf, StorageError } from "./errors";
 import { buildUrl, readJson, timeoutSignal, type Fetch } from "./fetch";
-import type { PairRequest, Tokens, Unauthorized } from "./types";
+import type { AuthTokens, PairRequest, Unauthorized } from "./types";
 
 /** Where the device's refresh token, install id and device number live: expo-secure-store in the app. */
 export interface SecureStorage {
@@ -214,7 +214,7 @@ export class AuthSession {
     } catch {
       return { ok: false, error: "Can't reach OpenSecond" };
     }
-    const tokens = body as Tokens | undefined;
+    const tokens = body as AuthTokens | undefined;
     // The first gate's 401 (not on the server's network) carries no `ok`; the pairing's own refusals of a code do.
     if (status !== 401 || tokens?.ok === undefined) this.noteResponse(status, body);
     if (status !== 200 || tokens?.ok !== true || !tokens.access) return { ok: false, error: reasonOf(body) ?? `HTTP ${status}` };
@@ -244,7 +244,7 @@ export class AuthSession {
 
   /** Accepts tokens and pinned machine identity returned by a sealed relay CPace pairing exchange. */
   async acceptSealedPair(body: unknown, expected: string, url: string, commit?: () => Promise<void>): Promise<PairOutcome> {
-    const tokens = body as Tokens | undefined;
+    const tokens = body as AuthTokens | undefined;
     if (tokens?.ok !== true || !tokens.access) {
       return { ok: false, error: reasonOf(body) ?? "Pairing failed. Try again." };
     }
@@ -346,7 +346,7 @@ export class AuthSession {
     } catch {
       return; // unreachable: the refresh token stays, the next call tries again
     }
-    const tokens = body as Tokens | undefined;
+    const tokens = body as AuthTokens | undefined;
     if (status === 200 && tokens?.ok === true && tokens.access) {
       // Held in memory either way: this launch goes on with the turned-over token even when the Keychain won't keep it.
       await this.keep(tokens).catch((cause: unknown) => this.options.log?.("auth: keeping the renewed sign-in", cause));
@@ -363,7 +363,7 @@ export class AuthSession {
   }
 
   /** Holds the new tokens; throws StorageError when the refresh token can't be kept (it's held in memory all the same). */
-  private async keep(tokens: Tokens): Promise<void> {
+  private async keep(tokens: AuthTokens): Promise<void> {
     const { storage } = this.options;
     this.access = tokens.access ?? null;
     const expires = tokens.expires ? Date.parse(tokens.expires) : NaN;

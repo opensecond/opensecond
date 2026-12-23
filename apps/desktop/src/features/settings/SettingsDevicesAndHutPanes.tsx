@@ -385,7 +385,7 @@ export function SettingsDevicesPane({ onStartHut, onStopHut, onMintLocalPairCode
             <div className="flex flex-col divide-y divide-[var(--eh-border-subtle)]">
               {devices.map((dev) => {
                 const isMobile = /phone|ios|android|ipad/i.test(`${dev.name ?? ""} ${dev.model ?? ""}`);
-                const seenIso = dev.lastSeen ?? dev.seen ?? dev.created;
+                const seenIso = dev.seen ?? dev.created;
                 return (
                   <div key={dev.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-1">
                     <div className="flex min-w-0 items-center gap-2.5">

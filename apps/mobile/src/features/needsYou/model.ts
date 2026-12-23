@@ -195,7 +195,7 @@ const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Most urgent first: by when you have to decide (overdue first), then the cheap ones, then the newest ask. */
 export function byUrgency(rows: readonly WorkRow[], now: Date = new Date()): WorkRow[] {
-  const rank = (r: WorkRow) => kindRank[r.need ?? "choose"];
+  const rank = (r: WorkRow) => kindRank[r.need ?? "choose"] ?? 0;
   return [...rows].sort(
     (a, b) =>
       whenRank(a, now) - whenRank(b, now) ||
@@ -223,7 +223,7 @@ export function projectGroups(rows: readonly WorkRow[], projects: readonly Proje
 
 /** By when you have to decide; in each, a quick yes first, then a read and a pick, then what only you can do; then the soonest. */
 export function needsGroups(rows: readonly WorkRow[], now: Date = new Date()): NeedsGroup[] {
-  const rank = (r: WorkRow) => kindRank[r.need ?? "choose"];
+  const rank = (r: WorkRow) => kindRank[r.need ?? "choose"] ?? 0;
   const sorted = [...rows].sort(
     (a, b) => rank(a) - rank(b) || order(a.decideBy ?? "~", b.decideBy ?? "~") || order(b.asked ?? "", a.asked ?? ""),
   );
@@ -283,8 +283,9 @@ export interface AskText {
 }
 
 export function askText(decision: Decision): AskText {
-  if (decision.draft) return { summary: decision.question, draftLabel: null, draft: decision.draft, after: "" };
-  return splitAsk(decision.question);
+  const question = decision.question ?? "";
+  if (decision.draft) return { summary: question, draftLabel: null, draft: decision.draft, after: "" };
+  return splitAsk(question);
 }
 
 /**
@@ -361,7 +362,7 @@ export function gateOfRow(row: WorkRow, issue?: Issue | null): DecisionGate {
   const kind = row.need ?? decision?.kind ?? null;
   const hasDraft = Boolean(row.draft || (decision ? askText(decision).draft : null));
   const richChoices = (decision?.choices?.filter((c) => Boolean(c.title)).length ?? 0) > 1;
-  const multiOptions = (decision?.options.length ?? 0) > 2 && !hasDraft;
+  const multiOptions = (decision?.options?.length ?? 0) > 2 && !hasDraft;
   if (kind === "do") return "handoff";
   if (kind === "choose" || richChoices || multiOptions) return "choose";
   if (row.reply?.x != null) return "verify";
@@ -488,8 +489,8 @@ function itemUrgencyCompare(a: NeedsItem, b: NeedsItem, now: Date): number {
   const db = b.decideBy ?? "~";
   const byDay = order(da, db);
   if (byDay !== 0) return byDay;
-  const ka = a.kind === "task" ? kindRank[a.row.need ?? "choose"] : 0;
-  const kb = b.kind === "task" ? kindRank[b.row.need ?? "choose"] : 0;
+  const ka = a.kind === "task" ? (kindRank[a.row.need ?? "choose"] ?? 0) : 0;
+  const kb = b.kind === "task" ? (kindRank[b.row.need ?? "choose"] ?? 0) : 0;
   if (ka !== kb) return ka - kb;
   const nowMs = now.getTime();
   const ta = parseInstant(a.askedAt)?.getTime() ?? nowMs;
@@ -537,7 +538,7 @@ export function buildNeedsItems(state: OpenSecondState | undefined, gone: Readon
       (row.title.trim() !== headline ? row.title.trim() : null);
     const answers = cardAnswers(row, issues, now);
     const choiceDecision =
-      gate === "choose" && decision && (decision.options.length > 0 || (decision.choices?.length ?? 0) > 0) ? decision : null;
+      gate === "choose" && decision && ((decision.options?.length ?? 0) > 0 || (decision.choices?.length ?? 0) > 0) ? decision : null;
     const proj = resolveProject(row.pid ?? issue?.pid);
     const keyLabel = issue?.key ?? (row.task != null ? taskKey(row.task) : row.id);
     return {
@@ -870,7 +871,7 @@ export function consequencePreview(item: NeedsItem, selectedChoiceIndex: number,
   const decision = item.choiceDecision ?? item.answers?.decision ?? null;
   if (item.gate === "choose" && decision) {
     const choice = decision.choices?.[selectedChoiceIndex];
-    const label = choice?.title ?? choice?.label ?? decision.options[selectedChoiceIndex];
+    const label = choice?.title ?? choice?.label ?? decision.options?.[selectedChoiceIndex];
     const note = choice?.then ?? decision.notes?.[selectedChoiceIndex] ?? null;
     if (label) {
       return { primary: `Sends "${answerLabel(label)}" to ${agentName}`, note: note?.trim() || null };

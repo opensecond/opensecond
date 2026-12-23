@@ -153,6 +153,7 @@ const PERCEIVE_SUMMARY: PerceiveSummaryResponse = {
     calibrationN: 512,
     plattSlope: 4.1,
     plattIntercept: -1.2,
+    plattL2Reg: 0.01,
     minMutationMargin: 0.2,
     confidenceFeature: "decision_composite",
     onlineUpdates: 2,

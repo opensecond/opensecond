@@ -29,7 +29,7 @@ export function RefChips({ refs, taskStatus }: { refs: readonly MessageRef[]; ta
   return (
     <View style={[styles.wrap, { gap: spacing.xs + 2 }]}>
       {shown.map((ref, i) => (
-        <RefChip key={`${ref.kind}-${ref.label}-${i}`} item={ref} status={ref.task !== undefined ? taskStatus(ref.task) : undefined} />
+        <RefChip key={`${ref.kind}-${ref.label}-${i}`} item={ref} status={ref.task != null ? taskStatus(ref.task) : undefined} />
       ))}
       {more > 0 && (
         <Pressable
@@ -128,7 +128,7 @@ function RefChip({ item: ref, status }: { item: MessageRef; status: TaskStatus |
           },
         ]}
       >
-        <Icon name={icons[ref.kind]} size={14} color={tint(colors, status)} />
+        <Icon name={icons[ref.kind] ?? "document-outline"} size={14} color={tint(colors, status)} />
         <Text variant="footnote" numberOfLines={1} style={styles.shrink}>
           {text}
         </Text>

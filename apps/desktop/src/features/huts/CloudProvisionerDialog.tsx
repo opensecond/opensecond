@@ -219,8 +219,9 @@ export function CloudProvisionerDialog({ open, onOpenChange, initialRunId = null
           onEvent: (ev) => {
             setActiveRun((prev) => {
               if (!prev || prev.id !== ev.runId) return prev;
-              const exists = prev.events.some((item) => item.sequence === ev.sequence);
-              const events = exists ? prev.events : [...prev.events, ev];
+              const prevEvents = prev.events ?? [];
+              const exists = prevEvents.some((item) => item.sequence === ev.sequence);
+              const events = exists ? prevEvents : [...prevEvents, ev];
               return {
                 ...prev,
                 stage: ev.stage,
@@ -919,12 +920,12 @@ export function CloudProvisionerDialog({ open, onOpenChange, initialRunId = null
               </div>
             )}
 
-            {activeRun.events.length > 0 && (
+            {(activeRun.events ?? []).length > 0 && (
               <div
                 data-testid="provision-event-feed"
                 className="max-h-36 overflow-y-auto rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] p-2.5 font-mono text-micro text-[var(--eh-text-muted)]"
               >
-                {activeRun.events.map((ev) => (
+                {(activeRun.events ?? []).map((ev) => (
                   <div key={ev.sequence} className="py-0.5">
                     [{ev.stage}] {formatEventLine(ev)}
                   </div>

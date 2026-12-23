@@ -127,7 +127,7 @@ export function buildProjectAreaHierarchy(
   // Map open findings from AreaTree nodes onto task IDs where available.
   const openFindingsByTask = new Map<number, number>();
   for (const area of areas) {
-    for (const node of area.tree) {
+    for (const node of area.tree ?? []) {
       if (node.findings?.open) openFindingsByTask.set(node.id, node.findings.open);
     }
   }
@@ -168,7 +168,7 @@ export function buildProjectAreaHierarchy(
       projGroup.areas.push(branch);
     }
 
-    const subs = subtasksByParent.get(iss.id) ?? iss.subtasks ?? [];
+    const subs = subtasksByParent.get(iss.id) ?? [];
     branch.tasks.push({ issue: iss, subtasks: subs });
     addToRollup(branch.counts, iss, openFindingsByTask);
     for (const sub of subs) {
@@ -181,7 +181,7 @@ export function buildProjectAreaHierarchy(
     const projCounts = emptyRollup();
     for (const branch of proj.areas) {
       if (branch.areaTree && branch.counts.openFindings === 0) {
-        branch.counts.openFindings = branch.areaTree.findings.notLanded + branch.areaTree.findings.partly;
+        branch.counts.openFindings = (branch.areaTree.findings?.notLanded ?? 0) + (branch.areaTree.findings?.partly ?? 0);
       }
       projCounts.done += branch.counts.done;
       projCounts.working += branch.counts.working;
@@ -224,7 +224,7 @@ export function groupTasksBySection(issues: readonly Issue[]): TaskStateSection[
   for (const iss of topIssues) {
     const key = deriveTaskState(iss);
     const list = byState.get(key) ?? [];
-    list.push({ issue: iss, subtasks: subtasksByParent.get(iss.id) ?? iss.subtasks ?? [] });
+    list.push({ issue: iss, subtasks: subtasksByParent.get(iss.id) ?? [] });
     byState.set(key, list);
   }
 
@@ -240,13 +240,13 @@ export function groupTasksBySection(issues: readonly Issue[]): TaskStateSection[
 
 /** Whether a filter asks for finished tasks (done or archived), which the Tasks page loads only then. */
 export function filterWantsClosedTasks(filter: TaskFilter): boolean {
-  return filter.facets.some((pick) => pick.facet === "state" && pick.values.some((v) => v === "done" || v === "archived"));
+  return (filter.facets ?? []).some((pick) => pick.facet === "state" && pick.values.some((v) => v === "done" || v === "archived"));
 }
 
 export function applyLocalTaskFilter(issues: readonly Issue[], filter: TaskFilter, options?: { ultraOnly?: boolean }): Issue[] {
-  const text = filter.text.trim().toLowerCase();
+  const text = (filter.text ?? "").trim().toLowerCase();
   const facetMap = new Map<string, string[]>();
-  for (const pick of filter.facets) {
+  for (const pick of filter.facets ?? []) {
     if (pick.values.length > 0) facetMap.set(pick.facet, pick.values);
   }
 
@@ -444,8 +444,8 @@ export function deriveTaskIdleDiagnostic(issue: Issue, emberName: string): TaskI
   const ranViaSession =
     Boolean(issue.live?.last) ||
     Boolean(issue.live?.runner) ||
-    (issue.runs?.length ?? 0) > 0 ||
-    (issue.links ?? []).some((l) => l.kind === "thread");
+    ("runs" in issue && Array.isArray(issue.runs) && issue.runs.length > 0) ||
+    ("links" in issue && Array.isArray(issue.links) && issue.links.some((l: { kind?: string }) => l.kind === "thread"));
   if (ranViaSession) {
     return null;
   }

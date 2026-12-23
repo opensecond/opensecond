@@ -141,7 +141,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
     storePrefs.mode === "muted" && !storePrefs.mutedUntil ? "forever" : null,
   );
   const [priority, setPriority] = useState<NotificationPriority>(() => toKnownPriority(storePrefs.priority));
-  const [sound, setSound] = useState<NotificationSound>(() => storePrefs.sound);
+  const [sound, setSound] = useState<NotificationSound>(() => storePrefs.sound ?? "default");
   const [preview, setPreview] = useState<NotificationPreview>(() => toKnownPreview(storePrefs.preview));
   const [customTitleInput, setCustomTitleInput] = useState<string>(() => storePrefs.customTitle ?? "");
   const [iconKind, setIconKind] = useState<IconKindChoice>(() => toIconKind(storePrefs.icon));
@@ -169,7 +169,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
     setMutedUntil(norm.mutedUntil ?? undefined);
     setActivePresetId(norm.mode === "muted" && norm.mutedUntil == null ? "forever" : null);
     setPriority(toKnownPriority(norm.priority));
-    setSound(norm.sound);
+    setSound(norm.sound ?? "default");
     setPreview(toKnownPreview(norm.preview));
     setCustomTitleInput(norm.customTitle ?? "");
     setIconKind(toIconKind(norm.icon));
@@ -330,7 +330,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
     setMutedUntil(undefined);
     setActivePresetId(null);
     setPriority(toKnownPriority(def.priority));
-    setSound(def.sound);
+    setSound(def.sound ?? "default");
     setPreview(toKnownPreview(def.preview));
     setCustomTitleInput("");
     setIconKind("geometry");
@@ -392,7 +392,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
           body: previewNotification.body,
           deepLink: `opensecond://room/${effectiveRoomId}`,
           silent: draftPrefs.sound === "silent",
-          urgency: priorityToElectronUrgency(draftPrefs.priority),
+          urgency: priorityToElectronUrgency(draftPrefs.priority ?? "normal"),
           sound: draftPrefs.sound,
           icon: iconForTest,
           iconDataUrl: iconDataUrl ?? uploadedPreviewUrl,
@@ -533,7 +533,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
                   </Badge>
                 ) : draftPrefs.sound !== "default" ? (
                   <Badge tone="info" variant="soft">
-                    Sound: {notificationSoundLabel(draftPrefs.sound)}
+                    Sound: {notificationSoundLabel(draftPrefs.sound ?? "default")}
                   </Badge>
                 ) : null}
               </div>

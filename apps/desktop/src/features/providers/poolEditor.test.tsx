@@ -38,7 +38,7 @@ function liveSrc(overrides: Record<string, unknown> = {}) {
         enabled: w.enabled,
         defaultCooldownSecs: w.defaultCooldownSecs ?? 3600,
         relinkOnFailover: w.relinkOnFailover ?? true,
-        members: w.members.map((m) => ({
+        members: (w.members ?? []).map((m) => ({
           instanceId: m.instanceId,
           device: m.device,
           label: providers.instances.find((x) => x.id === m.instanceId && x.device === m.device)?.label ?? m.instanceId,

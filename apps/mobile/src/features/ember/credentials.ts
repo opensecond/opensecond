@@ -252,8 +252,8 @@ const idle: TestState = { step: "idle" };
 
 /** The picker as it opens: the saved provider's row open when it has one, its saved base URL in its box. */
 export function initialPicker(saved: AgentProvider | undefined): PickerState {
-  const row = rowOf(saved?.provider);
-  const open = row && canPickRow(row, saved) ? saved?.provider : undefined;
+  const row = rowOf(saved?.provider ?? undefined);
+  const open = row && canPickRow(row, saved) ? (saved?.provider ?? undefined) : undefined;
   return {
     selected: open,
     key: "",
@@ -282,7 +282,7 @@ function fillFound(state: PickerState, saved: AgentProvider | undefined): Picker
 
 /** The model to start on: the saved one when it is this provider's and listed, else the first listed. */
 export function preselectModel(kind: ProviderKind, models: readonly ProviderModel[], saved: AgentProvider | undefined): string | undefined {
-  if (saved?.provider === kind && saved.model !== undefined && models.some((m) => m.id === saved.model)) return saved.model;
+  if (saved?.provider === kind && saved.model != null && models.some((m) => m.id === saved.model)) return saved.model;
   return models[0]?.id;
 }
 

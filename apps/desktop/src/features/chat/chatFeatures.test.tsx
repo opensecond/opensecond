@@ -441,6 +441,7 @@ describe("EventBatch folding, rollup separation & MessageBubble footer", () => {
           id: 501,
           mine: false,
           time: "09:15",
+          at: "2026-12-03T09:15:00Z",
           text: "Assistant reply ready.",
           trace: { steps: 2, files: 1, added: 10, removed: 2, commands: 1 },
         }}
@@ -660,7 +661,7 @@ describe("QueuedMessagesTray standalone", () => {
     renderWithProviders(
       <div>
         <MessageBubble
-          message={{ id: 801, mine: true, time: "09:20", text: `Please check **${key204}** before release.` }}
+          message={{ id: 801, mine: true, time: "09:20", at: "2026-12-03T09:20:00Z", text: `Please check **${key204}** before release.` }}
           authorLabel="Ember"
           isPinned={false}
           isHighlighted={false}
@@ -673,7 +674,7 @@ describe("QueuedMessagesTray standalone", () => {
           onOpenExternal={onOpenExternal}
         />
         <MessageBubble
-          message={{ id: 802, mine: false, time: "09:21", text: `Done on ${key204} and queued ${legacy305}.` }}
+          message={{ id: 802, mine: false, time: "09:21", at: "2026-12-03T09:21:00Z", text: `Done on ${key204} and queued ${legacy305}.` }}
           authorLabel="Ember"
           isPinned={false}
           isHighlighted={false}
@@ -745,6 +746,7 @@ describe("QueuedMessagesTray standalone", () => {
           id: 803,
           mine: false,
           time: "10:15",
+          at: "2026-12-03T10:15:00Z",
           text: "Split this investigation into a task.",
           trace: { steps: 3, files: 2, added: 12, removed: 4, commands: 1 },
           threads: [
@@ -818,7 +820,10 @@ describe("QueuedMessagesTray standalone", () => {
     );
 
     renderWithProviders(
-      <BranchTaskDialog message={{ id: 88, mine: false, time: "10:20", text: "Track API fix" }} onClose={vi.fn()} />,
+      <BranchTaskDialog
+        message={{ id: 88, mine: false, time: "10:20", at: "2026-12-03T10:20:00Z", text: "Track API fix" }}
+        onClose={vi.fn()}
+      />,
       liveStore,
     );
     fireEvent.click(screen.getByTestId("branch-task-submit"));

@@ -87,8 +87,9 @@ export function pillLine(machine: Machine, now: Date = new Date()): string {
 
 /** "2 open · 1 working · 2 queued", "None". */
 export function sessionsLine(machine: Machine): string {
-  const open = machine.sessions.length;
-  const working = machine.sessions.filter((s) => s.running).length;
+  const sessions = machine.sessions ?? [];
+  const open = sessions.length;
+  const working = sessions.filter((s) => s.running).length;
   const queued = machine.runner?.queued ?? 0;
   if (open === 0 && queued === 0) return "None";
   return [`${open} open`, working > 0 ? `${working} working` : null, queued > 0 ? `${queued} queued` : null].filter(Boolean).join(" · ");
@@ -103,13 +104,15 @@ export function resourcesLine(machine: Machine): string | null {
   const parts: string[] = [];
   if (machine.cpu?.usage !== null && machine.cpu?.usage !== undefined) parts.push(`CPU ${percent(machine.cpu.usage)}`);
   if (machine.memory) {
-    const { total, available } = machine.memory;
+    const total = machine.memory.total ?? 0;
+    const available = machine.memory.available ?? 0;
     parts.push(`RAM ${Math.round((total - available) / GB)} / ${Math.round(total / GB)} GB`);
   }
-  const utils = machine.gpus.map((g) => g.util).filter((u): u is number => u !== null && u !== undefined);
+  const gpus = machine.gpus ?? [];
+  const utils = gpus.map((g) => g.util).filter((u): u is number => u !== null && u !== undefined);
   if (utils.length > 0) {
     const busiest = Math.max(...utils);
-    const gpu = machine.gpus.length > 1 ? "GPUs" : "GPU";
+    const gpu = gpus.length > 1 ? "GPUs" : "GPU";
     parts.push(busiest < idle ? `${gpu} idle` : `${gpu} ${percent(busiest)}`);
   }
   return parts.length > 0 ? parts.join(" · ") : null;

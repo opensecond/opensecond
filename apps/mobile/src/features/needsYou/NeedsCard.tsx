@@ -55,7 +55,7 @@ function resolveTaskPrimaryAction(item: TaskNeedsItem, selectedChoice: number) {
   if (canChooseInline && item.choiceDecision) {
     const rich = item.choiceDecision.choices ?? [];
     const choiceObj = rich[selectedChoice];
-    const opt = choiceObj?.label ?? item.choiceDecision.options[selectedChoice] ?? item.choiceDecision.options[0];
+    const opt = choiceObj?.label ?? item.choiceDecision.options?.[selectedChoice] ?? item.choiceDecision.options?.[0];
     if (opt !== undefined) {
       primaryChoice = opt;
       primaryLabel = `Confirm · ${choiceObj?.title ?? answerLabel(opt)}`;
@@ -524,7 +524,7 @@ function GateBody({
 
   if (item.gate === "choose" && item.kind === "task" && decision) {
     const rich = decision.choices ?? [];
-    const options = rich.length > 0 ? rich : decision.options.map((label): DecisionChoice => ({ label }));
+    const options = rich.length > 0 ? rich : (decision.options ?? []).map((label): DecisionChoice => ({ label }));
     const artifacts = item.targetIssue?.artifacts ?? item.issue?.artifacts ?? [];
     if (options.length === 0) return null;
     const choiceCardWidth = Math.max(220, Math.min(284, Math.floor((cardWidth ?? 361) - 68)));

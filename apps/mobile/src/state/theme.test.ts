@@ -41,7 +41,19 @@ function setup(choice: Partial<ThemeChoice> = {}, version = 2) {
     if (net.down) throw new TypeError("Network request failed");
     if (net.refuse) return json(400, { ok: false, error: net.refuse });
     const { preview, ...change } = body as ThemeChange & { preview?: boolean };
-    const next = { ...saved, ...change, at: preview ? saved.at : `2026-11-25T10:00:0${++net.at}Z` };
+    const next: ThemeChoice = {
+      ...saved,
+      preset: change.preset ?? saved.preset,
+      appearance: change.appearance ?? saved.appearance,
+      accent: change.accent === undefined ? saved.accent : change.accent,
+      emberTint: change.emberTint ?? saved.emberTint,
+      density: change.density ?? saved.density,
+      radius: change.radius ?? saved.radius,
+      font: change.font ?? saved.font,
+      contrast: change.contrast ?? saved.contrast,
+      chatStyle: change.chatStyle ?? saved.chatStyle,
+      at: preview ? saved.at : `2026-11-25T10:00:0${++net.at}Z`,
+    };
     if (!preview) saved = next;
     return json(200, { ok: true, ...page(next) });
   });

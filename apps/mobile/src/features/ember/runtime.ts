@@ -101,7 +101,7 @@ function findPickerPoolForSelection(instanceId: string | undefined, pools: reado
   return (
     pools.find((p) => p.id === instanceId) ??
     pools.find((p) => p.activeInstanceId === instanceId) ??
-    pools.find((p) => p.memberIds.includes(instanceId))
+    pools.find((p) => (p.memberIds ?? []).includes(instanceId))
   );
 }
 
@@ -133,7 +133,7 @@ export function resolveActiveRuntime(
     pickerPool?.activeInstanceId ??
     pool?.members.find((m) => m.enabled && m.canWork)?.instanceId ??
     pool?.members[0]?.instanceId ??
-    pickerPool?.memberIds[0];
+    pickerPool?.memberIds?.[0];
 
   const preferredDevice = target?.machine ?? pool?.device ?? pickerPool?.device ?? null;
   const pickerInstance = picker?.instances.find((i) => i.id === directInstanceId) ?? picker?.instances.find((i) => i.id === poolResolvedId);
@@ -145,14 +145,14 @@ export function resolveActiveRuntime(
   }
 
   const pickerModel = pickerInstance?.models.find((m) => m.id === selection?.model);
-  const driver = providerInstance?.driver ?? pickerInstance?.driver ?? pickerPool?.driver;
+  const driver = providerInstance?.driver ?? pickerInstance?.driver ?? pickerPool?.driver ?? undefined;
   const descriptor = driver ? providers?.descriptors.find((d) => d.driver === driver) : undefined;
   const supportsUsage = driverSupportsUsage(driver);
 
   const available = pickerInstance
     ? pickerInstance.available
     : providerInstance
-      ? providerInstance.enabled && providerInstance.health.auth !== "unauthenticated"
+      ? providerInstance.enabled && providerInstance.health?.auth !== "unauthenticated"
       : true;
 
   return {

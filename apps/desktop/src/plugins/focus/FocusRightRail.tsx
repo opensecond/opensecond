@@ -136,7 +136,7 @@ export function FocusRightRail({ context, events }: PluginSlotComponentProps) {
   };
 
   const turnOn = () => {
-    if (preview || !client) setRoomState((prev) => prev && { ...prev, extraction: { ...prev.extraction!, enabled: true } });
+    if (preview || !client) setRoomState((prev) => prev && { ...prev, extraction: { ...prev.extraction, enabled: true } });
     else
       act(async () => {
         await client.setFocusConfig({ enabled: true });

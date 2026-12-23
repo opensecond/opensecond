@@ -160,7 +160,7 @@ export function PluginSettingsCard({
         {children}
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {plugin.uiSlots.map((slot) => (
+          {(plugin.uiSlots ?? []).map((slot) => (
             <Badge key={slot.slotId} tone="neutral" variant="outline">
               {slot.slot}
             </Badge>

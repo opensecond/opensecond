@@ -94,5 +94,10 @@ export async function linkLocalHutToAccount(
     relayDomain: account.relayDomain,
   });
   const home = options.joinHome;
-  return getDesktopBridge().account.linkMachine(home ? { ...signedLink, role: "device", homeMachineId: home.id } : signedLink);
+  const role = signedLink.role === "home" || signedLink.role === "device" ? signedLink.role : undefined;
+  return getDesktopBridge().account.linkMachine(
+    home
+      ? { ...signedLink, role: "device", homeMachineId: home.id }
+      : { ...signedLink, role, homeMachineId: signedLink.homeMachineId ?? undefined },
+  );
 }

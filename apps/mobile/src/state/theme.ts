@@ -49,7 +49,13 @@ export function shownTheme(
 /** What a change looks like before the server answers; null when it can't be known here (a custom accent, unpreviewed). */
 export function applyLocally(page: ThemePage, change: ThemeChange, preview?: ThemePage): ThemePage | null {
   const prevOptions = resolveThemeOptions(page.choice);
-  const nextOptions = resolveThemeOptions({ ...prevOptions, ...change });
+  const nextOptions = resolveThemeOptions({
+    density: change.density ?? prevOptions.density,
+    radius: change.radius ?? prevOptions.radius,
+    font: change.font ?? prevOptions.font,
+    contrast: change.contrast ?? prevOptions.contrast,
+    chatStyle: change.chatStyle ?? prevOptions.chatStyle,
+  });
   const nextPresetId = change.preset ?? page.choice.preset;
   const preset = page.presets.find((p) => p.id === nextPresetId);
   let next: ThemePage = {
@@ -79,7 +85,7 @@ export function applyLocally(page: ThemePage, change: ThemeChange, preview?: The
         },
       };
     }
-  } else if (change.preset !== undefined && change.accent === undefined && page.choice.accent !== null) {
+  } else if (change.preset != null && change.accent === undefined && page.choice.accent !== null) {
     // A preset under a custom accent: the accent stays, while contrast updates border/muted/faint if needed.
     next = { ...next, choice: { ...next.choice, preset: change.preset } };
     if (nextOptions.contrast !== prevOptions.contrast) {

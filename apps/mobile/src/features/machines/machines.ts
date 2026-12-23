@@ -46,103 +46,114 @@ export function meters(machine: Machine, limits: MachineThresholds): Meter[] {
   const out: Meter[] = [];
   const { cpu, memory, battery } = machine;
   if (cpu) {
-    const perCore = cpu.cores > 0 ? cpu.load1 / cpu.cores : 0;
+    const cores = cpu.cores ?? 0;
+    const load1 = cpu.load1 ?? 0;
+    const perCore = cores > 0 ? load1 / cores : 0;
     out.push({
       key: "cpu",
       label: "CPU",
-      value: [`load ${cpu.load1.toFixed(1)} / ${cpu.cores} cores`, cpu.usage !== null ? percent(cpu.usage) : null]
-        .filter(Boolean)
-        .join(" · "),
+      value: [`load ${load1.toFixed(1)} / ${cores} cores`, cpu.usage != null ? percent(cpu.usage) : null].filter(Boolean).join(" · "),
       share: cpu.usage ?? Math.min(perCore, 1),
       level: perCore > limits.maxLoadPerCore ? "warn" : "ok",
     });
   }
   if (memory) {
-    const short = memory.available < limits.minAvailableGb * bytesPerGb;
+    const total = memory.total ?? 0;
+    const used = memory.used ?? 0;
+    const available = memory.available ?? 0;
+    const short = available < limits.minAvailableGb * bytesPerGb;
     out.push({
       key: "memory",
       label: "Memory",
-      value: gbOf(memory.used, memory.total),
-      share: share(memory.used, memory.total),
+      value: gbOf(used, total),
+      share: share(used, total),
       level: short || memory.pressure === "critical" ? "low" : memory.pressure === "warn" ? "warn" : "ok",
-      detail: [`${gb(memory.available)} available`, memory.pressure !== "normal" ? `pressure ${memory.pressure}` : null]
+      detail: [`${gb(available)} available`, memory.pressure && memory.pressure !== "normal" ? `pressure ${memory.pressure}` : null]
         .filter(Boolean)
         .join(" · "),
     });
   }
-  const severalGpus = machine.gpus.length > 1;
-  for (const gpu of machine.gpus) {
+  const gpus = machine.gpus ?? [];
+  const severalGpus = gpus.length > 1;
+  for (const gpu of gpus) {
     // An Apple Silicon GPU: "Apple M4 Max GPU · 32 cores", holding part of the unified memory.
-    const own = [gpu.shared ? `${gpu.name} GPU` : gpu.name, gpu.cores ? `${gpu.cores} cores` : null].filter(Boolean).join(" · ");
-    const name = severalGpus ? `GPU ${gpu.index}: ${own}` : own;
+    const nameBase = gpu.name ?? "";
+    const own = [gpu.shared ? `${nameBase} GPU` : nameBase, gpu.cores ? `${gpu.cores} cores` : null].filter(Boolean).join(" · ");
+    const name = severalGpus ? `GPU ${gpu.index ?? 0}: ${own}` : own;
+    const memUsed = gpu.memUsed ?? 0;
+    const memTotal = gpu.memTotal ?? 0;
     out.push({
-      key: `gpu-${gpu.index}`,
+      key: `gpu-${gpu.index ?? 0}`,
       label: name,
-      value: gpu.util !== null ? `${percent(gpu.util)} busy` : "busy share unknown",
+      value: gpu.util != null ? `${percent(gpu.util)} busy` : "busy share unknown",
       share: gpu.util ?? 0,
       level: "ok",
-      detail: [gpu.temp !== null ? `${Math.round(gpu.temp)}°C` : null, gpu.power !== null ? `${Math.round(gpu.power)} W` : null]
+      detail: [gpu.temp != null ? `${Math.round(gpu.temp)}°C` : null, gpu.power != null ? `${Math.round(gpu.power)} W` : null]
         .filter(Boolean)
         .join(" · "),
     });
-    const vram = share(gpu.memUsed, gpu.memTotal);
+    const vram = share(memUsed, memTotal);
     out.push({
-      key: `vram-${gpu.index}`,
-      label: severalGpus ? `GPU ${gpu.index} memory` : "GPU memory",
-      value: gpu.shared ? `${gbOf(gpu.memUsed, gpu.memTotal)} unified` : gbOf(gpu.memUsed, gpu.memTotal),
+      key: `vram-${gpu.index ?? 0}`,
+      label: severalGpus ? `GPU ${gpu.index ?? 0} memory` : "GPU memory",
+      value: gpu.shared ? `${gbOf(memUsed, memTotal)} unified` : gbOf(memUsed, memTotal),
       share: vram,
       level: vram > 0.9 ? "warn" : "ok",
-      lines: gpu.procs.map((p) => [p.name, p.unit, gb(p.mem)].filter(Boolean).join(" · ")),
+      lines: (gpu.procs ?? []).map((p) => [p.name, p.unit, gb(p.mem ?? 0)].filter(Boolean).join(" · ")),
     });
   }
-  for (const disk of machine.disks) {
-    const used = disk.total - disk.free;
-    const full = share(used, disk.total);
+  for (const disk of machine.disks ?? []) {
+    const total = disk.total ?? 0;
+    const free = disk.free ?? 0;
+    const used = total - free;
+    const full = share(used, total);
     const level: Level =
-      disk.free < limits.alertDiskGb * bytesPerGb
+      free < limits.alertDiskGb * bytesPerGb
         ? "low"
-        : disk.free < limits.minFreeDiskGb * bytesPerGb || full * 100 >= limits.warnDiskPct
+        : free < limits.minFreeDiskGb * bytesPerGb || full * 100 >= limits.warnDiskPct
           ? "warn"
           : "ok";
     out.push({
-      key: `disk-${disk.path}`,
-      label: `Disk ${disk.path}`,
-      value: gbOf(used, disk.total),
+      key: `disk-${disk.path ?? ""}`,
+      label: `Disk ${disk.path ?? ""}`,
+      value: gbOf(used, total),
       share: full,
       level,
-      detail: `${gb(disk.free)} free`,
+      detail: `${gb(free)} free`,
     });
   }
   if (battery) {
-    const left =
-      battery.minutesLeft !== null && battery.minutesLeft > 0 ? `${span(new Date(0), new Date(battery.minutesLeft * 60_000))} left` : null;
+    const mins = battery.minutesLeft ?? null;
+    const pct = battery.percent ?? null;
+    const left = mins !== null && mins > 0 ? `${span(new Date(0), new Date(mins * 60_000))} left` : null;
     out.push({
       key: "battery",
       label: "Battery",
-      value: battery.percent !== null ? `${Math.round(battery.percent)}%` : "level unknown",
-      share: (battery.percent ?? 0) / 100,
-      level: !battery.plugged && battery.percent !== null && battery.percent < 20 ? "low" : "ok",
+      value: pct !== null ? `${Math.round(pct)}%` : "level unknown",
+      share: (pct ?? 0) / 100,
+      level: !battery.plugged && pct !== null && pct < 20 ? "low" : "ok",
       detail: [battery.plugged ? "plugged in" : "on battery", battery.state, left].filter(Boolean).join(" · "),
     });
   }
   const cap = machine.runner?.cap;
   if (cap) {
-    const limit = cap.max ?? cap.high;
-    const room = limit !== null && cap.used !== null ? limit - cap.used : null;
+    const limit = cap.max ?? cap.high ?? null;
+    const used = cap.used ?? null;
+    const room = limit !== null && used !== null ? limit - used : null;
     out.push({
       key: "cap",
       label: "Runner's memory cap",
       value:
-        limit !== null && cap.used !== null
-          ? gbOf(cap.used, limit)
+        limit !== null && used !== null
+          ? gbOf(used, limit)
           : limit !== null
             ? `${gb(limit)} cap`
-            : cap.used !== null
-              ? `${gb(cap.used)} used, no cap`
+            : used !== null
+              ? `${gb(used)} used, no cap`
               : "no cap",
-      share: limit !== null && cap.used !== null ? share(cap.used, limit) : 0,
+      share: limit !== null && used !== null ? share(used, limit) : 0,
       level: room !== null && room < limits.minCapRoomGb * bytesPerGb ? "low" : "ok",
-      detail: [cap.max !== null && cap.high !== null ? `slows at ${gb(cap.high)}` : null, cap.by ? `set on ${cap.by}` : cap.name]
+      detail: [cap.max != null && cap.high != null ? `slows at ${gb(cap.high)}` : null, cap.by ? `set on ${cap.by}` : cap.name]
         .filter(Boolean)
         .join(" · "),
     });
@@ -154,15 +165,15 @@ export function meters(machine: Machine, limits: MachineThresholds): Meter[] {
 export function sessionRow(session: MachineSession, now: Date = new Date()): { title: string; subtitle: string } {
   const account = session.accountName ?? session.account;
   const use = [
-    session.used5h !== null ? `5h ${Math.round(session.used5h)}%` : null,
-    session.used7d !== null ? `7d ${Math.round(session.used7d)}%` : null,
+    session.used5h != null ? `5h ${Math.round(session.used5h)}%` : null,
+    session.used7d != null ? `7d ${Math.round(session.used7d)}%` : null,
   ].filter(Boolean);
   const until = parseInstant(session.limitedUntil);
   const limited = until && until > now ? `limited until ${weekdayClock(until)}` : null;
   return {
-    title: shortTitle(session.title) || session.id,
+    title: shortTitle(session.title ?? "") || session.id,
     subtitle: [
-      sessionStatusText(session.status),
+      sessionStatusText(session.status ?? ""),
       session.doing,
       account ? (use.length > 0 ? `${account} (${use.join(", ")})` : account) : null,
       limited,

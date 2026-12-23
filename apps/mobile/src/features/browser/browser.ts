@@ -45,7 +45,7 @@ export const activeTab = (info: BrowserInfo): BrowserTab | undefined => info.tab
 /** The tab on screen as the address bar shows it: its site, "New tab", or the title of one of Chrome's own pages. */
 export function site(info: BrowserInfo): string {
   const tab = activeTab(info);
-  const url = tab?.url ?? info.url;
+  const url = tab?.url ?? info.url ?? "";
   if (url === "" || url === "about:blank") return "New tab";
   const m = /^https?:\/\/([^/?#:]+)/.exec(url);
   if (m) return m[1]!.replace(/^www\./, "");
@@ -54,13 +54,13 @@ export function site(info: BrowserInfo): string {
 
 /** The address row's two halves: the site, set in ink, and the rest of the path after it, muted ("/book"). */
 export function addressParts(info: BrowserInfo): { host: string; rest: string } {
-  const url = activeTab(info)?.url ?? info.url;
+  const url = activeTab(info)?.url ?? info.url ?? "";
   const m = /^https?:\/\/[^/?#]+(\/[^?#]*)?/.exec(url);
   const path = m?.[1] ?? "";
   return { host: site(info), rest: path === "/" ? "" : path };
 }
 
-export const isSecure = (info: BrowserInfo): boolean => (activeTab(info)?.url ?? info.url).startsWith("https://");
+export const isSecure = (info: BrowserInfo): boolean => (activeTab(info)?.url ?? info.url ?? "").startsWith("https://");
 
 /**
  * Why the live view's page didn't open. On iOS, plain http reaches only localhost and private or CGNAT IPs (App
@@ -80,7 +80,7 @@ export function liveViewFailure(url: string, why: string | number | undefined, o
 
 /** The whole address, for editing it. */
 export function address(info: BrowserInfo): string {
-  const url = activeTab(info)?.url ?? info.url;
+  const url = activeTab(info)?.url ?? info.url ?? "";
   return url === "about:blank" ? "" : url;
 }
 

@@ -96,7 +96,7 @@ export function LiveView({
         key={`${session.mode}-${attempt}`}
         source={{ uri: session.url }}
         basicAuthCredential={{ username: session.user, password: session.password }}
-        injectedJavaScriptBeforeContentLoaded={injected(session.mode, session.screen)}
+        injectedJavaScriptBeforeContentLoaded={injected(session.mode === "control" ? "control" : "view", session.screen)}
         incognito
         cacheEnabled={false}
         scrollEnabled={false}

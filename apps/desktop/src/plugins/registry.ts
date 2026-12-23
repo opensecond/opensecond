@@ -1,5 +1,5 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
-import type { PluginDescriptor, PluginLiveEvent, PluginUiSlot } from "@/api/types/plugins.ts";
+import type { PluginDescriptor, PluginLiveEvent, PluginUiSlot } from "@/api/types.ts";
 
 /** Props injected into every plugin slot component by `<PluginSlot>`. */
 export interface PluginSlotComponentProps {

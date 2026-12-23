@@ -42,7 +42,7 @@ export function betweenName(live: Pick<TaskLive, "waitingOn" | "blocked">): stri
  */
 export function lastSessionTitle(task: Issue, sessions: readonly RunnerSession[]): string | null {
   const last = sessions
-    .filter((s) => s.tasks.includes(task.id) && !isRunning(s.status))
+    .filter((s) => (s.tasks ?? []).includes(task.id) && !isRunning(s.status))
     .reduce<RunnerSession | null>((best, s) => (best === null || s.updatedAt > best.updatedAt ? s : best), null);
   return last ? shortTitle(last.title) : null;
 }

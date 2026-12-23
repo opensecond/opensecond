@@ -93,7 +93,7 @@ export function ApprovalsSheet({
   return (
     <Sheet visible={visible} title="Approvals" onClose={close} right={{ label: "Done", strong: true, onPress: close }}>
       <ScrollView contentContainerStyle={styles.scroll}>
-        {agent.pendingApprovals > 0 ? (
+        {(agent.pendingApprovals ?? 0) > 0 ? (
           <Button
             label={`Review ${agent.pendingApprovals} waiting for your OK`}
             variant="yes"
@@ -604,7 +604,7 @@ export function AdvancedTeammateSheet({
                   setAppName(approver.name);
                   setAppWs(approver.slackWorkspace ?? "");
                   setAppUser(approver.slackUser ?? "");
-                  setAppLink(approver.link);
+                  setAppLink(Boolean(approver.link));
                 }}
                 trailing={
                   <Button

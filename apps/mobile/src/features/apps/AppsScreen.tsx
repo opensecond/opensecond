@@ -178,7 +178,7 @@ export function AppsScreen({ navigation }: RootScreenProps<"Apps">) {
               {memoryConfig?.externalMemoryEnabled && spaces.data?.spaces.length ? (
                 <MemorySpaces
                   spaces={spaces.data.spaces}
-                  allowed={memoryConfig.allowedSpaces}
+                  allowed={memoryConfig.allowedSpaces ?? []}
                   onToggle={(id, on) => saveMemory(withSpaceShared(memoryConfig, id, on))}
                 />
               ) : null}

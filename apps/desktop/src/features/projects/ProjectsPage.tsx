@@ -40,7 +40,7 @@ const HEALTH_META: Record<"on_track" | "at_risk" | "late", { label: string; tone
 function openFindingsForProject(areas: readonly AreaTree[], projectId: number): number {
   return areas
     .filter((a) => a.pid === projectId)
-    .reduce((sum, a) => sum + a.findings.notLanded + a.findings.partly + a.findings.unchecked, 0);
+    .reduce((sum, a) => sum + (a.findings?.notLanded ?? 0) + (a.findings?.partly ?? 0) + (a.findings?.unchecked ?? 0), 0);
 }
 
 /** Projects directory with priority, kind, health, deadlines, areas tree preview, and create/edit/pause actions. */
@@ -86,9 +86,9 @@ export function ProjectsPage() {
               p.id === change.id
                 ? {
                     ...p,
-                    ...(change.priority !== undefined ? { priority: change.priority } : {}),
+                    ...(change.priority !== undefined ? { priority: change.priority ?? p.priority } : {}),
                     ...(change.deadline !== undefined ? { deadline: change.deadline } : {}),
-                    ...(change.hard !== undefined ? { hard: change.hard } : {}),
+                    ...(change.hard !== undefined ? { hard: change.hard ?? p.hard } : {}),
                     ...(change.status !== undefined ? { status: change.status as Project["status"] } : {}),
                     ...(change.pausedUntil !== undefined ? { pausedUntil: change.pausedUntil } : {}),
                   }
@@ -132,9 +132,9 @@ export function ProjectsPage() {
             name: newAreaName.trim(),
             status: "active",
             state: "not_started",
-            counts: { done: 0, working: 0, needsYou: 0, notStarted: 0 },
+            counts: { done: 0, working: 0, needsYou: 0, notStarted: 0, total: 0 },
             questions: [],
-            findings: { total: 0, landed: 0, partly: 0, notLanded: 0, superseded: 0, unchecked: 0, unlanded: [] },
+            findings: { total: 0, landed: 0, partly: 0, notLanded: 0, superseded: 0, unchecked: 0, open: 0, unlanded: [] },
             tree: [],
           }
         : null;
@@ -255,11 +255,12 @@ export function ProjectsPage() {
           <div className={cn(layout === "grid" ? "grid grid-cols-1 gap-4 md:grid-cols-2" : "flex flex-col gap-2.5")}>
             {filteredProjects.map((project) => {
               const priority = PRIORITY_META[project.priority] ?? PRIORITY_META[0]!;
-              const health = project.health ? HEALTH_META[project.health] : null;
+              const health =
+                project.health && project.health in HEALTH_META ? HEALTH_META[project.health as keyof typeof HEALTH_META] : null;
               const goal = goals.find((g) => g.id === project.goal);
               const projectAreas = areas.filter((a) => a.pid === project.id);
               const findingsCount = openFindingsForProject(areas, project.id);
-              const doneTotal = project.doneWeek + projectAreas.reduce((s, a) => s + a.counts.done, 0);
+              const doneTotal = project.doneWeek + projectAreas.reduce((s, a) => s + (a.counts?.done ?? 0), 0);
               const allTotal = doneTotal + project.open;
               const pct = allTotal > 0 ? Math.round((doneTotal / allTotal) * 100) : 0;
 
@@ -289,8 +290,8 @@ export function ProjectsPage() {
                         {goal && (
                           <span className="inline-flex items-center gap-1.5">
                             <ProgressRing
-                              value={goal.week.owner + goal.week.assistant}
-                              max={Math.max(1, goal.week.owner + goal.week.assistant + 4)}
+                              value={(goal.week?.owner ?? 0) + (goal.week?.assistant ?? 0)}
+                              max={Math.max(1, (goal.week?.owner ?? 0) + (goal.week?.assistant ?? 0) + 4)}
                               size={14}
                               strokeWidth={2.5}
                               color={`var(--eh-goal-${((goal.rank - 1) % 7) + 1})`}
@@ -368,8 +369,9 @@ export function ProjectsPage() {
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           {projectAreas.map((area) => {
-                            const areaOpen = area.counts.working + area.counts.needsYou + area.counts.notStarted;
-                            const areaFindings = area.findings.notLanded + area.findings.partly + area.findings.unchecked;
+                            const areaOpen = (area.counts?.working ?? 0) + (area.counts?.needsYou ?? 0) + (area.counts?.notStarted ?? 0);
+                            const areaFindings =
+                              (area.findings?.notLanded ?? 0) + (area.findings?.partly ?? 0) + (area.findings?.unchecked ?? 0);
                             return (
                               <button
                                 key={area.id}

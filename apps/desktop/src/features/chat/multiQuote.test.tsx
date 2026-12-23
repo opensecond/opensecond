@@ -273,6 +273,7 @@ describe("multi-quote desktop helpers and store actions", () => {
       id: 300,
       mine: true,
       time: "10:15",
+      at: "2026-12-03T10:15:00Z",
       text: "Addressing all points.",
       reply: { id: 101, mine: false, text: "First excerpt", quoted: true },
       quotes: [
@@ -285,6 +286,7 @@ describe("multi-quote desktop helpers and store actions", () => {
       id: 301,
       mine: false,
       time: "10:16",
+      at: "2026-12-03T10:16:00Z",
       text: "Legacy reply only.",
       reply: { id: 99, mine: true, text: "Legacy parent", quoted: false },
     };

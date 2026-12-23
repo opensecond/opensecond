@@ -51,6 +51,11 @@ const entry = (id: string, category: string, kind: ConnectionKind, tags: string)
   kind,
   category,
   tags: tags.split(" "),
+  authModes: [],
+  capabilities: [],
+  actionGroups: [],
+  source: "builtin",
+  starterPrompts: [],
   connected: false,
   connectionIds: [],
 });
@@ -85,7 +90,7 @@ export const CARRIED_CATALOG: CatalogPage = (() => {
     entry("mcp", "mcp", "mcp", "tools server custom integration"),
   ];
   const count = (id: string) => entries.filter((e) => e.category === id).length;
-  return { entries, categories: CATEGORIES.map(([id, label]) => ({ id, label, count: count(id) })) };
+  return { space: 1, entries, categories: CATEGORIES.map(([id, label]) => ({ id, label, count: count(id) })) };
 })();
 
 /** Added, waiting on you to finish it, there to add, or not known yet (your accounts haven't been read). */

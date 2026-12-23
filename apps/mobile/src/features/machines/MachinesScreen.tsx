@@ -133,15 +133,17 @@ export function MachinesScreen() {
           {`Can't refresh: ${page.error.message}`}
         </Text>
       ) : null}
-      {page.data.machines.map((m) => (
-        <MachineCard
-          key={m.id}
-          machine={m}
-          limits={page.data.thresholds}
-          accounts={accountsOn(accounts, m)}
-          isHome={isHomeDevice(m, { homeMachineId, serverHost: serverUrl, all: page.data.machines })}
-        />
-      ))}
+      {page.data.thresholds
+        ? page.data.machines.map((m) => (
+            <MachineCard
+              key={m.id}
+              machine={m}
+              limits={page.data.thresholds!}
+              accounts={accountsOn(accounts, m)}
+              isHome={isHomeDevice(m, { homeMachineId, serverHost: serverUrl, all: page.data.machines })}
+            />
+          ))
+        : null}
       {cloudVms.data && cloudVms.data.vms.length > 0 ? (
         <View style={{ gap: spacing.sm }}>
           <Text variant="footnote" tone="secondary">

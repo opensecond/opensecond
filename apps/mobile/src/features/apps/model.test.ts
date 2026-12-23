@@ -13,7 +13,13 @@ import {
   withSpaceShared,
 } from "./model";
 
-const space = (id: number, name: string): SpaceView => ({ id, name, kind: id === 1 ? "personal" : "shared", personal: id === 1 });
+const space = (id: number, name: string): SpaceView => ({
+  id,
+  name,
+  kind: id === 1 ? "personal" : "shared",
+  personal: id === 1,
+  createdAt: "2026-01-01T00:00:00Z",
+});
 const conn = (id: string, connector: string, account: string, spaces: number[], extra: Partial<ConnectionView> = {}): ConnectionView => ({
   id,
   kind: "app",
@@ -23,6 +29,8 @@ const conn = (id: string, connector: string, account: string, spaces: number[], 
   spaces,
   state: "connected",
   auth: "connected",
+  actionsThisWeek: 0,
+  groups: [],
   ...extra,
 });
 

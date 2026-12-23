@@ -8,7 +8,7 @@ const m = (id: number, minutes: number | null, extra: Partial<ChatMsg> = {}): Ch
   mine: false,
   text: `m${id}`,
   time: "",
-  at: minutes === null ? null : at(minutes),
+  at: (minutes === null ? null : at(minutes)) as ChatMsg["at"],
   ...extra,
 });
 

@@ -16,7 +16,7 @@ export function HealthSettingsPanel({ plugin, events }: PluginSlotComponentProps
   };
 
   const stepsText = summary
-    ? summary.today.steps !== null
+    ? summary.today.steps != null
       ? `${Math.round(summary.today.steps)} / ${Math.round(summary.today.stepsTarget)}`
       : `— / ${Math.round(summary.today.stepsTarget)}`
     : "—";

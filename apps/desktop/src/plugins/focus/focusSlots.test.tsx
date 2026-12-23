@@ -59,6 +59,13 @@ function emptyRoomState(roomId = 1): FocusRoomStateResponse {
     edges: [],
     candidates: [],
     recentSignals: [],
+    extraction: {
+      abstainedTurns: 0,
+      label: "Manual only",
+      mode: "manual_and_tasks_only",
+      perceiveReady: false,
+      structuredConfigured: false,
+    },
     updatedAt: 0,
   };
 }
@@ -82,6 +89,7 @@ function populatedRoomState(roomId = 1): FocusRoomStateResponse {
     frames: [
       {
         id: "hotfix",
+        origin: "owner",
         title: "Hotfix Latency Bug",
         summary: "Fix p99 cache timeout",
         status: "active",
@@ -101,6 +109,7 @@ function populatedRoomState(roomId = 1): FocusRoomStateResponse {
       },
       {
         id: "rel-v2",
+        origin: "owner",
         title: "Release v2",
         summary: "Ship v2 API gateway",
         status: "suspended",
@@ -150,11 +159,19 @@ function populatedRoomState(roomId = 1): FocusRoomStateResponse {
         provisionalTitle: "Weekly Budget Review",
         keywords: ["budget", "review"],
         reinforcements: 1,
+        steps: [],
         createdAt: 1700000090,
         lastSeenAt: 1700000090,
       },
     ],
     recentSignals: [],
+    extraction: {
+      abstainedTurns: 0,
+      label: "Manual only",
+      mode: "manual_and_tasks_only",
+      perceiveReady: false,
+      structuredConfigured: false,
+    },
     updatedAt: 1700000100,
   };
 }

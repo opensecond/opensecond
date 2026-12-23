@@ -74,7 +74,6 @@ export const STEP_STATE = {
   skipped: "skipped",
 } as const;
 
-export type StepState = (typeof STEP_STATE)[keyof typeof STEP_STATE];
 export type Author = typeof OWNER | typeof ASSISTANT;
 
 export function taskKey(id: number | string): string {

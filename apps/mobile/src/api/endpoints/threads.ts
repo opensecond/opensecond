@@ -7,7 +7,6 @@ import type {
   CancelDelegationResponse,
   CreateThreadRequest,
   DelegationGroupListResponse,
-  DelegationState,
   SendThreadMessageReply,
   SendThreadMessageRequest,
   ThreadDetail,
@@ -21,11 +20,6 @@ import { fileForSend } from "./chat";
 /** True when an error indicates an older server lacking the canonical `/api/threads/*` endpoint. */
 export function isUnsupportedThreadRoute(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 404 || error.status === 405 || error.status === 501);
-}
-
-/** True when a delegation lifecycle state is terminal and no longer executes. */
-export function isDelegationTerminal(state: DelegationState): boolean {
-  return state === "completed" || state === "failed" || state === "canceled";
 }
 
 /** Canonical `/api/threads/*` endpoints converging rooms, work facets, and runner sessions. */

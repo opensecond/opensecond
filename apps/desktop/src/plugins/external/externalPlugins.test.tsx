@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExternalPluginRecord, PluginDescriptor } from "@/api/types/plugins.ts";
+import type { ExternalPluginRecord, PluginDescriptor } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { clearPluginSlotRegistry } from "@/plugins/registry.ts";
@@ -72,7 +72,7 @@ function toDescriptor(record: ExternalPluginRecord): PluginDescriptor {
     hooks: record.hooks,
     migrations: [],
     uiSlots: record.uiSlots,
-    routePrefix: record.approvedCapabilities.includes("register_routes") ? `/api/plugins/external/${record.id}/proxy` : null,
+    routePrefix: (record.approvedCapabilities ?? []).includes("register_routes") ? `/api/plugins/external/${record.id}/proxy` : null,
     settingsSchema: null,
     health: record.health,
   };
@@ -125,7 +125,7 @@ function createMockExternalFetch(opts: { probeReturnsCircuitOpen?: boolean; malf
         r.id === "ext-demo"
           ? {
               ...r,
-              approvedCapabilities: [...r.declaredCapabilities],
+              approvedCapabilities: [...(r.approvedCapabilities ?? r.declaredCapabilities ?? [])],
               capabilitiesApproved: true,
               approvedAt: "2026-12-07T10:01:00Z",
             }

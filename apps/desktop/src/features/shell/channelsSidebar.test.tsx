@@ -36,7 +36,7 @@ describe("Channel header actions", () => {
     const roster = screen.getByTestId("room-roster");
     fireEvent.click(within(within(roster).getByTestId("roster-agent-main")).getByRole("radio", { name: "Smart" }));
     expect(within(roster).getByTestId("roster-agent-main")).toHaveTextContent("Answers when relevant");
-    expect(store.getState().state!.rooms!.find((r) => r.id === 3)!.agents).toEqual([
+    expect(store.getState().state!.rooms.find((r) => r.id === 3)!.agents).toEqual([
       expect.objectContaining({ agent: "main", mode: "listen" }),
     ]);
   });

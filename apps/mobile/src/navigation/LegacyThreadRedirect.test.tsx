@@ -63,6 +63,7 @@ describe("LegacyThreadRedirect (mobile)", () => {
   it("redirects TaskRedirectScreen synchronously from cached state", () => {
     mockStateData = {
       room: 1,
+      rooms: [],
       on: true,
       busy: false,
       unread: false,
@@ -96,6 +97,7 @@ describe("LegacyThreadRedirect (mobile)", () => {
   it("redirects SessionRedirectScreen synchronously from cached state", () => {
     mockStateData = {
       room: 1,
+      rooms: [],
       on: true,
       busy: false,
       unread: false,

@@ -1,6 +1,8 @@
 import type { OpenSecondHttp } from "../http";
 import type {
   Agent,
+  AgentBrainView,
+  AgentBrainWrite,
   AgentChange,
   AgentDmRequest,
   AgentDmResponse,
@@ -15,8 +17,7 @@ import type {
   NewAgentRequest,
   PoliciesRequest,
   TrustedRequestersPage,
-} from "../types/agents";
-import type { AgentBrainView, AgentBrainWrite } from "../types/compute";
+} from "../types";
 import { isMissingRoute } from "./spaces";
 
 export function agentEndpoints(http: OpenSecondHttp) {

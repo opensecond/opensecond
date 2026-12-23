@@ -30,9 +30,19 @@ function instance(over: Partial<ProviderInstance> & Pick<ProviderInstance, "id" 
 
 export const demoProviders: ProvidersPage = {
   descriptors: [
-    { driver: "claude", label: "Claude Code", multiInstance: true },
-    { driver: "acp", label: "ACP agent", multiInstance: false, modelPrefixes: ["gemini-"] },
-    { driver: "http", label: "Claude API", multiInstance: true },
+    { driver: "claude", label: "Claude Code", description: "", multiInstance: true, featured: true, fields: [], env: false, modes: [] },
+    {
+      driver: "acp",
+      label: "ACP agent",
+      description: "",
+      multiInstance: false,
+      featured: true,
+      fields: [],
+      env: false,
+      modes: [],
+      modelPrefixes: ["gemini-"],
+    },
+    { driver: "http", label: "Claude API", description: "", multiInstance: true, featured: false, fields: [], env: false, modes: [] },
   ],
   instances: [
     instance({ id: "personal", device: "server", label: "Personal Claude", initials: "PC", accent: "#C2410C", source: "server" }),

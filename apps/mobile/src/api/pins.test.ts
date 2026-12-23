@@ -37,7 +37,7 @@ describe("pinned messages API client", () => {
     const pinned = await api.chat.pinMessage(42);
     expect(pinned.ok).toBe(true);
     expect(pinned.pinned).toHaveLength(1);
-    expect(pinned.pinned[0]?.id).toBe(42);
+    expect(pinned.pinned?.[0]?.id).toBe(42);
 
     const unpinned = await api.chat.unpinMessage(42);
     expect(unpinned.ok).toBe(true);

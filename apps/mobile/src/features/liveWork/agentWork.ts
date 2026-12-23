@@ -182,7 +182,7 @@ function build(state: OpenSecondState, now: Date): AgentWork[] {
     const st = sessionState(s)!;
     const doing = text(s.doing) ?? text(s.statusLine);
     const policy = s.direct ? "direct" : "coding";
-    const entry = s.tasks.map((id) => kept.find((t) => t.item.task === id)).find(Boolean);
+    const entry = (s.tasks ?? []).map((id) => kept.find((t) => t.item.task === id)).find(Boolean);
     if (entry) {
       const it = entry.item;
       const runs = st === "running" || st === "queued";
@@ -200,7 +200,7 @@ function build(state: OpenSecondState, now: Date): AgentWork[] {
     }
     extra.push({
       id: `session:${s.id}`,
-      task: s.tasks[0] ?? null,
+      task: s.tasks?.[0] ?? null,
       session: s.id,
       title: s.title,
       policy,

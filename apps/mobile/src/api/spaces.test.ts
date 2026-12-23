@@ -11,6 +11,8 @@ const slack = (id: string, account: string, spaces: number[]): ConnectionView =>
   spaces,
   state: "connected",
   auth: "connected",
+  actionsThisWeek: 0,
+  groups: [],
 });
 
 describe("Spaces' and Apps' endpoints", () => {

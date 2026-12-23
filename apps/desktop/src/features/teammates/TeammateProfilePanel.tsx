@@ -185,7 +185,7 @@ export function TeammateProfilePanel(p: TeammateProfilePanelProps) {
     return (
       <div data-testid="teammate-approvals-view" className={cn("tm-sec gap-4 p-5", bare && "w-full max-w-[460px]")}>
         <SubHead name={agent.name} title="Approvals" onBack={home} />
-        {agent.pendingApprovals > 0 && (
+        {(agent.pendingApprovals ?? 0) > 0 && (
           <Button size="sm" variant="primary" style={inkFg} onClick={ops.history}>
             Review {agent.pendingApprovals} waiting for your OK
           </Button>

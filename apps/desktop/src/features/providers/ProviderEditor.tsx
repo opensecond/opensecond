@@ -207,7 +207,12 @@ export default function ProviderEditor({ mode, page, src, instance: i, onClose }
     const s = secret[f.key];
     const stored = i?.secrets?.[f.key];
     const rows = Array.isArray(v) ? (v.length ? v : [""]) : [v ?? ""];
-    const one = { inputSize: "sm" as const, "aria-label": f.title, placeholder: f.placeholder, monospace: f.control !== "text" };
+    const one = {
+      inputSize: "sm" as const,
+      "aria-label": f.title,
+      placeholder: f.placeholder ?? undefined,
+      monospace: f.control !== "text",
+    };
     return (
       <div key={f.key} className="pe-field">
         <span className="pe-label">

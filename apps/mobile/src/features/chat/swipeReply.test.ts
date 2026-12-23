@@ -162,10 +162,10 @@ describe("stepSwipeReply and finishSwipeReply", () => {
 
 describe("canSwipeReplyMessage", () => {
   it("allows user and assistant messages with text or attachments", () => {
-    expect(canSwipeReplyMessage({ event: false, text: "Hello", files: null })).toBe(true);
+    expect(canSwipeReplyMessage({ event: false, text: "Hello" })).toBe(true);
     expect(
       canSwipeReplyMessage({
-        event: null,
+        event: undefined,
         text: "",
         files: [{ name: "photo.jpg", url: "/uploads/photo.jpg", kind: "image" }],
       }),
@@ -173,7 +173,7 @@ describe("canSwipeReplyMessage", () => {
   });
 
   it("rejects event rows and blank messages without files", () => {
-    expect(canSwipeReplyMessage({ event: true, text: "Check-in notice", files: null })).toBe(false);
+    expect(canSwipeReplyMessage({ event: true, text: "Check-in notice" })).toBe(false);
     expect(canSwipeReplyMessage({ event: false, text: "   \n ", files: [] })).toBe(false);
   });
 });

@@ -30,9 +30,9 @@ function makeAgent(id: string, patch: Partial<Agent> = {}): Agent {
 }
 
 const SPACES: SpaceView[] = [
-  { id: 1, name: "Personal", kind: "personal", personal: true },
-  { id: 2, name: "Northwind", kind: "shared", personal: false },
-  { id: 9, name: "Scout Space", kind: "agent", personal: false },
+  { id: 1, name: "Personal", kind: "personal", personal: true, createdAt: "2026-01-01T00:00:00Z" },
+  { id: 2, name: "Northwind", kind: "shared", personal: false, createdAt: "2026-01-01T00:00:00Z" },
+  { id: 9, name: "Scout Space", kind: "agent", personal: false, createdAt: "2026-01-01T00:00:00Z" },
 ];
 
 const ROOMS: RoomRow[] = [

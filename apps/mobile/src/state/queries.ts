@@ -618,9 +618,9 @@ export function useInstallRegistryProvider() {
   return useMutation({
     mutationFn: ({ device, request }: RegistryInstallChange) =>
       runWithInstallApproval(
-        (body) => api.providers.installRegistry(device, body),
+        (body) => api.providers.installRegistry(device, { ...request, ...body }),
         (id, payloadHash) => api.approvals.decide(id, "approve", payloadHash),
-        request,
+        { ...request, approvalId: request.approvalId ?? undefined },
       ),
     onSuccess: (instance) => client.setQueryData<ProvidersPage>(queryKeys.providers, (page) => keepInstance(page, instance)),
     onSettled: () => providersChanged(client),
@@ -633,9 +633,9 @@ export function useUpdateRegistryProvider() {
   return useMutation({
     mutationFn: ({ device, id, request }: RegistryUpdateChange) =>
       runWithInstallApproval(
-        (body) => api.providers.updateRegistry(device, id, body),
+        (body) => api.providers.updateRegistry(device, id, { ...request, ...body }),
         (approvalId, payloadHash) => api.approvals.decide(approvalId, "approve", payloadHash),
-        request,
+        { ...request, approvalId: request.approvalId ?? undefined },
       ),
     onSuccess: (instance) => client.setQueryData<ProvidersPage>(queryKeys.providers, (page) => keepInstance(page, instance)),
     onSettled: () => providersChanged(client),
@@ -696,9 +696,9 @@ export function useChangePicker(room: number) {
           prev
             ? {
                 ...prev,
-                ...(change.favorites !== undefined ? { favorites: change.favorites } : {}),
-                ...(change.modelOrder !== undefined ? { modelOrder: change.modelOrder } : {}),
-                ...(change.hiddenModels !== undefined ? { hiddenModels: change.hiddenModels } : {}),
+                ...(change.favorites != null ? { favorites: change.favorites } : {}),
+                ...(change.modelOrder != null ? { modelOrder: change.modelOrder } : {}),
+                ...(change.hiddenModels != null ? { hiddenModels: change.hiddenModels } : {}),
               }
             : prev,
         );
@@ -1071,9 +1071,10 @@ export function useMessagePin(room: number) {
   const client = useQueryClient();
 
   const applyAuthoritative = (reply: PinMessageReply) => {
-    const ids = new Set(reply.pinned.map((entry) => entry.id));
+    const pinnedList = reply.pinned ?? [];
+    const ids = new Set(pinnedList.map((entry) => entry.id));
     chatStore.getState().syncPinned(reply.room, ids);
-    client.setQueryData<OpenSecondState>(queryKeys.state(reply.room), (old) => (old ? { ...old, pinned: reply.pinned } : old));
+    client.setQueryData<OpenSecondState>(queryKeys.state(reply.room), (old) => (old ? { ...old, pinned: pinnedList } : old));
   };
 
   const pin = useMutation({

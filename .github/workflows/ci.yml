@@ -138,7 +138,7 @@ jobs:
           # Paths nothing in the Rust build reads (apps/extension/manifest.json is read by apps/hands).
           rust_free='^(apps/desktop/|apps/mobile/|apps/web/|apps/extension/|site/|docs/|research/|website/|packages/|deploy/|patches/|\.github/|\.gitleaks[^/]*\.toml$|\.gitignore$|[^/]+\.md$|LICENSE(-.*)?$|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$)'
           js_shared='^(packages/|patches/|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$)'
-          js_workspace='^(apps/(desktop|mobile|web|extension)/|packages/|patches/|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$)'
+          js_workspace='^(apps/(desktop|mobile|web|extension)/|packages/|patches/|crates/opensecond-server/openapi\.json$|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$)'
           rust=false js=false desktop=false mobile=false website_only=false extension=false deny=false machete=false
           if [ -n "$(grep -vE "$rust_free" <<<"$changed" || true)" ] || has '^apps/extension/manifest\.json$'; then rust=true; fi
           if has "$js_workspace" || has '^website/'; then js=true; fi
@@ -401,6 +401,9 @@ jobs:
           echo "$RUNNER_TEMP/pnpm/bin" >> "$GITHUB_PATH"
       - if: needs.changes.outputs.website_only != 'true'
         run: pnpm install --frozen-lockfile
+      - name: check generated API types are in sync with OpenAPI
+        if: needs.changes.outputs.website_only != 'true'
+        run: pnpm --filter @opensecond/api-types run check:drift
       - if: needs.changes.outputs.website_only != 'true'
         run: pnpm -r --if-present run check
       # website/ is its own pnpm workspace (@opensecond/website, website/pnpm-workspace.yaml);

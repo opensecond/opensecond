@@ -163,10 +163,10 @@ describe("the model list", () => {
 
   it("stars a model last and unstars it, keeping at most 32", () => {
     expect(toggledFavorites(page, { instanceId: "personal", model: "model-large" })).toEqual([
-      ...page.favorites,
+      ...(page.favorites ?? []),
       { instanceId: "personal", model: "model-large" },
     ]);
-    expect(toggledFavorites(page, { instanceId: "acp", model: "agent-pro" })).toEqual(page.favorites.slice(1));
+    expect(toggledFavorites(page, { instanceId: "acp", model: "agent-pro" })).toEqual((page.favorites ?? []).slice(1));
     const full = { ...page, favorites: Array.from({ length: 32 }, (_, i) => ({ instanceId: "personal", model: `m${i}` })) };
     const next = toggledFavorites(full, { instanceId: "acp", model: "agent-lite" });
     expect(next).toHaveLength(32);
@@ -207,7 +207,7 @@ describe("options and the selection", () => {
   it("sets one option or the mode on the selection", () => {
     const s = page.selection!;
     expect(withOption(s, "effort", "low").options).toEqual([{ id: "effort", value: "low" }]);
-    expect(withOption(s, "fast", "true").options).toEqual([...s.options, { id: "fast", value: "true" }]);
+    expect(withOption(s, "fast", "true").options).toEqual([...(s.options ?? []), { id: "fast", value: "true" }]);
     expect(withMode(s, "supervised").mode).toBe("supervised");
   });
 
@@ -268,11 +268,12 @@ describe("names from the picker", () => {
 
 describe("synced favourites, model ordering, and hidden models", () => {
   it("moves favourites up and down cleanly within bounds", () => {
-    const movedDown = moveFavorite(page.favorites, 0, "down");
-    expect(movedDown).toEqual([page.favorites[1]!, page.favorites[0]!, page.favorites[2]!]);
-    expect(moveFavorite(movedDown, 1, "up")).toEqual(page.favorites);
-    expect(moveFavorite(page.favorites, 0, "up")).toEqual(page.favorites);
-    expect(moveFavorite(page.favorites, 2, "down")).toEqual(page.favorites);
+    const favorites = page.favorites ?? [];
+    const movedDown = moveFavorite(favorites, 0, "down");
+    expect(movedDown).toEqual([favorites[1]!, favorites[0]!, favorites[2]!]);
+    expect(moveFavorite(movedDown, 1, "up")).toEqual(favorites);
+    expect(moveFavorite(favorites, 0, "up")).toEqual(favorites);
+    expect(moveFavorite(favorites, 2, "down")).toEqual(favorites);
   });
 
   it("applies custom per-instance modelOrder and appends new unlisted models", () => {

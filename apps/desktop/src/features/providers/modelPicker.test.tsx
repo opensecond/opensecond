@@ -301,10 +301,10 @@ describe("picker store", () => {
       return (
         <div>
           <span data-testid="r1">
-            {JSON.stringify({ fav: r1?.favorites.length ?? 0, order: r1?.modelOrder ?? {}, hidden: r1?.hiddenModels?.length ?? 0 })}
+            {JSON.stringify({ fav: r1?.favorites?.length ?? 0, order: r1?.modelOrder ?? {}, hidden: r1?.hiddenModels?.length ?? 0 })}
           </span>
           <span data-testid="r2">
-            {JSON.stringify({ fav: r2?.favorites.length ?? 0, order: r2?.modelOrder ?? {}, hidden: r2?.hiddenModels?.length ?? 0 })}
+            {JSON.stringify({ fav: r2?.favorites?.length ?? 0, order: r2?.modelOrder ?? {}, hidden: r2?.hiddenModels?.length ?? 0 })}
           </span>
         </div>
       );
@@ -335,7 +335,7 @@ describe("picker store", () => {
     const client = pickerClient();
     client.putPicker.mockRejectedValueOnce(new Error("Room not found"));
     const src = { client: client as unknown as OpenSecondApiClient, preview: false };
-    const Probe = () => <span data-testid="favs">{usePicker(src, 7)?.favorites.length ?? "none"}</span>;
+    const Probe = () => <span data-testid="favs">{usePicker(src, 7)?.favorites?.length ?? "none"}</span>;
     render(<Probe />);
     loadPicker(src, 7);
     await waitFor(() => expect(screen.getByTestId("favs")).toHaveTextContent("2"));

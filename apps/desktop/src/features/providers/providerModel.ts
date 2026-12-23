@@ -46,7 +46,7 @@ export const reasoningOf = (m: PickerModel | null | undefined): ModelOptionSpec 
 
 /** An option's value in `sel` when `sel` picks `model`, else its default. */
 export const optionValue = (o: ModelOptionSpec, sel: ModelSelection | null | undefined, instanceId: string, model: string): string =>
-  (sel?.instanceId === instanceId && sel.model === model && sel.options.find((v) => v.id === o.id)?.value) ||
+  (sel?.instanceId === instanceId && sel.model === model && (sel.options ?? []).find((v) => v.id === o.id)?.value) ||
   o.default ||
   (o.kind === "boolean" ? "false" : (o.choices?.[0]?.value ?? ""));
 

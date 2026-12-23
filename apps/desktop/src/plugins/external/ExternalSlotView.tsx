@@ -7,7 +7,7 @@ import type {
   ExternalSlotMetric,
   ExternalSlotPayload,
   ExternalSlotTone,
-} from "@/api/types/plugins.ts";
+} from "@/api/types.ts";
 import { Badge, type BadgeTone, Button, Card, CardBody, CardDescription, CardHeader, CardTitle, cn } from "@/design-system/index.ts";
 import type { PluginSlotComponentProps } from "@/plugins/registry.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
@@ -156,7 +156,7 @@ export function ExternalSlotPayloadRenderer({
           {payload.badge && <Badge tone={badgeTone(payload.badge.tone)}>{payload.badge.label}</Badge>}
         </div>
       )}
-      {payload.blocks.map((block, index) => {
+      {(payload.blocks ?? []).map((block, index) => {
         switch (block.kind) {
           case "text":
             return (

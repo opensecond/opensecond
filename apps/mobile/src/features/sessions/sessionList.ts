@@ -58,7 +58,7 @@ export function sessionsByTask(
   const groups = new Map<number, TaskSessions>();
   const noTask: RunnerSession[] = [];
   const put = (s: RunnerSession, list: "running" | "rest") => {
-    const task = s.tasks[0];
+    const task = s.tasks?.[0];
     if (task === undefined) return noTask.push(s);
     let group = groups.get(task);
     if (!group) {
@@ -133,7 +133,9 @@ export function sessionStatusText(status: string): string {
 
 /** Its tasks, project, machine (the server's `place`) and account, muted: its task keys, then "Website · Studio · Personal". */
 export function sessionMeta(s: RunnerSession): string {
-  return [s.tasks.map(taskKey).join(", "), s.project, s.place, s.accountName ?? s.account].filter((x): x is string => !!x).join(" · ");
+  return [(s.tasks ?? []).map(taskKey).join(", "), s.project, s.place, s.accountName ?? s.account]
+    .filter((x): x is string => !!x)
+    .join(" · ");
 }
 
 /** A session's words for a preview: no markdown marks, never the English coach's line an answer can open with. */

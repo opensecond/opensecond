@@ -45,7 +45,7 @@ export function ThreadPlanSheet({ visible, onClose, summary, loading = false, on
   return (
     <Sheet visible={visible} title={title} onClose={onClose} right={{ label: "Done", onPress: onClose, strong: true }}>
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}>
-        {summary.plan && summary.plan.steps.length > 0 ? (
+        {summary.plan && (summary.plan.steps?.length ?? 0) > 0 ? (
           <PlanChecklist
             plan={summary.plan}
             running={summary.state === "running"}
@@ -416,9 +416,9 @@ export function ThreadDecisionInline({
         <Text numberOfLines={2} style={[styles.question, { color: colors.text }]}>
           {decision.question}
         </Text>
-        {decision.options.length > 0 ? (
+        {(decision.options?.length ?? 0) > 0 ? (
           <View style={styles.options}>
-            {decision.options.slice(0, 3).map((option, idx) => {
+            {(decision.options ?? []).slice(0, 3).map((option, idx) => {
               const recommended = decision.recommend === idx;
               return (
                 <Pressable

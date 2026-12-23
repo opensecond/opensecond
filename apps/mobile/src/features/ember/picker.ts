@@ -66,11 +66,11 @@ export const sameKey = (a: ModelKey, b: ModelKey): boolean => a.instanceId === b
 
 /** Whether a model is a favourite. */
 export function isFavorite(page: PickerPage, key: ModelKey): boolean {
-  return page.favorites.some((f) => sameKey(f, key));
+  return (page.favorites ?? []).some((f) => sameKey(f, key));
 }
 
 /** Whether a model is hidden across devices. */
-export function isModelHidden(hiddenModels: readonly ModelKey[] | undefined, key: ModelKey): boolean {
+export function isModelHidden(hiddenModels: readonly ModelKey[] | null | undefined, key: ModelKey): boolean {
   return (hiddenModels ?? []).some((h) => sameKey(h, key));
 }
 
@@ -92,7 +92,7 @@ export function matches(model: PickerModel, query: string): boolean {
 export function applyModelOrder(
   models: readonly PickerModel[],
   instanceId: string,
-  modelOrder?: Readonly<Record<string, readonly string[]>>,
+  modelOrder?: Readonly<Record<string, readonly string[]>> | null,
 ): PickerModel[] {
   const custom = modelOrder?.[instanceId];
   if (!custom || custom.length === 0) return [...models];
@@ -128,7 +128,7 @@ export function pickerRows(page: PickerPage, rail: RailItem, query = "", options
   };
   let rows: PickerRow[];
   if (rail.kind === "favorites") {
-    rows = page.favorites.flatMap((f) => {
+    rows = (page.favorites ?? []).flatMap((f) => {
       const instance = instanceOf(page, f.instanceId);
       const model = instance?.models.find((m) => m.id === f.model);
       return instance && model ? [row(instance, model)] : [];
@@ -142,8 +142,9 @@ export function pickerRows(page: PickerPage, rail: RailItem, query = "", options
 
 /** The favourites with `key` starred or unstarred: a new one goes last; at most 32, the oldest dropped. */
 export function toggledFavorites(page: PickerPage, key: ModelKey): ModelKey[] {
-  if (isFavorite(page, key)) return page.favorites.filter((f) => !sameKey(f, key));
-  return [...page.favorites, key].slice(-maxFavorites);
+  const favorites = page.favorites ?? [];
+  if (isFavorite(page, key)) return favorites.filter((f) => !sameKey(f, key));
+  return [...favorites, key].slice(-maxFavorites);
 }
 
 /** Moves the favourite at `index` up or down by one slot, returning a new array. */
@@ -161,7 +162,7 @@ export function moveFavorite(favorites: readonly ModelKey[], index: number, dire
 /** Moves `modelId` one slot up or down inside `modelOrder[instanceId]`. */
 export function moveModelInOrder(
   models: readonly PickerModel[],
-  modelOrder: Readonly<Record<string, readonly string[]>> | undefined,
+  modelOrder: Readonly<Record<string, readonly string[]>> | null | undefined,
   instanceId: string,
   modelId: string,
   direction: MoveDirection,
@@ -186,7 +187,7 @@ export function moveModelInOrder(
 }
 
 /** Toggles whether `key` is hidden across devices (capped at 128, dropping oldest if exceeded). */
-export function toggleHiddenModel(hiddenModels: readonly ModelKey[] | undefined, key: ModelKey): ModelKey[] {
+export function toggleHiddenModel(hiddenModels: readonly ModelKey[] | null | undefined, key: ModelKey): ModelKey[] {
   const current = hiddenModels ?? [];
   if (isModelHidden(current, key)) return current.filter((h) => !sameKey(h, key));
   return [...current, key].slice(-maxHiddenModels);
@@ -203,13 +204,13 @@ export function optionValue(spec: ModelOptionSpec, values: readonly OptionValue[
   const chosen = values?.find((v) => v.id === spec.id)?.value;
   const known = (v: string | undefined) => v !== undefined && (spec.kind !== "select" || (spec.choices ?? []).some((c) => c.value === v));
   if (known(chosen)) return chosen;
-  if (spec.default !== undefined) return spec.default;
+  if (spec.default != null) return spec.default;
   return spec.kind === "boolean" ? "false" : spec.choices?.[0]?.value;
 }
 
 /** Whether an access mode may be picked on an instance. */
-export function modeAllowed(instance: PickerInstance | undefined, mode: AccessMode | undefined): boolean {
-  return mode !== undefined && (instance?.modes ?? []).some((m) => m.mode === mode && m.allowed);
+export function modeAllowed(instance: PickerInstance | undefined, mode: AccessMode | null | undefined): boolean {
+  return mode != null && (instance?.modes ?? []).some((m) => m.mode === mode && m.allowed);
 }
 
 /**
@@ -228,9 +229,10 @@ export function selectionFor(page: PickerPage, instance: PickerInstance, model: 
 
 /** The selection with one option set. */
 export function withOption(selection: ModelSelection, id: string, value: string): ModelSelection {
-  const others = selection.options.filter((o) => o.id !== id);
-  const at = selection.options.findIndex((o) => o.id === id);
-  const options = at < 0 ? [...others, { id, value }] : selection.options.map((o) => (o.id === id ? { id, value } : o));
+  const currentOptions = selection.options ?? [];
+  const others = currentOptions.filter((o) => o.id !== id);
+  const at = currentOptions.findIndex((o) => o.id === id);
+  const options = at < 0 ? [...others, { id, value }] : currentOptions.map((o) => (o.id === id ? { id, value } : o));
   return { ...selection, options };
 }
 
@@ -255,7 +257,7 @@ export interface ModeLine {
 }
 
 /** The access modes of an instance, in its order; the selection's checked (none checked: the server picks). */
-export function modeLines(instance: PickerInstance | undefined, current: AccessMode | undefined): ModeLine[] {
+export function modeLines(instance: PickerInstance | undefined, current: AccessMode | null | undefined): ModeLine[] {
   return (instance?.modes ?? []).map((m) => ({
     mode: m.mode,
     label: m.label,
@@ -286,9 +288,9 @@ export function applyChange(page: PickerPage, change: PickerChange): PickerPage 
   return {
     ...page,
     ...(change.selection !== undefined ? { selection: change.selection } : {}),
-    ...(change.favorites !== undefined ? { favorites: change.favorites } : {}),
-    ...(change.modelOrder !== undefined ? { modelOrder: change.modelOrder } : {}),
-    ...(change.hiddenModels !== undefined ? { hiddenModels: change.hiddenModels } : {}),
+    ...(change.favorites != null ? { favorites: change.favorites } : {}),
+    ...(change.modelOrder != null ? { modelOrder: change.modelOrder } : {}),
+    ...(change.hiddenModels != null ? { hiddenModels: change.hiddenModels } : {}),
   };
 }
 

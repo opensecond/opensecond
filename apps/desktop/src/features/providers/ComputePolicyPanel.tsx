@@ -91,6 +91,14 @@ function PoliciesSection({ src, providersPage }: { src: ProvidersSource; provide
 
   const openNew = () => {
     const first = providersPage?.instances[0];
+    const driver =
+      first?.driver === "claude" ||
+      first?.driver === "acp" ||
+      first?.driver === "codex" ||
+      first?.driver === "opencode" ||
+      first?.driver === "http"
+        ? first.driver
+        : "claude";
     setEditing({
       write: {
         label: "",
@@ -102,7 +110,7 @@ function PoliciesSection({ src, providersPage }: { src: ProvidersSource; provide
             target: {
               device: first?.device ?? "server",
               instanceId: first?.id ?? "primary",
-              driver: first?.driver ?? "claude",
+              driver,
               continuationFamily: first?.continuationFamily ?? "claude",
               model: first?.driver === "codex" ? "gpt-5.4" : "claude-sonnet-4-5",
               costClass: "included_quota",
@@ -463,6 +471,14 @@ function PolicyEditorDialog({
 
   const addTier = () => {
     const inst = instances[0];
+    const driver =
+      inst?.driver === "claude" ||
+      inst?.driver === "acp" ||
+      inst?.driver === "codex" ||
+      inst?.driver === "opencode" ||
+      inst?.driver === "http"
+        ? inst.driver
+        : "codex";
     setTiers((cur) => [
       ...cur,
       {
@@ -470,7 +486,7 @@ function PolicyEditorDialog({
         target: {
           device: inst?.device ?? "server",
           instanceId: inst?.id ?? `tier-${cur.length + 1}`,
-          driver: inst?.driver ?? "codex",
+          driver,
           continuationFamily: inst?.continuationFamily ?? "codex:gpt",
           model: inst?.driver === "claude" ? "claude-sonnet-4-5" : "gpt-5.4",
           costClass: "included_quota",
