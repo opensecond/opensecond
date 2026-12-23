@@ -1064,7 +1064,7 @@ impl AcpAssistant {
             session.id.clone(),
             &stop_watcher,
         );
-        let activity = Activity::new(live.clone()).suppress_no_reply(!turn.from_owner);
+        let activity = Activity::new(live.clone()).suppress_no_reply(turn.suppress_no_reply());
         let model = session.model.clone().or_else(|| self.config.model.clone());
         let mut reading = Reading::new(activity, Some(watcher), model);
         reading.session_id = Some(session.id.clone());

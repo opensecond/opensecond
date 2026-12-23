@@ -1122,7 +1122,7 @@ impl HutAssistant {
             }
         };
 
-        let mut activity = Activity::new(live.clone()).suppress_no_reply(!turn.from_owner);
+        let mut activity = Activity::new(live.clone()).suppress_no_reply(turn.suppress_no_reply());
         activity.set_session(session_id);
         let mut buf: Vec<u8> = Vec::new();
         let mut delta_text = String::new();
@@ -2385,6 +2385,7 @@ mod tests {
             stopping: CancellationToken::new(),
             prompt: "Run tests".to_owned(),
             from_owner: true,
+            allow_no_reply: false,
             is_event: false,
             interrupt: CancellationToken::new(),
             agent_token: None,
@@ -2479,6 +2480,7 @@ mod tests {
             stopping: CancellationToken::new(),
             prompt: text.to_owned(),
             from_owner: true,
+            allow_no_reply: false,
             is_event: false,
             interrupt: CancellationToken::new(),
             agent_token: None,
@@ -2603,6 +2605,7 @@ mod tests {
             stopping: CancellationToken::new(),
             prompt: "Fix bug".to_owned(),
             from_owner: true,
+            allow_no_reply: false,
             is_event: false,
             interrupt: CancellationToken::new(),
             agent_token: None,
@@ -2737,6 +2740,7 @@ mod tests {
             stopping: CancellationToken::new(),
             prompt: "Make report".to_owned(),
             from_owner: true,
+            allow_no_reply: false,
             is_event: false,
             interrupt: CancellationToken::new(),
             agent_token: None,
@@ -2906,6 +2910,7 @@ mod tests {
                     stopping: CancellationToken::new(),
                     prompt: text.to_owned(),
                     from_owner: true,
+                    allow_no_reply: false,
                     is_event: false,
                     interrupt: CancellationToken::new(),
                     agent_token: None,

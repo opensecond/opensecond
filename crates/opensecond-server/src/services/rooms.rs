@@ -3,14 +3,17 @@
 //! live SSE room-list broadcasts, handing something to another room (`room_send`), and what was
 //! said in each since a time (`rooms`, and the morning brief).
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use jiff::Timestamp;
 use opensecond_api::ids::MachineId;
 use opensecond_api::room_target::{PinnedTarget, RoomTarget, RoomTargetChange};
 use opensecond_api::rooms::{RoomsChangeKind, RoomsEvent};
+use opensecond_core::agents::AgentId;
+use opensecond_core::agents::turn_taking::speaker_label;
 use opensecond_core::event::NewEvent;
-use opensecond_core::message::{Author, preview};
+use opensecond_core::message::preview;
 use opensecond_core::room::Room;
 use opensecond_core::task::ProjectId;
 use opensecond_core::{Clock, RoomId};
@@ -660,6 +663,15 @@ impl RoomsService {
         since: Timestamp,
         only: Option<RoomId>,
     ) -> Result<String, DbError> {
+        let agent_names: BTreeMap<AgentId, String> = match &self.agents {
+            Some(store) => store
+                .list()
+                .await?
+                .into_iter()
+                .map(|agent| (agent.id, agent.name))
+                .collect(),
+            None => BTreeMap::new(),
+        };
         let mut parts = Vec::new();
         for room in self.rooms.owners().await? {
             if only.is_some_and(|only| only != room.id) {
@@ -676,11 +688,11 @@ impl RoomsService {
                 .iter()
                 .map(|message| {
                     let at = message.created_at.strftime("%Y-%m-%dT%H:%M");
-                    let who = if message.author == Author::User {
-                        "Owner"
-                    } else {
-                        "Assistant"
-                    };
+                    let who = speaker_label(
+                        message.author,
+                        message.author_agent_id.as_ref(),
+                        &agent_names,
+                    );
                     let text = preview(&one_line(&message.text), LINE_LENGTH);
                     format!("[{at}] {who}: {text}")
                 })

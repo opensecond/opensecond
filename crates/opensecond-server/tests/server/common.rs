@@ -8,7 +8,7 @@
     reason = "test helpers: a failure here fails the test that called them"
 )]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -822,6 +822,7 @@ impl Default for Scripted {
 struct Script {
     steps: Vec<String>,
     reply: Option<String>,
+    reply_queue: VecDeque<Option<String>>,
     fail: bool,
     panic: bool,
     turns: Vec<Turn>,
@@ -833,6 +834,20 @@ impl Scripted {
         let mut script = self.script.lock().unwrap();
         script.steps = steps.iter().map(|step| (*step).to_owned()).collect();
         script.reply = reply.map(str::to_owned);
+        script.reply_queue.clear();
+        script.fail = false;
+        script.panic = false;
+    }
+
+    /// Scripts a sequence of distinct replies consumed one per turn (falling back to the last
+    /// configured `reply` once empty).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn answers_sequence(&self, replies: &[Option<&str>]) {
+        let mut script = self.script.lock().unwrap();
+        script.reply_queue = replies
+            .iter()
+            .map(|reply| reply.map(str::to_owned))
+            .collect();
         script.fail = false;
         script.panic = false;
     }
@@ -885,7 +900,10 @@ impl Assistant for Scripted {
                 script.turns.push(turn);
                 (
                     script.steps.clone(),
-                    script.reply.clone(),
+                    script
+                        .reply_queue
+                        .pop_front()
+                        .unwrap_or_else(|| script.reply.clone()),
                     script.fail,
                     script.panic,
                 )
