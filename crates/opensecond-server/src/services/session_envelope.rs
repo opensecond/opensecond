@@ -658,10 +658,6 @@ impl SessionEnvelope {
     /// # Errors
     ///
     /// [`DbError`] when the rooms, the rules or the cards could not be read.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "assembles channels, active Threads, rules, profile, cards, and ReBAC filtering for one snapshot"
-    )]
     pub async fn snapshot(&self, room: RoomId, handover: bool) -> Result<Snapshot, DbError> {
         let rooms = self.rooms.list().await?;
         let here = rooms.iter().find(|known| known.id == room);
@@ -678,100 +674,24 @@ impl SessionEnvelope {
             .filter(|known| known.task.is_some() && !known.is_archived())
             .map(|known| (known.id.get(), known.name.clone()))
             .collect();
-        let rules = match &self.rules {
-            Some(learning) => match learning.rules_text().await {
-                Ok(text) => {
-                    let text = text.trim();
-                    (!text.is_empty()).then(|| text.to_owned())
-                }
-                Err(error) => {
-                    tracing::warn!(%room, %error, "the standing rules could not be read");
-                    None
-                }
-            },
-            None => None,
-        };
+        let rules = self.snapshot_rules(room).await;
         // Build one audience snapshot and reuse it for channel visibility, memory partitions,
-        // and card containment below (a private channel the default Agent isn't in is left out,
-        // and the owner's profile is only included where Space memory is allowed).
+        // and card containment below.
         let audience = match &self.nodes {
             Some(nodes) => nodes.audience().await?,
             None => None,
         };
-        let mut space_memory = true;
-        let mut active_space = None;
-        if self.nodes.is_some() {
-            match &audience {
-                Some(audience) => {
-                    if let Ok(subject) = opensecond_core::scope::agent_scope_subject(&AgentId::MAIN)
-                    {
-                        channels.retain(|id, _| {
-                            let rid = RoomId::new(*id);
-                            *id == room.get()
-                                || (audience.meta(rid).is_some()
-                                    && audience.check(
-                                        &subject,
-                                        opensecond_core::scope::ScopePermission::CanView,
-                                        rid,
-                                    ))
-                        });
-                        threads.retain(|id, _| {
-                            let rid = RoomId::new(*id);
-                            *id == room.get()
-                                || (audience.meta(rid).is_some()
-                                    && audience.check(
-                                        &subject,
-                                        opensecond_core::scope::ScopePermission::CanView,
-                                        rid,
-                                    ))
-                        });
-                    }
-                    let partitions = audience.memory_partitions(room, &AgentId::MAIN);
-                    active_space = partitions.iter().find_map(|p| match p {
-                        opensecond_core::scope::MemoryPartition::Space(s) => Some(*s),
-                        _ => None,
-                    });
-                    space_memory = active_space.is_some();
-                }
-                None => {
-                    space_memory = false;
-                }
-            }
-        }
-        let profile = match &self.profile {
-            Some(_) if !space_memory => None,
-            Some(profile) => match profile.for_prompt_in_space(project, active_space).await {
-                Ok(about) => Some(about),
-                Err(error) => {
-                    tracing::warn!(%room, %error, "the owner's profile could not be made");
-                    None
-                }
-            },
-            None => None,
+        let (space_memory, active_space) = if self.nodes.is_some() {
+            filter_visible_rooms_and_memory(room, audience.as_ref(), &mut channels, &mut threads)
+        } else {
+            (true, None)
         };
-        let (cards, context) = match &self.nodes {
-            Some(nodes) => {
-                let budget = if handover {
-                    Budget::default()
-                } else {
-                    Budget {
-                        max_recents: 0,
-                        ..Budget::default()
-                    }
-                };
-                match nodes
-                    .start_context_input_with_audience(room, budget, audience.as_ref())
-                    .await?
-                {
-                    Some(input) => (
-                        cards_of(&input),
-                        opensecond_core::tree::assemble_context(&input, &budget).text,
-                    ),
-                    None => (Vec::new(), String::new()),
-                }
-            }
-            None => (Vec::new(), String::new()),
-        };
+        let profile = self
+            .snapshot_profile(room, project, space_memory, active_space)
+            .await;
+        let (cards, context) = self
+            .snapshot_cards_and_context(room, handover, audience.as_ref())
+            .await?;
         Ok(Snapshot {
             here: Some((room, name)),
             channels,
@@ -781,6 +701,69 @@ impl SessionEnvelope {
             cards,
             context,
         })
+    }
+
+    async fn snapshot_rules(&self, room: RoomId) -> Option<String> {
+        let learning = self.rules.as_ref()?;
+        match learning.rules_text().await {
+            Ok(text) => {
+                let text = text.trim();
+                (!text.is_empty()).then(|| text.to_owned())
+            }
+            Err(error) => {
+                tracing::warn!(%room, %error, "the standing rules could not be read");
+                None
+            }
+        }
+    }
+
+    async fn snapshot_profile(
+        &self,
+        room: RoomId,
+        project: Option<opensecond_core::task::ProjectId>,
+        space_memory: bool,
+        active_space: Option<opensecond_core::SpaceId>,
+    ) -> Option<String> {
+        if !space_memory {
+            return None;
+        }
+        let profile = self.profile.as_ref()?;
+        match profile.for_prompt_in_space(project, active_space).await {
+            Ok(about) => Some(about),
+            Err(error) => {
+                tracing::warn!(%room, %error, "the owner's profile could not be made");
+                None
+            }
+        }
+    }
+
+    async fn snapshot_cards_and_context(
+        &self,
+        room: RoomId,
+        handover: bool,
+        audience: Option<&opensecond_core::scope::Audience>,
+    ) -> Result<(Vec<CardView>, String), DbError> {
+        let Some(nodes) = &self.nodes else {
+            return Ok((Vec::new(), String::new()));
+        };
+        let budget = if handover {
+            Budget::default()
+        } else {
+            Budget {
+                max_recents: 0,
+                ..Budget::default()
+            }
+        };
+        match nodes
+            .start_context_input_with_audience(room, budget, audience)
+            .await?
+        {
+            Some(input) => Ok((
+                cards_of(&input),
+                opensecond_core::tree::assemble_context(&input, &budget).text,
+            )),
+            None => Ok((Vec::new(), String::new())),
+        }
     }
 
     /// The legacy system prompt's room part for `room` (the boot envelope's body, unwrapped),
@@ -1037,6 +1020,37 @@ fn seen_from_row(row: &PrefixLedgerRow) -> Seen {
 }
 
 /// The cards of `input`, each once, as they are introduced in the assembled context.
+fn filter_visible_rooms_and_memory(
+    room: RoomId,
+    audience: Option<&opensecond_core::scope::Audience>,
+    channels: &mut BTreeMap<i64, String>,
+    threads: &mut BTreeMap<i64, String>,
+) -> (bool, Option<opensecond_core::SpaceId>) {
+    let Some(audience) = audience else {
+        return (false, None);
+    };
+    if let Ok(subject) = opensecond_core::scope::agent_scope_subject(&AgentId::MAIN) {
+        let can_view = |id: &i64| {
+            let rid = RoomId::new(*id);
+            *id == room.get()
+                || (audience.meta(rid).is_some()
+                    && audience.check(
+                        &subject,
+                        opensecond_core::scope::ScopePermission::CanView,
+                        rid,
+                    ))
+        };
+        channels.retain(|id, _| can_view(id));
+        threads.retain(|id, _| can_view(id));
+    }
+    let partitions = audience.memory_partitions(room, &AgentId::MAIN);
+    let active_space = partitions.iter().find_map(|p| match p {
+        opensecond_core::scope::MemoryPartition::Space(s) => Some(*s),
+        _ => None,
+    });
+    (active_space.is_some(), active_space)
+}
+
 fn cards_of(input: &ContextInput) -> Vec<CardView> {
     let mut out: Vec<CardView> = Vec::new();
     let mut push = |card: &CardEntry, label: String| {

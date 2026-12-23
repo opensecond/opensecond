@@ -267,36 +267,14 @@ impl SwitchService {
     /// # Errors
     ///
     /// [`DbError`].
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the servers' rows, then the skills', each from what was seen and what is off"
-    )]
     pub async fn page(&self) -> Result<api::switches::SwitchPage, DbError> {
         let off = self.names(&MCP_OFF).await?;
         let live = self.session.mcp_status().await;
         let mut rows: BTreeMap<String, McpRow> = BTreeMap::new();
         for server in live.iter().flatten() {
-            let Some(name) = text(server, "name").filter(|name| !name.is_empty()) else {
-                continue;
-            };
-            let config = server.get("config").unwrap_or(&Value::Null);
-            let kind = match text(config, "type").as_deref() {
-                Some("claudeai-proxy") => Some("claude.ai connector".to_owned()),
-                Some(kind) => Some(kind.to_owned()),
-                None => config.get("command").map(|_| "stdio".to_owned()),
-            };
-            rows.insert(
-                name.clone(),
-                row(
-                    name,
-                    text(server, "status").unwrap_or_else(|| "unknown".to_owned()),
-                )
-                .with(
-                    text(server, "error"),
-                    text(server, "scope").or_else(|| text(server, "source")),
-                    kind,
-                ),
-            );
+            if let Some((name, entry)) = mcp_row_from_live(server) {
+                rows.insert(name, entry);
+            }
         }
         for (name, seen) in self.seen(&MCP_SEEN).await? {
             if !rows.contains_key(&name) {
@@ -324,57 +302,27 @@ impl SwitchService {
         let mut mcp: Vec<McpRow> = rows
             .into_values()
             .map(|mut row| {
-                row.on = !off.contains(&row.name);
-                row.fixed = FIXED.contains(&row.name.as_str());
-                if !row.on {
-                    "off".clone_into(&mut row.state);
-                    row.error = None;
-                }
-                if row.on
-                    && let Some(Some(error)) = errors.get(&row.name)
-                    && !row
-                        .error
-                        .as_deref()
-                        .unwrap_or_default()
-                        .contains(error.as_str())
-                {
-                    row.error = Some(
-                        match row
-                            .error
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|e| !e.is_empty())
-                        {
-                            Some(had) => format!("{} ({error})", had.trim_end_matches(':')),
-                            None => error.clone(),
-                        },
-                    );
-                }
-                row.note = if row.fixed {
-                    Some("The server's own tools: always on".to_owned())
-                } else if row.state == "needs-auth" {
-                    Some("Needs a sign-in in the agent's own MCP settings".to_owned())
-                } else if row.state == "disabled" {
-                    Some("Turned off in the agent's own MCP settings".to_owned())
-                } else {
-                    None
-                };
+                let is_off = off.contains(&row.name);
+                let machine_error = errors.get(&row.name).and_then(Option::as_deref);
+                finalize_mcp_row(&mut row, is_off, machine_error);
                 row
             })
             .collect();
-        let rank = |state: &str| match state {
-            "connected" => 0,
-            "failed" | "needs-auth" => 1,
-            "pending" => 2,
-            "off" => 4,
-            _ => 3,
-        };
-        mcp.sort_by(|a, b| {
-            b.fixed
-                .cmp(&a.fixed)
-                .then_with(|| rank(&a.state).cmp(&rank(&b.state)))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
+        sort_mcp_rows(&mut mcp);
+        let skills = self.skill_rows().await?;
+        Ok(api::switches::SwitchPage {
+            at: timestamp_to_api(self.clock.now()),
+            account: self.accounts.assistant().await?.on,
+            live: live.is_some(),
+            note: live.is_none().then(|| {
+                "The assistant's session isn't open right now: this is what it had last.".to_owned()
+            }),
+            mcp: mcp.into_iter().map(McpRow::into_api).collect(),
+            skills: skills.into_iter().map(SkillRow::into_api).collect(),
+        })
+    }
+
+    async fn skill_rows(&self) -> Result<Vec<SkillRow>, DbError> {
         let skills_off = self.names(&SKILLS_OFF).await?;
         let mut seen = self.seen(&SKILLS_SEEN).await?;
         for name in &skills_off {
@@ -410,16 +358,7 @@ impl SwitchService {
                 .cmp(&source_rank(&b.source))
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
-        Ok(api::switches::SwitchPage {
-            at: timestamp_to_api(self.clock.now()),
-            account: self.accounts.assistant().await?.on,
-            live: live.is_some(),
-            note: live.is_none().then(|| {
-                "The assistant's session isn't open right now: this is what it had last.".to_owned()
-            }),
-            mcp: mcp.into_iter().map(McpRow::into_api).collect(),
-            skills: skills.into_iter().map(SkillRow::into_api).collect(),
-        })
+        Ok(skills)
     }
 
     /// The person's change: a server or skill on or off, or a server reconnected. The page
@@ -547,4 +486,74 @@ impl With for McpRow {
         self.kind = kind;
         self
     }
+}
+
+fn mcp_row_from_live(server: &Value) -> Option<(String, McpRow)> {
+    let name = text(server, "name").filter(|name| !name.is_empty())?;
+    let config = server.get("config").unwrap_or(&Value::Null);
+    let kind = match text(config, "type").as_deref() {
+        Some("claudeai-proxy") => Some("claude.ai connector".to_owned()),
+        Some(kind) => Some(kind.to_owned()),
+        None => config.get("command").map(|_| "stdio".to_owned()),
+    };
+    let entry = row(
+        name.clone(),
+        text(server, "status").unwrap_or_else(|| "unknown".to_owned()),
+    )
+    .with(
+        text(server, "error"),
+        text(server, "scope").or_else(|| text(server, "source")),
+        kind,
+    );
+    Some((name, entry))
+}
+
+fn finalize_mcp_row(row: &mut McpRow, is_off: bool, machine_error: Option<&str>) {
+    row.on = !is_off;
+    row.fixed = FIXED.contains(&row.name.as_str());
+    if !row.on {
+        "off".clone_into(&mut row.state);
+        row.error = None;
+    }
+    if row.on
+        && let Some(error) = machine_error
+        && !row.error.as_deref().unwrap_or_default().contains(error)
+    {
+        row.error = Some(
+            match row
+                .error
+                .as_deref()
+                .map(str::trim)
+                .filter(|e| !e.is_empty())
+            {
+                Some(had) => format!("{} ({error})", had.trim_end_matches(':')),
+                None => error.to_owned(),
+            },
+        );
+    }
+    row.note = if row.fixed {
+        Some("The server's own tools: always on".to_owned())
+    } else if row.state == "needs-auth" {
+        Some("Needs a sign-in in the agent's own MCP settings".to_owned())
+    } else if row.state == "disabled" {
+        Some("Turned off in the agent's own MCP settings".to_owned())
+    } else {
+        None
+    };
+}
+
+fn sort_mcp_rows(mcp: &mut [McpRow]) {
+    let rank = |state: &str| match state {
+        "connected" => 0,
+        "failed" | "needs-auth" => 1,
+        "pending" => 2,
+        "off" => 4,
+        _ => 3,
+    };
+    mcp.sort_by(|a, b| {
+        b.fixed
+            .cmp(&a.fixed)
+            .then_with(|| rank(&a.state).cmp(&rank(&b.state)))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
 }

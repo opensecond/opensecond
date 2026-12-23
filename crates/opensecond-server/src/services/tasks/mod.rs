@@ -1924,10 +1924,6 @@ impl TaskService {
     /// # Errors
     ///
     /// [`TaskError::Db`].
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the board, the steps, the goals' rings and Today's groups, built at once"
-    )]
     pub async fn plan_state_for(&self, slim: bool) -> Result<PlanState, TaskError> {
         let (board, listed, projects, family, plan_goals, index) = self.board_full().await?;
         let (issues, spaces, area_trees) = tokio::try_join!(
@@ -1952,82 +1948,8 @@ impl TaskService {
         let steps: Vec<&Task> = listed.iter().filter(|t| t.parent.is_none()).collect();
         let rank_of: BTreeMap<i64, i32> = plan_goals.iter().map(|g| (g.id.get(), g.rank)).collect();
         let served = compass::served(&index, &family, &listed);
-        // Every goal a step serves: its own, its legacy project's, and those linked to its
-        // Space, Channel or subtree.
-        let served_goals = |t: &Task| -> BTreeSet<i64> {
-            let mut goals: BTreeSet<i64> = served
-                .get(&t.id)
-                .into_iter()
-                .flatten()
-                .map(|g| g.get())
-                .collect();
-            goals.extend(t.pid.and_then(|pid| goal_of.get(&pid).copied()));
-            goals
-        };
-        let todo = |t: &Task| api::plan::Todo {
-            id: shape::task_to_api(t.id),
-            goal: t
-                .goal
-                .map(opensecond_core::task::GoalId::get)
-                .or_else(|| t.pid.and_then(|pid| goal_of.get(&pid).copied()))
-                .or_else(|| {
-                    served_goals(t)
-                        .into_iter()
-                        .filter(|g| rank_of.contains_key(g))
-                        .min_by_key(|g| rank_of.get(g).copied().unwrap_or(i32::MAX))
-                })
-                .map(api::ids::GoalId::new),
-            text: t.title.clone(),
-            who: t.owner.as_str().to_owned(),
-            today: t.today,
-            done: (t.status == Status::Done)
-                .then(|| t.done_at.map(timestamp_to_api))
-                .flatten(),
-            parked_until: t.parked_until.clone().map(api::time::Timestamp::from),
-            at: timestamp_to_api(t.updated),
-        };
-        let mut open: Vec<api::plan::Todo> = steps
-            .iter()
-            .filter(|t| t.status != Status::Done)
-            .map(|t| todo(t))
-            .collect();
-        let mut done: Vec<api::plan::Todo> = steps
-            .iter()
-            .filter(|t| t.status == Status::Done)
-            .map(|t| todo(t))
-            .collect();
-        done.sort_by(|a, b| b.done.cmp(&a.done));
-        let done_goals: BTreeMap<api::ids::TaskId, BTreeSet<i64>> = steps
-            .iter()
-            .filter(|t| t.status == Status::Done)
-            .map(|t| (shape::task_to_api(t.id), served_goals(t)))
-            .collect();
-        let goals: Vec<api::tasks::Goal> = plan_goals
-            .into_iter()
-            .map(|mut g| {
-                let count = |owner: Owner| {
-                    u32::try_from(
-                        done.iter()
-                            .filter(|t| {
-                                t.goal == Some(g.id)
-                                    || done_goals
-                                        .get(&t.id)
-                                        .is_some_and(|goals| goals.contains(&g.id.get()))
-                            })
-                            .filter(|t| t.who == owner.as_str())
-                            .count(),
-                    )
-                    .unwrap_or(u32::MAX)
-                };
-                g.week = api::plan::GoalWeek(
-                    [Owner::Person, Owner::Assistant]
-                        .into_iter()
-                        .map(|owner| (owner.as_str().to_owned(), count(owner)))
-                        .collect(),
-                );
-                g
-            })
-            .collect();
+        let (mut open, done, done_goals) = build_plan_todos(&steps, &goal_of, &served, &rank_of);
+        let goals = attach_goal_weeks(plan_goals, &done, &done_goals);
         open.extend(done);
         let report = self
             .report(&api_projects, &goals, &family, &index, &space_names)
@@ -2863,4 +2785,100 @@ fn send_to_api(result: &SendResult) -> api::tasks::TaskSend {
         via: result.via.clone(),
         to: result.to.clone(),
     }
+}
+
+fn build_plan_todos(
+    steps: &[&Task],
+    goal_of: &BTreeMap<ProjectId, i64>,
+    served: &BTreeMap<TaskId, BTreeSet<opensecond_core::task::GoalId>>,
+    rank_of: &BTreeMap<i64, i32>,
+) -> (
+    Vec<api::plan::Todo>,
+    Vec<api::plan::Todo>,
+    BTreeMap<api::ids::TaskId, BTreeSet<i64>>,
+) {
+    // Every goal a step serves: its own, its legacy project's, and those linked to its
+    // Space, Channel or subtree.
+    let served_goals = |t: &Task| -> BTreeSet<i64> {
+        let mut goals: BTreeSet<i64> = served
+            .get(&t.id)
+            .into_iter()
+            .flatten()
+            .map(|g| g.get())
+            .collect();
+        goals.extend(t.pid.and_then(|pid| goal_of.get(&pid).copied()));
+        goals
+    };
+    let todo = |t: &Task| api::plan::Todo {
+        id: shape::task_to_api(t.id),
+        goal: t
+            .goal
+            .map(opensecond_core::task::GoalId::get)
+            .or_else(|| t.pid.and_then(|pid| goal_of.get(&pid).copied()))
+            .or_else(|| {
+                served_goals(t)
+                    .into_iter()
+                    .filter(|g| rank_of.contains_key(g))
+                    .min_by_key(|g| rank_of.get(g).copied().unwrap_or(i32::MAX))
+            })
+            .map(api::ids::GoalId::new),
+        text: t.title.clone(),
+        who: t.owner.as_str().to_owned(),
+        today: t.today,
+        done: (t.status == Status::Done)
+            .then(|| t.done_at.map(timestamp_to_api))
+            .flatten(),
+        parked_until: t.parked_until.clone().map(api::time::Timestamp::from),
+        at: timestamp_to_api(t.updated),
+    };
+    let open: Vec<api::plan::Todo> = steps
+        .iter()
+        .filter(|t| t.status != Status::Done)
+        .map(|t| todo(t))
+        .collect();
+    let mut done: Vec<api::plan::Todo> = steps
+        .iter()
+        .filter(|t| t.status == Status::Done)
+        .map(|t| todo(t))
+        .collect();
+    done.sort_by(|a, b| b.done.cmp(&a.done));
+    let done_goals: BTreeMap<api::ids::TaskId, BTreeSet<i64>> = steps
+        .iter()
+        .filter(|t| t.status == Status::Done)
+        .map(|t| (shape::task_to_api(t.id), served_goals(t)))
+        .collect();
+    (open, done, done_goals)
+}
+
+fn attach_goal_weeks(
+    plan_goals: Vec<api::tasks::Goal>,
+    done: &[api::plan::Todo],
+    done_goals: &BTreeMap<api::ids::TaskId, BTreeSet<i64>>,
+) -> Vec<api::tasks::Goal> {
+    plan_goals
+        .into_iter()
+        .map(|mut g| {
+            let count = |owner: Owner| {
+                u32::try_from(
+                    done.iter()
+                        .filter(|t| {
+                            t.goal == Some(g.id)
+                                || done_goals
+                                    .get(&t.id)
+                                    .is_some_and(|goals| goals.contains(&g.id.get()))
+                        })
+                        .filter(|t| t.who == owner.as_str())
+                        .count(),
+                )
+                .unwrap_or(u32::MAX)
+            };
+            g.week = api::plan::GoalWeek(
+                [Owner::Person, Owner::Assistant]
+                    .into_iter()
+                    .map(|owner| (owner.as_str().to_owned(), count(owner)))
+                    .collect(),
+            );
+            g
+        })
+        .collect()
 }

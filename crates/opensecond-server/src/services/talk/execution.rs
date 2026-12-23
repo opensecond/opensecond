@@ -1,0 +1,722 @@
+//! Executing room turns, plugin context/compact hooks, notes/events injection, and settlement.
+
+use std::sync::Arc;
+
+use opensecond_api::live::TurnEndReason;
+use opensecond_core::event::Event;
+use opensecond_core::message::{Author, HistoryQuery, Message, NewMessage};
+use opensecond_core::wake::{PER_WAKE, event_line};
+use opensecond_core::{EventId, MessageId, RoomId};
+use opensecond_db::{DbError, TurnMark};
+use tokio_util::sync::CancellationToken;
+
+use super::quotes::{count_trace_tools, error_chain};
+use super::types::{
+    AssistantError, CUT_OFF_WAIT, LiveSink, QUIET_TURN_LINE, TalkError, Turn, TurnStart,
+};
+use super::{ActiveTurn, EndOfTurn, Ended, Outgoing, Slot, Start, Taken, TalkService, TurnTicket};
+use crate::mcp::execution_tokens::ExecutionTokenRegistry;
+use crate::services::uploads::Attachment;
+
+struct BuiltTurn {
+    turn: Turn,
+    taken: Vec<EventId>,
+}
+
+impl TalkService {
+    pub(super) async fn with_notes(&self, room: RoomId, mut prompt: String) -> String {
+        if room == RoomId::MAIN {
+            match self.inner.notes.take_new().await {
+                Ok(news) => prompt.push_str(&news),
+                Err(error) => tracing::warn!(%error, "the new quick notes weren't read"),
+            }
+        }
+        prompt
+    }
+
+    pub(super) async fn with_events(&self, room: RoomId, prompt: String) -> (String, Vec<EventId>) {
+        let taken: Vec<Event> = match self.inner.events.take_waiting(room, PER_WAKE).await {
+            Ok(taken) => taken,
+            Err(error) => {
+                tracing::warn!(%room, %error, "the room's waiting events weren't read");
+                return (prompt, Vec::new());
+            }
+        };
+        if taken.is_empty() {
+            return (prompt, Vec::new());
+        }
+        let lines = taken
+            .iter()
+            .map(|event| event_line(&event.kind, &event.text))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let shown = self
+            .inner
+            .messages
+            .append(
+                NewMessage {
+                    room,
+                    author: Author::Event,
+                    text: lines.clone(),
+                    reply_to: None,
+                },
+                self.inner.clock.now(),
+            )
+            .await;
+        match shown {
+            Ok(shown) => {
+                self.push_chat_message(room, None, &shown, &[], &[], Vec::new(), None)
+                    .await;
+            }
+            Err(error) => {
+                tracing::warn!(%room, %error, "the events read with a turn weren't shown");
+            }
+        }
+        tracing::info!(%room, events = taken.len(), "the owner's turn reads the room's waiting events");
+        (
+            format!("{prompt}\n\nEvent: {lines}"),
+            taken.iter().map(|event| event.id).collect(),
+        )
+    }
+
+    pub(super) async fn put_back(&self, room: RoomId, taken: &[EventId]) {
+        if taken.is_empty() {
+            return;
+        }
+        if let Err(error) = self.inner.events.unhandle(room, taken).await {
+            tracing::warn!(%room, %error, "events a failed turn took weren't put back");
+        }
+    }
+
+    pub(super) async fn notice(&self, room: RoomId, said: &str) {
+        let last = match self.inner.messages.last_said(room).await {
+            Ok(last) => last
+                .filter(|m| m.author == Author::Assistant)
+                .map(|m| m.text),
+            Err(error) => {
+                tracing::warn!(%room, %error, "the last answer wasn't read");
+                None
+            }
+        };
+        if let Err(error) = self.inner.learning.notice(said, last.as_deref()).await {
+            tracing::warn!(%room, %error, "a correction wasn't logged");
+        }
+    }
+
+    pub(super) async fn run(
+        self,
+        said: Message,
+        files: Vec<Attachment>,
+        _slot: Slot,
+        start: Start,
+        ticket: TurnTicket,
+    ) {
+        let room = said.room;
+        let active_turn = match self.take_turn(room, ticket).await {
+            Taken::Turn(turn) if !self.is_draining() => turn,
+            Taken::Cancelled => {
+                tracing::info!(%room, message = %said.id, "cancelled a queued turn before it started");
+                self.mark(&start.marks, None).await;
+                return;
+            }
+            Taken::Turn(_) | Taken::Draining => {
+                if start.marks.is_empty() {
+                    tracing::warn!(%room, message = %said.id, "shutting down: dropped a turn that had not started");
+                } else {
+                    tracing::info!(%room, message = %said.id, "shutting down: a turn that had not started is answered after the restart");
+                }
+                self.settle(&start, Ended::CutOff).await;
+                return;
+            }
+        };
+        self.answer_turn(said, files, start, active_turn).await;
+    }
+
+    pub(super) async fn answer_turn(
+        &self,
+        said: Message,
+        files: Vec<Attachment>,
+        start: Start,
+        active_turn: ActiveTurn,
+    ) {
+        let room = said.room;
+        let interrupt = active_turn.interrupt.clone();
+        let agent = self.live_agent(room, None).await;
+        let turn_id = self.inner.live.begin_turn_as(
+            room,
+            crate::convert::timestamp_to_api(self.inner.clock.now()),
+            Some(start.doing.clone()),
+            Some(&agent),
+        );
+        let _active = active_turn;
+        let _end = EndOfTurn {
+            service: self.clone(),
+            room,
+            turn_id,
+        };
+        let said_id = said.id;
+        let ended = match self.answer(said, files, &start, turn_id, interrupt).await {
+            Ok(ended) => ended,
+            Err(error) => {
+                tracing::error!(%room, error = %error_chain(&error), "a turn failed");
+                self.finish_own_lane(room, said_id, opensecond_agent_turn::TurnOutcome::Failed)
+                    .await;
+                self.inner
+                    .live
+                    .end_turn(room, Some(turn_id), TurnEndReason::Failed, None);
+                Ended::Settled
+            }
+        };
+        self.settle(&start, ended).await;
+    }
+
+    async fn settle(&self, start: &Start, ended: Ended) {
+        let mark = match (ended, start.replay) {
+            (Ended::Settled, false) => None,
+            (Ended::Settled, true) => Some(TurnMark::Replayed),
+            (Ended::CutOff, false) => Some(TurnMark::Interrupted),
+            (Ended::CutOff, true) => return,
+        };
+        self.mark(&start.marks, mark).await;
+    }
+
+    pub(super) async fn mark(&self, ids: &[MessageId], mark: Option<TurnMark>) {
+        if let Err(error) = self.inner.messages.mark_turns(ids, mark).await {
+            tracing::warn!(%error, ?mark, "a turn's mark wasn't kept");
+        }
+    }
+
+    pub(super) async fn shut_down_by(&self, error: &AssistantError) -> bool {
+        if self.is_draining() {
+            return true;
+        }
+        if !error.is_cut_off() {
+            return false;
+        }
+        tokio::time::timeout(CUT_OFF_WAIT, self.inner.draining.cancelled())
+            .await
+            .is_ok()
+    }
+
+    async fn build_room_turn(
+        &self,
+        said: Message,
+        history: Vec<Message>,
+        files: Vec<Attachment>,
+        start: &Start,
+        interrupt: CancellationToken,
+    ) -> BuiltTurn {
+        let room = said.room;
+        let prompt_message_id = said.id;
+        let prompt_preview = opensecond_core::message::preview(&start.prompt, 240);
+        let (space_id, thread_id, fence_token) = self.execution_scope_for(room).await;
+        let actor_agent_id = match self.inner.agent_turns.get() {
+            Some(turns) => turns.scopes().snapshot().await.map_or(
+                opensecond_core::agents::AgentId::MAIN,
+                |snapshot| {
+                    snapshot
+                        .dm_agent(room)
+                        .unwrap_or(opensecond_core::agents::AgentId::MAIN)
+                },
+            ),
+            None => opensecond_core::agents::AgentId::MAIN,
+        };
+        let lane = if thread_id.is_some() {
+            opensecond_core::execution::ExecutionLaneKey::ThreadWork {
+                thread_id: room,
+                agent_id: actor_agent_id.clone(),
+            }
+        } else {
+            crate::services::agent_turns::direct_dm_lane(room, actor_agent_id.clone())
+        };
+        let (base_prompt, is_multi_agent) =
+            self.own_prompt(room, &said, &actor_agent_id, start).await;
+        let identity = ExecutionTokenRegistry::chat_identity(
+            actor_agent_id,
+            space_id,
+            room,
+            thread_id,
+            fence_token,
+            lane.clone(),
+        );
+        let agent_token = match self.inner.tokens.issue_or_reuse_chat(
+            identity,
+            opensecond_core::execution::EndpointKind::Room,
+            None,
+            None,
+        ) {
+            Ok(token) => Some(token),
+            Err(error) => {
+                tracing::error!(%room, %error, "no agent token for the turn");
+                None
+            }
+        };
+        let prompt = self.with_notes(room, base_prompt).await;
+        let (prompt, taken) = if start.from_owner {
+            self.with_events(room, prompt).await
+        } else {
+            (prompt, Vec::new())
+        };
+        let (prompt, fresh_session) = self
+            .with_compact_gate(room, prompt_message_id, prompt_preview.clone(), prompt)
+            .await;
+        let prompt = self
+            .with_plugin_context(room, prompt_message_id, prompt_preview, prompt)
+            .await;
+        let turn = Turn {
+            room,
+            said,
+            history,
+            files,
+            stopping: self.inner.stopping.child_token(),
+            prompt,
+            from_owner: start.from_owner,
+            allow_no_reply: !start.from_owner || is_multi_agent,
+            is_event: start.is_event,
+            interrupt,
+            agent_token,
+            fresh_session,
+            lane,
+        };
+        BuiltTurn { turn, taken }
+    }
+
+    async fn answer(
+        &self,
+        said: Message,
+        files: Vec<Attachment>,
+        start: &Start,
+        turn_id: u64,
+        interrupt: CancellationToken,
+    ) -> Result<Ended, TalkError> {
+        let room = said.room;
+        let history = self
+            .inner
+            .messages
+            .page(
+                room,
+                HistoryQuery {
+                    before: Some(MessageId::new(said.id.get() + 1)),
+                    after: None,
+                },
+            )
+            .await?;
+        {
+            let mut turns = self.turns();
+            let turn = turns.entry(room).or_default();
+            turn.started = Some(TurnStart {
+                by_owner: start.from_owner,
+                message: said.id,
+            });
+            turn.verified_sender.clone_from(&start.verified_sender);
+        }
+        let prompt_message_id = said.id;
+        if interrupt.is_cancelled() {
+            self.inner
+                .live
+                .end_turn(room, Some(turn_id), TurnEndReason::Stopped, None);
+            self.emit_after_turn(
+                room,
+                prompt_message_id,
+                None,
+                opensecond_plugin_sdk::TurnOutcome::Stopped,
+                None,
+                0,
+            );
+            return Ok(Ended::Settled);
+        }
+        let built = self
+            .build_room_turn(said, history, files, start, interrupt)
+            .await;
+        let interrupt_token = built.turn.interrupt.clone();
+        let assistant = Arc::clone(&self.inner.assistant);
+        let sink = self.sink(room);
+        let turn_sink = sink.clone();
+        let pre_turn_hut = self.turn_hut_target(room).await;
+        let turn = built.turn;
+        let answered = self
+            .inner
+            .tracker
+            .spawn(async move { assistant.respond(turn, turn_sink).await })
+            .await;
+        if !matches!(answered, Ok(Ok(_))) {
+            self.put_back(room, &built.taken).await;
+        }
+        self.finish_answer(
+            room,
+            turn_id,
+            start,
+            &sink,
+            pre_turn_hut,
+            prompt_message_id,
+            interrupt_token.is_cancelled(),
+            answered,
+        )
+        .await
+    }
+
+    pub(super) async fn execution_scope_for(
+        &self,
+        room: RoomId,
+    ) -> (opensecond_core::SpaceId, Option<RoomId>, u64) {
+        let space_id = self
+            .inner
+            .tasks
+            .space_of_room(room)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(opensecond_core::SpaceId::PERSONAL);
+        let fence_opt = self.inner.tasks.fence_token_of(room).await.ok().flatten();
+        let thread_id = fence_opt.map(|_| room);
+        let fence_token = fence_opt.unwrap_or(1);
+        (space_id, thread_id, fence_token)
+    }
+
+    async fn turn_context_input(
+        &self,
+        room: RoomId,
+        message_id: MessageId,
+        prompt_preview: String,
+    ) -> opensecond_plugin_sdk::TurnContextInput {
+        let room_row = self.inner.rooms.get(room).await.ok().flatten();
+        opensecond_plugin_sdk::TurnContextInput {
+            room,
+            message_id,
+            prompt_preview,
+            active_task_id: room_row.as_ref().and_then(|room_row| room_row.task),
+            project: room_row.and_then(|room_row| room_row.project),
+            remaining_token_budget: 2_000,
+        }
+    }
+
+    async fn with_compact_gate(
+        &self,
+        room: RoomId,
+        message_id: MessageId,
+        prompt_preview: String,
+        prompt: String,
+    ) -> (String, bool) {
+        let Some(hooks) = self.inner.hooks.get() else {
+            return (prompt, false);
+        };
+        if !hooks.has_before_turn_compact_hooks() {
+            return (prompt, false);
+        }
+        let input = self
+            .turn_context_input(room, message_id, prompt_preview)
+            .await;
+        match hooks.before_turn_compact(&input).await {
+            opensecond_plugin_sdk::SessionCompactAction::FreshSession { checkpoint }
+                if !checkpoint.trim().is_empty() =>
+            {
+                let seeded = format!(
+                    "(Fresh session started from a compiled context checkpoint:)\n{checkpoint}\n\n{prompt}"
+                );
+                (seeded, true)
+            }
+            opensecond_plugin_sdk::SessionCompactAction::Keep
+            | opensecond_plugin_sdk::SessionCompactAction::FreshSession { .. } => (prompt, false),
+        }
+    }
+
+    pub(super) async fn with_plugin_context(
+        &self,
+        room: RoomId,
+        message_id: MessageId,
+        prompt_preview: String,
+        prompt: String,
+    ) -> String {
+        let Some(hooks) = self.inner.hooks.get() else {
+            return prompt;
+        };
+        if !hooks.has_before_turn_context_hooks() {
+            return prompt;
+        }
+        let input = self
+            .turn_context_input(room, message_id, prompt_preview)
+            .await;
+        let mut frames = hooks.before_turn_context(&input).await;
+        if !self.space_memory_allowed(room).await {
+            frames
+                .retain(|frame| frame.source_plugin != opensecond_plugin_memory::MEMORY_PLUGIN_ID);
+        }
+        let plugin_context = crate::plugins::format_context_frames(&frames);
+        if plugin_context.is_empty() {
+            prompt
+        } else if prompt.starts_with("Event:") {
+            format!("{prompt}\n\n{plugin_context}")
+        } else {
+            format!("{plugin_context}\n\n{prompt}")
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "settles reply, trace, live turn end state, and post-turn plugin hook across all outcomes"
+    )]
+    async fn finish_answer(
+        &self,
+        room: RoomId,
+        turn_id: u64,
+        start: &Start,
+        sink: &LiveSink,
+        pre_turn_hut: Option<String>,
+        prompt_message_id: MessageId,
+        interrupted: bool,
+        answered: Result<Result<Option<String>, AssistantError>, tokio::task::JoinError>,
+    ) -> Result<Ended, TalkError> {
+        let reply = match self.reply_of(room, turn_id, interrupted, answered).await {
+            Ok(Ok(reply)) => reply,
+            Ok(Err(ended)) => {
+                let (outcome, turn_outcome) = if interrupted || matches!(ended, Ended::CutOff) {
+                    (
+                        opensecond_plugin_sdk::TurnOutcome::Stopped,
+                        opensecond_agent_turn::TurnOutcome::Interrupted,
+                    )
+                } else {
+                    (
+                        opensecond_plugin_sdk::TurnOutcome::Failed,
+                        opensecond_agent_turn::TurnOutcome::Failed,
+                    )
+                };
+                self.emit_after_turn(
+                    room,
+                    prompt_message_id,
+                    None,
+                    outcome,
+                    None,
+                    count_trace_tools(sink.take_trace().as_ref()),
+                );
+                self.finish_own_lane(room, prompt_message_id, turn_outcome)
+                    .await;
+                return Ok(ended);
+            }
+            Err(error) => {
+                self.emit_after_turn(
+                    room,
+                    prompt_message_id,
+                    None,
+                    opensecond_plugin_sdk::TurnOutcome::Failed,
+                    None,
+                    count_trace_tools(sink.take_trace().as_ref()),
+                );
+                self.finish_own_lane(
+                    room,
+                    prompt_message_id,
+                    opensecond_agent_turn::TurnOutcome::Failed,
+                )
+                .await;
+                return Err(error);
+            }
+        };
+        let (sent, proposed, mut replies, blocks) = {
+            let mut turns = self.turns();
+            let entry = turns.entry(room).or_default();
+            (
+                std::mem::take(&mut entry.outbox),
+                std::mem::take(&mut entry.proposals),
+                std::mem::take(&mut entry.replies),
+                std::mem::take(&mut entry.blocks),
+            )
+        };
+        let quiet = opensecond_core::agents::turn_taking::is_no_reply(&reply);
+        if quiet {
+            replies.clear();
+        }
+        self.settle_reply_or_silence(
+            room,
+            turn_id,
+            start,
+            sink,
+            pre_turn_hut,
+            prompt_message_id,
+            interrupted,
+            if quiet { String::new() } else { reply },
+            quiet,
+            Outgoing {
+                sent,
+                proposed,
+                replies,
+                blocks,
+            },
+        )
+        .await
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "commits reply or records empty/stopped turn completion and notifies after_turn"
+    )]
+    async fn settle_reply_or_silence(
+        &self,
+        room: RoomId,
+        turn_id: u64,
+        start: &Start,
+        sink: &LiveSink,
+        pre_turn_hut: Option<String>,
+        prompt_message_id: MessageId,
+        interrupted: bool,
+        text: String,
+        quiet: bool,
+        outgoing: Outgoing,
+    ) -> Result<Ended, TalkError> {
+        if quiet && outgoing.is_empty() {
+            self.inner
+                .live
+                .end_turn(room, Some(turn_id), TurnEndReason::NoReply, None);
+            let tools = count_trace_tools(sink.take_trace().as_ref());
+            self.emit_after_turn(
+                room,
+                prompt_message_id,
+                None,
+                opensecond_plugin_sdk::TurnOutcome::NoReply,
+                None,
+                tools,
+            );
+            self.inner.activity.note(QUIET_TURN_LINE).await?;
+            self.finish_own_lane(
+                room,
+                prompt_message_id,
+                opensecond_agent_turn::TurnOutcome::NoReply,
+            )
+            .await;
+            return Ok(Ended::Settled);
+        }
+        if text.is_empty() && outgoing.is_empty() {
+            let (reason, outcome, turn_outcome) = if interrupted {
+                (
+                    TurnEndReason::Stopped,
+                    opensecond_plugin_sdk::TurnOutcome::Stopped,
+                    opensecond_agent_turn::TurnOutcome::Interrupted,
+                )
+            } else {
+                (
+                    TurnEndReason::NoReply,
+                    opensecond_plugin_sdk::TurnOutcome::NoReply,
+                    opensecond_agent_turn::TurnOutcome::NoReply,
+                )
+            };
+            self.inner.live.end_turn(room, Some(turn_id), reason, None);
+            let tools = count_trace_tools(sink.take_trace().as_ref());
+            self.emit_after_turn(room, prompt_message_id, None, outcome, None, tools);
+            self.inner
+                .activity
+                .note("Turn ended without a reply")
+                .await?;
+            self.finish_own_lane(room, prompt_message_id, turn_outcome)
+                .await;
+            return Ok(Ended::Settled);
+        }
+        let reply_preview =
+            (!text.is_empty()).then(|| opensecond_core::message::preview(&text, 240));
+        match self
+            .commit_reply(
+                room,
+                turn_id,
+                prompt_message_id,
+                start,
+                sink,
+                pre_turn_hut,
+                text,
+                outgoing,
+            )
+            .await
+        {
+            Ok((reply_message_id, tool_count)) => {
+                self.emit_after_turn(
+                    room,
+                    prompt_message_id,
+                    Some(reply_message_id),
+                    opensecond_plugin_sdk::TurnOutcome::Replied,
+                    reply_preview,
+                    tool_count,
+                );
+                self.finish_own_lane(
+                    room,
+                    prompt_message_id,
+                    opensecond_agent_turn::TurnOutcome::Replied,
+                )
+                .await;
+                self.route_own_reply(room, prompt_message_id, reply_message_id);
+                Ok(Ended::Settled)
+            }
+            Err(error) => {
+                self.emit_after_turn(
+                    room,
+                    prompt_message_id,
+                    None,
+                    opensecond_plugin_sdk::TurnOutcome::Failed,
+                    None,
+                    0,
+                );
+                self.finish_own_lane(
+                    room,
+                    prompt_message_id,
+                    opensecond_agent_turn::TurnOutcome::Failed,
+                )
+                .await;
+                Err(error)
+            }
+        }
+    }
+
+    pub(super) fn emit_after_turn(
+        &self,
+        room: RoomId,
+        prompt_message_id: MessageId,
+        reply_message_id: Option<MessageId>,
+        outcome: opensecond_plugin_sdk::TurnOutcome,
+        reply_preview: Option<String>,
+        tool_count: u32,
+    ) {
+        if let Some(browser) = self.inner.browser.get() {
+            browser.release_room(room);
+        }
+        let usage = self
+            .inner
+            .turn_usage
+            .get()
+            .and_then(|context| context.take_turn(room));
+        let Some(hooks) = self.inner.hooks.get() else {
+            return;
+        };
+        hooks.after_turn(opensecond_plugin_sdk::TurnCompletedEvent {
+            room,
+            prompt_message_id,
+            reply_message_id,
+            outcome,
+            reply_preview,
+            tool_count,
+            completed_at: self.inner.clock.now(),
+            usage,
+        });
+    }
+
+    async fn turn_hut_target(&self, room: RoomId) -> Option<String> {
+        let targets = self.inner.targets.get()?;
+        if targets.is_server_once(room) {
+            return None;
+        }
+        match targets.resolve_for(room).await {
+            Ok(opensecond_core::room_target::ResolvedTarget::Hut { pinned, .. }) => {
+                Some(pinned.machine)
+            }
+            Ok(opensecond_core::room_target::ResolvedTarget::Server) => None,
+            Err(error) => {
+                tracing::warn!(%room, %error, "could not resolve room target for reply files");
+                None
+            }
+        }
+    }
+
+    pub(super) async fn offline_hut(&self, room: RoomId) -> Result<bool, DbError> {
+        let Some(targets) = self.inner.targets.get() else {
+            return Ok(false);
+        };
+        if targets.is_server_once(room) {
+            return Ok(false);
+        }
+        Ok(targets.resolve_for(room).await?.is_offline_hut())
+    }
+}

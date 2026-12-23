@@ -408,10 +408,6 @@ impl Tool for TaskCreate {
          decide_by."
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "a new task's fields, then what follows it, in order"
-    )]
     async fn call(&self, ctx: &ToolContext, a: TaskCreateArgs) -> Result<ToolOutput, ToolError> {
         let tasks = ctx.app.tasks();
         if matches!(a.status, Some(StatusArg::Waiting))
@@ -421,37 +417,11 @@ impl Tool for TaskCreate {
                 "Not created: waiting needs an action (what the user should do). Work you're discussing with them is working.",
             ));
         }
-        let finding = match a.kind.as_deref() {
-            None | Some("") => false,
-            Some("finding") => true,
-            Some(other) => {
-                return Err(ToolError::refused(format!(
-                    "kind is \"finding\" or left out, not \"{other}\""
-                )));
-            }
-        };
-        let mut pid = a.project_id.and_then(whole).map(ProjectId::new);
+        let finding = parse_task_kind(a.kind.as_deref())?;
+        let pid = a.project_id.and_then(whole).map(ProjectId::new);
         let area = a.area_id.and_then(whole).map(AreaId::new);
         let parent = a.parent_id.and_then(whole).map(TaskId::new);
-        let place = tasks
-            .place(a.space_id.and_then(whole), a.channel_id.and_then(whole))
-            .await?;
-        // Made from a room with nothing else to place it: it is in that room's Space.
-        let space = match place.space {
-            Some(space) => Some(space),
-            None if place.channel.is_none() && parent.is_none() && pid.is_none() => {
-                tasks.space_of_room(ctx.room).await?
-            }
-            None => None,
-        };
-        let caller_space = tasks.space_of_room(ctx.room).await?;
-        let default_room = if place.channel.is_some() {
-            place.channel
-        } else if pid.is_none() && (place.space.is_none() || place.space == caller_space) {
-            Some(ctx.room)
-        } else {
-            None
-        };
+        let (space, default_room) = resolve_task_create_place(ctx, &a, pid, parent).await?;
         let made = tasks
             .create(
                 NewTask {
@@ -461,7 +431,7 @@ impl Tool for TaskCreate {
                     goal: a.goal.flatten().map(GoalId::new),
                     due: days(a.deadline.as_deref())?,
                     today: a.today.unwrap_or(false),
-                    pid: pid.take(),
+                    pid,
                     hard: a.hard.unwrap_or(false),
                     size: a.size.map(Size::from),
                     parent,
@@ -480,39 +450,7 @@ impl Tool for TaskCreate {
                 Who::Assistant,
             )
             .await?;
-        let mut later = TaskChange {
-            model: a.model.clone().map(|m| m.filter(|m| !m.is_empty())),
-            ultra: a.ultra.filter(|u| *u),
-            ..TaskChange::default()
-        };
-        let mut off = tasks
-            .attach(made.id, a.files.as_deref().unwrap_or_default())
-            .await?;
-        if let Some(replies) = &a.x_replies {
-            let posts: Vec<Value> = replies
-                .iter()
-                .flat_map(crate::services::tasks::reply_posts)
-                .collect();
-            let kept = tasks.attach_replies(made.id, &posts).await?;
-            if kept < posts.len() {
-                off.push_str(" Some X replies had no post id or no reply.");
-            }
-        }
-        if let Some(action) = a.action.as_deref().filter(|x| !x.trim().is_empty()) {
-            later.action = Some(Some(action.to_owned()));
-            if let Some(by) = a.decide_by.as_deref().filter(|d| !d.trim().is_empty()) {
-                later.decide_by = Some(Some(
-                    date_only(by, ctx.app.tasks().zone()).map_err(ToolError::refused)?,
-                ));
-            }
-        } else if let Some(status) = a.status.map(Status::from).filter(|s| *s != Status::Todo) {
-            later.status = Some(status);
-        }
-        let task = if later.is_empty() {
-            made
-        } else {
-            tasks.update(made.id, later, Who::Assistant, None).await?
-        };
+        let (task, off) = apply_task_create_followups(ctx, &a, made).await?;
         let place = match task.area {
             Some(area) => format!(
                 " In area {area}{}.",
@@ -526,6 +464,93 @@ impl Tool for TaskCreate {
             task.key()
         )))
     }
+}
+
+fn parse_task_kind(kind: Option<&str>) -> Result<bool, ToolError> {
+    match kind {
+        None | Some("") => Ok(false),
+        Some("finding") => Ok(true),
+        Some(other) => Err(ToolError::refused(format!(
+            "kind is \"finding\" or left out, not \"{other}\""
+        ))),
+    }
+}
+
+async fn resolve_task_create_place(
+    ctx: &ToolContext,
+    a: &TaskCreateArgs,
+    pid: Option<ProjectId>,
+    parent: Option<TaskId>,
+) -> Result<
+    (
+        Option<opensecond_core::SpaceId>,
+        Option<opensecond_core::RoomId>,
+    ),
+    ToolError,
+> {
+    let tasks = ctx.app.tasks();
+    let place = tasks
+        .place(a.space_id.and_then(whole), a.channel_id.and_then(whole))
+        .await?;
+    // Made from a room with nothing else to place it: it is in that room's Space.
+    let space = match place.space {
+        Some(space) => Some(space),
+        None if place.channel.is_none() && parent.is_none() && pid.is_none() => {
+            tasks.space_of_room(ctx.room).await?
+        }
+        None => None,
+    };
+    let caller_space = tasks.space_of_room(ctx.room).await?;
+    let default_room = if place.channel.is_some() {
+        place.channel
+    } else if pid.is_none() && (place.space.is_none() || place.space == caller_space) {
+        Some(ctx.room)
+    } else {
+        None
+    };
+    Ok((space, default_room))
+}
+
+async fn apply_task_create_followups(
+    ctx: &ToolContext,
+    a: &TaskCreateArgs,
+    made: opensecond_core::task::Task,
+) -> Result<(opensecond_core::task::Task, String), ToolError> {
+    let tasks = ctx.app.tasks();
+    let mut later = TaskChange {
+        model: a.model.clone().map(|m| m.filter(|m| !m.is_empty())),
+        ultra: a.ultra.filter(|u| *u),
+        ..TaskChange::default()
+    };
+    let mut off = tasks
+        .attach(made.id, a.files.as_deref().unwrap_or_default())
+        .await?;
+    if let Some(replies) = &a.x_replies {
+        let posts: Vec<Value> = replies
+            .iter()
+            .flat_map(crate::services::tasks::reply_posts)
+            .collect();
+        let kept = tasks.attach_replies(made.id, &posts).await?;
+        if kept < posts.len() {
+            off.push_str(" Some X replies had no post id or no reply.");
+        }
+    }
+    if let Some(action) = a.action.as_deref().filter(|x| !x.trim().is_empty()) {
+        later.action = Some(Some(action.to_owned()));
+        if let Some(by) = a.decide_by.as_deref().filter(|d| !d.trim().is_empty()) {
+            later.decide_by = Some(Some(
+                date_only(by, tasks.zone()).map_err(ToolError::refused)?,
+            ));
+        }
+    } else if let Some(status) = a.status.map(Status::from).filter(|s| *s != Status::Todo) {
+        later.status = Some(status);
+    }
+    let task = if later.is_empty() {
+        made
+    } else {
+        tasks.update(made.id, later, Who::Assistant, None).await?
+    };
+    Ok((task, off))
 }
 
 /// A thread to link to a task.

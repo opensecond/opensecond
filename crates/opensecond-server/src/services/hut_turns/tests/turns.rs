@@ -1,0 +1,530 @@
+//! Async integration tests for hut turn execution, model switching, recovery, and usage.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+use jiff::Timestamp;
+use opensecond_api::mcp::SERVER_NAME;
+use opensecond_api::wire::mcp::{SESSION_HEADER, SESSION_HEADER_VALUE, TOKEN_HEADER_VALUE};
+use opensecond_core::RoomId;
+use opensecond_core::agents::AgentId;
+use opensecond_core::compute::DriverKind as ComputeDriverKind;
+use opensecond_core::message::{Author, HistoryQuery, NewMessage};
+use opensecond_db::{Database, DbError};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+use super::super::stream::{drain_sse_buf, drain_sse_buf_with_tools};
+use super::{FakeHutRunner, MutableClock, setup_huts, setup_huts_with_uploads};
+use crate::convert::room_to_api;
+use crate::services::claude::kept_key;
+use crate::services::live_steps::Activity;
+use crate::services::talk::{Assistant, AssistantError, LiveSink, Turn};
+
+fn model_setting_calls(runner: &FakeHutRunner) -> Vec<Value> {
+    runner
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, p, b)| {
+            m == "POST"
+                && p == "/sessions/sess-demo-1/settings"
+                && b.as_ref().is_some_and(|b| b.get("model").is_some())
+        })
+        .map(|(_, _, b)| b.clone().unwrap())
+        .collect()
+}
+
+fn owner_turn(room: RoomId, said: opensecond_core::message::Message, text: &str) -> Turn {
+    Turn {
+        room,
+        said,
+        history: Vec::new(),
+        files: Vec::new(),
+        stopping: CancellationToken::new(),
+        prompt: text.to_owned(),
+        from_owner: true,
+        allow_no_reply: false,
+        is_event: false,
+        interrupt: CancellationToken::new(),
+        agent_token: None,
+        fresh_session: false,
+        lane: crate::services::agent_turns::direct_dm_lane(room, AgentId::MAIN),
+    }
+}
+
+async fn append_owner_msg(
+    db: &Database,
+    room: RoomId,
+    text: &str,
+    now: Timestamp,
+) -> opensecond_core::message::Message {
+    db.messages()
+        .append(
+            NewMessage {
+                room,
+                author: Author::User,
+                text: text.to_owned(),
+                reply_to: None,
+            },
+            now,
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn runs_turn_on_hut_streams_masked_trace_and_closes_idle() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let now = Timestamp::from_second(1_770_000_000).unwrap();
+    let clock = Arc::new(MutableClock(Mutex::new(now)));
+    let runner = Arc::new(FakeHutRunner::new(false));
+    let (huts, _targets, room, live) = setup_huts(&db, runner.clone(), clock.clone()).await;
+
+    let msg = append_owner_msg(&db, room, "Run tests", now).await;
+    let sink = LiveSink::new(live.clone(), room);
+    let turn = owner_turn(room, msg, "Run tests");
+    let reply = huts.respond(turn.clone(), sink.clone()).await.unwrap();
+    assert_eq!(reply.as_deref(), Some("All fixed on workstation!"));
+    let trace = sink.take_trace().unwrap();
+    assert_eq!(trace.session.as_deref(), Some("sess-demo-1"));
+    assert_eq!(
+        sink.take_executed_target(),
+        Some(crate::services::talk::ExecutedTarget::Hut {
+            machine: "workstation".to_owned(),
+            session: Some("sess-demo-1".to_owned()),
+        })
+    );
+    assert!(
+        !trace.steps[0]
+            .detail
+            .as_ref()
+            .unwrap()
+            .command
+            .as_deref()
+            .unwrap()
+            .contains(&["sk-", "123456"].concat())
+    );
+
+    let calls = runner.calls.lock().unwrap().clone();
+    let open_body = calls
+        .iter()
+        .find(|(m, p, _)| m == "POST" && p == "/sessions")
+        .unwrap()
+        .2
+        .clone()
+        .unwrap();
+    assert_eq!(open_body["kind"], "room");
+    assert_eq!(open_body["permission"], "ask");
+    assert!(open_body["mcp"].get("url").is_none(), "{open_body}");
+    assert_eq!(open_body["mcp"][SERVER_NAME]["type"], "http");
+    assert_eq!(
+        open_body["mcp"][SERVER_NAME]["url"],
+        format!("http://127.0.0.1:8080{}", opensecond_api::paths::MCP_HUT)
+    );
+    assert_eq!(
+        open_body["mcp"][SERVER_NAME]["headers"]["Authorization"],
+        TOKEN_HEADER_VALUE
+    );
+    assert_eq!(
+        open_body["mcp"][SERVER_NAME]["headers"][SESSION_HEADER],
+        SESSION_HEADER_VALUE
+    );
+    assert!(open_body["token"].as_str().is_some_and(|s| !s.is_empty()));
+
+    *clock.0.lock().unwrap() = now
+        .checked_add(jiff::SignedDuration::from_mins(31))
+        .unwrap();
+    huts.close_idle();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        runner
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, p, _)| m == "POST" && p == "/sessions/sess-demo-1/stop")
+    );
+
+    let _ = AgentId::MAIN;
+}
+
+#[tokio::test]
+async fn a_new_pick_moves_the_kept_hut_session_to_its_model_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let now = Timestamp::from_second(1_770_000_000).unwrap();
+    let clock = Arc::new(MutableClock(Mutex::new(now)));
+    let runner = Arc::new(FakeHutRunner::new(false));
+    let (huts, _targets, room, live) = setup_huts(&db, runner.clone(), clock.clone()).await;
+
+    let said = append_owner_msg(&db, room, "First", now).await;
+    huts.respond(
+        owner_turn(room, said, "First"),
+        LiveSink::new(live.clone(), room),
+    )
+    .await
+    .unwrap();
+    assert!(
+        model_setting_calls(&runner).is_empty(),
+        "a new session opens on its model"
+    );
+
+    let acp_target = opensecond_core::compute::ComputeTarget {
+        device: "workstation".to_owned(),
+        instance_id: "acp".to_owned(),
+        driver: ComputeDriverKind::Acp,
+        continuation_family: "acp:acp".to_owned(),
+        model: "gemini-pro-orchestrator-neon".to_owned(),
+        options: BTreeMap::new(),
+        cost_class: opensecond_core::compute::CostClass::IncludedQuota,
+        supports_native_swarm: false,
+        supports_guarded_gate: true,
+    };
+    huts.compute
+        .get()
+        .unwrap()
+        .set_room_chat_target(room, acp_target, BTreeMap::new(), None)
+        .await
+        .unwrap();
+    let said = append_owner_msg(&db, room, "Second", now).await;
+    huts.respond(
+        owner_turn(room, said, "Second"),
+        LiveSink::new(live.clone(), room),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        model_setting_calls(&runner),
+        vec![json!({ "model": "gemini-pro-orchestrator-neon" })]
+    );
+    let calls = runner.calls.lock().unwrap().clone();
+    let moved = calls
+        .iter()
+        .position(|(_, p, b)| {
+            p == "/sessions/sess-demo-1/settings"
+                && b.as_ref().is_some_and(|b| b.get("model").is_some())
+        })
+        .unwrap();
+    let sent = calls
+        .iter()
+        .rposition(|(_, p, _)| p == "/sessions/sess-demo-1/send")
+        .unwrap();
+    assert!(moved < sent, "the session moves before the turn is sent");
+    let kept = db.settings().get(&kept_key(room)).await.unwrap().unwrap();
+    assert_eq!(kept.model.as_deref(), Some("gemini-pro-orchestrator-neon"));
+    assert_eq!(kept.account, None, "the ACP agent runs on its own sign-in");
+
+    let said = append_owner_msg(&db, room, "Third", now).await;
+    huts.respond(owner_turn(room, said, "Third"), LiveSink::new(live, room))
+        .await
+        .unwrap();
+    assert_eq!(
+        model_setting_calls(&runner).len(),
+        1,
+        "an unchanged pick moves nothing"
+    );
+}
+
+#[tokio::test]
+async fn handles_mid_turn_drop_and_recovers_without_duplicate_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let now = Timestamp::from_second(1_770_000_000).unwrap();
+    let clock = Arc::new(MutableClock(Mutex::new(now)));
+    let runner = Arc::new(FakeHutRunner::new(true));
+    let (huts, _targets, room, live) = setup_huts(&db, runner, clock).await;
+
+    let msg = append_owner_msg(&db, room, "Fix bug", now).await;
+    let reply = huts
+        .respond(owner_turn(room, msg, "Fix bug"), LiveSink::new(live, room))
+        .await
+        .unwrap();
+    assert_eq!(reply, None);
+
+    let history = db
+        .messages()
+        .page(room, HistoryQuery::default())
+        .await
+        .unwrap();
+    assert!(
+        history
+            .iter()
+            .any(|m| m.author == Author::Event && m.text.contains("dropped off"))
+    );
+
+    huts.recover_dropped("workstation").await;
+    huts.recover_dropped("workstation").await;
+    let after = db
+        .messages()
+        .page(room, HistoryQuery::default())
+        .await
+        .unwrap();
+    let answers: Vec<_> = after
+        .iter()
+        .filter(|m| m.author == Author::Assistant && m.text == "All fixed on workstation!")
+        .collect();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0].author_agent_id, Some(AgentId::MAIN));
+    assert!(
+        db.message_traces()
+            .get(answers[0].id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn runner_context_events_and_session_head_propagate_to_room_context_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let now = Timestamp::from_second(1_770_000_000).unwrap();
+    let clock = Arc::new(MutableClock(Mutex::new(now)));
+    let runner = Arc::new(FakeHutRunner::new(false));
+    let (huts, _targets, room, live) = setup_huts(&db, runner, clock.clone()).await;
+    let ctx_service = crate::services::room_context::RoomContextService::new(
+        db.room_context(),
+        db.settings(),
+        live,
+        clock,
+    );
+    huts.use_room_context(ctx_service.clone());
+    let mut rx = ctx_service.events().subscribe();
+
+    let mut buf = Vec::from(
+        concat!(
+            "data: {\"type\":\"context\",\"turn\":\"sess-demo-1:1\",\"context\":{\"usedTokens\":24000,\"maxTokens\":1000000,\"percent\":2,\"model\":\"gemini-pro-orchestrator-neon\",\"estimated\":false,\"updatedAt\":\"2026-02-01T00:00:00Z\"}}\n\n",
+            "data: {\"type\":\"step\",\"step\":{\"turn\":\"sess-demo-1:1\",\"kind\":\"end\",\"outcome\":\"completed\"}}\n\n",
+        )
+        .as_bytes(),
+    );
+    let mut activity = Activity::new(LiveSink::new(huts.parts.live.clone(), room));
+    let mut delta = String::new();
+    let mut last = String::new();
+    let mut outcome = None;
+    let mut updates = Vec::new();
+    drain_sse_buf(
+        &mut buf,
+        "sess-demo-1:1",
+        &mut activity,
+        &mut delta,
+        &mut last,
+        &mut outcome,
+        &mut updates,
+    );
+    assert_eq!(outcome.as_deref(), Some("completed"));
+    assert_eq!(updates.len(), 1);
+    huts.record_remote_context(room, updates.pop().unwrap())
+        .await;
+
+    let saved = ctx_service.get(room).await.unwrap().expect("saved context");
+    assert_eq!(saved.used_tokens, 24_000);
+    assert_eq!(saved.max_tokens, 1_000_000);
+    assert_eq!(saved.percent, 2);
+    let ev = rx.recv().await.unwrap();
+    assert_eq!(ev.room, room_to_api(room));
+    assert_eq!(ev.context.as_ref().map(|c| c.used_tokens), Some(24_000));
+}
+
+#[tokio::test]
+async fn recovers_dropped_turn_with_files_line_attaching_and_stripping() {
+    let dir = tempfile::Builder::new()
+        .prefix("hut-recover-")
+        .tempdir()
+        .unwrap();
+    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let now = Timestamp::from_second(1_770_000_000).unwrap();
+    let clock = Arc::new(MutableClock(Mutex::new(now)));
+    let runner = Arc::new(FakeHutRunner::new(true));
+    runner.set_last_answer("Recovered.\n\nFiles: /work/report.md, /work/.env");
+    runner.add_file("/work/report.md", b"# Report");
+
+    let (huts, _targets, room, live) =
+        setup_huts_with_uploads(&db, runner, clock, Some(dir.path().join("uploads"))).await;
+
+    let msg = append_owner_msg(&db, room, "Make report", now).await;
+    assert_eq!(
+        huts.respond(
+            owner_turn(room, msg, "Make report"),
+            LiveSink::new(live, room)
+        )
+        .await
+        .unwrap(),
+        None
+    );
+
+    huts.recover_dropped("workstation").await;
+    let history = db
+        .messages()
+        .page(room, HistoryQuery::default())
+        .await
+        .unwrap();
+    let reply = history
+        .iter()
+        .find(|m| m.author == Author::Assistant)
+        .expect("recovered assistant message");
+    assert_eq!(reply.text, "Recovered.\n\nFiles: /work/.env");
+    assert_eq!(reply.author_agent_id, Some(AgentId::MAIN));
+    let attached = db.files().of_messages(&[reply.id]).await.unwrap();
+    let files = attached.get(&reply.id).expect("attached file");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].name, "report.md");
+}
+
+#[tokio::test]
+async fn remote_hut_turn_records_room_turn_usage() {
+    let dir = tempfile::Builder::new()
+        .prefix("hut-turn-usage-")
+        .tempdir()
+        .unwrap();
+    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let now = Timestamp::from_second(1_770_000_000).unwrap();
+    let clock = Arc::new(MutableClock(Mutex::new(now)));
+    let runner = Arc::new(FakeHutRunner::new(false));
+    let (huts, _targets, room, live) =
+        setup_huts_with_uploads(&db, runner, Arc::clone(&clock), None).await;
+    let ctx_service = crate::services::room_context::RoomContextService::new(
+        db.room_context(),
+        db.settings(),
+        live.clone(),
+        clock,
+    )
+    .with_turn_log(db.turn_usage());
+    huts.use_room_context(ctx_service.clone());
+
+    let mut buf = Vec::from(
+        concat!(
+            "data: {\"type\":\"step\",\"step\":{\"turn\":\"sess-demo-1:1\",\"kind\":\"result\",\"id\":\"c-1\",\"error\":false,\"text\":\"read 400 chars\"}}\n\n",
+            "data: {\"type\":\"context\",\"turn\":\"sess-demo-1:1\",\"context\":{\"usedTokens\":32000,\"maxTokens\":200000,\"percent\":16,\"inputTokens\":200,\"cacheReadTokens\":30000,\"cacheWriteTokens\":1800,\"model\":\"claude-sonnet-5-5\",\"estimated\":false,\"updatedAt\":\"2026-02-01T00:00:00Z\"}}\n\n"
+        )
+        .as_bytes(),
+    );
+    let mut activity = Activity::new(LiveSink::new(live, room));
+    let mut delta = String::new();
+    let mut last = String::new();
+    let mut outcome = None;
+    let mut updates = Vec::new();
+    let mut tool_outputs = Vec::new();
+    drain_sse_buf_with_tools(
+        &mut buf,
+        "sess-demo-1:1",
+        &mut activity,
+        &mut delta,
+        &mut last,
+        &mut outcome,
+        &mut updates,
+        &mut tool_outputs,
+    );
+    let answer = huts
+        .finish_live_answer_with_usage(
+            room,
+            "workstation",
+            "sess-demo-1",
+            "sess-demo-1:1",
+            "Done".to_owned(),
+            String::new(),
+            "completed",
+            updates.pop(),
+            true,
+            None,
+            &tool_outputs,
+        )
+        .await
+        .unwrap();
+    assert_eq!(answer, "All fixed on workstation!");
+
+    let rows = db
+        .turn_usage()
+        .since(Timestamp::from_second(0).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].room, room);
+    assert_eq!(rows[0].session_id.as_deref(), Some("sess-demo-1"));
+    assert_eq!(rows[0].input_tokens, 200);
+    assert_eq!(rows[0].cache_read_tokens, 30_000);
+    assert_eq!(rows[0].cache_write_tokens, 1_800);
+    assert_eq!(rows[0].context_tokens, 32_000);
+    assert_eq!(rows[0].model.as_deref(), Some("claude-sonnet-5-5"));
+    assert!(rows[0].fresh_session);
+    assert_eq!(rows[0].tool_outputs, 1);
+    assert!(ctx_service.take_turn(room).is_some());
+}
+
+#[derive(Debug, Default)]
+struct CountingAssistant {
+    prompt_calls: AtomicUsize,
+}
+
+impl Assistant for CountingAssistant {
+    fn respond(
+        &self,
+        _turn: Turn,
+        _live: LiveSink,
+    ) -> BoxFuture<'_, Result<Option<String>, AssistantError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn can_think(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async { false })
+    }
+
+    fn room_prompt(&self, _room: RoomId) -> BoxFuture<'_, Result<Option<String>, DbError>> {
+        self.prompt_calls.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async { Ok(Some("static system prompt".to_owned())) })
+    }
+}
+
+#[tokio::test]
+async fn existing_session_skips_room_system_prompt_until_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let now = Timestamp::from_second(1_770_000_000).unwrap();
+    let clock = Arc::new(MutableClock(Mutex::new(now)));
+    let runner = Arc::new(FakeHutRunner::new(false));
+    let (service, _targets, room, live) = setup_huts(&db, runner.clone(), clock).await;
+    let counting = Arc::new(CountingAssistant::default());
+    let assistant_trait: Arc<dyn Assistant> = counting.clone();
+    service.use_assistant(Arc::downgrade(&assistant_trait));
+
+    let first = append_owner_msg(&db, room, "First", now).await;
+    service
+        .respond(
+            owner_turn(room, first, "First"),
+            LiveSink::new(live.clone(), room),
+        )
+        .await
+        .unwrap();
+    assert_eq!(counting.prompt_calls.load(Ordering::Relaxed), 1);
+
+    let second = append_owner_msg(&db, room, "Second", now).await;
+    service
+        .respond(
+            owner_turn(room, second, "Second"),
+            LiveSink::new(live.clone(), room),
+        )
+        .await
+        .unwrap();
+    assert_eq!(counting.prompt_calls.load(Ordering::Relaxed), 1);
+
+    runner.refuse_next_send.store(true, Ordering::Relaxed);
+    let third = append_owner_msg(&db, room, "Third", now).await;
+    service
+        .respond(owner_turn(room, third, "Third"), LiveSink::new(live, room))
+        .await
+        .unwrap();
+    assert_eq!(counting.prompt_calls.load(Ordering::Relaxed), 2);
+}
