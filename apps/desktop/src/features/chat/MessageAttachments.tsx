@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import type { ChatFile, TaskArtifact } from "@/api/types.ts";
 import { cn, useToast, Icon } from "@/design-system/index.ts";
 import { inferFileMimeType } from "@/features/fileViewer/fileViewerUtils.ts";
 import { decodeHeicBytesToBlobUrl, isHeicFile } from "@/features/fileViewer/heicClient.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
-import { InlineVideoPlayer } from "./InlineVideoPlayer.tsx";
-import { XReplyCard } from "./XReplyCard.tsx";
+const LazyInlineVideoPlayer = lazy(() => import("./InlineVideoPlayer.tsx").then((m) => ({ default: m.InlineVideoPlayer })));
+const LazyXReplyCard = lazy(() => import("./XReplyCard.tsx").then((m) => ({ default: m.XReplyCard })));
 
 function FileAttachmentChip({ file, mine, onClick }: { file: ChatFile; mine: boolean; onClick: () => void }) {
   return (
@@ -157,9 +157,13 @@ export function MessageAttachments({ files, xReplies, mine, onOpenFile, onOpenEx
 
   return (
     <div className="flex flex-col gap-2 pt-0.5">
-      {videos.map((file, idx) => (
-        <InlineVideoPlayer key={`vid-${file.url}-${idx}`} file={file} onExpand={onOpenFile} />
-      ))}
+      {videos.length > 0 && (
+        <Suspense fallback={null}>
+          {videos.map((file, idx) => (
+            <LazyInlineVideoPlayer key={`vid-${file.url}-${idx}`} file={file} onExpand={onOpenFile} />
+          ))}
+        </Suspense>
+      )}
 
       {images.length > 0 && (
         <div className="flex flex-wrap gap-2">
@@ -178,36 +182,38 @@ export function MessageAttachments({ files, xReplies, mine, onOpenFile, onOpenEx
       )}
 
       {hasXReplies && (
-        <div className="flex flex-col gap-2">
-          {xReplies!
-            .filter((art) => Boolean(art.x))
-            .map((art) => {
-              const localChoice = localPostedByArtifact[art.id];
-              const effectiveArtifact: TaskArtifact =
-                typeof localChoice === "number" && art.x && !art.x.posted
-                  ? {
-                      ...art,
-                      x: {
-                        ...art.x,
-                        posted: {
-                          option: localChoice,
-                          text: (art.x.replies ?? [])[localChoice]?.text ?? "",
-                          at: new Date().toISOString(),
+        <Suspense fallback={null}>
+          <div className="flex flex-col gap-2">
+            {xReplies!
+              .filter((art) => Boolean(art.x))
+              .map((art) => {
+                const localChoice = localPostedByArtifact[art.id];
+                const effectiveArtifact: TaskArtifact =
+                  typeof localChoice === "number" && art.x && !art.x.posted
+                    ? {
+                        ...art,
+                        x: {
+                          ...art.x,
+                          posted: {
+                            option: localChoice,
+                            text: (art.x.replies ?? [])[localChoice]?.text ?? "",
+                            at: new Date().toISOString(),
+                          },
                         },
-                      },
-                    }
-                  : art;
-              return (
-                <XReplyCard
-                  key={`msg-x-${art.id}`}
-                  artifact={effectiveArtifact}
-                  compact={false}
-                  onOpenExternal={onOpenExternal}
-                  onMarkPosted={handleMarkXPosted}
-                />
-              );
-            })}
-        </div>
+                      }
+                    : art;
+                return (
+                  <LazyXReplyCard
+                    key={`msg-x-${art.id}`}
+                    artifact={effectiveArtifact}
+                    compact={false}
+                    onOpenExternal={onOpenExternal}
+                    onMarkPosted={handleMarkXPosted}
+                  />
+                );
+              })}
+          </div>
+        </Suspense>
       )}
     </div>
   );

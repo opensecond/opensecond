@@ -9,10 +9,9 @@ import { pickedOf } from "@/features/providers/providerModel.ts";
 import { loadProviders, useProviders } from "@/features/providers/providersStore.ts";
 import { roomRoster, rosterName, spaceAgents } from "@/features/shell/channels.ts";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
-import { EngineSetupSheet } from "./EngineSetupSheet.tsx";
-
 const ModelPicker = lazy(() => import("@/features/providers/ModelPicker.tsx"));
 const BrainRuntimePopover = lazy(() => import("./BrainRuntimePopover.tsx"));
+const EngineSetupSheet = lazy(() => import("./EngineSetupSheet.tsx"));
 
 export function supportsUsageMeters(instance: Pick<ProviderInstance, "driver"> | null | undefined): boolean {
   if (!instance) return false;
@@ -286,7 +285,11 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
           )}
         </div>
       </Popover>
-      {setupFor && <EngineSetupSheet roomId={roomId} item={setupFor} onClose={closeSetup} />}
+      {setupFor && (
+        <Suspense fallback={null}>
+          <EngineSetupSheet roomId={roomId} item={setupFor} onClose={closeSetup} />
+        </Suspense>
+      )}
     </>
   );
 }
