@@ -37,6 +37,30 @@ use crate::services::runners::{RunnerService, SessionId, WorkSession};
 use crate::services::tasks::{KickoffOutcome, TaskService, TaskWorkers, WorkerNow};
 use crate::services::workers_view::WorkerSessions;
 
+struct ResolvedPlacement {
+    decision: PlacementDecision,
+    cwd: Option<String>,
+    worktree: Option<Value>,
+    model: Option<String>,
+    account: Option<String>,
+    effort: Option<String>,
+    directive: Option<api::compute::ComputeDirectiveDto>,
+}
+
+impl ResolvedPlacement {
+    fn fail(decision: PlacementDecision) -> Self {
+        Self {
+            decision,
+            cwd: None,
+            worktree: None,
+            model: None,
+            account: None,
+            effort: None,
+            directive: None,
+        }
+    }
+}
+
 /// Default working folder passed when a runner target has no explicit pinned directory.
 const DEFAULT_RUNNER_CWD: &str = "~";
 
@@ -213,59 +237,11 @@ impl RunnerTaskDispatcher {
         Ok(None)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "resolves owner agent, room target, brain constraints, host placement, and compute directive"
-    )]
-    async fn resolve_placement(
-        &self,
-        task: &Task,
-    ) -> Result<
-        (
-            PlacementDecision,
-            Option<String>,
-            Option<Value>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<api::compute::ComputeDirectiveDto>,
-        ),
-        String,
-    > {
-        let owner_agent =
-            match scope::task_owner(&self.inner.tasks_store, &self.inner.db.agents(), task.id)
-                .await
-                .map_err(|e| e.to_string())?
-            {
-                TaskOwner::Agent(agent) if !agent.enabled => {
-                    return Ok((
-                        PlacementDecision::Fail(TaskFailureCause::AgentDisabled {
-                            agent: agent.id,
-                        }),
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                    ));
-                }
-                TaskOwner::Orphaned => {
-                    return Ok((
-                        PlacementDecision::Fail(TaskFailureCause::AgentDisabled {
-                            agent: opensecond_core::agents::AgentId::LEGACY_ORPHANED,
-                        }),
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                    ));
-                }
-                TaskOwner::Agent(agent) => agent.id,
-                TaskOwner::Owner => opensecond_core::agents::AgentId::MAIN,
-            };
+    async fn resolve_placement(&self, task: &Task) -> Result<ResolvedPlacement, String> {
+        let owner_agent = match self.resolve_owner_agent(task.id).await? {
+            Ok(agent) => agent,
+            Err(fail) => return Ok(ResolvedPlacement::fail(fail)),
+        };
 
         let task_room = self.task_room(task).await.map_err(|e| e.to_string())?;
         let target = self
@@ -284,12 +260,87 @@ impl RunnerTaskDispatcher {
         };
 
         let hosts = self.host_capabilities().await.map_err(|e| e.to_string())?;
+        let (required_driver, strict_provider, requested_model, has_explicit_model) =
+            self.brain_constraints_for(task, &owner_agent).await?;
+
+        let decision = validate_host_placement(
+            &PlacementRequest {
+                agent_id: owner_agent.clone(),
+                required_driver,
+                strict_provider,
+                requested_model: requested_model.clone(),
+                pinned_machine,
+            },
+            &hosts,
+        );
+        let selected_machine = match &decision {
+            PlacementDecision::Assign { machine, .. } => machine.clone(),
+            PlacementDecision::Fail(_) => {
+                return Ok(ResolvedPlacement {
+                    decision,
+                    cwd,
+                    worktree,
+                    model: requested_model,
+                    account: None,
+                    effort: None,
+                    directive: None,
+                });
+            }
+        };
+
+        let mut placement = ResolvedPlacement {
+            decision,
+            cwd,
+            worktree,
+            model: requested_model,
+            account: None,
+            effort: None,
+            directive: None,
+        };
+        if !has_explicit_model {
+            self.apply_compute_resolution(
+                task,
+                &owner_agent,
+                &selected_machine,
+                required_driver,
+                &mut placement,
+            )
+            .await?;
+        }
+        Ok(placement)
+    }
+
+    async fn resolve_owner_agent(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Result<opensecond_core::agents::AgentId, PlacementDecision>, String> {
+        match scope::task_owner(&self.inner.tasks_store, &self.inner.db.agents(), task_id)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            TaskOwner::Agent(agent) if !agent.enabled => Ok(Err(PlacementDecision::Fail(
+                TaskFailureCause::AgentDisabled { agent: agent.id },
+            ))),
+            TaskOwner::Orphaned => Ok(Err(PlacementDecision::Fail(
+                TaskFailureCause::AgentDisabled {
+                    agent: opensecond_core::agents::AgentId::LEGACY_ORPHANED,
+                },
+            ))),
+            TaskOwner::Agent(agent) => Ok(Ok(agent.id)),
+            TaskOwner::Owner => Ok(Ok(opensecond_core::agents::AgentId::MAIN)),
+        }
+    }
+
+    async fn brain_constraints_for(
+        &self,
+        task: &Task,
+        owner_agent: &opensecond_core::agents::AgentId,
+    ) -> Result<(Option<ComputeDriverKind>, bool, Option<String>, bool), String> {
         let has_explicit_model = task
             .model
             .as_deref()
             .map(str::trim)
             .is_some_and(|m| !m.is_empty());
-
         let mut required_driver: Option<ComputeDriverKind> = None;
         let mut strict_provider = false;
         let mut requested_model = task
@@ -298,13 +349,7 @@ impl RunnerTaskDispatcher {
             .map(str::trim)
             .filter(|m| !m.is_empty())
             .map(str::to_owned);
-        let mut account = None;
-        let mut effort = None;
-        let mut directive = None;
 
-        // Gather driver/model/strict constraints BEFORE running validate_host_placement so
-        // unpinned multi-runner placement chooses a compatible host instead of the first online
-        // host in the list.
         if !has_explicit_model
             && let Some(brain) = self
                 .inner
@@ -334,104 +379,79 @@ impl RunnerTaskDispatcher {
         {
             required_driver = Some(ComputeDriverKind::Acp);
         }
-
-        let placement_req = PlacementRequest {
-            agent_id: owner_agent.clone(),
+        Ok((
             required_driver,
             strict_provider,
-            requested_model: requested_model.clone(),
-            pinned_machine,
+            requested_model,
+            has_explicit_model,
+        ))
+    }
+
+    async fn apply_compute_resolution(
+        &self,
+        task: &Task,
+        owner_agent: &opensecond_core::agents::AgentId,
+        selected_machine: &str,
+        required_driver: Option<ComputeDriverKind>,
+        placement: &mut ResolvedPlacement,
+    ) -> Result<(), String> {
+        let Some(compute) = self.inner.compute.get() else {
+            return Ok(());
         };
-        let decision = validate_host_placement(&placement_req, &hosts);
-        let selected_machine = match &decision {
-            PlacementDecision::Assign { machine, .. } => machine.clone(),
-            PlacementDecision::Fail(_) => {
-                return Ok((
-                    decision,
-                    cwd,
-                    worktree,
-                    requested_model,
-                    account,
-                    effort,
-                    directive,
+        match compute
+            .resolve_agent_work(owner_agent, task.room, selected_machine)
+            .await
+        {
+            Ok(WorkResolution::Target(work)) => {
+                placement.model = Some(work.target.model.clone());
+                placement.account = work.account();
+                placement.effort = work.effort();
+                let space_id = task.space.unwrap_or(opensecond_core::SpaceId::PERSONAL);
+                placement.directive = Some(compute.directive_for_work(
+                    space_id,
+                    task.id.get(),
+                    opensecond_core::compute::WorkerProfile::Coding,
+                    &work,
                 ));
             }
-        };
-
-        if let Some(compute) = self.inner.compute.get()
-            && !has_explicit_model
-        {
-            match compute
-                .resolve_agent_work(&owner_agent, task.room, &selected_machine)
-                .await
-            {
-                Ok(WorkResolution::Target(work)) => {
-                    requested_model = Some(work.target.model.clone());
-                    account = work.account();
-                    effort = work.effort();
-                    let space_id = task.space.unwrap_or(opensecond_core::SpaceId::PERSONAL);
-                    directive = Some(compute.directive_for_work(
-                        space_id,
-                        task.id.get(),
-                        opensecond_core::compute::WorkerProfile::Coding,
-                        &work,
-                    ));
-                }
-                Ok(WorkResolution::LockedDriver { .. }) => {}
-                Ok(WorkResolution::PolicyDefault) => {
-                    let ask = WorkerComputeAsk {
-                        task,
-                        profile: opensecond_core::compute::WorkerProfile::Coding,
-                        swarm_demand: None,
-                        swarm_caps: opensecond_core::compute::SwarmCaps::default(),
-                        fence_token: Some(task.fence_token.max(1)),
-                        exclude_targets: Vec::new(),
-                        work: None,
-                    };
-                    if let Ok(Some(resolved)) = compute.resolve_task_worker(ask).await {
-                        requested_model = Some(resolved.decision.selected.model.clone());
-                        if !matches!(resolved.decision.selected.driver, ComputeDriverKind::Acp) {
-                            account = Some(resolved.decision.selected.instance_id.clone());
-                        }
-                        directive = Some(crate::services::compute::convert::directive_to_api(
+            Ok(WorkResolution::LockedDriver { .. }) => {}
+            Ok(WorkResolution::PolicyDefault) => {
+                let ask = WorkerComputeAsk {
+                    task,
+                    profile: opensecond_core::compute::WorkerProfile::Coding,
+                    swarm_demand: None,
+                    swarm_caps: opensecond_core::compute::SwarmCaps::default(),
+                    fence_token: Some(task.fence_token.max(1)),
+                    exclude_targets: Vec::new(),
+                    work: None,
+                };
+                if let Ok(Some(resolved)) = compute.resolve_task_worker(ask).await {
+                    placement.model = Some(resolved.decision.selected.model.clone());
+                    if !matches!(resolved.decision.selected.driver, ComputeDriverKind::Acp) {
+                        placement.account = Some(resolved.decision.selected.instance_id.clone());
+                    }
+                    placement.directive =
+                        Some(crate::services::compute::convert::directive_to_api(
                             &resolved.directive,
                             None,
                         ));
-                    }
-                }
-                Err(ComputeError::Database(db)) => return Err(db.to_string()),
-                Err(other) => {
-                    let cause = TaskFailureCause::ProviderIncompatible {
-                        agent: owner_agent,
-                        driver: required_driver.map_or_else(
-                            || "configured".to_owned(),
-                            |d| crate::services::compute::roles::driver_label(d).to_owned(),
-                        ),
-                        machine: selected_machine,
-                        detail: other.to_string(),
-                    };
-                    return Ok((
-                        PlacementDecision::Fail(cause),
-                        cwd,
-                        worktree,
-                        requested_model,
-                        account,
-                        effort,
-                        directive,
-                    ));
                 }
             }
+            Err(ComputeError::Database(db)) => return Err(db.to_string()),
+            Err(other) => {
+                let cause = TaskFailureCause::ProviderIncompatible {
+                    agent: owner_agent.clone(),
+                    driver: required_driver.map_or_else(
+                        || "configured".to_owned(),
+                        |d| crate::services::compute::roles::driver_label(d).to_owned(),
+                    ),
+                    machine: selected_machine.to_owned(),
+                    detail: other.to_string(),
+                };
+                placement.decision = PlacementDecision::Fail(cause);
+            }
         }
-
-        Ok((
-            decision,
-            cwd,
-            worktree,
-            requested_model,
-            account,
-            effort,
-            directive,
-        ))
+        Ok(())
     }
 
     async fn check_capacity(&self) -> Result<(), String> {
@@ -457,10 +477,6 @@ impl RunnerTaskDispatcher {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "validates placement, reserves slot, builds brief, launches runner, and links session turn"
-    )]
     async fn dispatch(&self, id: TaskId, respect_cap: bool) -> Result<(), String> {
         let Some(task) = self
             .inner
@@ -491,9 +507,8 @@ impl RunnerTaskDispatcher {
         if respect_cap {
             self.check_capacity().await?;
         }
-        let (decision, cwd, worktree, model, account, effort, directive) =
-            self.resolve_placement(&task).await?;
-        let machine = match decision {
+        let placement = self.resolve_placement(&task).await?;
+        let machine = match placement.decision.clone() {
             PlacementDecision::Assign { machine, .. } => machine,
             PlacementDecision::Fail(cause) => {
                 let msg = cause.message();
@@ -513,6 +528,16 @@ impl RunnerTaskDispatcher {
             dispatcher: self,
             task: id,
         };
+        self.launch_and_link_runner(&task, machine, placement).await
+    }
+
+    async fn launch_and_link_runner(
+        &self,
+        task: &Task,
+        machine: String,
+        placement: ResolvedPlacement,
+    ) -> Result<(), String> {
+        let id = task.id;
         if let Some(tasks) = self.inner.tasks.get() {
             tasks.emit_task_live(
                 id,
@@ -532,7 +557,7 @@ impl RunnerTaskDispatcher {
             .await
             .map_err(|e| e.to_string())?
             .filter(|n| !n.trim().is_empty());
-        let brief = build_runner_brief(&task, next.as_deref());
+        let brief = build_runner_brief(task, next.as_deref());
         let mut meta = Map::new();
         meta.insert(session_meta::TASK.to_owned(), json!(id.get()));
         let why: String = task.title.chars().take(80).collect();
@@ -543,17 +568,19 @@ impl RunnerTaskDispatcher {
             .start_work(
                 WorkSession {
                     machine: machine.clone(),
-                    cwd: cwd.unwrap_or_else(|| DEFAULT_RUNNER_CWD.to_owned()),
+                    cwd: placement
+                        .cwd
+                        .unwrap_or_else(|| DEFAULT_RUNNER_CWD.to_owned()),
                     project: task.project.clone(),
                     title: task.title.clone(),
                     message: brief,
-                    account,
-                    model,
-                    effort,
-                    worktree,
+                    account: placement.account,
+                    model: placement.model,
+                    effort: placement.effort,
+                    worktree: placement.worktree,
                     meta,
                     parent: None,
-                    compute_directive: directive,
+                    compute_directive: placement.directive,
                 },
                 &why,
             )
@@ -713,8 +740,8 @@ impl RunnerTaskDispatcher {
                 message: failure.message(),
             });
         }
-        if let Ok((decision, ..)) = self.resolve_placement(task).await
-            && let PlacementDecision::Fail(cause) = decision
+        if let Ok(placement) = self.resolve_placement(task).await
+            && let PlacementDecision::Fail(cause) = placement.decision
         {
             let code = match &cause {
                 TaskFailureCause::HostOffline { .. } => IdleCode::HutOffline,

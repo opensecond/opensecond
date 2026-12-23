@@ -235,15 +235,9 @@ impl TaskService {
     /// # Errors
     ///
     /// [`TaskError::Db`].
-    #[expect(
-        clippy::too_many_lines,
-        reason = "evaluates open assistant tasks against the 2-minute start-deadline state machine"
-    )]
     pub async fn sweep_start_deadlines(&self) -> Result<usize, TaskError> {
-        use opensecond_core::task::ask::OptionIn;
         use opensecond_core::task::lifecycle::{
-            PlacementDecision, StartDeadlineAction, TaskLifecycleInput, derive_unfinished_state,
-            evaluate_start_deadline,
+            PlacementDecision, TaskLifecycleInput, derive_unfinished_state, evaluate_start_deadline,
         };
         let now = self.now();
         let candidates: Vec<Task> = self
@@ -307,89 +301,108 @@ impl TaskService {
                 },
                 now,
             );
-            match evaluate_start_deadline(
+            let action = evaluate_start_deadline(
                 &state,
                 placement.as_ref(),
                 escalated_to_main,
                 escalated_at,
                 now,
-            ) {
-                StartDeadlineAction::NoAction => {}
-                StartDeadlineAction::EscalateToMainAndFail { cause } => {
-                    let msg = format!(
-                        "{} \"{}\" failed to start: {}",
-                        task.key(),
-                        task.title,
-                        cause.message()
-                    );
-                    if self
-                        .tell_in_as(
-                            opensecond_core::RoomId::MAIN,
-                            START_DEADLINE_KIND,
-                            msg,
-                            Some(main_key),
-                            false,
-                        )
-                        .await?
-                    {
-                        self.workers.record_failure(task.id, cause.clone());
-                        if let Err(err) = self
-                            .note(
-                                task.id,
-                                opensecond_core::task::Who::Assistant,
-                                &format!("Start failure: {}", cause.message()),
-                                false,
-                            )
-                            .await
-                        {
-                            tracing::warn!(%err, task = task.id.get(), "failed recording start failure note");
-                        }
-                        self.emit_task_live_snapshot(task.id).await;
-                        acted += 1;
-                    }
-                }
-                StartDeadlineAction::SurfaceInNeedsYou { cause } => {
-                    let recorded = self
-                        .tell_in_as(
-                            opensecond_core::RoomId::MAIN,
-                            START_DEADLINE_KIND,
-                            format!("Surfaced {} in Needs You: {}", task.key(), cause.message()),
-                            Some(ny_key),
-                            true,
-                        )
-                        .await?;
-                    if recorded {
-                        self.workers.record_failure(task.id, cause.clone());
-                        if let Err(err) = self
-                            .ask(
-                                task.id,
-                                super::AskInput {
-                                    action: Some(format!("Fix start failure on {}", task.key())),
-                                    question: cause.message(),
-                                    options: vec![
-                                        OptionIn::Plain("Retry now".to_owned()),
-                                        OptionIn::Plain("Cancel task".to_owned()),
-                                    ],
-                                    context: Some(
-                                        "Escalated automatically after failing to start."
-                                            .to_owned(),
-                                    ),
-                                    kind: Some("do".to_owned()),
-                                    ..super::AskInput::default()
-                                },
-                                opensecond_core::task::Who::Assistant,
-                            )
-                            .await
-                        {
-                            tracing::warn!(%err, task = task.id.get(), "failed surfacing start failure in Needs You");
-                        }
-                        self.emit_task_live_snapshot(task.id).await;
-                        acted += 1;
-                    }
-                }
+            );
+            if self
+                .apply_start_deadline_action(task, action, main_key, ny_key)
+                .await?
+            {
+                acted += 1;
             }
         }
         Ok(acted)
+    }
+
+    async fn apply_start_deadline_action(
+        &self,
+        task: &Task,
+        action: opensecond_core::task::lifecycle::StartDeadlineAction,
+        main_key: String,
+        ny_key: String,
+    ) -> Result<bool, TaskError> {
+        use opensecond_core::task::ask::OptionIn;
+        use opensecond_core::task::lifecycle::StartDeadlineAction;
+        match action {
+            StartDeadlineAction::NoAction => Ok(false),
+            StartDeadlineAction::EscalateToMainAndFail { cause } => {
+                let msg = format!(
+                    "{} \"{}\" failed to start: {}",
+                    task.key(),
+                    task.title,
+                    cause.message()
+                );
+                if !self
+                    .tell_in_as(
+                        opensecond_core::RoomId::MAIN,
+                        START_DEADLINE_KIND,
+                        msg,
+                        Some(main_key),
+                        false,
+                    )
+                    .await?
+                {
+                    return Ok(false);
+                }
+                self.workers.record_failure(task.id, cause.clone());
+                if let Err(err) = self
+                    .note(
+                        task.id,
+                        opensecond_core::task::Who::Assistant,
+                        &format!("Start failure: {}", cause.message()),
+                        false,
+                    )
+                    .await
+                {
+                    tracing::warn!(%err, task = task.id.get(), "failed recording start failure note");
+                }
+                self.emit_task_live_snapshot(task.id).await;
+                Ok(true)
+            }
+            StartDeadlineAction::SurfaceInNeedsYou { cause } => {
+                let recorded = self
+                    .tell_in_as(
+                        opensecond_core::RoomId::MAIN,
+                        START_DEADLINE_KIND,
+                        format!("Surfaced {} in Needs You: {}", task.key(), cause.message()),
+                        Some(ny_key),
+                        true,
+                    )
+                    .await?;
+                if !recorded {
+                    return Ok(false);
+                }
+                self.workers.record_failure(task.id, cause.clone());
+                if let Err(err) = self
+                    .ask(
+                        task.id,
+                        super::AskInput {
+                            action: Some(format!("Fix start failure on {}", task.key())),
+                            question: cause.message(),
+                            options: vec![
+                                OptionIn::Plain("Retry now".to_owned()),
+                                OptionIn::Plain("Cancel task".to_owned()),
+                            ],
+                            context: Some(
+                                "Escalated automatically after failing to start.".to_owned(),
+                            ),
+                            kind: Some("do".to_owned()),
+                            ..super::AskInput::default()
+                        },
+                        opensecond_core::task::Who::Assistant,
+                    )
+                    .await
+                {
+                    tracing::warn!(%err, task = task.id.get(), "failed surfacing start failure in Needs You");
+                }
+                self.emit_task_live_snapshot(task.id).await;
+                Ok(true)
+            }
+        }
     }
 
     /// Periodic background loop running [`Self::sweep_start_deadlines`] until `stop` cancels.

@@ -108,11 +108,90 @@ fn is_issue_parked(issue: &Issue, now: Timestamp) -> bool {
     trimmed.get(..10).unwrap_or(trimmed) > today_day
 }
 
+struct BoundedFlags {
+    has_pending_approval: bool,
+    room_busy: bool,
+    has_tool_step: bool,
+}
+
+fn issue_execution_policy(issue: &Issue) -> rule::ExecutionPolicy {
+    let run = issue.live.as_ref().and_then(|l| l.run.as_ref());
+    if run.is_some_and(|r| r.worker) {
+        rule::ExecutionPolicy::Guarded
+    } else if run.and_then(|r| r.session.as_ref()).is_some_and(|s| {
+        s.as_ref()
+            .starts_with(opensecond_core::task::wire::RUNNER_SESSION_PREFIX)
+    }) {
+        rule::ExecutionPolicy::Coding
+    } else if issue.owner == ASSISTANT {
+        rule::ExecutionPolicy::Guarded
+    } else {
+        rule::ExecutionPolicy::Direct
+    }
+}
+
+fn bounded_task_input<'a>(
+    room: &Room,
+    issue: &'a Issue,
+    agent_id: Option<&'a str>,
+    flags: &BoundedFlags,
+    replies: u32,
+    now: Timestamp,
+) -> TaskProjectionInput<'a> {
+    let live = issue.live.as_ref();
+    let run = live.and_then(|l| l.run.as_ref());
+    let plan = issue.plan.as_ref().map(|p| (p.done, p.total));
+    let waiting_children = issue
+        .sub
+        .as_ref()
+        .map_or_default(|s| s.waiting.iter().copied().map(task_from_api).collect());
+    let since = live
+        .and_then(|l| {
+            l.since
+                .as_ref()
+                .or_else(|| run.and_then(|r| r.started.as_ref()))
+        })
+        .and_then(instant);
+    TaskProjectionInput {
+        task_id: task_from_api(issue.id),
+        parent_task_id: issue.parent.map(task_from_api),
+        status: issue.status.as_str(),
+        live_state: live.map(|l| l.state.as_str()),
+        archived: room.archived_at.is_some() || issue.section == Some(TaskState::Archived),
+        parked: is_issue_parked(issue, now),
+        has_pending_approval: flags.has_pending_approval,
+        room_busy: flags.room_busy,
+        has_tool_step: flags.has_tool_step,
+        assistant: issue.owner == ASSISTANT,
+        agent_id,
+        plan,
+        plan_step: issue
+            .plan
+            .as_ref()
+            .and_then(|p| p.current.as_ref())
+            .map(|c| c.title.as_str()),
+        doing: live.and_then(|l| l.doing.as_deref()),
+        runner: live.and_then(|l| l.runner.as_deref()),
+        has_watch: live.is_some_and(|l| l.watch.is_some()),
+        has_run: run.is_some(),
+        active_runner: is_issue_active_runner(issue),
+        policy: Some(issue_execution_policy(issue)),
+        place: run.and_then(|r| r.place.as_deref()),
+        action: issue.action.as_deref(),
+        decision_question: issue.decision.as_ref().map(|d| d.question.as_str()),
+        last: issue.last.as_deref(),
+        replies: Some(replies),
+        waiting_children,
+        done_at: issue.done_at.as_ref().and_then(instant),
+        since,
+        updated: instant(&issue.updated).unwrap_or(room.created_at),
+    }
+}
+
 /// Projects a bounded Thread room (with optional Work facet and/or execution lease) into one
 /// canonical [`LiveWorkProjection`] using `opensecond-supervise`.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "combines bounded room, optional work/session facets, live state, and supervision tree"
 )]
 pub(crate) fn project_bounded_thread(
@@ -130,70 +209,12 @@ pub(crate) fn project_bounded_thread(
     now: Timestamp,
 ) -> LiveWorkProjection {
     let agent_id = issue.and_then(|i| resolve_agent_id(i.agent.as_deref(), name_to_id));
-    let task_input = issue.map(|i| {
-        let live = i.live.as_ref();
-        let run = live.and_then(|l| l.run.as_ref());
-        let plan = i.plan.as_ref().map(|p| (p.done, p.total));
-        let has_run = run.is_some();
-        let active_runner = is_issue_active_runner(i);
-        let waiting_children = i
-            .sub
-            .as_ref()
-            .map_or_default(|s| s.waiting.iter().copied().map(task_from_api).collect());
-        let policy = if run.is_some_and(|r| r.worker) {
-            Some(rule::ExecutionPolicy::Guarded)
-        } else if run.and_then(|r| r.session.as_ref()).is_some_and(|s| {
-            s.as_ref()
-                .starts_with(opensecond_core::task::wire::RUNNER_SESSION_PREFIX)
-        }) {
-            Some(rule::ExecutionPolicy::Coding)
-        } else if i.owner == ASSISTANT {
-            Some(rule::ExecutionPolicy::Guarded)
-        } else {
-            Some(rule::ExecutionPolicy::Direct)
-        };
-        let since = live
-            .and_then(|l| {
-                l.since
-                    .as_ref()
-                    .or_else(|| run.and_then(|r| r.started.as_ref()))
-            })
-            .and_then(instant);
-        TaskProjectionInput {
-            task_id: task_from_api(i.id),
-            parent_task_id: i.parent.map(task_from_api),
-            status: i.status.as_str(),
-            live_state: live.map(|l| l.state.as_str()),
-            archived: room.archived_at.is_some() || i.section == Some(TaskState::Archived),
-            parked: is_issue_parked(i, now),
-            has_pending_approval,
-            room_busy,
-            has_tool_step,
-            assistant: i.owner == ASSISTANT,
-            agent_id,
-            plan,
-            plan_step: i
-                .plan
-                .as_ref()
-                .and_then(|p| p.current.as_ref())
-                .map(|c| c.title.as_str()),
-            doing: live.and_then(|l| l.doing.as_deref()),
-            runner: live.and_then(|l| l.runner.as_deref()),
-            has_watch: live.is_some_and(|l| l.watch.is_some()),
-            has_run,
-            active_runner,
-            policy,
-            place: run.and_then(|r| r.place.as_deref()),
-            action: i.action.as_deref(),
-            decision_question: i.decision.as_ref().map(|d| d.question.as_str()),
-            last: i.last.as_deref(),
-            replies: Some(replies),
-            waiting_children,
-            done_at: i.done_at.as_ref().and_then(instant),
-            since,
-            updated: instant(&i.updated).unwrap_or(room.created_at),
-        }
-    });
+    let flags = BoundedFlags {
+        has_pending_approval,
+        room_busy,
+        has_tool_step,
+    };
+    let task_input = issue.map(|i| bounded_task_input(room, i, agent_id, &flags, replies, now));
     let session_input = session.map(|s| SessionProjectionInput {
         session_id: s.id.as_ref(),
         status: s.status.as_str(),

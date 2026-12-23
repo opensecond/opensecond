@@ -433,10 +433,6 @@ impl ComputeService {
     ///
     /// [`ComputeError::NotFound`], [`ComputeError::Invalid`], [`ComputeError::SpaceComputeDenied`],
     /// or [`ComputeError::Database`].
-    #[expect(
-        clippy::too_many_lines,
-        reason = "validates grants, profiles, and persists space compute config atomically"
-    )]
     pub async fn set_space_compute(
         &self,
         space_id: SpaceId,
@@ -449,15 +445,64 @@ impl ComputeService {
             )));
         }
 
+        let grants = self.validate_space_grants(space_id, &write.grants).await?;
+        let default_chat_policy = write
+            .default_chat_policy_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(chat_policy_id) = default_chat_policy
+            && self
+                .parts
+                .db
+                .compute()
+                .get_policy(chat_policy_id)
+                .await?
+                .is_none()
+        {
+            return Err(ComputeError::NotFound(format!(
+                "Compute policy `{chat_policy_id}` was not found."
+            )));
+        }
+        let worker_policies = self
+            .validate_worker_policies(&write.worker_policies)
+            .await?;
+
+        let saved = self
+            .parts
+            .db
+            .compute()
+            .set_space_config(
+                space_id,
+                default_chat_policy,
+                &worker_policies,
+                &grants,
+                true,
+                self.parts.clock.now(),
+            )
+            .await?;
+        let stored_grants = self.parts.db.compute().list_space_grants(space_id).await?;
+        Ok(convert::space_config_to_api(
+            space_id,
+            Some(&saved),
+            &stored_grants,
+        ))
+    }
+
+    async fn validate_space_grants(
+        &self,
+        space_id: SpaceId,
+        raw_grants: &[opensecond_api::compute::SpaceComputeGrantDto],
+    ) -> Result<Vec<SpaceComputeGrant>, ComputeError> {
         let inventory = self.collect_inventory().await?;
         let bindings = self.parts.db.connections().bindings().await?;
         let access = SpaceAccess::new().map_err(|e| ComputeError::Invalid(e.to_string()))?;
         let (tuples, bound) =
             SpaceAccess::hydrate(&bindings).map_err(|e| ComputeError::Invalid(e.to_string()))?;
 
-        let mut grants = Vec::with_capacity(write.grants.len());
+        let mut grants = Vec::with_capacity(raw_grants.len());
         let mut seen = BTreeSet::new();
-        for g in &write.grants {
+        for g in raw_grants {
             let device = g.device.trim();
             let instance_id = g.instance_id.trim();
             if has_wildcard(device)
@@ -501,27 +546,15 @@ impl ComputeService {
                 });
             }
         }
+        Ok(grants)
+    }
 
-        if let Some(chat_policy_id) = write
-            .default_chat_policy_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            && self
-                .parts
-                .db
-                .compute()
-                .get_policy(chat_policy_id)
-                .await?
-                .is_none()
-        {
-            return Err(ComputeError::NotFound(format!(
-                "Compute policy `{chat_policy_id}` was not found."
-            )));
-        }
-
+    async fn validate_worker_policies(
+        &self,
+        raw: &BTreeMap<opensecond_api::compute::WorkerProfileDto, String>,
+    ) -> Result<BTreeMap<WorkerProfile, String>, ComputeError> {
         let mut worker_policies = BTreeMap::new();
-        for (profile, policy_id) in &write.worker_policies {
+        for (profile, policy_id) in raw {
             let trimmed = policy_id.trim();
             if trimmed.is_empty() {
                 return Err(ComputeError::Invalid(
@@ -535,30 +568,7 @@ impl ComputeService {
             }
             worker_policies.insert(convert::profile_from_api(*profile), trimmed.to_owned());
         }
-
-        let saved = self
-            .parts
-            .db
-            .compute()
-            .set_space_config(
-                space_id,
-                write
-                    .default_chat_policy_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty()),
-                &worker_policies,
-                &grants,
-                true,
-                self.parts.clock.now(),
-            )
-            .await?;
-        let stored_grants = self.parts.db.compute().list_space_grants(space_id).await?;
-        Ok(convert::space_config_to_api(
-            space_id,
-            Some(&saved),
-            &stored_grants,
-        ))
+        Ok(worker_policies)
     }
 
     /// Reads an agent's persistent Brain compute binding (`GET /api/agents/{id}/brain`).

@@ -785,54 +785,16 @@ impl RoomsService {
             .await;
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "validates name, description, project, Space isolation, target, and archive atomically before writing"
-    )]
     async fn apply_update(
         &self,
         before: Room,
         patch: RoomPatch,
     ) -> Result<ManagedRoom, RoomManageError> {
         self.guard_update(&before, &patch).await?;
-
-        if patch.name.is_none()
-            && matches!(patch.description, DescriptionUpdate::Keep)
-            && matches!(patch.project, ProjectUpdate::Keep)
-            && patch.space_id.is_none()
-            && matches!(patch.target, RoomTargetPatch::Keep)
-            && patch.archived.is_none()
-        {
-            return Err(RoomManageError::Refused(
-                "Specify at least one field to update (name, description, spaceId, project_id, \
-                 project, machine, cwd, worktree, or archived)."
-                    .to_owned(),
-            ));
-        }
+        validate_nonempty_patch(&patch)?;
 
         let next_name = patch.name.as_deref().map(validate_room_name).transpose()?;
-        let next_description = match &patch.description {
-            DescriptionUpdate::Keep => None,
-            DescriptionUpdate::Clear => {
-                if self.cards.is_none() {
-                    return Err(RoomManageError::Refused(
-                        "Room description storage is unavailable.".to_owned(),
-                    ));
-                }
-                Some(None)
-            }
-            DescriptionUpdate::Set(raw) => {
-                if self.cards.is_none() {
-                    return Err(RoomManageError::Refused(
-                        "Room description storage is unavailable.".to_owned(),
-                    ));
-                }
-                let masked = mask_secrets(raw, &[], None);
-                let validated = validate_card(&masked)
-                    .map_err(|err| RoomManageError::Refused(err.to_string()))?;
-                Some(Some(validated))
-            }
-        };
+        let next_description = self.resolve_description_patch(&patch.description)?;
         let (project_patch, resolved_project) = match &patch.project {
             ProjectUpdate::Keep => (None, None),
             ProjectUpdate::Clear => (Some(None), None),
@@ -865,20 +827,9 @@ impl RoomsService {
             )
             .await?;
 
-        let description_changed = match (next_description, &self.cards) {
-            (Some(Some(body)), Some(cards)) => {
-                let existing = cards.get(updated.id).await?.map(|c| c.body);
-                if existing.as_deref() == Some(body.as_str()) {
-                    false
-                } else {
-                    cards.set(updated.id, &body, "person", now).await?;
-                    true
-                }
-            }
-            (Some(None), Some(cards)) => cards.clear(updated.id).await?,
-            _ => false,
-        };
-
+        let description_changed = self
+            .apply_description_patch(updated.id, next_description, now)
+            .await?;
         let target_applied = if let Some(target) = &next_target {
             let Some(targets) = self.targets.get() else {
                 return Err(RoomManageError::Refused(
@@ -899,21 +850,13 @@ impl RoomsService {
             false
         };
 
-        let kind = if !was_archived && updated.is_archived() {
-            Some(RoomsChangeKind::Archived)
-        } else if was_archived && !updated.is_archived() {
-            Some(RoomsChangeKind::Restored)
-        } else if updated.name != before.name
-            || updated.project != before.project
-            || space_changed
-            || description_changed
-            || target_applied
-        {
-            Some(RoomsChangeKind::Updated)
-        } else {
-            None
-        };
-        if let Some(kind) = kind {
+        if let Some(kind) = classify_room_update_kind(
+            &before,
+            &updated,
+            space_changed,
+            description_changed,
+            target_applied,
+        ) {
             self.emit_event(&updated, kind, now).await;
         }
 
@@ -924,6 +867,55 @@ impl RoomsService {
         let saved_target = self.saved_target(updated.id).await?;
         self.build_managed(updated, project_name, saved_target, false)
             .await
+    }
+
+    fn resolve_description_patch(
+        &self,
+        description: &DescriptionUpdate,
+    ) -> Result<DescriptionPatch, RoomManageError> {
+        match description {
+            DescriptionUpdate::Keep => Ok(DescriptionPatch::Keep),
+            DescriptionUpdate::Clear => {
+                if self.cards.is_none() {
+                    return Err(RoomManageError::Refused(
+                        "Room description storage is unavailable.".to_owned(),
+                    ));
+                }
+                Ok(DescriptionPatch::Clear)
+            }
+            DescriptionUpdate::Set(raw) => {
+                if self.cards.is_none() {
+                    return Err(RoomManageError::Refused(
+                        "Room description storage is unavailable.".to_owned(),
+                    ));
+                }
+                let masked = mask_secrets(raw, &[], None);
+                let validated = validate_card(&masked)
+                    .map_err(|err| RoomManageError::Refused(err.to_string()))?;
+                Ok(DescriptionPatch::Set(validated))
+            }
+        }
+    }
+
+    async fn apply_description_patch(
+        &self,
+        room_id: RoomId,
+        next_description: DescriptionPatch,
+        now: Timestamp,
+    ) -> Result<bool, RoomManageError> {
+        match (next_description, &self.cards) {
+            (DescriptionPatch::Set(body), Some(cards)) => {
+                let existing = cards.get(room_id).await?.map(|c| c.body);
+                if existing.as_deref() == Some(body.as_str()) {
+                    Ok(false)
+                } else {
+                    cards.set(room_id, &body, "person", now).await?;
+                    Ok(true)
+                }
+            }
+            (DescriptionPatch::Clear, Some(cards)) => Ok(cards.clear(room_id).await?),
+            _ => Ok(false),
+        }
     }
 
     /// Archives an owner room and broadcasts a [`RoomsChangeKind::Archived`] SSE event.
@@ -1592,4 +1584,51 @@ fn pick_room<'a>(rooms: &'a [Room], raw_key: &str, key: &str) -> Option<&'a Room
         }
     }
     None
+}
+
+enum DescriptionPatch {
+    Keep,
+    Clear,
+    Set(String),
+}
+
+fn validate_nonempty_patch(patch: &RoomPatch) -> Result<(), RoomManageError> {
+    if patch.name.is_none()
+        && matches!(patch.description, DescriptionUpdate::Keep)
+        && matches!(patch.project, ProjectUpdate::Keep)
+        && patch.space_id.is_none()
+        && matches!(patch.target, RoomTargetPatch::Keep)
+        && patch.archived.is_none()
+    {
+        return Err(RoomManageError::Refused(
+            "Specify at least one field to update (name, description, spaceId, project_id, \
+             project, machine, cwd, worktree, or archived)."
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn classify_room_update_kind(
+    before: &Room,
+    updated: &Room,
+    space_changed: bool,
+    description_changed: bool,
+    target_applied: bool,
+) -> Option<RoomsChangeKind> {
+    let was_archived = before.is_archived();
+    if !was_archived && updated.is_archived() {
+        Some(RoomsChangeKind::Archived)
+    } else if was_archived && !updated.is_archived() {
+        Some(RoomsChangeKind::Restored)
+    } else if updated.name != before.name
+        || updated.project != before.project
+        || space_changed
+        || description_changed
+        || target_applied
+    {
+        Some(RoomsChangeKind::Updated)
+    } else {
+        None
+    }
 }

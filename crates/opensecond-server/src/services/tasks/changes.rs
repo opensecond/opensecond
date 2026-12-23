@@ -88,6 +88,12 @@ impl Default for QuickAdd {
     }
 }
 
+enum DecideByNote {
+    Unchanged,
+    Cleared,
+    Set,
+}
+
 impl TaskService {
     /// The person's tick on a step: done (the assistant hears it, to line up what's next), or
     /// back to to do.
@@ -414,10 +420,6 @@ impl TaskService {
     /// # Errors
     ///
     /// [`TaskError::Refused`] for a bad day or a change the rules refuse.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "each field of the app's change, in the order the app sends them"
-    )]
     pub async fn task_set(&self, set: &api::settings::TaskChange) -> Result<(), TaskError> {
         let id = TaskId::new(set.id.get());
         let mut change = TaskChange::default();
@@ -462,6 +464,36 @@ impl TaskService {
         )
         .await?;
         let task = self.update(id, change, Who::Person, None).await?;
+        let decide_by_note = match decide_by {
+            None => DecideByNote::Unchanged,
+            Some(Some(d)) if !d.is_empty() => DecideByNote::Set,
+            Some(_) => DecideByNote::Cleared,
+        };
+        self.record_task_set_notes(&task, model, decide_by_note, set.ultra, body)
+            .await?;
+        if task.owner == Owner::Assistant
+            && task.status == Status::Todo
+            && !task.tracked
+            && !task.finding
+            && task.parked_until.is_none()
+            && task.body.as_deref().is_some_and(|b| !b.trim().is_empty())
+            && (set.body.is_some() || set.owner.is_some())
+        {
+            let _ = self.workers.kickoff(task.id).await;
+        }
+        self.emit_task_live_snapshot(id).await;
+        Ok(())
+    }
+
+    async fn record_task_set_notes(
+        &self,
+        task: &Task,
+        model: Option<&str>,
+        decide_by: DecideByNote,
+        ultra: Option<bool>,
+        body: Option<&str>,
+    ) -> Result<(), TaskError> {
+        let id = task.id;
         if let Some(model) = model {
             let line = if model.is_empty() {
                 "Runs on the tasks' default model".to_owned()
@@ -470,19 +502,23 @@ impl TaskService {
             };
             self.note(id, Who::Person, &line, false).await?;
         }
-        if let Some(decide_by) = decide_by {
-            let line = match decide_by.filter(|d| !d.is_empty()) {
-                Some(_) => format!(
+        match decide_by {
+            DecideByNote::Unchanged => {}
+            DecideByNote::Set => {
+                let line = format!(
                     "Decide by {}",
                     task.decide_by
                         .map_or_else(|| "null".to_owned(), |d| d.to_string())
-                ),
-                None => "No decide-by date".to_owned(),
-            };
-            self.note(id, Who::Person, &line, false).await?;
+                );
+                self.note(id, Who::Person, &line, false).await?;
+            }
+            DecideByNote::Cleared => {
+                self.note(id, Who::Person, "No decide-by date", false)
+                    .await?;
+            }
         }
-        if let Some(ultra) = set.ultra {
-            self.ultra_set(&task, ultra).await?;
+        if let Some(ultra) = ultra {
+            self.ultra_set(task, ultra).await?;
         }
         if let Some(body) = body {
             self.note(id, Who::Person, "Changed the description", false)
@@ -502,7 +538,7 @@ impl TaskService {
                 )
             };
             self.tell_about(
-                &task,
+                task,
                 "plan",
                 said,
                 "has a new description from the owner",
@@ -510,17 +546,6 @@ impl TaskService {
             )
             .await?;
         }
-        if task.owner == Owner::Assistant
-            && task.status == Status::Todo
-            && !task.tracked
-            && !task.finding
-            && task.parked_until.is_none()
-            && task.body.as_deref().is_some_and(|b| !b.trim().is_empty())
-            && (set.body.is_some() || set.owner.is_some())
-        {
-            let _ = self.workers.kickoff(task.id).await;
-        }
-        self.emit_task_live_snapshot(id).await;
         Ok(())
     }
 
@@ -788,7 +813,6 @@ impl TaskService {
     ///
     /// [`TaskError::Refused`] for a scan that is a finding, an id that isn't one of its
     /// findings, or a new finding without a title.
-    #[expect(clippy::too_many_lines, reason = "each finding's three cases, in turn")]
     pub async fn file_findings(
         &self,
         scan: TaskId,
@@ -814,106 +838,141 @@ impl TaskService {
             }
             .cloned();
             let Some(k) = k else {
-                if let Some(id) = f.id {
-                    return Err(TaskError::refused(format!(
-                        "{} isn't a finding of {}",
-                        id.key(),
-                        scan.key()
-                    )));
-                }
-                let title =
-                    title.ok_or_else(|| TaskError::refused("a new finding needs a title"))?;
-                let made = self
-                    .tasks
-                    .create(
-                        NewTask {
-                            title: title.to_owned(),
-                            body: f.body.clone(),
-                            parent: Some(scan),
-                            finding: true,
-                            landed: Some(f.landed.unwrap_or(Landed::Unchecked)),
-                            fixed_by: f.fixed_by,
-                            ..NewTask::default()
-                        },
-                        by,
-                        self.now(),
-                    )
-                    .await?;
-                said.push(format!(
-                    "{} filed ({})",
-                    made.key(),
-                    made.landed.unwrap_or(Landed::Unchecked).words()
-                ));
+                let (made, note) = self.file_new_finding(scan, &f, title, by).await?;
+                said.push(note);
                 known.push(made);
                 continue;
             };
             if let Some(of) = f.duplicate_of {
-                let other = self.tasks.get(of).await?;
-                if of == k.id || !other.is_some_and(|o| o.finding) {
-                    return Err(TaskError::refused(format!(
-                        "duplicate_of: {} isn't another finding",
-                        of.key()
-                    )));
+                if let Some(note) = self.mark_finding_duplicate(&k, &f, of, by).await? {
+                    said.push(note);
                 }
-                if k.status == Status::Canceled {
-                    continue;
-                }
-                let body = f
-                    .body
-                    .clone()
-                    .unwrap_or_else(|| format!("duplicate of {}", of.key()));
-                self.update(
-                    k.id,
-                    TaskChange {
-                        landed: Some(Landed::Superseded),
-                        body: Some(Some(body)),
-                        status: Some(Status::Canceled),
-                        ..TaskChange::default()
-                    },
-                    by,
-                    Some(&format!("Put away: a duplicate of {}", of.key())),
-                )
-                .await?;
-                said.push(format!(
-                    "{} put away (a duplicate of {})",
-                    k.key(),
-                    of.key()
-                ));
                 continue;
             }
-            let mut change = TaskChange::default();
-            if let Some(landed) = f.landed.filter(|l| Some(*l) != k.landed) {
-                change.landed = Some(landed);
+            if let Some(note) = self.update_existing_finding(&k, &f, title, by).await? {
+                said.push(note);
             }
-            if f.fixed_by_given && f.fixed_by != k.fixed_by {
-                change.fixed_by = Some(f.fixed_by);
-            }
-            if let Some(body) = f.body.as_deref().filter(|b| !b.trim().is_empty())
-                && body.trim() != k.body.as_deref().unwrap_or_default().trim()
-            {
-                change.body = Some(Some(body.to_owned()));
-            }
-            if let (Some(title), Some(_)) = (title, f.id)
-                && title != k.title
-            {
-                change.title = Some(title.to_owned());
-            }
-            if change.is_empty() {
-                continue;
-            }
-            let landed = change.landed.is_some();
-            let updated = self.update(k.id, change, by, None).await?;
-            said.push(format!(
-                "{} {}",
-                updated.key(),
-                if landed {
-                    updated.landed.unwrap_or(Landed::Unchecked).words()
-                } else {
-                    "updated"
-                }
-            ));
         }
         Ok(said)
+    }
+
+    async fn file_new_finding(
+        &self,
+        scan: TaskId,
+        f: &FindingIn,
+        title: Option<&str>,
+        by: Who,
+    ) -> Result<(Task, String), TaskError> {
+        if let Some(id) = f.id {
+            return Err(TaskError::refused(format!(
+                "{} isn't a finding of {}",
+                id.key(),
+                scan.key()
+            )));
+        }
+        let title = title.ok_or_else(|| TaskError::refused("a new finding needs a title"))?;
+        let made = self
+            .tasks
+            .create(
+                NewTask {
+                    title: title.to_owned(),
+                    body: f.body.clone(),
+                    parent: Some(scan),
+                    finding: true,
+                    landed: Some(f.landed.unwrap_or(Landed::Unchecked)),
+                    fixed_by: f.fixed_by,
+                    ..NewTask::default()
+                },
+                by,
+                self.now(),
+            )
+            .await?;
+        let note = format!(
+            "{} filed ({})",
+            made.key(),
+            made.landed.unwrap_or(Landed::Unchecked).words()
+        );
+        Ok((made, note))
+    }
+
+    async fn mark_finding_duplicate(
+        &self,
+        k: &Task,
+        f: &FindingIn,
+        of: TaskId,
+        by: Who,
+    ) -> Result<Option<String>, TaskError> {
+        let other = self.tasks.get(of).await?;
+        if of == k.id || !other.is_some_and(|o| o.finding) {
+            return Err(TaskError::refused(format!(
+                "duplicate_of: {} isn't another finding",
+                of.key()
+            )));
+        }
+        if k.status == Status::Canceled {
+            return Ok(None);
+        }
+        let body = f
+            .body
+            .clone()
+            .unwrap_or_else(|| format!("duplicate of {}", of.key()));
+        self.update(
+            k.id,
+            TaskChange {
+                landed: Some(Landed::Superseded),
+                body: Some(Some(body)),
+                status: Some(Status::Canceled),
+                ..TaskChange::default()
+            },
+            by,
+            Some(&format!("Put away: a duplicate of {}", of.key())),
+        )
+        .await?;
+        Ok(Some(format!(
+            "{} put away (a duplicate of {})",
+            k.key(),
+            of.key()
+        )))
+    }
+
+    async fn update_existing_finding(
+        &self,
+        k: &Task,
+        f: &FindingIn,
+        title: Option<&str>,
+        by: Who,
+    ) -> Result<Option<String>, TaskError> {
+        let mut change = TaskChange::default();
+        if let Some(landed) = f.landed.filter(|l| Some(*l) != k.landed) {
+            change.landed = Some(landed);
+        }
+        if f.fixed_by_given && f.fixed_by != k.fixed_by {
+            change.fixed_by = Some(f.fixed_by);
+        }
+        if let Some(body) = f.body.as_deref().filter(|b| !b.trim().is_empty())
+            && body.trim() != k.body.as_deref().unwrap_or_default().trim()
+        {
+            change.body = Some(Some(body.to_owned()));
+        }
+        if let (Some(title), Some(_)) = (title, f.id)
+            && title != k.title
+        {
+            change.title = Some(title.to_owned());
+        }
+        if change.is_empty() {
+            return Ok(None);
+        }
+        let landed = change.landed.is_some();
+        let updated = self.update(k.id, change, by, None).await?;
+        Ok(Some(format!(
+            "{} {}",
+            updated.key(),
+            if landed {
+                updated.landed.unwrap_or(Landed::Unchecked).words()
+            } else {
+                "updated"
+            }
+        )))
     }
 
     /// Keeps many subtasks of one parent in step at once: each found by id or by title (made

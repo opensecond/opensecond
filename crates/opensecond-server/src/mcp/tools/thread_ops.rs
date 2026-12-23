@@ -382,10 +382,6 @@ impl Tool for ThreadOpen {
          Returns thread_id and handle (thread-<id>)."
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "atomic Thread creation, Work facet setup, and optional worker or runner launch"
-    )]
     async fn call(&self, ctx: &ToolContext, a: ThreadOpenArgs) -> Result<ToolOutput, ToolError> {
         let tasks = ctx.app.tasks();
         let owner = Owner::from(a.owner.unwrap_or(OwnerArg::Assistant));
@@ -395,128 +391,9 @@ impl Tool for ThreadOpen {
         };
         let (thread_room, task_id, parent_room, title) =
             if let Some(anchor_id) = a.anchor_message_id.and_then(whole) {
-                let branched = ctx
-                    .app
-                    .task_threads()
-                    .branch_message(
-                        MessageId::new(anchor_id),
-                        BranchTaskRequest {
-                            title: Some(a.title.clone()),
-                            brief: a.brief.clone(),
-                            model: a.model.clone(),
-                            target: None,
-                            start: false,
-                        },
-                    )
-                    .await
-                    .map_err(|error| ToolError::refused(error.to_string()))?;
-                let tid = TaskId::new(branched.task.get());
-                let rid = RoomId::new(branched.room.get());
-                let mut patch_change = TaskChange::default();
-                if a.owner.is_some() {
-                    patch_change.owner = Some(owner);
-                }
-                if let Some(due) = days(a.deadline.as_deref())? {
-                    patch_change.due = Some(Some(due));
-                }
-                if let Some(hard) = a.hard {
-                    patch_change.hard = Some(hard);
-                }
-                if let Some(size) = a.size {
-                    patch_change.size = Some(Some(Size::from(size)));
-                }
-                if let Some(goal) = a.goal {
-                    patch_change.goal = Some(goal.and_then(whole).map(GoalId::new));
-                }
-                if let Some(today) = a.today {
-                    patch_change.today = Some(today);
-                }
-                if let Some(tracked) = a.tracked {
-                    patch_change.tracked = Some(tracked);
-                }
-                if a.progress.is_some() {
-                    patch_change.progress = a.progress;
-                }
-                if a.total.is_some() {
-                    patch_change.total = a.total;
-                }
-                if let Some(unit) = a.unit.clone() {
-                    patch_change.unit = Some(unit);
-                }
-                if let Some(parent) = parent_task {
-                    patch_change.parent = Some(Some(parent));
-                }
-                if let Some(ultra) = a.ultra {
-                    patch_change.ultra = Some(ultra);
-                }
-                if !patch_change.is_empty() {
-                    tasks
-                        .update(tid, patch_change, Who::Assistant, None)
-                        .await?;
-                }
-                (
-                    rid,
-                    tid,
-                    RoomId::new(branched.parent.get()),
-                    a.title.clone(),
-                )
+                branch_anchor_thread(ctx, &a, anchor_id, owner, parent_task).await?
             } else {
-                let place = tasks
-                    .place(a.space_id.and_then(whole), a.channel_id.and_then(whole))
-                    .await?;
-                let caller_space = tasks.space_of_room(ctx.room).await?;
-                let space = match place.space {
-                    Some(space) => Some(space),
-                    None if place.channel.is_none() && parent_task.is_none() => caller_space,
-                    None => None,
-                };
-                let target_room = if let Some(ch) = place.channel {
-                    Some(ch)
-                } else if place.space.is_none() || place.space == caller_space {
-                    Some(ctx.room)
-                } else {
-                    None
-                };
-                let made = tasks
-                    .create(
-                        NewTask {
-                            title: a.title.clone(),
-                            body: a.brief.clone(),
-                            owner: Some(owner),
-                            goal: a.goal.flatten().and_then(whole).map(GoalId::new),
-                            due: days(a.deadline.as_deref())?,
-                            today: a.today.unwrap_or(false),
-                            hard: a.hard.unwrap_or(false),
-                            size: a.size.map(Size::from),
-                            parent: parent_task,
-                            space,
-                            room: target_room,
-                            progress: a.progress,
-                            total: a.total,
-                            unit: a.unit.clone(),
-                            tracked: a.tracked.unwrap_or(false),
-                            ..NewTask::default()
-                        },
-                        Who::Assistant,
-                    )
-                    .await?;
-                if a.model.is_some() || a.ultra == Some(true) {
-                    tasks
-                        .update(
-                            made.id,
-                            TaskChange {
-                                model: a.model.clone().map(|m| Some(m).filter(|s| !s.is_empty())),
-                                ultra: a.ultra.filter(|u| *u),
-                                ..TaskChange::default()
-                            },
-                            Who::Assistant,
-                            None,
-                        )
-                        .await?;
-                }
-                let rid = tasks.scope_of(made.id).await?;
-                let parent = target_room.unwrap_or(RoomId::MAIN);
-                (rid, made.id, parent, made.title)
+                create_new_thread_row(ctx, &a, owner, parent_task).await?
             };
 
         if let Some(agent_raw) = a
@@ -544,114 +421,14 @@ impl Tool for ThreadOpen {
                 .await
                 .map_err(|e| ToolError::refused(e.to_string()))?;
         }
-        if a.budget_allocated_cents.is_some() || a.rollup_policy.is_some() {
-            let policy = match a.rollup_policy.as_deref() {
-                None => None,
-                Some(raw) => Some(
-                    opensecond_core::delegation::RollupPolicy::parse(raw).ok_or_else(|| {
-                        ToolError::refused(format!("invalid rollup_policy `{raw}`"))
-                    })?,
-                ),
-            };
-            ctx.app
-                .delegation()
-                .store()
-                .configure_thread_delegation(
-                    thread_room,
-                    a.budget_allocated_cents,
-                    policy,
-                    ctx.app.clock().now(),
-                )
-                .await
-                .map_err(ToolError::failed)?;
-        }
-
+        maybe_configure_thread_delegation(ctx, thread_room, &a).await?;
         if let Some(files) = a.files.as_deref()
             && !files.is_empty()
         {
             let _ = tasks.attach(task_id, files).await?;
         }
-
-        let mut session_id: Option<String> = None;
-        let mut runner_error: Option<String> = None;
-        if let Some(cwd) = a.cwd.as_deref().filter(|s| !s.trim().is_empty()) {
-            let prompt = a
-                .brief
-                .clone()
-                .filter(|b| !b.trim().is_empty())
-                .unwrap_or_else(|| title.clone());
-            let runner_args = ThreadStartArgs {
-                task_id: Some(task_id.get()),
-                parent: ctx.session.clone(),
-                title: title.clone(),
-                message: prompt.clone(),
-                machine: a.machine.clone(),
-                cwd: Some(cwd.to_owned()),
-                worktree: a.worktree.clone(),
-                account: a.account.clone(),
-                effort: a.effort.clone(),
-                model: a.model.clone(),
-                force: a.force,
-            };
-            match pick_thread_machine(ctx, &runner_args).await? {
-                Ok((machine, checked_cwd)) => {
-                    match resolve_thread_compute(
-                        ctx,
-                        &machine,
-                        task_id,
-                        runner_args.model,
-                        runner_args.account,
-                        runner_args.effort,
-                    )
-                    .await?
-                    {
-                        Ok(launch) => {
-                            let runners = ctx.app.runners();
-                            let mut meta = Map::new();
-                            meta.insert(
-                                opensecond_api::wire::session_meta::TASK.to_owned(),
-                                json!(task_id.get()),
-                            );
-                            let why: String = title.chars().take(80).collect();
-                            let ask_preview = opensecond_core::runner::asked(&prompt);
-                            let starting = runners.starting_for(task_id);
-                            let full_brief = brief_for(ctx, task_id, prompt).await;
-                            match runners
-                                .start_work(
-                                    WorkSession {
-                                        machine: machine.clone(),
-                                        cwd: checked_cwd,
-                                        project: None,
-                                        title: title.clone(),
-                                        message: full_brief,
-                                        account: launch.account,
-                                        model: launch.model,
-                                        effort: launch.effort,
-                                        worktree: worktree_of(a.worktree),
-                                        meta,
-                                        parent: ctx.session.clone(),
-                                        compute_directive: launch.compute_directive,
-                                    },
-                                    &why,
-                                )
-                                .await
-                            {
-                                Ok(opened) => {
-                                    link_now(ctx, task_id, &opened.id, &machine, &ask_preview)
-                                        .await?;
-                                    session_id = Some(opened.id);
-                                }
-                                Err(error) => runner_error = Some(error.to_string()),
-                            }
-                            drop(starting);
-                        }
-                        Err(why) => runner_error = Some(why),
-                    }
-                }
-                Err(why) => runner_error = Some(why),
-            }
-        }
-
+        let (session_id, runner_error) =
+            maybe_start_thread_runner(ctx, &a, task_id, &title).await?;
         let mut worker_started = false;
         let mut worker_note: Option<String> = None;
         if session_id.is_none()
@@ -666,7 +443,6 @@ impl Tool for ThreadOpen {
                 Err(other) => return Err(other.into()),
             }
         }
-
         let mut payload = json!({
             "thread_id": thread_room.get(),
             "handle": format!("thread-{}", thread_room.get()),
@@ -684,6 +460,257 @@ impl Tool for ThreadOpen {
             payload["worker_note"] = Value::String(note);
         }
         ToolOutput::json(&payload)
+    }
+}
+
+async fn branch_anchor_thread(
+    ctx: &ToolContext,
+    a: &ThreadOpenArgs,
+    anchor_id: i64,
+    owner: Owner,
+    parent_task: Option<TaskId>,
+) -> Result<(RoomId, TaskId, RoomId, String), ToolError> {
+    let tasks = ctx.app.tasks();
+    let branched = ctx
+        .app
+        .task_threads()
+        .branch_message(
+            MessageId::new(anchor_id),
+            BranchTaskRequest {
+                title: Some(a.title.clone()),
+                brief: a.brief.clone(),
+                model: a.model.clone(),
+                target: None,
+                start: false,
+            },
+        )
+        .await
+        .map_err(|error| ToolError::refused(error.to_string()))?;
+    let tid = TaskId::new(branched.task.get());
+    let rid = RoomId::new(branched.room.get());
+    let mut patch_change = TaskChange::default();
+    if a.owner.is_some() {
+        patch_change.owner = Some(owner);
+    }
+    if let Some(due) = days(a.deadline.as_deref())? {
+        patch_change.due = Some(Some(due));
+    }
+    if let Some(hard) = a.hard {
+        patch_change.hard = Some(hard);
+    }
+    if let Some(size) = a.size {
+        patch_change.size = Some(Some(Size::from(size)));
+    }
+    if let Some(goal) = a.goal {
+        patch_change.goal = Some(goal.and_then(whole).map(GoalId::new));
+    }
+    if let Some(today) = a.today {
+        patch_change.today = Some(today);
+    }
+    if let Some(tracked) = a.tracked {
+        patch_change.tracked = Some(tracked);
+    }
+    if a.progress.is_some() {
+        patch_change.progress = a.progress;
+    }
+    if a.total.is_some() {
+        patch_change.total = a.total;
+    }
+    if let Some(unit) = a.unit.clone() {
+        patch_change.unit = Some(unit);
+    }
+    if let Some(parent) = parent_task {
+        patch_change.parent = Some(Some(parent));
+    }
+    if let Some(ultra) = a.ultra {
+        patch_change.ultra = Some(ultra);
+    }
+    if !patch_change.is_empty() {
+        tasks
+            .update(tid, patch_change, Who::Assistant, None)
+            .await?;
+    }
+    Ok((
+        rid,
+        tid,
+        RoomId::new(branched.parent.get()),
+        a.title.clone(),
+    ))
+}
+
+async fn create_new_thread_row(
+    ctx: &ToolContext,
+    a: &ThreadOpenArgs,
+    owner: Owner,
+    parent_task: Option<TaskId>,
+) -> Result<(RoomId, TaskId, RoomId, String), ToolError> {
+    let tasks = ctx.app.tasks();
+    let place = tasks
+        .place(a.space_id.and_then(whole), a.channel_id.and_then(whole))
+        .await?;
+    let caller_space = tasks.space_of_room(ctx.room).await?;
+    let space = match place.space {
+        Some(space) => Some(space),
+        None if place.channel.is_none() && parent_task.is_none() => caller_space,
+        None => None,
+    };
+    let target_room = if let Some(ch) = place.channel {
+        Some(ch)
+    } else if place.space.is_none() || place.space == caller_space {
+        Some(ctx.room)
+    } else {
+        None
+    };
+    let made = tasks
+        .create(
+            NewTask {
+                title: a.title.clone(),
+                body: a.brief.clone(),
+                owner: Some(owner),
+                goal: a.goal.flatten().and_then(whole).map(GoalId::new),
+                due: days(a.deadline.as_deref())?,
+                today: a.today.unwrap_or(false),
+                hard: a.hard.unwrap_or(false),
+                size: a.size.map(Size::from),
+                parent: parent_task,
+                space,
+                room: target_room,
+                progress: a.progress,
+                total: a.total,
+                unit: a.unit.clone(),
+                tracked: a.tracked.unwrap_or(false),
+                ..NewTask::default()
+            },
+            Who::Assistant,
+        )
+        .await?;
+    if a.model.is_some() || a.ultra == Some(true) {
+        tasks
+            .update(
+                made.id,
+                TaskChange {
+                    model: a.model.clone().map(|m| Some(m).filter(|s| !s.is_empty())),
+                    ultra: a.ultra.filter(|u| *u),
+                    ..TaskChange::default()
+                },
+                Who::Assistant,
+                None,
+            )
+            .await?;
+    }
+    let rid = tasks.scope_of(made.id).await?;
+    let parent = target_room.unwrap_or(RoomId::MAIN);
+    Ok((rid, made.id, parent, made.title))
+}
+
+async fn maybe_configure_thread_delegation(
+    ctx: &ToolContext,
+    thread_room: RoomId,
+    a: &ThreadOpenArgs,
+) -> Result<(), ToolError> {
+    if a.budget_allocated_cents.is_none() && a.rollup_policy.is_none() {
+        return Ok(());
+    }
+    let policy = match a.rollup_policy.as_deref() {
+        None => None,
+        Some(raw) => Some(
+            opensecond_core::delegation::RollupPolicy::parse(raw)
+                .ok_or_else(|| ToolError::refused(format!("invalid rollup_policy `{raw}`")))?,
+        ),
+    };
+    ctx.app
+        .delegation()
+        .store()
+        .configure_thread_delegation(
+            thread_room,
+            a.budget_allocated_cents,
+            policy,
+            ctx.app.clock().now(),
+        )
+        .await
+        .map_err(ToolError::failed)
+}
+
+async fn maybe_start_thread_runner(
+    ctx: &ToolContext,
+    a: &ThreadOpenArgs,
+    task_id: TaskId,
+    title: &str,
+) -> Result<(Option<String>, Option<String>), ToolError> {
+    let Some(cwd) = a.cwd.as_deref().filter(|s| !s.trim().is_empty()) else {
+        return Ok((None, None));
+    };
+    let prompt = a
+        .brief
+        .clone()
+        .filter(|b| !b.trim().is_empty())
+        .unwrap_or_else(|| title.to_owned());
+    let runner_args = ThreadStartArgs {
+        task_id: Some(task_id.get()),
+        parent: ctx.session.clone(),
+        title: title.to_owned(),
+        message: prompt.clone(),
+        machine: a.machine.clone(),
+        cwd: Some(cwd.to_owned()),
+        worktree: a.worktree.clone(),
+        account: a.account.clone(),
+        effort: a.effort.clone(),
+        model: a.model.clone(),
+        force: a.force,
+    };
+    let (machine, checked_cwd) = match pick_thread_machine(ctx, &runner_args).await? {
+        Ok(picked) => picked,
+        Err(why) => return Ok((None, Some(why))),
+    };
+    let launch = match resolve_thread_compute(
+        ctx,
+        &machine,
+        task_id,
+        runner_args.model,
+        runner_args.account,
+        runner_args.effort,
+    )
+    .await?
+    {
+        Ok(launch) => launch,
+        Err(why) => return Ok((None, Some(why))),
+    };
+    let runners = ctx.app.runners();
+    let mut meta = Map::new();
+    meta.insert(
+        opensecond_api::wire::session_meta::TASK.to_owned(),
+        json!(task_id.get()),
+    );
+    let why: String = title.chars().take(80).collect();
+    let ask_preview = opensecond_core::runner::asked(&prompt);
+    let starting = runners.starting_for(task_id);
+    let full_brief = brief_for(ctx, task_id, prompt).await;
+    let res = runners
+        .start_work(
+            WorkSession {
+                machine: machine.clone(),
+                cwd: checked_cwd,
+                project: None,
+                title: title.to_owned(),
+                message: full_brief,
+                account: launch.account,
+                model: launch.model,
+                effort: launch.effort,
+                worktree: worktree_of(a.worktree.clone()),
+                meta,
+                parent: ctx.session.clone(),
+                compute_directive: launch.compute_directive,
+            },
+            &why,
+        )
+        .await;
+    drop(starting);
+    match res {
+        Ok(opened) => {
+            link_now(ctx, task_id, &opened.id, &machine, &ask_preview).await?;
+            Ok((Some(opened.id), None))
+        }
+        Err(error) => Ok((None, Some(error.to_string()))),
     }
 }
 
@@ -730,10 +757,6 @@ impl Tool for ThreadReply {
          worker. Omit `thread` inside a worker or runner session to reply to your own Thread."
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "routes replies between runner steering, worker wake, and direct Thread posts"
-    )]
     async fn call(&self, ctx: &ToolContext, a: ThreadReplyArgs) -> Result<ToolOutput, ToolError> {
         let (room_id, task_id) = resolve_thread(ctx, a.thread.as_ref(), true).await?;
         let tasks = ctx.app.tasks();
@@ -760,57 +783,18 @@ impl Tool for ThreadReply {
             };
         let should_steer = !from_self && a.steer != Some(false) && kind == LineKind::Checkpoint;
         if should_steer {
-            // 1. Prefer steering an active linked runner session.
-            let linked = tasks
-                .linked_sessions(task_id)
-                .await
-                .map_err(ToolError::failed)?;
-            for raw in linked.into_iter().rev() {
-                if let Ok(sid) = SessionId::parse(&raw)
-                    && let Some(thread) = ctx
-                        .app
-                        .runners()
-                        .session(sid.as_str())
-                        .await
-                        .map_err(ToolError::failed)?
-                    && !matches!(
-                        thread.status,
-                        opensecond_core::thread::ThreadStatus::Failed
-                            | opensecond_core::thread::ThreadStatus::Interrupted
-                    )
-                {
-                    let chat_files: Vec<opensecond_api::chat::ChatFile> = files
-                        .iter()
-                        .map(|(path, _)| opensecond_api::chat::ChatFile {
-                            kind: opensecond_api::chat::FileKind::File,
-                            name: std::path::Path::new(path)
-                                .file_name()
-                                .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned()),
-                            url: String::new(),
-                            path: Some(path.clone()),
-                        })
-                        .collect();
-                    ctx.app
-                        .runners()
-                        .send_turn(&thread.machine, &sid, &a.text, by::ASSISTANT, &chat_files)
-                        .await
-                        .map_err(|error| ToolError::refused(error.to_string()))?;
-                    let off = tasks
-                        .publish(
-                            task_id,
-                            who_of(ctx),
-                            &a.text,
-                            LineKind::Trace,
-                            &files,
-                            a.round_label.as_deref(),
-                        )
-                        .await?;
-                    return Ok(ToolOutput::text(format!(
-                        "Sent to thread-{room_id} (runner session {sid}).{off}"
-                    )));
-                }
+            if let Some(output) = try_steer_runner_session(
+                ctx,
+                task_id,
+                room_id,
+                &a.text,
+                &files,
+                a.round_label.as_deref(),
+            )
+            .await?
+            {
+                return Ok(output);
             }
-            // 2. Otherwise mirror checkpoint and wake an open worker-backed Thread.
             let off = tasks
                 .publish(
                     task_id,
@@ -842,6 +826,67 @@ impl Tool for ThreadReply {
             "Replied in thread-{room_id}.{off}"
         )))
     }
+}
+
+async fn try_steer_runner_session(
+    ctx: &ToolContext,
+    task_id: TaskId,
+    room_id: RoomId,
+    text: &str,
+    files: &[(String, Option<String>)],
+    round_label: Option<&str>,
+) -> Result<Option<ToolOutput>, ToolError> {
+    let tasks = ctx.app.tasks();
+    let linked = tasks
+        .linked_sessions(task_id)
+        .await
+        .map_err(ToolError::failed)?;
+    for raw in linked.into_iter().rev() {
+        if let Ok(sid) = SessionId::parse(&raw)
+            && let Some(thread) = ctx
+                .app
+                .runners()
+                .session(sid.as_str())
+                .await
+                .map_err(ToolError::failed)?
+            && !matches!(
+                thread.status,
+                opensecond_core::thread::ThreadStatus::Failed
+                    | opensecond_core::thread::ThreadStatus::Interrupted
+            )
+        {
+            let chat_files: Vec<opensecond_api::chat::ChatFile> = files
+                .iter()
+                .map(|(path, _)| opensecond_api::chat::ChatFile {
+                    kind: opensecond_api::chat::FileKind::File,
+                    name: std::path::Path::new(path)
+                        .file_name()
+                        .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned()),
+                    url: String::new(),
+                    path: Some(path.clone()),
+                })
+                .collect();
+            ctx.app
+                .runners()
+                .send_turn(&thread.machine, &sid, text, by::ASSISTANT, &chat_files)
+                .await
+                .map_err(|error| ToolError::refused(error.to_string()))?;
+            let off = tasks
+                .publish(
+                    task_id,
+                    who_of(ctx),
+                    text,
+                    LineKind::Trace,
+                    files,
+                    round_label,
+                )
+                .await?;
+            return Ok(Some(ToolOutput::text(format!(
+                "Sent to thread-{room_id} (runner session {sid}).{off}"
+            ))));
+        }
+    }
+    Ok(None)
 }
 
 /// Posts an interactive decision/approval card inline inside a Thread AND in Needs You.
@@ -1156,33 +1201,10 @@ impl Tool for ThreadUpdate {
          `thread` inside a worker or runner session to update your own Thread."
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "enforces worker scope, stops active runs, syncs progress/findings/unit, and finishes Threads"
-    )]
     async fn call(&self, ctx: &ToolContext, a: ThreadUpdateArgs) -> Result<ToolOutput, ToolError> {
         let (room_id, task_id) = resolve_thread(ctx, a.thread.as_ref(), true).await?;
         let mut notes: Vec<String> = Vec::new();
-
-        if ctx.worker.is_some()
-            && (a.owner.is_some()
-                || a.space_id.is_some()
-                || a.channel_id.is_some()
-                || a.parent_thread_id.is_some()
-                || a.today.is_some()
-                || a.goal.is_some()
-                || a.model.is_some()
-                || a.ultra.is_some()
-                || a.link_threads.is_some()
-                || a.link_tickets.is_some()
-                || a.link_chats.is_some()
-                || a.unlink.is_some())
-        {
-            return Err(ToolError::refused(
-                "Workers may not change ownership, placement, goals, models, or cross-thread links.",
-            ));
-        }
-
+        check_worker_update_scope(ctx, &a)?;
         if a.stop == Some(true) {
             let _ = ctx
                 .app
@@ -1192,98 +1214,14 @@ impl Tool for ThreadUpdate {
                 .map_err(|error| ToolError::refused(error.to_string()))?;
             notes.push("stopped".to_owned());
         }
-
-        if let Some(items) = a.items.clone()
-            && !items.is_empty()
-        {
-            let _ = delegate_room_tool(
-                "task_progress",
-                ctx,
-                json!({ "parent_id": task_id.get(), "items": items }),
-            )
-            .await?;
-            notes.push("progress synced".to_owned());
-        }
-
-        if let Some(findings) = a.findings.clone()
-            && !findings.is_empty()
-        {
-            let out = delegate_room_tool(
-                "task_findings",
-                ctx,
-                json!({ "scan_id": task_id.get(), "items": findings }),
-            )
-            .await?;
-            if let Some(text) = out
-                .content
-                .first()
-                .and_then(opensecond_api::mcp::Content::as_text)
-            {
-                notes.push(text.to_owned());
+        apply_thread_update_collections(ctx, task_id, &a, &mut notes).await?;
+        let mut update_map = build_thread_update_map(&a);
+        let clear_runner_via_room = match a.detached_unit.as_deref() {
+            Some(unit_raw) => {
+                apply_detached_unit(ctx, task_id, unit_raw, &mut update_map, &mut notes).await?
             }
-        }
-
-        let mut update_map = serde_json::to_value(&a)
-            .ok()
-            .and_then(|v| match v {
-                Value::Object(map) => Some(map),
-                _ => None,
-            })
-            .unwrap_or_default();
-        for key in [
-            "thread",
-            "summary",
-            "stop",
-            "items",
-            "findings",
-            "detached_unit",
-            "parent_thread_id",
-            "brief",
-        ] {
-            update_map.remove(key);
-        }
-        if let Some(brief) = a.brief.clone() {
-            update_map.insert("body".to_owned(), Value::String(brief));
-        }
-        let mut clear_runner_via_room = false;
-        if let Some(unit_raw) = a.detached_unit.as_deref() {
-            let trimmed = unit_raw.trim();
-            let runner_val = if trimmed.is_empty() {
-                None
-            } else {
-                let runner = format!("unit:{trimmed}");
-                if !valid_runner(&runner) {
-                    return Err(ToolError::refused(
-                        "detached_unit: letters, digits, @, ., :, _, and - only",
-                    ));
-                }
-                Some(runner)
-            };
-            if ctx.worker.is_some() || ctx.runner {
-                let _ = ctx
-                    .app
-                    .tasks()
-                    .update(
-                        task_id,
-                        TaskChange {
-                            runner: Some(runner_val.clone()),
-                            ..TaskChange::default()
-                        },
-                        who_of(ctx),
-                        None,
-                    )
-                    .await?;
-                notes.push(runner_val.map_or_else(
-                    || "detached unit cleared".to_owned(),
-                    |r| format!("detached unit set ({r})"),
-                ));
-            } else if let Some(runner) = runner_val {
-                update_map.insert("runner".to_owned(), Value::String(runner));
-            } else {
-                update_map.insert("runner".to_owned(), Value::Null);
-                clear_runner_via_room = true;
-            }
-        }
+            None => false,
+        };
         if let Some(parent_patch) = a.parent_thread_id.as_ref() {
             let parent_id = match parent_patch {
                 Some(parent_arg) => Some(resolve_named_thread(ctx, parent_arg).await?.1.get()),
@@ -1301,18 +1239,7 @@ impl Tool for ThreadUpdate {
         }
         let has_field_changes = update_map.keys().any(|k| !matches!(k.as_str(), "id"))
             && update_map.values().any(|v| !v.is_null());
-        let has_explicit_nulls = a.channel_id == Some(None)
-            || a.parent_thread_id == Some(None)
-            || a.deadline == Some(None)
-            || a.size == Some(None)
-            || a.goal == Some(None)
-            || a.parked_until == Some(None)
-            || a.action == Some(None)
-            || a.decide_by == Some(None)
-            || a.model == Some(None)
-            || clear_runner_via_room;
-
-        if has_field_changes || has_explicit_nulls {
+        if has_field_changes || has_explicit_null_update(&a, clear_runner_via_room) {
             update_map.insert("id".to_owned(), Value::from(task_id.get()));
             // Keep null only for fields explicitly sent as null; drop omitted None fields.
             let out = delegate_room_tool("task_update", ctx, Value::Object(update_map)).await?;
@@ -1324,7 +1251,6 @@ impl Tool for ThreadUpdate {
                 notes.push(text.to_owned());
             }
         }
-
         if finishing_with_summary && let Some(summary) = a.summary.as_deref().map(str::trim) {
             ctx.app.tasks().done(task_id, summary, who_of(ctx)).await?;
             notes.push(format!("thread-{room_id} finished."));
@@ -1338,12 +1264,156 @@ impl Tool for ThreadUpdate {
                 .await
                 .map_err(ToolError::failed)?;
         }
-
         if notes.is_empty() {
             Ok(ToolOutput::text(format!("Updated thread-{room_id}.")))
         } else {
             Ok(ToolOutput::text(notes.join(" ")))
         }
+    }
+}
+
+fn check_worker_update_scope(ctx: &ToolContext, a: &ThreadUpdateArgs) -> Result<(), ToolError> {
+    if ctx.worker.is_some()
+        && (a.owner.is_some()
+            || a.space_id.is_some()
+            || a.channel_id.is_some()
+            || a.parent_thread_id.is_some()
+            || a.today.is_some()
+            || a.goal.is_some()
+            || a.model.is_some()
+            || a.ultra.is_some()
+            || a.link_threads.is_some()
+            || a.link_tickets.is_some()
+            || a.link_chats.is_some()
+            || a.unlink.is_some())
+    {
+        return Err(ToolError::refused(
+            "Workers may not change ownership, placement, goals, models, or cross-thread links.",
+        ));
+    }
+    Ok(())
+}
+
+async fn apply_thread_update_collections(
+    ctx: &ToolContext,
+    task_id: TaskId,
+    a: &ThreadUpdateArgs,
+    notes: &mut Vec<String>,
+) -> Result<(), ToolError> {
+    if let Some(items) = a.items.clone()
+        && !items.is_empty()
+    {
+        let _ = delegate_room_tool(
+            "task_progress",
+            ctx,
+            json!({ "parent_id": task_id.get(), "items": items }),
+        )
+        .await?;
+        notes.push("progress synced".to_owned());
+    }
+    if let Some(findings) = a.findings.clone()
+        && !findings.is_empty()
+    {
+        let out = delegate_room_tool(
+            "task_findings",
+            ctx,
+            json!({ "scan_id": task_id.get(), "items": findings }),
+        )
+        .await?;
+        if let Some(text) = out
+            .content
+            .first()
+            .and_then(opensecond_api::mcp::Content::as_text)
+        {
+            notes.push(text.to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn build_thread_update_map(a: &ThreadUpdateArgs) -> Map<String, Value> {
+    let mut update_map = serde_json::to_value(a)
+        .ok()
+        .and_then(|v| match v {
+            Value::Object(map) => Some(map),
+            _ => None,
+        })
+        .unwrap_or_default();
+    for key in [
+        "thread",
+        "summary",
+        "stop",
+        "items",
+        "findings",
+        "detached_unit",
+        "parent_thread_id",
+        "brief",
+    ] {
+        update_map.remove(key);
+    }
+    if let Some(brief) = a.brief.clone() {
+        update_map.insert("body".to_owned(), Value::String(brief));
+    }
+    update_map
+}
+
+fn has_explicit_null_update(a: &ThreadUpdateArgs, clear_runner_via_room: bool) -> bool {
+    a.channel_id == Some(None)
+        || a.parent_thread_id == Some(None)
+        || a.deadline == Some(None)
+        || a.size == Some(None)
+        || a.goal == Some(None)
+        || a.parked_until == Some(None)
+        || a.action == Some(None)
+        || a.decide_by == Some(None)
+        || a.model == Some(None)
+        || clear_runner_via_room
+}
+
+async fn apply_detached_unit(
+    ctx: &ToolContext,
+    task_id: TaskId,
+    unit_raw: &str,
+    update_map: &mut Map<String, Value>,
+    notes: &mut Vec<String>,
+) -> Result<bool, ToolError> {
+    let trimmed = unit_raw.trim();
+    let runner_val = if trimmed.is_empty() {
+        None
+    } else {
+        let runner = format!("unit:{trimmed}");
+        if !valid_runner(&runner) {
+            return Err(ToolError::refused(
+                "detached_unit: letters, digits, @, ., :, _, and - only",
+            ));
+        }
+        Some(runner)
+    };
+    if ctx.worker.is_some() || ctx.runner {
+        let _ = ctx
+            .app
+            .tasks()
+            .update(
+                task_id,
+                TaskChange {
+                    runner: Some(runner_val.clone()),
+                    ..TaskChange::default()
+                },
+                who_of(ctx),
+                None,
+            )
+            .await?;
+        notes.push(runner_val.map_or_else(
+            || "detached unit cleared".to_owned(),
+            |r| format!("detached unit set ({r})"),
+        ));
+        Ok(false)
+    } else if let Some(runner) = runner_val {
+        update_map.insert("runner".to_owned(), Value::String(runner));
+        Ok(false)
+    } else {
+        update_map.insert("runner".to_owned(), Value::Null);
+        Ok(true)
     }
 }
 
@@ -1378,10 +1448,6 @@ impl Tool for ThreadRead {
          worker or runner session to read your own Thread."
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "aggregates transcript, live state, plan, card, links, sessions, sub-threads, and delegation metadata"
-    )]
     async fn call(&self, ctx: &ToolContext, a: ThreadReadArgs) -> Result<ToolOutput, ToolError> {
         let (room_id, task_id) = resolve_thread(ctx, a.thread.as_ref(), false).await?;
         let tasks = ctx.app.tasks();
@@ -1390,50 +1456,7 @@ impl Tool for ThreadRead {
         let live = ctx.app.live().now(room_id);
         let limit = a.limit.unwrap_or(30);
         let around = a.around.map(MessageId::new);
-        let node = ctx
-            .app
-            .nodes()
-            .node_read(ctx.room, room_id, around, limit)
-            .await
-            .ok();
-        let msg_ids: Vec<MessageId> = node
-            .as_ref()
-            .map_or_default(|n| n.page.messages.iter().map(|m| m.id).collect());
-        let mut stored_blocks = tasks
-            .message_blocks()
-            .of_messages(&msg_ids)
-            .await
-            .map_err(ToolError::failed)?;
-        let messages: Vec<Value> = node.as_ref().map_or_default(|n| {
-            n.page
-                .messages
-                .iter()
-                .map(|m| {
-                    let blocks: Vec<Value> = stored_blocks
-                        .remove(&m.id)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|b| {
-                            let payload: Value =
-                                serde_json::from_str(&b.payload_json).unwrap_or(Value::Null);
-                            json!({ "kind": b.kind, "payload": payload })
-                        })
-                        .collect();
-                    json!({
-                        "id": m.id.get(),
-                        "author": match m.author {
-                            Author::User => "owner",
-                            Author::Assistant => "assistant",
-                            Author::Event => "event",
-                        },
-                        "text": m.text,
-                        "at": crate::convert::timestamp_to_api(m.created_at),
-                        "replyTo": m.reply_to.map(MessageId::get),
-                        "blocks": blocks,
-                    })
-                })
-                .collect()
-        });
+        let (node, messages) = load_thread_read_messages(ctx, room_id, around, limit).await?;
         let all_rooms = ctx
             .app
             .rooms()
@@ -1457,35 +1480,7 @@ impl Tool for ThreadRead {
             .linked_sessions(task_id)
             .await
             .map_err(ToolError::failed)?;
-        let delegation_meta = ctx
-            .app
-            .delegation()
-            .store()
-            .get_thread_delegation_meta(room_id)
-            .await
-            .map_err(ToolError::failed)?;
-        let delegation_groups = ctx
-            .app
-            .delegation()
-            .list_groups(&format!("thread-{}", room_id.get()))
-            .await
-            .map_or_default(|r| r.groups);
-        let delegation_json = delegation_meta.map(|m| {
-            json!({
-                "state": m.delegation_state.map(opensecond_core::delegation::DelegationState::as_str),
-                "depth": m.delegation_depth,
-                "rootThreadId": m.root_thread_id.map(RoomId::get),
-                "parentThreadId": m.parent_thread_id.map(RoomId::get),
-                "assigneeAgentId": m.assignee_agent_id.as_ref().map(opensecond_core::agents::AgentId::as_str),
-                "delegatedByAgentId": m.delegated_by_agent_id.as_ref().map(opensecond_core::agents::AgentId::as_str),
-                "fanoutGroupId": m.fanout_group_id,
-                "rollupPolicy": m.rollup_policy.as_str(),
-                "fenceToken": m.fence_token,
-                "budgetAllocatedCents": m.budget_allocated_cents,
-                "budgetSpentCents": m.budget_spent_cents,
-                "groups": delegation_groups,
-            })
-        });
+        let delegation_json = load_thread_delegation_json(ctx, room_id).await?;
         let payload = json!({
             "thread_id": room_id.get(),
             "handle": format!("thread-{}", room_id.get()),
@@ -1506,6 +1501,95 @@ impl Tool for ThreadRead {
         });
         ToolOutput::json(&payload)
     }
+}
+
+async fn load_thread_read_messages(
+    ctx: &ToolContext,
+    room_id: RoomId,
+    around: Option<MessageId>,
+    limit: u64,
+) -> Result<(Option<crate::services::nodes::NodeReadResult>, Vec<Value>), ToolError> {
+    let tasks = ctx.app.tasks();
+    let node = ctx
+        .app
+        .nodes()
+        .node_read(ctx.room, room_id, around, limit)
+        .await
+        .ok();
+    let msg_ids: Vec<MessageId> = node
+        .as_ref()
+        .map_or_default(|n| n.page.messages.iter().map(|m| m.id).collect());
+    let mut stored_blocks = tasks
+        .message_blocks()
+        .of_messages(&msg_ids)
+        .await
+        .map_err(ToolError::failed)?;
+    let messages: Vec<Value> = node.as_ref().map_or_default(|n| {
+        n.page
+            .messages
+            .iter()
+            .map(|m| {
+                let blocks: Vec<Value> = stored_blocks
+                    .remove(&m.id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|b| {
+                        let payload: Value =
+                            serde_json::from_str(&b.payload_json).unwrap_or(Value::Null);
+                        json!({ "kind": b.kind, "payload": payload })
+                    })
+                    .collect();
+                json!({
+                    "id": m.id.get(),
+                    "author": match m.author {
+                        Author::User => "owner",
+                        Author::Assistant => "assistant",
+                        Author::Event => "event",
+                    },
+                    "text": m.text,
+                    "at": crate::convert::timestamp_to_api(m.created_at),
+                    "replyTo": m.reply_to.map(MessageId::get),
+                    "blocks": blocks,
+                })
+            })
+            .collect()
+    });
+    Ok((node, messages))
+}
+
+async fn load_thread_delegation_json(
+    ctx: &ToolContext,
+    room_id: RoomId,
+) -> Result<Option<Value>, ToolError> {
+    let delegation_meta = ctx
+        .app
+        .delegation()
+        .store()
+        .get_thread_delegation_meta(room_id)
+        .await
+        .map_err(ToolError::failed)?;
+    let delegation_groups = ctx
+        .app
+        .delegation()
+        .list_groups(&format!("thread-{}", room_id.get()))
+        .await
+        .map_or_default(|r| r.groups);
+    Ok(delegation_meta.map(|m| {
+        json!({
+            "state": m.delegation_state.map(opensecond_core::delegation::DelegationState::as_str),
+            "depth": m.delegation_depth,
+            "rootThreadId": m.root_thread_id.map(RoomId::get),
+            "parentThreadId": m.parent_thread_id.map(RoomId::get),
+            "assigneeAgentId": m.assignee_agent_id.as_ref().map(opensecond_core::agents::AgentId::as_str),
+            "delegatedByAgentId": m.delegated_by_agent_id.as_ref().map(opensecond_core::agents::AgentId::as_str),
+            "fanoutGroupId": m.fanout_group_id,
+            "rollupPolicy": m.rollup_policy.as_str(),
+            "fenceToken": m.fence_token,
+            "budgetAllocatedCents": m.budget_allocated_cents,
+            "budgetSpentCents": m.budget_spent_cents,
+            "groups": delegation_groups,
+        })
+    }))
 }
 
 /// Lists Threads as trees, filtered by Space/Channel/status/owner, plus optional runner capacity.

@@ -492,10 +492,6 @@ impl MachineService {
     /// # Errors
     ///
     /// [`DbError`].
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one field per figure of the contract's machine"
-    )]
     pub async fn view(&self, history: bool) -> Result<api::machines::MachinesPage, DbError> {
         let latest = self.latest().await?;
         let accounts = self.usage.all().await?;
@@ -518,53 +514,9 @@ impl MachineService {
             let empty = Value::Null;
             let json = seen.map_or(&empty, |latest| &latest.json);
             let threads = self.threads.on_machine(&machine).await?;
-            let sessions = json
-                .get("sessions")
-                .and_then(Value::as_array)
-                .map_or_default(|rows| {
-                    rows.iter()
-                        .filter_map(|row| {
-                            let id = text(row, "id")?;
-                            let thread = threads.iter().find(|thread| thread.id == id);
-                            let account = text(row, "account")
-                                .or_else(|| thread.and_then(|thread| thread.account.clone()));
-                            let known = account.as_deref().and_then(|account| {
-                                accounts
-                                    .iter()
-                                    .find(|a| a.machine == machine && a.id == account)
-                            });
-                            Some(api::machines::MachineSession {
-                                id: id.into(),
-                                title: thread
-                                    .map(|thread| thread.title.clone())
-                                    .or_else(|| text(row, "title")),
-                                status: thread
-                                    .map(|thread| thread.status.as_str().to_owned())
-                                    .or_else(|| text(row, "status")),
-                                running: row.get("running").and_then(Value::as_bool) == Some(true),
-                                doing: thread.and_then(|thread| thread.doing.clone()),
-                                account_name: known
-                                    .map(|a| a.name.clone())
-                                    .or_else(|| account.clone()),
-                                account,
-                                used5h: known.and_then(|a| a.used5h),
-                                used7d: known.and_then(|a| a.used7d),
-                                limited_until: known
-                                    .and_then(|a| a.limited_until)
-                                    .map(timestamp_to_api),
-                            })
-                        })
-                        .collect()
-                });
+            let sessions = map_machine_sessions(&machine, json, &threads, &accounts);
             let history = if history {
-                Some(
-                    self.store
-                        .points_since(&machine, now.as_millisecond() - KEEP_MS)
-                        .await?
-                        .iter()
-                        .filter_map(|point| serde_json::from_str(point).ok())
-                        .collect(),
-                )
+                Some(self.machine_history(&machine, now).await?)
             } else {
                 None
             };
@@ -579,15 +531,7 @@ impl MachineService {
                 age: age.map(f64::round),
                 placeable: Some(placed.is_ok()),
                 skip_why: placed.err(),
-                warnings: seen.map_or_default(|latest| {
-                    warnings(&latest.sample, &self.limits)
-                        .into_iter()
-                        .map(|warning| api::machines::MachineWarning {
-                            level: api::machines::WarningLevel::from(warning.level.as_str()),
-                            text: warning.text,
-                        })
-                        .collect()
-                }),
+                warnings: machine_warnings(seen, &self.limits),
                 cpu: field(json, "cpu"),
                 memory: field(json, "memory"),
                 gpus: field(json, "gpus").unwrap_or_default(),
@@ -601,21 +545,94 @@ impl MachineService {
                 history,
             });
         }
-        let limits = &self.limits;
         Ok(api::machines::MachinesPage {
             at: timestamp_to_api(now),
-            thresholds: Some(api::machines::Thresholds {
-                min_available_gb: limits.min_available_gb,
-                min_free_disk_gb: limits.min_free_disk_gb,
-                max_load_per_core: limits.max_load_per_core,
-                alert_disk_gb: limits.alert_disk_gb,
-                warn_disk_pct: limits.warn_disk_pct,
-                min_cap_room_gb: limits.min_cap_room_gb,
-                stale_seconds: limits.stale_seconds,
-                offline_seconds: limits.offline_seconds,
-            }),
+            thresholds: Some(api_thresholds(&self.limits)),
             machines,
         })
+    }
+
+    async fn machine_history(
+        &self,
+        machine: &str,
+        now: Timestamp,
+    ) -> Result<Vec<api::machines::Point>, DbError> {
+        Ok(self
+            .store
+            .points_since(machine, now.as_millisecond() - KEEP_MS)
+            .await?
+            .iter()
+            .filter_map(|point| serde_json::from_str(point).ok())
+            .collect())
+    }
+}
+
+fn map_machine_sessions(
+    machine: &str,
+    json: &Value,
+    threads: &[opensecond_core::thread::CodingThread],
+    accounts: &[opensecond_core::account::AccountUse],
+) -> Vec<api::machines::MachineSession> {
+    json.get("sessions")
+        .and_then(Value::as_array)
+        .map_or_default(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let id = text(row, "id")?;
+                    let thread = threads.iter().find(|thread| thread.id == id);
+                    let account = text(row, "account")
+                        .or_else(|| thread.and_then(|thread| thread.account.clone()));
+                    let known = account.as_deref().and_then(|account| {
+                        accounts
+                            .iter()
+                            .find(|a| a.machine == machine && a.id == account)
+                    });
+                    Some(api::machines::MachineSession {
+                        id: id.into(),
+                        title: thread
+                            .map(|thread| thread.title.clone())
+                            .or_else(|| text(row, "title")),
+                        status: thread
+                            .map(|thread| thread.status.as_str().to_owned())
+                            .or_else(|| text(row, "status")),
+                        running: row.get("running").and_then(Value::as_bool) == Some(true),
+                        doing: thread.and_then(|thread| thread.doing.clone()),
+                        account_name: known.map(|a| a.name.clone()).or_else(|| account.clone()),
+                        account,
+                        used5h: known.and_then(|a| a.used5h),
+                        used7d: known.and_then(|a| a.used7d),
+                        limited_until: known.and_then(|a| a.limited_until).map(timestamp_to_api),
+                    })
+                })
+                .collect()
+        })
+}
+
+fn machine_warnings(
+    seen: Option<&Latest>,
+    limits: &Thresholds,
+) -> Vec<api::machines::MachineWarning> {
+    seen.map_or_default(|latest| {
+        warnings(&latest.sample, limits)
+            .into_iter()
+            .map(|warning| api::machines::MachineWarning {
+                level: api::machines::WarningLevel::from(warning.level.as_str()),
+                text: warning.text,
+            })
+            .collect()
+    })
+}
+
+fn api_thresholds(limits: &Thresholds) -> api::machines::Thresholds {
+    api::machines::Thresholds {
+        min_available_gb: limits.min_available_gb,
+        min_free_disk_gb: limits.min_free_disk_gb,
+        max_load_per_core: limits.max_load_per_core,
+        alert_disk_gb: limits.alert_disk_gb,
+        warn_disk_pct: limits.warn_disk_pct,
+        min_cap_room_gb: limits.min_cap_room_gb,
+        stale_seconds: limits.stale_seconds,
+        offline_seconds: limits.offline_seconds,
     }
 }
 

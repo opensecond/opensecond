@@ -227,10 +227,6 @@ impl EnvironmentService {
     /// # Errors
     ///
     /// [`DbError`].
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one item per place, in the page's order"
-    )]
     pub async fn page(&self) -> Result<EnvironmentsPage, DbError> {
         let now = self.clock.now();
         let accounts = self.accounts.all().await?;
@@ -241,57 +237,79 @@ impl EnvironmentService {
             items.push(self.runner_item(&machine, &look, &accounts, now).await?);
         }
         for (machine, error) in self.threads.machine_errors() {
-            let threads: Vec<_> = self
-                .store
-                .on_machine(&machine)
-                .await?
-                .into_iter()
-                .filter(opensecond_core::thread::CodingThread::is_top_level)
-                .collect();
-            let running = threads
-                .iter()
-                .filter(|t| t.status == ThreadStatus::Running)
-                .count();
-            items.push(Environment {
-                id: machine.clone().into(),
-                group: CODING_APP_GROUP.into(),
-                name: format!("Coding-thread app on {machine}"),
-                icon: "server.rack".to_owned(),
-                tint: "gray".to_owned(),
-                legacy: None,
-                state: if error.is_some() { "down" } else { "ok" }.into(),
-                status: if error.is_some() {
-                    "Unreachable"
-                } else {
-                    "Reachable"
-                }
-                .to_owned(),
-                detail: format!("{running} running · {} threads", threads.len()),
-                at: None,
-                hint: None,
-                facts: vec![
-                    fact(
-                        "Reachable",
-                        error
-                            .as_ref()
-                            .map_or_else(|| "Yes".to_owned(), |error| format!("No: {error}")),
-                        Some(if error.is_some() { "down" } else { "ok" }),
-                    ),
-                    fact(
-                        "Threads",
-                        format!("{running} running · {} in all", threads.len()),
-                        None,
-                    ),
-                ],
-                error,
-                lists: Vec::new(),
-                actions: vec![check()],
-                last_error: None,
-            });
+            items.push(self.coding_app_item(machine, error).await?);
         }
         items.push(self.accounts_item(&accounts, now).await?);
+        self.record_last_errors(&mut items, now);
+        let summary = summarize_environments(&items);
+        let groups = group_environments(&items);
+        Ok(EnvironmentsPage {
+            at: timestamp_to_api(now),
+            summary,
+            groups,
+            pairing: None,
+            note: None,
+            link: None,
+        })
+    }
+
+    async fn coding_app_item(
+        &self,
+        machine: String,
+        error: Option<String>,
+    ) -> Result<Environment, DbError> {
+        let threads: Vec<_> = self
+            .store
+            .on_machine(&machine)
+            .await?
+            .into_iter()
+            .filter(opensecond_core::thread::CodingThread::is_top_level)
+            .collect();
+        let running = threads
+            .iter()
+            .filter(|t| t.status == ThreadStatus::Running)
+            .count();
+        Ok(Environment {
+            id: machine.clone().into(),
+            group: CODING_APP_GROUP.into(),
+            name: format!("Coding-thread app on {machine}"),
+            icon: "server.rack".to_owned(),
+            tint: "gray".to_owned(),
+            legacy: None,
+            state: if error.is_some() { "down" } else { "ok" }.into(),
+            status: if error.is_some() {
+                "Unreachable"
+            } else {
+                "Reachable"
+            }
+            .to_owned(),
+            detail: format!("{running} running · {} threads", threads.len()),
+            at: None,
+            hint: None,
+            facts: vec![
+                fact(
+                    "Reachable",
+                    error
+                        .as_ref()
+                        .map_or_else(|| "Yes".to_owned(), |error| format!("No: {error}")),
+                    Some(if error.is_some() { "down" } else { "ok" }),
+                ),
+                fact(
+                    "Threads",
+                    format!("{running} running · {} in all", threads.len()),
+                    None,
+                ),
+            ],
+            error,
+            lists: Vec::new(),
+            actions: vec![check()],
+            last_error: None,
+        })
+    }
+
+    fn record_last_errors(&self, items: &mut [Environment], now: Timestamp) {
         let mut kept = self.errors.lock().unwrap_or_else(PoisonError::into_inner);
-        for item in &mut items {
+        for item in items {
             if let Some(error) = &item.error
                 && kept
                     .get(item.id.as_str())
@@ -307,43 +325,6 @@ impl EnvironmentService {
             }
             item.last_error = kept.get(item.id.as_str()).cloned();
         }
-        drop(kept);
-        let count = |state: &str| {
-            u32::try_from(
-                items
-                    .iter()
-                    .filter(|item| item.state.as_str() == state && item.legacy != Some(true))
-                    .count(),
-            )
-            .unwrap_or(u32::MAX)
-        };
-        let summary = Summary {
-            ok: count("ok"),
-            warn: count("warn"),
-            down: count("down"),
-        };
-        let groups = GROUPS
-            .iter()
-            .map(|(id, title, footer)| Group {
-                id: (*id).into(),
-                title: (*title).to_owned(),
-                footer: footer.map(str::to_owned),
-                items: items
-                    .iter()
-                    .filter(|item| item.group.as_str() == *id)
-                    .cloned()
-                    .collect(),
-            })
-            .filter(|group| !group.items.is_empty())
-            .collect();
-        Ok(EnvironmentsPage {
-            at: timestamp_to_api(now),
-            summary,
-            groups,
-            pairing: None,
-            note: None,
-            link: None,
-        })
     }
 
     async fn runner_item(
@@ -551,4 +532,38 @@ impl EnvironmentService {
         }
         Ok(self.page().await?)
     }
+}
+
+fn summarize_environments(items: &[Environment]) -> Summary {
+    let count = |state: &str| {
+        u32::try_from(
+            items
+                .iter()
+                .filter(|item| item.state.as_str() == state && item.legacy != Some(true))
+                .count(),
+        )
+        .unwrap_or(u32::MAX)
+    };
+    Summary {
+        ok: count("ok"),
+        warn: count("warn"),
+        down: count("down"),
+    }
+}
+
+fn group_environments(items: &[Environment]) -> Vec<Group> {
+    GROUPS
+        .iter()
+        .map(|(id, title, footer)| Group {
+            id: (*id).into(),
+            title: (*title).to_owned(),
+            footer: footer.map(str::to_owned),
+            items: items
+                .iter()
+                .filter(|item| item.group.as_str() == *id)
+                .cloned()
+                .collect(),
+        })
+        .filter(|group| !group.items.is_empty())
+        .collect()
 }
