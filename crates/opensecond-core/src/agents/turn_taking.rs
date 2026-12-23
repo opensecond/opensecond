@@ -400,7 +400,7 @@ pub fn is_smart_relevant(agent: &Agent, text: &str, signal: Option<&SmartSignal<
 ///
 /// Tie-breaking order:
 /// 1. direct name match (`true` before `false`);
-/// 2. higher composite score (beyond [`SCORE_EPSILON`]);
+/// 2. higher composite score (beyond a small floating-point tie tolerance);
 /// 3. more matched terms;
 /// 4. fewer profile terms (narrower specialist beats generalist);
 /// 5. lexicographically smaller [`AgentId`] (deterministic).
