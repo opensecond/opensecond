@@ -309,6 +309,313 @@ pub fn closeness(a: &[f32], b: &[f32]) -> f64 {
         .sum()
 }
 
+/// On-disk encoding format for stored embedding vectors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VectorEncoding {
+    /// Raw untagged little-endian `f32` elements (legacy format).
+    F32,
+    /// Self-describing IEEE 754 binary16 elements prefixed with [`F16_MAGIC`].
+    F16,
+    /// Self-describing symmetric per-vector `i8` elements with `f32` scale prefixed with
+    /// [`INT8_MAGIC`].
+    Int8,
+}
+
+/// Default on-disk encoding for newly written and migrated embedding vectors.
+///
+/// Uses IEEE 754 binary16 so embeddings with outlier channels stay under 1% recall@10 regression
+/// against exact `f32` while halving blob payload size. [`VectorEncoding::Int8`] remains
+/// supported by the self-describing codec for callers that explicitly opt into 4x compression.
+pub const DEFAULT_VECTOR_ENCODING: VectorEncoding = VectorEncoding::F16;
+
+/// Quiet-NaN header prefixing symmetric `i8` + `f32` scale vector blobs (`8 + dim` bytes).
+pub const INT8_MAGIC: [u8; 4] = [b'V', b'Q', 0xC1, 0x7F];
+
+/// Quiet-NaN header prefixing IEEE 754 binary16 vector blobs (`4 + 2 * dim` bytes).
+pub const F16_MAGIC: [u8; 4] = [b'V', b'Q', 0xC2, 0x7F];
+
+/// A vector quantized symmetrically to `i8` elements with a positive finite `f32` scale.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuantizedVector {
+    /// Positive finite multiplier restoring approximate `f32` magnitudes.
+    pub scale: f32,
+    /// Quantized components in `[-127, 127]`.
+    pub parts: Vec<i8>,
+}
+
+impl QuantizedVector {
+    /// Quantizes `vector` symmetrically to `i8` with per-vector scale `max(|x|) / 127.0`.
+    #[must_use]
+    pub fn from_f32(vector: &[f32]) -> Self {
+        let top = vector.iter().fold(0.0_f32, |top, x| top.max(x.abs()));
+        let candidate = top / 127.0;
+        let scale = if candidate > 0.0 && candidate.is_finite() {
+            candidate
+        } else {
+            1.0
+        };
+        let parts = vector
+            .iter()
+            .map(|x| {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "rounded and clamped to i8's range"
+                )]
+                let part = (x / scale).round().clamp(-127.0, 127.0) as i8;
+                part
+            })
+            .collect();
+        Self { scale, parts }
+    }
+
+    /// Dequantizes back into approximate `f32` components.
+    #[must_use]
+    pub fn to_f32(&self) -> Vec<f32> {
+        self.parts
+            .iter()
+            .map(|&part| f32::from(part) * self.scale)
+            .collect()
+    }
+}
+
+/// Why a stored vector blob could not be decoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum VectorDecodeError {
+    /// The blob is shorter than its format header.
+    #[error("vector blob is truncated before its header ends")]
+    TruncatedHeader,
+    /// An `Int8` vector blob has no payload elements.
+    #[error("int8 vector blob has invalid byte length {0}")]
+    CorruptInt8Length(usize),
+    /// An `F16` vector blob has an odd payload byte length.
+    #[error("f16 vector blob has invalid byte length {0}")]
+    CorruptF16Length(usize),
+    /// A legacy `F32` vector blob length is not a multiple of 4 bytes.
+    #[error("f32 vector blob has invalid byte length {0}")]
+    CorruptF32Length(usize),
+    /// An `Int8` vector blob carries a non-finite or non-positive scale.
+    #[error("int8 vector blob has a non-finite or non-positive scale")]
+    NonFiniteScale,
+}
+
+/// Converts an `f32` to IEEE 754 binary16 bits using round-to-nearest-even.
+#[must_use]
+pub fn f32_to_f16(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let sign = u16::try_from((bits >> 16) & 0x8000).unwrap_or(0);
+    let exp_bits = (bits >> 23) & 0xFF;
+    let frac = bits & 0x007F_FFFF;
+
+    if exp_bits == 0xFF {
+        return if frac == 0 {
+            sign | 0x7C00
+        } else {
+            let payload = u16::try_from((frac >> 13) & 0x03FF).unwrap_or(0);
+            sign | 0x7E00 | payload
+        };
+    }
+
+    let exp = i32::try_from(exp_bits).unwrap_or(0) - 127;
+    if exp > 15 {
+        return sign | 0x7C00;
+    }
+
+    if exp >= -14 {
+        let mut h_exp = u32::try_from(exp + 15).unwrap_or(0);
+        let mut mant = frac >> 13;
+        let rem = frac & 0x1FFF;
+        if rem > 0x1000 || (rem == 0x1000 && (mant & 1) == 1) {
+            mant += 1;
+            if mant == 0x0400 {
+                mant = 0;
+                h_exp += 1;
+                if h_exp >= 31 {
+                    return sign | 0x7C00;
+                }
+            }
+        }
+        return sign | u16::try_from((h_exp << 10) | mant).unwrap_or(0);
+    }
+
+    if exp >= -25 {
+        let shift = u32::try_from(-1 - exp).unwrap_or(24);
+        let sig = frac | 0x0080_0000;
+        let mut mant = sig >> shift;
+        let mask = (1_u32 << shift) - 1;
+        let rem = sig & mask;
+        let half = 1_u32 << (shift - 1);
+        if rem > half || (rem == half && (mant & 1) == 1) {
+            mant += 1;
+        }
+        return sign | u16::try_from(mant).unwrap_or(0);
+    }
+
+    sign
+}
+
+/// Converts IEEE 754 binary16 bits back to `f32`.
+#[must_use]
+pub fn f16_to_f32(bits: u16) -> f32 {
+    let sign = u32::from(bits & 0x8000) << 16;
+    let exp = (bits >> 10) & 0x1F;
+    let frac = u32::from(bits & 0x03FF);
+
+    let out = if exp == 0 {
+        if frac == 0 {
+            sign
+        } else {
+            let mut e = -14_i32;
+            let mut m = frac;
+            while (m & 0x0400) == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            m &= 0x03FF;
+            let f_exp = u32::try_from(e + 127).unwrap_or(0);
+            sign | (f_exp << 23) | (m << 13)
+        }
+    } else if exp == 31 {
+        if frac == 0 {
+            sign | 0x7F80_0000
+        } else {
+            sign | 0x7FC0_0000 | (frac << 13)
+        }
+    } else {
+        let f_exp = u32::from(exp) + (127 - 15);
+        sign | (f_exp << 23) | (frac << 13)
+    };
+    f32::from_bits(out)
+}
+
+/// Detects the encoding of a stored vector blob without decoding its elements.
+///
+/// # Errors
+///
+/// [`VectorDecodeError`] when the header or byte length is malformed, or when an `Int8` scale
+/// is non-finite or non-positive.
+pub fn detect_vector_encoding(blob: &[u8]) -> Result<VectorEncoding, VectorDecodeError> {
+    if blob.starts_with(&INT8_MAGIC) {
+        if blob.len() < 8 {
+            return Err(VectorDecodeError::TruncatedHeader);
+        }
+        let scale = f32::from_le_bytes([blob[4], blob[5], blob[6], blob[7]]);
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(VectorDecodeError::NonFiniteScale);
+        }
+        if blob.len() == 8 {
+            return Err(VectorDecodeError::CorruptInt8Length(blob.len()));
+        }
+        Ok(VectorEncoding::Int8)
+    } else if blob.starts_with(&F16_MAGIC) {
+        let payload = blob.len().saturating_sub(4);
+        if payload == 0 || !payload.is_multiple_of(2) {
+            return Err(VectorDecodeError::CorruptF16Length(blob.len()));
+        }
+        Ok(VectorEncoding::F16)
+    } else {
+        if !blob.len().is_multiple_of(4) {
+            return Err(VectorDecodeError::CorruptF32Length(blob.len()));
+        }
+        Ok(VectorEncoding::F32)
+    }
+}
+
+/// Encodes `vector` into a stored blob in `encoding`.
+#[must_use]
+pub fn encode_vector_blob(vector: &[f32], encoding: VectorEncoding) -> Vec<u8> {
+    match encoding {
+        VectorEncoding::F32 => {
+            let mut out = Vec::with_capacity(vector.len().saturating_mul(4));
+            for x in vector {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+            out
+        }
+        VectorEncoding::F16 => {
+            let mut out = Vec::with_capacity(4 + vector.len().saturating_mul(2));
+            out.extend_from_slice(&F16_MAGIC);
+            for x in vector {
+                out.extend_from_slice(&f32_to_f16(*x).to_le_bytes());
+            }
+            out
+        }
+        VectorEncoding::Int8 => encode_quantized_blob(&QuantizedVector::from_f32(vector)),
+    }
+}
+
+/// Encodes a pre-quantized vector into a self-describing [`VectorEncoding::Int8`] blob.
+#[must_use]
+pub fn encode_quantized_blob(quantized: &QuantizedVector) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + quantized.parts.len());
+    out.extend_from_slice(&INT8_MAGIC);
+    out.extend_from_slice(&quantized.scale.to_le_bytes());
+    out.extend(quantized.parts.iter().map(|&part| part.cast_unsigned()));
+    out
+}
+
+/// Decodes a stored vector blob of any supported encoding (`F32`, `F16`, or `Int8`) into `f32`s.
+///
+/// # Errors
+///
+/// [`VectorDecodeError`] when `blob` is truncated, corrupt, or has an invalid scale.
+pub fn decode_vector_to_f32(blob: &[u8]) -> Result<Vec<f32>, VectorDecodeError> {
+    match detect_vector_encoding(blob)? {
+        VectorEncoding::Int8 => {
+            let scale = f32::from_le_bytes([blob[4], blob[5], blob[6], blob[7]]);
+            Ok(blob[8..]
+                .iter()
+                .map(|&byte| f32::from(byte.cast_signed()) * scale)
+                .collect())
+        }
+        VectorEncoding::F16 => Ok(blob[4..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&bytes| f16_to_f32(u16::from_le_bytes(bytes)))
+            .collect()),
+        VectorEncoding::F32 => Ok(blob
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&bytes| f32::from_le_bytes(bytes))
+            .collect()),
+    }
+}
+
+/// Decodes a stored vector blob of any supported encoding into a [`QuantizedVector`].
+///
+/// # Errors
+///
+/// [`VectorDecodeError`] when `blob` is truncated, corrupt, or has an invalid scale.
+pub fn decode_vector_to_quantized(blob: &[u8]) -> Result<QuantizedVector, VectorDecodeError> {
+    match detect_vector_encoding(blob)? {
+        VectorEncoding::Int8 => {
+            let scale = f32::from_le_bytes([blob[4], blob[5], blob[6], blob[7]]);
+            let parts = blob[8..].iter().map(|&byte| byte.cast_signed()).collect();
+            Ok(QuantizedVector { scale, parts })
+        }
+        VectorEncoding::F16 | VectorEncoding::F32 => {
+            Ok(QuantizedVector::from_f32(&decode_vector_to_f32(blob)?))
+        }
+    }
+}
+
+/// Re-encodes `blob` into `target`, returning it verbatim (without double-quantizing) when it is
+/// already validly encoded in `target`.
+///
+/// # Errors
+///
+/// [`VectorDecodeError`] when `blob` is truncated, corrupt, or has an invalid scale.
+pub fn reencode_vector_blob(
+    blob: &[u8],
+    target: VectorEncoding,
+) -> Result<Vec<u8>, VectorDecodeError> {
+    if detect_vector_encoding(blob)? == target {
+        return Ok(blob.to_vec());
+    }
+    Ok(encode_vector_blob(&decode_vector_to_f32(blob)?, target))
+}
+
 /// Every piece's vector in one block, each held as `i8`s with a scale of its own (a quarter of
 /// the room `f32`s take), for scoring a query against all of them. A snapshot: a change makes a
 /// new one ([`Vectors::with`], [`Vectors::retaining`]), so a search scores one that nothing
@@ -322,6 +629,17 @@ pub struct Vectors {
 }
 
 impl Vectors {
+    /// Pre-allocates room for `count` vectors of length `dimension`.
+    #[must_use]
+    pub fn with_capacity(count: usize, dimension: usize) -> Self {
+        Self {
+            dimension,
+            ids: Vec::with_capacity(count),
+            scales: Vec::with_capacity(count),
+            parts: Vec::with_capacity(count.saturating_mul(dimension)),
+        }
+    }
+
     /// These vectors (all of one length; one of another length is left out).
     #[must_use]
     pub fn from_pairs(pairs: impl IntoIterator<Item = (i64, Vec<f32>)>) -> Self {
@@ -332,32 +650,109 @@ impl Vectors {
         vectors
     }
 
+    /// Builds a block from already-quantized vectors (all of one length; mismatched lengths are
+    /// skipped).
+    #[must_use]
+    pub fn from_quantized(pairs: impl IntoIterator<Item = (i64, QuantizedVector)>) -> Self {
+        let mut vectors = Self::default();
+        for (id, quantized) in pairs {
+            vectors.push_quantized(id, quantized.scale, &quantized.parts);
+        }
+        vectors
+    }
+
+    /// Appends a quantized vector directly without re-quantizing. Empty vectors or vectors whose
+    /// length differs from the block's dimension are skipped.
+    pub fn push_quantized(&mut self, id: i64, scale: f32, parts: &[i8]) {
+        if parts.is_empty() || !scale.is_finite() || scale <= 0.0 {
+            return;
+        }
+        if self.ids.is_empty() {
+            self.dimension = parts.len();
+        }
+        if parts.len() != self.dimension {
+            return;
+        }
+        self.ids.push(id);
+        self.scales.push(scale);
+        self.parts.extend_from_slice(parts);
+    }
+
+    /// Decodes a stored vector blob and appends it directly into the block. For
+    /// [`VectorEncoding::Int8`] blobs this avoids per-row intermediate allocations and float math.
+    ///
+    /// # Errors
+    ///
+    /// [`VectorDecodeError`] when `blob` is truncated, corrupt, or has an invalid scale.
+    pub fn push_encoded_blob(&mut self, id: i64, blob: &[u8]) -> Result<(), VectorDecodeError> {
+        match detect_vector_encoding(blob)? {
+            VectorEncoding::Int8 => {
+                let scale = f32::from_le_bytes([blob[4], blob[5], blob[6], blob[7]]);
+                let raw = &blob[8..];
+                if raw.is_empty() {
+                    return Ok(());
+                }
+                if self.ids.is_empty() {
+                    self.dimension = raw.len();
+                }
+                if raw.len() != self.dimension {
+                    return Ok(());
+                }
+                self.ids.push(id);
+                self.scales.push(scale);
+                self.parts
+                    .extend(raw.iter().map(|&byte| byte.cast_signed()));
+                Ok(())
+            }
+            VectorEncoding::F16 => {
+                let chunks = blob[4..].as_chunks::<2>().0;
+                if chunks.is_empty() {
+                    return Ok(());
+                }
+                if self.ids.is_empty() {
+                    self.dimension = chunks.len();
+                }
+                if chunks.len() != self.dimension {
+                    return Ok(());
+                }
+                let mut top = 0.0_f32;
+                for &pair in chunks {
+                    top = top.max(f16_to_f32(u16::from_le_bytes(pair)).abs());
+                }
+                let candidate = top / 127.0;
+                let scale = if candidate > 0.0 && candidate.is_finite() {
+                    candidate
+                } else {
+                    1.0
+                };
+                self.ids.push(id);
+                self.scales.push(scale);
+                self.parts.extend(chunks.iter().map(|&pair| {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "rounded and clamped to i8's range"
+                    )]
+                    let part = (f16_to_f32(u16::from_le_bytes(pair)) / scale)
+                        .round()
+                        .clamp(-127.0, 127.0) as i8;
+                    part
+                }));
+                Ok(())
+            }
+            VectorEncoding::F32 => {
+                let quantized = decode_vector_to_quantized(blob)?;
+                self.push_quantized(id, quantized.scale, &quantized.parts);
+                Ok(())
+            }
+        }
+    }
+
     fn push(&mut self, id: i64, vector: &[f32]) {
         if vector.is_empty() {
             return;
         }
-        if self.ids.is_empty() {
-            self.dimension = vector.len();
-        }
-        if vector.len() != self.dimension {
-            return;
-        }
-        let top = vector.iter().fold(0.0_f32, |top, x| top.max(x.abs()));
-        let scale = if top > 0.0 && top.is_finite() {
-            top / 127.0
-        } else {
-            1.0
-        };
-        self.ids.push(id);
-        self.scales.push(scale);
-        self.parts.extend(vector.iter().map(|x| {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "rounded and clamped to i8's range"
-            )]
-            let part = (x / scale).round().clamp(-127.0, 127.0) as i8;
-            part
-        }));
+        let quantized = QuantizedVector::from_f32(vector);
+        self.push_quantized(id, quantized.scale, &quantized.parts);
     }
 
     /// How many vectors it holds.
@@ -830,6 +1225,199 @@ mod tests {
         let zeros = block.nearest(&[0.0, 0.0, 0.0], 2);
         assert_eq!(zeros.len(), 2);
         assert!(zeros.iter().all(|(_, s)| s.is_finite() && *s == 0.0));
+    }
+
+    #[test]
+    fn f16_conversion_roundtrips_all_bit_patterns() {
+        for bits in 0..=u16::MAX {
+            let value = f16_to_f32(bits);
+            let exp = (bits >> 10) & 0x1F;
+            let frac = bits & 0x03FF;
+            if exp == 31 && frac != 0 {
+                assert!(value.is_nan(), "bits={bits:#06x}");
+                assert!(f16_to_f32(f32_to_f16(value)).is_nan());
+            } else {
+                assert_eq!(f32_to_f16(value), bits, "bits={bits:#06x} value={value}");
+            }
+        }
+        assert_eq!(f32_to_f16(1.0), 0x3C00);
+        assert_eq!(f32_to_f16(-1.0), 0xBC00);
+        assert_eq!(f32_to_f16(f32::INFINITY), 0x7C00);
+        assert_eq!(f32_to_f16(f32::NEG_INFINITY), 0xFC00);
+        assert!(f16_to_f32(f32_to_f16(f32::NAN)).is_nan());
+    }
+
+    #[test]
+    fn vector_codec_roundtrips_and_rejects_corrupt_blobs() {
+        assert!(f32::from_le_bytes(INT8_MAGIC).is_nan());
+        assert!(f32::from_le_bytes(F16_MAGIC).is_nan());
+
+        let sample = normalised(vec![0.8, -0.3, 0.25, 0.0, -0.45, 0.12]);
+        let b_f32 = encode_vector_blob(&sample, VectorEncoding::F32);
+        let b_f16 = encode_vector_blob(&sample, VectorEncoding::F16);
+        let b_i8 = encode_vector_blob(&sample, VectorEncoding::Int8);
+        assert_eq!(b_f32.len(), sample.len() * 4);
+        assert_eq!(b_f16.len(), 4 + sample.len() * 2);
+        assert_eq!(b_i8.len(), 8 + sample.len());
+
+        assert_eq!(detect_vector_encoding(&b_f32), Ok(VectorEncoding::F32));
+        assert_eq!(detect_vector_encoding(&b_f16), Ok(VectorEncoding::F16));
+        assert_eq!(detect_vector_encoding(&b_i8), Ok(VectorEncoding::Int8));
+
+        assert_eq!(decode_vector_to_f32(&b_f32).unwrap(), sample);
+        for (a, b) in decode_vector_to_f32(&b_f16).unwrap().iter().zip(&sample) {
+            assert!((a - b).abs() < 1e-3, "f16 diff: {a} vs {b}");
+        }
+        for (a, b) in decode_vector_to_f32(&b_i8).unwrap().iter().zip(&sample) {
+            assert!((a - b).abs() < 0.01, "i8 diff: {a} vs {b}");
+        }
+
+        // Re-encoding already-encoded blobs is verbatim (no double quantization).
+        assert_eq!(
+            reencode_vector_blob(&b_i8, VectorEncoding::Int8).unwrap(),
+            b_i8
+        );
+        assert_eq!(
+            reencode_vector_blob(&b_f16, VectorEncoding::F16).unwrap(),
+            b_f16
+        );
+        assert_eq!(
+            reencode_vector_blob(&b_f32, VectorEncoding::F32).unwrap(),
+            b_f32
+        );
+        assert_eq!(
+            reencode_vector_blob(&b_f32, VectorEncoding::Int8).unwrap(),
+            b_i8
+        );
+
+        // Corrupt blobs fail cleanly.
+        assert_eq!(
+            detect_vector_encoding(&INT8_MAGIC),
+            Err(VectorDecodeError::TruncatedHeader)
+        );
+        let mut zero_scale = Vec::from(INT8_MAGIC);
+        zero_scale.extend_from_slice(&0.0_f32.to_le_bytes());
+        zero_scale.push(1);
+        assert_eq!(
+            detect_vector_encoding(&zero_scale),
+            Err(VectorDecodeError::NonFiniteScale)
+        );
+        let mut nan_scale = Vec::from(INT8_MAGIC);
+        nan_scale.extend_from_slice(&f32::NAN.to_le_bytes());
+        nan_scale.push(1);
+        assert_eq!(
+            detect_vector_encoding(&nan_scale),
+            Err(VectorDecodeError::NonFiniteScale)
+        );
+        assert!(matches!(
+            detect_vector_encoding(&[
+                INT8_MAGIC[0],
+                INT8_MAGIC[1],
+                INT8_MAGIC[2],
+                INT8_MAGIC[3],
+                0,
+                0,
+                0x80,
+                0x3F
+            ]),
+            Err(VectorDecodeError::CorruptInt8Length(8))
+        ));
+        let mut bad_f16 = Vec::from(F16_MAGIC);
+        bad_f16.extend_from_slice(&[1, 2, 3]);
+        assert!(matches!(
+            detect_vector_encoding(&bad_f16),
+            Err(VectorDecodeError::CorruptF16Length(7))
+        ));
+        assert!(matches!(
+            detect_vector_encoding(&[1, 2, 3]),
+            Err(VectorDecodeError::CorruptF32Length(3))
+        ));
+
+        // push_encoded_blob produces the exact same Vectors block as from_pairs.
+        let mut from_blobs = Vectors::with_capacity(3, sample.len());
+        from_blobs.push_encoded_blob(10, &b_i8).unwrap();
+        from_blobs.push_encoded_blob(11, &b_f32).unwrap();
+        from_blobs.push_encoded_blob(12, &b_f16).unwrap();
+        let f16_decoded = decode_vector_to_f32(&b_f16).unwrap();
+        let from_raw = Vectors::from_pairs([(10, sample.clone()), (11, sample), (12, f16_decoded)]);
+        assert_eq!(from_blobs, from_raw);
+    }
+
+    #[test]
+    fn synthetic_quantized_recall_at_10_exceeds_99_percent() {
+        let dim = 768_usize;
+        let clusters = 50_usize;
+        let per_cluster = 40_usize;
+        let count = clusters * per_cluster;
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next_f32 = || -> f32 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "deterministic PRNG for test vectors"
+            )]
+            let unit = ((state >> 40) as f32) / ((1_u32 << 24) as f32);
+            unit * 2.0 - 1.0
+        };
+        let centroids: Vec<Vec<f32>> = (0..clusters)
+            .map(|_| normalised((0..dim).map(|_| next_f32()).collect()))
+            .collect();
+        let raw: Vec<(i64, Vec<f32>)> = (0..count)
+            .map(|i| {
+                let centroid = &centroids[i / per_cluster];
+                let v = centroid.iter().map(|&c| c + next_f32() * 0.08).collect();
+                (i64::try_from(i).unwrap(), normalised(v))
+            })
+            .collect();
+        let int8_block = Vectors::from_pairs(raw.clone());
+        let f16_decoded: Vec<(i64, Vec<f32>)> = raw
+            .iter()
+            .map(|(id, v)| {
+                let blob = encode_vector_blob(v, VectorEncoding::F16);
+                (*id, decode_vector_to_f32(&blob).unwrap())
+            })
+            .collect();
+
+        let queries = 20_usize;
+        let mut int8_hits = 0_usize;
+        let mut f16_hits = 0_usize;
+        for q_idx in 0..queries {
+            let sample_idx = q_idx * (count / queries);
+            let (q_id, ref q_vec) = raw[sample_idx];
+            let mut exact: Vec<(i64, f64)> = raw
+                .iter()
+                .filter(|(id, _)| *id != q_id)
+                .map(|(id, v)| (*id, closeness(q_vec, v)))
+                .collect();
+            exact.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let gold: HashSet<i64> = exact.iter().take(10).map(|(id, _)| *id).collect();
+
+            let i8_top: HashSet<i64> = int8_block
+                .nearest(q_vec, 11)
+                .into_iter()
+                .map(|(id, _)| id)
+                .filter(|id| *id != q_id)
+                .take(10)
+                .collect();
+            let mut f16_scores: Vec<(i64, f64)> = f16_decoded
+                .iter()
+                .filter(|(id, _)| *id != q_id)
+                .map(|(id, v)| (*id, closeness(q_vec, v)))
+                .collect();
+            f16_scores.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let f16_top: HashSet<i64> = f16_scores.iter().take(10).map(|(id, _)| *id).collect();
+
+            int8_hits += gold.intersection(&i8_top).count();
+            f16_hits += gold.intersection(&f16_top).count();
+        }
+        #[expect(clippy::cast_precision_loss, reason = "small test count")]
+        let int8_recall = (int8_hits as f64) / ((queries * 10) as f64);
+        #[expect(clippy::cast_precision_loss, reason = "small test count")]
+        let f16_recall = (f16_hits as f64) / ((queries * 10) as f64);
+        assert!(int8_recall >= 0.99, "int8 recall@10 = {int8_recall}");
+        assert!(f16_recall >= 0.99, "f16 recall@10 = {f16_recall}");
     }
 
     #[test]

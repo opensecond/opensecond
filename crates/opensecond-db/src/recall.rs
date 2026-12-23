@@ -1,24 +1,30 @@
 //! Recall's index: the pieces of text (`docs`), their full-text index (`docs_fts`), their
-//! embedding vectors (`vecs`), how far each source is indexed (`marks`) and how far each agent
-//! transcript is read (`transcript_offsets`).
+//! embedding vectors (`vecs` in the sibling `vecs.db` sidecar, with transparent read fallback to
+//! legacy `main.vecs`), how far each source is indexed (`marks`) and how far each agent transcript
+//! is read (`transcript_offsets`).
 //!
 //! `docs_fts` is an SQLite FTS5 table that triggers keep in step with `docs`, so every write
 //! here is an ordinary `SeaORM` one. A word search is the one query that names it
 //! (`MATCH`, ranked by `bm25`), and it is the only SQL in this file, as ADR 0016 allows.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use opensecond_core::memory::recall::{
-    Doc, NewDoc, base_reference, piece_number, piece_reference, pieces, source,
+    DEFAULT_VECTOR_ENCODING, Doc, NewDoc, VectorEncoding, Vectors, base_reference,
+    encode_vector_blob, piece_number, piece_reference, pieces, source,
 };
-use sea_orm::sea_query::{OnConflict, Query};
+use opensecond_core::task::Status;
+use sea_orm::sea_query::OnConflict;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
     DbBackend, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Statement,
 };
+use sha2::{Digest as _, Sha256};
 
 use crate::entity::{doc, doc_vector, mark, transcript_offset};
 use crate::time::{instant, millis};
+use crate::vectors::{self, VecDatabase, VecMigrationReport, VecsHandle};
 use crate::{DbError, begin_write};
 
 /// The word search: the pieces matching an FTS5 query, best first, titles weighing twice the
@@ -52,15 +58,36 @@ pub struct TranscriptOffset {
     pub line: u64,
 }
 
-/// Reads and writes recall's index.
+/// Reads and writes recall's index, keeping embedding vectors in the sidecar `vecs.db` pool.
 #[derive(Clone, Debug)]
 pub struct RecallStore {
     conn: DatabaseConnection,
+    vecs: VecsHandle,
 }
 
 impl RecallStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, vecs: VecsHandle) -> Self {
+        Self { conn, vecs }
+    }
+
+    /// Creates a [`RecallStore`] backed by an already-migrated main connection and an isolated
+    /// in-memory sidecar vector database (for `:memory:` tests).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Connect`] or [`DbError::Migrate`].
+    pub async fn connect_in_memory(conn: DatabaseConnection) -> Result<Self, DbError> {
+        let vecs = VecDatabase::in_memory().await?;
+        Ok(Self {
+            conn,
+            vecs: VecsHandle::from_open(vecs),
+        })
+    }
+
+    /// Path to the sidecar vector database file, or `None` for an in-memory sidecar.
+    #[must_use]
+    pub fn vecs_path(&self) -> Option<&Path> {
+        self.vecs.path()
     }
 
     /// How far `key` is indexed, if it has been.
@@ -83,8 +110,9 @@ impl RecallStore {
     pub async fn index(&self, batch: &IndexBatch) -> Result<bool, DbError> {
         let txn = begin_write(&self.conn).await?;
         let mut changed = false;
+        let mut invalidated = Vec::new();
         for new in &batch.docs {
-            changed |= put(&txn, new).await?;
+            changed |= put(&txn, new, &mut invalidated).await?;
         }
         for (kind, keep) in &batch.only {
             let rows = doc::Entity::find()
@@ -96,12 +124,14 @@ impl RecallStore {
                 .filter(|row| !keep.contains(base_reference(&row.reference)))
                 .map(|row| row.id)
                 .collect();
+            invalidated.extend(gone.iter().copied());
             changed |= delete(&txn, gone).await?;
         }
         for (key, value) in &batch.marks {
             set_mark(&txn, key, value).await?;
         }
         txn.commit().await?;
+        self.delete_vectors_if_present(&invalidated).await?;
         Ok(changed)
     }
 
@@ -145,8 +175,9 @@ impl RecallStore {
     ) -> Result<bool, DbError> {
         let txn = begin_write(&self.conn).await?;
         let mut changed = false;
+        let mut invalidated = Vec::new();
         for new in docs {
-            changed |= put(&txn, new).await?;
+            changed |= put(&txn, new, &mut invalidated).await?;
         }
         let row = transcript_offset::ActiveModel {
             path: Set(path.to_owned()),
@@ -165,6 +196,7 @@ impl RecallStore {
             .exec_without_returning(&txn)
             .await?;
         txn.commit().await?;
+        self.delete_vectors_if_present(&invalidated).await?;
         Ok(changed)
     }
 
@@ -182,16 +214,18 @@ impl RecallStore {
             .filter(doc::Column::Reference.starts_with(prefix.as_str()))
             .all(&txn)
             .await?;
-        let gone = rows
+        let gone: Vec<i64> = rows
             .into_iter()
             .filter(|row| row.reference.starts_with(&prefix))
             .map(|row| row.id)
             .collect();
+        let invalidated = gone.clone();
         delete(&txn, gone).await?;
         transcript_offset::Entity::delete_by_id(path)
             .exec(&txn)
             .await?;
         txn.commit().await?;
+        self.delete_vectors_if_present(&invalidated).await?;
         Ok(())
     }
 
@@ -258,6 +292,7 @@ impl RecallStore {
                 .rows_affected;
         }
         txn.commit().await?;
+        self.delete_vectors_if_present(ids).await?;
         Ok(gone)
     }
 
@@ -309,104 +344,154 @@ impl RecallStore {
     ///
     /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
     pub async fn unembedded(&self, limit: u64) -> Result<Vec<Doc>, DbError> {
-        let groups: [&[&str]; 3] = [
-            &[source::FACT],
-            &[source::CHAT, source::TASK],
-            &[source::SUMMARY],
-        ];
-        let listed: Vec<&str> = groups
-            .iter()
-            .flat_map(|group| group.iter().copied())
-            .collect();
-        let mut found = Vec::new();
-        for group in groups.iter().map(Some).chain([None]) {
-            let left = limit.saturating_sub(found.len() as u64);
+        let target = usize::try_from(limit).unwrap_or(usize::MAX);
+        if target == 0 {
+            return Ok(Vec::new());
+        }
+        let embedded = self.vector_ids().await?;
+        let rows: Vec<(i64, String)> = doc::Entity::find()
+            .select_only()
+            .columns([doc::Column::Id, doc::Column::Source])
+            .order_by_desc(doc::Column::Id)
+            .into_tuple::<(i64, String)>()
+            .all(&self.conn)
+            .await?;
+
+        let mut facts = Vec::new();
+        let mut chat_and_task = Vec::new();
+        let mut summaries = Vec::new();
+        let mut other = Vec::new();
+
+        for (id, kind) in rows {
+            if embedded.contains(&id) {
+                continue;
+            }
+            match kind.as_str() {
+                source::FACT => {
+                    facts.push(id);
+                    if facts.len() >= target {
+                        break;
+                    }
+                }
+                source::CHAT | source::TASK => chat_and_task.push(id),
+                source::SUMMARY => summaries.push(id),
+                _ => other.push(id),
+            }
+        }
+
+        let mut wanted = Vec::with_capacity(
+            target.min(facts.len() + chat_and_task.len() + summaries.len() + other.len()),
+        );
+        for bucket in [facts, chat_and_task, summaries, other] {
+            let left = target.saturating_sub(wanted.len());
             if left == 0 {
                 break;
             }
-            let without_vector = Query::select()
-                .column(doc_vector::Column::Id)
-                .from(doc_vector::Entity)
-                .to_owned();
-            let kinds = match group {
-                Some(group) => doc::Column::Source.is_in(group.iter().copied()),
-                None => doc::Column::Source.is_not_in(listed.iter().copied()),
-            };
-            for row in doc::Entity::find()
-                .filter(kinds)
-                .filter(doc::Column::Id.not_in_subquery(without_vector))
-                .order_by_desc(doc::Column::Id)
-                .limit(left)
-                .all(&self.conn)
-                .await?
-            {
-                found.push(from_row(row)?);
-            }
+            wanted.extend(bucket.into_iter().take(left));
         }
-        Ok(found)
+
+        let mut fetched = self.docs(&wanted).await?;
+        Ok(wanted
+            .into_iter()
+            .filter_map(|id| fetched.remove(&id))
+            .collect())
     }
 
-    /// Stores these pieces' vectors, in place of any they had. A piece gone since is skipped.
+    /// Stores these pieces' vectors using [`DEFAULT_VECTOR_ENCODING`], in place of any they had.
+    /// A piece gone since is skipped.
     ///
     /// # Errors
     ///
     /// [`DbError::Query`].
     pub async fn store_vectors(&self, vectors: &[(i64, Vec<f32>)]) -> Result<(), DbError> {
-        let txn = begin_write(&self.conn).await?;
-        for (id, vector) in vectors {
-            if doc::Entity::find_by_id(*id).one(&txn).await?.is_none() {
-                continue;
-            }
-            let row = doc_vector::ActiveModel {
-                id: Set(*id),
-                v: Set(vector.iter().flat_map(|x| x.to_le_bytes()).collect()),
-            };
-            doc_vector::Entity::insert(row)
-                .on_conflict(
-                    OnConflict::column(doc_vector::Column::Id)
-                        .update_column(doc_vector::Column::V)
-                        .to_owned(),
-                )
-                .exec_without_returning(&txn)
-                .await?;
-        }
-        txn.commit().await?;
-        Ok(())
+        self.store_vectors_with_encoding(vectors, DEFAULT_VECTOR_ENCODING)
+            .await
     }
 
-    /// Every vector, by piece id (in id order).
+    /// Stores these pieces' vectors encoded as `encoding`, in place of any they had. A piece gone
+    /// since is skipped.
     ///
     /// # Errors
     ///
     /// [`DbError::Query`].
-    pub async fn vectors(&self) -> Result<Vec<(i64, Vec<f32>)>, DbError> {
-        Ok(doc_vector::Entity::find()
-            .order_by_asc(doc_vector::Column::Id)
-            .all(&self.conn)
-            .await?
-            .into_iter()
-            .map(|row| {
-                let vector = row
-                    .v
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-                    .collect();
-                (row.id, vector)
-            })
-            .collect())
+    pub async fn store_vectors_with_encoding(
+        &self,
+        vectors: &[(i64, Vec<f32>)],
+        encoding: VectorEncoding,
+    ) -> Result<(), DbError> {
+        if vectors.is_empty() {
+            return Ok(());
+        }
+        let mut live_ids = HashSet::with_capacity(vectors.len());
+        let ids: Vec<i64> = vectors.iter().map(|(id, _)| *id).collect();
+        for chunk in ids.chunks(500) {
+            for id in doc::Entity::find()
+                .select_only()
+                .column(doc::Column::Id)
+                .filter(doc::Column::Id.is_in(chunk.iter().copied()))
+                .into_tuple::<i64>()
+                .all(&self.conn)
+                .await?
+            {
+                live_ids.insert(id);
+            }
+        }
+        let encoded: Vec<(i64, Vec<u8>)> = vectors
+            .iter()
+            .filter(|(id, _)| live_ids.contains(id))
+            .map(|(id, vector)| (*id, encode_vector_blob(vector, encoding)))
+            .collect();
+        if encoded.is_empty() {
+            return Ok(());
+        }
+        self.vecs.get_or_open().await?.upsert_blobs(&encoded).await
     }
 
-    /// Drops every vector (another model makes them now).
+    /// Every vector, by piece id (in id order), decoded to `f32`.
+    ///
+    /// Reads from sidecar `vecs.db` when present; otherwise falls back read-only to legacy
+    /// `main.vecs`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`] or [`DbError::CorruptValue`].
+    pub async fn vectors(&self) -> Result<Vec<(i64, Vec<f32>)>, DbError> {
+        if self.vecs.exists_or_initialized() {
+            self.vecs.get_or_open().await?.load_all_f32().await
+        } else {
+            vectors::load_all_f32_from_conn(&self.conn).await
+        }
+    }
+
+    /// Loads every vector directly into a flat quantized [`Vectors`] block without per-row
+    /// `Vec<f32>` allocations for `Int8` blobs.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`] or [`DbError::CorruptValue`].
+    pub async fn load_vectors_block(&self) -> Result<Vectors, DbError> {
+        if self.vecs.exists_or_initialized() {
+            self.vecs.get_or_open().await?.load_vectors_block().await
+        } else {
+            vectors::load_vectors_block_from_conn(&self.conn).await
+        }
+    }
+
+    /// Drops every vector (another model makes them now) from both sidecar `vecs.db` and any
+    /// remaining legacy `main.vecs` rows.
     ///
     /// # Errors
     ///
     /// [`DbError::Query`].
     pub async fn drop_vectors(&self) -> Result<(), DbError> {
-        let txn = begin_write(&self.conn).await?;
-        doc_vector::Entity::delete_many().exec(&txn).await?;
-        txn.commit().await?;
+        if self.vecs.exists_or_initialized() {
+            self.vecs.get_or_open().await?.delete_all().await?;
+        }
+        if vectors::has_legacy_vecs(&self.conn).await? {
+            let txn = begin_write(&self.conn).await?;
+            doc_vector::Entity::delete_many().exec(&txn).await?;
+            txn.commit().await?;
+        }
         Ok(())
     }
 
@@ -425,22 +510,163 @@ impl RecallStore {
     ///
     /// [`DbError::Query`].
     pub async fn vector_ids(&self) -> Result<HashSet<i64>, DbError> {
-        Ok(doc_vector::Entity::find()
+        if self.vecs.exists_or_initialized() {
+            self.vecs.get_or_open().await?.vector_ids().await
+        } else {
+            Ok(doc_vector::Entity::find()
+                .select_only()
+                .column(doc_vector::Column::Id)
+                .into_tuple::<i64>()
+                .all(&self.conn)
+                .await?
+                .into_iter()
+                .collect())
+        }
+    }
+
+    /// Migrates any legacy `main.vecs` rows into sidecar `vecs.db` using
+    /// [`DEFAULT_VECTOR_ENCODING`].
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`], [`DbError::CorruptValue`], or [`DbError::CopyMismatch`].
+    pub async fn migrate_legacy_vecs(&self) -> Result<VecMigrationReport, DbError> {
+        self.migrate_legacy_vecs_with_encoding(DEFAULT_VECTOR_ENCODING)
+            .await
+    }
+
+    /// Migrates any legacy `main.vecs` rows into sidecar `vecs.db` encoded as `encoding`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`], [`DbError::CorruptValue`], or [`DbError::CopyMismatch`].
+    pub async fn migrate_legacy_vecs_with_encoding(
+        &self,
+        encoding: VectorEncoding,
+    ) -> Result<VecMigrationReport, DbError> {
+        if !vectors::has_legacy_vecs(&self.conn).await? {
+            return Ok(VecMigrationReport::default());
+        }
+        let vecs_db = self.vecs.get_or_open().await?;
+        vectors::migrate_legacy_vecs(&self.conn, vecs_db, encoding).await
+    }
+
+    /// Deletes any vectors in sidecar `vecs.db` whose `id` no longer exists in `main.docs`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn prune_orphaned_vectors(&self) -> Result<u64, DbError> {
+        if !self.vecs.exists_or_initialized() {
+            return Ok(0);
+        }
+        let vecs_db = self.vecs.get_or_open().await?;
+        let sidecar_ids = vecs_db.vector_ids().await?;
+        if sidecar_ids.is_empty() {
+            return Ok(0);
+        }
+        let live_ids: HashSet<i64> = doc::Entity::find()
             .select_only()
-            .column(doc_vector::Column::Id)
+            .column(doc::Column::Id)
             .into_tuple::<i64>()
             .all(&self.conn)
             .await?
             .into_iter()
-            .collect())
+            .collect();
+        let orphans: Vec<i64> = sidecar_ids
+            .into_iter()
+            .filter(|id| !live_ids.contains(id))
+            .collect();
+        vecs_db.delete_ids(&orphans).await
+    }
+
+    /// Reclaims freed pages inside sidecar `vecs.db` (if present or initialized).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn vacuum_vectors(&self) -> Result<(), DbError> {
+        if self.vecs.exists_or_initialized() {
+            self.vecs.get_or_open().await?.vacuum().await?;
+        }
+        Ok(())
+    }
+
+    async fn delete_vectors_if_present(&self, ids: &[i64]) -> Result<(), DbError> {
+        if ids.is_empty() || !self.vecs.exists_or_initialized() {
+            return Ok(());
+        }
+        self.vecs.get_or_open().await?.delete_ids(ids).await?;
+        Ok(())
     }
 }
 
+/// Computes a SHA-256 hash of `text` with runs of ASCII/Unicode whitespace collapsed to a single
+/// space, avoiding intermediate string allocation.
+fn normalized_text_hash(text: &str) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    for (idx, word) in text.split_whitespace().enumerate() {
+        if idx > 0 {
+            hasher.update(b" ");
+        }
+        hasher.update(word.as_bytes());
+    }
+    hasher.finalize().into()
+}
+
+/// Strips a trailing ` (<status>)` suffix from a task summary title when `<status>` is a valid
+/// [`Status`] label, so status-only changes do not trigger a redundant re-embed.
+fn strip_task_status_suffix(title: &str) -> &str {
+    if let Some((prefix, rest)) = title.rsplit_once(" (")
+        && let Some(status) = rest.strip_suffix(')')
+        && Status::parse(status).is_some()
+    {
+        return prefix;
+    }
+    title
+}
+
+/// Loads normalized-text hashes for existing history chunks belonging to `task_key` via a B-tree
+/// range scan on `docs_source_reference` (`['<task_key>@', '<task_key>A')`).
+async fn existing_task_line_hashes(
+    conn: &impl ConnectionTrait,
+    task_key: &str,
+) -> Result<HashSet<[u8; 32]>, DbError> {
+    let lower = format!("{task_key}@");
+    let upper = format!("{task_key}A");
+    let texts: Vec<String> = doc::Entity::find()
+        .select_only()
+        .column(doc::Column::Text)
+        .filter(doc::Column::Source.eq(source::TASK))
+        .filter(doc::Column::Reference.gte(lower))
+        .filter(doc::Column::Reference.lt(upper))
+        .into_tuple::<String>()
+        .all(conn)
+        .await?;
+    Ok(texts
+        .into_iter()
+        .map(|text| normalized_text_hash(&text))
+        .collect())
+}
+
 /// Indexes `new` in pieces: each new or changed piece written, and the pieces of a longer
-/// version of it dropped. `true` when anything changed.
-async fn put(conn: &impl ConnectionTrait, new: &NewDoc) -> Result<bool, DbError> {
+/// version of it dropped. Appends updated or deleted piece ids to `invalidated` so sidecar
+/// vectors are removed after commit. `true` when anything changed.
+async fn put(
+    conn: &impl ConnectionTrait,
+    new: &NewDoc,
+    invalidated: &mut Vec<i64>,
+) -> Result<bool, DbError> {
     let parts = pieces(&new.text);
     let mut changed = false;
+    let is_task = new.source == source::TASK;
+    let task_line_key = if is_task {
+        new.reference.split_once('@').map(|(key, _)| key)
+    } else {
+        None
+    };
+    let mut seen_task_hashes: Option<HashSet<[u8; 32]>> = None;
+
     for (n, text) in parts.iter().enumerate() {
         let reference = piece_reference(&new.reference, n);
         let found = doc::Entity::find()
@@ -450,16 +676,37 @@ async fn put(conn: &impl ConnectionTrait, new: &NewDoc) -> Result<bool, DbError>
             .await?;
         match found {
             Some(row) if row.text == *text && row.title == new.title => {}
+            Some(row)
+                if is_task
+                    && normalized_text_hash(&row.text) == normalized_text_hash(text)
+                    && if task_line_key.is_some() {
+                        row.title == new.title
+                    } else {
+                        strip_task_status_suffix(&row.title).trim()
+                            == strip_task_status_suffix(&new.title).trim()
+                    } => {}
             Some(row) => {
+                let row_id = row.id;
                 let mut change: doc::ActiveModel = row.into();
                 change.at = Set(new.at.map(millis));
                 change.title = Set(new.title.clone());
                 change.text = Set(text.clone());
                 change.place = Set(new.place.clone());
                 change.update(conn).await?;
+                invalidated.push(row_id);
                 changed = true;
             }
             None => {
+                if let Some(task_key) = task_line_key {
+                    let hashes = match seen_task_hashes.as_mut() {
+                        Some(set) => set,
+                        None => seen_task_hashes
+                            .insert(existing_task_line_hashes(conn, task_key).await?),
+                    };
+                    if !hashes.insert(normalized_text_hash(text)) {
+                        continue;
+                    }
+                }
                 doc::ActiveModel {
                     source: Set(new.source.clone()),
                     reference: Set(reference),
@@ -481,13 +728,14 @@ async fn put(conn: &impl ConnectionTrait, new: &NewDoc) -> Result<bool, DbError>
         .filter(doc::Column::Reference.starts_with(format!("{}#", new.reference).as_str()))
         .all(conn)
         .await?;
-    let gone = later
+    let gone: Vec<i64> = later
         .into_iter()
         .filter(|row| {
             piece_number(&new.reference, &row.reference).is_some_and(|n| n >= parts.len())
         })
         .map(|row| row.id)
         .collect();
+    invalidated.extend(gone.iter().copied());
     Ok(delete(conn, gone).await? || changed)
 }
 

@@ -95,6 +95,7 @@ mod time;
 mod token_leases;
 mod turn_usage;
 mod url;
+mod vectors;
 mod workers;
 
 pub use accounts::UsageStore;
@@ -208,6 +209,10 @@ pub use token_leases::{
 };
 pub use turn_usage::{TurnUsageRow, TurnUsageStore};
 pub use url::{DatabaseUrl, InvalidDatabaseUrl};
+pub use vectors::{
+    VECS_FILE, VecDatabase, VecMigrationReport, migrate_legacy_vecs, vecs_path_for,
+    verify_and_clear_legacy_vecs,
+};
 pub use workers::{Agent, AgentSeen, StreamPlace, WorkerStore, WorkingUnit};
 
 /// Connections in the pool. SQLite runs one writer at a time; the others read alongside it.
@@ -401,6 +406,7 @@ impl DbVersionProbe {
 pub struct Database {
     conn: DatabaseConnection,
     probe: DbVersionProbe,
+    vecs: vectors::VecsHandle,
     /// The database's file.
     path: PathBuf,
 }
@@ -424,12 +430,32 @@ impl Database {
         migrate::<migration::Migrator>(&conn, started + timing.startup)
             .await
             .map_err(DbError::Migrate)?;
+        let vecs = vectors::VecsHandle::new_on_disk(vecs_path_for(url.path()));
+        if vectors::has_legacy_vecs(&conn).await? {
+            let vecs_db = vecs.get_or_open().await?;
+            let report = migrate_legacy_vecs(
+                &conn,
+                vecs_db,
+                opensecond_core::memory::recall::DEFAULT_VECTOR_ENCODING,
+            )
+            .await?;
+            log::info!(
+                "migrated {} legacy vectors to {} ({} newly copied, {} cleared from main DB)",
+                report.verified_rows,
+                vecs_db
+                    .path()
+                    .map_or_else(|| VECS_FILE.to_owned(), |path| path.display().to_string(),),
+                report.copied_rows,
+                report.cleared_legacy_rows
+            );
+        }
         let probe_conn = sea_orm::Database::connect(version_probe_options(url))
             .await
             .map_err(DbError::Connect)?;
         Ok(Self {
             conn,
             probe: DbVersionProbe::new(probe_conn),
+            vecs,
             path: url.path().to_path_buf(),
         })
     }
@@ -462,9 +488,11 @@ impl Database {
         let probe_conn = sea_orm::Database::connect(version_probe_options(url))
             .await
             .map_err(DbError::Connect)?;
+        let vecs = vectors::VecsHandle::new_on_disk(vecs_path_for(url.path()));
         Ok(Self {
             conn,
             probe: DbVersionProbe::new(probe_conn),
+            vecs,
             path: url.path().to_path_buf(),
         })
     }
@@ -773,7 +801,7 @@ impl Database {
     /// Recall's index.
     #[must_use]
     pub fn recall(&self) -> RecallStore {
-        RecallStore::new(self.conn.clone())
+        RecallStore::new(self.conn.clone(), self.vecs.clone())
     }
 
     /// The conversation, read back.
@@ -929,14 +957,26 @@ impl Database {
         ExternalPluginStore::new(self.conn.clone())
     }
 
+    /// Reclaims freed pages in the main database file (`VACUUM`).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn vacuum(&self) -> Result<(), DbError> {
+        self.conn.execute_unprepared("VACUUM").await?;
+        Ok(())
+    }
+
     /// Closes every connection, after the ones in use are returned.
     ///
     /// # Errors
     ///
     /// [`DbError::Query`] when the pool cannot be closed cleanly.
     pub async fn close(self) -> Result<(), DbError> {
+        let vecs_res = self.vecs.close_if_open().await;
         let probe_res = self.probe.close().await;
         let conn_res = self.conn.close().await;
+        vecs_res?;
         probe_res?;
         Ok(conn_res?)
     }

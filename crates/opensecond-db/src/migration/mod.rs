@@ -82,6 +82,7 @@ mod m20261231_000001_agent_first_architecture;
 mod m20261231_000002_perf_hot_path_indexes;
 mod m20261231_000003_index_hygiene;
 mod m20261231_000004_backfill_assistant_attribution;
+mod m20261231_000005_vecs_sidecar;
 
 /// Every migration of the server's database.
 #[derive(Debug)]
@@ -194,6 +195,17 @@ pub(crate) struct DarkMigrator;
 impl MigratorTrait for DarkMigrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         vec![Box::new(m20261126_000017_dark::Migration)]
+    }
+}
+
+/// The vector sidecar database (`vecs.db`): its `vecs` table and covering id index.
+#[derive(Debug)]
+pub(crate) struct VecsMigrator;
+
+#[async_trait]
+impl MigratorTrait for VecsMigrator {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        vec![Box::new(m20261231_000005_vecs_sidecar::Migration)]
     }
 }
 
