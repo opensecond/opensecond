@@ -60,7 +60,7 @@ async fn a_routine_due_wakes_main_once_that_day_and_a_brief_carries_the_rooms() 
         "{prompt}"
     );
     assert!(prompt.contains("Owner: Remember the dentist"), "{prompt}");
-    assert!(prompt.contains("Assistant: Good morning."), "{prompt}");
+    assert!(prompt.contains("Main: Good morning."), "{prompt}");
 
     // Once that day: the next ticks don't send it again.
     app.advance_minutes(5);

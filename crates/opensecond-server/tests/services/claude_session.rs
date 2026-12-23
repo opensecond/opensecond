@@ -259,6 +259,7 @@ async fn the_session_is_kept_between_turns_and_resumed_after_a_restart() {
         stopping: tokio_util::sync::CancellationToken::new(),
         prompt: "three".to_owned(),
         from_owner: true,
+        allow_no_reply: false,
         is_event: false,
         interrupt: tokio_util::sync::CancellationToken::new(),
         agent_token: None,

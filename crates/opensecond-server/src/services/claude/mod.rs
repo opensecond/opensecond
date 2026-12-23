@@ -1832,7 +1832,8 @@ impl ClaudeAssistant {
             return Err(ended(session).await);
         }
         let room = turn.room;
-        let mut activity = Activity::new(status.clone()).suppress_no_reply(!turn.from_owner);
+        let mut activity =
+            Activity::new(status.clone()).suppress_no_reply(turn.suppress_no_reply());
         let mut progress = TurnProgress {
             session_mode: if turn.fresh_session {
                 TurnSessionMode::Fresh

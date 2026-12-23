@@ -20,7 +20,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use opensecond_agent_turn as turns;
-use opensecond_core::agents::{Agent, AgentId, AgentPrincipalKind};
+use opensecond_core::agents::turn_taking::{self, ChannelContext, ChannelMember, SliceLine};
+use opensecond_core::agents::{Agent, AgentId, AgentPrincipalKind, DEFAULT_NAME};
+use opensecond_core::execution::ExecutionLaneKey;
 use opensecond_core::message::{Author, HistoryQuery, Message};
 use opensecond_core::scope::{
     AgentMode, LanePolicy, RosterEntry, ScopeLifetime, ScopeMeta, ScopeRole, Visibility,
@@ -29,6 +31,8 @@ use opensecond_core::{Clock, MessageId, RoomId, SpaceId};
 use opensecond_db::{AgentStore, Database, DbError, MessageStore};
 use opensecond_plugin_perceive::{PerceiveFocusFeed, PerceiveFocusSignal, PerceiveFocusVerdict};
 
+pub use opensecond_core::agents::turn_taking::{LISTEN_THRESHOLD, mentions};
+
 use super::scopes::{ScopeService, ScopeSnapshot};
 
 /// The person every person's message is from, as the router names them.
@@ -36,11 +40,6 @@ const OWNER_PERSON: &str = "owner";
 
 /// How long a `listen` Agent's relevance gate waits for Perceive's reading of a message.
 const LISTEN_WAIT: Duration = Duration::from_secs(90);
-
-/// The calibrated confidence Perceive's reading needs for a `listen` Agent to answer on it.
-pub const LISTEN_THRESHOLD: f64 = 0.6;
-
-use opensecond_core::execution::ExecutionLaneKey;
 
 /// Compatibility alias preserving the module export while retiring the asymmetric `SessionLane::Own`
 /// variant in favor of symmetric [`ExecutionLaneKey`].
@@ -55,225 +54,25 @@ pub const fn direct_dm_lane(room: RoomId, agent: AgentId) -> ExecutionLaneKey {
     }
 }
 
-/// The Agents `text` `@mention`s, among `known` (each Agent with its name): `@id`, or `@name`
-/// written with dashes for spaces, in any case. An `@` inside a word (an address), inline code
-/// span (`` `...` ``), or fenced code block (`` ```...``` ``) is not a mention.
-#[must_use]
-pub fn mentions(text: &str, known: &[(AgentId, String)]) -> BTreeSet<AgentId> {
-    let mut found = BTreeSet::new();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    let mut in_fence = false;
-    let mut inline_ticks: Option<usize> = None;
-    let mut line_start = true;
-    let mut previous: Option<char> = None;
-
-    while i < bytes.len() {
-        if line_start && inline_ticks.is_none() && bytes[i..].starts_with(b"```") {
-            let mut ticks = 0;
-            while i + ticks < bytes.len() && bytes[i + ticks] == b'`' {
-                ticks += 1;
-            }
-            in_fence = !in_fence;
-            i += ticks;
-            line_start = false;
-            previous = Some('`');
-            continue;
-        }
-        if !in_fence && bytes[i] == b'`' {
-            let mut ticks = 0;
-            while i + ticks < bytes.len() && bytes[i + ticks] == b'`' {
-                ticks += 1;
-            }
-            match inline_ticks {
-                Some(open) if ticks == open => inline_ticks = None,
-                None => inline_ticks = Some(ticks),
-                Some(_) => {}
-            }
-            i += ticks;
-            line_start = false;
-            previous = Some('`');
-            continue;
-        }
-        let Some(c) = text[i..].chars().next() else {
-            break;
-        };
-        let char_len = c.len_utf8();
-        if !in_fence && inline_ticks.is_none() {
-            let starts = c == '@' && previous.is_none_or(|p| !p.is_alphanumeric() && p != '.');
-            if starts {
-                let rest = &text[i + char_len..];
-                let token: String = rest
-                    .chars()
-                    .take_while(|ch| ch.is_alphanumeric() || *ch == '-' || *ch == '_')
-                    .collect();
-                if !token.is_empty() {
-                    let token = token.to_lowercase().replace('_', "-");
-                    for (id, name) in known {
-                        let slug = name.trim().to_lowercase().replace(' ', "-");
-                        if id.as_str() == token || (!slug.is_empty() && slug == token) {
-                            found.insert(id.clone());
-                        }
-                    }
-                }
-            }
-        }
-        line_start = c == '\n';
-        previous = Some(c);
-        i += char_len;
+fn smart_signal(signal: &PerceiveFocusSignal) -> turn_taking::SmartSignal<'_> {
+    turn_taking::SmartSignal {
+        accepted: signal.verdict == PerceiveFocusVerdict::Accept,
+        confidence: signal.calibrated_confidence,
+        dialogue_act: signal.dialogue_act.as_deref(),
+        topic_cues: &signal.topic_cues,
     }
-    found
 }
 
-fn is_listen_stop_word(word: &str) -> bool {
-    matches!(
-        word,
-        "about"
-            | "all"
-            | "also"
-            | "and"
-            | "any"
-            | "are"
-            | "been"
-            | "being"
-            | "but"
-            | "can"
-            | "could"
-            | "did"
-            | "does"
-            | "done"
-            | "each"
-            | "every"
-            | "for"
-            | "from"
-            | "had"
-            | "has"
-            | "have"
-            | "her"
-            | "here"
-            | "him"
-            | "his"
-            | "how"
-            | "into"
-            | "its"
-            | "just"
-            | "keep"
-            | "make"
-            | "might"
-            | "more"
-            | "must"
-            | "nor"
-            | "not"
-            | "only"
-            | "onto"
-            | "other"
-            | "our"
-            | "out"
-            | "over"
-            | "she"
-            | "should"
-            | "some"
-            | "such"
-            | "than"
-            | "that"
-            | "the"
-            | "their"
-            | "them"
-            | "then"
-            | "there"
-            | "these"
-            | "they"
-            | "this"
-            | "those"
-            | "too"
-            | "use"
-            | "very"
-            | "was"
-            | "were"
-            | "what"
-            | "when"
-            | "where"
-            | "which"
-            | "while"
-            | "who"
-            | "why"
-            | "will"
-            | "with"
-            | "would"
-            | "yet"
-            | "you"
-            | "your"
-    )
-}
-
-fn listen_words(text: &str) -> BTreeSet<String> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.chars().count() > 2)
-        .map(str::to_lowercase)
-        .filter(|w| !is_listen_stop_word(w))
-        .collect()
-}
-
-fn listen_words_match(a: &str, b: &str) -> bool {
-    if a == b {
-        return true;
-    }
-    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    if short.chars().count() < 4 {
-        return false;
-    }
-    if let Some(rest) = long.strip_prefix(short) {
-        return matches!(rest, "s" | "es" | "ed" | "er" | "ers" | "ing")
-            || (short.ends_with('e') && rest == "d");
-    }
-    if let (Some(short_stem), Some(long_stem)) = (short.strip_suffix('y'), long.strip_suffix("ies"))
-    {
-        return short_stem.chars().count() >= 4 && short_stem == long_stem;
-    }
-    if let Some(stem) = short.strip_suffix('e')
-        && stem.chars().count() >= 4
-        && long
-            .strip_prefix(stem)
-            .is_some_and(|rest| matches!(rest, "ing" | "er" | "ers"))
-    {
-        return true;
-    }
-    false
-}
-
-/// The `listen` relevance gate for `agent` on a message with `text`: respond when the message
-/// names the Agent, or when Perceive read it with confidence (accepted, at or over
-/// [`LISTEN_THRESHOLD`]) and one of its topic cues matches a non-stop-word term in the Agent's
-/// name or persona.
+/// The `listen` relevance gate for `agent` on a message with `text`: delegates to
+/// [`turn_taking::is_smart_relevant`].
 #[must_use]
 pub fn listen_verdict(
     agent: &Agent,
     text: &str,
     signal: Option<&PerceiveFocusSignal>,
 ) -> turns::ListenVerdict {
-    let said = listen_words(text);
-    let name = listen_words(&agent.name);
-    if !name.is_empty() && name.iter().all(|w| said.contains(w)) {
-        return turns::ListenVerdict::Respond;
-    }
-    let Some(signal) = signal else {
-        return turns::ListenVerdict::Quiet;
-    };
-    if signal.verdict != PerceiveFocusVerdict::Accept
-        || signal.calibrated_confidence < LISTEN_THRESHOLD
-    {
-        return turns::ListenVerdict::Quiet;
-    }
-    let profile: BTreeSet<String> = name
-        .into_iter()
-        .chain(listen_words(agent.persona.as_deref().unwrap_or_default()))
-        .collect();
-    let relevant = signal
-        .topic_cues
-        .iter()
-        .flat_map(|cue| listen_words(cue))
-        .any(|cue| profile.iter().any(|word| listen_words_match(&cue, word)));
-    if relevant {
+    let smart = signal.map(smart_signal);
+    if turn_taking::is_smart_relevant(agent, text, smart.as_ref()) {
         turns::ListenVerdict::Respond
     } else {
         turns::ListenVerdict::Quiet
@@ -316,11 +115,24 @@ pub struct LaneStart {
     pub reply_hop: u32,
 }
 
+/// The room's own Agent's unread delta slice for a turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnSlice {
+    /// Unread messages oldest first; the last is the trigger.
+    pub slice: Vec<Message>,
+    /// Line noting older unread messages skipped, if any.
+    pub elided: Option<String>,
+    /// Hop its reply carries.
+    pub reply_hop: u32,
+}
+
 /// What routing one message decided.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Routed {
     /// Whether the room's own Agent answers it (on the room's own turn pipeline).
     pub own_answers: bool,
+    /// The own Agent's unread delta slice when its lane started immediately.
+    pub own_slice: Option<OwnSlice>,
     /// Turns to start on other lanes.
     pub starts: Vec<LaneStart>,
     /// Lines for the person: an Agent mentioned outside the Channel, to add first.
@@ -422,6 +234,7 @@ impl AgentTurns {
         };
         let mut state = self.restored().await?;
         let verdicts = Self::quick_verdicts(&request, trigger);
+        let smart_winner_selected = !verdicts.is_empty();
         let routing = state.router.route(&turns::TurnRequest {
             scope: &request.context,
             roster: &request.roster,
@@ -430,7 +243,90 @@ impl AgentTurns {
             verdicts: &verdicts,
         })?;
         drop(state);
-        self.decided(&request, room, trigger, &routing, true).await
+        self.decided(
+            &request,
+            room,
+            trigger,
+            &routing,
+            true,
+            smart_winner_selected,
+        )
+        .await
+    }
+
+    /// Resumes the room's own Agent lane for a queued trigger and returns its unread slice, if it
+    /// started.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentTurnError`].
+    pub async fn resume_own(
+        &self,
+        room: RoomId,
+        trigger: &Message,
+    ) -> Result<Option<OwnSlice>, AgentTurnError> {
+        let snapshot = self.inner.scopes.snapshot().await?;
+        let Some(request) = self.request(&snapshot, room, trigger).await? else {
+            return Ok(None);
+        };
+        let own = agent_id(&request.own)?;
+        let routing = {
+            let mut state = self.restored().await?;
+            state.router.resume(
+                &turns::TurnRequest {
+                    scope: &request.context,
+                    roster: &request.roster,
+                    log: &request.log,
+                    trigger: turns::MessageId::new(id_of(trigger.id)),
+                    verdicts: &turns::ListenVerdicts::new(),
+                },
+                &own,
+            )?
+        };
+        Ok(self
+            .decided(&request, room, trigger, &routing, false, false)
+            .await?
+            .own_slice)
+    }
+
+    /// Returns the shared-channel roster and turn-taking prompt block when `room` has more than
+    /// one enabled agent, or `None` for single-agent rooms.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentTurnError`].
+    pub async fn channel_context(
+        &self,
+        room: RoomId,
+        self_agent: &AgentId,
+        room_name: &str,
+    ) -> Result<Option<String>, AgentTurnError> {
+        let snapshot = self.inner.scopes.snapshot().await?;
+        let is_ongoing_channel = snapshot.metas.get(&room).is_some_and(ScopeMeta::is_ongoing);
+        let mut seen = BTreeSet::new();
+        let mut members = Vec::new();
+        for entry in snapshot.roster(room) {
+            if !seen.insert(entry.agent.clone()) {
+                continue;
+            }
+            let name = match snapshot.agents.get(&entry.agent) {
+                Some(agent) if !agent.enabled => continue,
+                Some(agent) => agent.name.clone(),
+                None if entry.agent == AgentId::MAIN => DEFAULT_NAME.to_owned(),
+                None => continue,
+            };
+            members.push(ChannelMember {
+                id: entry.agent,
+                name,
+                mode: entry.mode,
+            });
+        }
+        Ok(turn_taking::format_channel_context(&ChannelContext {
+            room_name: room_name.to_owned(),
+            is_ongoing_channel,
+            self_agent: self_agent.clone(),
+            members,
+        }))
     }
 
     /// Ends the turn on `key` with `outcome`: moves (and keeps) the Agent's cursor for a reply or
@@ -487,7 +383,7 @@ impl AgentTurns {
                 )?
             };
             starts.extend(
-                self.decided(&request, pending_room, &trigger, &routing, false)
+                self.decided(&request, pending_room, &trigger, &routing, false, false)
                     .await?
                     .starts,
             );
@@ -496,7 +392,8 @@ impl AgentTurns {
     }
 
     /// Ends the room's own Agent's turn in `room` (run by the room's own pipeline) with
-    /// `outcome`, keeping its cursor.
+    /// `outcome`, keeping its cursor without auto-resuming own-lane pending triggers (those are
+    /// owned by the room pipeline).
     ///
     /// # Errors
     ///
@@ -504,29 +401,48 @@ impl AgentTurns {
     pub async fn finish_own(
         &self,
         room: RoomId,
+        trigger: MessageId,
         outcome: turns::TurnOutcome,
     ) -> Result<(), AgentTurnError> {
         let snapshot = self.inner.scopes.snapshot().await?;
         let own = agent_id(&snapshot.dm_agent(room).unwrap_or(AgentId::MAIN))?;
         let scope = scope_id(room)?;
-        let lane = {
-            let state = self.restored().await?;
-            state
+        let (lane, finished) = {
+            let mut state = self.restored().await?;
+            let lane = state
                 .router
                 .lanes()
                 .busy()
                 .find(|(_, turn)| turn.scope == scope && turn.agent == own)
-                .map(|(lane, _)| lane.clone())
+                .map(|(lane, _)| lane.clone());
+            let finished = lane
+                .as_ref()
+                .and_then(|l| state.router.finish_turn(l, outcome).ok());
+            (lane, finished)
         };
-        if let Some(lane) = lane {
-            // The own lane's pending triggers are the room pipeline's to answer (it queued them).
-            self.finish(&lane, outcome).await?;
+        if let Some(finished) = finished {
+            if finished.cursor_moved {
+                self.keep_cursor(room, &finished.turn.agent, finished.turn.through)
+                    .await?;
+            }
+        } else if lane.is_none()
+            && matches!(
+                outcome,
+                turns::TurnOutcome::Replied | turns::TurnOutcome::NoReply
+            )
+        {
+            let through = turns::MessageId::new(id_of(trigger));
+            {
+                let mut state = self.restored().await?;
+                state.router.mark_seen(&scope, &own, through);
+            }
+            self.keep_cursor(room, &own, through).await?;
         }
         Ok(())
     }
 
     /// Reads Perceive's verdict on `trigger` for `room`'s `listen` Agents in `agents` and
-    /// routes the ones it says should respond. Returns the turns to start.
+    /// routes at most the single best-matching one. Returns the turns to start.
     ///
     /// # Errors
     ///
@@ -537,7 +453,10 @@ impl AgentTurns {
         trigger: &Message,
         agents: &[AgentId],
     ) -> Result<Vec<LaneStart>, AgentTurnError> {
-        if trigger.author != Author::User {
+        if trigger.author != Author::User
+            || agents.is_empty()
+            || turn_taking::is_low_signal_message(&trigger.text)
+        {
             return Ok(Vec::new());
         }
         let Some(feed) = self.inner.perceive.get() else {
@@ -560,37 +479,37 @@ impl AgentTurns {
         let Some(request) = self.request(&snapshot, room, trigger).await? else {
             return Ok(Vec::new());
         };
-        let mut verdicts = turns::ListenVerdicts::new();
-        for agent in &request.agents {
-            if agents.contains(&agent.id)
-                && listen_verdict(agent, &trigger.text, signal.as_ref())
-                    == turns::ListenVerdict::Respond
-            {
-                verdicts.insert(agent_id(&agent.id)?, turns::ListenVerdict::Respond);
-            }
-        }
-        let mut starts = Vec::new();
-        for agent in verdicts.keys() {
-            let routing = {
-                let mut state = self.restored().await?;
-                state.router.resume(
-                    &turns::TurnRequest {
-                        scope: &request.context,
-                        roster: &request.roster,
-                        log: &request.log,
-                        trigger: turns::MessageId::new(id_of(trigger.id)),
-                        verdicts: &verdicts,
-                    },
-                    agent,
-                )?
-            };
-            starts.extend(
-                self.decided(&request, room, trigger, &routing, false)
-                    .await?
-                    .starts,
-            );
-        }
-        Ok(starts)
+        let candidates: Vec<&Agent> = request
+            .agents
+            .iter()
+            .filter(|agent| agent.enabled && agents.contains(&agent.id))
+            .collect();
+        let smart = signal.as_ref().map(smart_signal);
+        let Some(winner) =
+            turn_taking::select_smart_winner(&candidates, &trigger.text, smart.as_ref())
+        else {
+            return Ok(Vec::new());
+        };
+        let winner_id = agent_id(&winner)?;
+        let verdicts =
+            turns::ListenVerdicts::from([(winner_id.clone(), turns::ListenVerdict::Respond)]);
+        let routing = {
+            let mut state = self.restored().await?;
+            state.router.resume(
+                &turns::TurnRequest {
+                    scope: &request.context,
+                    roster: &request.roster,
+                    log: &request.log,
+                    trigger: turns::MessageId::new(id_of(trigger.id)),
+                    verdicts: &verdicts,
+                },
+                &winner_id,
+            )?
+        };
+        Ok(self
+            .decided(&request, room, trigger, &routing, false, true)
+            .await?
+            .starts)
     }
 
     /// Marks everything in `room` up to now as seen by `agent`, which just joined it: it should
@@ -779,22 +698,30 @@ impl AgentTurns {
         )
     }
 
-    /// The verdicts known at once: a `listen` Agent named in the message answers it; the
-    /// others wait for Perceive (see [`Self::listen`]).
+    /// The verdicts known at once: at most one Smart (`listen`) Agent directly named in the
+    /// message answers it; the others wait for Perceive (see [`Self::listen`]).
     fn quick_verdicts(request: &Request, trigger: &Message) -> turns::ListenVerdicts {
         let mut verdicts = turns::ListenVerdicts::new();
-        for agent in &request.agents {
-            let Ok(id) = agent_id(&agent.id) else {
-                continue;
-            };
-            if request
-                .roster
-                .participation(&id)
-                .is_some_and(|p| p.mode == turns::ParticipationMode::Listen)
-                && listen_verdict(agent, &trigger.text, None) == turns::ListenVerdict::Respond
-            {
-                verdicts.insert(id, turns::ListenVerdict::Respond);
-            }
+        if trigger.author != Author::User {
+            return verdicts;
+        }
+        let candidates: Vec<&Agent> = request
+            .agents
+            .iter()
+            .filter(|agent| {
+                agent.enabled
+                    && agent_id(&agent.id).is_ok_and(|id| {
+                        request
+                            .roster
+                            .participation(&id)
+                            .is_some_and(|p| p.mode == turns::ParticipationMode::Listen)
+                    })
+            })
+            .collect();
+        if let Some(winner) = turn_taking::select_smart_winner(&candidates, &trigger.text, None)
+            && let Ok(id) = agent_id(&winner)
+        {
+            verdicts.insert(id, turns::ListenVerdict::Respond);
         }
         verdicts
     }
@@ -865,8 +792,11 @@ impl AgentTurns {
         trigger: &Message,
         routing: &turns::Routing,
         first: bool,
+        smart_winner_selected: bool,
     ) -> Result<Routed, AgentTurnError> {
         let own = agent_id(&request.own)?;
+        let suppress_listen =
+            smart_winner_selected || turn_taking::is_low_signal_message(&trigger.text);
         let mut routed = Routed {
             pause_line: routing.show_pause_line,
             ..Routed::default()
@@ -877,8 +807,18 @@ impl AgentTurns {
             match decision {
                 // The room's own pipeline runs it; the router's lane ends with it
                 // (`finish_own`).
-                turns::Decision::Start { agent, .. } if *agent == own => {
+                turns::Decision::Start { agent, slice, .. } if *agent == own => {
+                    let messages: Vec<Message> = slice
+                        .messages
+                        .iter()
+                        .filter_map(|m| request.messages.get(&message_id(*m)).cloned())
+                        .collect();
                     routed.own_answers = true;
+                    routed.own_slice = Some(OwnSlice {
+                        slice: messages,
+                        elided: slice.elided.as_ref().map(turns::Elision::line),
+                        reply_hop: slice.reply_hop(),
+                    });
                 }
                 turns::Decision::Queue { agent, .. } if *agent == own => {
                     routed.own_answers = true;
@@ -908,7 +848,7 @@ impl AgentTurns {
                 turns::Decision::Skip {
                     agent,
                     reason: turns::SkipReason::Quiet(turns::QuietReason::ListenQuiet),
-                } if first => {
+                } if first && !suppress_listen => {
                     if let Ok(id) = AgentId::parse(agent.as_str()) {
                         routed.listening.push(id);
                     }
@@ -919,6 +859,7 @@ impl AgentTurns {
         // A room whose own Agent is not in its roster still has a pipeline: it is quiet there.
         if !request.roster.contains(&own) && request.meta.lifetime == ScopeLifetime::Ongoing {
             routed.own_answers = false;
+            routed.own_slice = None;
         }
         Ok(routed)
     }
@@ -1021,10 +962,15 @@ fn meta_of_message(
             .mentioning(mentioned()?),
         Author::Event => turns::MessageMeta::event(id, chars),
         Author::Assistant => {
-            let (agent, hop) = hops
-                .get(&message.id)
-                .cloned()
-                .unwrap_or_else(|| (own.clone(), 1));
+            let (agent, hop) = hops.get(&message.id).cloned().unwrap_or_else(|| {
+                (
+                    message
+                        .author_agent_id
+                        .clone()
+                        .unwrap_or_else(|| own.clone()),
+                    message.hop.max(1),
+                )
+            });
             turns::MessageMeta::agent(id, agent_id(&agent)?, hop.max(1), chars)
                 .mentioning(mentioned()?)
         }
@@ -1049,6 +995,26 @@ fn session_lane(lane: &turns::LaneKey, agent: &AgentId) -> ExecutionLaneKey {
     }
 }
 
+fn slice_lines<'a>(
+    messages: &'a [Message],
+    names: &'a BTreeMap<AgentId, String>,
+    hops: &'a BTreeMap<MessageId, (AgentId, u32)>,
+) -> Vec<SliceLine<'a>> {
+    messages
+        .iter()
+        .map(|message| {
+            let agent = hops
+                .get(&message.id)
+                .map(|(agent, _)| agent)
+                .or(message.author_agent_id.as_ref());
+            SliceLine {
+                speaker: turn_taking::speaker_label(message.author, agent, names),
+                text: &message.text,
+            }
+        })
+        .collect()
+}
+
 /// The prompt of a turn on a lane that is not the room's own: the unread slice, labelled.
 #[must_use]
 pub fn slice_prompt(
@@ -1057,31 +1023,41 @@ pub fn slice_prompt(
     names: &BTreeMap<AgentId, String>,
     hops: &BTreeMap<MessageId, (AgentId, u32)>,
 ) -> String {
-    let mut text = format!("[{scope_name}] The messages here since you last read, oldest first:\n");
-    if let Some(elided) = &start.elided {
-        text.push_str(elided);
-        text.push('\n');
-    }
-    for message in &start.slice {
-        let who = match message.author {
-            Author::User => "Owner".to_owned(),
-            Author::Event => "Event".to_owned(),
-            Author::Assistant => hops
-                .get(&message.id)
-                .map(|(agent, _)| agent)
-                .and_then(|agent| names.get(agent).cloned())
-                .unwrap_or_else(|| "Assistant".to_owned()),
-        };
-        text.push_str(&who);
-        text.push_str(": ");
-        text.push_str(message.text.trim());
-        text.push('\n');
-    }
-    text.push_str(
-        "\nAnswer in this conversation if it needs you; otherwise answer NO_REPLY. \
-         Mention another agent with @name only when you need its answer.",
-    );
-    text
+    let lines = slice_lines(&start.slice, names, hops);
+    turn_taking::format_unread_slice(scope_name, start.elided.as_deref(), &lines)
+}
+
+/// Earlier unseen messages on the room's own lane, excluding the triggering message itself.
+/// Returns `None` when there are no earlier unseen messages or elision notes.
+#[must_use]
+pub fn earlier_slice_prompt(
+    own_slice: &OwnSlice,
+    trigger_id: MessageId,
+    scope_name: &str,
+    names: &BTreeMap<AgentId, String>,
+    hops: &BTreeMap<MessageId, (AgentId, u32)>,
+) -> Option<String> {
+    let earlier: Vec<Message> = own_slice
+        .slice
+        .iter()
+        .filter(|message| message.id != trigger_id)
+        .cloned()
+        .collect();
+    let lines = slice_lines(&earlier, names, hops);
+    turn_taking::format_earlier_slice(scope_name, own_slice.elided.as_deref(), &lines)
+}
+
+/// Complete unread slice for an own-lane agent handoff (e.g. when a peer `@mention`s the room's
+/// own Agent).
+#[must_use]
+pub fn own_unread_slice_prompt(
+    own_slice: &OwnSlice,
+    scope_name: &str,
+    names: &BTreeMap<AgentId, String>,
+    hops: &BTreeMap<MessageId, (AgentId, u32)>,
+) -> String {
+    let lines = slice_lines(&own_slice.slice, names, hops);
+    turn_taking::format_unread_slice(scope_name, own_slice.elided.as_deref(), &lines)
 }
 
 #[cfg(test)]
@@ -1563,5 +1539,131 @@ mod tests {
         assert!(prompt.contains("Owner: hello\nScribe: hi\n"));
         assert!(prompt.contains("skipped"));
         assert!(prompt.contains("NO_REPLY"));
+    }
+
+    #[test]
+    fn slice_prompt_uses_author_agent_id_when_hop_row_is_missing() {
+        let main = AgentId::MAIN;
+        let scribe = AgentId::parse("scribe").unwrap();
+        let mut main_msg = message(1, Author::Assistant, "From main");
+        main_msg.author_agent_id = Some(main.clone());
+        let trigger = message(2, Author::User, "@scribe follow up");
+        let start = LaneStart {
+            room: RoomId::new(2),
+            lane: ExecutionLaneKey::Channel {
+                scope_id: RoomId::new(2),
+                agent_id: scribe.clone(),
+            },
+            key: turns::LaneKey::PerChannel {
+                scope: scope_id(RoomId::new(2)).unwrap(),
+                agent: agent_id(&scribe).unwrap(),
+            },
+            agent: scribe,
+            slice: vec![main_msg, trigger.clone()],
+            elided: None,
+            trigger,
+            reply_hop: 1,
+        };
+        let names = BTreeMap::from([(main, "Main".to_owned())]);
+        let prompt = slice_prompt(&start, "#eng", &names, &BTreeMap::new());
+        assert!(prompt.contains("Main: From main\n"), "{prompt}");
+        assert!(!prompt.contains("Assistant: From main"), "{prompt}");
+    }
+
+    #[test]
+    fn earlier_slice_prompt_omits_trigger_and_handles_no_intermediates() {
+        let architect = AgentId::parse("architect").unwrap();
+        let trigger = message(3, Author::User, "Let's build it");
+        let only_trigger = OwnSlice {
+            slice: vec![trigger.clone()],
+            elided: None,
+            reply_hop: 1,
+        };
+        let names = BTreeMap::from([(architect.clone(), "Architect".to_owned())]);
+        assert_eq!(
+            earlier_slice_prompt(&only_trigger, trigger.id, "#eng", &names, &BTreeMap::new()),
+            None
+        );
+
+        let mut peer_msg = message(2, Author::Assistant, "Use SQLite WAL mode.");
+        peer_msg.author_agent_id = Some(architect.clone());
+        let with_earlier = OwnSlice {
+            slice: vec![
+                message(1, Author::User, "@architect what database?"),
+                peer_msg,
+                trigger.clone(),
+            ],
+            elided: None,
+            reply_hop: 1,
+        };
+        let rendered =
+            earlier_slice_prompt(&with_earlier, trigger.id, "#eng", &names, &BTreeMap::new())
+                .unwrap();
+        assert_eq!(
+            rendered,
+            "[#eng] Earlier messages here since you last read, oldest first:\n\
+             Owner: @architect what database?\n\
+             Architect: Use SQLite WAL mode."
+        );
+    }
+
+    #[test]
+    fn quick_verdicts_picks_at_most_one_smart_agent_and_skips_low_signal() {
+        let architect = agent(
+            "architect",
+            "Architect",
+            Some("Owns database migrations and security."),
+        );
+        let designer = agent(
+            "designer",
+            "Product Designer",
+            Some("Owns design frames and layout."),
+        );
+        let request = Request {
+            context: turns::ScopeContext::channel(
+                turns::SpaceId::new("1").unwrap(),
+                scope_id(RoomId::new(2)).unwrap(),
+                turns::Visibility::Public,
+            ),
+            roster: turns::Roster::new()
+                .with_member(
+                    agent_id(&AgentId::MAIN).unwrap(),
+                    turns::ParticipationMode::Active,
+                    turns::LanePolicy::PerChannel,
+                )
+                .with_member(
+                    agent_id(&architect.id).unwrap(),
+                    turns::ParticipationMode::Listen,
+                    turns::LanePolicy::PerChannel,
+                )
+                .with_member(
+                    agent_id(&designer.id).unwrap(),
+                    turns::ParticipationMode::Listen,
+                    turns::LanePolicy::PerChannel,
+                ),
+            log: Vec::new(),
+            messages: BTreeMap::new(),
+            own: AgentId::MAIN,
+            agents: vec![Agent::main(), architect.clone(), designer],
+            meta: ScopeMeta {
+                room: RoomId::new(2),
+                space: SpaceId::PERSONAL,
+                visibility: Visibility::Public,
+                lifetime: ScopeLifetime::Ongoing,
+                parent: None,
+                task: None,
+            },
+        };
+
+        let ack = message(1, Author::User, "thanks");
+        assert!(AgentTurns::quick_verdicts(&request, &ack).is_empty());
+
+        let both_named = message(2, Author::User, "architect and product designer check this");
+        let verdicts = AgentTurns::quick_verdicts(&request, &both_named);
+        assert_eq!(
+            verdicts.len(),
+            1,
+            "at most one Smart agent wins: {verdicts:?}"
+        );
     }
 }

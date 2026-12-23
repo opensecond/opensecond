@@ -1308,3 +1308,380 @@ pub(crate) async fn delete_channel_enforces_guards_stops_turns_and_cascades() {
     assert_eq!(del_archived.status, 200, "{}", del_archived.text);
     assert!(db.rooms().get(archived_id).await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn main_and_peers_read_each_other_symmetrically_with_channel_context() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    scribe(&app, "architect", "Architect").await;
+    scribe(&app, "designer", "Product Designer").await;
+    let made: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "eng",
+            "visibility": "public",
+            "agents": [
+                { "agent": "main", "mode": "active" },
+                { "agent": "architect", "mode": "listen" },
+                { "agent": "designer", "mode": "mention" },
+            ],
+        })))
+        .await
+        .read_as();
+    let room = RoomId::new(made.room.get());
+
+    // Turn 1: User asks @architect only -> Architect runs and Main stays quiet.
+    app.assistant
+        .answers_sequence(&[Some("Use SQLite WAL mode.")]);
+    app.call(
+        Call::post(paths::TALK).token(&session).json(
+            &json!({ "room": room.get(), "text": "@architect what database should we use?" }),
+        ),
+    )
+    .await;
+    until(&app, room, |m| {
+        m.iter().any(|m| m.text == "Use SQLite WAL mode.")
+    })
+    .await;
+    app.settle().await;
+    let turns = app.assistant.turns();
+    assert_eq!(turns.len(), 1, "{turns:#?}");
+    assert_eq!(
+        turns[0].lane,
+        SessionLane::Channel {
+            scope_id: room,
+            agent_id: AgentId::parse("architect").unwrap(),
+        }
+    );
+    assert!(
+        turns[0].prompt.contains(
+            "Shared channel #eng — teammates here: Architect (Smart), Product Designer (Mention), Main (Active). You are Architect."
+        ),
+        "{}",
+        turns[0].prompt
+    );
+    assert!(turns[0].prompt.contains("NO_REPLY"), "{}", turns[0].prompt);
+    assert!(turns[0].allow_no_reply);
+
+    // Turn 2: User follows up without @mention -> Main answers and sees both the skipped user
+    // message and Architect's reply, labelled by speaker name.
+    app.assistant
+        .answers_sequence(&[Some("Sounds good, starting the WAL setup.")]);
+    app.call(
+        Call::post(paths::TALK)
+            .token(&session)
+            .json(&json!({ "room": room.get(), "text": "Great, let's build it" })),
+    )
+    .await;
+    until(&app, room, |m| {
+        m.iter()
+            .any(|m| m.text == "Sounds good, starting the WAL setup.")
+    })
+    .await;
+    app.settle().await;
+    let turns = app.assistant.turns();
+    assert_eq!(turns.len(), 2, "{turns:#?}");
+    let main_prompt = &turns[1].prompt;
+    assert!(
+        main_prompt.contains(
+            "Shared channel #eng — teammates here: Architect (Smart), Product Designer (Mention), Main (Active). You are Main."
+        ),
+        "{main_prompt}"
+    );
+    assert!(
+        main_prompt.contains("[eng] Earlier messages here since you last read, oldest first:"),
+        "{main_prompt}"
+    );
+    assert!(
+        main_prompt.contains("Owner: @architect what database should we use?"),
+        "{main_prompt}"
+    );
+    assert!(
+        main_prompt.contains("Architect: Use SQLite WAL mode."),
+        "{main_prompt}"
+    );
+    assert!(
+        main_prompt.contains("Great, let's build it"),
+        "{main_prompt}"
+    );
+    assert!(turns[1].allow_no_reply);
+
+    // Turn 3: Consecutive turn with no unseen intermediate messages stays free of slice noise.
+    app.assistant.answers_sequence(&[Some("No blockers.")]);
+    app.call(
+        Call::post(paths::TALK)
+            .token(&session)
+            .json(&json!({ "room": room.get(), "text": "Any blockers?" })),
+    )
+    .await;
+    until(&app, room, |m| m.iter().any(|m| m.text == "No blockers.")).await;
+    app.settle().await;
+    let turns = app.assistant.turns();
+    assert_eq!(turns.len(), 3, "{turns:#?}");
+    assert!(
+        !turns[2]
+            .prompt
+            .contains("Earlier messages here since you last read"),
+        "{}",
+        turns[2].prompt
+    );
+
+    // Turn 4: Mentioning Product Designer shows Owner, Architect, AND Main (never generic Assistant).
+    app.assistant.answers_sequence(&[Some("Looks clear.")]);
+    app.call(
+        Call::post(paths::TALK)
+            .token(&session)
+            .json(&json!({ "room": room.get(), "text": "@product-designer what do you think?" })),
+    )
+    .await;
+    until(&app, room, |m| m.iter().any(|m| m.text == "Looks clear.")).await;
+    app.settle().await;
+    let turns = app.assistant.turns();
+    assert_eq!(turns.len(), 4, "{turns:#?}");
+    let designer_prompt = &turns[3].prompt;
+    assert!(
+        designer_prompt.contains("Architect: Use SQLite WAL mode."),
+        "{designer_prompt}"
+    );
+    assert!(
+        designer_prompt.contains("Main: Sounds good, starting the WAL setup."),
+        "{designer_prompt}"
+    );
+    assert!(
+        designer_prompt.contains("Main: No blockers."),
+        "{designer_prompt}"
+    );
+    assert!(!designer_prompt.contains("Assistant:"), "{designer_prompt}");
+}
+
+#[tokio::test]
+async fn explicit_multi_mention_wakes_all_mentioned_smart_agents() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    scribe(&app, "architect", "Architect").await;
+    scribe(&app, "designer", "Product Designer").await;
+    let made: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "review",
+            "visibility": "public",
+            "agents": [
+                { "agent": "main", "mode": "active" },
+                { "agent": "architect", "mode": "listen" },
+                { "agent": "designer", "mode": "listen" },
+            ],
+        })))
+        .await
+        .read_as();
+    let room = RoomId::new(made.room.get());
+
+    app.assistant
+        .answers_sequence(&[Some("Arch OK."), Some("Design OK.")]);
+    app.call(
+        Call::post(paths::TALK).token(&session).json(
+            &json!({ "room": room.get(), "text": "@architect @product-designer review this" }),
+        ),
+    )
+    .await;
+    until(&app, room, |m| {
+        m.iter().any(|m| m.text == "Arch OK.") && m.iter().any(|m| m.text == "Design OK.")
+    })
+    .await;
+    app.settle().await;
+    let mut ran: Vec<String> = app
+        .assistant
+        .turns()
+        .into_iter()
+        .map(|t| t.lane.agent().as_str().to_owned())
+        .collect();
+    ran.sort();
+    assert_eq!(ran, vec!["architect", "designer"]);
+}
+
+#[tokio::test]
+async fn no_reply_is_suppressed_silently_on_peer_and_multi_agent_own_lanes() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    scribe(&app, "architect", "Architect").await;
+    let made: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "quiet-test",
+            "visibility": "public",
+            "agents": [
+                { "agent": "main", "mode": "active" },
+                { "agent": "architect", "mode": "mention" },
+            ],
+        })))
+        .await
+        .read_as();
+    let room = RoomId::new(made.room.get());
+    let mut v4 = NamedEvents::open(&app, &session, room, 4).await;
+    assert_eq!(v4.next().await.0, "snapshot");
+
+    // 1. Peer lane answers with padded NO_REPLY: no message stored, no chat_message bubble, cursor advances.
+    app.assistant.answers_sequence(&[Some("  NO_REPLY \n")]);
+    app.call(
+        Call::post(paths::TALK)
+            .token(&session)
+            .json(&json!({ "room": room.get(), "text": "@architect check this quietly" })),
+    )
+    .await;
+    let peer_events = v4
+        .until(|name, data| name == "turn_end" && data["agentId"] == "architect")
+        .await;
+    assert_eq!(
+        peer_events.last().unwrap().1["reason"].as_str(),
+        Some("no_reply")
+    );
+    assert!(
+        !peer_events.iter().any(|(name, data)| {
+            name == "chat_message"
+                && data["message"]["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("NO_REPLY"))
+        }),
+        "{peer_events:#?}"
+    );
+    app.settle().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let stored = messages(&app, room).await;
+    assert!(
+        !stored.iter().any(|m| m.text.contains("NO_REPLY")),
+        "{stored:#?}"
+    );
+    let peer_trigger = stored.last().unwrap().id;
+    assert_eq!(
+        db.scopes()
+            .cursor(room, &AgentId::parse("architect").unwrap())
+            .await
+            .unwrap(),
+        Some(peer_trigger)
+    );
+
+    // 2. Multi-agent own lane answers NO_REPLY: suppressed silently and cursor advances.
+    app.assistant.answers_sequence(&[Some("NO_REPLY")]);
+    app.call(
+        Call::post(paths::TALK)
+            .token(&session)
+            .json(&json!({ "room": room.get(), "text": "Just noting this down" })),
+    )
+    .await;
+    let own_events = v4
+        .until(|name, data| name == "turn_end" && data["agentId"] == "main")
+        .await;
+    assert_eq!(
+        own_events.last().unwrap().1["reason"].as_str(),
+        Some("no_reply")
+    );
+    assert!(
+        !own_events.iter().any(|(name, data)| {
+            name == "chat_message"
+                && data["message"]["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("NO_REPLY"))
+        }),
+        "{own_events:#?}"
+    );
+    app.settle().await;
+    let stored = messages(&app, room).await;
+    assert!(
+        !stored.iter().any(|m| m.text.contains("NO_REPLY")),
+        "{stored:#?}"
+    );
+    let own_trigger = stored.last().unwrap().id;
+    assert_eq!(
+        db.scopes().cursor(room, &AgentId::MAIN).await.unwrap(),
+        Some(own_trigger)
+    );
+
+    // 3. Follow-up turn for Main does not re-read the already-seen NO_REPLY trigger.
+    app.assistant.answers_sequence(&[Some("Got it.")]);
+    app.call(
+        Call::post(paths::TALK)
+            .token(&session)
+            .json(&json!({ "room": room.get(), "text": "Next topic" })),
+    )
+    .await;
+    until(&app, room, |m| m.iter().any(|m| m.text == "Got it.")).await;
+    app.settle().await;
+    let turns = app.assistant.turns();
+    assert!(
+        !turns
+            .last()
+            .unwrap()
+            .prompt
+            .contains("Just noting this down"),
+        "{}",
+        turns.last().unwrap().prompt
+    );
+    assert!(turns.iter().all(|t| t.allow_no_reply));
+}
+
+#[tokio::test]
+async fn agent_handoff_to_main_sees_peer_reply_and_ignores_backtick_mentions() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    scribe(&app, "architect", "Architect").await;
+    let made: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "handoff",
+            "visibility": "public",
+            "agents": [
+                { "agent": "main", "mode": "active" },
+                { "agent": "architect", "mode": "mention" },
+            ],
+        })))
+        .await
+        .read_as();
+    let room = RoomId::new(made.room.get());
+
+    app.assistant.answers_sequence(&[
+        Some("@architect please confirm the API boundary."),
+        Some("@main boundary is clean; ship it."),
+        Some("Confirmed with `@architect` — shipping now."),
+    ]);
+    app.call(
+        Call::post(paths::TALK)
+            .token(&session)
+            .json(&json!({ "room": room.get(), "text": "Can we ship?" })),
+    )
+    .await;
+    until(&app, room, |m| {
+        m.iter()
+            .any(|m| m.text == "Confirmed with `@architect` — shipping now.")
+    })
+    .await;
+    // Allow brief moment to ensure backtick `@architect` does not trigger a 4th turn.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    app.settle().await;
+
+    let turns = app.assistant.turns();
+    assert_eq!(turns.len(), 3, "{turns:#?}");
+    assert!(
+        turns[2]
+            .prompt
+            .contains("Architect: @main boundary is clean; ship it."),
+        "{}",
+        turns[2].prompt
+    );
+}
+
+#[tokio::test]
+async fn single_agent_room_keeps_zero_extra_prompt_overhead() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    app.assistant.answers_sequence(&[Some("Hello there.")]);
+    app.call(
+        Call::post(paths::TALK)
+            .token(&session)
+            .json(&json!({ "room": RoomId::MAIN.get(), "text": "Hi" })),
+    )
+    .await;
+    until(&app, RoomId::MAIN, |m| {
+        m.iter().any(|m| m.text == "Hello there.")
+    })
+    .await;
+    app.settle().await;
+    let turns = app.assistant.turns();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].prompt, "Hi");
+    assert!(!turns[0].allow_no_reply);
+}

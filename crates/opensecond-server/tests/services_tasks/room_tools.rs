@@ -69,10 +69,7 @@ async fn room_send_hands_work_to_another_room_and_rooms_says_what_was_said() {
     let said = text(&rooms);
     assert!(said.starts_with("## Main\n["), "{said}");
     assert!(said.contains("] Owner: Morning"), "{said}");
-    assert!(
-        said.contains("] Assistant: Hello from the assistant"),
-        "{said}"
-    );
+    assert!(said.contains("] Main: Hello from the assistant"), "{said}");
     assert!(said.contains("\n\nNow:\n"), "{said}");
     assert!(said.contains("\"name\": \"Atlas\""), "{said}");
     let only = app.call_tool("rooms", json!({ "room": "atlas" })).await;
@@ -1315,5 +1312,86 @@ async fn room_management_tools_are_listed_in_standard_and_flat_modes_and_exclude
             .call_tool_in(agent.dm_room_id.unwrap(), tool_name, json!({}))
             .await;
         assert_eq!(denied.is_error, Some(true), "{tool_name}");
+    }
+}
+
+#[tokio::test]
+async fn rooms_tool_formats_agent_display_names_and_falls_back_for_legacy_rows() {
+    use opensecond_core::message::{Author, NewMessage};
+
+    let app = TestApp::new().await;
+    let db = opensecond_db::Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+    let architect = db
+        .agents()
+        .create_in_new_room(
+            &Agent {
+                id: AgentId::parse("architect").unwrap(),
+                name: "Architect".to_owned(),
+                dm_room_id: Some(RoomId::MAIN),
+                ..Agent::main()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let designer = db
+        .agents()
+        .create_in_new_room(
+            &Agent {
+                id: AgentId::parse("designer").unwrap(),
+                name: "Product Designer".to_owned(),
+                dm_room_id: Some(RoomId::MAIN),
+                ..Agent::main()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+
+    db.messages()
+        .append(
+            NewMessage {
+                room: RoomId::MAIN,
+                author: Author::User,
+                text: "Kickoff".to_owned(),
+                reply_to: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    for (agent, body) in [
+        (Some(&architect.id), "Use strict boundaries."),
+        (Some(&designer.id), "Frames are ready."),
+        (Some(&AgentId::MAIN), "Coordinating next steps."),
+        (None, "Legacy reply."),
+    ] {
+        let new = NewMessage {
+            room: RoomId::MAIN,
+            author: Author::Assistant,
+            text: body.to_owned(),
+            reply_to: None,
+        };
+        if let Some(id) = agent {
+            db.messages()
+                .append_attributed(new, Some(id), 1, None, now)
+                .await
+                .unwrap();
+        } else {
+            db.messages().append(new, now).await.unwrap();
+        }
+    }
+
+    let rooms = app.call_tool("rooms", json!({ "room": "Main" })).await;
+    let said = text(&rooms);
+    for expected in [
+        "] Owner: Kickoff",
+        "] Architect: Use strict boundaries.",
+        "] Product Designer: Frames are ready.",
+        "] Main: Coordinating next steps.",
+        "] Assistant: Legacy reply.",
+    ] {
+        assert!(said.contains(expected), "missing {expected:?} in:\n{said}");
     }
 }
