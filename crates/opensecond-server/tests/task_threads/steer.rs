@@ -290,4 +290,30 @@ async fn steer_resumes_same_session_when_idle_and_mirrors_masked_traces_and_done
         .expect("done summary mirrored");
     assert!(done_msg.text.contains("All checks passed"));
     assert!(!done_msg.text.contains(&secret));
+    assert_eq!(
+        done_msg
+            .author_agent_id
+            .as_ref()
+            .map(opensecond_api::ids::ConfiguredAgentId::as_str),
+        Some("main")
+    );
+
+    let posted = app
+        .state
+        .talk()
+        .post_assistant_message(
+            opensecond_core::RoomId::new(branched.room.get()),
+            "Posted assistant update".to_owned(),
+            &[],
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        posted
+            .author_agent_id
+            .as_ref()
+            .map(opensecond_api::ids::ConfiguredAgentId::as_str),
+        Some("main")
+    );
 }

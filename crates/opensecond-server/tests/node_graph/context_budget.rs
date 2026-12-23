@@ -55,13 +55,16 @@ async fn context_budget_prioritizes_ancestors_anchor_chain_links_cap_and_isolate
         .unwrap();
     let db_msg_2 = db
         .messages()
-        .append(
+        .append_attributed(
             NewMessage {
                 room: work.id,
                 author: Author::Assistant,
                 text: "Anchor concrete spec".to_owned(),
                 reply_to: Some(db_msg_1.id),
             },
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
             app.clock_now(),
         )
         .await

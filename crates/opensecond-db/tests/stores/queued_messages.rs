@@ -74,16 +74,15 @@ async fn a_held_message_reaches_the_chat_only_when_promoted_after_the_reply_befo
     assert_eq!(edited.quotes, std::slice::from_ref(&quote));
     assert_eq!(edited.files, [file.id]);
 
+    let reply_msg = NewMessage {
+        room: RoomId::MAIN,
+        author: Author::Assistant,
+        text: "Done.".to_owned(),
+        reply_to: None,
+    };
+    let main = opensecond_core::agents::AgentId::MAIN;
     let reply = messages
-        .append(
-            NewMessage {
-                room: RoomId::MAIN,
-                author: Author::Assistant,
-                text: "Done.".to_owned(),
-                reply_to: None,
-            },
-            at(3),
-        )
+        .append_attributed(reply_msg, Some(&main), 0, None, at(3))
         .await
         .unwrap();
     let said = held

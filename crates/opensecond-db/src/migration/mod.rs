@@ -81,6 +81,7 @@ mod m20261230_000001_unify_threads_storage;
 mod m20261231_000001_agent_first_architecture;
 mod m20261231_000002_perf_hot_path_indexes;
 mod m20261231_000003_index_hygiene;
+mod m20261231_000004_backfill_assistant_attribution;
 
 /// Every migration of the server's database.
 #[derive(Debug)]
@@ -180,6 +181,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000001_agent_first_architecture::Migration),
             Box::new(m20261231_000002_perf_hot_path_indexes::Migration),
             Box::new(m20261231_000003_index_hygiene::Migration),
+            Box::new(m20261231_000004_backfill_assistant_attribution::Migration),
         ]
     }
 }
@@ -626,7 +628,7 @@ mod tests {
 
         // Re-running the hygiene migration (on the pre-Phase-4 schema) is idempotent, and
         // migrating forward preserves every step verbatim.
-        Migrator::down(&conn, Some(4)).await.unwrap();
+        Migrator::down(&conn, Some(5)).await.unwrap();
         m20261204_000001_plan_step_hygiene::Migration
             .up(&SchemaManager::new(&conn))
             .await
@@ -658,7 +660,7 @@ mod tests {
 
         // Going down past the spaces migration (and the ones after it) drops its table and
         // nothing older.
-        Migrator::down(&conn, Some(21)).await.unwrap();
+        Migrator::down(&conn, Some(22)).await.unwrap();
         let pending = Migrator::get_pending_migrations(&conn).await.unwrap();
         assert_eq!(
             pending
@@ -687,6 +689,7 @@ mod tests {
                 "m20261231_000001_agent_first_architecture",
                 "m20261231_000002_perf_hot_path_indexes",
                 "m20261231_000003_index_hygiene",
+                "m20261231_000004_backfill_assistant_attribution",
             ]
         );
         let manager = SchemaManager::new(&conn);
@@ -754,7 +757,7 @@ mod tests {
         assert_eq!(agent.session_scope, "per_channel");
 
         // Down (past the migrations after it too) drops exactly what it added, and nothing older.
-        Migrator::down(&conn, Some(19)).await.unwrap();
+        Migrator::down(&conn, Some(20)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for table in [
             "scope_agents",
@@ -841,7 +844,7 @@ mod tests {
                 .unwrap()
         );
 
-        Migrator::down(&conn, Some(18)).await.unwrap();
+        Migrator::down(&conn, Some(19)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for column in ["round", "round_label", "position"] {
             assert!(
@@ -896,7 +899,7 @@ mod tests {
             assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
         }
 
-        Migrator::down(&conn, Some(17)).await.unwrap();
+        Migrator::down(&conn, Some(18)).await.unwrap();
         assert!(!manager.has_table("action_ledger").await.unwrap());
         assert!(!manager.has_table("space_bindings").await.unwrap());
         assert!(!manager.has_column("spaces", "slug").await.unwrap());
@@ -925,7 +928,7 @@ mod tests {
             .is_err(),
             "an auth state the table doesn't take"
         );
-        Migrator::down(&conn, Some(16)).await.unwrap();
+        Migrator::down(&conn, Some(17)).await.unwrap();
         assert!(!manager.has_table("connector_connections").await.unwrap());
         assert!(manager.has_table("action_ledger").await.unwrap());
         Migrator::up(&conn, None).await.unwrap();
@@ -937,7 +940,7 @@ mod tests {
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
         // Back to before tasks had Spaces, with tasks made then.
-        Migrator::down(&conn, Some(15)).await.unwrap();
+        Migrator::down(&conn, Some(16)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         assert!(!manager.has_column("issues", "space_id").await.unwrap());
         assert!(!manager.has_table("goal_links").await.unwrap());
@@ -1009,7 +1012,7 @@ mod tests {
         ] {
             assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
         }
-        Migrator::down(&conn, Some(15)).await.unwrap();
+        Migrator::down(&conn, Some(16)).await.unwrap();
         assert!(!manager.has_table("goal_links").await.unwrap());
         assert!(
             manager.has_column("issues", "area").await.unwrap(),
@@ -1026,7 +1029,7 @@ mod tests {
 
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(10)).await.unwrap();
+        Migrator::down(&conn, Some(11)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         assert!(!manager.has_table("compute_policies").await.unwrap());
         conn.execute_unprepared(
@@ -1050,7 +1053,7 @@ mod tests {
             .unwrap();
         assert!(rows.iter().all(|r| r.key != "roomAccount:1"));
         assert!(rows.iter().any(|r| r.key == "keepMe"));
-        Migrator::down(&conn, Some(10)).await.unwrap();
+        Migrator::down(&conn, Some(11)).await.unwrap();
         for table in [
             "compute_policies",
             "space_compute_configs",
@@ -1069,7 +1072,7 @@ mod tests {
 
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(9)).await.unwrap();
+        Migrator::down(&conn, Some(10)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for col in ["home_space", "principal_kind"] {
             assert!(!manager.has_column("configured_agents", col).await.unwrap());
@@ -1122,7 +1125,7 @@ mod tests {
 
         // Re-running m20261226_000001 directly is idempotent against the pre-agent-first schema
         // (where configured_agents.room_id still exists).
-        Migrator::down(&conn, Some(3)).await.unwrap();
+        Migrator::down(&conn, Some(4)).await.unwrap();
         m20261226_000001_space_scoped_agents::Migration
             .up(&manager)
             .await
@@ -1130,7 +1133,7 @@ mod tests {
         Migrator::up(&conn, None).await.unwrap();
 
         // Down drops index first and removes both columns cleanly.
-        Migrator::down(&conn, Some(9)).await.unwrap();
+        Migrator::down(&conn, Some(10)).await.unwrap();
         for col in ["home_space", "principal_kind"] {
             assert!(!manager.has_column("configured_agents", col).await.unwrap());
         }
@@ -1165,7 +1168,7 @@ mod tests {
             .await
             .unwrap();
 
-        Migrator::down(&conn, Some(8)).await.unwrap();
+        Migrator::down(&conn, Some(9)).await.unwrap();
         assert!(!manager.has_table("connector_routing_rules").await.unwrap());
 
         Migrator::up(&conn, None).await.unwrap();
@@ -1178,7 +1181,7 @@ mod tests {
 
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(7)).await.unwrap();
+        Migrator::down(&conn, Some(8)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         assert!(
             !manager
@@ -1218,7 +1221,7 @@ mod tests {
             .up(&manager)
             .await
             .unwrap();
-        Migrator::down(&conn, Some(6)).await.unwrap();
+        Migrator::down(&conn, Some(7)).await.unwrap();
         for table in ["live_activities", "live_activity_start_tokens"] {
             assert!(!manager.has_table(table).await.unwrap(), "{table}");
         }
@@ -1234,7 +1237,7 @@ mod tests {
 
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(5)).await.unwrap();
+        Migrator::down(&conn, Some(6)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for col in [
             "reports_to",
@@ -1283,7 +1286,7 @@ mod tests {
             .await
             .unwrap();
 
-        Migrator::down(&conn, Some(5)).await.unwrap();
+        Migrator::down(&conn, Some(6)).await.unwrap();
         for col in [
             "reports_to",
             "budget_limit_cents",
@@ -1319,7 +1322,7 @@ mod tests {
 
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(2)).await.unwrap();
+        Migrator::down(&conn, Some(3)).await.unwrap();
 
         for sql in [
             "INSERT INTO rooms (id, name, created_at, parent, task, seen_through, space_id, visibility, kind) VALUES \
@@ -1593,7 +1596,7 @@ mod tests {
         let conn = sea_orm::Database::connect(opts).await.unwrap();
 
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(1)).await.unwrap();
+        Migrator::down(&conn, Some(2)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         let old_indexes = [
             ("thread_work", "idx_thread_work_parent"),
@@ -1620,7 +1623,7 @@ mod tests {
             counts_before.push((table, table_count(&conn, table).await));
         }
 
-        Migrator::up(&conn, None).await.unwrap();
+        Migrator::up(&conn, Some(1)).await.unwrap();
         assert_index_state(
             &manager,
             &[
@@ -1659,5 +1662,171 @@ mod tests {
         // Up reapplies cleanly.
         Migrator::up(&conn, None).await.unwrap();
         assert_index_state(&manager, &new_indexes, &old_indexes).await;
+    }
+
+    #[tokio::test]
+    async fn backfill_assistant_attribution_migration_is_idempotent_fk_safe_and_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("backfill-attribution.db");
+        let url = crate::DatabaseUrl::from_path(&db_path).unwrap();
+        let mut opts = crate::connect_options(&url, true, crate::Timing::SERVER);
+        opts.max_connections(1);
+        let conn = sea_orm::Database::connect(opts).await.unwrap();
+
+        Migrator::up(&conn, None).await.unwrap();
+        Migrator::down(&conn, Some(1)).await.unwrap();
+
+        for sql in [
+            "INSERT INTO rooms (id, name, created_at, space_id, visibility, kind) VALUES \
+                (20, 'Alpha DM', 10, 1, 'private', 'direct'), \
+                (21, 'Beta Thread', 10, 1, 'private', 'bounded'), \
+                (22, 'Solo Channel', 10, 1, 'public', 'ongoing'), \
+                (23, 'Ambiguous Channel', 10, 1, 'public', 'ongoing'), \
+                (24, 'Run Channel', 10, 1, 'public', 'ongoing')",
+            "INSERT INTO configured_agents \
+                (id, name, principal, dm_room_id, home_space, principal_kind, enabled, worker_shell, max_concurrent_threads, created_at, updated_at) \
+             VALUES \
+                ('alpha', 'Alpha', 'owner', 20, 1, 'internal_specialist', 1, 0, 4, 10, 10), \
+                ('beta', 'Beta', 'owner', NULL, 1, 'internal_specialist', 1, 0, 4, 10, 10), \
+                ('gamma', 'Gamma', 'owner', NULL, 1, 'internal_specialist', 1, 0, 4, 10, 10), \
+                ('disabled-agent', 'Disabled', 'owner', NULL, 1, 'internal_specialist', 0, 0, 4, 10, 10)",
+            "INSERT INTO thread_work (room_id, task_id, owner, assignee_kind, assignee_agent_id, status, updated) VALUES \
+                (21, 200, 'assistant', 'agent', 'beta', 'working', 10)",
+            "INSERT INTO scope_agents (scope_id, agent, mode, lane_policy, role, added_by, added_at) VALUES \
+                (22, 'gamma', 'active', 'per_channel', 'member', 'owner', 10), \
+                (22, 'disabled-agent', 'active', 'per_channel', 'member', 'owner', 10), \
+                (23, 'alpha', 'active', 'per_channel', 'member', 'owner', 10), \
+                (23, 'beta', 'mention', 'per_channel', 'member', 'owner', 10)",
+            "INSERT INTO runs (id, thread_id, task, machine, thread, kind, runtime_kind, agent_id) VALUES \
+                (50, 24, NULL, 'local', 'sess-1', 'thread', 'chat_turn', 'gamma')",
+            "INSERT INTO messages (id, room_id, author, text, created_at, event_kind, author_agent_id, run_id) VALUES \
+                (101, 24, 'assistant', 'from run', 10, NULL, NULL, 50), \
+                (102, 20, 'assistant', 'from dm', 11, NULL, NULL, NULL), \
+                (103, 21, 'assistant', 'from thread', 12, NULL, NULL, NULL), \
+                (104, 21, 'assistant', 'ask row', 13, 'ask', NULL, NULL), \
+                (105, 21, 'assistant', 'checkpoint row', 14, 'checkpoint', NULL, NULL), \
+                (106, 22, 'assistant', 'solo scope', 15, NULL, NULL, NULL), \
+                (107, 23, 'assistant', 'ambiguous scope', 16, NULL, NULL, NULL), \
+                (108, 23, 'assistant', 'already attributed', 17, NULL, 'alpha', NULL), \
+                (109, 20, 'user', 'human message', 18, NULL, NULL, NULL), \
+                (110, 20, 'event', 'system event', 19, NULL, NULL, NULL)",
+        ] {
+            conn.execute_unprepared(sql).await.unwrap();
+        }
+
+        Migrator::up(&conn, None).await.unwrap();
+        let manager = SchemaManager::new(&conn);
+        assert_sqlite_healthy(&conn).await;
+
+        let author_of = |id: i64| {
+            let conn = &conn;
+            async move {
+                conn.query_one_raw(sea_orm::Statement::from_sql_and_values(
+                    conn.get_database_backend(),
+                    "SELECT author_agent_id FROM messages WHERE id = ?",
+                    vec![id.into()],
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get_by_index::<Option<String>>(0)
+                .unwrap()
+            }
+        };
+
+        for (id, expected) in [
+            (101, Some("gamma")),
+            (102, Some("alpha")),
+            (103, Some("beta")),
+            (104, Some("beta")),
+            (105, Some("beta")),
+            (106, Some("gamma")),
+            (107, Some("main")),
+            (108, Some("alpha")),
+            (109, None),
+            (110, None),
+        ] {
+            assert_eq!(author_of(id).await.as_deref(), expected, "message {id}");
+        }
+
+        let remaining_null = table_count(
+            &conn,
+            "messages WHERE author = 'assistant' AND author_agent_id IS NULL",
+        )
+        .await;
+        assert_eq!(remaining_null, 0);
+
+        // Re-running up directly is idempotent.
+        m20261231_000004_backfill_assistant_attribution::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        assert_eq!(author_of(101).await.as_deref(), Some("gamma"));
+        assert_eq!(author_of(107).await.as_deref(), Some("main"));
+        assert_eq!(table_count(&conn, "messages").await, 10);
+        assert_sqlite_healthy(&conn).await;
+
+        // Down is a safe no-op that preserves repaired attribution.
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        assert_eq!(author_of(103).await.as_deref(), Some("beta"));
+        assert_eq!(author_of(107).await.as_deref(), Some("main"));
+        assert_eq!(table_count(&conn, "messages").await, 10);
+        assert_sqlite_healthy(&conn).await;
+
+        Migrator::up(&conn, None).await.unwrap();
+        assert_sqlite_healthy(&conn).await;
+    }
+
+    #[tokio::test]
+    async fn backfill_assistant_attribution_handles_non_main_and_empty_agents_safely() {
+        // Non-'main' fallback and empty configured_agents remain FK-safe.
+        let dir_alt = tempfile::tempdir().unwrap();
+        let alt_url =
+            crate::DatabaseUrl::from_path(&dir_alt.path().join("backfill-alt.db")).unwrap();
+        let mut alt_opts = crate::connect_options(&alt_url, true, crate::Timing::SERVER);
+        alt_opts.max_connections(1);
+        let alt_conn = sea_orm::Database::connect(alt_opts).await.unwrap();
+        Migrator::up(&alt_conn, None).await.unwrap();
+        Migrator::down(&alt_conn, Some(1)).await.unwrap();
+        for sql in [
+            "DELETE FROM configured_agents WHERE id = 'main'",
+            "INSERT INTO configured_agents \
+                (id, name, principal, dm_room_id, home_space, principal_kind, enabled, worker_shell, max_concurrent_threads, created_at, updated_at) \
+             VALUES \
+                ('zeta', 'Zeta', 'owner', NULL, 1, 'internal_specialist', 1, 0, 4, 10, 10)",
+            "INSERT INTO messages (id, room_id, author, text, created_at) VALUES (1, 1, 'assistant', 'needs fallback', 10)",
+        ] {
+            alt_conn.execute_unprepared(sql).await.unwrap();
+        }
+        Migrator::up(&alt_conn, None).await.unwrap();
+        let alt_author = alt_conn
+            .query_one_raw(sea_orm::Statement::from_string(
+                alt_conn.get_database_backend(),
+                "SELECT author_agent_id FROM messages WHERE id = 1",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get_by_index::<Option<String>>(0)
+            .unwrap();
+        assert_eq!(alt_author.as_deref(), Some("zeta"));
+        assert_sqlite_healthy(&alt_conn).await;
+
+        let dir_empty = tempfile::tempdir().unwrap();
+        let empty_url =
+            crate::DatabaseUrl::from_path(&dir_empty.path().join("backfill-empty.db")).unwrap();
+        let mut empty_opts = crate::connect_options(&empty_url, true, crate::Timing::SERVER);
+        empty_opts.max_connections(1);
+        let empty_conn = sea_orm::Database::connect(empty_opts).await.unwrap();
+        Migrator::up(&empty_conn, None).await.unwrap();
+        Migrator::down(&empty_conn, Some(1)).await.unwrap();
+        for sql in [
+            "DELETE FROM configured_agents",
+            "INSERT INTO messages (id, room_id, author, text, created_at) VALUES (1, 1, 'assistant', 'no agents', 10)",
+        ] {
+            empty_conn.execute_unprepared(sql).await.unwrap();
+        }
+        Migrator::up(&empty_conn, None).await.unwrap();
+        assert_sqlite_healthy(&empty_conn).await;
     }
 }

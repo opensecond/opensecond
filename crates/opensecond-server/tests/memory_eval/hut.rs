@@ -119,23 +119,30 @@ impl Hut {
         }
 
         for chat in &corpus.chat {
-            let message = db
-                .messages()
-                .append(
-                    NewMessage {
-                        room: RoomId::MAIN,
-                        author: if chat.who == "owner" {
-                            Author::User
-                        } else {
-                            Author::Assistant
-                        },
-                        text: chat.text.clone(),
-                        reply_to: None,
-                    },
-                    at(&chat.at),
-                )
-                .await
-                .unwrap();
+            let new = NewMessage {
+                room: RoomId::MAIN,
+                author: if chat.who == "owner" {
+                    Author::User
+                } else {
+                    Author::Assistant
+                },
+                text: chat.text.clone(),
+                reply_to: None,
+            };
+            let message = if new.author == Author::Assistant {
+                db.messages()
+                    .append_attributed(
+                        new,
+                        Some(&opensecond_core::agents::AgentId::MAIN),
+                        0,
+                        None,
+                        at(&chat.at),
+                    )
+                    .await
+                    .unwrap()
+            } else {
+                db.messages().append(new, at(&chat.at)).await.unwrap()
+            };
             refs.insert(chat.key.clone(), format!("chat:{}", message.id.get()));
         }
 

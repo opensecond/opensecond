@@ -26,18 +26,26 @@ async fn say_many(app: &TestApp, count: usize) {
         } else {
             Author::Assistant
         };
-        messages
-            .append(
-                NewMessage {
-                    room: RoomId::MAIN,
-                    author,
-                    text: format!("message {n}"),
-                    reply_to: None,
-                },
-                app.clock_now(),
-            )
-            .await
-            .unwrap();
+        let new = NewMessage {
+            room: RoomId::MAIN,
+            author,
+            text: format!("message {n}"),
+            reply_to: None,
+        };
+        if author == Author::Assistant {
+            messages
+                .append_attributed(
+                    new,
+                    Some(&opensecond_core::agents::AgentId::MAIN),
+                    0,
+                    None,
+                    app.clock_now(),
+                )
+                .await
+                .unwrap();
+        } else {
+            messages.append(new, app.clock_now()).await.unwrap();
+        }
     }
     db.close().await.unwrap();
 }

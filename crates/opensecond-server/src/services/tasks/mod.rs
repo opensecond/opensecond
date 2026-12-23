@@ -808,6 +808,19 @@ impl TaskService {
         false
     }
 
+    /// Returns the assigned agent id for `id`, if the task is assigned to an agent.
+    pub(crate) async fn assignee_agent_id(
+        &self,
+        id: TaskId,
+    ) -> Option<opensecond_core::agents::AgentId> {
+        self.tasks
+            .assignee_of_task(id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|(_, assignee)| assignee.agent_id().cloned())
+    }
+
     /// A task's status; none when there is no such task.
     ///
     /// # Errors

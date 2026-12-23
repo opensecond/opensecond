@@ -229,18 +229,26 @@ async fn owners_and_snapshots_exclude_threads_while_preserving_thread_unread_and
         (Author::Assistant, "Found it", 5),
         (Author::Event, "Status changed", 6),
     ] {
-        messages
-            .append(
-                NewMessage {
-                    room: thread.id,
-                    author,
-                    text: text.to_owned(),
-                    reply_to: None,
-                },
-                at(sec),
-            )
-            .await
-            .unwrap();
+        let new = NewMessage {
+            room: thread.id,
+            author,
+            text: text.to_owned(),
+            reply_to: None,
+        };
+        if author == Author::Assistant {
+            messages
+                .append_attributed(
+                    new,
+                    Some(&opensecond_core::agents::AgentId::MAIN),
+                    0,
+                    None,
+                    at(sec),
+                )
+                .await
+                .unwrap();
+        } else {
+            messages.append(new, at(sec)).await.unwrap();
+        }
     }
 
     // `owners()` and `SnapshotStore::read()` list only top-level rooms (Main + api), not `thread`.

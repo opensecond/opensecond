@@ -65,6 +65,14 @@ pub struct AroundPage {
     pub has_later: bool,
 }
 
+/// Explicit Agent attribution metadata for a newly inserted message.
+#[derive(Clone, Copy, Debug, Default)]
+struct MessageAttribution<'a> {
+    author_agent_id: Option<&'a opensecond_core::agents::AgentId>,
+    hop: u32,
+    run_id: Option<i64>,
+}
+
 /// Reads and writes messages.
 #[derive(Clone, Debug)]
 pub struct MessageStore {
@@ -78,19 +86,28 @@ impl MessageStore {
 
     /// Stores `new`, said at `now`.
     ///
+    /// [`Author::Assistant`] requires explicit attribution via [`Self::append_attributed`] or
+    /// [`Self::append_attributed_with_files`].
+    ///
     /// # Errors
     ///
-    /// [`DbError::Query`], also when its room or the message it replies to does not exist.
+    /// [`DbError::MissingAssistantAttribution`] when `new.author` is [`Author::Assistant`];
+    /// [`DbError::Query`] also when its room or the message it replies to does not exist.
     pub async fn append(&self, new: NewMessage, now: Timestamp) -> Result<Message, DbError> {
-        self.append_with_files_and_quotes(new, &[], &[], now).await
+        self.append_inner(new, &[], &[], MessageAttribution::default(), now)
+            .await
     }
 
     /// Stores `new`, said at `now`, with `files` (stored already) attached in this order, in one
     /// transaction.
     ///
+    /// [`Author::Assistant`] requires explicit attribution via
+    /// [`Self::append_attributed_with_files`].
+    ///
     /// # Errors
     ///
-    /// [`DbError::Query`], also when its room, the message it replies to or one of the files
+    /// [`DbError::MissingAssistantAttribution`] when `new.author` is [`Author::Assistant`];
+    /// [`DbError::Query`] also when its room, the message it replies to or one of the files
     /// does not exist; then nothing is stored.
     pub async fn append_with_files(
         &self,
@@ -108,7 +125,8 @@ impl MessageStore {
     ///
     /// # Errors
     ///
-    /// [`DbError::Query`], also when its room, the message it replies to or one of the files
+    /// [`DbError::MissingAssistantAttribution`] when `new.author` is [`Author::Assistant`];
+    /// [`DbError::Query`] also when its room, the message it replies to or one of the files
     /// does not exist; then nothing is stored.
     pub async fn append_with_files_and_quote(
         &self,
@@ -134,9 +152,13 @@ impl MessageStore {
 
     /// Stores `new` with explicit Agent attribution (`author_agent_id`, `hop`, `run_id`).
     ///
+    /// [`Author::Assistant`] requires `author_agent_id` to be `Some(_)`; [`Author::User`] and
+    /// [`Author::Event`] always store `None`.
+    ///
     /// # Errors
     ///
-    /// [`DbError::Query`].
+    /// [`DbError::MissingAssistantAttribution`] when `new.author` is [`Author::Assistant`] and
+    /// `author_agent_id` is `None`; [`DbError::Query`] on database or foreign-key errors.
     pub async fn append_attributed(
         &self,
         new: NewMessage,
@@ -145,23 +167,43 @@ impl MessageStore {
         run_id: Option<i64>,
         now: Timestamp,
     ) -> Result<Message, DbError> {
-        let txn = begin_write(&self.conn).await?;
-        let reply_to_id = new.reply_to.map(MessageId::get);
-        let row = message::ActiveModel {
-            room_id: Set(new.room.get()),
-            author: Set(new.author.into()),
-            text: Set(new.text),
-            created_at: Set(millis(now)),
-            reply_to_id: Set(reply_to_id),
-            author_agent_id: Set(author_agent_id.map(|id| id.as_str().to_owned())),
-            hop: Set(i32::try_from(hop).unwrap_or(i32::MAX)),
-            run_id: Set(run_id),
-            ..Default::default()
-        }
-        .insert(&txn)
-        .await?;
-        txn.commit().await?;
-        from_row(row)
+        self.append_attributed_with_files(new, &[], author_agent_id, hop, run_id, now)
+            .await
+    }
+
+    /// Stores `new`, said at `now`, with `files` (stored already) attached in this order and
+    /// explicit Agent attribution (`author_agent_id`, `hop`, `run_id`), all in one transaction.
+    ///
+    /// [`Author::Assistant`] requires `author_agent_id` to be `Some(_)` (otherwise returns
+    /// [`DbError::MissingAssistantAttribution`]); [`Author::User`] and [`Author::Event`] always
+    /// store `None`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::MissingAssistantAttribution`] when `new.author == Author::Assistant` and
+    /// `author_agent_id` is `None`; [`DbError::Query`] when its room, the message it replies to,
+    /// one of the files, or the referenced agent/run does not exist; then nothing is stored.
+    pub async fn append_attributed_with_files(
+        &self,
+        new: NewMessage,
+        files: &[FileId],
+        author_agent_id: Option<&opensecond_core::agents::AgentId>,
+        hop: u32,
+        run_id: Option<i64>,
+        now: Timestamp,
+    ) -> Result<Message, DbError> {
+        self.append_inner(
+            new,
+            files,
+            &[],
+            MessageAttribution {
+                author_agent_id,
+                hop,
+                run_id,
+            },
+            now,
+        )
+        .await
     }
 
     /// Sets `author_agent_id`, `hop`, and optional `run_id` on an existing message row.
@@ -200,13 +242,26 @@ impl MessageStore {
     ///
     /// # Errors
     ///
-    /// [`DbError::Query`], also when its room, any quoted message, or one of the files does not
+    /// [`DbError::MissingAssistantAttribution`] when `new.author` is [`Author::Assistant`];
+    /// [`DbError::Query`] also when its room, any quoted message, or one of the files does not
     /// exist; then nothing is stored.
     pub async fn append_with_files_and_quotes(
         &self,
         new: NewMessage,
         files: &[FileId],
         quotes: &[ReplyQuote],
+        now: Timestamp,
+    ) -> Result<Message, DbError> {
+        self.append_inner(new, files, quotes, MessageAttribution::default(), now)
+            .await
+    }
+
+    async fn append_inner(
+        &self,
+        new: NewMessage,
+        files: &[FileId],
+        quotes: &[ReplyQuote],
+        attribution: MessageAttribution<'_>,
         now: Timestamp,
     ) -> Result<Message, DbError> {
         let fallback;
@@ -225,7 +280,8 @@ impl MessageStore {
             quotes
         };
         let txn = begin_write(&self.conn).await?;
-        let row = insert(&txn, new, files, effective_quotes, now).await?;
+        let row =
+            insert_with_attribution(&txn, new, files, effective_quotes, attribution, now).await?;
         txn.commit().await?;
         from_row(row)
     }
@@ -792,6 +848,41 @@ pub(crate) async fn insert(
     effective_quotes: &[ReplyQuote],
     now: Timestamp,
 ) -> Result<message::Model, DbError> {
+    insert_with_attribution(
+        conn,
+        new,
+        files,
+        effective_quotes,
+        MessageAttribution::default(),
+        now,
+    )
+    .await
+}
+
+/// Writes `new`, said at `now`, with `files`, `effective_quotes`, and explicit `attribution`
+/// on `conn`, enforcing that [`Author::Assistant`] carries `author_agent_id` while
+/// [`Author::User`] and [`Author::Event`] always store `None`.
+async fn insert_with_attribution(
+    conn: &impl ConnectionTrait,
+    new: NewMessage,
+    files: &[FileId],
+    effective_quotes: &[ReplyQuote],
+    attribution: MessageAttribution<'_>,
+    now: Timestamp,
+) -> Result<message::Model, DbError> {
+    let (author_agent_id, hop, run_id) = match new.author {
+        Author::Assistant => {
+            let id = attribution
+                .author_agent_id
+                .ok_or(DbError::MissingAssistantAttribution)?;
+            (
+                Some(id.as_str().to_owned()),
+                i32::try_from(attribution.hop).unwrap_or(i32::MAX),
+                attribution.run_id,
+            )
+        }
+        Author::User | Author::Event => (None, 0, None),
+    };
     let reply_to_id = effective_quotes.first().map(|q| q.target.get());
     let row = message::ActiveModel {
         room_id: Set(new.room.get()),
@@ -799,6 +890,9 @@ pub(crate) async fn insert(
         text: Set(new.text),
         created_at: Set(millis(now)),
         reply_to_id: Set(reply_to_id),
+        author_agent_id: Set(author_agent_id),
+        hop: Set(hop),
+        run_id: Set(run_id),
         ..Default::default()
     }
     .insert(conn)

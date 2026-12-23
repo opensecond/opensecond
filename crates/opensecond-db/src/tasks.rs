@@ -1644,6 +1644,28 @@ pub(super) async fn opt_thread_room_of(
         .map_err(Into::into)
 }
 
+pub(super) async fn thread_room_and_assignee_of(
+    conn: &impl ConnectionTrait,
+    id: TaskId,
+) -> Result<(i64, Option<String>), DbError> {
+    thread_work::Entity::find()
+        .select_only()
+        .columns([
+            thread_work::Column::RoomId,
+            thread_work::Column::AssigneeAgentId,
+        ])
+        .filter(thread_work::Column::TaskId.eq(id.get()))
+        .into_tuple::<(i64, Option<String>)>()
+        .one(conn)
+        .await?
+        .ok_or_else(|| {
+            DbError::Query(DbErr::RecordNotFound(format!(
+                "no thread_work for task {}",
+                id.get()
+            )))
+        })
+}
+
 pub(super) async fn thread_room_of(
     conn: &impl ConnectionTrait,
     id: TaskId,
@@ -1969,13 +1991,17 @@ async fn note_answering_row(
     (kind, round): (LineKind, Option<i64>),
     now: Timestamp,
 ) -> Result<message::Model, DbError> {
-    let room_id = thread_room_of(conn, id).await?;
+    let (room_id, assignee_agent_id) = thread_room_and_assignee_of(conn, id).await?;
     let author = match kind {
         LineKind::Trace => Author::Event,
         LineKind::Checkpoint | LineKind::Message | LineKind::Ask => match who {
             Who::Person => Author::User,
             Who::Assistant | Who::Worker => Author::Assistant,
         },
+    };
+    let author_agent_id = match author {
+        Author::Assistant => Some(assignee_agent_id.unwrap_or_else(|| "main".to_owned())),
+        Author::User | Author::Event => None,
     };
     let line = message::ActiveModel {
         room_id: Set(room_id),
@@ -1989,6 +2015,8 @@ async fn note_answering_row(
         event_answers: Set(answers.map(AskId::get)),
         event_round: Set(round),
         legacy_event_id: Set(None),
+        author_agent_id: Set(author_agent_id),
+        hop: Set(0),
         ..Default::default()
     }
     .insert(conn)

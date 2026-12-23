@@ -932,3 +932,154 @@ async fn the_assistants_last_change_leaves_out_the_persons_and_the_servers_bookk
     assert_eq!(last.get(&untouched.id), Some(&at(11)), "a status it moved");
     assert!(tasks.last_worked(&[]).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn task_store_attributes_assistant_ask_checkpoint_and_message_lines() {
+    use opensecond_core::agents::{Agent, AgentId};
+    use opensecond_core::message::Author;
+    use opensecond_core::task::ThreadAssignee;
+    use opensecond_db::LineKind;
+
+    let (_dir, db) = database().await;
+    let specialist_id = AgentId::parse("specialist").unwrap();
+    db.agents()
+        .create_in_new_room(
+            &Agent {
+                id: specialist_id.clone(),
+                name: "Specialist".to_owned(),
+                dm_room_id: None,
+                ..Agent::main()
+            },
+            at(1),
+        )
+        .await
+        .unwrap();
+
+    let tasks = db.tasks();
+    let human_task = tasks
+        .create(new("Human task"), Who::Person, at(2))
+        .await
+        .unwrap();
+    let agent_task = tasks
+        .create(
+            NewTask {
+                owner: Some(Owner::Assistant),
+                ..new("Agent task")
+            },
+            Who::Assistant,
+            at(3),
+        )
+        .await
+        .unwrap();
+    let agent_room = db.rooms().of_task(agent_task.id).await.unwrap().unwrap();
+    tasks
+        .assign_thread(
+            agent_room.id,
+            &ThreadAssignee::Agent(specialist_id.clone()),
+            at(4),
+        )
+        .await
+        .unwrap();
+
+    let (_, ask_on_human) = tasks
+        .ask(
+            human_task.id,
+            "Deploy?".to_owned(),
+            "Approve deploy".to_owned(),
+            None,
+            "Should I deploy?",
+            Who::Assistant,
+            at(5),
+        )
+        .await
+        .unwrap();
+    let (_, ask_on_agent) = tasks
+        .ask(
+            agent_task.id,
+            "Ship?".to_owned(),
+            "Approve ship".to_owned(),
+            None,
+            "Ready to ship?",
+            Who::Worker,
+            at(6),
+        )
+        .await
+        .unwrap();
+    let m_agent_cp = tasks
+        .note_as_returning_message(
+            agent_task.id,
+            Who::Worker,
+            "Checkpoint reached",
+            LineKind::Checkpoint,
+            None,
+            at(7),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let m_agent_msg = tasks
+        .note_as_returning_message(
+            agent_task.id,
+            Who::Assistant,
+            "Status update",
+            LineKind::Message,
+            None,
+            at(8),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let m_human_reply = tasks
+        .note_as_returning_message(
+            human_task.id,
+            Who::Person,
+            "Looks good",
+            LineKind::Message,
+            None,
+            at(9),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let m_trace = tasks
+        .note_as_returning_message(
+            agent_task.id,
+            Who::Assistant,
+            "Internal trace",
+            LineKind::Trace,
+            None,
+            at(10),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+    let messages = db.messages();
+    let m_human_ask = messages
+        .get(opensecond_core::MessageId::new(ask_on_human.get()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(m_human_ask.author, Author::Assistant);
+    assert_eq!(m_human_ask.author_agent_id, Some(AgentId::MAIN));
+
+    let m_agent_ask = messages
+        .get(opensecond_core::MessageId::new(ask_on_agent.get()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(m_agent_ask.author, Author::Assistant);
+    assert_eq!(m_agent_ask.author_agent_id, Some(specialist_id.clone()));
+
+    assert_eq!(m_agent_cp.author, Author::Assistant);
+    assert_eq!(m_agent_cp.author_agent_id, Some(specialist_id.clone()));
+
+    assert_eq!(m_agent_msg.author, Author::Assistant);
+    assert_eq!(m_agent_msg.author_agent_id, Some(specialist_id));
+
+    assert_eq!(m_human_reply.author, Author::User);
+    assert_eq!(m_human_reply.author_agent_id, None);
+
+    assert_eq!(m_trace.author, Author::Event);
+    assert_eq!(m_trace.author_agent_id, None);
+}

@@ -1716,18 +1716,26 @@ async fn before_turn_context_recalls_a_decision_from_another_room_of_the_project
              database schema so its migrations never touch the main one.",
         ),
     ] {
-        db.messages()
-            .append(
-                NewMessage {
-                    room: room_a,
-                    author,
-                    text: text.to_owned(),
-                    reply_to: None,
-                },
-                earlier,
-            )
-            .await
-            .unwrap();
+        let new = NewMessage {
+            room: room_a,
+            author,
+            text: text.to_owned(),
+            reply_to: None,
+        };
+        if author == Author::Assistant {
+            db.messages()
+                .append_attributed(
+                    new,
+                    Some(&opensecond_core::agents::AgentId::MAIN),
+                    0,
+                    None,
+                    earlier,
+                )
+                .await
+                .unwrap();
+        } else {
+            db.messages().append(new, earlier).await.unwrap();
+        }
     }
 
     // People of another project, each mentioning the harness and the team in passing.

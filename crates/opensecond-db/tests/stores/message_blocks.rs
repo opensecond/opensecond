@@ -21,25 +21,31 @@ async fn message_blocks_persist_ordered_replace_and_append() {
     let blocks = db.message_blocks();
 
     let first = messages
-        .append(
+        .append_attributed(
             NewMessage {
                 room: RoomId::MAIN,
                 author: Author::Assistant,
                 text: "Welcome".to_owned(),
                 reply_to: None,
             },
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
             at(1),
         )
         .await
         .unwrap();
     let second = messages
-        .append(
+        .append_attributed(
             NewMessage {
                 room: RoomId::MAIN,
                 author: Author::Assistant,
                 text: "Next".to_owned(),
                 reply_to: None,
             },
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
             at(2),
         )
         .await
@@ -107,26 +113,32 @@ async fn deleting_a_message_cascades_to_message_blocks() {
     let (dir, db) = database().await;
     let first = db
         .messages()
-        .append(
+        .append_attributed(
             NewMessage {
                 room: RoomId::MAIN,
                 author: Author::Assistant,
                 text: "First".to_owned(),
                 reply_to: None,
             },
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
             at(1),
         )
         .await
         .unwrap();
     let second = db
         .messages()
-        .append(
+        .append_attributed(
             NewMessage {
                 room: RoomId::MAIN,
                 author: Author::Assistant,
                 text: "Second".to_owned(),
                 reply_to: None,
             },
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
             at(2),
         )
         .await

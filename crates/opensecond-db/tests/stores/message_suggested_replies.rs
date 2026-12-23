@@ -19,15 +19,33 @@ async fn suggested_replies_are_kept_per_answer_and_dropped_by_room() {
         reply_to: None,
     };
     let first = messages
-        .append(answer(RoomId::MAIN, "one?"), at(1))
+        .append_attributed(
+            answer(RoomId::MAIN, "one?"),
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
+            at(1),
+        )
         .await
         .unwrap();
     let second = messages
-        .append(answer(RoomId::MAIN, "two?"), at(2))
+        .append_attributed(
+            answer(RoomId::MAIN, "two?"),
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
+            at(2),
+        )
         .await
         .unwrap();
     let elsewhere = messages
-        .append(answer(other.id, "three?"), at(3))
+        .append_attributed(
+            answer(other.id, "three?"),
+            Some(&opensecond_core::agents::AgentId::MAIN),
+            0,
+            None,
+            at(3),
+        )
         .await
         .unwrap();
 
