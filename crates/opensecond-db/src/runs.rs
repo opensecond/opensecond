@@ -239,6 +239,18 @@ impl RunStore {
         if runs.is_empty() {
             return Ok(found);
         }
+        let present = self
+            .conn
+            .query_one_raw(sea_orm::Statement::from_string(
+                self.conn.get_database_backend(),
+                "SELECT COUNT(*) FROM sqlite_master \
+                 WHERE type = 'table' AND name IN ('import_tables', 'import_rows')",
+            ))
+            .await?
+            .map_or(Ok(0_i64), |row| row.try_get_by_index::<i64>(0))?;
+        if present < 2 {
+            return Ok(found);
+        }
         let table = run::Entity.table_name();
         let sources: Vec<String> = import_table::Entity::find()
             .filter(import_table::Column::Tbl.eq(table))

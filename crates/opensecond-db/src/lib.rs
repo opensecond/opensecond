@@ -25,6 +25,7 @@ use sea_orm_migration::MigratorTrait;
 mod accounts;
 mod agents;
 mod approvals;
+mod archive_imports;
 mod areas;
 mod artifacts;
 mod backup;
@@ -49,6 +50,7 @@ mod family;
 mod files;
 mod goal_links;
 mod health_data;
+#[cfg(feature = "legacy-import")]
 pub mod import;
 mod inbound;
 mod lab;
@@ -103,6 +105,9 @@ pub use agents::{AgentStore, AgentStoreError, AgentThread, ThreadPlace};
 pub use approvals::{
     ApprovalFilter, ApprovalStore, ApprovalStoreError, DecisionMade, OverCap, StepToUse,
     UNANSWERED, UNUSED,
+};
+pub use archive_imports::{
+    ArchiveImportsError, ArchiveImportsOptions, ArchiveImportsSummary, archive_imports,
 };
 pub use areas::{AreaChange, AreaStore, AreaStoreError};
 pub use artifacts::{ArtifactStore, AttachedBatch, NewArtifact, StoredArtifact, X_REPLY, is_media};
@@ -279,12 +284,15 @@ pub enum DbError {
     #[error("stored instant out of range: {0} ms since the epoch")]
     InstantOutOfRange(i64),
     /// An archived row is not in the archive's format.
+    #[cfg(feature = "legacy-import")]
     #[error(transparent)]
     RowFormat(#[from] import::RowFormatError),
     /// An import's target is there already: an import builds a new file only.
+    #[cfg(feature = "legacy-import")]
     #[error("{} is there already; an import makes a new database only", .0.display())]
     TargetExists(PathBuf),
     /// An archived row to replace is not in the archive.
+    #[cfg(feature = "legacy-import")]
     #[error("no row of {database}.{table} is archived at {ordinal}")]
     NotArchived {
         /// The source database.
@@ -296,9 +304,11 @@ pub enum DbError {
     },
     /// The database is in use already (it has devices or browser profiles), where an unused one
     /// was expected.
+    #[cfg(feature = "legacy-import")]
     #[error("{} is in use already (it has devices or browser profiles)", .0.display())]
     NotUnused(PathBuf),
     /// The database was served as another machine than the one a copy carries.
+    #[cfg(feature = "legacy-import")]
     #[error("{} was served as machine {found}, not {carried}", .path.display())]
     OtherMachine {
         /// The database.
@@ -995,7 +1005,7 @@ pub async fn migrate_pre_phase4_for_test(url: &DatabaseUrl) -> Result<(), DbErro
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(5))
+    migration::Migrator::down(&txn, Some(6))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -1015,7 +1025,7 @@ pub async fn migrate_pre_agent_first_for_test(url: &DatabaseUrl) -> Result<(), D
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(4))
+    migration::Migrator::down(&txn, Some(5))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -1039,7 +1049,7 @@ pub async fn run_agent_first_up_again_for_test(url: &DatabaseUrl) -> Result<(), 
     conn.close().await.map_err(DbError::Query)
 }
 
-/// Test helper: rolls back the attribution-backfill, index-hygiene, perf-index, and agent-first architecture migrations on `url`.
+/// Test helper: rolls back the drop-obsolete-tables, attribution-backfill, index-hygiene, perf-index, and agent-first architecture migrations on `url`.
 ///
 /// # Errors
 ///
@@ -1048,7 +1058,7 @@ pub async fn run_agent_first_up_again_for_test(url: &DatabaseUrl) -> Result<(), 
 pub async fn run_agent_first_down_for_test(url: &DatabaseUrl) -> Result<(), DbError> {
     let conn = open(url, true, Timing::SERVER).await?;
     let txn = begin_write(&conn).await.map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(4))
+    migration::Migrator::down(&txn, Some(5))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;

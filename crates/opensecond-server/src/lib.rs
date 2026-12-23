@@ -19,6 +19,7 @@ use opensecond_db::{Database, DbError};
 use tokio::net::TcpListener;
 
 pub mod app;
+pub mod archive_imports;
 pub mod close_stale;
 pub mod config;
 mod convert;
@@ -97,6 +98,9 @@ pub enum RunError {
     /// The database failed: it could not be opened or migrated, or a query failed.
     #[error("the database failed")]
     Database(#[from] DbError),
+    /// Cold-archiving `import_rows` and `import_files` failed.
+    #[error("could not archive import tables")]
+    ArchiveImports(#[from] opensecond_db::ArchiveImportsError),
     /// No room has the id or name given.
     #[error("no room is called {0}")]
     NoSuchRoom(String),

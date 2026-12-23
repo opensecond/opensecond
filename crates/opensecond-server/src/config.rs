@@ -73,6 +73,9 @@ pub enum Command {
     /// Look after the runs of work on tasks in the database.
     #[command(subcommand)]
     Runs(RunsCommand),
+    /// Export `import_rows` and `import_files` into a verified cold SQLite archive and
+    /// optionally drop them from the source database.
+    ArchiveImports(ArchiveImportsConfig),
     /// Choose the ember's model (`claude` or `gemini`, its first configured model unless
     /// `--model`), for every room or one; with no provider, print each room's. Read at every
     /// turn: no restart.
@@ -105,6 +108,27 @@ pub struct CloseStaleConfig {
     /// A task whose stale runs the sample prints as well (its number or key), repeated.
     #[arg(long = "task", value_name = "TASK")]
     pub tasks: Vec<String>,
+}
+
+/// `opensecond-server archive-imports`.
+#[derive(Clone, Debug, Args)]
+pub struct ArchiveImportsConfig {
+    /// Path to the source SQLite database.
+    #[arg(long = "db", value_name = "PATH")]
+    pub db: PathBuf,
+    /// Destination path for the standalone cold archive SQLite database.
+    #[arg(long = "out", value_name = "ARCHIVE_DB")]
+    pub out: PathBuf,
+    /// Drop `import_rows` and `import_files` from the source database after count + SHA-256
+    /// verification succeeds.
+    #[arg(long = "drop-after-verify")]
+    pub drop_after_verify: bool,
+    /// Run `VACUUM` on the source database after dropping (requires `--drop-after-verify`).
+    #[arg(long = "vacuum", requires = "drop_after_verify")]
+    pub vacuum: bool,
+    /// Replace an existing output archive file atomically after verification succeeds.
+    #[arg(long = "force")]
+    pub force: bool,
 }
 
 /// `opensecond-server model`: the database, the models configured, and what to set.
@@ -2289,5 +2313,40 @@ mod tests {
         assert!(RelayUplink::from_gateway_url("http://127.0.0.1:18980").is_err());
         assert!(RelayUplink::from_gateway_url("http://public.example").is_err());
         assert!(RelayUplink::from_gateway_url("https://eu.example/sub").is_err());
+    }
+
+    #[test]
+    fn archive_imports_parses_flags_and_requires_drop_for_vacuum() {
+        let Command::ArchiveImports(cfg) = parse(&[
+            "archive-imports",
+            "--db",
+            "/tmp/source.db",
+            "--out",
+            "/tmp/archive.db",
+            "--drop-after-verify",
+            "--vacuum",
+            "--force",
+        ])
+        .unwrap()
+        .into_command() else {
+            panic!("archive-imports was asked for");
+        };
+        assert_eq!(cfg.db, PathBuf::from("/tmp/source.db"));
+        assert_eq!(cfg.out, PathBuf::from("/tmp/archive.db"));
+        assert!(cfg.drop_after_verify);
+        assert!(cfg.vacuum);
+        assert!(cfg.force);
+
+        assert!(
+            parse(&[
+                "archive-imports",
+                "--db",
+                "/tmp/source.db",
+                "--out",
+                "/tmp/archive.db",
+                "--vacuum",
+            ])
+            .is_err()
+        );
     }
 }
