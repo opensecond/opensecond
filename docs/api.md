@@ -1434,7 +1434,7 @@ device, `404` when the room or link is not found.
 
 ## The MCP endpoint
 
-### POST /mcp/opensecond (and alias POST `/mcp/emberhut`)
+### POST /mcp/opensecond
 
 The tools a room's agent session calls, over MCP's Streamable HTTP transport, stateless: each
 request is one JSON-RPC 2.0 message (`RpcRequest`), answered in the same response as

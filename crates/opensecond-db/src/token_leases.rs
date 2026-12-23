@@ -9,10 +9,19 @@ use opensecond_core::execution::{EndpointKind, ExecutionPolicy, RuntimeKind};
 use opensecond_core::{RoomId, SpaceId};
 use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::Expr;
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter,
+    QuerySelect,
+};
 
 use crate::DbError;
 use crate::entity::execution_token_lease;
+
+/// Default retention window (7 days) for revoked or expired token leases.
+pub const LEASE_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// Default maximum number of stale lease rows deleted per prune batch.
+pub const DEFAULT_PRUNE_BATCH_SIZE: u64 = 500;
 
 /// One persisted SHA-256 execution token lease record.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -224,6 +233,40 @@ impl ExecutionTokenLeaseStore {
             )
             .filter(execution_token_lease::Column::ThreadId.eq(thread_id.get()))
             .filter(execution_token_lease::Column::RevokedAtMs.is_null())
+            .exec(&self.conn)
+            .await?;
+        Ok(res.rows_affected)
+    }
+
+    /// Deletes at most `limit` revoked or expired lease rows older than `cutoff_ms`.
+    ///
+    /// Active (unrevoked and either non-expiring or expiring at `>= cutoff_ms`) rows and rows
+    /// revoked/expired at `>= cutoff_ms` are always preserved.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] on query failure.
+    pub async fn prune_stale(&self, cutoff_ms: i64, limit: u64) -> Result<u64, DbError> {
+        if limit == 0 {
+            return Ok(0);
+        }
+        let hashes: Vec<Vec<u8>> = execution_token_lease::Entity::find()
+            .select_only()
+            .column(execution_token_lease::Column::TokenHash)
+            .filter(
+                Condition::any()
+                    .add(execution_token_lease::Column::RevokedAtMs.lt(cutoff_ms))
+                    .add(execution_token_lease::Column::ExpiresAtMs.lt(cutoff_ms)),
+            )
+            .limit(limit)
+            .into_tuple::<Vec<u8>>()
+            .all(&self.conn)
+            .await?;
+        if hashes.is_empty() {
+            return Ok(0);
+        }
+        let res = execution_token_lease::Entity::delete_many()
+            .filter(execution_token_lease::Column::TokenHash.is_in(hashes))
             .exec(&self.conn)
             .await?;
         Ok(res.rows_affected)

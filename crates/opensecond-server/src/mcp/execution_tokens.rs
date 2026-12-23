@@ -17,7 +17,16 @@ use opensecond_core::execution::{
 };
 use opensecond_core::task::TaskId;
 use opensecond_core::{Clock, RandomError, RandomSource, RoomId, SecretHash, SpaceId, Token};
-use opensecond_db::{DbError, ExecutionTokenLeaseStore, RoomStore, TokenLeaseRecord};
+use opensecond_db::{
+    DEFAULT_PRUNE_BATCH_SIZE, DbError, ExecutionTokenLeaseStore, LEASE_RETENTION_MS, RoomStore,
+    TokenLeaseRecord,
+};
+
+/// Interval between periodic sweeps of revoked/expired execution token leases.
+pub const LEASE_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_hours(1);
+
+/// Maximum bounded prune batches executed per sweep tick.
+const MAX_SWEEP_BATCHES_PER_TICK: usize = 20;
 
 /// Error returned when issuing or persisting an execution token grant fails.
 #[derive(Debug, thiserror::Error)]
@@ -471,6 +480,86 @@ impl ExecutionTokenRegistry {
         })
     }
 
+    /// Immediately revokes one token by its plaintext value in memory and SQLite (if durable).
+    pub async fn revoke_token(&self, presented: &str) {
+        let hash = *SecretHash::of(presented).as_bytes();
+        let durable = {
+            let mut state = self.lock();
+            let durable = state
+                .by_hash
+                .get(&hash)
+                .is_some_and(|entry| entry.grant.identity.runtime_kind.is_durable_lease());
+            state.remove_hash(hash);
+            durable
+        };
+        if durable && let Err(error) = self.leases.revoke_by_hash(hash, self.now_ms()).await {
+            tracing::warn!(%error, "failed to revoke durable execution token lease");
+        }
+    }
+
+    /// Evicts expired in-memory tokens and prunes revoked/expired durable leases older than
+    /// `retention_ms` in bounded batches.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when pruning SQLite fails.
+    pub async fn sweep_stale_leases(&self, retention_ms: i64) -> Result<u64, DbError> {
+        let now_ms = self.now_ms();
+        {
+            let mut state = self.lock();
+            let expired: Vec<[u8; 32]> = state
+                .by_hash
+                .iter()
+                .filter_map(|(hash, entry)| {
+                    entry
+                        .grant
+                        .expires_at_ms
+                        .is_some_and(|exp| exp <= now_ms)
+                        .then_some(*hash)
+                })
+                .collect();
+            state.remove_all(expired);
+        }
+        let cutoff_ms = now_ms.saturating_sub(retention_ms);
+        let mut total = 0_u64;
+        for _ in 0..MAX_SWEEP_BATCHES_PER_TICK {
+            let deleted = self
+                .leases
+                .prune_stale(cutoff_ms, DEFAULT_PRUNE_BATCH_SIZE)
+                .await?;
+            total = total.saturating_add(deleted);
+            if deleted < DEFAULT_PRUNE_BATCH_SIZE {
+                break;
+            }
+        }
+        Ok(total)
+    }
+
+    /// Runs [`Self::sweep_stale_leases`] on startup and every `every` until `stop` is cancelled.
+    pub async fn keep_sweeping_leases(
+        self,
+        every: std::time::Duration,
+        stop: tokio_util::sync::CancellationToken,
+    ) {
+        let mut ticks = tokio::time::interval(every);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                () = stop.cancelled() => return,
+                _ = ticks.tick() => {}
+            }
+            match self.sweep_stale_leases(LEASE_RETENTION_MS).await {
+                Ok(0) => {}
+                Ok(pruned) => {
+                    tracing::info!(pruned, "pruned stale execution token leases");
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "execution token lease TTL sweep failed");
+                }
+            }
+        }
+    }
+
     /// Immediately revokes every token belonging to `agent_id` in memory and SQLite.
     pub async fn revoke_agent(&self, agent_id: &AgentId) {
         self.revoke_agent_in_memory(agent_id);
@@ -820,5 +909,99 @@ mod tests {
 
         reg.revoke_machine("lap").await;
         assert!(reg.resolve(b_lap.as_str(), EndpointKind::Hut).is_none());
+    }
+
+    #[tokio::test]
+    async fn sweep_stale_leases_evicts_expired_memory_and_prunes_old_db_rows() {
+        let (_dir, db, _) = setup().await;
+        let day_ms: i64 = 24 * 60 * 60 * 1000;
+        let now = Timestamp::from_second(1_700_000_000).unwrap();
+        let now_ms = now.as_millisecond();
+        let clock = Arc::new(TestClock(now));
+        let reg = ExecutionTokenRegistry::new(
+            Arc::new(OsRandom),
+            Arc::clone(&clock) as Arc<dyn Clock>,
+            db.token_leases(),
+            db.rooms(),
+        );
+        let room = db.rooms().create("sweep", now).await.unwrap();
+        let identity = |session: &str| ExecutionIdentity {
+            actor_agent_id: AgentId::MAIN,
+            space_id: SpaceId::PERSONAL,
+            scope_id: room.id,
+            thread_id: Some(room.id),
+            run_id: None,
+            session_id: Some(session.to_owned()),
+            runtime_kind: RuntimeKind::CodingRunner,
+            policy: ExecutionPolicy::Coding,
+            lane: ExecutionLaneKey::ThreadWork {
+                thread_id: room.id,
+                agent_id: AgentId::MAIN,
+            },
+            fence_token: 1,
+            delegation: None,
+        };
+
+        // Active lease (no expiry)
+        let active_tok = reg
+            .issue(identity("r-active"), EndpointKind::Runner, None, None, None)
+            .await
+            .unwrap();
+        // Recently expired (2 days ago -> evicted from memory, kept in DB)
+        let recent_tok = reg
+            .issue(
+                identity("r-recent-exp"),
+                EndpointKind::Runner,
+                None,
+                None,
+                Some(now_ms - 2 * day_ms),
+            )
+            .await
+            .unwrap();
+        // Old expired (8 days ago -> evicted from memory and pruned from DB)
+        let old_tok = reg
+            .issue(
+                identity("r-old-exp"),
+                EndpointKind::Runner,
+                None,
+                None,
+                Some(now_ms - 8 * day_ms),
+            )
+            .await
+            .unwrap();
+
+        let pruned = reg.sweep_stale_leases(LEASE_RETENTION_MS).await.unwrap();
+        assert_eq!(pruned, 1);
+        assert!(
+            reg.resolve(active_tok.as_str(), EndpointKind::Runner)
+                .is_some()
+        );
+        assert!(
+            !reg.lock()
+                .by_hash
+                .contains_key(recent_tok.hash().as_bytes())
+        );
+        assert!(!reg.lock().by_hash.contains_key(old_tok.hash().as_bytes()));
+
+        // Active + recently expired stay in SQLite; old expired is gone.
+        let url = DatabaseUrl::from_path(db.path()).unwrap();
+        let conn = sea_orm::Database::connect(url.as_str()).await.unwrap();
+        let rows = sea_orm::ConnectionTrait::query_all_raw(
+            &conn,
+            sea_orm::Statement::from_string(
+                sea_orm::DatabaseBackend::Sqlite,
+                "SELECT session_id FROM execution_token_leases ORDER BY session_id ASC".to_owned(),
+            ),
+        )
+        .await
+        .unwrap();
+        conn.close().await.unwrap();
+        let sessions: Vec<String> = rows
+            .into_iter()
+            .map(|r| r.try_get("", "session_id").unwrap())
+            .collect();
+        assert_eq!(sessions, vec!["r-active", "r-recent-exp"]);
+        assert_eq!(reg.sweep_stale_leases(LEASE_RETENTION_MS).await.unwrap(), 0);
+        let _ = reg;
     }
 }

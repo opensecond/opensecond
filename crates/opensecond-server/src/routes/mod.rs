@@ -341,10 +341,6 @@ fn core_chat_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> 
             (schemas, paths, method.fallback(mcp::post_only))
         })
         .routes({
-            let (schemas, paths, method) = routes!(mcp::mcp_room_legacy);
-            (schemas, paths, method.fallback(mcp::post_only))
-        })
-        .routes({
             let (schemas, paths, method) = routes!(mcp::mcp_hut);
             (schemas, paths, method.fallback(mcp::post_only))
         })

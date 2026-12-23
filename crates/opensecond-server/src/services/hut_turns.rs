@@ -21,7 +21,7 @@ use opensecond_core::message::{Author, HistoryQuery, Message, NewMessage};
 use opensecond_core::providers::models;
 use opensecond_core::room_target::{ResolvedTarget, dropped_mid_turn_line, handover_prompt};
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{DbError, MessageStore, MessageTraceStore, PrefStore, SettingStore};
+use opensecond_db::{DbError, MessageStore, MessageTraceStore, SettingStore};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -155,7 +155,6 @@ pub struct HutAssistant {
     parts: HutParts,
     assistant: OnceLock<Weak<dyn Assistant>>,
     nodes: OnceLock<crate::services::nodes::NodeService>,
-    prefs: OnceLock<PrefStore>,
     compute: OnceLock<crate::services::compute::ComputeService>,
     room_context: OnceLock<crate::services::room_context::RoomContextService>,
     uploads: OnceLock<crate::services::uploads::UploadService>,
@@ -179,7 +178,6 @@ impl HutAssistant {
             parts,
             assistant: OnceLock::new(),
             nodes: OnceLock::new(),
-            prefs: OnceLock::new(),
             compute: OnceLock::new(),
             room_context: OnceLock::new(),
             uploads: OnceLock::new(),
@@ -198,11 +196,6 @@ impl HutAssistant {
     /// the room's distilled node card alongside recent messages.
     pub fn use_nodes(&self, nodes: crate::services::nodes::NodeService) {
         drop(self.nodes.set(nodes));
-    }
-
-    /// Binds [`PrefStore`] for reading room mode policies when dispatching hut turns.
-    pub fn use_prefs(&self, prefs: PrefStore) {
-        drop(self.prefs.set(prefs));
     }
 
     /// Binds [`ComputeService`](crate::services::compute::ComputeService) for Team Lead target
@@ -736,7 +729,6 @@ impl HutAssistant {
             };
             (model, None, account)
         };
-        let _ = &self.prefs;
         let Some(id) = existing_id else {
             let system = self.room_system_prompt(room).await?;
             let (sid, tid) = self
@@ -2231,7 +2223,6 @@ mod tests {
             transfer: transfer.clone(),
             clock: Arc::clone(&dyn_clock),
             tasks,
-            prefs: db.prefs(),
         });
         runners.tick_one("workstation").await;
         let (targets, models, execution_tokens, room) =
@@ -2241,12 +2232,12 @@ mod tests {
             pools: db.pools(),
             failover_events: db.failover_events(),
             usage: db.usage(),
-            prefs: db.prefs(),
+            settings: db.settings(),
             log: db.log(),
             providers: crate::services::providers::ProviderService::new(
                 crate::services::providers::ProviderParts {
                     runners: runners.clone(),
-                    prefs: db.prefs(),
+                    settings: db.settings(),
                     probe: Arc::new(crate::services::agent_provider::NoClaudeProbe),
                     clock: Arc::clone(&dyn_clock),
                     accounts: Vec::new(),
@@ -2264,7 +2255,7 @@ mod tests {
                 providers: crate::services::providers::ProviderService::new(
                     crate::services::providers::ProviderParts {
                         runners: runners.clone(),
-                        prefs: db.prefs(),
+                        settings: db.settings(),
                         probe: Arc::new(crate::services::agent_provider::NoClaudeProbe),
                         clock: Arc::clone(&dyn_clock),
                         accounts: Vec::new(),

@@ -119,7 +119,6 @@ fn the_document_lists_the_slice_s_routes() {
         ("POST", paths::ROOM_LINKS),
         ("DELETE", paths::ROOM_LINK),
         ("POST", paths::MCP_ROOM),
-        ("POST", opensecond_api::wire::mcp::ROOM_PATHS[1]),
         ("POST", paths::MCP_HUT),
         ("POST", paths::MCP_RUNNER),
         ("GET", paths::HISTORY),
@@ -1700,20 +1699,6 @@ const COVERED: &[Covered] = &[
         status: 501,
         name: "family_rooms_are_off_and_every_way_into_one_refuses",
         test: crate::family::family_rooms_are_off_and_every_way_into_one_refuses,
-    },
-    Covered {
-        method: "POST",
-        path: opensecond_api::wire::mcp::ROOM_PATHS[1],
-        status: 200,
-        name: "legacy_mcp_room_and_schemas_header_are_accepted_inbound",
-        test: crate::mcp::legacy_mcp_room_and_schemas_header_are_accepted_inbound,
-    },
-    Covered {
-        method: "POST",
-        path: opensecond_api::wire::mcp::ROOM_PATHS[1],
-        status: 401,
-        name: "legacy_mcp_room_and_schemas_header_are_accepted_inbound",
-        test: crate::mcp::legacy_mcp_room_and_schemas_header_are_accepted_inbound,
     },
     Covered {
         method: "GET",

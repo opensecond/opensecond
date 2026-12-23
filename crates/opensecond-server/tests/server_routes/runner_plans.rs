@@ -1,7 +1,7 @@
 //! The runner sessions' endpoint (`POST` [`opensecond_api::paths::MCP_RUNNER`], `--task-plans`):
-//! the server's own entry in the runners' shared MCP list, with the runner sessions' token; the
-//! short list of tools the token reaches; and plan writes: a linked session's own tasks only, a
-//! call naming no linked session the task it names.
+//! operator shared MCP entries get the session header without a static shared bearer token;
+//! scoped per-session `ExecutionTokenRegistry` leases reach only the runner's task tools; and
+//! plan writes target a linked session's own task or the task named by an unbound lease.
 #![expect(
     clippy::unwrap_used,
     reason = "test helpers: a failure here fails the test that called them"
@@ -11,12 +11,11 @@ use opensecond_api::error::ErrorBody;
 use opensecond_api::mcp::{CallToolResult, RpcResponse};
 use opensecond_api::paths;
 use opensecond_api::wire::mcp::{SERVER_NAME, SESSION_HEADER, SESSION_HEADER_VALUE};
+use opensecond_core::RoomId;
 use opensecond_core::task::{Owner, TaskId, Who};
-use opensecond_core::{OsRandom, RoomId};
 use opensecond_db::NewTask;
 use opensecond_server::app::Dependencies;
 use opensecond_server::config::AuthMode;
-use opensecond_server::mcp::runner_token::RunnerToken;
 use serde_json::{Value, json};
 
 use crate::common::{Answer, Call, TestApp, text};
@@ -60,14 +59,40 @@ async fn shared_list(app: &TestApp) -> Value {
     answer.json()["mcpServers"].clone()
 }
 
-/// The runner sessions' token, as the shared list hands it out.
-async fn listed_token(app: &TestApp) -> String {
-    let servers = shared_list(app).await;
-    servers[SERVER_NAME]["headers"]["Authorization"]
+/// Issues a durable scoped `CodingRunner` lease for `POST /mcp/runner`, optionally bound to `session`.
+async fn runner_lease(app: &TestApp, session: Option<&str>) -> String {
+    use opensecond_core::SpaceId;
+    use opensecond_core::agents::AgentId;
+    use opensecond_core::execution::{
+        EndpointKind, ExecutionIdentity, ExecutionLaneKey, ExecutionPolicy, RuntimeKind,
+    };
+    app.state
+        .execution_tokens()
+        .issue(
+            ExecutionIdentity {
+                actor_agent_id: AgentId::MAIN,
+                space_id: SpaceId::PERSONAL,
+                scope_id: RoomId::MAIN,
+                thread_id: None,
+                run_id: None,
+                session_id: session.map(str::to_owned),
+                runtime_kind: RuntimeKind::CodingRunner,
+                policy: ExecutionPolicy::Coding,
+                lane: ExecutionLaneKey::Channel {
+                    scope_id: RoomId::MAIN,
+                    agent_id: AgentId::MAIN,
+                },
+                fence_token: 1,
+                delegation: None,
+            },
+            EndpointKind::Runner,
+            None,
+            Some("build".to_owned()),
+            None,
+        )
+        .await
+        .unwrap()
         .as_str()
-        .unwrap()
-        .strip_prefix("Bearer ")
-        .unwrap()
         .to_owned()
 }
 
@@ -153,26 +178,13 @@ pub(crate) async fn the_shared_list_has_the_server_s_own_entry_only_with_plans()
     );
 
     let on = app(true).await;
-    let servers = shared_list(&on).await;
-    let token = on.state.runner_token().get().unwrap();
     assert_eq!(
-        servers,
-        json!({ SERVER_NAME: {
-            "type": "http",
-            "url": format!("http://127.0.0.1:18990{}", paths::MCP_RUNNER),
-            "headers": {
-                "Authorization": format!("Bearer {}", token.as_str()),
-                SESSION_HEADER: SESSION_HEADER_VALUE,
-            },
-        } })
-    );
-    assert_eq!(
-        listed_token(&on).await,
-        token.as_str(),
-        "the same token each time"
+        shared_list(&on).await,
+        json!({}),
+        "no static shared bearer token is injected into /api/runner/mcp"
     );
 
-    // The operator's own servers are listed beside it.
+    // The operator's own servers are returned untouched.
     std::fs::write(
         on.dir().join("runner-mcp.json"),
         json!({ "mcpServers": { "docs": { "type": "http", "url": "https://docs.example/mcp" } } })
@@ -180,15 +192,13 @@ pub(crate) async fn the_shared_list_has_the_server_s_own_entry_only_with_plans()
     )
     .unwrap();
     let servers = shared_list(&on).await;
-    assert_eq!(servers.as_object().unwrap().len(), 2, "{servers}");
     assert_eq!(
-        servers["docs"],
-        json!({ "type": "http", "url": "https://docs.example/mcp" })
+        servers,
+        json!({ "docs": { "type": "http", "url": "https://docs.example/mcp" } })
     );
-    assert!(servers[SERVER_NAME]["url"].is_string(), "{servers}");
 
-    // An entry the operator listed for the server's room endpoint, under another name, is kept
-    // and none is added; one for the runner sessions' endpoint gets the token.
+    // Operator entries pointing at canonical server endpoints receive the session header without
+    // injecting a static shared Authorization bearer token.
     std::fs::write(
         on.dir().join("runner-mcp.json"),
         json!({ "mcpServers": {
@@ -216,15 +226,14 @@ pub(crate) async fn the_shared_list_has_the_server_s_own_entry_only_with_plans()
     assert_eq!(
         shared_list(&on).await,
         json!({ SERVER_NAME: { "type": "http", "url": "https://hut.example.com/mcp/runner",
-                               "headers": { SESSION_HEADER: SESSION_HEADER_VALUE,
-                                            "Authorization": format!("Bearer {}", token.as_str()) } } })
+                               "headers": { SESSION_HEADER: SESSION_HEADER_VALUE } } })
     );
 }
 
 #[tokio::test]
 pub(crate) async fn the_runner_sessions_token_reaches_only_its_task_s_tools() {
     let app = app(true).await;
-    let token = listed_token(&app).await;
+    let token = runner_lease(&app, None).await;
     let list = rpc(
         &app,
         paths::MCP_RUNNER,
@@ -267,13 +276,10 @@ pub(crate) async fn the_runner_sessions_token_reaches_only_its_task_s_tools() {
     .await;
     assert_eq!(error(&send), "MCP error -32602: Tool thread_send not found");
 
-    // Only this process's token: a stranger's, an old process's, a room's are unknown callers,
-    // and the runner sessions' token is no room's.
-    let old = RunnerToken::new(std::sync::Arc::new(OsRandom))
-        .get()
-        .unwrap();
+    // Only a scoped lease issued by this server: strangers, unleased tokens, and room tokens are
+    // rejected as unknown callers, and the runner lease is never accepted on the room endpoint.
     let room = app.issue_room_token(RoomId::MAIN).await;
-    for stranger in ["not a token", old.as_str(), room.as_str()] {
+    for stranger in ["not a token", "unleased-static-token", room.as_str()] {
         let answer = rpc(&app, paths::MCP_RUNNER, stranger, None, "ping", json!({})).await;
         assert_eq!(answer.status, 401, "{stranger}");
         assert_eq!(answer.read_as::<ErrorBody>().error, "unknown caller");
@@ -302,7 +308,7 @@ pub(crate) async fn the_runner_sessions_token_reaches_only_its_task_s_tools() {
 )]
 pub(crate) async fn a_runner_session_writes_its_linked_task_s_plan_or_the_one_it_names() {
     let app = app(true).await;
-    let token = listed_token(&app).await;
+    let token = runner_lease(&app, None).await;
     let mine = task(&app, "the lexer").await;
     let other = task(&app, "the parser").await;
 
@@ -364,6 +370,7 @@ pub(crate) async fn a_runner_session_writes_its_linked_task_s_plan_or_the_one_it
 
     // Linked to its task, it writes that one's plan, the task left out.
     start_turn(&app, mine, "r-1e8").await;
+    let token = runner_lease(&app, Some("r-1e8")).await;
     let set = as_runner(
         &app,
         &token,
@@ -421,7 +428,7 @@ pub(crate) async fn a_runner_session_writes_its_linked_task_s_plan_or_the_one_it
 #[tokio::test]
 pub(crate) async fn a_runner_session_notes_asks_and_finishes_its_task() {
     let app = app(true).await;
-    let token = listed_token(&app).await;
+    let token = runner_lease(&app, None).await;
     let mine = task(&app, "the lexer").await;
     let other = task(&app, "the parser").await;
     let last = |task: TaskId| {
@@ -452,6 +459,7 @@ pub(crate) async fn a_runner_session_notes_asks_and_finishes_its_task() {
 
     // Linked to its task, it notes, asks and finishes that one, the task left out, and no other.
     start_turn(&app, mine, "r-1e8").await;
+    let token = runner_lease(&app, Some("r-1e8")).await;
     let noted = as_runner(
         &app,
         &token,
@@ -503,7 +511,7 @@ pub(crate) async fn a_runner_session_notes_asks_and_finishes_its_task() {
 #[tokio::test]
 pub(crate) async fn the_runner_sessions_endpoint_reads_its_messages_as_the_room_s_does() {
     let app = app(true).await;
-    let token = listed_token(&app).await;
+    let token = runner_lease(&app, None).await;
     let bearer = format!("Bearer {token}");
     let notified = app
         .call(
@@ -547,13 +555,13 @@ pub(crate) async fn the_runner_sessions_endpoint_reads_its_messages_as_the_room_
 }
 
 #[tokio::test]
-async fn legacy_runner_session_header_and_room_path_are_accepted_inbound() {
+async fn legacy_runner_session_header_is_accepted_and_retired_path_is_ignored() {
     let app = app(true).await;
-    let token = listed_token(&app).await;
+    let token = runner_lease(&app, Some("r-1e9")).await;
     let mine = task(&app, "legacy session task").await;
     start_turn(&app, mine, "r-1e9").await;
 
-    // A runner calling `/mcp/runner` with `x-emberhut-session` resolves the linked task.
+    // A runner calling `/mcp/runner` with the legacy session header resolves the linked task.
     let legacy_session = opensecond_api::wire::mcp::SESSION_HEADERS[1];
     let answer = app
         .call(
@@ -573,29 +581,31 @@ async fn legacy_runner_session_header_and_room_path_are_accepted_inbound() {
         serde_json::from_value(answer.read_as::<RpcResponse>().result.unwrap()).unwrap();
     assert!(ok(&result).starts_with(&format!("Plan of {}", mine.key())));
 
-    // An operator `runner-mcp.json` entry pointing at `/mcp/emberhut` gets the session header,
-    // and an entry that already sets `x-emberhut-session` is kept as-is.
+    // A retired pre-rename MCP path is no longer rewritten with the session header, while an entry
+    // on `/mcp/opensecond` that already sets the legacy session header is kept as-is.
+    let retired_url = "https://hut.example.com/mcp/emberhut";
     std::fs::write(
         app.dir().join("runner-mcp.json"),
         json!({ "mcpServers": {
-            "legacy_room": {
+            "retired_room": {
                 "type": "http",
-                "url": "https://hut.example.com/mcp/emberhut",
+                "url": retired_url,
                 "headers": { "Authorization": "Bearer x" }
             },
             "legacy_session": {
                 "type": "http",
                 "url": "https://hut.example.com/mcp/opensecond",
-                "headers": { "Authorization": "Bearer y", legacy_session: "${EMBERHUT_SESSION}" }
+                "headers": { "Authorization": "Bearer y", legacy_session: "${OPENSECOND_SESSION}" }
             }
         } })
         .to_string(),
     )
     .unwrap();
     let servers = shared_list(&app).await;
-    assert_eq!(
-        servers["legacy_room"]["headers"][SESSION_HEADER],
-        SESSION_HEADER_VALUE
+    assert!(
+        servers["retired_room"]["headers"]
+            .get(SESSION_HEADER)
+            .is_none()
     );
     assert!(
         servers["legacy_session"]["headers"]
@@ -604,6 +614,111 @@ async fn legacy_runner_session_header_and_room_path_are_accepted_inbound() {
     );
     assert_eq!(
         servers["legacy_session"]["headers"][legacy_session],
-        "${EMBERHUT_SESSION}"
+        "${OPENSECOND_SESSION}"
+    );
+}
+
+#[tokio::test]
+async fn start_direct_issues_binds_and_revokes_scoped_runner_lease() {
+    let app = app(true).await;
+    let session = app.sign_in().await;
+    app.runners.answer(
+        "build",
+        "/sessions",
+        json!({ "id": "r-d1a1", "turn": "r-d1a1:1", "title": "Direct", "cwd": "/work/app" }),
+    );
+    let ok = app
+        .call(
+            Call::post("/api/runner/sessions")
+                .token(&session)
+                .json(&json!({
+                    "machine": "build",
+                    "cwd": "/work/app",
+                    "text": "Fix the build",
+                    "files": [],
+                })),
+        )
+        .await;
+    assert_eq!(ok.status, 200, "{}", ok.text);
+
+    let sent = app.runners.requests_to("/sessions")[0]
+        .body
+        .clone()
+        .unwrap();
+    let entry = &sent["meta"]["mcp"][SERVER_NAME];
+    assert!(
+        entry["url"].as_str().unwrap().ends_with(paths::MCP_RUNNER),
+        "{sent}"
+    );
+    let bearer = entry["headers"]["Authorization"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("Bearer ")
+        .unwrap();
+    let thread_hdr = entry["headers"][opensecond_api::wire::mcp::THREAD_HEADER]
+        .as_str()
+        .unwrap();
+    assert_eq!(entry["headers"][SESSION_HEADER], SESSION_HEADER_VALUE);
+    assert!(
+        app.state
+            .execution_tokens()
+            .has_active_session_lease("r-d1a1")
+    );
+
+    let ping = app
+        .call(
+            Call::post(paths::MCP_RUNNER)
+                .header("authorization", &format!("Bearer {bearer}"))
+                .header(SESSION_HEADER, "r-d1a1")
+                .header(opensecond_api::wire::mcp::THREAD_HEADER, thread_hdr)
+                .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })),
+        )
+        .await;
+    assert_eq!(ping.status, 200, "{}", ping.text);
+
+    // When POST /sessions fails on the runner, the newly issued lease is revoked immediately.
+    app.runners
+        .refuse("build", "/sessions", "runner unavailable");
+    let failed = app
+        .call(
+            Call::post("/api/runner/sessions")
+                .token(&session)
+                .json(&json!({
+                    "machine": "build",
+                    "cwd": "/work/app",
+                    "text": "Second attempt",
+                    "files": [],
+                })),
+        )
+        .await;
+    assert_eq!(failed.status, 409, "{}", failed.text);
+    let sent2 = app.runners.requests_to("/sessions")[1]
+        .body
+        .clone()
+        .unwrap();
+    let failed_bearer = sent2["meta"]["mcp"][SERVER_NAME]["headers"]["Authorization"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("Bearer ")
+        .unwrap();
+    assert!(
+        app.state
+            .execution_tokens()
+            .resolve(
+                failed_bearer,
+                opensecond_core::execution::EndpointKind::Runner
+            )
+            .is_none(),
+        "failed session open must revoke its lease"
+    );
+    let db = opensecond_db::Database::connect(&app.url).await.unwrap();
+    assert_eq!(
+        db.token_leases()
+            .list_active(app.clock_now().as_millisecond())
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "only the first successful direct session lease stays active in SQLite"
     );
 }

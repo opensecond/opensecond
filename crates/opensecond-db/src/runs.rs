@@ -186,6 +186,22 @@ impl RunStore {
             .collect()
     }
 
+    /// Every open run (`ended IS NULL`), regardless of `kind`, ordered oldest first.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn open_all(&self) -> Result<Vec<Run>, DbError> {
+        run::Entity::find()
+            .filter(run::Column::Ended.is_null())
+            .order_by_asc(run::Column::Id)
+            .all(&self.conn)
+            .await?
+            .into_iter()
+            .map(from_row)
+            .collect()
+    }
+
     /// The open runs of each of `tasks`, the newest first, for those that have any.
     ///
     /// # Errors
@@ -563,10 +579,17 @@ async fn open_thread(
 }
 
 fn from_row(row: run::Model) -> Result<Run, DbError> {
+    let kind = if row.kind == RunKind::Worker.as_str()
+        || row.runtime_kind == opensecond_core::execution::RuntimeKind::GuardedWorker.as_str()
+    {
+        RunKind::Worker
+    } else {
+        RunKind::parse(&row.kind)
+    };
     Ok(Run {
         id: RunId::new(row.id),
         task: row.task.map(TaskId::new),
-        kind: RunKind::parse(&row.kind),
+        kind,
         requested: row.requested.map(instant).transpose()?,
         started: row.started.map(instant).transpose()?,
         ended: row.ended.map(instant).transpose()?,

@@ -116,9 +116,7 @@ impl StaleRuns {
         now: Timestamp,
         dry_run: bool,
     ) -> Result<StaleReport, DbError> {
-        let mut open = self.runs.open_threads().await?;
-        open.extend(self.runs.open_workers().await?);
-        open.sort_by_key(|run| run.id);
+        let open = self.runs.open_all().await?;
         let imported = self.runs.imported(&open).await?;
         let mut report = StaleReport::default();
         for run in open {

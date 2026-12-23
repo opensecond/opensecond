@@ -341,8 +341,6 @@ pub struct ClaudeAssistant {
     rules: Option<crate::services::learning::LearningService>,
     /// What the assistant always knows about the owner, for each session's prompt, once set.
     profile: Option<crate::services::profile::ProfileService>,
-    /// Where the owner's pin is read and the account Main runs on is noted, once set.
-    accounts: Option<opensecond_db::PrefStore>,
     /// The configured agents, whose rooms' sessions are theirs, once set.
     agents: Option<AgentRooms>,
     /// Where the model provider the sessions run on is saved, once set.
@@ -469,7 +467,6 @@ impl ClaudeAssistant {
             jobs: None,
             rules: None,
             profile: None,
-            accounts: None,
             agents: None,
             providers: None,
             nodes: OnceLock::new(),
@@ -700,8 +697,8 @@ impl ClaudeAssistant {
         }
         let effort = resolved.options.get(models::REASONING).cloned();
         let mut mode = resolved.mode;
-        if let (Some(asked), Some(prefs)) = (mode, self.accounts.as_ref()) {
-            let ceiling = crate::services::picker::policy(prefs).await.rooms;
+        if let Some(asked) = mode {
+            let ceiling = crate::services::picker::policy(&self.settings).await.rooms;
             mode = Some(asked.min(ceiling));
         }
         (effort, mode, preferred)
@@ -798,13 +795,6 @@ impl ClaudeAssistant {
         } else {
             state.chosen.insert(room, choice);
         }
-    }
-
-    /// Stores the [`opensecond_db::PrefStore`] used to enforce owner `ModePolicy` ceilings on room sessions.
-    #[must_use]
-    pub fn with_accounts(mut self, prefs: opensecond_db::PrefStore) -> Self {
-        self.accounts = Some(prefs);
-        self
     }
 
     /// Best automatic Claude account based on `UsageStore` headroom, keeping `keep` sticky while

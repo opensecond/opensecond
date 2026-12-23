@@ -263,11 +263,9 @@ pub(super) async fn connect(
 }
 
 /// The MCP servers the runners' sessions get too, as the server's operator listed them (none
-/// when no list is configured). On a server that keeps tasks' plans, the list always has the
-/// server's own entry: its runner sessions' endpoint, with the runner sessions' token and the
-/// session header, so each session keeps its task's plan and its calls name the session. An
-/// entry the operator listed for one of the server's own endpoints is kept instead, and gets the
-/// session header (and, for the runner sessions' endpoint, the token) when it doesn't set them.
+/// when no list is configured). On a server that keeps tasks' plans, any operator entry pointing
+/// at one of the server's own endpoints gets the session header when it doesn't set it. Runner
+/// sessions receive per-session scoped bearer leases in `meta.mcp` when opened.
 #[utoipa::path(
     get,
     path = "/api/runner/mcp",
@@ -289,36 +287,10 @@ pub(super) async fn mcp(State(app): State<AppState>, Runner(machine): Runner) ->
             mcp_servers: servers,
         });
     }
-    let token = match app.runner_token().get() {
-        Ok(token) => Some(token),
-        Err(error) => {
-            tracing::error!(%error, "the runner sessions' token could not be made");
-            None
-        }
-    };
-    let bearer = token.map(|token| format!("Bearer {}", token.as_str()));
-    let mut servers: Map<String, Value> = servers
+    let servers: Map<String, Value> = servers
         .into_iter()
-        .map(|(name, entry)| (name, with_session(entry, bearer.as_deref())))
+        .map(|(name, entry)| (name, with_session(entry)))
         .collect();
-    let listed = servers.contains_key(opensecond_api::mcp::SERVER_NAME)
-        || servers.values().any(|entry| ours(entry).is_some());
-    if let (false, Some(bearer)) = (listed, bearer) {
-        let mut headers = Map::new();
-        headers.insert("Authorization".to_owned(), Value::from(bearer));
-        headers.insert(
-            opensecond_api::wire::mcp::SESSION_HEADER.to_owned(),
-            Value::from(opensecond_api::wire::mcp::SESSION_HEADER_VALUE),
-        );
-        servers.insert(
-            opensecond_api::mcp::SERVER_NAME.to_owned(),
-            serde_json::json!({
-                "type": "http",
-                "url": app.mcp_url(opensecond_api::paths::MCP_RUNNER),
-                "headers": headers,
-            }),
-        );
-    }
     Json(SharedMcp {
         mcp_servers: servers,
     })
@@ -346,27 +318,28 @@ async fn listed_mcp(path: &std::path::Path) -> Map<String, Value> {
 }
 
 /// Which of the server's own MCP endpoints `entry` of the shared list points at, by its URL's
-/// path: the room's ([`opensecond_api::wire::mcp::ROOM_PATH`], or its pre-rename alias) or the
-/// runner sessions' ([`opensecond_api::wire::mcp::RUNNER_PATH`]).
+/// path: the room's ([`opensecond_api::wire::mcp::ROOM_PATH`]) or the runner sessions'
+/// ([`opensecond_api::wire::mcp::RUNNER_PATH`]).
 fn ours(entry: &Value) -> Option<&'static str> {
     let url = entry.get("url").and_then(Value::as_str)?;
     let url = url.split(['?', '#']).next().unwrap_or_default();
     let url = url.trim_end_matches('/');
-    let [room, legacy_room] = opensecond_api::wire::mcp::ROOM_PATHS;
-    [room, legacy_room, opensecond_api::wire::mcp::RUNNER_PATH]
-        .into_iter()
-        .find(|path| url.ends_with(path))
+    [
+        opensecond_api::wire::mcp::ROOM_PATH,
+        opensecond_api::wire::mcp::RUNNER_PATH,
+    ]
+    .into_iter()
+    .find(|path| url.ends_with(path))
 }
 
 /// `entry` of the shared MCP list, with the session header
 /// ([`opensecond_api::wire::mcp::SESSION_HEADER`], the session's id from the variable the runner
 /// sets) when its URL is one of this server's MCP endpoints and it doesn't set that header
-/// itself (under the current or pre-rename name); pointing at the runner sessions' endpoint with
-/// no `Authorization`, with `bearer`.
-fn with_session(mut entry: Value, bearer: Option<&str>) -> Value {
-    let Some(path) = ours(&entry) else {
+/// itself (under the current or pre-rename name).
+fn with_session(mut entry: Value) -> Value {
+    if ours(&entry).is_none() {
         return entry;
-    };
+    }
     if let Value::Object(fields) = &mut entry {
         let headers = fields
             .entry("headers")
@@ -381,12 +354,6 @@ fn with_session(mut entry: Value, bearer: Option<&str>) -> Value {
                     opensecond_api::wire::mcp::SESSION_HEADER.to_owned(),
                     Value::from(opensecond_api::wire::mcp::SESSION_HEADER_VALUE),
                 );
-            }
-            if let Some(bearer) = bearer
-                && path == opensecond_api::wire::mcp::RUNNER_PATH
-                && !has(headers, header::AUTHORIZATION.as_str())
-            {
-                headers.insert("Authorization".to_owned(), Value::from(bearer));
             }
         }
     }

@@ -8,9 +8,6 @@ pub const SERVER_NAME: &str = "opensecond";
 /// The path of the MCP endpoint a room's agent session calls, with the room's token.
 pub const ROOM_PATH: &str = "/mcp/opensecond";
 
-/// [`ROOM_PATH`] and its pre-rename alias: the server serves both.
-pub const ROOM_PATHS: crate::wire::Renamed = [ROOM_PATH, "/mcp/emberhut"];
-
 /// The path of the MCP endpoint the runners' sessions call with the token the server lists for
 /// them in the runners' shared MCP list: the task itself, its plan, its notes, its ask and its
 /// end, nothing else.

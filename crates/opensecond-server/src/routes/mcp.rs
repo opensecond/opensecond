@@ -165,35 +165,6 @@ pub(super) async fn mcp_room(
     reply(&body, &tools, &ctx).await
 }
 
-/// [`mcp_room`] at its pre-rename path (`opensecond_api::wire::mcp::ROOM_PATHS`), kept as an
-/// inbound alias for configs written before the rename.
-#[utoipa::path(
-    post,
-    path = "/mcp/emberhut",
-    tag = "mcp",
-    security(("bearer" = [])),
-    request_body = RpcRequest,
-    responses(
-        (
-            status = 200,
-            description = "The request's answer, as at `/mcp/opensecond` (which documents its other answers)",
-            body = RpcResponse
-        ),
-        (
-            status = 401,
-            description = "No agent token, or not one the server issued",
-            body = ErrorBody
-        ),
-    )
-)]
-pub(super) async fn mcp_room_legacy(
-    state: State<AppState>,
-    request: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
-) -> Response {
-    mcp_room(state, request, body).await
-}
-
 /// Whether the session asked for flat tool schemas ([`mcp::flat::FLAT_HEADER`], or its
 /// pre-rename spelling).
 pub(super) fn wants_flat(request: &HeaderMap) -> bool {
@@ -270,9 +241,7 @@ pub(super) async fn reply_flat(body: &[u8], tools: &ToolSet, ctx: &ToolContext) 
 
 /// One MCP message (JSON-RPC 2.0) from a runner's session: `initialize`, `ping`, `tools/list`
 /// or `tools/call`. Scoped `CodingRunner` tokens enforce strict header binding
-/// (`x-opensecond-session` / `x-opensecond-thread`) and mandatory fencing. The legacy shared
-/// `RunnerToken` stays accepted only as a `DirectHumanSession` compatibility shim for unleased
-/// sessions.
+/// (`x-opensecond-session` / `x-opensecond-thread`) and mandatory fencing.
 #[utoipa::path(
     post,
     // `opensecond_api::wire::mcp::RUNNER_PATH`; the macro takes only a literal path, and a test
@@ -315,10 +284,6 @@ pub(super) async fn reply_flat(body: &[u8], tools: &ToolSet, ctx: &ToolContext) 
             body = ErrorBody
         ),
     )
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "validates scoped CodingRunner header bindings, mandatory fence, and legacy shim before dispatch"
 )]
 pub(super) async fn mcp_runner(
     State(app): State<AppState>,
@@ -386,48 +351,6 @@ pub(super) async fn mcp_runner(
             let thread = id.thread_id.or(req_thread);
             let session = id.session_id.clone().or(req_session);
             (id.scope_id, Some(id), thread, session, is_guest)
-        } else if app.runner_token().is(token) {
-            // Legacy shared token is strictly downgraded to DirectHumanSession and cannot spoof
-            // any leased or agent-attributed session/thread.
-            if let Some(sid) = req_session.as_deref() {
-                let leased = app.execution_tokens().has_active_session_lease(sid);
-                let agent_bound = app
-                    .threads()
-                    .agent_id_of(sid)
-                    .await
-                    .ok()
-                    .flatten()
-                    .is_some();
-                if leased || agent_bound {
-                    return (
-                        StatusCode::FORBIDDEN,
-                        Json(ErrorBody::with_code(
-                            "scoped execution token required for this session",
-                            "identity_mismatch",
-                        )),
-                    )
-                        .into_response();
-                }
-            }
-            if let Some(tid) = req_thread
-                && app.execution_tokens().has_active_thread_lease(tid)
-            {
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(ErrorBody::with_code(
-                        "scoped execution token required for this thread",
-                        "identity_mismatch",
-                    )),
-                )
-                    .into_response();
-            }
-            (
-                opensecond_core::RoomId::MAIN,
-                None,
-                req_thread,
-                req_session,
-                false,
-            )
         } else {
             return unknown();
         };

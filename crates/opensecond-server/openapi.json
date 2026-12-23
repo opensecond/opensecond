@@ -7777,52 +7777,6 @@
         ]
       }
     },
-    "/mcp/emberhut": {
-      "post": {
-        "tags": [
-          "mcp"
-        ],
-        "summary": "[`mcp_room`] at its pre-rename path (`opensecond_api::wire::mcp::ROOM_PATHS`), kept as an\ninbound alias for configs written before the rename.",
-        "operationId": "mcp_room_legacy",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RpcRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The request's answer, as at `/mcp/opensecond` (which documents its other answers)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RpcResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No agent token, or not one the server issued",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
     "/mcp/hut": {
       "post": {
         "tags": [
@@ -7917,7 +7871,7 @@
         "tags": [
           "mcp"
         ],
-        "summary": "One MCP message (JSON-RPC 2.0) from a runner's session: `initialize`, `ping`, `tools/list`\nor `tools/call`. Scoped `CodingRunner` tokens enforce strict header binding\n(`x-opensecond-session` / `x-opensecond-thread`) and mandatory fencing. The legacy shared\n`RunnerToken` stays accepted only as a `DirectHumanSession` compatibility shim for unleased\nsessions.",
+        "summary": "One MCP message (JSON-RPC 2.0) from a runner's session: `initialize`, `ping`, `tools/list`\nor `tools/call`. Scoped `CodingRunner` tokens enforce strict header binding\n(`x-opensecond-session` / `x-opensecond-thread`) and mandatory fencing.",
         "operationId": "mcp_runner",
         "requestBody": {
           "content": {
@@ -13850,7 +13804,7 @@
         "tags": [
           "runners"
         ],
-        "summary": "The MCP servers the runners' sessions get too, as the server's operator listed them (none\nwhen no list is configured). On a server that keeps tasks' plans, the list always has the\nserver's own entry: its runner sessions' endpoint, with the runner sessions' token and the\nsession header, so each session keeps its task's plan and its calls name the session. An\nentry the operator listed for one of the server's own endpoints is kept instead, and gets the\nsession header (and, for the runner sessions' endpoint, the token) when it doesn't set them.",
+        "summary": "The MCP servers the runners' sessions get too, as the server's operator listed them (none\nwhen no list is configured). On a server that keeps tasks' plans, any operator entry pointing\nat one of the server's own endpoints gets the session header when it doesn't set it. Runner\nsessions receive per-session scoped bearer leases in `meta.mcp` when opened.",
         "operationId": "mcp",
         "responses": {
           "200": {

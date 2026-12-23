@@ -11,7 +11,7 @@
 
 use opensecond_api::mcp::{CallToolResult, RpcResponse};
 use opensecond_api::paths;
-use opensecond_api::wire::mcp::{SERVER_NAME, SESSION_HEADER};
+use opensecond_api::wire::mcp::SESSION_HEADER;
 use opensecond_core::RoomId;
 use opensecond_core::event::{Event, NewEvent};
 use opensecond_core::message::{Author, HistoryQuery};
@@ -162,23 +162,46 @@ async fn thread_events(app: &TestApp, room: RoomId) -> Vec<Event> {
     all
 }
 
-/// The runner sessions' token, as the runners' shared MCP list hands it out.
-async fn runner_token(app: &TestApp) -> String {
-    let answer = app
-        .call(Call::get("/api/runner/mcp").header("authorization", &format!("Bearer {BUILD}")))
-        .await;
-    assert_eq!(answer.status, 200, "{}", answer.text);
-    answer.json()["mcpServers"][SERVER_NAME]["headers"]["Authorization"]
+/// Issues a scoped durable `CodingRunner` lease bound to `session`.
+async fn runner_token(app: &TestApp, session: &str) -> String {
+    use opensecond_core::SpaceId;
+    use opensecond_core::agents::AgentId;
+    use opensecond_core::execution::{
+        EndpointKind, ExecutionIdentity, ExecutionLaneKey, ExecutionPolicy, RuntimeKind,
+    };
+    app.state
+        .execution_tokens()
+        .issue(
+            ExecutionIdentity {
+                actor_agent_id: AgentId::MAIN,
+                space_id: SpaceId::PERSONAL,
+                scope_id: RoomId::MAIN,
+                thread_id: None,
+                run_id: None,
+                session_id: Some(session.to_owned()),
+                runtime_kind: RuntimeKind::CodingRunner,
+                policy: ExecutionPolicy::Coding,
+                lane: ExecutionLaneKey::Channel {
+                    scope_id: RoomId::MAIN,
+                    agent_id: AgentId::MAIN,
+                },
+                fence_token: 1,
+                delegation: None,
+            },
+            EndpointKind::Runner,
+            None,
+            Some("build".to_owned()),
+            None,
+        )
+        .await
+        .unwrap()
         .as_str()
-        .unwrap()
-        .strip_prefix("Bearer ")
-        .unwrap()
         .to_owned()
 }
 
 /// The runner session `session` calls the server's tool `name`.
 async fn as_session(app: &TestApp, session: &str, name: &str, arguments: Value) -> CallToolResult {
-    let token = runner_token(app).await;
+    let token = runner_token(app, session).await;
     let answer = app
         .call(
             Call::post(paths::MCP_RUNNER)

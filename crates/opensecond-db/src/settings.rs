@@ -101,6 +101,21 @@ pub struct StoredExternalMemorySettings {
 pub const EXTERNAL_MEMORY_SHARING: SettingKey<StoredExternalMemorySettings> =
     SettingKey::new("externalMemorySharing");
 
+/// The server's own agent accounts removed from the apps (excluded from configured accounts).
+pub const REMOVED_AGENT_ACCOUNTS: SettingKey<Vec<String>> = SettingKey::new("assistantRemoved");
+
+/// Legacy hyphenated key for [`REMOVED_AGENT_ACCOUNTS`] (read fallback only).
+pub const LEGACY_REMOVED_AGENT_ACCOUNTS: SettingKey<Vec<String>> =
+    SettingKey::new("assistant-removed");
+
+/// The owner's ceilings on access modes (rooms and agents).
+pub const MODE_POLICY: SettingKey<opensecond_core::providers::ModePolicy> =
+    SettingKey::new("modePolicy");
+
+/// Legacy hyphenated key for [`MODE_POLICY`] (read fallback only).
+pub const LEGACY_MODE_POLICY: SettingKey<opensecond_core::providers::ModePolicy> =
+    SettingKey::new("mode-policy");
+
 /// Where `room`'s execution target is kept (`roomTarget:<room>`, ADR 0038).
 #[must_use]
 pub fn room_target_key<T>(room: opensecond_core::RoomId) -> SettingKey<T> {
@@ -200,6 +215,73 @@ impl SettingStore {
             .exec(&self.conn)
             .await?;
         Ok(removed.rows_affected > 0)
+    }
+
+    /// Reads `key`, falling back to `legacy` when `key` is unset or `null`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::get`].
+    pub async fn get_with_fallback<T: DeserializeOwned>(
+        &self,
+        key: &SettingKey<T>,
+        legacy: &SettingKey<T>,
+    ) -> Result<Option<T>, DbError> {
+        if let Some(value) = read(&self.conn, key).await? {
+            return Ok(Some(value));
+        }
+        read(&self.conn, legacy).await
+    }
+
+    /// Writes `value` under `key` and deletes `legacy` in one write transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::set`].
+    pub async fn set_clearing_legacy<T: Serialize>(
+        &self,
+        key: &SettingKey<T>,
+        legacy: &SettingKey<T>,
+        value: &T,
+    ) -> Result<(), DbError> {
+        let txn = begin_write(&self.conn).await?;
+        write(&txn, key, value).await?;
+        setting::Entity::delete_by_id(legacy.name())
+            .exec(&txn)
+            .await?;
+        txn.commit().await?;
+        Ok(())
+    }
+
+    /// Deletes both `key` and `legacy` in one write transaction; `true` when either existed.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn remove_with_legacy<T>(
+        &self,
+        key: &SettingKey<T>,
+        legacy: &SettingKey<T>,
+    ) -> Result<bool, DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let removed_key = setting::Entity::delete_by_id(key.name()).exec(&txn).await?;
+        let removed_legacy = setting::Entity::delete_by_id(legacy.name())
+            .exec(&txn)
+            .await?;
+        txn.commit().await?;
+        Ok(removed_key.rows_affected > 0 || removed_legacy.rows_affected > 0)
+    }
+
+    /// Reads the list of removed server agent account ids (falling back to the legacy key).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::get`].
+    pub async fn removed_agent_accounts(&self) -> Result<Vec<String>, DbError> {
+        Ok(self
+            .get_with_fallback(&REMOVED_AGENT_ACCOUNTS, &LEGACY_REMOVED_AGENT_ACCOUNTS)
+            .await?
+            .unwrap_or_default())
     }
 
     /// Lists every `(key, raw_json_value)` whose key starts with `prefix`, ordered by key.

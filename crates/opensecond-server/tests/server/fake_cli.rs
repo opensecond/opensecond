@@ -260,7 +260,6 @@ pub(crate) fn agent_kept(
                 .with_jobs(plan)
                 .with_rules(rules)
                 .with_profile(profile)
-                .with_accounts(db.prefs())
                 .with_ledger(db.prefix_ledger()),
         );
         *kept.lock().unwrap() = Some(Arc::clone(&runtime));

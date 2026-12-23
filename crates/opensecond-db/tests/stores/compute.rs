@@ -188,21 +188,44 @@ async fn compute_store_agent_brains_and_health_ledger_round_trip() {
 }
 
 #[tokio::test]
-async fn pref_raw_and_setting_prefix_helpers_work() {
+async fn setting_prefix_and_legacy_fallback_helpers_work() {
     let (_dir, db) = database().await;
-    let prefs = db.prefs();
-    prefs
-        .set_raw("assistant-pin", Some("acct-1"))
+    let settings = db.settings();
+    let canonical: opensecond_db::SettingKey<String> = opensecond_db::SettingKey::new("demoKey");
+    let legacy: opensecond_db::SettingKey<String> = opensecond_db::SettingKey::new("demo-key");
+
+    settings.set(&legacy, &"old".to_owned()).await.unwrap();
+    assert_eq!(
+        settings
+            .get_with_fallback(&canonical, &legacy)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("old")
+    );
+    settings
+        .set_clearing_legacy(&canonical, &legacy, &"new".to_owned())
         .await
         .unwrap();
     assert_eq!(
-        prefs.get_raw("assistant-pin").await.unwrap().as_deref(),
-        Some("acct-1")
+        settings.get(&canonical).await.unwrap().as_deref(),
+        Some("new")
     );
-    assert!(prefs.delete_raw("assistant-pin").await.unwrap());
-    assert_eq!(prefs.get_raw("assistant-pin").await.unwrap(), None);
+    assert_eq!(settings.get(&legacy).await.unwrap(), None);
+    assert!(
+        settings
+            .remove_with_legacy(&canonical, &legacy)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        settings
+            .get_with_fallback(&canonical, &legacy)
+            .await
+            .unwrap(),
+        None
+    );
 
-    let settings = db.settings();
     let k1: opensecond_db::SettingKey<String> =
         opensecond_db::SettingKey::named("picker:1".to_owned());
     let k2: opensecond_db::SettingKey<String> =

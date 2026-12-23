@@ -802,7 +802,6 @@ mod tests {
             transfer,
             clock: Arc::clone(&clock),
             tasks,
-            prefs: db.prefs(),
         });
         if reachable {
             runners.tick_one("workstation").await;
