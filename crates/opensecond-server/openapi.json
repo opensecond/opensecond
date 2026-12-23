@@ -6662,6 +6662,92 @@
             "bearer": []
           }
         ]
+      },
+      "patch": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Updates a top-level room or channel's name, description card, Space, legacy project link, or\narchive state, sharing all validation and SSE broadcast invariants with `room_update`.",
+        "operationId": "update_room",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The room or channel's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The updated room or channel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomUpdateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Empty patch, invalid/duplicate name, invalid description, unknown Space or project, bounded thread, or malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device: updating a channel needs one in either mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Main, a configured agent's room, a family room, or a Space move that violates roster isolation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/api/rooms/{id}/scope": {
@@ -57164,6 +57250,116 @@
           }
         }
       },
+      "RoomUpdateRequest": {
+        "type": "object",
+        "description": "Request body for `PATCH /api/rooms/{id}`: renames a top-level room or channel, updates its\ndescription (distilled room card), moves it between Spaces, links or clears a legacy project,\nor archives/restores it.",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New display name (1 to 120 characters, unique case-insensitively across top-level rooms)."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keep (omitted), clear (`null`), or replace the room's description card."
+          },
+          "projectId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId",
+                "description": "Keep (omitted), clear (`null`), or link a legacy project id."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Move the room (and its bounded child threads) to this owning Space id."
+          },
+          "archived": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true` to archive the room, `false` to restore an archived room."
+          }
+        }
+      },
+      "RoomUpdateResponse": {
+        "type": "object",
+        "description": "Response body for `PATCH /api/rooms/{id}`.",
+        "required": [
+          "id",
+          "name",
+          "spaceId",
+          "visibility",
+          "kind",
+          "archived"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "The updated room's id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its current display name."
+          },
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its owning Space id (`1`: the Personal Space)."
+          },
+          "visibility": {
+            "type": "string",
+            "description": "`public` (`#`) or `private` (`🔒`)."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`ongoing` (a Channel), `direct` (a private 1:1 Agent DM), or `bounded` (a Thread or a Task)."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its description card text, when set."
+          },
+          "projectId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId",
+                "description": "Legacy linked project id, when linked."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projectName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Legacy linked project name, when linked."
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "Whether the room is currently archived."
+          }
+        }
+      },
       "RoomsChangeKind": {
         "type": "string",
         "description": "One of: created, updated, archived, restored, deleted. A newer server may send another word; clients keep it as it is.",
@@ -57207,6 +57403,14 @@
                 "type": "null"
               }
             ]
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The room's current Space id, when known."
           },
           "archived": {
             "type": "boolean",

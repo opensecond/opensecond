@@ -6,6 +6,13 @@ use std::fmt;
 /// What starts the category of an agent's own facts, before its id.
 pub const AGENT_FACTS_PREFIX: &str = "agent-";
 
+/// Historical archived-agent tombstone sentinel stored in `configured_agents` (`enabled = 0`).
+///
+/// Pre-agent-first records that belonged to removed agents (or externally requested work in an
+/// unmapped non-Main room) reference this row so foreign keys remain valid and ownership fails
+/// closed with zero data loss. Never assign fresh owner work to this id.
+pub const LEGACY_ORPHANED_AGENT_ID: &str = "legacy-orphaned";
+
 /// The longest slug, in characters.
 const SLUG_MAX: usize = 40;
 
@@ -36,6 +43,12 @@ impl AgentId {
     /// The default agent's id, `main`: the assistant the server runs for its owner.
     pub const MAIN: Self = Self(Cow::Borrowed("main"));
 
+    /// The historical archived-agent tombstone sentinel ([`LEGACY_ORPHANED_AGENT_ID`]).
+    ///
+    /// Exists solely so historical rows from deleted agents and externally requested work in
+    /// unmapped rooms keep valid foreign keys and fail closed.
+    pub const LEGACY_ORPHANED: Self = Self(Cow::Borrowed(LEGACY_ORPHANED_AGENT_ID));
+
     /// The id, if `text` is one.
     ///
     /// ```
@@ -61,6 +74,12 @@ impl AgentId {
     #[must_use]
     pub fn is_main(&self) -> bool {
         self.0 == Self::MAIN.0
+    }
+
+    /// Whether this is the historical archived-agent tombstone sentinel.
+    #[must_use]
+    pub fn is_legacy_orphaned(&self) -> bool {
+        self.0 == Self::LEGACY_ORPHANED.0
     }
 
     /// The id as text.
@@ -133,8 +152,20 @@ mod tests {
     #[test]
     fn main_is_the_default_agent() {
         assert!(AgentId::MAIN.is_main());
+        assert!(!AgentId::MAIN.is_legacy_orphaned());
         assert_eq!(AgentId::parse("main").unwrap(), AgentId::MAIN);
         assert!(!AgentId::parse("mains").unwrap().is_main());
+    }
+
+    #[test]
+    fn legacy_orphaned_sentinel_matches_constant() {
+        assert_eq!(AgentId::LEGACY_ORPHANED.as_str(), LEGACY_ORPHANED_AGENT_ID);
+        assert!(AgentId::LEGACY_ORPHANED.is_legacy_orphaned());
+        assert!(!AgentId::LEGACY_ORPHANED.is_main());
+        assert_eq!(
+            AgentId::parse(LEGACY_ORPHANED_AGENT_ID).unwrap(),
+            AgentId::LEGACY_ORPHANED
+        );
     }
 
     #[test]

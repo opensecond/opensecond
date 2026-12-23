@@ -10,16 +10,22 @@ use jiff::Timestamp;
 use opensecond_api::ids::MachineId;
 use opensecond_api::room_target::{PinnedTarget, RoomTarget, RoomTargetChange};
 use opensecond_api::rooms::{RoomsChangeKind, RoomsEvent};
-use opensecond_core::agents::AgentId;
 use opensecond_core::agents::turn_taking::speaker_label;
+use opensecond_core::agents::{Agent, AgentId};
 use opensecond_core::event::NewEvent;
+use opensecond_core::guard::key_mask::mask as mask_secrets;
 use opensecond_core::message::preview;
+use opensecond_core::rebac::SpaceAccess;
 use opensecond_core::room::Room;
+use opensecond_core::scope::{
+    ScopeLifetime, ScopeMeta, ScopeRole, Visibility, check_agent_roster_membership,
+};
 use opensecond_core::task::ProjectId;
-use opensecond_core::{Clock, RoomId};
+use opensecond_core::tree::validate_card;
+use opensecond_core::{Clock, RoomId, SpaceId};
 use opensecond_db::{
     AgentStore, DbError, DeletedRoom, EventStore, FamilyStore, MessageStore, ProjectStore,
-    RoomStore, RoomStoreError,
+    RoomCardStore, RoomOwnerUpdate, RoomStore, RoomStoreError, ScopeStore, SpaceStore,
 };
 use tokio::sync::broadcast;
 
@@ -157,7 +163,29 @@ pub enum RoomManageError {
     /// No project matched the requested id or name.
     #[error("no project \"{0}\"")]
     NoProject(String),
-    /// The operation is disallowed (for example, archiving Main or a special room, or invalid target).
+    /// No Space matched the requested id.
+    #[error("no Space {0}")]
+    NoSpace(i64),
+    /// The room is protected (`Main`, family, or configured agent DM room).
+    #[error("{message}")]
+    Protected {
+        /// Human-readable reason.
+        message: String,
+        /// Stable machine-readable code (`ErrorBody.code`).
+        code: &'static str,
+    },
+    /// Moving the room violates Space or principal isolation invariants.
+    #[error("{message}")]
+    Forbidden {
+        /// Human-readable reason.
+        message: String,
+        /// Stable machine-readable code (`ErrorBody.code`).
+        code: &'static str,
+    },
+    /// A bounded thread cannot be modified through channel management routes or tools.
+    #[error("Task threads cannot be modified with room management tools.")]
+    TaskThreadNotChannel,
+    /// The operation is disallowed (for example, invalid target or empty patch).
     #[error("{0}")]
     Refused(String),
     /// Storage failed.
@@ -258,6 +286,35 @@ pub enum ProjectUpdate {
     },
 }
 
+/// Partial description card update when updating a room.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum DescriptionUpdate {
+    /// Leave the room's description card unchanged.
+    #[default]
+    Keep,
+    /// Clear the room's description card.
+    Clear,
+    /// Set or replace the room's description card.
+    Set(String),
+}
+
+/// Field-level patch applied by [`RoomsService::update_by_id`] and [`RoomsService::update`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoomPatch {
+    /// New display name, if renaming.
+    pub name: Option<String>,
+    /// Description card update.
+    pub description: DescriptionUpdate,
+    /// Legacy linked project update.
+    pub project: ProjectUpdate,
+    /// New owning Space id, if moving between Spaces.
+    pub space_id: Option<SpaceId>,
+    /// Execution target update.
+    pub target: RoomTargetPatch,
+    /// Archive (`Some(true)`) or restore (`Some(false)`).
+    pub archived: Option<bool>,
+}
+
 /// Input parameters for creating a room via [`RoomsService::create`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewRoom {
@@ -278,8 +335,12 @@ pub struct RoomUpdate {
     pub room: String,
     /// New display name, if renaming.
     pub name: Option<String>,
+    /// Description card update.
+    pub description: DescriptionUpdate,
     /// Linked project update.
     pub project: ProjectUpdate,
+    /// New owning Space id, if moving between Spaces.
+    pub space_id: Option<SpaceId>,
     /// Execution target update.
     pub target: RoomTargetPatch,
     /// Archive (`Some(true)`) or restore (`Some(false)`).
@@ -291,6 +352,14 @@ pub struct RoomUpdate {
 pub struct ManagedRoom {
     /// The persisted room row.
     pub room: Room,
+    /// Owning Space id.
+    pub space_id: SpaceId,
+    /// `public` or `private`.
+    pub visibility: String,
+    /// `ongoing`, `direct`, or `bounded`.
+    pub kind: String,
+    /// Distilled room description card text, when set.
+    pub description: Option<String>,
     /// Name of the linked project, when linked.
     pub project_name: Option<String>,
     /// Saved execution target, when available.
@@ -308,6 +377,9 @@ pub struct RoomsService {
     events: EventStore,
     clock: Arc<dyn Clock>,
     projects: Option<ProjectStore>,
+    spaces: Option<SpaceStore>,
+    scopes: Option<ScopeStore>,
+    cards: Option<RoomCardStore>,
     agents: Option<AgentStore>,
     family: Option<FamilyStore>,
     targets: Arc<OnceLock<RoomTargetService>>,
@@ -329,6 +401,9 @@ impl RoomsService {
             events,
             clock,
             projects: None,
+            spaces: None,
+            scopes: None,
+            cards: None,
             agents: None,
             family: None,
             targets: Arc::new(OnceLock::new()),
@@ -340,6 +415,28 @@ impl RoomsService {
     #[must_use]
     pub fn with_projects(mut self, projects: ProjectStore) -> Self {
         self.projects = Some(projects);
+        self
+    }
+
+    /// Attaches the [`SpaceStore`] so rooms can be validated and moved across Spaces.
+    #[must_use]
+    pub fn with_spaces(mut self, spaces: SpaceStore) -> Self {
+        self.spaces = Some(spaces);
+        self
+    }
+
+    /// Attaches the [`ScopeStore`] so room updates respect Scope metadata, rosters, and emit
+    /// accurate `spaceId` values on live events.
+    #[must_use]
+    pub fn with_scopes(mut self, scopes: ScopeStore) -> Self {
+        self.scopes = Some(scopes);
+        self
+    }
+
+    /// Attaches the [`RoomCardStore`] so room descriptions can be read, updated, and cleared.
+    #[must_use]
+    pub fn with_cards(mut self, cards: RoomCardStore) -> Self {
+        self.cards = Some(cards);
         self
     }
 
@@ -432,7 +529,7 @@ impl RoomsService {
     /// [`RoomManageError`] when the name is invalid or already taken, the project or runner hut
     /// does not exist, or storage fails.
     pub async fn create(&self, input: NewRoom) -> Result<ManagedRoom, RoomManageError> {
-        let name = validate_name(&input.name)?;
+        let name = validate_room_name(&input.name)?;
         let project = self
             .resolve_project_ref(input.project_id, input.project_name.as_deref())
             .await?;
@@ -461,17 +558,13 @@ impl RoomsService {
         } else {
             self.saved_target(room.id).await?
         };
-        self.emit_event(&room, RoomsChangeKind::Created, now);
-        Ok(ManagedRoom {
-            room,
-            project_name: project.map(|(_, pname)| pname),
-            target: saved_target,
-            already_archived: false,
-        })
+        self.emit_event(&room, RoomsChangeKind::Created, now).await;
+        self.build_managed(room, project.map(|(_, pname)| pname), saved_target, false)
+            .await
     }
 
-    /// Updates an existing owner room (rename, link/unlink project, update execution target, or
-    /// archive/restore) and broadcasts an SSE event when state changes.
+    /// Updates an existing owner room by name or id (used by MCP `room_update`) and broadcasts an
+    /// SSE event when state changes.
     ///
     /// # Errors
     ///
@@ -479,22 +572,167 @@ impl RoomsService {
     /// configured agent), inputs are invalid or collide, or storage fails.
     pub async fn update(&self, input: RoomUpdate) -> Result<ManagedRoom, RoomManageError> {
         let before = self.require_room(&input.room).await?;
-        self.guard_update(&before, &input).await?;
+        self.apply_update(
+            before,
+            RoomPatch {
+                name: input.name,
+                description: input.description,
+                project: input.project,
+                space_id: input.space_id,
+                target: input.target,
+                archived: input.archived,
+            },
+        )
+        .await
+    }
 
-        if input.name.is_none()
-            && matches!(input.project, ProjectUpdate::Keep)
-            && matches!(input.target, RoomTargetPatch::Keep)
-            && input.archived.is_none()
+    /// Updates an existing owner room by numeric [`RoomId`] (used by `PATCH /api/rooms/{id}`),
+    /// sharing all validation, isolation, and SSE broadcast invariants with [`Self::update`].
+    ///
+    /// # Errors
+    ///
+    /// [`RoomManageError`] when the room is missing or protected (`Main`, bounded thread,
+    /// family, configured agent), inputs are invalid or collide, moving Spaces violates roster
+    /// isolation, or storage fails.
+    pub async fn update_by_id(
+        &self,
+        id: RoomId,
+        patch: RoomPatch,
+    ) -> Result<ManagedRoom, RoomManageError> {
+        let before = self
+            .rooms
+            .get(id)
+            .await?
+            .ok_or_else(|| RoomManageError::NoRoom(id.to_string()))?;
+        self.apply_update(before, patch).await
+    }
+
+    /// Renames a thread room (allowing thread titles longer than top-level channel names) and
+    /// broadcasts a [`RoomsChangeKind::Updated`] SSE event when the name changed.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomManageError::InvalidName`], [`RoomManageError::NoRoom`], or
+    /// [`RoomManageError::Database`].
+    pub async fn rename_thread(
+        &self,
+        id: RoomId,
+        raw_title: &str,
+    ) -> Result<Room, RoomManageError> {
+        let trimmed = raw_title.trim();
+        if trimmed.is_empty() {
+            return Err(RoomManageError::InvalidName(
+                "thread title must not be empty".to_owned(),
+            ));
+        }
+        if trimmed.chars().any(char::is_control) {
+            return Err(RoomManageError::InvalidName(
+                "thread title cannot contain control characters".to_owned(),
+            ));
+        }
+        let before = self
+            .rooms
+            .get(id)
+            .await?
+            .ok_or_else(|| RoomManageError::NoRoom(id.to_string()))?;
+        let updated = self.rooms.rename(id, trimmed).await?;
+        if updated.name != before.name {
+            self.emit_event(&updated, RoomsChangeKind::Updated, self.clock.now())
+                .await;
+        }
+        Ok(updated)
+    }
+
+    /// Archives (`Some(at)`) or restores (`None`) room `id` and broadcasts
+    /// [`RoomsChangeKind::Archived`] or [`RoomsChangeKind::Restored`] when the state toggled.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomManageError::NoRoom`] or [`RoomManageError::Database`].
+    pub async fn set_archived_state(
+        &self,
+        id: RoomId,
+        archived_at: Option<Timestamp>,
+    ) -> Result<Room, RoomManageError> {
+        let before = self
+            .rooms
+            .get(id)
+            .await?
+            .ok_or_else(|| RoomManageError::NoRoom(id.to_string()))?;
+        let was_archived = before.is_archived();
+        let updated = self.rooms.set_archived(id, archived_at).await?;
+        if !was_archived && updated.is_archived() {
+            self.emit_event(
+                &updated,
+                RoomsChangeKind::Archived,
+                archived_at.unwrap_or_else(|| self.clock.now()),
+            )
+            .await;
+        } else if was_archived && !updated.is_archived() {
+            self.emit_event(&updated, RoomsChangeKind::Restored, self.clock.now())
+                .await;
+        }
+        Ok(updated)
+    }
+
+    /// Broadcasts a [`RoomsChangeKind::Created`] SSE event for a newly created channel `id`.
+    pub async fn notify_created(&self, id: RoomId) {
+        let Ok(Some(room)) = self.rooms.get(id).await else {
+            return;
+        };
+        self.emit_event(&room, RoomsChangeKind::Created, self.clock.now())
+            .await;
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates name, description, project, Space isolation, target, and archive atomically before writing"
+    )]
+    async fn apply_update(
+        &self,
+        before: Room,
+        patch: RoomPatch,
+    ) -> Result<ManagedRoom, RoomManageError> {
+        self.guard_update(&before, &patch).await?;
+
+        if patch.name.is_none()
+            && matches!(patch.description, DescriptionUpdate::Keep)
+            && matches!(patch.project, ProjectUpdate::Keep)
+            && patch.space_id.is_none()
+            && matches!(patch.target, RoomTargetPatch::Keep)
+            && patch.archived.is_none()
         {
             return Err(RoomManageError::Refused(
-                "Specify at least one field to update (name, project_id, project, machine, cwd, \
-                 worktree, or archived)."
+                "Specify at least one field to update (name, description, spaceId, project_id, \
+                 project, machine, cwd, worktree, or archived)."
                     .to_owned(),
             ));
         }
 
-        let next_name = input.name.as_deref().map(validate_name).transpose()?;
-        let (project_patch, resolved_project) = match &input.project {
+        let next_name = patch.name.as_deref().map(validate_room_name).transpose()?;
+        let next_description = match &patch.description {
+            DescriptionUpdate::Keep => None,
+            DescriptionUpdate::Clear => {
+                if self.cards.is_none() {
+                    return Err(RoomManageError::Refused(
+                        "Room description storage is unavailable.".to_owned(),
+                    ));
+                }
+                Some(None)
+            }
+            DescriptionUpdate::Set(raw) => {
+                if self.cards.is_none() {
+                    return Err(RoomManageError::Refused(
+                        "Room description storage is unavailable.".to_owned(),
+                    ));
+                }
+                let masked = mask_secrets(raw, &[], None);
+                let validated = validate_card(&masked)
+                    .map_err(|err| RoomManageError::Refused(err.to_string()))?;
+                Some(Some(validated))
+            }
+        };
+        let (project_patch, resolved_project) = match &patch.project {
             ProjectUpdate::Keep => (None, None),
             ProjectUpdate::Clear => (Some(None), None),
             ProjectUpdate::Set { id, name } => {
@@ -502,11 +740,12 @@ impl RoomsService {
                 (Some(found.as_ref().map(|(pid, _)| *pid)), found)
             }
         };
-        let next_target = self.resolve_update_target(before.id, &input.target).await?;
+        let space_changed = self.validate_space_move(&before, patch.space_id).await?;
+        let next_target = self.resolve_update_target(before.id, &patch.target).await?;
 
         let now = self.clock.now();
         let was_archived = before.is_archived();
-        let archived_patch = match input.archived {
+        let archived_patch = match patch.archived {
             Some(true) if !was_archived => Some(Some(now)),
             Some(false) if was_archived => Some(None),
             Some(_) | None => None,
@@ -514,13 +753,30 @@ impl RoomsService {
 
         let updated = self
             .rooms
-            .update_owner(
+            .update_owner_fields(
                 before.id,
-                next_name.as_deref(),
-                project_patch,
-                archived_patch,
+                RoomOwnerUpdate {
+                    name: next_name,
+                    project: project_patch,
+                    space: patch.space_id,
+                    archived_at: archived_patch,
+                },
             )
             .await?;
+
+        let description_changed = match (next_description, &self.cards) {
+            (Some(Some(body)), Some(cards)) => {
+                let existing = cards.get(updated.id).await?.map(|c| c.body);
+                if existing.as_deref() == Some(body.as_str()) {
+                    false
+                } else {
+                    cards.set(updated.id, &body, "person", now).await?;
+                    true
+                }
+            }
+            (Some(None), Some(cards)) => cards.clear(updated.id).await?,
+            _ => false,
+        };
 
         let target_applied = if let Some(target) = &next_target {
             let Some(targets) = self.targets.get() else {
@@ -546,14 +802,18 @@ impl RoomsService {
             Some(RoomsChangeKind::Archived)
         } else if was_archived && !updated.is_archived() {
             Some(RoomsChangeKind::Restored)
-        } else if updated.name != before.name || updated.project != before.project || target_applied
+        } else if updated.name != before.name
+            || updated.project != before.project
+            || space_changed
+            || description_changed
+            || target_applied
         {
             Some(RoomsChangeKind::Updated)
         } else {
             None
         };
         if let Some(kind) = kind {
-            self.emit_event(&updated, kind, now);
+            self.emit_event(&updated, kind, now).await;
         }
 
         let project_name = match resolved_project {
@@ -561,12 +821,8 @@ impl RoomsService {
             None => self.project_name_of(updated.project).await?,
         };
         let saved_target = self.saved_target(updated.id).await?;
-        Ok(ManagedRoom {
-            room: updated,
-            project_name,
-            target: saved_target,
-            already_archived: false,
-        })
+        self.build_managed(updated, project_name, saved_target, false)
+            .await
     }
 
     /// Archives an owner room and broadcasts a [`RoomsChangeKind::Archived`] SSE event.
@@ -579,32 +835,25 @@ impl RoomsService {
     pub async fn archive(&self, room_query: &str) -> Result<ManagedRoom, RoomManageError> {
         let room = self.require_room(room_query).await?;
         if room.is_main() {
-            return Err(RoomManageError::Refused(
-                "Main cannot be archived.".to_owned(),
-            ));
+            return Err(RoomManageError::Protected {
+                message: "Main cannot be archived.".to_owned(),
+                code: "main_room_protected",
+            });
         }
         self.guard_non_owner_room(&room).await?;
         if room.is_archived() {
             let project_name = self.project_name_of(room.project).await?;
             let target = self.saved_target(room.id).await?;
-            return Ok(ManagedRoom {
-                room,
-                project_name,
-                target,
-                already_archived: true,
-            });
+            return self.build_managed(room, project_name, target, true).await;
         }
         let now = self.clock.now();
         let archived = self.rooms.set_archived(room.id, Some(now)).await?;
-        self.emit_event(&archived, RoomsChangeKind::Archived, now);
+        self.emit_event(&archived, RoomsChangeKind::Archived, now)
+            .await;
         let project_name = self.project_name_of(archived.project).await?;
         let target = self.saved_target(archived.id).await?;
-        Ok(ManagedRoom {
-            room: archived,
-            project_name,
-            target,
-            already_archived: false,
-        })
+        self.build_managed(archived, project_name, target, false)
+            .await
     }
 
     /// Checks whether `id` is a deletable channel without stopping sessions or modifying storage,
@@ -624,9 +873,13 @@ impl RoomsService {
     ///
     /// [`RoomDeleteError`] when the room is missing, protected, a task thread, or storage fails.
     pub async fn delete_confirmed(&self, id: RoomId) -> Result<DeletedRoom, RoomDeleteError> {
+        let space_id = match &self.scopes {
+            Some(scopes) => scopes.meta(id).await?.map(|meta| meta.space),
+            None => None,
+        };
         let deleted = self.rooms.delete_channel(id).await?;
         let now = self.clock.now();
-        self.emit_event(&deleted.room, RoomsChangeKind::Deleted, now);
+        self.emit_event_with_space(&deleted.room, RoomsChangeKind::Deleted, space_id, now);
         Ok(deleted)
     }
 
@@ -727,16 +980,23 @@ impl RoomsService {
 
     async fn guard_non_owner_room(&self, room: &Room) -> Result<(), RoomManageError> {
         if room.is_thread() {
-            return Err(RoomManageError::Refused(
-                "Task threads cannot be modified with room management tools.".to_owned(),
-            ));
+            return Err(RoomManageError::TaskThreadNotChannel);
+        }
+        if let Some(scopes) = &self.scopes
+            && scopes
+                .meta(room.id)
+                .await?
+                .is_some_and(|meta| meta.lifetime == ScopeLifetime::Bounded)
+        {
+            return Err(RoomManageError::TaskThreadNotChannel);
         }
         if let Some(family) = &self.family
             && family.person_of(room.id).await?.is_some()
         {
-            return Err(RoomManageError::Refused(
-                "Family rooms cannot be modified with room management tools.".to_owned(),
-            ));
+            return Err(RoomManageError::Protected {
+                message: "Family rooms cannot be modified with room management tools.".to_owned(),
+                code: "family_room_protected",
+            });
         }
         if let Some(agents) = &self.agents
             && agents
@@ -745,44 +1005,203 @@ impl RoomsService {
                 .iter()
                 .any(|agent| !agent.id.is_main() && agent.dm_room_id == Some(room.id))
         {
-            return Err(RoomManageError::Refused(
-                "Configured agent rooms cannot be modified with room management tools; manage them \
-                 via agents instead."
+            return Err(RoomManageError::Protected {
+                message: "Configured agent rooms cannot be modified with room management tools; \
+                          manage them via agents instead."
                     .to_owned(),
-            ));
+                code: "agent_room_protected",
+            });
         }
         Ok(())
     }
 
-    async fn guard_update(&self, room: &Room, input: &RoomUpdate) -> Result<(), RoomManageError> {
+    async fn guard_update(&self, room: &Room, patch: &RoomPatch) -> Result<(), RoomManageError> {
         if room.is_main() {
-            if input.archived == Some(true) {
-                return Err(RoomManageError::Refused(
-                    "Main cannot be archived.".to_owned(),
-                ));
+            if patch.archived == Some(true) {
+                return Err(RoomManageError::Protected {
+                    message: "Main cannot be archived.".to_owned(),
+                    code: "main_room_protected",
+                });
             }
-            if input.name.is_some() {
-                return Err(RoomManageError::Refused(
-                    "Main cannot be renamed.".to_owned(),
-                ));
+            if patch.name.is_some() {
+                return Err(RoomManageError::Protected {
+                    message: "Main cannot be renamed.".to_owned(),
+                    code: "main_room_protected",
+                });
             }
-            if !matches!(input.project, ProjectUpdate::Keep) {
-                return Err(RoomManageError::Refused(
-                    "Main cannot be linked to a project.".to_owned(),
-                ));
+            if !matches!(patch.description, DescriptionUpdate::Keep) {
+                return Err(RoomManageError::Protected {
+                    message: "Main's description cannot be changed here.".to_owned(),
+                    code: "main_room_protected",
+                });
             }
-            if !matches!(input.target, RoomTargetPatch::Keep) {
-                return Err(RoomManageError::Refused(
-                    "Main cannot be pinned to a hut.".to_owned(),
-                ));
+            if !matches!(patch.project, ProjectUpdate::Keep) {
+                return Err(RoomManageError::Protected {
+                    message: "Main cannot be linked to a project.".to_owned(),
+                    code: "main_room_protected",
+                });
             }
-            if input.archived == Some(false) {
-                return Err(RoomManageError::Refused(
-                    "Main cannot be modified with room_update.".to_owned(),
-                ));
+            if patch.space_id.is_some() {
+                return Err(RoomManageError::Protected {
+                    message: "Main cannot be moved out of the Personal Space.".to_owned(),
+                    code: "main_room_protected",
+                });
+            }
+            if !matches!(patch.target, RoomTargetPatch::Keep) {
+                return Err(RoomManageError::Protected {
+                    message: "Main cannot be pinned to a hut.".to_owned(),
+                    code: "main_room_protected",
+                });
+            }
+            if patch.archived == Some(false) {
+                return Err(RoomManageError::Protected {
+                    message: "Main cannot be modified with room_update.".to_owned(),
+                    code: "main_room_protected",
+                });
             }
         }
         self.guard_non_owner_room(room).await
+    }
+
+    async fn validate_space_move(
+        &self,
+        before: &Room,
+        space_id: Option<SpaceId>,
+    ) -> Result<bool, RoomManageError> {
+        let Some(next_space) = space_id else {
+            return Ok(false);
+        };
+        if next_space.get() <= 0 {
+            return Err(RoomManageError::NoSpace(next_space.get()));
+        }
+        let Some(spaces) = &self.spaces else {
+            return Err(RoomManageError::Refused(
+                "Space lookup is unavailable.".to_owned(),
+            ));
+        };
+        let Some(target_space) = spaces.get(next_space).await? else {
+            return Err(RoomManageError::NoSpace(next_space.get()));
+        };
+        let Some(scopes) = &self.scopes else {
+            return Err(RoomManageError::Refused(
+                "Scope lookup is unavailable.".to_owned(),
+            ));
+        };
+        let Some(current_meta) = scopes.meta(before.id).await? else {
+            return Err(RoomManageError::NoRoom(before.id.to_string()));
+        };
+        if target_space.id == current_meta.space {
+            return Ok(false);
+        }
+        let mut agents_map: BTreeMap<AgentId, Agent> = match &self.agents {
+            Some(store) => store
+                .list()
+                .await?
+                .into_iter()
+                .map(|agent| (agent.id.clone(), agent))
+                .collect(),
+            None => BTreeMap::new(),
+        };
+        agents_map.entry(AgentId::MAIN).or_insert_with(Agent::main);
+        let mut access = SpaceAccess::new().map_err(|err| {
+            RoomManageError::Database(DbError::CorruptValue {
+                column: "configured_agents.home_space",
+                value: err.to_string(),
+            })
+        })?;
+        for agent in agents_map.values() {
+            if let Err(err) =
+                access.bind_agent_space(&agent.id, agent.home_space, agent.principal_kind)
+            {
+                tracing::warn!(agent = %agent.id, %err, "skipping corrupt agent Space binding");
+            }
+        }
+        let next_meta = ScopeMeta {
+            space: target_space.id,
+            ..current_meta.clone()
+        };
+        let stored = scopes.roster(before.id).await?;
+        if stored.is_empty() {
+            if current_meta.space == SpaceId::PERSONAL
+                && let Some(main_agent) = agents_map.get(&AgentId::MAIN)
+            {
+                check_agent_roster_membership(
+                    &access,
+                    main_agent,
+                    &next_meta,
+                    target_space.kind,
+                    ScopeRole::Member,
+                )
+                .map_err(|refusal| RoomManageError::Forbidden {
+                    message: refusal.to_string(),
+                    code: refusal.code(),
+                })?;
+            }
+        } else {
+            for entry in &stored {
+                let Some(agent) = agents_map.get(&entry.agent) else {
+                    continue;
+                };
+                if !agent.enabled {
+                    continue;
+                }
+                check_agent_roster_membership(
+                    &access,
+                    agent,
+                    &next_meta,
+                    target_space.kind,
+                    entry.role,
+                )
+                .map_err(|refusal| RoomManageError::Forbidden {
+                    message: refusal.to_string(),
+                    code: refusal.code(),
+                })?;
+            }
+        }
+        Ok(true)
+    }
+
+    async fn build_managed(
+        &self,
+        room: Room,
+        project_name: Option<String>,
+        target: Option<RoomTarget>,
+        already_archived: bool,
+    ) -> Result<ManagedRoom, RoomManageError> {
+        let meta = match &self.scopes {
+            Some(scopes) => scopes.meta(room.id).await?,
+            None => None,
+        };
+        let description = match &self.cards {
+            Some(cards) => cards.get(room.id).await?.map(|card| card.body),
+            None => None,
+        };
+        let (space_id, visibility, kind) = meta.map_or_else(
+            || {
+                (
+                    SpaceId::PERSONAL,
+                    Visibility::Private.as_str().to_owned(),
+                    ScopeLifetime::Ongoing.as_str().to_owned(),
+                )
+            },
+            |meta| {
+                (
+                    meta.space,
+                    meta.visibility.as_str().to_owned(),
+                    meta.lifetime.as_str().to_owned(),
+                )
+            },
+        );
+        Ok(ManagedRoom {
+            room,
+            space_id,
+            visibility,
+            kind,
+            description,
+            project_name,
+            target,
+            already_archived,
+        })
     }
 
     async fn resolve_project_ref(
@@ -957,19 +1376,39 @@ impl RoomsService {
         }
     }
 
-    fn emit_event(&self, room: &Room, kind: RoomsChangeKind, at: Timestamp) {
+    async fn emit_event(&self, room: &Room, kind: RoomsChangeKind, at: Timestamp) {
+        let space_id = match &self.scopes {
+            Some(scopes) => scopes.meta(room.id).await.ok().flatten().map(|m| m.space),
+            None => None,
+        };
+        self.emit_event_with_space(room, kind, space_id, at);
+    }
+
+    fn emit_event_with_space(
+        &self,
+        room: &Room,
+        kind: RoomsChangeKind,
+        space_id: Option<SpaceId>,
+        at: Timestamp,
+    ) {
         self.live_events.send(RoomsEvent {
             room: room_to_api(room.id),
             kind,
             name: room.name.clone(),
             project: room.project.map(project_to_api),
+            space_id: space_id.map(SpaceId::get),
             archived: room.is_archived(),
             at: timestamp_to_api(at),
         });
     }
 }
 
-fn validate_name(raw: &str) -> Result<String, RoomManageError> {
+/// Validates and trims a top-level room or channel display name (1..=120 chars, no control chars).
+///
+/// # Errors
+///
+/// [`RoomManageError::InvalidName`] when empty, too long, or containing control characters.
+pub(crate) fn validate_room_name(raw: &str) -> Result<String, RoomManageError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(RoomManageError::InvalidName(

@@ -722,3 +722,54 @@ fn starting_and_dismissing_a_proposal_post_to_its_room_and_read_its_state() {
         "{missing:?}"
     );
 }
+
+#[test]
+fn update_room_sends_patch_and_decodes_response() {
+    use opensecond_api::patch::Patch;
+    use opensecond_api::rooms::RoomUpdateRequest;
+
+    let server = TestServer::start(|request| {
+        assert_eq!(request.method, "PATCH");
+        assert_eq!(request.path, "/api/rooms/5");
+        assert_eq!(
+            request.json(),
+            json!({
+                "name": "Engineering",
+                "description": null,
+                "spaceId": 2,
+                "archived": false
+            })
+        );
+        Reply::Json(
+            200,
+            json!({
+                "id": 5,
+                "name": "Engineering",
+                "spaceId": 2,
+                "visibility": "public",
+                "kind": "ongoing",
+                "archived": false
+            }),
+        )
+    });
+    let client = server.client(fresh("r1"));
+    let updated = client
+        .update_room(
+            RoomId::new(5),
+            &RoomUpdateRequest {
+                name: Some("Engineering".to_owned()),
+                description: Patch::Clear,
+                project_id: Patch::Keep,
+                space_id: Some(2),
+                archived: Some(false),
+            },
+        )
+        .unwrap();
+    assert_eq!(updated.id, RoomId::new(5));
+    assert_eq!(updated.name, "Engineering");
+    assert_eq!(updated.space_id, 2);
+    assert_eq!(updated.visibility, "public");
+    assert_eq!(updated.kind, "ongoing");
+    assert!(updated.description.is_none());
+    assert!(!updated.archived);
+}

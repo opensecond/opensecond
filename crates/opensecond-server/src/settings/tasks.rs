@@ -375,8 +375,12 @@ impl Action for TaskCreate {
     }
 }
 
-/// `projectSet: { id, priority?, deadline?, hard?, status?, pausedUntil? }`: the person sets a
-/// project; a field given as `null` is cleared.
+/// Legacy compatibility path for `projectSet: { id, priority?, deadline?, hard?, status?,
+/// pausedUntil? }`: the person sets a project; a field given as `null` is cleared.
+///
+/// Canonical Space and Channel mutations use `/api/spaces*`, `POST /api/channels`, and
+/// `PATCH /api/rooms/{id}` directly without calling `projectSet`. This action stays active for
+/// backwards compatibility with existing clients.
 #[derive(Debug)]
 pub(super) struct ProjectSetAction;
 

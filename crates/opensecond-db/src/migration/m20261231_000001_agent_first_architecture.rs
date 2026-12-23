@@ -26,6 +26,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use opensecond_core::agents::LEGACY_ORPHANED_AGENT_ID as TOMBSTONE_AGENT_ID;
 use sea_orm::{DbBackend, Statement, Value};
 use sea_orm_migration::async_trait::async_trait;
 use sea_orm_migration::prelude::*;
@@ -34,7 +35,6 @@ use sea_orm_migration::prelude::*;
 pub(super) struct Migration;
 
 const MAX_BACKFILL_HOPS: usize = 8;
-const TOMBSTONE_AGENT_ID: &str = "legacy-orphaned";
 
 /// All 12 tables affected by rebuilding `configured_agents`, ordered topologically for restore.
 const SNAPSHOT_TABLES_RESTORE_ORDER: &[&str] = &[

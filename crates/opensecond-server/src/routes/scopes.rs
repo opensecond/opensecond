@@ -1,6 +1,7 @@
 //! Scopes (ADR 0045, 0047): making a `#` public or `🔒` private Channel with its Agents
-//! (`POST /api/channels`), a room as a Scope (`GET /api/rooms/{id}/scope`), its roster of
-//! Agents with Space + principal isolation (`PUT /api/rooms/{id}/roster` and legacy alias
+//! (`POST /api/channels`), updating a room/channel (`PATCH /api/rooms/{id}`), deleting one
+//! (`DELETE /api/rooms/{id}`), viewing a room as a Scope (`GET /api/rooms/{id}/scope`), its
+//! roster of Agents with Space + principal isolation (`PUT /api/rooms/{id}/roster` and legacy alias
 //! `PUT /api/rooms/{id}/agents`), explicit bounded-Thread Agent guests (`POST
 //! /api/rooms/{id}/guests`), the person's star on it (`PUT`/`DELETE /api/rooms/{id}/star`), and
 //! external people let into it (`POST /api/rooms/{id}/external`, `DELETE /api/external/{id}`).
@@ -11,15 +12,21 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use opensecond_api::error::{ErrorBody, OkReply};
+use opensecond_api::patch::Patch;
+use opensecond_api::rooms::{RoomUpdateRequest, RoomUpdateResponse};
 use opensecond_api::scopes::{
     ExternalConnection, NewChannel, NewExternalConnection, NewThreadGuest, RosterChange, ScopeView,
 };
-use opensecond_core::RoomId;
+use opensecond_core::task::ProjectId as CoreProjectId;
+use opensecond_core::{RoomId, SpaceId};
 
 use crate::app::AppState;
+use crate::convert::{project_to_api, room_to_api};
 use crate::error::ApiError;
-use crate::extract::{Invalid, JsonBody, SignedIn, Viewer};
-use crate::services::rooms::RoomDeleteError;
+use crate::extract::{Invalid, JsonBody, SignedIn, Valid, Viewer};
+use crate::services::rooms::{
+    DescriptionUpdate, ProjectUpdate, RoomDeleteError, RoomManageError, RoomPatch, RoomTargetPatch,
+};
 use crate::services::scopes::ScopeError;
 
 /// Makes a Channel: its name, `#` public or `🔒` private (private when left out), and its
@@ -64,7 +71,15 @@ pub(super) async fn create_channel(
             "say the Channel: { name, visibility, agents }",
         );
     };
-    answer(app.scope_routes().create_channel(new).await)
+    match app.scope_routes().create_channel(new).await {
+        Ok(view) => {
+            app.rooms()
+                .notify_created(RoomId::new(view.room.get()))
+                .await;
+            Json(view).into_response()
+        }
+        Err(error) => failure(error),
+    }
 }
 
 /// A room as a Scope: its Space, visibility, Agents and their modes, whether the person
@@ -94,6 +109,102 @@ pub(super) async fn get(
         return not_found();
     };
     answer(app.scope_routes().view(room).await)
+}
+
+/// Updates a top-level room or channel's name, description card, Space, legacy project link, or
+/// archive state, sharing all validation and SSE broadcast invariants with `room_update`.
+#[utoipa::path(
+    patch,
+    path = "/api/rooms/{id}",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "The room or channel's id")),
+    request_body = RoomUpdateRequest,
+    responses(
+        (status = 200, description = "The updated room or channel", body = RoomUpdateResponse),
+        (
+            status = 400,
+            description = "Empty patch, invalid/duplicate name, invalid description, unknown Space \
+                or project, bounded thread, or malformed body",
+            body = ErrorBody
+        ),
+        (
+            status = 401,
+            description = "No signed-in device: updating a channel needs one in either mode",
+            body = ErrorBody
+        ),
+        (
+            status = 403,
+            description = "Main, a configured agent's room, a family room, or a Space move that \
+                violates roster isolation",
+            body = ErrorBody
+        ),
+        (status = 404, description = "No such room", body = ErrorBody),
+    )
+)]
+pub(super) async fn update_room(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<i64>, PathRejection>,
+    body: Result<JsonBody, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Some(room) = room_of(path) else {
+        return not_found();
+    };
+    let req = match body.and_then(|JsonBody(value)| Valid::<RoomUpdateRequest>::check(value)) {
+        Ok(Valid(req)) => req,
+        Err(error) => return error.into_response(),
+    };
+    let description = match req.description {
+        Patch::Keep => DescriptionUpdate::Keep,
+        Patch::Clear => DescriptionUpdate::Clear,
+        Patch::Set(text) => DescriptionUpdate::Set(text),
+    };
+    let project = match req.project_id {
+        Patch::Keep => ProjectUpdate::Keep,
+        Patch::Clear => ProjectUpdate::Clear,
+        Patch::Set(pid) => ProjectUpdate::Set {
+            id: Some(CoreProjectId::new(pid.get())),
+            name: None,
+        },
+    };
+    let room_patch = RoomPatch {
+        name: req.name,
+        description,
+        project,
+        space_id: req.space_id.map(SpaceId::new),
+        target: RoomTargetPatch::Keep,
+        archived: req.archived,
+    };
+    let managed = match app.rooms().update_by_id(room, room_patch).await {
+        Ok(managed) => managed,
+        Err(error) => return update_failure(error),
+    };
+    if let Err(error) = app
+        .activity()
+        .note(format!(
+            "Updated room \"{}\" (#{})",
+            managed.room.name, managed.room.id
+        ))
+        .await
+    {
+        tracing::warn!(%error, room = %managed.room.id, "failed to record room update activity");
+    }
+    Json(RoomUpdateResponse {
+        id: room_to_api(managed.room.id),
+        name: managed.room.name.clone(),
+        space_id: managed.space_id.get(),
+        visibility: managed.visibility,
+        kind: managed.kind,
+        description: managed.description,
+        project_id: managed.room.project.map(project_to_api),
+        project_name: managed.project_name,
+        archived: managed.room.is_archived(),
+    })
+    .into_response()
 }
 
 /// Permanently deletes a channel, its messages, and its bounded child task threads while
@@ -494,6 +605,30 @@ fn failure(error: ScopeError) -> Response {
         }
         ScopeError::Database(error) => {
             tracing::error!(%error, "a Scope route failed");
+            ApiError::Internal.into_response()
+        }
+    }
+}
+
+fn update_failure(error: RoomManageError) -> Response {
+    match error {
+        RoomManageError::NoRoom(_) => not_found(),
+        RoomManageError::Protected { message, code }
+        | RoomManageError::Forbidden { message, code } => {
+            refusal_coded(StatusCode::FORBIDDEN, message, code)
+        }
+        RoomManageError::TaskThreadNotChannel => refusal_coded(
+            StatusCode::BAD_REQUEST,
+            error.to_string(),
+            "task_thread_not_channel",
+        ),
+        RoomManageError::InvalidName(_)
+        | RoomManageError::DuplicateName { .. }
+        | RoomManageError::NoProject(_)
+        | RoomManageError::NoSpace(_)
+        | RoomManageError::Refused(_) => refusal(StatusCode::BAD_REQUEST, error.to_string()),
+        RoomManageError::Database(err) => {
+            tracing::error!(error = %err, "updating a room failed");
             ApiError::Internal.into_response()
         }
     }

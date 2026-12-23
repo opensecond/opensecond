@@ -389,7 +389,9 @@ impl Tool for RoomUpdate {
         let update = ServiceRoomUpdate {
             room: args.room,
             name: args.name,
+            description: crate::services::rooms::DescriptionUpdate::Keep,
             project,
+            space_id: None,
             target,
             archived: args.archived,
         };

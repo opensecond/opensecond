@@ -4,9 +4,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use jiff::Timestamp;
 use opensecond_core::room::Room;
+use opensecond_core::scope::ScopeLifetime;
 use opensecond_core::task::{ProjectId, TaskId};
 use opensecond_core::tree::{RoomTree, TreeNode, TreeRefusal};
-use opensecond_core::{MessageId, RoomId};
+use opensecond_core::{MessageId, RoomId, SpaceId};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
@@ -55,6 +56,19 @@ pub enum RoomStoreError {
     /// The database failed.
     #[error(transparent)]
     Db(#[from] DbError),
+}
+
+/// Partial update for a top-level owner room via [`RoomStore::update_owner_fields`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoomOwnerUpdate {
+    /// New display name, if renaming.
+    pub name: Option<String>,
+    /// Legacy linked project update (`Some(None)` clears).
+    pub project: Option<Option<ProjectId>>,
+    /// New owning Space id (cascades to bounded child threads).
+    pub space: Option<SpaceId>,
+    /// Archive timestamp update (`Some(None)` restores).
+    pub archived_at: Option<Option<Timestamp>>,
 }
 
 /// Summary of a permanently deleted channel and any bounded descendant threads removed with it.
@@ -496,12 +510,39 @@ impl RoomStore {
         project: Option<Option<ProjectId>>,
         archived_at: Option<Option<Timestamp>>,
     ) -> Result<Room, RoomStoreError> {
+        self.update_owner_fields(
+            id,
+            RoomOwnerUpdate {
+                name: name.map(str::to_owned),
+                project,
+                space: None,
+                archived_at,
+            },
+        )
+        .await
+    }
+
+    /// Updates a room's `name`, legacy `project`, `space_id`, or `archived_at` inside a write
+    /// transaction. When `space_id` changes, all bounded descendant rooms under `id` move to the
+    /// same Space atomically so the Scope tree remains consistent.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::NotFound`] when `id` does not exist,
+    /// [`RoomStoreError::DuplicateName`] when `name` matches another top-level room
+    /// (case-insensitive), or [`RoomStoreError::Db`] on storage failures.
+    pub async fn update_owner_fields(
+        &self,
+        id: RoomId,
+        patch: RoomOwnerUpdate,
+    ) -> Result<Room, RoomStoreError> {
         let txn = begin_write(&self.conn).await?;
         let Some(row) = room::Entity::find_by_id(id.get()).one(&txn).await? else {
             return Err(RoomStoreError::NotFound(id));
         };
+        let old_space_id = row.space_id;
         let mut active = row.into_active_model();
-        if let Some(next_name) = name {
+        if let Some(next_name) = patch.name.as_deref() {
             let trimmed = next_name.trim();
             let key = trimmed.to_lowercase();
             if let Some(conflict) = owners_rows(&txn)
@@ -517,13 +558,47 @@ impl RoomStore {
             }
             active.name = Set(trimmed.to_owned());
         }
-        if let Some(project) = project {
+        if let Some(project) = patch.project {
             active.project_id = Set(project.map(ProjectId::get));
         }
-        if let Some(archived_at) = archived_at {
+        if let Some(space) = patch.space {
+            active.space_id = Set(space.get());
+        }
+        if let Some(archived_at) = patch.archived_at {
             active.archived_at = Set(archived_at.map(millis));
         }
         let saved = active.update(&txn).await?;
+        if let Some(next_space) = patch.space
+            && next_space.get() != old_space_id
+        {
+            let mut visited = BTreeSet::from([id.get()]);
+            let mut queue = VecDeque::from([id.get()]);
+            let mut descendants = Vec::new();
+            while let Some(parent_id) = queue.pop_front() {
+                let children = room::Entity::find()
+                    .filter(room::Column::Parent.eq(parent_id))
+                    .all(&txn)
+                    .await?;
+                for child in children {
+                    if !visited.insert(child.id) {
+                        continue;
+                    }
+                    let is_bounded =
+                        child.task.is_some() || child.kind == ScopeLifetime::Bounded.as_str();
+                    if is_bounded {
+                        descendants.push(child.id);
+                        queue.push_back(child.id);
+                    }
+                }
+            }
+            if !descendants.is_empty() {
+                room::Entity::update_many()
+                    .col_expr(room::Column::SpaceId, Expr::value(next_space.get()))
+                    .filter(room::Column::Id.is_in(descendants))
+                    .exec(&txn)
+                    .await?;
+            }
+        }
         txn.commit().await?;
         Ok(from_row(saved)?)
     }
@@ -839,9 +914,7 @@ pub(crate) async fn insert_thread<C: ConnectionTrait>(
         archived_at: Set(None),
         space_id: Set(parent_row.space_id),
         visibility: Set(parent_row.visibility.clone()),
-        kind: Set(opensecond_core::scope::ScopeLifetime::Bounded
-            .as_str()
-            .to_owned()),
+        kind: Set(ScopeLifetime::Bounded.as_str().to_owned()),
         ..Default::default()
     }
     .insert(conn)
@@ -950,7 +1023,7 @@ async fn check_delete_guards<C: ConnectionTrait>(
     if id == RoomId::MAIN {
         return Err(RoomStoreError::MainProtected);
     }
-    if row.kind == opensecond_core::scope::ScopeLifetime::Direct.as_str() {
+    if row.kind == ScopeLifetime::Direct.as_str() {
         return Err(RoomStoreError::AgentRoomProtected);
     }
     if configured_agent::Entity::find()
@@ -1014,7 +1087,7 @@ async fn collect_bounded_descendants<C: ConnectionTrait>(
                 continue;
             }
             let is_bounded = child.task.is_some() || child.kind == "bounded";
-            let is_direct = child.kind == opensecond_core::scope::ScopeLifetime::Direct.as_str();
+            let is_direct = child.kind == ScopeLifetime::Direct.as_str();
             if !is_bounded
                 || is_direct
                 || agent_rooms.contains(&child.id)

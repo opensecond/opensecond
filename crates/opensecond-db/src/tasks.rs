@@ -2287,20 +2287,12 @@ async fn create(
     } else if new.room.is_some_and(|r| r != RoomId::MAIN)
         && (new.requested_by.is_some() || new.verified_requester.is_some())
     {
-        let now_ms = millis(now);
-        txn.execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DatabaseBackend::Sqlite,
-            "INSERT OR IGNORE INTO configured_agents \
-                (id, name, principal, dm_room_id, home_space, principal_kind, enabled, \
-                 worker_shell, max_concurrent_threads, created_at, updated_at) \
-             VALUES ('legacy-orphaned', 'Removed Agent (Legacy)', 'system', NULL, 1, \
-                     'internal_specialist', 0, 0, 1, ?, ?)",
-            [now_ms.into(), now_ms.into()],
-        ))
-        .await?;
-        let orphan_id = opensecond_core::agents::AgentId::parse("legacy-orphaned")
-            .map_err(|e| DbErr::Custom(e.to_string()))?;
-        opensecond_core::task::ThreadAssignee::Agent(orphan_id)
+        // Externally requested work in an unmapped non-Main room fails closed to the disabled
+        // archived-agent tombstone until an agent is mapped onto that room.
+        ensure_legacy_orphaned_tombstone(txn, now).await?;
+        opensecond_core::task::ThreadAssignee::Agent(
+            opensecond_core::agents::AgentId::LEGACY_ORPHANED,
+        )
     } else {
         match new.owner.unwrap_or(Owner::Person) {
             Owner::Person => opensecond_core::task::ThreadAssignee::Human,
@@ -2400,6 +2392,30 @@ async fn create(
             .ok_or(TaskRefusal::NoTask(id))?,
     )?;
     Ok((task, final_room))
+}
+
+/// Inserts the disabled archived-agent tombstone row if absent so foreign keys stay valid when
+/// externally requested work in an unmapped non-Main room fails closed.
+async fn ensure_legacy_orphaned_tombstone(
+    txn: &impl ConnectionTrait,
+    now: Timestamp,
+) -> Result<(), DbErr> {
+    let now_ms = millis(now);
+    txn.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DatabaseBackend::Sqlite,
+        "INSERT OR IGNORE INTO configured_agents \
+            (id, name, principal, dm_room_id, home_space, principal_kind, enabled, \
+             worker_shell, max_concurrent_threads, created_at, updated_at) \
+         VALUES (?, 'Removed Agent (Legacy)', 'system', NULL, 1, \
+                 'internal_specialist', 0, 0, 1, ?, ?)",
+        [
+            opensecond_core::agents::LEGACY_ORPHANED_AGENT_ID.into(),
+            now_ms.into(),
+            now_ms.into(),
+        ],
+    ))
+    .await?;
+    Ok(())
 }
 
 fn put<T>(field: Patch<T>, column: &mut sea_orm::ActiveValue<Option<T>>)

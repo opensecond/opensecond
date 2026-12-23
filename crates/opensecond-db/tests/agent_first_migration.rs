@@ -314,17 +314,18 @@ async fn migration_preserves_all_12_tables_handles_orphans_is_idempotent_and_rev
             );
         }
     };
+    let orphan = opensecond_core::agents::LEGACY_ORPHANED_AGENT_ID;
     case_check(5, "human", None, 5).await; // Case A
     case_check(6, "agent", Some("worker"), 6).await; // Case B
-    case_check(7, "agent", Some("legacy-orphaned"), 7).await; // Case C
+    case_check(7, "agent", Some(orphan), 7).await; // Case C
     case_check(8, "agent", Some("main"), 8).await; // Case D
-    case_check(9, "agent", Some("legacy-orphaned"), 7).await; // Case C via ancestor
+    case_check(9, "agent", Some(orphan), 7).await; // Case C via ancestor
 
     // Messages attribution (including deleted historical message_hops.agent -> legacy-orphaned).
     for (msg_id, expected_author, expected_hop) in [
         (1_i64, "main", 0_i32),
         (2, "lead", 0),
-        (3, "legacy-orphaned", 2),
+        (3, orphan, 2),
         (4, "worker", 0),
     ] {
         let row = sea_orm::sqlx::query("SELECT author_agent_id, hop FROM messages WHERE id = ?")

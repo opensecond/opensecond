@@ -1685,3 +1685,469 @@ async fn single_agent_room_keeps_zero_extra_prompt_overhead() {
     assert_eq!(turns[0].prompt, "Hi");
     assert!(!turns[0].allow_no_reply);
 }
+
+#[tokio::test]
+pub(crate) async fn patch_room_updates_channel_enforces_guards_space_isolation_and_sse() {
+    use opensecond_api::canonical_threads::ThreadDetail;
+    use opensecond_api::node::NodeCardResponse;
+    use opensecond_api::rooms::{RoomUpdateResponse, RoomsChangeKind};
+    use opensecond_api::spaces::SpaceView;
+
+    let app = TestApp::new().await;
+    // 401 unauthenticated.
+    assert_eq!(
+        app.call(
+            Call::patch(&paths::room(opensecond_api::ids::RoomId::new(2)))
+                .json(&json!({ "name": "Nope" }))
+        )
+        .await
+        .status,
+        401
+    );
+
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+
+    // 404 invalid or missing room id.
+    for path in ["/api/rooms/0", "/api/rooms/abc", "/api/rooms/999999"] {
+        assert_eq!(
+            app.call(
+                Call::patch(path)
+                    .token(&session)
+                    .json(&json!({ "name": "Missing" }))
+            )
+            .await
+            .status,
+            404,
+            "{path}"
+        );
+    }
+
+    // 403 protected rooms: Main, configured agent DM room, family room.
+    let main_refused = app
+        .call(
+            Call::patch(&paths::room(opensecond_api::ids::RoomId::new(1)))
+                .token(&session)
+                .json(&json!({ "name": "Home" })),
+        )
+        .await;
+    assert_eq!(main_refused.status, 403, "{}", main_refused.text);
+    assert_eq!(main_refused.json()["code"], "main_room_protected");
+
+    let specialist = scribe(&app, "specialist", "Specialist").await;
+    let agent_room = specialist.dm_room_id.unwrap();
+    let agent_refused = app
+        .call(
+            Call::patch(&paths::room(opensecond_api::ids::RoomId::new(
+                agent_room.get(),
+            )))
+            .token(&session)
+            .json(&json!({ "name": "Renamed DM" })),
+        )
+        .await;
+    assert_eq!(agent_refused.status, 403, "{}", agent_refused.text);
+    assert_eq!(agent_refused.json()["code"], "agent_room_protected");
+
+    let family = db.family().home_room("morgan", now).await.unwrap();
+    let family_refused = app
+        .call(
+            Call::patch(&paths::room(opensecond_api::ids::RoomId::new(
+                family.id.get(),
+            )))
+            .token(&session)
+            .json(&json!({ "name": "Renamed Family" })),
+        )
+        .await;
+    assert_eq!(family_refused.status, 403, "{}", family_refused.text);
+    assert_eq!(family_refused.json()["code"], "family_room_protected");
+
+    // Subscribe to rooms SSE broadcast before creating and updating.
+    let mut rx = app.state.rooms().events().subscribe();
+
+    // Pure Space-linked channel creation (no projectSet or project_id needed).
+    let made: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "platform",
+            "visibility": "public",
+            "agents": [{ "agent": "main" }],
+        })))
+        .await
+        .read_as();
+    let room_id = RoomId::new(made.room.get());
+    let room_url = paths::room(made.room);
+    let created_ev = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("rooms created event")
+        .expect("broadcast open");
+    assert_eq!(created_ev.room.get(), room_id.get());
+    assert_eq!(created_ev.kind, RoomsChangeKind::Created);
+    assert_eq!(created_ev.space_id, Some(SpaceId::PERSONAL.get()));
+
+    // Create a second channel to test case-insensitive duplicate collision.
+    app.call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+        "name": "billing",
+        "visibility": "private",
+        "agents": [{ "agent": "main" }],
+    })))
+    .await;
+    drop(
+        tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("billing created event")
+            .expect("broadcast open"),
+    );
+
+    // Create a bounded task thread and a non-task bounded thread under the channel.
+    let task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Track migration".to_owned(),
+                room: Some(room_id),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let task_thread = db.rooms().of_task(task.id).await.unwrap().unwrap();
+    let plain_thread = db
+        .scopes()
+        .create_thread(room_id, "Side thread", now)
+        .await
+        .unwrap();
+
+    // 400 validation cases.
+    let too_long_name = "a".repeat(121);
+    let too_long_desc = "x".repeat(1501);
+    for bad_body in [
+        json!({}),
+        json!({ "name": "" }),
+        json!({ "name": "   " }),
+        json!({ "name": too_long_name }),
+        json!({ "name": "bad\nname" }),
+        json!({ "name": "BILLING" }),
+        json!({ "description": "   " }),
+        json!({ "description": too_long_desc }),
+        json!({ "spaceId": 0 }),
+        json!({ "spaceId": 999_999 }),
+        json!({ "projectId": 999_999 }),
+    ] {
+        let res = app
+            .call(Call::patch(&room_url).token(&session).json(&bad_body))
+            .await;
+        assert_eq!(res.status, 400, "{bad_body}: {}", res.text);
+    }
+
+    // 400 on bounded task thread and non-task bounded thread.
+    for bounded_id in [task_thread.id, plain_thread.id] {
+        let res = app
+            .call(
+                Call::patch(&paths::room(opensecond_api::ids::RoomId::new(
+                    bounded_id.get(),
+                )))
+                .token(&session)
+                .json(&json!({ "name": "Blocked" })),
+            )
+            .await;
+        assert_eq!(res.status, 400, "{}", res.text);
+        assert_eq!(res.json()["code"], "task_thread_not_channel");
+    }
+
+    // 200 rename + case-only self-rename + SSE reflection + state/scope parity.
+    let renamed: RoomUpdateResponse = app
+        .call(
+            Call::patch(&room_url)
+                .token(&session)
+                .json(&json!({ "name": "Platform Core" })),
+        )
+        .await
+        .read_as();
+    assert_eq!(renamed.name, "Platform Core");
+    assert_eq!(renamed.space_id, SpaceId::PERSONAL.get());
+    assert!(!renamed.archived);
+    let ev = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("rooms updated event")
+        .expect("broadcast open");
+    assert_eq!(ev.kind, RoomsChangeKind::Updated);
+    assert_eq!(ev.name, "Platform Core");
+    assert_eq!(ev.space_id, Some(SpaceId::PERSONAL.get()));
+
+    let self_case: RoomUpdateResponse = app
+        .call(
+            Call::patch(&room_url)
+                .token(&session)
+                .json(&json!({ "name": "platform core" })),
+        )
+        .await
+        .read_as();
+    assert_eq!(self_case.name, "platform core");
+    drop(
+        tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("self case event")
+            .expect("broadcast open"),
+    );
+
+    let scope: ScopeView = app
+        .call(Call::get(&scope_path(room_id.get())).token(&session))
+        .await
+        .read_as();
+    assert_eq!(scope.name, "platform core");
+
+    // Description card set & clear.
+    let with_desc: RoomUpdateResponse = app
+        .call(
+            Call::patch(&room_url)
+                .token(&session)
+                .json(&json!({ "description": "  Core runtime discussions  " })),
+        )
+        .await
+        .read_as();
+    assert_eq!(
+        with_desc.description.as_deref(),
+        Some("Core runtime discussions")
+    );
+    drop(
+        tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("description set event")
+            .expect("broadcast open"),
+    );
+    let card: NodeCardResponse = app
+        .call(Call::get(&paths::room_card(made.room)).token(&session))
+        .await
+        .read_as();
+    assert_eq!(
+        card.card.as_ref().map(|c| c.summary.as_str()),
+        Some("Core runtime discussions")
+    );
+
+    let cleared_desc: RoomUpdateResponse = app
+        .call(
+            Call::patch(&room_url)
+                .token(&session)
+                .json(&json!({ "description": null })),
+        )
+        .await
+        .read_as();
+    assert!(cleared_desc.description.is_none());
+    drop(
+        tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("description clear event")
+            .expect("broadcast open"),
+    );
+    let card_after: NodeCardResponse = app
+        .call(Call::get(&paths::room_card(made.room)).token(&session))
+        .await
+        .read_as();
+    assert!(card_after.card.is_none());
+
+    // Create a Shared Space via POST /api/spaces.
+    let shared_space: SpaceView = app
+        .call(
+            Call::post(paths::SPACES)
+                .token(&session)
+                .json(&json!({ "name": "Engineering" })),
+        )
+        .await
+        .read_as();
+
+    // Moving a channel with a Personal-Space specialist fails atomically with 403.
+    app.call(
+        Call::put(&paths::room_roster(made.room))
+            .token(&session)
+            .json(&json!({
+                "agents": [{ "agent": "main" }, { "agent": "specialist", "mode": "mention" }]
+            })),
+    )
+    .await;
+    let isolated_refusal = app
+        .call(
+            Call::patch(&room_url)
+                .token(&session)
+                .json(&json!({ "spaceId": shared_space.id })),
+        )
+        .await;
+    assert_eq!(isolated_refusal.status, 403, "{}", isolated_refusal.text);
+    assert_eq!(
+        isolated_refusal.json()["code"],
+        "cross_space_agent_forbidden"
+    );
+    assert_eq!(
+        db.scopes().meta(room_id).await.unwrap().unwrap().space,
+        SpaceId::PERSONAL
+    );
+
+    // Once only `main` is on the roster, moving to the Shared Space succeeds and cascades.
+    app.call(
+        Call::put(&paths::room_roster(made.room))
+            .token(&session)
+            .json(&json!({ "agents": [{ "agent": "main" }] })),
+    )
+    .await;
+    let moved: RoomUpdateResponse = app
+        .call(
+            Call::patch(&room_url)
+                .token(&session)
+                .json(&json!({ "spaceId": shared_space.id })),
+        )
+        .await
+        .read_as();
+    assert_eq!(moved.space_id, shared_space.id);
+    let moved_ev = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("rooms moved event")
+        .expect("broadcast open");
+    assert_eq!(moved_ev.kind, RoomsChangeKind::Updated);
+    assert_eq!(moved_ev.space_id, Some(shared_space.id));
+    assert_eq!(
+        db.scopes()
+            .meta(task_thread.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .space
+            .get(),
+        shared_space.id
+    );
+    assert_eq!(
+        db.scopes()
+            .meta(plain_thread.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .space
+            .get(),
+        shared_space.id
+    );
+
+    // Optional legacy project link & clear (plus verifying POST /api/settings projectSet still works).
+    let project_id = db
+        .projects()
+        .set(
+            None,
+            opensecond_core::task::board::ProjectChange {
+                name: Some("LegacyProj".to_owned()),
+                ..opensecond_core::task::board::ProjectChange::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let linked: RoomUpdateResponse = app
+        .call(
+            Call::patch(&room_url)
+                .token(&session)
+                .json(&json!({ "projectId": project_id.get() })),
+        )
+        .await
+        .read_as();
+    assert_eq!(
+        linked.project_id.map(opensecond_api::ids::ProjectId::get),
+        Some(project_id.get())
+    );
+    assert_eq!(linked.project_name.as_deref(), Some("LegacyProj"));
+    drop(
+        tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("project linked event")
+            .expect("broadcast open"),
+    );
+
+    let unlinked: RoomUpdateResponse = app
+        .call(
+            Call::patch(&room_url)
+                .token(&session)
+                .json(&json!({ "projectId": null })),
+        )
+        .await
+        .read_as();
+    assert!(unlinked.project_id.is_none());
+    assert!(unlinked.project_name.is_none());
+    drop(
+        tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("project unlinked event")
+            .expect("broadcast open"),
+    );
+
+    let settings_res = app
+        .call(Call::post(paths::SETTINGS).token(&session).json(&json!({
+            "projectSet": { "id": project_id.get(), "status": "paused" }
+        })))
+        .await;
+    assert_eq!(settings_res.status, 200, "{}", settings_res.text);
+
+    // Archive and restore via PATCH /api/rooms/{id} emit SSE and reflect in /api/state.
+    let archived: RoomUpdateResponse = app
+        .call(
+            Call::patch(&room_url)
+                .token(&session)
+                .json(&json!({ "archived": true })),
+        )
+        .await
+        .read_as();
+    assert!(archived.archived);
+    let arch_ev = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("archived event")
+        .expect("broadcast open");
+    assert_eq!(arch_ev.kind, RoomsChangeKind::Archived);
+    assert!(arch_ev.archived);
+    let state_archived: State = app
+        .call(Call::get("/api/state").token(&session))
+        .await
+        .read_as();
+    let row = state_archived
+        .rooms
+        .iter()
+        .find(|r| r.id.get() == room_id.get())
+        .expect("archived room row");
+    assert!(!row.active);
+    assert_eq!(row.status, opensecond_api::tasks::ProjectStatus::Archived);
+
+    let restored: RoomUpdateResponse = app
+        .call(
+            Call::patch(&room_url)
+                .token(&session)
+                .json(&json!({ "archived": false })),
+        )
+        .await
+        .read_as();
+    assert!(!restored.archived);
+    let rest_ev = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("restored event")
+        .expect("broadcast open");
+    assert_eq!(rest_ev.kind, RoomsChangeKind::Restored);
+    assert!(!rest_ev.archived);
+
+    // PATCH /api/threads/{id} continues to work and emits RoomsEvent on rename & archive.
+    let thread_url = paths::thread(&task_thread.id.get().to_string());
+    let patched_thread: ThreadDetail = app
+        .call(
+            Call::patch(&thread_url)
+                .token(&session)
+                .json(&json!({ "title": "Renamed bounded thread", "status": "archived" })),
+        )
+        .await
+        .read_as();
+    assert_eq!(patched_thread.summary.title, "Renamed bounded thread");
+    let t_rename_ev = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("thread rename event")
+        .expect("broadcast open");
+    assert_eq!(t_rename_ev.room.get(), task_thread.id.get());
+    assert_eq!(t_rename_ev.kind, RoomsChangeKind::Updated);
+    let t_arch_ev = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("thread archived event")
+        .expect("broadcast open");
+    assert_eq!(t_arch_ev.room.get(), task_thread.id.get());
+    assert_eq!(t_arch_ev.kind, RoomsChangeKind::Archived);
+}

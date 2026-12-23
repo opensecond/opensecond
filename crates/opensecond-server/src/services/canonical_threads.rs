@@ -1216,20 +1216,24 @@ impl CanonicalThreadService {
         let now = self.now();
 
         if let Some(raw_title) = req.title.as_deref() {
-            let trimmed = raw_title.trim();
-            if trimmed.is_empty() {
-                return Err(CanonicalThreadError::Refused(
-                    "thread title must not be empty".to_owned(),
-                ));
-            }
-            self.app.rooms().store().rename(room.id, trimmed).await?;
+            let updated_room = self
+                .app
+                .rooms()
+                .rename_thread(room.id, raw_title)
+                .await
+                .map_err(|err| match err {
+                    crate::services::rooms::RoomManageError::Database(db) => {
+                        CanonicalThreadError::Database(db)
+                    }
+                    other => CanonicalThreadError::Refused(other.to_string()),
+                })?;
             if let Some(tid) = room.task {
                 self.app
                     .tasks()
                     .update(
                         tid,
                         TaskChange {
-                            title: Some(trimmed.to_owned()),
+                            title: Some(updated_room.name),
                             ..TaskChange::default()
                         },
                         Who::Person,
@@ -1264,9 +1268,14 @@ impl CanonicalThreadService {
                 "archived" => {
                     self.app
                         .rooms()
-                        .store()
-                        .set_archived(room.id, Some(now))
-                        .await?;
+                        .set_archived_state(room.id, Some(now))
+                        .await
+                        .map_err(|err| match err {
+                            crate::services::rooms::RoomManageError::Database(db) => {
+                                CanonicalThreadError::Database(db)
+                            }
+                            other => CanonicalThreadError::Refused(other.to_string()),
+                        })?;
                     if let Err(error) = self.app.task_threads().interrupt_thread(room.id).await {
                         tracing::warn!(room = %room.id, %error, "could not interrupt thread on archive");
                     }
@@ -1275,12 +1284,30 @@ impl CanonicalThreadService {
                     }
                 }
                 "done" => {
-                    self.app.rooms().store().set_archived(room.id, None).await?;
+                    self.app
+                        .rooms()
+                        .set_archived_state(room.id, None)
+                        .await
+                        .map_err(|err| match err {
+                            crate::services::rooms::RoomManageError::Database(db) => {
+                                CanonicalThreadError::Database(db)
+                            }
+                            other => CanonicalThreadError::Refused(other.to_string()),
+                        })?;
                     task_change.status = Some(Status::Done);
                     task_change.parked_until = Some(None);
                 }
                 "needs_you" => {
-                    self.app.rooms().store().set_archived(room.id, None).await?;
+                    self.app
+                        .rooms()
+                        .set_archived_state(room.id, None)
+                        .await
+                        .map_err(|err| match err {
+                            crate::services::rooms::RoomManageError::Database(db) => {
+                                CanonicalThreadError::Database(db)
+                            }
+                            other => CanonicalThreadError::Refused(other.to_string()),
+                        })?;
                     task_change.status = Some(Status::Waiting);
                     let has_action = match room.task {
                         Some(tid) => self
@@ -1297,13 +1324,31 @@ impl CanonicalThreadService {
                     }
                 }
                 "parked" => {
-                    self.app.rooms().store().set_archived(room.id, None).await?;
+                    self.app
+                        .rooms()
+                        .set_archived_state(room.id, None)
+                        .await
+                        .map_err(|err| match err {
+                            crate::services::rooms::RoomManageError::Database(db) => {
+                                CanonicalThreadError::Database(db)
+                            }
+                            other => CanonicalThreadError::Refused(other.to_string()),
+                        })?;
                     if task_change.parked_until.is_none() {
                         task_change.parked_until = Some(Some(default_park_day(now)));
                     }
                 }
                 "active" => {
-                    self.app.rooms().store().set_archived(room.id, None).await?;
+                    self.app
+                        .rooms()
+                        .set_archived_state(room.id, None)
+                        .await
+                        .map_err(|err| match err {
+                            crate::services::rooms::RoomManageError::Database(db) => {
+                                CanonicalThreadError::Database(db)
+                            }
+                            other => CanonicalThreadError::Refused(other.to_string()),
+                        })?;
                     task_change.parked_until = Some(None);
                     if let Some(tid) = room.task
                         && let Some(current) = self.app.tasks().status_of(tid).await?
