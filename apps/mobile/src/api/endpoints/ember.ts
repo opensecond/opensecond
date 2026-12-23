@@ -19,5 +19,9 @@ export function emberEndpoints(http: OpenSecondHttp) {
     setRoomTarget(room: number, change: RoomTargetChange): Promise<RoomTargetPage> {
       return http.post<RoomTargetPage>(`/api/rooms/${room}/target`, change);
     },
+    /** POST /api/rooms/{id}/session/reset: clears the room's kept session and context window so the next turn starts afresh. */
+    async resetRoomSession(room: number): Promise<void> {
+      await http.post<unknown>(`/api/rooms/${room}/session/reset`);
+    },
   };
 }

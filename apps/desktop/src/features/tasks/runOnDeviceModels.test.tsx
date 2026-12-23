@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { resetPickerStore } from "@/features/providers/pickerStore.ts";
+import { resetProvidersStore } from "@/features/providers/providersStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { RunOnDeviceDialog } from "./RunOnDeviceDialog.tsx";
@@ -9,6 +10,7 @@ import { RunOnDeviceDialog } from "./RunOnDeviceDialog.tsx";
 afterEach(() => {
   cleanup();
   resetPickerStore();
+  resetProvidersStore();
 });
 
 describe("Run on device models", () => {

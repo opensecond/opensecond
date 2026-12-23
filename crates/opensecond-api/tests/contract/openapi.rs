@@ -475,6 +475,9 @@ fn pool_schemas_use_the_wire_names() {
     assert!(properties(&document, "ProviderPreferences").contains_key("hiddenModels"));
     assert!(properties(&document, "PickerChange").contains_key("startAfresh"));
     assert!(properties(&document, "ProviderInstance").contains_key("continuationFamily"));
+    assert!(properties(&document, "ProviderInstance").contains_key("models"));
+    assert!(properties(&document, "ProviderInstance").contains_key("available"));
+    assert!(properties(&document, "ProviderInstance").contains_key("modeChoices"));
 }
 
 #[test]

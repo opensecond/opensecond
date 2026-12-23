@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ModelSelection } from "@/api/types.ts";
 import { Card, CardBody, Select, useToast } from "@/design-system/index.ts";
-import { loadPicker, saveDefaultChat, usePicker } from "@/features/providers/pickerStore.ts";
+import { saveDefaultChat } from "@/features/providers/pickerStore.ts";
 import { defaultChatChoices } from "@/features/providers/providerModel.ts";
+import { loadProviders, useProviders } from "@/features/providers/providersStore.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
-
-/** The main room's id: every room's picker lists the same accounts and models. */
-const MAIN_ROOM = 1;
 
 /** Settings › Your ember's model: the model every room answers with unless it has one of its own (`defaultChat`). */
 export default function EmberModelCard() {
@@ -14,12 +12,12 @@ export default function EmberModelCard() {
   const client = useWorkspace((s) => s.getClient());
   const preview = useWorkspace((s) => s.connectionMode === "preview");
   const src = useMemo(() => ({ client, preview }), [client, preview]);
-  const picker = usePicker(src, MAIN_ROOM);
+  const providers = useProviders(src);
   const [current, setCurrent] = useState<ModelSelection | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    loadPicker(src, MAIN_ROOM);
+    loadProviders(src);
     if (preview || !client) return undefined;
     const ctrl = new AbortController();
     client
@@ -29,7 +27,7 @@ export default function EmberModelCard() {
     return () => ctrl.abort();
   }, [client, preview, src]);
 
-  const choices = defaultChatChoices(picker);
+  const choices = defaultChatChoices(providers.page);
   const at = current ? choices.findIndex((c) => c.key.instanceId === current.instanceId && c.key.model === current.model) : -1;
   const options = [
     { value: "", label: "The server's first model" },
@@ -68,7 +66,7 @@ export default function EmberModelCard() {
         <div className="max-w-[360px]">
           <Select
             label="Model for every room"
-            disabled={saving || picker === undefined}
+            disabled={saving || providers.page === null}
             value={current ? (at >= 0 ? String(at) : "current") : ""}
             onChange={(value) => {
               change(value).catch(() => undefined);

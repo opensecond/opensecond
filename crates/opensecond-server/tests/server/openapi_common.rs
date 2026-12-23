@@ -199,6 +199,7 @@ const ROUTES_SHARD_PATHS: &[&str] = &[
     paths::MCP_HUT,
     paths::ROOM_NOTIFICATIONS,
     paths::ROOM_PICKER,
+    paths::ROOM_SESSION_RESET,
     paths::COMPUTE_POLICIES,
     paths::COMPUTE_POLICY,
     paths::SPACE_COMPUTE,

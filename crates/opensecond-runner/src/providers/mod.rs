@@ -129,6 +129,10 @@ pub fn wire(view: ProviderInstanceView) -> ProviderInstance {
         env: Vec::new(),
         modes: Vec::new(),
         registry: None,
+        models: Vec::new(),
+        available: None,
+        why: None,
+        mode_choices: Vec::new(),
     }
 }
 

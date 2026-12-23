@@ -11,13 +11,14 @@ use opensecond_api::compute::{
     ComputePreviewRequest, ComputePreviewResponse, SpaceComputeView, SpaceComputeWrite,
 };
 use opensecond_api::error::ErrorBody;
-use opensecond_core::SpaceId;
 use opensecond_core::compute::RoutingError;
+use opensecond_core::{RoomId, SpaceId};
 
 use crate::app::AppState;
 use crate::error::ApiError;
 use crate::extract::{Invalid, SignedIn, Valid};
 use crate::services::compute::{ComputeError, code};
+use crate::services::continuation::{StartAfreshError, start_afresh_room};
 
 /// Lists all ordered cross-provider compute policies (`GET /api/compute/policies`).
 #[utoipa::path(
@@ -317,6 +318,62 @@ pub(super) async fn preview(
     match app.compute().preview(&req).await {
         Ok(res) => Json(res).into_response(),
         Err(error) => failure(&error),
+    }
+}
+
+/// Clears a room's kept session and context window so the next turn starts afresh
+/// (`POST /api/rooms/{id}/session/reset`).
+#[utoipa::path(
+    post,
+    path = "/api/rooms/{id}/session/reset",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "The room's id")),
+    responses(
+        (status = 204, description = "Room session and context cleared; next turn starts afresh"),
+        (status = 400, description = "Not a room id", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 404, description = "No such room", body = ErrorBody),
+    )
+)]
+pub(super) async fn reset_room_session(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<i64>, PathRejection>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Some(Path(id)) = path.ok().filter(|Path(id)| *id > 0) else {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            None,
+            "A room id is a positive number.",
+        );
+    };
+    let db = app.compute().db();
+    match start_afresh_room(
+        RoomId::new(id),
+        &db.rooms(),
+        &db.settings(),
+        app.room_context(),
+        app.talk().assistant(),
+        app.compute(),
+        app.pools(),
+        app.clock(),
+    )
+    .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(StartAfreshError::NoRoom) => refusal(StatusCode::NOT_FOUND, None, "No such room."),
+        Err(StartAfreshError::Database(err)) => {
+            tracing::error!(error = %err, "room session reset failed");
+            refusal(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                None,
+                "Something went wrong on the server.",
+            )
+        }
     }
 }
 

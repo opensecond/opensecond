@@ -115,6 +115,10 @@ pub const MCP_HUT: &str = crate::wire::mcp::HUT_PATH;
 /// ([`crate::room_target`]). `{id}` is the room.
 pub const ROOM_TARGET: &str = "/api/rooms/{id}/target";
 
+/// `POST`: clear a room's kept session and context window so the next turn starts afresh.
+/// `{id}` is the room. A signed-in device only.
+pub const ROOM_SESSION_RESET: &str = "/api/rooms/{id}/session/reset";
+
 /// `PATCH`: update a top-level room or channel's name, description, Space, legacy project link, or
 /// archive state ([`crate::rooms::RoomUpdateRequest`] → [`crate::rooms::RoomUpdateResponse`]).
 /// `DELETE`: permanently delete a channel and its bounded child task threads (never Main, a
@@ -259,6 +263,12 @@ pub fn runner_setup_engine_job(machine: &str, job: &str) -> String {
 #[must_use]
 pub fn room_picker(id: crate::ids::RoomId) -> String {
     format!("/api/rooms/{id}/picker")
+}
+
+/// [`ROOM_SESSION_RESET`] for room `id`.
+#[must_use]
+pub fn room_session_reset(id: crate::ids::RoomId) -> String {
+    format!("/api/rooms/{id}/session/reset")
 }
 
 /// `GET`: every Space ([`crate::spaces::SpacesPage`]); `POST`: a new one

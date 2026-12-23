@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
-import type { PickerChange, PickerInstance, PickerPage, ProviderPreferences } from "@/api/types.ts";
+import type { AgentBrainWrite, PickerInstance, PickerPage, PoolsPage, ProviderPreferences, ProvidersPage } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { RuntimeCapsule } from "@/features/chat/RuntimeCapsule.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
@@ -16,10 +16,80 @@ afterEach(() => {
   resetPickerStore();
 });
 
-function pickerClient(page: PickerPage | Error = previewPickerPage()) {
+function toProvidersPage(page: PickerPage): ProvidersPage {
   return {
-    getPicker: page instanceof Error ? vi.fn().mockRejectedValue(page) : vi.fn().mockResolvedValue(page),
-    putPicker: vi.fn((_room: number, change: PickerChange) => Promise.resolve({ ...(page as PickerPage), ...change })),
+    descriptors: [],
+    ceiling: page.ceiling,
+    instances: page.instances.map((i) => ({
+      id: i.id,
+      driver: i.driver,
+      continuationFamily: i.driver === "acp" ? `acp:${i.id}` : i.driver,
+      device: i.device,
+      label: i.label,
+      initials: i.initials,
+      ...(i.accent ? { accent: i.accent } : {}),
+      enabled: true,
+      health: { installed: true, auth: i.auth },
+      source: i.device === "server" ? "server" : "runner",
+      models: i.models,
+      available: i.available,
+      ...(i.why ? { why: i.why } : {}),
+      modeChoices: i.modes,
+    })),
+  };
+}
+
+function toPoolsPage(page: PickerPage): PoolsPage {
+  return {
+    pools: (page.pools ?? []).map((p) => ({
+      id: p.id,
+      label: p.label,
+      driver: p.driver,
+      continuationFamily: p.continuationFamily,
+      device: p.device,
+      groups: [],
+      groupsOnly: false,
+      enabled: true,
+      defaultCooldownSecs: 3600,
+      relinkOnFailover: true,
+      updatedAt: "2026-12-23T00:00:00Z",
+      members: (p.memberIds ?? []).map((id, idx) => ({
+        instanceId: id,
+        device: p.device ?? "server",
+        label: id,
+        initials: id.slice(0, 2).toUpperCase(),
+        driver: p.driver,
+        order: idx,
+        enabled: true,
+        canWork: id === p.activeInstanceId,
+      })),
+    })),
+  };
+}
+
+function pickerClient(page: PickerPage | Error = previewPickerPage()) {
+  const base = page instanceof Error ? null : page;
+  const prefs: ProviderPreferences = {
+    favorites: base?.favorites ?? [],
+    modelOrder: base?.modelOrder ?? {},
+    hiddenModels: base?.hiddenModels ?? [],
+    defaultChat: base?.selection ?? null,
+  };
+  return {
+    getProviders: page instanceof Error ? vi.fn().mockRejectedValue(page) : vi.fn().mockResolvedValue(toProvidersPage(page)),
+    getProviderPreferences: vi.fn().mockResolvedValue(prefs),
+    saveProviderPreferences: vi.fn((p: ProviderPreferences) => Promise.resolve(p)),
+    getPools: vi.fn().mockResolvedValue(base ? toPoolsPage(base) : { pools: [] }),
+    putAgentBrain: vi.fn((_agentId: string, write: AgentBrainWrite) =>
+      Promise.resolve({
+        agentId: _agentId,
+        primary: write.primary ?? null,
+        policyId: write.policyId ?? null,
+        options: write.options ?? {},
+        mode: write.mode ?? null,
+      }),
+    ),
+    resetRoomSession: vi.fn().mockResolvedValue(undefined),
     getRoomTarget: vi.fn().mockResolvedValue({ room: 1, target: "auto", current: null, pinnable: true, huts: [] }),
     refreshRoomState: vi.fn(),
   };
@@ -46,7 +116,7 @@ function renderCapsule(client: ReturnType<typeof pickerClient>, open = true, isM
   return store;
 }
 
-const lastSelection = (client: ReturnType<typeof pickerClient>) => client.putPicker.mock.calls.at(-1)?.[1].selection;
+const lastBrainWrite = (client: ReturnType<typeof pickerClient>) => client.putAgentBrain.mock.calls.at(-1)?.[1];
 
 describe("standalone chip with its own popover", () => {
   it("names the room's model and opens a picker of its own, leaving the composer's closed", async () => {
@@ -68,7 +138,7 @@ describe("composer chip", () => {
     expect(within(chip).getByTestId("provider-badge")).toHaveTextContent("PC");
   });
 
-  it("falls back to Default model when the picker can't be loaded", async () => {
+  it("falls back to Default model when providers can't be loaded", async () => {
     const client = pickerClient(new Error("Not Found"));
     renderCapsule(client);
     expect(await screen.findByText("Couldn't load this room's models.")).toBeInTheDocument();
@@ -78,7 +148,7 @@ describe("composer chip", () => {
 });
 
 describe("model picker", () => {
-  it("renders the rail, the selected instance's models, the effort pane and the access modes from the page", async () => {
+  it("renders the rail, the selected instance's models, the effort pane and the access modes from canonical providers", async () => {
     renderCapsule(pickerClient());
     const picker = await screen.findByTestId("model-picker");
     const tabs = within(picker).getAllByRole("tab");
@@ -92,7 +162,6 @@ describe("model picker", () => {
     ]);
     expect(tabs[1]).toHaveAttribute("aria-selected", "true");
     expect(tabs[5]).toHaveAttribute("data-off");
-    // Every account's badge has a colour of its own, the server's (with no accent) a free palette hue, so none look alike.
     const fills = tabs.slice(1).map((t) => within(t).getByTestId("provider-badge").style.backgroundColor);
     expect(fills.every(Boolean)).toBe(true);
     expect(new Set(fills).size).toBe(fills.length);
@@ -109,7 +178,6 @@ describe("model picker", () => {
     ).toEqual(["Low", "Medium", "High", "Extra high", "Max"]);
     expect(within(effort).getByRole("radio", { name: "High" })).toHaveAttribute("aria-checked", "true");
 
-    // Access is one footer control; its menu holds the modes and the approvals note.
     expect(screen.queryByRole("radiogroup", { name: "Access mode" })).toBeNull();
     const access = screen.getByTestId("picker-access-trigger");
     expect(access).toHaveAccessibleName("Access: Auto");
@@ -123,27 +191,37 @@ describe("model picker", () => {
     expect(modes).toHaveTextContent("Full access: Above the owner's ceiling (Auto). Proof approvals still apply.");
   });
 
-  it("writes the room's selection when a model, an effort or a mode is picked", async () => {
+  it("writes the agent's brain via PUT /api/agents/{id}/brain when a model, an effort or a mode is picked", async () => {
     const client = pickerClient();
     renderCapsule(client);
     fireEvent.click(await screen.findByRole("option", { name: /Claude Opus 5.5/ }));
     await waitFor(() =>
-      expect(lastSelection(client)).toEqual({
-        instanceId: "primary",
-        model: "claude-opus-5-5",
-        options: [{ id: "effort", value: "high" }],
+      expect(lastBrainWrite(client)).toEqual({
+        primary: {
+          device: "Home (PC)",
+          instanceId: "primary",
+          driver: "claude",
+          continuationFamily: "claude",
+          model: "claude-opus-5-5",
+          options: { effort: "high" },
+          costClass: "included_quota",
+          supportsNativeSwarm: true,
+          supportsGuardedGate: true,
+        },
+        policyId: null,
+        options: { effort: "high" },
         mode: "auto",
       }),
     );
 
     fireEvent.click(screen.getByRole("radio", { name: "Max" }));
-    await waitFor(() => expect(lastSelection(client)?.options).toEqual([{ id: "effort", value: "max" }]));
+    await waitFor(() => expect(lastBrainWrite(client)?.options).toEqual({ effort: "max" }));
 
     fireEvent.click(screen.getByTestId("picker-access-trigger"));
     fireEvent.click(screen.getByRole("radio", { name: "Ask first" }));
-    await waitFor(() => expect(lastSelection(client)?.mode).toBe("supervised"));
+    await waitFor(() => expect(lastBrainWrite(client)?.mode).toBe("supervised"));
     expect(screen.queryByRole("radiogroup", { name: "Access mode" })).toBeNull();
-    expect(client.putPicker).toHaveBeenCalledTimes(3);
+    expect(client.putAgentBrain).toHaveBeenCalledTimes(3);
   });
 
   it("previews a hovered model's thinking levels and folds the options column away for a model without options", async () => {
@@ -159,11 +237,9 @@ describe("model picker", () => {
     ).toEqual(["Low", "Medium", "High"]);
     expect(within(levels).getByRole("radio", { name: "Medium" })).toHaveAttribute("aria-checked", "true");
 
-    // A hovered model with none leaves the picked model's options in view.
     fireEvent.mouseEnter(screen.getByRole("option", { name: /Gemini 4 Carbon/ }).parentElement!);
     expect(within(screen.getByTestId("model-options")).getByRole("radiogroup", { name: "Effort" })).toHaveTextContent("Sonnet 5.5");
 
-    // Picked, a model with no options has no options column at all.
     fireEvent.click(screen.getByRole("option", { name: /Gemini 4 Carbon/ }));
     await waitFor(() => expect(screen.queryByTestId("model-options")).toBeNull());
     expect(screen.getByTestId("model-picker")).not.toHaveAttribute("data-opts");
@@ -171,7 +247,7 @@ describe("model picker", () => {
 
     fireEvent.click(screen.getByTestId("picker-access-trigger"));
     fireEvent.click(screen.getByRole("radio", { name: "Auto-accept edits" }));
-    await waitFor(() => expect(lastSelection(client)?.mode).toBe("auto-edits"));
+    await waitFor(() => expect(lastBrainWrite(client)?.mode).toBe("auto-edits"));
   });
 
   it("picks the visible rows with Ctrl+1 to Ctrl+8 while open (Cmd on a Mac)", async () => {
@@ -179,14 +255,14 @@ describe("model picker", () => {
     renderCapsule(client, true, true);
     expect(await screen.findByRole("option", { name: /Claude Haiku 5.5/ })).toHaveTextContent("⌘3");
     fireEvent.keyDown(window, { key: "3", ctrlKey: true });
-    expect(client.putPicker).not.toHaveBeenCalled();
+    expect(client.putAgentBrain).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: "3", metaKey: true });
-    await waitFor(() => expect(lastSelection(client)?.model).toBe("claude-haiku-5-5"));
+    await waitFor(() => expect(lastBrainWrite(client)?.primary?.model).toBe("claude-haiku-5-5"));
     fireEvent.keyDown(window, { key: "9", metaKey: true });
-    expect(client.putPicker).toHaveBeenCalledTimes(1);
+    expect(client.putAgentBrain).toHaveBeenCalledTimes(1);
   });
 
-  it("filters by search and lists favourites across instances, starring and unstarring them", async () => {
+  it("filters by search and lists favourites across instances, starring and unstarring via preferences", async () => {
     const client = pickerClient();
     renderCapsule(client);
     fireEvent.change(await screen.findByRole("textbox", { name: "Search models" }), { target: { value: "hai" } });
@@ -194,13 +270,16 @@ describe("model picker", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Star Claude Haiku 5.5" }));
     await waitFor(() =>
-      expect(client.putPicker).toHaveBeenLastCalledWith(1, {
-        favorites: [
-          { instanceId: "primary", model: "claude-opus-5-5" },
-          { instanceId: "acp", model: "gemini-4-neon" },
-          { instanceId: "primary", model: "claude-haiku-5-5" },
-        ],
-      }),
+      expect(client.saveProviderPreferences).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          favorites: [
+            { instanceId: "primary", model: "claude-opus-5-5" },
+            { instanceId: "acp", model: "gemini-4-neon" },
+            { instanceId: "primary", model: "claude-haiku-5-5" },
+          ],
+          defaultChat: previewPickerPage().selection,
+        }),
+      ),
     );
 
     fireEvent.change(screen.getByRole("textbox", { name: "Search models" }), { target: { value: "" } });
@@ -219,13 +298,8 @@ describe("model picker", () => {
     for (const row of screen.getAllByRole("option")) expect(row).toBeDisabled();
   });
 
-  it("supports reordering models & favorites, hiding/unhiding, active pool badge, and Start afresh", async () => {
-    const prefsSpy = vi.fn((p: ProviderPreferences) => Promise.resolve(p));
-    const client = {
-      ...pickerClient(),
-      getProviderPreferences: vi.fn().mockResolvedValue({ favorites: previewPickerPage().favorites, modelOrder: {}, hiddenModels: [] }),
-      saveProviderPreferences: prefsSpy,
-    };
+  it("supports reordering models & favorites, hiding/unhiding, active pool badge, and Start afresh via resetRoomSession", async () => {
+    const client = pickerClient();
     const store = renderCapsule(client);
     const picker = await screen.findByTestId("model-picker");
     expect(screen.getByTestId("picker-active-pool")).toHaveTextContent("Pool: Claude Home Pool");
@@ -233,7 +307,7 @@ describe("model picker", () => {
     fireEvent.click(screen.getByTestId("picker-reorder-toggle"));
     fireEvent.click(within(picker).getByRole("button", { name: "Move Claude Haiku 5.5 up" }));
     await waitFor(() =>
-      expect(prefsSpy).toHaveBeenCalledWith(
+      expect(client.saveProviderPreferences).toHaveBeenCalledWith(
         expect.objectContaining({ modelOrder: { primary: ["claude-opus-5-5", "claude-haiku-5-5", "claude-sonnet-5-5"] } }),
       ),
     );
@@ -264,7 +338,7 @@ describe("model picker", () => {
     fireEvent.dragOver(secondFavRow);
     fireEvent.drop(secondFavRow);
     await waitFor(() =>
-      expect(prefsSpy).toHaveBeenLastCalledWith(
+      expect(client.saveProviderPreferences).toHaveBeenLastCalledWith(
         expect.objectContaining({
           favorites: [
             { instanceId: "acp", model: "gemini-4-neon" },
@@ -274,10 +348,10 @@ describe("model picker", () => {
       ),
     );
 
-    const callsBeforeAfresh = prefsSpy.mock.calls.length;
+    const callsBeforeAfresh = client.saveProviderPreferences.mock.calls.length;
     fireEvent.click(screen.getByTestId("picker-start-afresh"));
-    await waitFor(() => expect(client.putPicker).toHaveBeenCalledWith(1, { startAfresh: true }));
-    expect(prefsSpy).toHaveBeenCalledTimes(callsBeforeAfresh);
+    await waitFor(() => expect(client.resetRoomSession).toHaveBeenCalledWith(1));
+    expect(client.saveProviderPreferences).toHaveBeenCalledTimes(callsBeforeAfresh);
     await waitFor(() => expect(store.getState().refreshRoomState).toHaveBeenCalledWith(1));
     expect(await screen.findByText("Next turn will start afresh")).toBeInTheDocument();
   });
@@ -289,7 +363,6 @@ describe("picker store", () => {
     const base = previewPickerPage();
     const client = {
       ...pickerClient(base),
-      getProviderPreferences: vi.fn().mockResolvedValue({ favorites: base.favorites, modelOrder: {}, hiddenModels: [] }),
       saveProviderPreferences: vi.fn((p: ProviderPreferences) =>
         failPrefs ? Promise.reject(new Error("Sync failed")) : Promise.resolve(p),
       ),
@@ -331,19 +404,20 @@ describe("picker store", () => {
     expect(screen.getByTestId("r1")).toHaveTextContent('"fav":1');
     expect(screen.getByTestId("r2")).toHaveTextContent('"fav":1');
   });
-  it("puts the page back and rethrows when the server refuses a change", async () => {
+
+  it("puts the page back and rethrows when saving preferences fails", async () => {
     const client = pickerClient();
-    client.putPicker.mockRejectedValueOnce(new Error("Room not found"));
+    client.saveProviderPreferences.mockRejectedValueOnce(new Error("Preferences refused"));
     const src = { client: client as unknown as OpenSecondApiClient, preview: false };
     const Probe = () => <span data-testid="favs">{usePicker(src, 7)?.favorites?.length ?? "none"}</span>;
     render(<Probe />);
     loadPicker(src, 7);
     await waitFor(() => expect(screen.getByTestId("favs")).toHaveTextContent("2"));
-    expect(client.getPicker).toHaveBeenCalledWith(7);
+    expect(client.getProviders).toHaveBeenCalledTimes(1);
     let refused: unknown;
     await act(() => changePicker(src, 7, { favorites: [] }).catch((err: unknown) => void (refused = err)));
-    expect(refused).toEqual(new Error("Room not found"));
-    expect(client.putPicker).toHaveBeenCalledWith(7, { favorites: [] });
+    expect(refused).toEqual(new Error("Preferences refused"));
+    expect(client.saveProviderPreferences).toHaveBeenCalled();
     expect(screen.getByTestId("favs")).toHaveTextContent("2");
   });
 
@@ -393,13 +467,11 @@ describe("picker footer and fold", () => {
     expect(within(group).getByRole("button", { name: /Server \(auto\)/ })).toHaveAttribute("aria-pressed", "true");
     expect(within(group).getByRole("button", { name: /MacBook/ })).toBeDisabled();
 
-    // Escape closes the menu and gives focus back, leaving the picker open.
     fireEvent.keyDown(within(group).getByRole("button", { name: /Home \(PC\)/ }), { key: "Escape" });
     expect(screen.queryByRole("group", { name: "Runs on" })).toBeNull();
     expect(runs).toHaveFocus();
     expect(store.getState().runtimePopoverOpen).toBe(true);
 
-    // One menu at a time.
     fireEvent.click(runs);
     fireEvent.click(screen.getByTestId("picker-access-trigger"));
     expect(screen.queryByRole("group", { name: "Runs on" })).toBeNull();
@@ -421,7 +493,6 @@ describe("picker footer and fold", () => {
     expect(screen.getAllByRole("option")).toHaveLength(11);
     expect(screen.queryByTestId("picker-show-more")).toBeNull();
 
-    // Searching shows every match, unfolded, even on a fresh tab.
     fireEvent.click(screen.getByRole("tab", { name: "Favorites" }));
     fireEvent.click(screen.getByRole("tab", { name: "Gemini (agy) · Home (PC)" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Search models" }), { target: { value: "gemini" } });

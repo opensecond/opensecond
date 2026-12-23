@@ -92,10 +92,25 @@ export function previewProvidersPage(now = Date.now()): ProvidersPage {
     authDetail: "max",
     checkedAt: new Date(now - 120_000).toISOString(),
   };
+  const thinking = ["low", "medium", "high"].map((value) => ({ value, label: value[0]!.toUpperCase() + value.slice(1) }));
+  const acpModels: PickerModel[] = [
+    {
+      id: "gemini-4-neon",
+      name: "Gemini 4 Neon",
+      shortName: "4 Neon",
+      isDefault: true,
+      options: [{ kind: "select", id: "effort", label: "Thinking level", role: "reasoning", choices: thinking, default: "medium" }],
+    },
+    { id: "gemini-4-carbon", name: "Gemini 4 Carbon", shortName: "4 Carbon", isDefault: false },
+  ];
   const familyFor = (driver: string, id: string) =>
     driver === "acp" ? `acp:${id}` : driver === "codex" ? "codex:~/.codex" : driver === "opencode" ? "opencode:local" : "claude";
   const at = (device: string, id: string, label: string, initials: string, more: Partial<ProviderInstance> = {}): ProviderInstance => {
     const driver = more.driver ?? "claude";
+    const isAcp = driver === "acp";
+    const isClaudeOrHttp = driver === "claude" || driver === "http";
+    const models = more.models ?? (isAcp ? acpModels : isClaudeOrHttp ? claudeModels() : []);
+    const available = more.available ?? (more.health?.auth !== "unauthenticated" && models.length > 0);
     return {
       id,
       driver,
@@ -108,6 +123,9 @@ export function previewProvidersPage(now = Date.now()): ProvidersPage {
       health,
       source: "runner",
       config: { configDir: `~/.claude-${id}` },
+      models,
+      available,
+      modeChoices: more.modeChoices ?? (isAcp ? modes(2, ["supervised", "auto-edits", "full"]) : modes(2)),
       ...more,
     };
   };
@@ -139,6 +157,8 @@ export function previewProvidersPage(now = Date.now()): ProvidersPage {
         ],
       }),
       at("MacBook", "laptop", "Laptop Claude", "LC", {
+        available: false,
+        why: "Not signed in on MacBook",
         health: { ...health, auth: "unauthenticated", authDetail: "Run claude auth login", error: "claude auth status: not logged in" },
       }),
       at("MacBook", "bedrock", "Bedrock", "BR", {
@@ -181,6 +201,7 @@ export function previewProvidersPage(now = Date.now()): ProvidersPage {
       }),
     ],
     unreachable: ["Build box"],
+    ceiling: "auto",
   };
 }
 

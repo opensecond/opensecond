@@ -159,15 +159,14 @@ describe("Wave 3 Compute Policies, Space Grants, Swarm Gating & Brain RuntimeCap
   });
 
   it("aligns RuntimeCapsule with Agent Brain and ComputePolicy instead of deprecated room picker", async () => {
-    const getPicker = vi.fn();
     const putAgentBrain = vi.fn().mockResolvedValue({
       agentId: "main",
       primary: POLICY.tiers[0]!.target,
       policyId: "coding-fallback",
       options: { effort: "medium" },
     });
+    const resetRoomSession = vi.fn().mockResolvedValue(undefined);
     const mockClient = {
-      getPicker,
       getProviders: vi.fn().mockResolvedValue(previewProvidersPage()),
       listComputePolicies: vi.fn().mockResolvedValue({ policies: [POLICY] }),
       getSpaceCompute: vi.fn().mockResolvedValue({ spaceId: 1, grants: [], explicitGrants: false, workerPolicies: {} }),
@@ -178,6 +177,7 @@ describe("Wave 3 Compute Policies, Space Grants, Swarm Gating & Brain RuntimeCap
         options: { effort: "medium" },
       }),
       putAgentBrain,
+      resetRoomSession,
       previewCompute: vi.fn().mockResolvedValue(
         previewOf({
           mode: { mode: "native_swarm", maxParallel: 2, tokenBudget: 50000, allowSubagentModelDowngrade: false },
@@ -191,12 +191,17 @@ describe("Wave 3 Compute Policies, Space Grants, Swarm Gating & Brain RuntimeCap
     } as unknown as OpenSecondApiClient;
 
     const store = createWorkspaceStore({ demoMode: null });
-    store.setState({ connectionMode: "live", spaces: SPACES, activeSpaceId: 1, getClient: () => mockClient });
+    store.setState({
+      connectionMode: "live",
+      spaces: SPACES,
+      activeSpaceId: 1,
+      refreshRoomState: vi.fn().mockResolvedValue(undefined),
+      getClient: () => mockClient,
+    });
 
     wrap(<RuntimeCapsule roomId={1} isMac={false} />, store);
     await waitFor(() => expect(screen.getByTestId("room-runtime-capsule")).toHaveTextContent("claude-sonnet-4-5"));
     expect(screen.getByTestId("runtime-capsule-policy")).toHaveTextContent("Coding Fallback");
-    expect(getPicker).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId("room-runtime-capsule"));
     expect(await screen.findByTestId("brain-runtime-popover")).toBeInTheDocument();
@@ -205,5 +210,8 @@ describe("Wave 3 Compute Policies, Space Grants, Swarm Gating & Brain RuntimeCap
     fireEvent.click(within(screen.getByTestId("runtime-brain-policy-select")).getByRole("combobox"));
     fireEvent.click(await screen.findByRole("option", { name: "Space default" }));
     await waitFor(() => expect(putAgentBrain).toHaveBeenCalledWith("main", expect.objectContaining({ policyId: null })));
+
+    fireEvent.click(screen.getByTestId("runtime-brain-start-afresh"));
+    await waitFor(() => expect(resetRoomSession).toHaveBeenCalledWith(1));
   });
 });

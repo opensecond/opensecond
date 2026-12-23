@@ -80,12 +80,9 @@ export default function BrainRuntimePopover({ roomId, agentId, agentName, spaceI
     setSaving(true);
     setError(null);
     try {
-      const model =
-        brain?.primary?.instanceId === inst.id && brain.primary.device === inst.device
-          ? brain.primary.model
-          : inst.driver === "codex"
-            ? "gpt-5.4"
-            : "claude-sonnet-4-5";
+      const defaultModel =
+        inst.models?.find((m) => m.isDefault)?.id ?? inst.models?.[0]?.id ?? (inst.driver === "codex" ? "gpt-5.4" : "claude-sonnet-4-5");
+      const model = brain?.primary?.instanceId === inst.id && brain.primary.device === inst.device ? brain.primary.model : defaultModel;
       const driver =
         inst.driver === "claude" || inst.driver === "acp" || inst.driver === "codex" || inst.driver === "opencode" || inst.driver === "http"
           ? inst.driver
@@ -194,6 +191,30 @@ export default function BrainRuntimePopover({ roomId, agentId, agentName, spaceI
       )}
 
       {error && <p className="text-caption text-[var(--eh-danger)]">{error}</p>}
+
+      {!src.preview && src.client && typeof src.client.resetRoomSession === "function" && (
+        <div className="flex items-center justify-end border-t border-[var(--eh-border-subtle)] pt-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            data-testid="runtime-brain-start-afresh"
+            disabled={saving}
+            onClick={() => {
+              setSaving(true);
+              setError(null);
+              src
+                .client!.resetRoomSession(roomId)
+                .then(() => store.getState().refreshRoomState(roomId))
+                .then(() => pushToast({ title: "Next turn will start afresh", tone: "info" }))
+                .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not reset session"))
+                .finally(() => setSaving(false));
+            }}
+          >
+            <Icon name="rotate-ccw" className="h-3.5 w-3.5" />
+            Start afresh
+          </Button>
+        </div>
+      )}
 
       {huts.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--eh-border-subtle)] pt-2">

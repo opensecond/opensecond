@@ -236,7 +236,6 @@ pub(crate) struct Inner {
     agent_provider: AgentProviderService,
     providers: crate::services::providers::ProviderService,
     compute: ComputeService,
-    picker: crate::services::picker::PickerService,
     agents: AgentService,
     approvals: ApprovalService,
     agent_conversations: AgentConversations,
@@ -1364,6 +1363,7 @@ impl AppState {
                 usage: db.usage(),
                 pools: db.pools(),
                 live_pools: live_pools.clone(),
+                models: Some(ember_models.clone()),
             },
         );
         let pools = PoolService::new(PoolParts {
@@ -1385,25 +1385,12 @@ impl AppState {
         });
         talk.assistant().use_pools(pools.clone());
         runner_service.use_pools(pools.clone());
-        let picker =
-            crate::services::picker::PickerService::new(crate::services::picker::PickerParts {
-                providers: providers.clone(),
-                models: ember_models.clone(),
-                runners: runner_service.clone(),
-                settings: db.settings(),
-                rooms: db.rooms(),
-                pools: pools.clone(),
-                room_context: room_context.clone(),
-                assistant: talk.assistant_weak(),
-                clock: Arc::clone(&clock),
-            });
         ember_models.use_compute(compute.clone());
         accounts.use_compute(compute.clone());
         talk.assistant().use_compute(compute.clone());
         huts.use_compute(compute.clone());
         runner_service.use_compute(compute.clone());
         workers.use_compute(compute.clone());
-        picker.use_compute(compute.clone());
         let agent_provider = AgentProviderService::new(ProviderParts {
             store: provider_store,
             clock: Arc::clone(&clock),
@@ -1660,7 +1647,6 @@ impl AppState {
             agent_provider,
             providers,
             compute,
-            picker,
             agents,
             approvals,
             agent_conversations,
@@ -1852,12 +1838,6 @@ impl AppState {
             .pools
             .seed_from_agent_accounts(&self.inner.agent_account_ids)
             .await
-    }
-
-    /// The composer's model picker of every room.
-    #[must_use]
-    pub fn picker(&self) -> &crate::services::picker::PickerService {
-        &self.inner.picker
     }
 
     /// Agents, approvers and trusted requesters, as the owner configures them.

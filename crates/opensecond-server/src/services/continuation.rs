@@ -8,11 +8,18 @@
 
 use std::path::{Path, PathBuf};
 
-use opensecond_core::RoomId;
-use opensecond_core::providers::continuation::claude_transcript_relpath;
-use opensecond_db::{DbError, SettingKey, SettingStore};
+use opensecond_core::failover::FailoverEvent;
+use opensecond_core::providers::DriverKind;
+use opensecond_core::providers::continuation::{ContinuationOutcome, claude_transcript_relpath};
+use opensecond_core::{Clock, RoomId};
+use opensecond_db::{DbError, RoomStore, SettingKey, SettingStore};
 
+use crate::services::claude::KeptSession;
+use crate::services::compute::ComputeService;
+use crate::services::pools::{PoolService, SERVER_CLAUDE_POOL_ID};
+use crate::services::providers::SERVER_DEVICE;
 use crate::services::room_context::RoomContextService;
+use crate::services::talk::Assistant;
 
 /// Attempts to relink a Claude Code transcript for `session_id` from `from_dir` (or any fallback
 /// directory in `all_dirs`) into `to_dir`.
@@ -112,6 +119,113 @@ pub async fn clear_room_session_and_context(
     if let Some(ctx) = room_context {
         ctx.clear_and_emit(room).await?;
     }
+    Ok(())
+}
+
+/// Why a room session reset could not complete.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum StartAfreshError {
+    /// No room exists with that id.
+    #[error("No such room.")]
+    NoRoom,
+    /// Storage failed while clearing session state or recording history.
+    #[error("database error")]
+    Database(#[from] DbError),
+}
+
+/// Unified manual "Start afresh" for `room`: verifies the room exists, clears
+/// `agentSession:<room>` and `acpSession:<room>`, clears `room_context` and emits
+/// `RoomContextEvent { context: None }`, drops any cached runtime session, and records
+/// [`ContinuationOutcome::ManualReset`].
+///
+/// # Errors
+///
+/// [`StartAfreshError::NoRoom`] when `room` does not exist; [`StartAfreshError::Database`] when
+/// persisting state or failover history fails.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "coordinates room check, session store, context indicator, runtime reset, compute resolution, and failover history"
+)]
+pub async fn start_afresh_room(
+    room: RoomId,
+    rooms: &RoomStore,
+    settings: &SettingStore,
+    room_context: &RoomContextService,
+    assistant: &dyn Assistant,
+    compute: &ComputeService,
+    pools: &PoolService,
+    clock: &dyn Clock,
+) -> Result<(), StartAfreshError> {
+    if rooms.get(room).await?.is_none() {
+        return Err(StartAfreshError::NoRoom);
+    }
+    let kept: Option<KeptSession> = settings
+        .get(&opensecond_db::agent_session_key(room))
+        .await?;
+    let resolved = compute.resolve_room_chat(room).await.ok().flatten();
+
+    clear_room_session_and_context(room, settings, Some(room_context)).await?;
+    assistant.reset_room_session(room);
+
+    let driver = resolved.as_ref().map_or(DriverKind::Claude, |r| {
+        opensecond_core::compute::compute_to_driver(r.decision.selected.driver)
+    });
+    let device = kept
+        .as_ref()
+        .and_then(|k| k.machine.clone())
+        .or_else(|| {
+            resolved
+                .as_ref()
+                .map(|r| r.decision.selected.device.clone())
+        })
+        .unwrap_or_else(|| SERVER_DEVICE.to_owned());
+    let from_instance = kept
+        .as_ref()
+        .and_then(|k| k.account.clone())
+        .or_else(|| {
+            resolved
+                .as_ref()
+                .map(|r| r.decision.selected.instance_id.clone())
+        })
+        .unwrap_or_else(|| "default".to_owned());
+    let (pool_id, continuation_family) = pools
+        .pool_for_member(&device, &from_instance)
+        .await
+        .unwrap_or_else(|| {
+            let pool = if device == SERVER_DEVICE && driver == DriverKind::Claude {
+                SERVER_CLAUDE_POOL_ID.to_owned()
+            } else {
+                "manual".to_owned()
+            };
+            let family = match &driver {
+                DriverKind::Claude | DriverKind::Http => "claude".to_owned(),
+                DriverKind::Codex => "codex:~/.codex".to_owned(),
+                DriverKind::OpenCode => "opencode:local".to_owned(),
+                DriverKind::Acp => format!("acp:{from_instance}"),
+                DriverKind::Other(w) => format!("{w}:{from_instance}"),
+            };
+            (pool, family)
+        });
+
+    pools
+        .record_failover(FailoverEvent {
+            id: 0,
+            at: clock.now(),
+            pool_id,
+            continuation_family,
+            driver,
+            device,
+            room_id: Some(room),
+            session_id: kept.and_then(|k| k.id),
+            from_instance,
+            to_instance: None,
+            reason: "manual start afresh".to_owned(),
+            outcome: ContinuationOutcome::ManualReset,
+            detail: None,
+            resume_at: None,
+        })
+        .await?;
     Ok(())
 }
 

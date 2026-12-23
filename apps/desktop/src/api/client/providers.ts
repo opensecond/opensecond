@@ -9,8 +9,6 @@ import type {
   ComputePreviewResponse,
   FailoverHistoryPage,
   FailoverHistoryQuery,
-  PickerChange,
-  PickerPage,
   PoolView,
   PoolWrite,
   PoolsPage,
@@ -77,14 +75,9 @@ export function createProvidersEndpoints(t: ApiTransport) {
       return t.post<RegistryInstallReply>(`${providerPath(device, id)}/update`, body, T120);
     },
 
-    /** The composer's model picker for a room: instances, their models, favourites and the selection. */
-    getPicker(room: number, signal?: AbortSignal): Promise<PickerPage> {
-      return t.get<PickerPage>(`rooms/${room}/picker`, undefined, { signal });
-    },
-
-    /** Changes a room's selection or favourites; returns the page as the server checked it. */
-    putPicker(room: number, change: PickerChange): Promise<PickerPage> {
-      return t.put<PickerPage>(`rooms/${room}/picker`, change);
+    /** Clears a room's kept session and context window so the next turn starts afresh. */
+    resetRoomSession(room: number): Promise<void> {
+      return t.post<void>(`rooms/${room}/session/reset`);
     },
 
     getPools(signal?: AbortSignal): Promise<PoolsPage> {

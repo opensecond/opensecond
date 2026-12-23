@@ -105,10 +105,8 @@ export const queryKeys = {
   allAcpRegistry: ["acpRegistry"] as const,
   /** Host-compatible ACP Registry catalog (`GET /api/acp-registry`). */
   acpRegistry: (query: AcpRegistryQuery = {}) => ["acpRegistry", query] as const,
-  /** `room`'s model picker: instances, models, options, modes, favourites and selection (`GET /api/rooms/{id}/picker`). */
-  picker: (room: number) => ["picker", room] as const,
-  /** Every room's picker: what a change to a provider refreshes. */
-  allPickers: ["picker"] as const,
+  /** Configured cross-provider compute policies (`GET /api/compute/policies`). */
+  computePolicies: ["compute", "policies"] as const,
   /** Every approvals list and request: what an `approvals` event or a decision refreshes. */
   allApprovals: ["approvals"] as const,
   approvals: (query: ApprovalsQuery) => ["approvals", "list", query] as const,
