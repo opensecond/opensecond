@@ -38,6 +38,26 @@ impl ETag {
         ))
     }
 
+    /// A weak entity tag wrapping an opaque version token (`W/"..."`).
+    ///
+    /// Quotes and line breaks are stripped so the result is always a valid HTTP weak entity tag.
+    ///
+    /// ```
+    /// use opensecond_core::ETag;
+    ///
+    /// let tag = ETag::weak("sv-1-0-100");
+    /// assert_eq!(tag.as_str(), "W/\"sv-1-0-100\"");
+    /// assert!(tag.matches_if_none_match("\"sv-1-0-100\""));
+    /// ```
+    #[must_use]
+    pub fn weak(opaque: &str) -> Self {
+        let sanitized: String = opaque
+            .chars()
+            .filter(|c| !matches!(c, '"' | '\r' | '\n'))
+            .collect();
+        Self(format!("W/\"{sanitized}\""))
+    }
+
     /// The tag as an `ETag` header value.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -45,15 +65,24 @@ impl ETag {
     }
 
     /// Whether an `If-None-Match` header value names this tag, so the client's copy is
-    /// current. The comparison is weak, as RFC 9110 has it for `If-None-Match`: `W/"x"` and
-    /// `"x"` match. The header may list several tags, or be `*`.
+    /// current. The comparison is weak, as RFC 9110 (§13.1.2 / §8.8.3.2) has it for
+    /// `If-None-Match`: `W/"x"` and `"x"` match, the `W/` indicator is case-sensitive, and
+    /// commas inside quoted opaque tags are preserved when splitting lists. The header may
+    /// also be `*`.
     #[must_use]
     pub fn matches_if_none_match(&self, header: &str) -> bool {
         let ours = opaque(&self.0);
-        header
-            .split(',')
-            .map(str::trim)
-            .any(|tag| tag == "*" || opaque(tag) == ours)
+        split_entity_tags(header).any(|raw| {
+            let tag = raw.trim_ascii();
+            if tag.is_empty() {
+                return false;
+            }
+            if tag == "*" {
+                return true;
+            }
+            let candidate = opaque(tag);
+            is_quoted_opaque(candidate) && candidate == ours
+        })
     }
 }
 
@@ -63,9 +92,39 @@ impl fmt::Display for ETag {
     }
 }
 
-/// A tag without its weakness marker: what a weak comparison compares.
+/// A tag without its case-sensitive weakness marker: what a weak comparison compares.
 fn opaque(tag: &str) -> &str {
     tag.strip_prefix("W/").unwrap_or(tag)
+}
+
+/// Whether `tag` is a double-quoted RFC 9110 opaque-tag (`"..."`).
+fn is_quoted_opaque(tag: &str) -> bool {
+    tag.len() >= 2 && tag.starts_with('"') && tag.ends_with('"')
+}
+
+/// Splits an `If-None-Match` header value on commas outside double quotes.
+fn split_entity_tags(header: &str) -> impl Iterator<Item = &str> {
+    let mut rest = header;
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        let mut in_quotes = false;
+        for (idx, ch) in rest.char_indices() {
+            match ch {
+                '"' => in_quotes = !in_quotes,
+                ',' if !in_quotes => {
+                    let (head, tail) = rest.split_at(idx);
+                    rest = &tail[1..];
+                    return Some(head);
+                }
+                _ => {}
+            }
+        }
+        done = true;
+        Some(rest)
+    })
 }
 
 #[cfg(test)]
@@ -81,14 +140,36 @@ mod tests {
     }
 
     #[test]
+    fn weak_constructor_sanitizes_and_matches_rfc9110() {
+        let tag = ETag::weak("sv-1-0-100");
+        assert_eq!(tag.as_str(), "W/\"sv-1-0-100\"");
+        assert!(tag.matches_if_none_match("W/\"sv-1-0-100\""));
+        assert!(tag.matches_if_none_match("\"sv-1-0-100\""));
+        assert!(!tag.matches_if_none_match("w/\"sv-1-0-100\""));
+        assert!(!tag.matches_if_none_match("sv-1-0-100"));
+
+        let cleaned = ETag::weak("a\"b\rc\nd");
+        assert_eq!(cleaned.as_str(), "W/\"abcd\"");
+    }
+
+    #[test]
     fn if_none_match_compares_weakly_and_reads_lists() {
         let tag = ETag::of(b"state");
         let strong = tag.as_str().trim_start_matches("W/").to_owned();
         assert!(tag.matches_if_none_match(tag.as_str()));
         assert!(tag.matches_if_none_match(&strong));
         assert!(tag.matches_if_none_match(&format!("W/\"other\", {}", tag.as_str())));
+        assert!(tag.matches_if_none_match(&format!("W/\"a,b\",  {}  , W/\"c\"", tag.as_str())));
+        assert!(tag.matches_if_none_match(&format!("  w/\"state\", {strong} ")));
         assert!(tag.matches_if_none_match("*"));
+        assert!(tag.matches_if_none_match("  *  "));
+        assert!(!tag.matches_if_none_match(&format!("w/{strong}")));
         assert!(!tag.matches_if_none_match("W/\"other\""));
+        assert!(!tag.matches_if_none_match(", ,"));
         assert!(!tag.matches_if_none_match(""));
+
+        let comma_tag = ETag::weak("a,b");
+        assert!(comma_tag.matches_if_none_match("W/\"x,y\", W/\"a,b\""));
+        assert!(!comma_tag.matches_if_none_match("W/\"a\", W/\"b\""));
     }
 }

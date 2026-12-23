@@ -173,6 +173,7 @@ pub struct StateService {
     clock: Arc<dyn Clock>,
     sections: Sections,
     push: Option<PushService>,
+    versioner: crate::services::state_version::StateVersioner,
 }
 
 impl StateService {
@@ -197,6 +198,7 @@ impl StateService {
             clock,
             sections,
             push: None,
+            versioner: crate::services::state_version::StateVersioner::new(),
         }
     }
 
@@ -207,6 +209,23 @@ impl StateService {
         self
     }
 
+    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) backing
+    /// pre-query `304` checks, response caching, and build telemetry.
+    #[must_use]
+    pub fn with_versioner(
+        mut self,
+        versioner: crate::services::state_version::StateVersioner,
+    ) -> Self {
+        self.versioner = versioner;
+        self
+    }
+
+    /// The versioner tracking mutations affecting `GET /api/state`.
+    #[must_use]
+    pub fn versioner(&self) -> &crate::services::state_version::StateVersioner {
+        &self.versioner
+    }
+
     /// The room `asked` for, when it exists; Main otherwise (the contract has no error for an
     /// unknown room).
     ///
@@ -215,9 +234,85 @@ impl StateService {
     /// [`StateError::Database`].
     pub async fn resolve(&self, asked: Option<RoomId>) -> Result<RoomId, StateError> {
         match asked {
+            None | Some(RoomId::MAIN) => Ok(RoomId::MAIN),
             Some(room) if self.rooms.get(room).await?.is_some() => Ok(room),
-            _ => Ok(RoomId::MAIN),
+            Some(_) => Ok(RoomId::MAIN),
         }
+    }
+
+    /// Like [`Self::resolve`], skipping the database lookup when `room` is Main or already
+    /// verified at `(global, db_version)`.
+    ///
+    /// # Errors
+    ///
+    /// [`StateError::Database`].
+    pub async fn resolve_cached(
+        &self,
+        asked: Option<RoomId>,
+        global: u64,
+        db_version: u64,
+    ) -> Result<RoomId, StateError> {
+        let Some(room) = asked else {
+            return Ok(RoomId::MAIN);
+        };
+        if self.versioner.is_known_room(room, global, db_version) {
+            return Ok(room);
+        }
+        if self.rooms.get(room).await?.is_some() {
+            self.versioner.remember_room(room, global, db_version);
+            Ok(room)
+        } else {
+            Ok(RoomId::MAIN)
+        }
+    }
+
+    /// Computes the current [`StateStamp`](crate::services::state_version::StateStamp) using an
+    /// already-read SQLite `db_version`.
+    pub async fn stamp_with_db(
+        &self,
+        shape: crate::services::state_version::StateShape,
+        db_version: u64,
+    ) -> crate::services::state_version::StateStamp {
+        let now = self.clock.now();
+        let runtime = self.runtime_fingerprint(now).await;
+        self.versioner
+            .stamp(shape, db_version, now, self.sections.tasks.zone(), runtime)
+    }
+
+    /// Reads SQLite `PRAGMA data_version` and computes the current
+    /// [`StateStamp`](crate::services::state_version::StateStamp).
+    ///
+    /// # Errors
+    ///
+    /// [`StateError::Database`].
+    pub async fn current_stamp(
+        &self,
+        shape: crate::services::state_version::StateShape,
+    ) -> Result<crate::services::state_version::StateStamp, StateError> {
+        let db_version = self.versioner.db_version().await?;
+        Ok(self.stamp_with_db(shape, db_version).await)
+    }
+
+    async fn runtime_fingerprint(&self, now: jiff::Timestamp) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+
+        let (push_ready, voice_ready) =
+            tokio::join!(self.push_ready(), self.sections.voice.ready());
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        push_ready.hash(&mut hasher);
+        voice_ready.hash(&mut hasher);
+        self.sections.browser.state_fingerprint().hash(&mut hasher);
+        self.sections
+            .browser
+            .chrome()
+            .state_fingerprint()
+            .hash(&mut hasher);
+        if self.sections.live_screen.has_active_sessions() {
+            now.as_second().hash(&mut hasher);
+        } else {
+            0_i64.hash(&mut hasher);
+        }
+        hasher.finish()
     }
 
     /// The state for `room` as a request by `viewer` reads it: [`Self::state`], without what
@@ -355,6 +450,7 @@ impl StateService {
         reason = "every section of the state, read in one place in the order it is written"
     )]
     async fn build(&self, room: RoomId, slim: bool) -> Result<State, StateError> {
+        self.versioner.record_build();
         let now = self.clock.now();
         let labelled_at = whole_minutes(now, 1);
         let live = self.live.now(room);

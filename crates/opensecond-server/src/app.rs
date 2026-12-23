@@ -1185,6 +1185,8 @@ impl AppState {
             Arc::clone(&clock),
             Arc::clone(&random),
         );
+        let versioner =
+            crate::services::state_version::StateVersioner::with_db_probe(db.version_probe());
         let state = StateService::new(
             db.rooms(),
             db.snapshots(),
@@ -1229,7 +1231,25 @@ impl AppState {
                 live_screen: live_screen.clone(),
             },
         )
-        .with_push(push.clone());
+        .with_push(push.clone())
+        .with_versioner(versioner.clone());
+        wire_state_versioner(
+            &versioner,
+            &live,
+            &rooms,
+            &approvals,
+            &room_notifications,
+            &room_context,
+            &tasks,
+            &plan,
+            &plugins,
+            &threads,
+            &runner_service,
+            &runner_links,
+            &workers,
+            &cloud_vm,
+            &live_screen,
+        );
         let backups = BackupService::new(db.backups(), Arc::clone(&clock), stopping.clone());
         let workspace_transfer = crate::services::workspace_transfer::WorkspaceTransferService::new(
             crate::services::workspace_transfer::WorkspaceTransferDeps {
@@ -1944,6 +1964,12 @@ impl AppState {
     #[must_use]
     pub fn state(&self) -> &StateService {
         &self.inner.state
+    }
+
+    /// Epoch and response-cache coordinator backing `GET /api/state`.
+    #[must_use]
+    pub fn state_versioner(&self) -> &crate::services::state_version::StateVersioner {
+        self.inner.state.versioner()
     }
 
     /// Saying something, and the assistant's turns.
@@ -2731,6 +2757,44 @@ fn compress_when() -> impl Predicate {
         .and(SizeAbove::new(COMPRESS_FROM))
         .and(NotForContentType::const_new("application/gzip"))
         .and(NotForContentType::const_new("application/octet-stream"))
+}
+
+/// Connects every broadcast hub and in-memory state holder to the shared `StateVersioner`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "centralizes all StateVersioner bindings in one explicit wiring site"
+)]
+fn wire_state_versioner(
+    versioner: &crate::services::state_version::StateVersioner,
+    live: &LiveHub,
+    rooms: &RoomsService,
+    approvals: &ApprovalService,
+    room_notifications: &crate::services::room_notifications::RoomNotificationService,
+    room_context: &crate::services::room_context::RoomContextService,
+    tasks: &TaskService,
+    plan: &PlanService,
+    plugins: &PluginRegistry,
+    threads: &ThreadService,
+    runners: &RunnerService,
+    runner_links: &RunnerLinks,
+    workers: &WorkerService,
+    cloud_vm: &crate::services::cloud_vm::CloudVmService,
+    live_screen: &crate::services::live_screen::LiveScreenService,
+) {
+    live.use_versioner(versioner.clone());
+    rooms.events().use_versioner(versioner.clone());
+    approvals.events().use_versioner(versioner.clone());
+    room_notifications.events().use_versioner(versioner.clone());
+    room_context.events().use_versioner(versioner.clone());
+    tasks.use_versioner(versioner.clone());
+    plan.use_versioner(versioner.clone());
+    plugins.events().use_versioner(versioner.clone());
+    threads.use_versioner(versioner.clone());
+    runners.use_versioner(versioner.clone());
+    runner_links.use_versioner(versioner.clone());
+    workers.use_versioner(versioner.clone());
+    cloud_vm.use_versioner(versioner.clone());
+    live_screen.use_versioner(versioner.clone());
 }
 
 /// Drops a client's request id that is too long or not plain visible ASCII, so the server

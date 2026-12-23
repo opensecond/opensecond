@@ -83,6 +83,7 @@ struct Inner {
     settings: SettingStore,
     clock: Arc<dyn CoreClock>,
     state: Mutex<RegistryState>,
+    versioner: std::sync::OnceLock<crate::services::state_version::StateVersioner>,
 }
 
 impl CloudVmService {
@@ -94,8 +95,15 @@ impl CloudVmService {
                 settings,
                 clock,
                 state: Mutex::new(RegistryState::default()),
+                versioner: std::sync::OnceLock::new(),
             }),
         }
+    }
+
+    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) bumped on
+    /// persisted cloud VM mutations.
+    pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
+        drop(self.inner.versioner.set(versioner));
     }
 
     fn lock(&self) -> MutexGuard<'_, RegistryState> {
@@ -139,7 +147,11 @@ impl CloudVmService {
             .settings
             .set(&CLOUD_VMS_KEY, &records)
             .await
-            .map_err(|err| CloudVmError::Internal(err.to_string()))
+            .map_err(|err| CloudVmError::Internal(err.to_string()))?;
+        if let Some(versioner) = self.inner.versioner.get() {
+            versioner.bump_global();
+        }
+        Ok(())
     }
 
     fn snapshot_all(guard: &RegistryState) -> Vec<StoredCloudVm> {

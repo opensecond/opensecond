@@ -214,6 +214,7 @@ struct Inner {
     nodes: OnceLock<crate::services::nodes::NodeService>,
     browser: OnceLock<crate::services::browser::BrowserService>,
     compute: OnceLock<ComputeService>,
+    versioner: OnceLock<crate::services::state_version::StateVersioner>,
 }
 
 /// Why a worker didn't start or could not apply a fenced state update.
@@ -267,7 +268,20 @@ impl WorkerService {
                 nodes: OnceLock::new(),
                 browser: OnceLock::new(),
                 compute: OnceLock::new(),
+                versioner: OnceLock::new(),
             }),
+        }
+    }
+
+    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) bumped on
+    /// active worker slot and claim transitions.
+    pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
+        drop(self.inner.versioner.set(versioner));
+    }
+
+    fn bump_version(&self) {
+        if let Some(versioner) = self.inner.versioner.get() {
+            versioner.bump_global();
         }
     }
 
@@ -392,7 +406,9 @@ impl WorkerService {
     /// Returns [`DurableError`] if `task` already holds an unexpired lease or validation fails.
     pub fn claim_fence(&self, task: TaskId, unit: &str) -> Result<FencedTaskClaim, DurableError> {
         let now = self.now();
-        self.live().claims.claim(task, unit, now)
+        let claim = self.live().claims.claim(task, unit, now)?;
+        self.bump_version();
+        Ok(claim)
     }
 
     /// Atomically supersedes any prior lease on `task`, issuing a strictly monotonic fence token.
@@ -406,7 +422,9 @@ impl WorkerService {
         unit: &str,
     ) -> Result<FencedTaskClaim, DurableError> {
         let now = self.now();
-        self.live().claims.supersede_claim(task, unit, now)
+        let claim = self.live().claims.supersede_claim(task, unit, now)?;
+        self.bump_version();
+        Ok(claim)
     }
 
     /// Renews an active [`FencedTaskClaim`] at the server clock's current timestamp.
@@ -427,19 +445,25 @@ impl WorkerService {
     /// Returns [`DurableError`] if reconciliation fails.
     pub fn reclaim_expired_claims(&self) -> Result<usize, DurableError> {
         let now = self.now();
-        let mut live = self.live();
-        let reclaimed = live.claims.reclaim_expired(now, &worker_reclaim_policy())?;
-        for (task, expired_fence) in &reclaimed {
-            if let Some(running) = live.running.get(&task.get())
-                && running.claim.fence == *expired_fence
-            {
-                running.stop.cancel();
-                live.running.remove(&task.get());
-                live.stopping.remove(&task.get());
-                live.leads.remove(&task.get());
+        let count = {
+            let mut live = self.live();
+            let reclaimed = live.claims.reclaim_expired(now, &worker_reclaim_policy())?;
+            for (task, expired_fence) in &reclaimed {
+                if let Some(running) = live.running.get(&task.get())
+                    && running.claim.fence == *expired_fence
+                {
+                    running.stop.cancel();
+                    live.running.remove(&task.get());
+                    live.stopping.remove(&task.get());
+                    live.leads.remove(&task.get());
+                }
             }
+            reclaimed.len()
+        };
+        if count > 0 {
+            self.bump_version();
         }
-        Ok(reclaimed.len())
+        Ok(count)
     }
 
     /// Appends a worker note to `claim.task` only if `claim` presents the active, non-expired
@@ -489,6 +513,7 @@ impl WorkerService {
                 live.leads.remove(&claim.task.get());
             }
         }
+        self.bump_version();
         let line = said.trim();
         if !line.is_empty() {
             self.tasks()
@@ -1933,16 +1958,19 @@ How you work:
         };
         let resume_next = self.wrap_up(id, unit, said, cancelled).await;
         if owns_slot {
-            let mut live = self.live();
-            if live
-                .running
-                .get(&id.get())
-                .is_some_and(|r| r.claim.fence == claim.fence)
             {
-                live.running.remove(&id.get());
-                live.stopping.remove(&id.get());
-                live.leads.remove(&id.get());
+                let mut live = self.live();
+                if live
+                    .running
+                    .get(&id.get())
+                    .is_some_and(|r| r.claim.fence == claim.fence)
+                {
+                    live.running.remove(&id.get());
+                    live.stopping.remove(&id.get());
+                    live.leads.remove(&id.get());
+                }
             }
+            self.bump_version();
         }
         if owns_slot && let Some(browser) = self.inner.browser.get() {
             browser.release_task(id.get());
@@ -2765,12 +2793,15 @@ impl Slot {
     /// The worker runs: it holds the task's slot from now on. A server that started stopping
     /// meanwhile stops it at once.
     fn run(mut self, running: Running) {
-        let mut live = self.workers.live();
-        if live.closed {
-            running.stop.cancel();
+        {
+            let mut live = self.workers.live();
+            if live.closed {
+                running.stop.cancel();
+            }
+            live.starting.remove(&self.task);
+            live.running.insert(self.task, running);
         }
-        live.starting.remove(&self.task);
-        live.running.insert(self.task, running);
+        self.workers.bump_version();
         self.held = false;
     }
 }

@@ -65,6 +65,7 @@ pub struct RunnerLinks {
     links: Arc<Mutex<HashMap<String, Arc<Link>>>>,
     generation: Arc<AtomicU64>,
     connected_tx: broadcast::Sender<String>,
+    versioner: Arc<std::sync::OnceLock<crate::services::state_version::StateVersioner>>,
 }
 
 impl Default for RunnerLinks {
@@ -74,6 +75,7 @@ impl Default for RunnerLinks {
             links: Arc::default(),
             generation: Arc::default(),
             connected_tx,
+            versioner: Arc::default(),
         }
     }
 }
@@ -83,6 +85,12 @@ impl RunnerLinks {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) bumped on
+    /// runner link connect/disconnect changes.
+    pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
+        drop(self.versioner.set(versioner));
     }
 
     /// Subscribes to runner machine names as live WebSocket links connect.
@@ -111,6 +119,9 @@ impl RunnerLinks {
     pub fn close(&self, machine: &str) {
         if let Some(link) = self.lock().remove(machine) {
             link.gone.cancel();
+            if let Some(versioner) = self.versioner.get() {
+                versioner.bump_global();
+            }
         }
     }
 
@@ -132,6 +143,9 @@ impl RunnerLinks {
             tracing::info!(runner = %machine, "a runner connected again; its older connection is closed");
         } else {
             tracing::info!(runner = %machine, "a runner connected");
+        }
+        if let Some(versioner) = self.versioner.get() {
+            versioner.bump_global();
         }
         drop(self.connected_tx.send(machine.clone()));
         let (mut sink, mut stream) = socket.split();
@@ -170,13 +184,21 @@ impl RunnerLinks {
         }
         link.gone.cancel();
         link.pending().clear();
-        let mut links = self.lock();
-        if links
-            .get(&machine)
-            .is_some_and(|live| live.generation == link.generation)
-        {
-            links.remove(&machine);
-            tracing::info!(runner = %machine, "a runner's connection closed");
+        let removed = {
+            let mut links = self.lock();
+            if links
+                .get(&machine)
+                .is_some_and(|live| live.generation == link.generation)
+            {
+                links.remove(&machine);
+                tracing::info!(runner = %machine, "a runner's connection closed");
+                true
+            } else {
+                false
+            }
+        };
+        if removed && let Some(versioner) = self.versioner.get() {
+            versioner.bump_global();
         }
     }
 

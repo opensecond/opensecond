@@ -1,7 +1,7 @@
 //! Typed microkernel event bus (`KernelEventBus`) and `LiveHub` SSE bridge.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use opensecond_api::plugins::PluginLiveEvent;
 use opensecond_core::Clock;
@@ -43,6 +43,7 @@ pub struct KernelEventBus {
     sender: broadcast::Sender<KernelEvent>,
     live: LiveHub,
     clock: Arc<dyn Clock>,
+    versioner: Arc<OnceLock<crate::services::state_version::StateVersioner>>,
 }
 
 impl KernelEventBus {
@@ -54,17 +55,30 @@ impl KernelEventBus {
             sender,
             live,
             clock,
+            versioner: Arc::default(),
         }
+    }
+
+    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) bumped on
+    /// kernel and plugin events.
+    pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
+        drop(self.versioner.set(versioner));
     }
 
     /// Publishes a typed [`KernelEvent`] to in-process subscribers.
     pub fn publish_kernel(&self, event: KernelEvent) {
+        if let Some(versioner) = self.versioner.get() {
+            versioner.bump_global();
+        }
         drop(self.sender.send(event));
     }
 
     /// Publishes a plugin event both in-process and as an SSE `plugin_event` (and dedicated
     /// `onboarding_changed` SSE frame for onboarding plugin readiness events) on `/api/live`.
     pub fn publish_plugin_event(&self, event: PluginEvent) {
+        if let Some(versioner) = self.versioner.get() {
+            versioner.bump_global();
+        }
         if event.plugin_id == opensecond_plugin_onboarding::ONBOARDING_PLUGIN_ID
             && event.topic == opensecond_api::onboarding::ONBOARDING_CHANGED_EVENT
             && let Ok(changed) = serde_json::from_value::<

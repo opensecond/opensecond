@@ -104,6 +104,7 @@ pub mod session_envelope;
 pub mod settings_build;
 pub mod setup;
 pub mod state;
+pub mod state_version;
 pub mod suggested_replies;
 pub mod switches;
 pub mod talk;

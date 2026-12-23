@@ -88,6 +88,7 @@ struct Inner {
     clock: Arc<dyn CoreClock>,
     random: Arc<dyn RandomSource>,
     state: Mutex<ScreenState>,
+    versioner: std::sync::OnceLock<crate::services::state_version::StateVersioner>,
 }
 
 impl LiveScreenService {
@@ -111,6 +112,7 @@ impl LiveScreenService {
                     registry: TokenRegistry::with_default_policy(),
                     sessions: BTreeMap::new(),
                 }),
+                versioner: std::sync::OnceLock::new(),
             }),
         }
     }
@@ -135,7 +137,29 @@ impl LiveScreenService {
                     registry: TokenRegistry::with_default_policy(),
                     sessions: BTreeMap::new(),
                 }),
+                versioner: std::sync::OnceLock::new(),
             }),
+        }
+    }
+
+    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) bumped on
+    /// live-screen session mutations.
+    pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
+        drop(self.inner.versioner.set(versioner));
+    }
+
+    /// Whether any non-closed live-screen session currently exists.
+    #[must_use]
+    pub fn has_active_sessions(&self) -> bool {
+        self.lock()
+            .sessions
+            .values()
+            .any(|managed| managed.machine.sidecar_state() != SidecarState::Closed)
+    }
+
+    fn bump_version(&self) {
+        if let Some(versioner) = self.inner.versioner.get() {
+            versioner.bump_global();
         }
     }
 
@@ -354,6 +378,7 @@ impl LiveScreenService {
         {
             tracing::debug!(vm_id = %vm, %err, "cloud VM viewer sync skipped after session create");
         }
+        self.bump_version();
         Ok(response)
     }
 
@@ -376,6 +401,9 @@ impl LiveScreenService {
     }
 
     async fn sync_deltas(&self, deltas: Vec<(String, usize, usize)>) {
+        if !deltas.is_empty() {
+            self.bump_version();
+        }
         for (vm_id, before, after) in deltas {
             if let Err(err) = self
                 .inner
@@ -605,6 +633,7 @@ impl LiveScreenService {
             (res, deltas)
         };
         self.sync_deltas(deltas).await;
+        self.bump_version();
         Ok(response)
     }
 
@@ -719,6 +748,7 @@ impl LiveScreenService {
             (res, deltas)
         };
         self.sync_deltas(deltas).await;
+        self.bump_version();
         Ok(response)
     }
 
@@ -758,6 +788,7 @@ impl LiveScreenService {
             (res, deltas)
         };
         self.sync_deltas(deltas).await;
+        self.bump_version();
         Ok(response)
     }
 }

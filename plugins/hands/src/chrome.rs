@@ -1374,6 +1374,52 @@ impl ChromeService {
         })
     }
 
+    /// Fast in-memory fingerprint of dynamic Chrome fields (`chromeLatest`, `chromePairing`, and
+    /// live connection state), used to invalidate cached `/api/state` snapshots.
+    #[must_use]
+    pub fn state_fingerprint(&self) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let latest = self.latest();
+        latest.hash(&mut hasher);
+        let pairings = self.pairings();
+        pairings.len().hash(&mut hasher);
+        for pairing in &pairings {
+            pairing.code.as_str().hash(&mut hasher);
+            pairing.paired.hash(&mut hasher);
+            pairing
+                .device
+                .map(opensecond_api::ids::ChromeProfileId::get)
+                .hash(&mut hasher);
+            pairing.until.as_str().hash(&mut hasher);
+        }
+        let conns: Vec<(i64, Arc<Conn>)> = {
+            let book = self.book();
+            book.conns
+                .iter()
+                .map(|(&id, conn)| (id, Arc::clone(conn)))
+                .collect()
+        };
+        conns.len().hash(&mut hasher);
+        for (id, conn) in conns {
+            id.hash(&mut hasher);
+            let s = conn.state();
+            matches!(s.control, Control::Owner).hash(&mut hasher);
+            s.handoff.hash(&mut hasher);
+            s.paused.is_some().hash(&mut hasher);
+            s.surface.url.hash(&mut hasher);
+            s.surface.title.hash(&mut hasher);
+            s.surface.driver.hash(&mut hasher);
+            s.surface.task.hash(&mut hasher);
+            s.surface
+                .at
+                .map(Timestamp::as_millisecond)
+                .hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
     /// The links waiting to be opened, and the ones just used.
     #[must_use]
     pub fn pairings(&self) -> Vec<ChromePairing> {

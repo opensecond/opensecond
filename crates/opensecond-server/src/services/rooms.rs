@@ -84,18 +84,31 @@ impl From<RoomStoreError> for RoomDeleteError {
 #[derive(Clone, Debug)]
 pub struct RoomsEvents {
     sender: broadcast::Sender<RoomsEvent>,
+    versioner: Arc<OnceLock<crate::services::state_version::StateVersioner>>,
 }
 
 impl Default for RoomsEvents {
     fn default() -> Self {
         let (sender, _) = broadcast::channel(EVENTS_CAPACITY);
-        Self { sender }
+        Self {
+            sender,
+            versioner: Arc::default(),
+        }
     }
 }
 
 impl RoomsEvents {
+    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) bumped on
+    /// room-list changes.
+    pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
+        drop(self.versioner.set(versioner));
+    }
+
     /// Emits a room-list change event to all connected SSE subscribers.
     pub fn send(&self, event: RoomsEvent) {
+        if let Some(versioner) = self.versioner.get() {
+            versioner.bump_room_and_global(RoomId::new(event.room.get()));
+        }
         drop(self.sender.send(event));
     }
 

@@ -1,6 +1,8 @@
 //! `GET /api/state?room=`: everything the app shows for a room, with an `ETag`.
 
-use axum::body::Body;
+use std::sync::Arc;
+
+use axum::body::{Body, Bytes};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -13,7 +15,11 @@ use opensecond_core::{ETag, RoomId};
 use crate::app::AppState;
 use crate::error::ApiError;
 use crate::extract::{RoomParam, Viewer};
-use crate::services::state::slim;
+use crate::services::state::{StateError, slim};
+use crate::services::state_version::{BuiltState, CacheLookup, FlightTicket, StateShape};
+
+/// Every `/api/state` response must be revalidated so version bumps take effect immediately.
+const CACHE_CONTROL: &str = "private, no-cache";
 
 /// Whether a request asks for the slim state.
 #[derive(Debug, Default, serde::Deserialize)]
@@ -78,37 +84,90 @@ pub(super) async fn state(
     shape: Result<Query<Shape>, QueryRejection>,
     request: HeaderMap,
 ) -> Result<Response, ApiError> {
+    let versioner = app.state().versioner();
+    let db_version = versioner.db_version().await.map_err(StateError::from)?;
+    let global = versioner.global_epoch();
+    let room = app
+        .state()
+        .resolve_cached(asked, global, db_version)
+        .await?;
     if let Some(looking) = looking_at(&request) {
-        app.presence()
-            .looking(app.state().resolve(Some(looking)).await?);
+        let looked = if looking == RoomId::MAIN {
+            RoomId::MAIN
+        } else if Some(looking) == asked {
+            room
+        } else {
+            app.state()
+                .resolve_cached(Some(looking), global, db_version)
+                .await?
+        };
+        app.presence().looking(looked);
     }
-    let room = app.state().resolve(asked).await?;
+
     let is_slim = shape.is_ok_and(|Query(shape)| shape.is_slim());
+    let state_shape = StateShape {
+        room,
+        authed: viewer.is_some(),
+        is_slim,
+    };
+    let pre_stamp = app.state().stamp_with_db(state_shape, db_version).await;
+    let if_none_match = request
+        .get(headers::IF_NONE_MATCH)
+        .and_then(|held| held.to_str().ok());
+
+    match versioner.check_cached(state_shape, pre_stamp, if_none_match) {
+        CacheLookup::NotModified(tag) => return not_modified(&tag),
+        CacheLookup::FreshBody(built) => return respond_with(&built, if_none_match),
+        CacheLookup::Miss => {}
+    }
+
+    let leader = match versioner.enter_flight(state_shape, pre_stamp) {
+        FlightTicket::Leader(leader) => Some(leader),
+        FlightTicket::Follower(rx) => {
+            if let Some(built) = versioner.wait_flight(rx).await {
+                return respond_with(&built, if_none_match);
+            }
+            None
+        }
+    };
+
     let mut state = app.state().state_for_shape(room, viewer, is_slim).await?;
     if is_slim {
         slim(&mut state);
     }
-    let body = serde_json::to_vec(&state).map_err(ApiError::Encode)?;
+    let body = Bytes::from(serde_json::to_vec(&state).map_err(ApiError::Encode)?);
     let tag = ETag::of(&body);
-    let tag_header = HeaderValue::from_str(tag.as_str()).map_err(|_| ApiError::Internal)?;
-
-    let unchanged = request
-        .get(headers::IF_NONE_MATCH)
-        .and_then(|held| held.to_str().ok())
-        .is_some_and(|held| tag.matches_if_none_match(held));
-    let mut response = if unchanged {
-        Response::builder()
-            .status(StatusCode::NOT_MODIFIED)
-            .body(Body::empty())
-    } else {
-        Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(body))
+    let built = Arc::new(BuiltState { etag: tag, body });
+    let post_stamp = app.state().current_stamp(state_shape).await?;
+    versioner.store_if_unchanged(state_shape, pre_stamp, post_stamp, Arc::clone(&built));
+    if let Some(leader) = leader {
+        leader.finish(Arc::clone(&built));
     }
-    .map_err(|_| ApiError::Internal)?;
-    response.headers_mut().insert(header::ETAG, tag_header);
-    Ok(response)
+    respond_with(&built, if_none_match)
+}
+
+fn respond_with(built: &BuiltState, if_none_match: Option<&str>) -> Result<Response, ApiError> {
+    if if_none_match.is_some_and(|held| built.etag.matches_if_none_match(held)) {
+        return not_modified(&built.etag);
+    }
+    let tag_header = HeaderValue::from_str(built.etag.as_str()).map_err(|_| ApiError::Internal)?;
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CACHE_CONTROL, CACHE_CONTROL)
+        .header(header::ETAG, tag_header)
+        .body(Body::from(built.body.clone()))
+        .map_err(|_| ApiError::Internal)
+}
+
+fn not_modified(tag: &ETag) -> Result<Response, ApiError> {
+    let tag_header = HeaderValue::from_str(tag.as_str()).map_err(|_| ApiError::Internal)?;
+    Response::builder()
+        .status(StatusCode::NOT_MODIFIED)
+        .header(header::CACHE_CONTROL, CACHE_CONTROL)
+        .header(header::ETAG, tag_header)
+        .body(Body::empty())
+        .map_err(|_| ApiError::Internal)
 }
 
 /// The room the [`headers::LOOKING`] header names (or its pre-rename spelling), when it names

@@ -696,6 +696,7 @@ impl Drop for QueueGuard {
         {
             entry.queue.remove(pos);
             entry.notify.notify_waiters();
+            self.service.inner.live.notify_room_changed(self.room);
         }
     }
 }
@@ -2586,12 +2587,13 @@ impl TalkService {
     /// Stops any active or queued turn on `room` and clears its in-memory turn, live, session,
     /// router, and browser lease state before channel deletion.
     pub async fn stop_room(&self, room: RoomId) {
-        let active_notify = {
+        let (drained_queue, active_notify) = {
             let mut all = self.turns();
-            all.get_mut(&room).and_then(|entry| {
+            all.get_mut(&room).map_or((false, None), |entry| {
                 if let Some(running) = &entry.running {
                     running.cancel();
                 }
+                let drained = !entry.queue.is_empty();
                 for queued in entry.queue.drain(..) {
                     queued.cancel.cancel();
                 }
@@ -2600,9 +2602,12 @@ impl TalkService {
                 entry.replies.clear();
                 entry.blocks.clear();
                 entry.notify.notify_waiters();
-                entry.active.then(|| Arc::clone(&entry.notify))
+                (drained, entry.active.then(|| Arc::clone(&entry.notify)))
             })
         };
+        if drained_queue {
+            self.inner.live.notify_room_changed(room);
+        }
         if let Some(notify) = active_notify {
             let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
             loop {

@@ -5,7 +5,7 @@
 //! deltas, thinking chunks, step updates, committed chat messages, and turn endings).
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use opensecond_api::chat::ChatMessage;
 use opensecond_api::ids::MessageId as ApiMessageId;
@@ -136,7 +136,7 @@ impl RoomLive {
         lane: Option<&str>,
         change: impl FnOnce(&mut Live, Option<&Live>) -> bool,
         event: impl FnOnce(&Live, u64, u64) -> RoomStreamEvent,
-    ) {
+    ) -> bool {
         let changed = match lane {
             None => {
                 let own_turn = self.turn;
@@ -168,11 +168,11 @@ impl RoomLive {
                 // A lane's value lives from its start to its end; a late step after its end is
                 // dropped rather than starting a turn nobody will end.
                 let Some(current) = self.lanes.get_mut(agent) else {
-                    return;
+                    return false;
                 };
                 let mut live = current.clone();
                 if !change(&mut live, Some(current)) {
-                    return;
+                    return false;
                 }
                 current.clone_from(&live);
                 Some(live)
@@ -182,6 +182,9 @@ impl RoomLive {
             self.seq += 1;
             let turn = live.turn.unwrap_or(self.turn);
             self.send(event(&live, turn, self.seq), lane.is_some());
+            true
+        } else {
+            false
         }
     }
 }
@@ -193,6 +196,7 @@ pub struct LiveHub {
     plugin_events: broadcast::Sender<PluginLiveEvent>,
     onboarding_events: broadcast::Sender<OnboardingChangedEvent>,
     provisioning_events: broadcast::Sender<ProvisionProgressEvent>,
+    versioner: Arc<OnceLock<crate::services::state_version::StateVersioner>>,
 }
 
 impl Default for LiveHub {
@@ -205,63 +209,68 @@ impl Default for LiveHub {
             plugin_events,
             onboarding_events,
             provisioning_events,
+            versioner: Arc::default(),
         }
     }
 }
 
 impl LiveHub {
-    /// Sets `room`'s live value; subscribers hear of it only if it changed.
-    pub fn set(&self, room: RoomId, live: Option<Live>) {
-        let mut rooms = self.channels();
-        let entry = rooms.entry(room).or_default();
-        let mut ending = None;
-        let mut changed = false;
-        entry.watch.send_if_modified(|current| {
-            if *current == live {
-                return false;
-            }
-            ending = current.take();
-            current.clone_from(&live);
-            changed = true;
-            true
-        });
-        if !changed {
-            return;
-        }
-        entry.seq += 1;
-        let seq = entry.seq;
-        if live.is_some() {
-            entry.ended = false;
-            let event = entry.snapshot(seq, live);
-            entry.send(event, false);
-        } else if !entry.ended {
-            entry.ended = true;
-            let (agent_id, agent_name) = attribution(ending.as_ref());
-            entry.send(
-                RoomStreamEvent::TurnEnd(LiveTurnEnd {
-                    turn: entry.turn,
-                    seq,
-                    reason: TurnEndReason::Idle,
-                    message_id: None,
-                    agent_id,
-                    agent_name,
-                }),
-                false,
-            );
+    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) that this
+    /// hub bumps on every live state mutation.
+    pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
+        drop(self.versioner.set(versioner));
+    }
+
+    /// Marks `room`'s room-local state as changed (used for queue mutations without SSE frames).
+    pub(crate) fn notify_room_changed(&self, room: RoomId) {
+        self.bump_room(room);
+    }
+
+    fn bump_room(&self, room: RoomId) {
+        if let Some(versioner) = self.versioner.get() {
+            versioner.bump_room(room);
         }
     }
 
-    /// Drops `room`'s live state entry after notifying any connected subscribers that it is idle.
-    pub fn forget_room(&self, room: RoomId) {
-        let mut rooms = self.channels();
-        if let Some(entry) = rooms.remove(&room) {
+    fn bump_room_and_global(&self, room: RoomId) {
+        if let Some(versioner) = self.versioner.get() {
+            versioner.bump_room_and_global(room);
+        }
+    }
+
+    fn bump_global(&self) {
+        if let Some(versioner) = self.versioner.get() {
+            versioner.bump_global();
+        }
+    }
+
+    /// Sets `room`'s live value; subscribers hear of it only if it changed.
+    pub fn set(&self, room: RoomId, live: Option<Live>) {
+        {
+            let mut rooms = self.channels();
+            let entry = rooms.entry(room).or_default();
             let mut ending = None;
+            let mut changed = false;
             entry.watch.send_if_modified(|current| {
+                if *current == live {
+                    return false;
+                }
                 ending = current.take();
-                ending.is_some()
+                current.clone_from(&live);
+                changed = true;
+                true
             });
-            if !entry.ended {
-                let seq = entry.seq + 1;
+            if !changed {
+                return;
+            }
+            entry.seq += 1;
+            let seq = entry.seq;
+            if live.is_some() {
+                entry.ended = false;
+                let event = entry.snapshot(seq, live);
+                entry.send(event, false);
+            } else if !entry.ended {
+                entry.ended = true;
                 let (agent_id, agent_name) = attribution(ending.as_ref());
                 entry.send(
                     RoomStreamEvent::TurnEnd(LiveTurnEnd {
@@ -276,28 +285,69 @@ impl LiveHub {
                 );
             }
         }
+        self.bump_room_and_global(room);
+    }
+
+    /// Drops `room`'s live state entry after notifying any connected subscribers that it is idle.
+    pub fn forget_room(&self, room: RoomId) {
+        let removed = {
+            let mut rooms = self.channels();
+            if let Some(entry) = rooms.remove(&room) {
+                let mut ending = None;
+                entry.watch.send_if_modified(|current| {
+                    ending = current.take();
+                    ending.is_some()
+                });
+                if !entry.ended {
+                    let seq = entry.seq + 1;
+                    let (agent_id, agent_name) = attribution(ending.as_ref());
+                    entry.send(
+                        RoomStreamEvent::TurnEnd(LiveTurnEnd {
+                            turn: entry.turn,
+                            seq,
+                            reason: TurnEndReason::Idle,
+                            message_id: None,
+                            agent_id,
+                            agent_name,
+                        }),
+                        false,
+                    );
+                }
+                true
+            } else {
+                false
+            }
+        };
+        if removed {
+            self.bump_room_and_global(room);
+        }
     }
 
     /// Changes `room`'s live value with `change` (starting from an empty one when nothing
     /// runs); subscribers hear of it only if it changed.
     pub fn update(&self, room: RoomId, change: impl FnOnce(&mut Live)) {
-        let mut rooms = self.channels();
-        let entry = rooms.entry(room).or_default();
-        let lanes = entry.lanes();
-        entry.edit(
-            None,
-            |live, current| {
-                change(live);
-                current != Some(live)
-            },
-            |live, _, seq| {
-                RoomStreamEvent::Snapshot(Box::new(LiveSnapshot {
-                    seq,
-                    live: Some(live.clone()),
-                    lanes,
-                }))
-            },
-        );
+        let changed = {
+            let mut rooms = self.channels();
+            let entry = rooms.entry(room).or_default();
+            let lanes = entry.lanes();
+            entry.edit(
+                None,
+                |live, current| {
+                    change(live);
+                    current != Some(live)
+                },
+                |live, _, seq| {
+                    RoomStreamEvent::Snapshot(Box::new(LiveSnapshot {
+                        seq,
+                        live: Some(live.clone()),
+                        lanes,
+                    }))
+                },
+            )
+        };
+        if changed {
+            self.bump_room_and_global(room);
+        }
     }
 
     /// Marks the start of a new turn in `room`, returning its monotonic turn id.
@@ -316,26 +366,30 @@ impl LiveHub {
         doing: Option<String>,
         agent: Option<&LiveAgent>,
     ) -> u64 {
-        let mut rooms = self.channels();
-        let entry = rooms.entry(room).or_default();
-        let turn = entry.next_turn();
-        entry.turn = turn;
-        entry.seq += 1;
-        entry.ended = false;
-        let seq = entry.seq;
-        let mut live = Live {
-            doing,
-            started_at: Some(started_at),
-            turn: Some(turn),
-            ..Live::default()
+        let turn = {
+            let mut rooms = self.channels();
+            let entry = rooms.entry(room).or_default();
+            let turn = entry.next_turn();
+            entry.turn = turn;
+            entry.seq += 1;
+            entry.ended = false;
+            let seq = entry.seq;
+            let mut live = Live {
+                doing,
+                started_at: Some(started_at),
+                turn: Some(turn),
+                ..Live::default()
+            };
+            if let Some(agent) = agent {
+                agent.stamp(&mut live);
+                entry.own_agent = Some(agent.clone());
+            }
+            entry.watch.send_replace(Some(live.clone()));
+            let event = entry.snapshot(seq, Some(live));
+            entry.send(event, false);
+            turn
         };
-        if let Some(agent) = agent {
-            agent.stamp(&mut live);
-            entry.own_agent = Some(agent.clone());
-        }
-        entry.watch.send_replace(Some(live.clone()));
-        let event = entry.snapshot(seq, Some(live));
-        entry.send(event, false);
+        self.bump_room_and_global(room);
         turn
     }
 
@@ -350,22 +404,26 @@ impl LiveHub {
         started_at: ApiTimestamp,
         doing: Option<String>,
     ) -> u64 {
-        let mut rooms = self.channels();
-        let entry = rooms.entry(room).or_default();
-        let turn = entry.next_turn();
-        entry.seq += 1;
-        let seq = entry.seq;
-        let mut live = Live {
-            doing,
-            started_at: Some(started_at),
-            turn: Some(turn),
-            ..Live::default()
+        let turn = {
+            let mut rooms = self.channels();
+            let entry = rooms.entry(room).or_default();
+            let turn = entry.next_turn();
+            entry.seq += 1;
+            let seq = entry.seq;
+            let mut live = Live {
+                doing,
+                started_at: Some(started_at),
+                turn: Some(turn),
+                ..Live::default()
+            };
+            agent.stamp(&mut live);
+            entry.lanes.insert(agent.id.clone(), live);
+            let own = entry.watch.borrow().clone();
+            let event = entry.snapshot(seq, own);
+            entry.send(event, true);
+            turn
         };
-        agent.stamp(&mut live);
-        entry.lanes.insert(agent.id.clone(), live);
-        let own = entry.watch.borrow().clone();
-        let event = entry.snapshot(seq, own);
-        entry.send(event, true);
+        self.bump_room_and_global(room);
         turn
     }
 
@@ -379,28 +437,31 @@ impl LiveHub {
         reason: TurnEndReason,
         message_id: Option<ApiMessageId>,
     ) {
-        let mut rooms = self.channels();
-        let Some(entry) = rooms.get_mut(&room) else {
-            return;
-        };
-        if entry.lanes.get(agent).and_then(|live| live.turn) != Some(turn_id) {
-            return;
+        {
+            let mut rooms = self.channels();
+            let Some(entry) = rooms.get_mut(&room) else {
+                return;
+            };
+            if entry.lanes.get(agent).and_then(|live| live.turn) != Some(turn_id) {
+                return;
+            }
+            let ended = entry.lanes.remove(agent);
+            entry.seq += 1;
+            let seq = entry.seq;
+            let (agent_id, agent_name) = attribution(ended.as_ref());
+            entry.send(
+                RoomStreamEvent::TurnEnd(LiveTurnEnd {
+                    turn: turn_id,
+                    seq,
+                    reason,
+                    message_id,
+                    agent_id,
+                    agent_name,
+                }),
+                true,
+            );
         }
-        let ended = entry.lanes.remove(agent);
-        entry.seq += 1;
-        let seq = entry.seq;
-        let (agent_id, agent_name) = attribution(ended.as_ref());
-        entry.send(
-            RoomStreamEvent::TurnEnd(LiveTurnEnd {
-                turn: turn_id,
-                seq,
-                reason,
-                message_id,
-                agent_id,
-                agent_name,
-            }),
-            true,
-        );
+        self.bump_room_and_global(room);
     }
 
     /// Appends or resets live reply text for `room`'s active turn.
@@ -500,7 +561,7 @@ impl LiveHub {
 
     /// Updates the `doing` status line of the turn on `lane` (none: the room's own).
     pub fn push_doing_in(&self, room: RoomId, lane: Option<&str>, doing: String) {
-        self.edit(
+        let changed = self.edit(
             room,
             lane,
             |live, _| {
@@ -512,6 +573,9 @@ impl LiveHub {
             },
             step_event,
         );
+        if changed {
+            self.bump_room_and_global(room);
+        }
     }
 
     /// Updates `room`'s step trail, grouped summaries, and `doing` status line as one change.
@@ -535,11 +599,15 @@ impl LiveHub {
         steps: &[LiveStep],
         groups: &[LiveActivityGroup],
     ) {
-        self.edit(
+        let mut doing_changed = false;
+        let changed = self.edit(
             room,
             lane,
             |live, current| {
                 if let Some(doing) = doing {
+                    if live.doing.as_deref() != Some(doing.as_str()) {
+                        doing_changed = true;
+                    }
                     live.doing = Some(doing);
                 }
                 if live.steps != steps {
@@ -552,6 +620,9 @@ impl LiveHub {
             },
             step_event,
         );
+        if changed && doing_changed {
+            self.bump_global();
+        }
     }
 
     /// Replaces `room`'s live turn checklist and emits an `event: plan` frame for v3 streams.
@@ -624,27 +695,33 @@ impl LiveHub {
     /// Pushes a committed chat message immediately to v2 room stream subscribers; when `turn`
     /// is a running turn (the room's own or a lane's), the event names that turn's Agent.
     pub fn push_message(&self, room: RoomId, turn: Option<u64>, message: ChatMessage) {
-        let rooms = self.channels();
-        if let Some(entry) = rooms.get(&room) {
-            let (agent_id, agent_name) = turn.map_or((None, None), |turn| entry.agent_of(turn));
-            entry.send(
-                RoomStreamEvent::Message(Box::new(LiveMessageEvent {
-                    turn,
-                    message,
-                    agent_id,
-                    agent_name,
-                })),
-                false,
-            );
+        {
+            let rooms = self.channels();
+            if let Some(entry) = rooms.get(&room) {
+                let (agent_id, agent_name) = turn.map_or((None, None), |turn| entry.agent_of(turn));
+                entry.send(
+                    RoomStreamEvent::Message(Box::new(LiveMessageEvent {
+                        turn,
+                        message,
+                        agent_id,
+                        agent_name,
+                    })),
+                    false,
+                );
+            }
         }
+        self.bump_room_and_global(room);
     }
 
     /// Pushes `room`'s queued messages, whole, to v2 room stream subscribers after a change.
     pub fn push_queue(&self, room: RoomId, queued: Vec<opensecond_api::talk::QueuedMessage>) {
-        let rooms = self.channels();
-        if let Some(entry) = rooms.get(&room) {
-            entry.send(RoomStreamEvent::Queue(LiveQueueEvent { queued }), false);
+        {
+            let rooms = self.channels();
+            if let Some(entry) = rooms.get(&room) {
+                entry.send(RoomStreamEvent::Queue(LiveQueueEvent { queued }), false);
+            }
         }
+        self.bump_room(room);
     }
 
     /// Updates `live.context` on an active turn without starting a turn or emitting a v2 snapshot.
@@ -656,20 +733,28 @@ impl LiveHub {
         room: RoomId,
         context: Option<opensecond_api::room_context::RoomContextUsage>,
     ) {
-        let rooms = self.channels();
-        let Some(entry) = rooms.get(&room) else {
-            return;
-        };
-        entry.watch.send_if_modified(|current| {
-            let Some(live) = current.as_mut() else {
-                return false;
+        let changed = {
+            let rooms = self.channels();
+            let Some(entry) = rooms.get(&room) else {
+                return;
             };
-            if live.context == context {
-                return false;
-            }
-            live.context = context;
-            true
-        });
+            let mut updated = false;
+            entry.watch.send_if_modified(|current| {
+                let Some(live) = current.as_mut() else {
+                    return false;
+                };
+                if live.context == context {
+                    return false;
+                }
+                live.context = context;
+                updated = true;
+                true
+            });
+            updated
+        };
+        if changed {
+            self.bump_room(room);
+        }
     }
 
     /// Marks the active turn as finished, clearing `now(room)` and broadcasting `turn_end`.
@@ -681,37 +766,47 @@ impl LiveHub {
         reason: TurnEndReason,
         message_id: Option<ApiMessageId>,
     ) {
-        let mut rooms = self.channels();
-        let entry = rooms.entry(room).or_default();
-        if let Some(tid) = turn_id
-            && entry.turn != tid
-        {
-            return;
-        }
-        let mut ending = None;
-        entry.watch.send_if_modified(|current| {
-            if current.is_none() {
-                return false;
+        let changed = {
+            let mut rooms = self.channels();
+            let entry = rooms.entry(room).or_default();
+            if let Some(tid) = turn_id
+                && entry.turn != tid
+            {
+                return;
             }
-            ending = current.take();
-            true
-        });
-        if !entry.ended {
-            entry.ended = true;
-            entry.seq += 1;
-            let seq = entry.seq;
-            let (agent_id, agent_name) = attribution(ending.as_ref());
-            entry.send(
-                RoomStreamEvent::TurnEnd(LiveTurnEnd {
-                    turn: turn_id.unwrap_or(entry.turn),
-                    seq,
-                    reason,
-                    message_id,
-                    agent_id,
-                    agent_name,
-                }),
-                false,
-            );
+            let mut ending = None;
+            let mut cleared = false;
+            entry.watch.send_if_modified(|current| {
+                if current.is_none() {
+                    return false;
+                }
+                ending = current.take();
+                cleared = true;
+                true
+            });
+            let mut transitioned = cleared;
+            if !entry.ended {
+                entry.ended = true;
+                transitioned = true;
+                entry.seq += 1;
+                let seq = entry.seq;
+                let (agent_id, agent_name) = attribution(ending.as_ref());
+                entry.send(
+                    RoomStreamEvent::TurnEnd(LiveTurnEnd {
+                        turn: turn_id.unwrap_or(entry.turn),
+                        seq,
+                        reason,
+                        message_id,
+                        agent_id,
+                        agent_name,
+                    }),
+                    false,
+                );
+            }
+            transitioned
+        };
+        if changed {
+            self.bump_room_and_global(room);
         }
     }
 
@@ -754,6 +849,7 @@ impl LiveHub {
 
     /// Broadcasts a namespaced `plugin_event` SSE frame to active `/api/live` subscribers.
     pub fn publish_plugin_event(&self, event: PluginLiveEvent) {
+        self.bump_global();
         drop(self.plugin_events.send(event));
     }
 
@@ -765,6 +861,7 @@ impl LiveHub {
 
     /// Broadcasts a dedicated `onboarding_changed` SSE frame to active `/api/live` subscribers.
     pub fn publish_onboarding_changed(&self, event: OnboardingChangedEvent) {
+        self.bump_global();
         drop(self.onboarding_events.send(event));
     }
 
@@ -776,6 +873,7 @@ impl LiveHub {
 
     /// Broadcasts a dedicated `provision` SSE frame to active `/api/live` subscribers.
     pub fn publish_provisioning_progress(&self, event: ProvisionProgressEvent) {
+        self.bump_global();
         drop(self.provisioning_events.send(event));
     }
 
@@ -791,10 +889,16 @@ impl LiveHub {
         lane: Option<&str>,
         change: impl FnOnce(&mut Live, Option<&Live>) -> bool,
         event: impl FnOnce(&Live, u64, u64) -> RoomStreamEvent,
-    ) {
-        let mut rooms = self.channels();
-        let entry = rooms.entry(room).or_default();
-        entry.edit(lane, change, event);
+    ) -> bool {
+        let changed = {
+            let mut rooms = self.channels();
+            let entry = rooms.entry(room).or_default();
+            entry.edit(lane, change, event)
+        };
+        if changed {
+            self.bump_room(room);
+        }
+        changed
     }
 
     fn channels(&self) -> MutexGuard<'_, HashMap<RoomId, RoomLive>> {

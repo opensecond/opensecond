@@ -102,6 +102,7 @@ mod settings;
 mod settings_build;
 mod settings_pages;
 mod setup_route;
+mod state_etag_versioner;
 mod state_route;
 mod talk_routes;
 mod theme_route;
