@@ -15,6 +15,7 @@ import type {
   TaskLiveEvent,
   TaskPage,
   ThreadAssigneeKind,
+  ThreadDetail,
   ThreadSummary,
 } from "@/api/types.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
@@ -756,4 +757,59 @@ export function synthesizeActiveThread(
     };
   }
   return null;
+}
+
+/** Projects a canonical `ThreadDetail` payload onto the legacy `TaskPage` shape during the compat window. */
+export function threadDetailToTaskPage(d: ThreadDetail): TaskPage | null {
+  const w = d?.work;
+  if (!w) return null;
+  const x = d.execution;
+  return {
+    ...w,
+    id: w.taskId,
+    title: d.title,
+    body: w.brief ?? null,
+    status: w.taskStatus,
+    priority: w.priority ?? 0,
+    pid: w.project ?? null,
+    project: null,
+    today: !!w.today,
+    updated: d.updatedAt,
+    spaceId: d.spaceId,
+    threadRoom: d.id,
+    channelId: d.channelId,
+    artifacts: d.artifacts ?? [],
+    links: d.links ?? [],
+    runs: d.runs ?? [],
+    history: d.history ?? [],
+    fullPlan: d.plan ?? undefined,
+    subtasks: [],
+    live: x
+      ? {
+          state: d.threadState,
+          alarm: false,
+          doing: x.doing ?? null,
+          runner: x.runner ?? null,
+          since: x.since ?? null,
+          run: x.machine
+            ? {
+                machine: x.machine,
+                place: x.place ?? null,
+                thread: x.sessionId ?? d.handle,
+                worker: !!x.worker,
+                session: x.sessionId ?? null,
+              }
+            : null,
+          workState: d.workState ?? null,
+          threadState: d.threadState,
+          threadGroup: d.threadGroup,
+          surface: d.surface,
+          drawerLead: d.drawerLead ?? null,
+          statusLabel: d.statusLabel,
+          statusSummary: d.statusSummary,
+          threadStatus: d.status,
+          executionActivity: d.activity,
+        }
+      : null,
+  };
 }

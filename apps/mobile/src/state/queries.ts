@@ -212,12 +212,27 @@ export function useRoomOpenRefresh(
   }, [client, ready, focused, room, stale, watermark]);
 }
 
+/** Fetches a task page via canonical `GET /api/threads/task:{id}`, falling back to `GET /api/tasks/{id}` on older servers. */
+export async function fetchTaskPage(
+  id: number,
+  signal?: AbortSignal,
+  client: Pick<typeof api, "threads" | "tasks"> = api,
+): Promise<TaskPage> {
+  try {
+    const detail = await client.threads.get(`task:${id}`, signal);
+    return threadDetailToTaskPage(detail);
+  } catch (err) {
+    if (!isUnsupportedThreadRoute(err)) throw err;
+    return client.tasks.get(id, signal);
+  }
+}
+
 /** One task's page; skipped while `id` is nullish, and a live one asks again every 4 s. */
 export function useTask(id: number | null | undefined, live = false) {
   return useQuery({
     queryKey: queryKeys.task(id ?? -1),
     enabled: id != null,
-    queryFn: ({ signal }) => api.tasks.get(id!, signal),
+    queryFn: ({ signal }) => fetchTaskPage(id!, signal),
     refetchInterval: live && id != null ? 4_000 : false,
   });
 }
@@ -236,28 +251,38 @@ export function useThreads(query: ThreadListQuery = {}, enabled = true) {
   });
 }
 
-/** Fetches a canonical unified Thread via `GET /api/threads/{roomId}`, falling back to `GET /api/tasks/{taskId}` on older servers. */
+/** Fetches a canonical unified Thread via `GET /api/threads/{roomId|task:<taskId>}`, falling back to `GET /api/tasks/{taskId}` on older servers. */
+export async function fetchThreadDetail(
+  roomId: number | null | undefined,
+  taskId: number | null | undefined,
+  signal?: AbortSignal,
+  client: Pick<typeof api, "threads" | "tasks"> = api,
+): Promise<ThreadQueryResult> {
+  const ref = roomId ?? (taskId != null ? `task:${taskId}` : null);
+  if (ref != null) {
+    try {
+      const detail = await client.threads.get(ref, signal);
+      return { detail, taskPage: threadDetailToTaskPage(detail) };
+    } catch (err) {
+      if (!isUnsupportedThreadRoute(err) || taskId == null) throw err;
+    }
+  }
+  if (taskId != null) {
+    const taskPage = await client.tasks.get(taskId, signal);
+    return { detail: null, taskPage };
+  }
+  return { detail: null, taskPage: undefined };
+}
+
+/** Fetches a canonical unified Thread via `GET /api/threads/{roomId|task:<taskId>}`, falling back to `GET /api/tasks/{taskId}` on older servers. */
 export function useThread(roomId: number | null | undefined, taskId: number | null | undefined, live = false) {
-  const keyId = roomId ?? (taskId != null ? `task:${taskId}` : -1);
+  const ref = roomId ?? (taskId != null ? `task:${taskId}` : null);
+  const keyId = ref ?? -1;
   return useQuery<ThreadQueryResult>({
     queryKey: queryKeys.thread(keyId),
-    enabled: roomId != null || taskId != null,
-    queryFn: async ({ signal }): Promise<ThreadQueryResult> => {
-      if (roomId != null) {
-        try {
-          const detail = await api.threads.get(roomId, signal);
-          return { detail, taskPage: threadDetailToTaskPage(detail) };
-        } catch (err) {
-          if (!isUnsupportedThreadRoute(err) || taskId == null) throw err;
-        }
-      }
-      if (taskId != null) {
-        const taskPage = await api.tasks.get(taskId, signal);
-        return { detail: null, taskPage };
-      }
-      return { detail: null, taskPage: undefined };
-    },
-    refetchInterval: live && (roomId != null || taskId != null) ? 4_000 : false,
+    enabled: ref != null,
+    queryFn: ({ signal }): Promise<ThreadQueryResult> => fetchThreadDetail(roomId, taskId, signal),
+    refetchInterval: live && ref != null ? 4_000 : false,
   });
 }
 
@@ -1502,23 +1527,27 @@ export function useMoveSession() {
       await Promise.all([
         client.invalidateQueries({ queryKey: queryKeys.allStates }),
         client.invalidateQueries({ queryKey: queryKeys.allTasks }),
+        client.invalidateQueries({ queryKey: queryKeys.allThreads }),
       ]);
     },
   });
 }
 
 /**
- * Renames a task from its page. Settled, the states and every task page are fetched again, so the list and the page say
- * the new title.
+ * Renames a task from its page. Settled, the states, task pages, and canonical threads are fetched again, so the list
+ * and the page say the new title.
  */
 export function useRenameTask() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ task, title }: { task: number; title: string }) => api.tasks.rename(task, title),
-    onSettled: async () => {
+    mutationFn: ({ task, room, title }: { task: number; room?: number | null; title: string }) => api.tasks.rename(task, title, room),
+    onSettled: async (_data, _err, vars) => {
       await Promise.all([
         client.invalidateQueries({ queryKey: queryKeys.allStates }),
         client.invalidateQueries({ queryKey: queryKeys.allTasks }),
+        client.invalidateQueries({ queryKey: queryKeys.allThreads }),
+        client.invalidateQueries({ queryKey: queryKeys.thread(`task:${vars.task}`) }),
+        ...(vars.room != null ? [client.invalidateQueries({ queryKey: queryKeys.thread(vars.room) })] : []),
       ]);
     },
   });
@@ -1707,6 +1736,8 @@ export function useRoomLive(room: number) {
           onTaskLive: (event) => {
             refresh();
             inBackground(client.invalidateQueries({ queryKey: queryKeys.task(event.taskId) }), "queries: invalidateTask");
+            inBackground(client.invalidateQueries({ queryKey: queryKeys.thread(`task:${event.taskId}`) }), "queries: invalidateTaskThread");
+            inBackground(client.invalidateQueries({ queryKey: queryKeys.thread(room) }), "queries: invalidateRoomThread");
           },
         },
       ),

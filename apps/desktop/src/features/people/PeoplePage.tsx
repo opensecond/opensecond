@@ -1,9 +1,18 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { Fact, Issue } from "@/api/types.ts";
+import type { Fact, ThreadSummary } from "@/api/types.ts";
 import { CastTile, EmptyState, Icon, Input, Textarea, useToast } from "@/design-system/index.ts";
 import { WarmButton, WarmLabel, WarmPage, WarmSearchField, WarmSwitch } from "@/design-system/warm/Warm.tsx";
 import { W3_DEMO_MAYA, W3_DEMO_PEOPLE, W3_DEMO_PEOPLE_COUNT } from "@/features/goals/w3Demo.ts";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
+import { tryThreadRoute } from "@/features/chat/sidebar/sendToThread.ts";
+
+interface RelatedThreadLink {
+  key: string;
+  title: string;
+  taskId?: number;
+  threadRoomId?: number;
+  channelId?: number;
+}
 import { WorkHeader } from "@/features/goals/WorkHeader.tsx";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { PREVIEW_FACTS } from "@/features/phase4PreviewData.ts";
@@ -40,7 +49,7 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
   const [loadingFacts, setLoadingFacts] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(initialPersonId ?? null);
-  const [relatedTasks, setRelatedTasks] = useState<Issue[]>([]);
+  const [relatedTasks, setRelatedTasks] = useState<RelatedThreadLink[]>([]);
   const [loadingTasks, setLoadingTasks] = useState(false);
   const [editingNote, setEditingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState("");
@@ -97,21 +106,55 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
     const firstWord = selected.title.trim().split(/\s+/)[0] ?? selected.title;
     const client = store.getState().getClient();
     if (!client || connectionMode === "preview") {
-      const localMatches = (state?.issues ?? []).filter(
-        (t) =>
-          t.title.toLowerCase().includes(firstWord.toLowerCase()) ||
-          (t.project ?? "").toLowerCase() === (selected.project ?? "").toLowerCase(),
-      );
+      const localMatches = (state?.issues ?? [])
+        .filter(
+          (t) =>
+            t.title.toLowerCase().includes(firstWord.toLowerCase()) ||
+            (t.project ?? "").toLowerCase() === (selected.project ?? "").toLowerCase(),
+        )
+        .map((t): RelatedThreadLink => ({
+          key: `task:${t.id}`,
+          title: t.title,
+          taskId: t.id,
+          ...(t.threadRoom != null ? { threadRoomId: t.threadRoom } : {}),
+          ...(t.channelId != null ? { channelId: t.channelId } : {}),
+        }));
       setRelatedTasks(localMatches);
-      return;
+      return undefined;
     }
 
+    let cancelled = false;
     setLoadingTasks(true);
-    client
-      .listTasks({ q: firstWord, limit: 20 })
-      .then(setRelatedTasks)
-      .catch(() => setRelatedTasks([]))
-      .finally(() => setLoadingTasks(false));
+    tryThreadRoute(
+      "list",
+      client.listThreads &&
+        (() =>
+          client.listThreads({ q: firstWord, limit: 20 }).then((page) =>
+            (Array.isArray(page?.threads) ? page.threads : []).map((th: ThreadSummary): RelatedThreadLink => ({
+              key: `thread:${th.id}`,
+              title: th.title,
+              threadRoomId: th.id,
+              channelId: th.channelId,
+              ...(th.work?.taskId != null ? { taskId: th.work.taskId } : {}),
+            })),
+          )),
+      () =>
+        client
+          .listTasks({ q: firstWord, limit: 20 })
+          .then((tasks) => tasks.map((t): RelatedThreadLink => ({ key: `task:${t.id}`, title: t.title, taskId: t.id }))),
+    )
+      .then((items) => {
+        if (!cancelled) setRelatedTasks(items);
+      })
+      .catch(() => {
+        if (!cancelled) setRelatedTasks([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingTasks(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [selected, connectionMode, state?.issues, store]);
 
   const toggleImportant = async (person: Fact, important: boolean) => {
@@ -386,10 +429,24 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
                             <span className="flex flex-col items-end gap-0.5">
                               {relatedTasks.slice(0, 3).map((task) => (
                                 <button
-                                  key={task.id}
+                                  key={task.key}
                                   type="button"
                                   className="wk-lnk ink"
-                                  onClick={() => openThreadInPane(store, { kind: "task", taskId: task.id })}
+                                  onClick={() => {
+                                    if (task.taskId != null) {
+                                      openThreadInPane(store, {
+                                        kind: "task",
+                                        taskId: task.taskId,
+                                        ...(task.channelId != null ? { roomId: task.channelId } : {}),
+                                      });
+                                    } else if (task.threadRoomId != null) {
+                                      openThreadInPane(store, {
+                                        kind: "threadRoom",
+                                        threadRoomId: task.threadRoomId,
+                                        ...(task.channelId != null ? { hostRoomId: task.channelId } : {}),
+                                      });
+                                    }
+                                  }}
                                 >
                                   {task.title}
                                 </button>

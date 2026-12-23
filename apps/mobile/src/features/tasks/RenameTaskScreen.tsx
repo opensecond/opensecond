@@ -15,7 +15,8 @@ export function RenameTaskScreen({ route, navigation }: RootScreenProps<"RenameT
   const { id } = route.params;
   const { spacing } = useTheme();
   const state = useOpenSecondState();
-  const current = state.data?.issues?.find((t) => t.id === id)?.title ?? route.params.title;
+  const issue = state.data?.issues?.find((t) => t.id === id);
+  const current = issue?.title ?? route.params.title;
   const [typed, setTyped] = useState(current);
   const rename = useRenameTask();
 
@@ -26,7 +27,7 @@ export function RenameTaskScreen({ route, navigation }: RootScreenProps<"RenameT
       navigation.goBack();
       return;
     }
-    rename.mutate({ task: id, title }, { onSuccess: () => navigation.goBack() });
+    rename.mutate({ task: id, room: issue?.threadRoom ?? null, title }, { onSuccess: () => navigation.goBack() });
   };
 
   return (
