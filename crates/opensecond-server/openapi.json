@@ -4429,6 +4429,67 @@
         ]
       }
     },
+    "/api/rooms/{id}/session/reset": {
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Clears a room's kept session and context window so the next turn starts afresh\n(`POST /api/rooms/{id}/session/reset`).",
+        "operationId": "reset_room_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The room's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Room session and context cleared; next turn starts afresh"
+          },
+          "400": {
+            "description": "Not a room id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/rooms/{id}/notifications": {
       "get": {
         "tags": [
@@ -54347,6 +54408,34 @@
                 "type": "null"
               }
             ]
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PickerModel"
+            },
+            "description": "Models this instance offers, with display names and options (Effort, Thinking level).\nPopulated by the server on `GET /api/providers`; omitted by runners."
+          },
+          "available": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether a room can run on this instance right now (`GET /api/providers`)."
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why this instance cannot run right now when `available == Some(false)`."
+          },
+          "modeChoices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModeChoice"
+            },
+            "description": "Access modes this driver/instance offers, marked allowed/refused under the owner's ceiling."
           }
         }
       },
@@ -54772,6 +54861,17 @@
               "type": "string"
             },
             "description": "Runners a provider can be added on: every runner the server knows, by name, never the\nserver itself."
+          },
+          "ceiling": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccessMode",
+                "description": "The owner's access-mode ceiling for rooms (`GET /api/providers`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

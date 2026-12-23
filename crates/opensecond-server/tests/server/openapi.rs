@@ -188,6 +188,7 @@ fn the_document_lists_the_slice_s_routes() {
         ("POST", paths::PROVIDER_REGISTRY_UPDATE),
         ("GET", paths::ROOM_PICKER),
         ("PUT", paths::ROOM_PICKER),
+        ("POST", paths::ROOM_SESSION_RESET),
         ("GET", paths::COMPUTE_POLICIES),
         ("POST", paths::COMPUTE_POLICIES),
         ("PUT", paths::COMPUTE_POLICY),

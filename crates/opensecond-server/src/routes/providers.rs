@@ -25,7 +25,7 @@ use opensecond_api::usage::UsageCheckReply;
 use crate::app::AppState;
 use crate::error::ApiError;
 use crate::extract::{Invalid, SignedIn, Valid, Viewer};
-use crate::services::picker::PickerError;
+use crate::services::compute::ComputeError;
 use crate::services::providers::ProviderChangeError;
 
 /// The drivers this server knows and every provider instance: the server's own agent accounts
@@ -487,17 +487,9 @@ pub(super) async fn preferences(
     if let Err(error) = SignedIn::acting(device) {
         return error.into_response();
     }
-    match app.picker().preferences().await {
+    match app.compute().preferences().await {
         Ok(prefs) => Json(prefs).into_response(),
-        Err(PickerError::Invalid(why)) => refusal(StatusCode::BAD_REQUEST, &why),
-        Err(PickerError::NoRoom) => refusal(StatusCode::NOT_FOUND, "No such room."),
-        Err(PickerError::Database(err)) => {
-            tracing::error!(error = %err, "provider preferences read failed");
-            refusal(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Something went wrong on the server.",
-            )
-        }
+        Err(error) => compute_failure(&error),
     }
 }
 
@@ -526,12 +518,22 @@ pub(super) async fn save_preferences(
         Ok(Valid(prefs)) => prefs,
         Err(error) => return error.into_response(),
     };
-    match app.picker().save_preferences(&prefs).await {
+    match app.compute().save_preferences(&prefs).await {
         Ok(saved) => Json(saved).into_response(),
-        Err(PickerError::Invalid(why)) => refusal(StatusCode::BAD_REQUEST, &why),
-        Err(PickerError::NoRoom) => refusal(StatusCode::NOT_FOUND, "No such room."),
-        Err(PickerError::Database(err)) => {
-            tracing::error!(error = %err, "provider preferences save failed");
+        Err(error) => compute_failure(&error),
+    }
+}
+
+fn compute_failure(error: &ComputeError) -> Response {
+    match error {
+        ComputeError::Invalid(why)
+        | ComputeError::Conflict(why)
+        | ComputeError::PolicyInUse(why) => refusal(StatusCode::BAD_REQUEST, why),
+        ComputeError::NotFound(why) => refusal(StatusCode::NOT_FOUND, why),
+        ComputeError::SpaceComputeDenied(why) => refusal(StatusCode::FORBIDDEN, why),
+        ComputeError::Routing(err) => refusal(StatusCode::BAD_REQUEST, &err.to_string()),
+        ComputeError::Database(err) => {
+            tracing::error!(error = %err, "provider preferences request failed");
             refusal(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Something went wrong on the server.",

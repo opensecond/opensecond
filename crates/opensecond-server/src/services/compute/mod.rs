@@ -4,6 +4,7 @@
 pub mod convert;
 pub mod handoff;
 mod migrate;
+pub mod preferences;
 pub mod roles;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1583,7 +1584,8 @@ impl ComputeService {
 
     pub(crate) async fn collect_inventory(&self) -> Result<Vec<InventoryItem>, ComputeError> {
         let usage_store = self.parts.db.usage();
-        let (page, usage_rows) = tokio::join!(self.parts.providers.page(), usage_store.all());
+        let (page, usage_rows) =
+            tokio::join!(Box::pin(self.parts.providers.page_raw()), usage_store.all());
         let usage_rows = usage_rows?;
         let mut items: Vec<InventoryItem> = Vec::with_capacity(page.instances.len());
         let mut seen = BTreeSet::new();

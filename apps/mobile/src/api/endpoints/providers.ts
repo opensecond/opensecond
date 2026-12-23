@@ -2,10 +2,9 @@ import type { OpenSecondHttp } from "../http";
 import type {
   AcpRegistryPage,
   AcpRegistryQuery,
+  ComputePoliciesPage,
   FailoverHistoryPage,
   FailoverHistoryQuery,
-  PickerChange,
-  PickerPage,
   PoolView,
   PoolWrite,
   PoolsPage,
@@ -19,6 +18,7 @@ import type {
   RegistryInstallRequest,
   RegistryUpdateRequest,
 } from "../types";
+import { isMissingRoute } from "./spaces";
 
 /** `/api/providers/{device}/{id}`, both names escaped. */
 const one = (device: string, id: string) => `/api/providers/${encodeURIComponent(device)}/${encodeURIComponent(id)}`;
@@ -73,13 +73,14 @@ export function providerEndpoints(http: OpenSecondHttp) {
         timeoutMs: registryInstallMs,
       });
     },
-    /** GET /api/rooms/{id}/picker: the room's instances, models, options and modes, favourites and selection. */
-    picker(room: number, signal?: AbortSignal): Promise<PickerPage> {
-      return http.get<PickerPage>(`/api/rooms/${room}/picker`, undefined, { signal });
-    },
-    /** PUT /api/rooms/{id}/picker: a new selection or favourites list; answers the page as it stands after. */
-    changePicker(room: number, change: PickerChange): Promise<PickerPage> {
-      return http.put<PickerPage>(`/api/rooms/${room}/picker`, change);
+    /** GET /api/compute/policies: configured cross-provider compute policies; empty on older servers. */
+    async computePolicies(signal?: AbortSignal): Promise<ComputePoliciesPage> {
+      try {
+        return await http.get<ComputePoliciesPage>("/api/compute/policies", undefined, { signal });
+      } catch (error) {
+        if (isMissingRoute(error)) return { policies: [] };
+        throw error;
+      }
     },
     /** GET /api/providers/preferences: owner-synced favorites, model order, hidden models, and defaults. */
     preferences(signal?: AbortSignal): Promise<ProviderPreferences> {

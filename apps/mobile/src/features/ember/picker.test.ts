@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { ModelOptionSpec, PickerInstance, PickerPage } from "@/api";
+import type { ModelOptionSpec, OpenSecondState, PickerInstance, PickerPage, ProvidersPage } from "@/api";
 import {
   applyChange,
+  buildBrainWriteForSelection,
+  composePickerPage,
   defaultChoices,
   defaultLine,
   applyModelOrder,
@@ -18,6 +20,7 @@ import {
   optionValue,
   pickerRows,
   railItems,
+  roomAgentId,
   reasoningChoices,
   reasoningOption,
   selectionFor,
@@ -341,5 +344,156 @@ describe("your ember's model", () => {
     expect(defaultLine(page, { instanceId: "acp", model: "gemini-pro-orchestrator-neon" })).toBe("Gemini Neon · agy");
     expect(defaultLine(page, { instanceId: "gone", model: "claude-haiku-5-5" })).toBe("claude-haiku-5-5");
     expect(defaultLine(page, null)).toBe("The server's first model");
+  });
+});
+
+describe("canonical provider/compute composition", () => {
+  const providersPage: ProvidersPage = {
+    descriptors: [],
+    ceiling: "auto",
+    instances: [
+      {
+        id: "primary",
+        driver: "claude",
+        continuationFamily: "claude",
+        device: "pc",
+        label: "Personal Claude",
+        initials: "PC",
+        enabled: true,
+        health: { installed: true, auth: "authenticated" },
+        source: "runner",
+        available: true,
+        models: [
+          {
+            id: "claude-sonnet-5-5",
+            name: "Claude Sonnet 5.5",
+            shortName: "Sonnet 5.5",
+            isDefault: true,
+            options: [
+              {
+                kind: "select",
+                id: "effort",
+                label: "Effort",
+                role: "reasoning",
+                choices: [
+                  { value: "low", label: "Low" },
+                  { value: "high", label: "High" },
+                ],
+                default: "high",
+              },
+            ],
+          },
+        ],
+        modeChoices: [
+          { mode: "supervised", label: "Ask first", allowed: true },
+          { mode: "auto", label: "Auto", allowed: true },
+          { mode: "full", label: "Full", allowed: false, reason: "Above ceiling" },
+        ],
+      },
+      {
+        id: "acp",
+        driver: "acp",
+        continuationFamily: "acp:acp",
+        device: "pc",
+        label: "Gemini",
+        initials: "GA",
+        enabled: true,
+        health: { installed: true, auth: "authenticated" },
+        source: "runner",
+        available: true,
+        models: [
+          {
+            id: "gemini-4-neon",
+            name: "Gemini 4 Neon",
+            shortName: "4 Neon",
+            isDefault: true,
+            options: [
+              {
+                kind: "select",
+                id: "effort",
+                label: "Thinking level",
+                role: "reasoning",
+                choices: [
+                  { value: "low", label: "Low" },
+                  { value: "medium", label: "Medium" },
+                  { value: "high", label: "High" },
+                ],
+                default: "medium",
+              },
+            ],
+          },
+        ],
+        modeChoices: [{ mode: "supervised", label: "Ask first", allowed: true }],
+      },
+    ],
+  };
+
+  it("composes PickerPage with unfolded ACP level, clamped mode, and filtered favorites", () => {
+    const composed = composePickerPage({
+      providers: providersPage,
+      preferences: {
+        favorites: [
+          { instanceId: "acp", model: "gemini-4-neon" },
+          { instanceId: "missing", model: "x" },
+          { instanceId: "acp", model: "gemini-4-neon" },
+        ],
+        modelOrder: { primary: ["claude-sonnet-5-5"] },
+        hiddenModels: [],
+      },
+      brain: {
+        agentId: "main",
+        primary: {
+          device: "pc",
+          instanceId: "acp",
+          driver: "acp",
+          continuationFamily: "acp:acp",
+          model: "gemini-4-neon-high",
+          costClass: "included_quota",
+          supportsNativeSwarm: false,
+          supportsGuardedGate: true,
+        },
+        options: {},
+        mode: "full",
+      },
+    });
+    expect(composed?.ceiling).toBe("auto");
+    expect(composed?.favorites).toEqual([{ instanceId: "acp", model: "gemini-4-neon" }]);
+    expect(composed?.selection).toEqual({
+      instanceId: "acp",
+      model: "gemini-4-neon",
+      options: [{ id: "effort", value: "high" }],
+      mode: "supervised",
+    });
+  });
+
+  it("builds AgentBrainWrite preserving policyId while omitting work fields and resolves roomAgentId", () => {
+    const write = buildBrainWriteForSelection({
+      selection: { instanceId: "primary", model: "claude-sonnet-5-5", options: [{ id: "effort", value: "low" }], mode: "auto" },
+      providers: providersPage,
+      brain: { agentId: "ops", policyId: "coding-fallback", options: {} },
+    });
+    expect(write).toEqual({
+      primary: {
+        device: "pc",
+        instanceId: "primary",
+        driver: "claude",
+        continuationFamily: "claude",
+        model: "claude-sonnet-5-5",
+        options: { effort: "low" },
+        costClass: "included_quota",
+        supportsNativeSwarm: true,
+        supportsGuardedGate: true,
+      },
+      policyId: "coding-fallback",
+      options: { effort: "low" },
+      mode: "auto",
+    });
+    const fakeState = {
+      agents: [{ id: "ops", dmRoomId: 9 }],
+      rooms: [{ id: 12, agents: [{ agent: "research" }] }],
+    } as unknown as OpenSecondState;
+    expect(roomAgentId(fakeState, 9)).toBe("ops");
+    expect(roomAgentId(fakeState, 12)).toBe("research");
+    expect(roomAgentId(fakeState, 99)).toBe("main");
   });
 });

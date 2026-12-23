@@ -6,14 +6,24 @@
 
 import type {
   AccessMode,
+  AgentBrainView,
+  AgentBrainWrite,
+  ComputePoliciesPage,
+  DriverKindDto,
   ModelKey,
   ModelOptionSpec,
   ModelSelection,
+  OpenSecondState,
   OptionValue,
   PickerChange,
   PickerInstance,
   PickerModel,
   PickerPage,
+  PickerPool,
+  PoolsPage,
+  ProviderInstance,
+  ProviderPreferences,
+  ProvidersPage,
 } from "@/api";
 
 /** The most favourites the server keeps. */
@@ -365,4 +375,224 @@ export function defaultChoices(page: PickerPage | undefined): DefaultChoice[] {
 export function defaultLine(page: PickerPage | undefined, current: ModelKey | null | undefined): string {
   if (!current) return "The server's first model";
   return defaultChoices(page).find((c) => sameKey(c.key, current))?.label ?? current.model;
+}
+
+const MODE_ORDER: readonly AccessMode[] = ["supervised", "auto-edits", "auto", "full"];
+
+/** Resolves the agent id owning `room` (`dmRoomId` match, else primary roster agent, else `"main"`). */
+export function roomAgentId(state: OpenSecondState | undefined, room: number): string {
+  const byDm = state?.agents?.find((a) => a.dmRoomId === room)?.id;
+  if (byDm) return byDm;
+  const rosterFirst = state?.rooms?.find((r) => r.id === room)?.agents?.[0]?.agent;
+  return rosterFirst || "main";
+}
+
+/** Projects a canonical `ProviderInstance` (`GET /api/providers`) into a `PickerInstance`. */
+export function providerToPickerInstance(inst: ProviderInstance): PickerInstance {
+  const models = inst.models ?? [];
+  const available = inst.available ?? (inst.health.auth !== "unauthenticated" && models.length > 0);
+  return {
+    id: inst.id,
+    driver: inst.driver,
+    device: inst.device,
+    label: inst.label,
+    initials: inst.initials,
+    ...(inst.accent != null ? { accent: inst.accent } : {}),
+    auth: inst.health.auth,
+    available,
+    ...(inst.why != null ? { why: inst.why } : {}),
+    models,
+    modes: inst.modeChoices ?? [],
+  };
+}
+
+function matchModelWithFoldedLevel(instance: PickerInstance, rawModelId: string): { model: PickerModel; foldedLevel?: string } | undefined {
+  const exact = instance.models.find((m) => m.id === rawModelId);
+  if (exact) return { model: exact };
+  for (const model of instance.models) {
+    const prefix = `${model.id}-`;
+    if (!rawModelId.startsWith(prefix)) continue;
+    const level = rawModelId.slice(prefix.length);
+    const reasoning = reasoningOption(model);
+    if (reasoning?.choices?.some((c) => c.value === level)) {
+      return { model, foldedLevel: level };
+    }
+  }
+  return undefined;
+}
+
+function clampOptionsForModel(model: PickerModel, asked: readonly OptionValue[]): OptionValue[] {
+  const out: OptionValue[] = [];
+  for (const spec of model.options ?? []) {
+    const value = optionValue(spec, asked);
+    if (value !== undefined) out.push({ id: spec.id, value });
+  }
+  return out;
+}
+
+function clampModeForInstance(instance: PickerInstance, asked: AccessMode | null | undefined): AccessMode | undefined {
+  const allowed = (instance.modes ?? []).filter((m) => m.allowed).map((m) => m.mode);
+  if (allowed.length === 0) return undefined;
+  const rank = (m: AccessMode) => {
+    const idx = MODE_ORDER.indexOf(m);
+    return idx >= 0 ? idx : -1;
+  };
+  const sorted = [...allowed].sort((a, b) => rank(a) - rank(b));
+  if (!asked) return sorted[sorted.length - 1];
+  const askedRank = rank(asked);
+  const eligible = sorted.filter((m) => rank(m) <= askedRank);
+  return eligible[eligible.length - 1] ?? sorted[0];
+}
+
+function optionsRecordToList(record: Readonly<Record<string, string>> | null | undefined): OptionValue[] {
+  if (!record) return [];
+  return Object.entries(record).map(([id, value]) => ({ id, value }));
+}
+
+function resolveCanonicalSelection(
+  instances: readonly PickerInstance[],
+  brain: AgentBrainView | null | undefined,
+  policies: ComputePoliciesPage | undefined,
+  preferences: ProviderPreferences | undefined,
+): ModelSelection | undefined {
+  const activePolicy = brain?.policyId ? policies?.policies.find((p) => p.id === brain.policyId) : undefined;
+  const primary = brain?.primary ?? activePolicy?.tiers[0]?.target ?? null;
+
+  if (primary) {
+    const inst =
+      instances.find((i) => i.id === primary.instanceId && i.device === primary.device) ??
+      instances.find((i) => i.id === primary.instanceId);
+    if (inst) {
+      const matched =
+        matchModelWithFoldedLevel(inst, primary.model) ??
+        (!brain?.primary ? (inst.models[0] ? { model: inst.models.find((m) => m.isDefault) ?? inst.models[0]! } : undefined) : undefined);
+      if (matched) {
+        const mergedOpts: Record<string, string> = { ...(primary.options ?? {}), ...(brain?.options ?? {}) };
+        if (matched.foldedLevel && !mergedOpts.effort) mergedOpts.effort = matched.foldedLevel;
+        const mode = clampModeForInstance(inst, brain?.mode);
+        return {
+          instanceId: inst.id,
+          model: matched.model.id,
+          options: clampOptionsForModel(matched.model, optionsRecordToList(mergedOpts)),
+          ...(mode ? { mode } : {}),
+        };
+      }
+    }
+  }
+
+  const def = preferences?.defaultChat ?? null;
+  if (def) {
+    const inst = instances.find((i) => i.id === def.instanceId);
+    const matched = inst ? matchModelWithFoldedLevel(inst, def.model) : undefined;
+    if (inst && matched) {
+      const askedOpts = [...(def.options ?? [])];
+      if (matched.foldedLevel && !askedOpts.some((o) => o.id === "effort")) {
+        askedOpts.push({ id: "effort", value: matched.foldedLevel });
+      }
+      const mode = clampModeForInstance(inst, def.mode ?? brain?.mode);
+      return {
+        instanceId: inst.id,
+        model: matched.model.id,
+        options: clampOptionsForModel(matched.model, askedOpts),
+        ...(mode ? { mode } : {}),
+      };
+    }
+  }
+
+  const fallbackInst = instances.find((i) => i.available && i.models.length > 0) ?? instances.find((i) => i.models.length > 0);
+  const fallbackModel = fallbackInst ? (fallbackInst.models.find((m) => m.isDefault) ?? fallbackInst.models[0]) : undefined;
+  if (!fallbackInst || !fallbackModel) return undefined;
+  const mode = clampModeForInstance(fallbackInst, brain?.mode);
+  return {
+    instanceId: fallbackInst.id,
+    model: fallbackModel.id,
+    options: clampOptionsForModel(fallbackModel, []),
+    ...(mode ? { mode } : {}),
+  };
+}
+
+/** Composes a `PickerPage` view model purely from canonical provider, preference, pool, brain, and policy responses. */
+export function composePickerPage(parts: {
+  providers: ProvidersPage | undefined;
+  preferences?: ProviderPreferences | undefined;
+  pools?: PoolsPage | undefined;
+  brain?: AgentBrainView | null | undefined;
+  policies?: ComputePoliciesPage | undefined;
+}): PickerPage | undefined {
+  const { providers, preferences, pools, brain, policies } = parts;
+  if (!providers) return undefined;
+  const instances = providers.instances.filter((i) => i.enabled).map(providerToPickerInstance);
+  const pickerPools: PickerPool[] = (pools?.pools ?? [])
+    .filter((p) => p.enabled)
+    .map((p) => {
+      const activeMember = p.members.find((m) => m.enabled && !m.optIn && m.canWork) ?? p.members.find((m) => m.enabled && m.canWork);
+      return {
+        id: p.id,
+        label: p.label,
+        driver: p.driver,
+        continuationFamily: p.continuationFamily,
+        device: p.device,
+        memberIds: p.members.filter((m) => m.enabled).map((m) => m.instanceId),
+        ...(activeMember ? { activeInstanceId: activeMember.instanceId } : {}),
+      };
+    });
+  const favorites: ModelKey[] = [];
+  for (const fav of preferences?.favorites ?? []) {
+    const known = instances.some((i) => i.id === fav.instanceId && i.models.some((m) => m.id === fav.model));
+    if (known && !favorites.some((f) => sameKey(f, fav)) && favorites.length < maxFavorites) {
+      favorites.push(fav);
+    }
+  }
+  const selection = resolveCanonicalSelection(instances, brain, policies, preferences);
+  return {
+    instances,
+    ...(pickerPools.length > 0 ? { pools: pickerPools } : {}),
+    favorites,
+    ...(preferences?.modelOrder ? { modelOrder: preferences.modelOrder } : {}),
+    ...(preferences?.hiddenModels ? { hiddenModels: preferences.hiddenModels } : {}),
+    ...(selection ? { selection } : {}),
+    ceiling: providers.ceiling ?? "auto",
+  };
+}
+
+function toDriverKindDto(driver: string): DriverKindDto {
+  if (driver === "claude" || driver === "acp" || driver === "codex" || driver === "opencode" || driver === "http") {
+    return driver;
+  }
+  return "claude";
+}
+
+/** Builds a canonical `AgentBrainWrite` payload for a composer `ModelSelection` while preserving `work` role fields. */
+export function buildBrainWriteForSelection(parts: {
+  selection: ModelSelection;
+  providers: ProvidersPage | undefined;
+  brain: AgentBrainView | null | undefined;
+}): AgentBrainWrite {
+  const { selection, providers, brain } = parts;
+  const inst =
+    providers?.instances.find((i) => i.enabled && i.id === selection.instanceId) ??
+    providers?.instances.find((i) => i.id === selection.instanceId);
+  const options: Record<string, string> = {};
+  for (const opt of selection.options ?? []) {
+    const id = opt.id.trim();
+    const val = opt.value.trim();
+    if (id && val) options[id] = val;
+  }
+  const driver = toDriverKindDto(inst?.driver ?? "claude");
+  return {
+    primary: {
+      device: inst?.device ?? "server",
+      instanceId: selection.instanceId,
+      driver,
+      continuationFamily: inst?.continuationFamily || driver,
+      model: selection.model,
+      options,
+      costClass: "included_quota",
+      supportsNativeSwarm: driver === "claude",
+      supportsGuardedGate: true,
+    },
+    policyId: brain?.policyId ?? null,
+    options,
+    mode: selection.mode ?? brain?.mode ?? null,
+  };
 }

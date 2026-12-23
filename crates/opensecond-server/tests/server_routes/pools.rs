@@ -871,6 +871,147 @@ pub(crate) async fn provider_preferences_and_picker_order_hidden_pools_and_start
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "auth checks, providers catalog, session/context reset, SSE, and failover history"
+)]
+pub(crate) async fn canonical_room_session_reset_clears_session_context_and_records_manual_reset() {
+    let app = pool_test_app().await;
+
+    // 401 without a signed-in device.
+    assert_eq!(
+        app.call(Call::post(&paths::room_session_reset(ApiRoomId::new(1))))
+            .await
+            .status,
+        401
+    );
+
+    let session = app.sign_in().await;
+
+    // 400 for invalid room id and 404 for unknown room id.
+    assert_eq!(
+        app.call(Call::post("/api/rooms/0/session/reset").token(&session))
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        app.call(Call::post(&paths::room_session_reset(ApiRoomId::new(999))).token(&session))
+            .await
+            .status,
+        404
+    );
+
+    // GET /api/providers exposes the canonical model catalog, availability, mode choices, and ceiling.
+    let providers: ProvidersPage = app
+        .call(Call::get(paths::PROVIDERS).token(&session))
+        .await
+        .read_as();
+    assert!(
+        providers.ceiling.is_some(),
+        "ceiling populated on /api/providers"
+    );
+    assert!(
+        !providers.instances.is_empty(),
+        "test app has server claude instances"
+    );
+    assert!(
+        providers.instances.iter().all(|i| i.available.is_some()),
+        "available populated on every instance"
+    );
+    let gemini = providers
+        .instances
+        .iter()
+        .find(|i| i.id == "gemini-acp")
+        .expect("gemini-acp present");
+    assert!(
+        !gemini.models.is_empty(),
+        "models populated on gemini-acp: {gemini:?}"
+    );
+    assert_eq!(
+        gemini.available,
+        Some(true),
+        "gemini-acp available: {gemini:?}"
+    );
+    let claude_a = providers
+        .instances
+        .iter()
+        .find(|i| i.id == "claude-a")
+        .expect("claude-a present");
+    assert!(
+        !claude_a.mode_choices.is_empty(),
+        "modeChoices populated on claude-a: {claude_a:?}"
+    );
+
+    let db = Database::connect(&app.url).await.unwrap();
+    db.settings()
+        .set(
+            &opensecond_db::agent_session_key::<Value>(RoomId::MAIN),
+            &json!({ "id": "sess-canon" }),
+        )
+        .await
+        .unwrap();
+    let acp_key: SettingKey<String> = SettingKey::named(format!("acpSession:{}", RoomId::MAIN));
+    db.settings()
+        .set(&acp_key, &"acp-canon".to_owned())
+        .await
+        .unwrap();
+
+    let mut sse = SseStream::open(&app, "/api/live?v=3", &session).await;
+    assert_eq!(sse.next_named().await.0.as_deref(), Some("snapshot"));
+
+    app.state
+        .room_context()
+        .record_usage(
+            RoomId::MAIN,
+            ContextInput {
+                used_tokens: 9_000,
+                max_tokens: 200_000,
+                input_tokens: Some(9_000),
+                cache_read_tokens: None,
+                cache_write_tokens: None,
+                model: Some("claude-sonnet-5-5".to_owned()),
+                estimated: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(sse.next_room_context().await.context.is_some());
+
+    let reset = app
+        .call(Call::post(&paths::room_session_reset(ApiRoomId::new(1))).token(&session))
+        .await;
+    assert_eq!(reset.status, 204, "{}", reset.text);
+
+    let cleared = sse.next_room_context().await;
+    assert_eq!(cleared.room, ApiRoomId::new(1));
+    assert_eq!(cleared.context, None);
+    assert_eq!(
+        db.settings()
+            .get(&opensecond_db::agent_session_key::<Value>(RoomId::MAIN))
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(db.settings().get(&acp_key).await.unwrap(), None);
+
+    let history: FailoverHistoryPage = app
+        .call(Call::get(paths::POOL_FAILOVER_HISTORY).token(&session))
+        .await
+        .read_as();
+    assert!(
+        history
+            .events
+            .iter()
+            .any(|e| e.outcome == ContinuationOutcome::ManualReset
+                && e.room_id == Some(ApiRoomId::new(1))
+                && e.session_id.as_deref() == Some("sess-canon")),
+        "ManualReset recorded: {:?}",
+        history.events
+    );
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "end-to-end legacy route removal and relink test"
 )]
 pub(crate) async fn legacy_routes_are_removed_and_claude_failover_tracks_relink_and_afresh() {

@@ -285,6 +285,7 @@ fn core_chat_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> 
         .routes(routes!(builtin_ai::test))
         .routes(routes!(intake_privacy::get, intake_privacy::put))
         .routes(routes!(picker::page, picker::change))
+        .routes(routes!(compute::reset_room_session))
         .routes(routes!(room_notifications::get, room_notifications::patch))
         .routes(routes!(scopes::create_channel))
         .routes(routes!(scopes::update_room, scopes::delete_room))

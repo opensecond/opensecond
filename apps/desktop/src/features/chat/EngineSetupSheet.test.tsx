@@ -5,7 +5,7 @@ import type { EngineSetupJob, EngineSetupStep, UnavailableModel } from "@/api/ty
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { PREVIEW_ROOM_TARGET } from "@/state/previewFixtures.ts";
-import { previewPickerPage } from "@/state/previewProviders.ts";
+import { previewProvidersPage } from "@/state/previewProviders.ts";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { resetPickerStore } from "@/features/providers/pickerStore.ts";
 import { EngineSetupSheet } from "./EngineSetupSheet.tsx";
@@ -143,10 +143,10 @@ describe("EngineSetupSheet", () => {
 describe("RuntimeCapsule unavailable models", () => {
   it("shows a Set up chip on a model the room's device can't run yet and opens the guided setup", async () => {
     vi.useRealTimers();
-    const page = previewPickerPage();
-    const agent = page.instances.find((i) => i.driver === "acp")!;
+    const providers = previewProvidersPage();
+    const agent = providers.instances.find((i) => i.driver === "acp")!;
     Object.assign(agent, { available: false, why: "Gemini isn't set up on Workstation yet" });
-    const client = { getPicker: vi.fn().mockResolvedValue(page) } as unknown as OpenSecondApiClient;
+    const client = { getProviders: vi.fn().mockResolvedValue(providers) } as unknown as OpenSecondApiClient;
     const store = createWorkspaceStore({ demoMode: null });
     store.setState({
       connectionMode: "live",

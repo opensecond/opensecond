@@ -11,6 +11,7 @@ import "./modelPicker.css";
 export interface ModelPickerProps {
   page: PickerPage | null | undefined;
   room: number;
+  agentId?: string;
   src: ProvidersSource;
   isMac: boolean;
   /** Models the room's device can't run yet, and whether a guided setup can fix that. */
@@ -86,7 +87,7 @@ function FootMenu({ id, open, setOpen, icon, label, value, testId, children }: F
  * Cmd/Ctrl+1–8, the options of the model in view (the column folds away when it has none), and one
  * footer strip: access mode, where the room runs, and Start afresh.
  */
-export default function ModelPicker({ page, room, src, isMac, unavailable, onSetup }: ModelPickerProps) {
+export default function ModelPicker({ page, room, agentId = "main", src, isMac, unavailable, onSetup }: ModelPickerProps) {
   const store = useWorkspaceStoreApi();
   const targetPage = useWorkspace((s) => s.runtime.target);
   const roomTarget = useWorkspace((s) => s.state?.roomTarget);
@@ -144,7 +145,7 @@ export default function ModelPicker({ page, room, src, isMac, unavailable, onSet
   const refused = modes.filter((m) => !m.allowed && m.reason);
 
   const change = (c: PickerChange, what: string, doneToast?: string) => {
-    changePicker(src, room, c)
+    changePicker(src, room, c, agentId)
       .then(() => {
         if (c.selection || c.startAfresh) return store.getState().refreshRoomState(room);
         return undefined;

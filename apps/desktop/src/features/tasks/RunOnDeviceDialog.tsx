@@ -14,8 +14,8 @@ import {
   Icon,
 } from "@/design-system/index.ts";
 import { PREVIEW_BRANCHES, PREVIEW_FOLDERS, PREVIEW_FOLDER_LISTING, fireAndForget, usePhase3Client } from "@/features/phase3Data.ts";
-import { loadPicker, usePicker } from "@/features/providers/pickerStore.ts";
 import { findModel, modelChoices, reasoningOf } from "@/features/providers/providerModel.ts";
+import { loadProviders, useProviders } from "@/features/providers/providersStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 
@@ -71,15 +71,15 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
   const [useWorktree, setUseWorktree] = useState<boolean>(false);
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState<Effort>("");
-  // Models and their reasoning choices come from the picker of the room the run belongs to.
+  // Models and their reasoning choices come from the canonical providers catalog.
   const pickerSrc = useMemo(() => ({ client, preview: isPreview }), [client, isPreview]);
   const pickerRoom = Number.parseInt(roomId, 10) || activeRoom;
-  const picker = usePicker(pickerSrc, pickerRoom);
+  const providers = useProviders(pickerSrc);
   useEffect(() => {
-    if (open) loadPicker(pickerSrc, pickerRoom);
-  }, [open, pickerRoom, pickerSrc]);
-  const models = modelChoices(picker, machine);
-  const reasoning = reasoningOf(findModel(picker, model));
+    if (open) loadProviders(pickerSrc);
+  }, [open, pickerSrc]);
+  const models = modelChoices(providers.page, machine);
+  const reasoning = reasoningOf(findModel(providers.page, model));
   const effortNow = reasoning?.choices?.some((c) => c.value === effort) ? effort : (reasoning?.default ?? "");
   const effectiveSpaceId = useMemo(() => {
     const r = rooms.find((rm) => rm.id === pickerRoom);

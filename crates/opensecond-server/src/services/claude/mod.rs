@@ -698,7 +698,9 @@ impl ClaudeAssistant {
         let effort = resolved.options.get(models::REASONING).cloned();
         let mut mode = resolved.mode;
         if let Some(asked) = mode {
-            let ceiling = crate::services::picker::policy(&self.settings).await.rooms;
+            let ceiling = crate::services::providers::mode_policy(&self.settings)
+                .await
+                .rooms;
             mode = Some(asked.min(ceiling));
         }
         (effort, mode, preferred)

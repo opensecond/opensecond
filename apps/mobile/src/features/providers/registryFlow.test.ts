@@ -155,7 +155,7 @@ describe("ACP registry query and Proof-gated install/update mutations", () => {
     const invalidateSpy = vi.spyOn(mocks.client, "invalidateQueries");
     await mutation.onSettled?.();
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.providers });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.allPickers });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.pools });
   });
 
   it("handles approval_required -> owner approval -> retry and replaces existing instance on update", async () => {
@@ -200,7 +200,7 @@ describe("ACP registry query and Proof-gated install/update mutations", () => {
     const invalidateSpy = vi.spyOn(mocks.client, "invalidateQueries");
     await mutation.onSettled?.();
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.providers });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.allPickers });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.pools });
   });
 
   it("fails closed when approval details are missing or retry does not install", async () => {

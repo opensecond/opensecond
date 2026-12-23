@@ -118,7 +118,7 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
       loadComputePolicies(providersSource, open ? 15_000 : 300_000);
       loadSpaceCompute(providersSource, spaceId, open ? 15_000 : 300_000);
     } else {
-      loadPicker(providersSource, roomId, open ? 15_000 : 300_000);
+      loadPicker(providersSource, roomId, open ? 15_000 : 300_000, agentId);
     }
     loadProviders(providersSource, open ? 15_000 : 300_000);
   }, [agentId, hasComputeBrainApi, open, providersSource, roomId, spaceId, store]);
@@ -272,6 +272,7 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
                 <ModelPicker
                   page={picker}
                   room={roomId}
+                  agentId={agentId}
                   src={providersSource}
                   isMac={isMac}
                   unavailable={targetPage?.unavailable}

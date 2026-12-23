@@ -23,13 +23,16 @@ use futures_util::future::join_all;
 use jiff::{SignedDuration, Timestamp};
 use opensecond_api::agent_provider::{ClaudeCliState, ClaudeCliStatus};
 use opensecond_api::approvals::Approval;
+use opensecond_api::providers::picker::{
+    ModeChoice, ModelOptionSpec, OptionKind, OptionRole, PickerModel,
+};
 use opensecond_api::providers::registry::{
     AcpRegistryAgent, AcpRegistryPage, AcpRegistryQuery, RegistryInstallReply,
     RegistryInstallRequest, RegistryInstallStatus, RegistryUpdateRequest, RunnerRegistryInstall,
     RunnerRegistryUpdate, SandboxMode as ApiSandboxMode,
 };
 use opensecond_api::providers::{
-    AccessMode, Choice, FieldControl, NewProvider, ProviderAuth, ProviderCreate,
+    AccessMode, Choice, ConfigValue, FieldControl, NewProvider, ProviderAuth, ProviderCreate,
     ProviderDescriptor, ProviderDriver, ProviderField, ProviderHealth, ProviderInstance,
     ProviderPatch, ProviderSource, ProviderWrite, ProvidersPage, RunnerProviders, VisibleWhen,
 };
@@ -37,16 +40,17 @@ use opensecond_core::Clock;
 use opensecond_core::account::{AccountUse, window};
 use opensecond_core::agents::AgentId;
 use opensecond_core::approvals::{ActionKind, SUMMARY_MAX};
+use opensecond_core::providers::models::{self, ModelDescriptor, OptionDescriptor};
 use opensecond_core::providers::pools::PoolPolicy;
 use opensecond_core::providers::registry::{
     RegistryDistributionKind, SandboxMode as CoreSandboxMode, canonical_install_payload,
     valid_agent_id, valid_version,
 };
 use opensecond_core::providers::{
-    Control, DRIVERS, DriverKind, FieldSpec, InstanceId, ProviderRecord, RuntimeMode,
-    continuation_family, driver_for_model, initials,
+    Control, DRIVERS, DriverKind, FieldSpec, InstanceId, ModePolicy, ModeScope, ProviderRecord,
+    RuntimeMode, continuation_family, descriptor, driver_for_model, initials,
 };
-use opensecond_db::{PoolStore, SettingStore, UsageStore};
+use opensecond_db::{LEGACY_MODE_POLICY, MODE_POLICY, PoolStore, SettingStore, UsageStore};
 use serde_json::Value;
 
 use crate::convert::timestamp_to_api;
@@ -56,6 +60,7 @@ use crate::services::approvals::{
     ApprovalError, ApprovalService, Asked, StepAsk, StepUse, UseOutcome,
 };
 use crate::services::claude::AgentAccount;
+use crate::services::ember_model::{EmberModels, Provider};
 use crate::services::pools::{LivePools, SERVER_CLAUDE_POOL_ID, freshest_usage};
 use crate::services::runner_api::{RunnerError, Verb};
 use crate::services::runners::RunnerService;
@@ -139,6 +144,28 @@ struct Probed {
     at: Timestamp,
 }
 
+/// The owner's ceilings, as kept in `settings` ([`ModePolicy::default`] when none is kept, or it
+/// can't be read).
+pub async fn mode_policy(settings: &SettingStore) -> ModePolicy {
+    match settings
+        .get_with_fallback(&MODE_POLICY, &LEGACY_MODE_POLICY)
+        .await
+    {
+        Ok(Some(policy)) => policy,
+        Ok(None) => ModePolicy::default(),
+        Err(error) => {
+            tracing::warn!(%error, "the mode ceilings could not be read");
+            ModePolicy::default()
+        }
+    }
+}
+
+/// Default model ids offered for `codex` instances when `config.models` is empty.
+const CODEX_DEFAULT_MODELS: &[&str] = &["gpt-5.4", "gpt-5.4-mini", "o3"];
+
+/// Default model id offered for `opencode` instances when `config.models` is empty.
+const OPENCODE_DEFAULT_MODELS: &[&str] = &["opencode/default"];
+
 /// What [`ProviderService`] is built from.
 #[derive(Clone, Debug)]
 pub struct ProviderParts {
@@ -158,6 +185,8 @@ pub struct ProviderParts {
     pub pools: PoolStore,
     /// Live cooldown map shared with [`crate::services::pools::PoolService`].
     pub live_pools: LivePools,
+    /// Optional model catalog for enriching `GET /api/providers` with model lists and availability.
+    pub models: Option<EmberModels>,
 }
 
 /// How long a cached listing of runner provider instances stands before asking runners again.
@@ -204,24 +233,42 @@ impl ProviderService {
     /// runner's, runners by name, each runner's in its own order. A runner that doesn't answer
     /// within [`RUNNER_WAIT`] is named in `unreachable`.
     pub async fn page(&self) -> ProvidersPage {
-        self.page_inner(false).await
+        self.page_with_catalog(false).await
     }
 
     /// Same as [`Self::page`], reusing a short-lived cache of runner provider listings for
     /// read-only UI routes (`GET /api/providers`, model picker).
     pub async fn page_cached(&self) -> ProvidersPage {
-        self.page_inner(true).await
+        self.page_with_catalog(true).await
     }
 
-    async fn page_inner(&self, allow_cache: bool) -> ProvidersPage {
-        let (pool_res, (mut instances, (theirs, unreachable), usage_res)) =
-            tokio::join!(self.parts.pools.all(), async {
+    /// Lists provider instances without enriching the model catalog (used by `ComputeService`
+    /// inventory collection so its future never recurses back into compute resolution).
+    pub(crate) async fn page_raw(&self) -> ProvidersPage {
+        self.page_raw_with_policy(false).await.0
+    }
+
+    async fn page_with_catalog(&self, allow_cache: bool) -> ProvidersPage {
+        let (mut page, policy) = self.page_raw_with_policy(allow_cache).await;
+        let claude_models = self.claude_model_ids().await;
+        for instance in &mut page.instances {
+            self.enrich_catalog(instance, &claude_models, policy);
+        }
+        page
+    }
+
+    async fn page_raw_with_policy(&self, allow_cache: bool) -> (ProvidersPage, ModePolicy) {
+        let (pool_res, policy, (mut instances, (theirs, unreachable), usage_res)) = tokio::join!(
+            self.parts.pools.all(),
+            mode_policy(&self.parts.settings),
+            async {
                 tokio::join!(
                     self.server_instances(),
                     self.runner_instances(allow_cache),
                     self.parts.usage.all(),
                 )
-            });
+            }
+        );
         instances.extend(theirs);
         let policies: Vec<PoolPolicy> = match pool_res {
             Ok(stored) => stored.into_iter().map(|s| s.policy).collect(),
@@ -247,12 +294,148 @@ impl ProviderService {
             .collect();
         devices.sort();
         devices.dedup();
-        ProvidersPage {
-            descriptors: descriptors(),
-            instances,
-            unreachable,
-            devices,
+        (
+            ProvidersPage {
+                descriptors: descriptors(),
+                instances,
+                unreachable,
+                devices,
+                ceiling: Some(AccessMode::from(policy.rooms.word())),
+            },
+            policy,
+        )
+    }
+
+    /// Raw ACP model ids (levels not folded) reported by `instance.config["models"]` and its
+    /// runner.
+    #[must_use]
+    pub(crate) fn raw_acp_model_ids(&self, instance: &ProviderInstance) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        if let Some(ConfigValue::List(listed)) = instance.config.get("models") {
+            ids.extend(listed.iter().cloned());
         }
+        for seen in self.parts.runners.engines(&instance.device).acp_models {
+            if !ids.contains(&seen) {
+                ids.push(seen);
+            }
+        }
+        ids
+    }
+
+    async fn claude_model_ids(&self) -> Vec<String> {
+        let Some(models) = &self.parts.models else {
+            return Vec::new();
+        };
+        let default = match models.default().await {
+            Ok(choice) => choice,
+            Err(error) => {
+                tracing::warn!(%error, "default model could not be read for providers catalog");
+                None
+            }
+        };
+        let mut claude: Vec<String> = models
+            .options()
+            .into_iter()
+            .filter(|option| option.provider == Provider::Claude)
+            .map(|option| option.model)
+            .collect();
+        if let Some(default) = default.filter(|d| d.provider == Provider::Claude)
+            && let Some(at) = claude.iter().position(|m| *m == default.model)
+        {
+            let first = claude.remove(at);
+            claude.insert(0, first);
+        }
+        claude
+    }
+
+    fn enrich_catalog(
+        &self,
+        instance: &mut ProviderInstance,
+        claude: &[String],
+        policy: ModePolicy,
+    ) {
+        let driver = DriverKind::from(instance.driver.as_str());
+        let described: Vec<ModelDescriptor> = match driver {
+            DriverKind::Claude | DriverKind::Http => claude
+                .iter()
+                .enumerate()
+                .map(|(at, id)| models::describe(&driver, id, &[], at == 0))
+                .collect(),
+            DriverKind::Acp => {
+                let ids = self.raw_acp_model_ids(instance);
+                models::acp_models(&ids)
+                    .iter()
+                    .enumerate()
+                    .map(|(at, (id, levels))| models::describe(&driver, id, levels, at == 0))
+                    .collect()
+            }
+            DriverKind::Codex => {
+                configured_or_default_models(instance, &driver, CODEX_DEFAULT_MODELS)
+            }
+            DriverKind::OpenCode => {
+                configured_or_default_models(instance, &driver, OPENCODE_DEFAULT_MODELS)
+            }
+            DriverKind::Other(_) => Vec::new(),
+        };
+        let driver_modes: Vec<RuntimeMode> =
+            descriptor(&driver).map_or_else(Vec::new, |d| d.modes.to_vec());
+        let instance_modes: Vec<RuntimeMode> = instance
+            .modes
+            .iter()
+            .filter_map(|m| RuntimeMode::parse(m.as_str()))
+            .collect();
+        instance.mode_choices = driver_modes
+            .iter()
+            .map(|&mode| {
+                let refused = policy
+                    .check(ModeScope::Room, mode, &driver_modes, &instance_modes)
+                    .err();
+                ModeChoice {
+                    mode: AccessMode::from(mode.word()),
+                    label: mode.label().to_owned(),
+                    allowed: refused.is_none(),
+                    reason: refused.map(|why| why.to_string()),
+                }
+            })
+            .collect();
+        let why = self.why_unavailable(instance, &driver, described.is_empty());
+        instance.available = Some(why.is_none());
+        instance.why = why;
+        instance.models = described.iter().map(model_to_wire).collect();
+    }
+
+    fn why_unavailable(
+        &self,
+        instance: &ProviderInstance,
+        driver: &DriverKind,
+        no_models: bool,
+    ) -> Option<String> {
+        let health = &instance.health;
+        if health.checked_at.is_some() && !health.installed {
+            return Some(
+                health
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| format!("It isn't installed on {}.", instance.device)),
+            );
+        }
+        if health.auth == ProviderAuth::Unauthenticated {
+            return Some(health.auth_detail.as_ref().map_or_else(
+                || "It isn't signed in.".to_owned(),
+                |detail| format!("It isn't signed in: {detail}"),
+            ));
+        }
+        if no_models {
+            return Some("It offers no models yet.".to_owned());
+        }
+        if instance.source == ProviderSource::Server && driver.is_account() {
+            return self
+                .parts
+                .models
+                .as_ref()
+                .and_then(|models| models.why_down(Provider::Claude));
+        }
+        None
     }
 
     /// Changes the instance `id` on the runner `device` as `change` says (its label, accent,
@@ -935,6 +1118,10 @@ impl ProviderService {
                     env: Vec::new(),
                     modes: Vec::new(),
                     registry: None,
+                    models: Vec::new(),
+                    available: None,
+                    why: None,
+                    mode_choices: Vec::new(),
                 }
             })
             .collect();
@@ -1618,6 +1805,74 @@ fn health_from(probed: &Probed) -> ProviderHealth {
     }
 }
 
+fn model_to_wire(model: &ModelDescriptor) -> PickerModel {
+    PickerModel {
+        id: model.id.clone(),
+        name: model.name.clone(),
+        short_name: model.short_name.clone(),
+        is_default: model.is_default,
+        options: model.options.iter().map(option_to_wire).collect(),
+    }
+}
+
+fn option_to_wire(option: &OptionDescriptor) -> ModelOptionSpec {
+    match option {
+        OptionDescriptor::Select {
+            id,
+            label,
+            choices,
+            default,
+            role,
+        } => ModelOptionSpec {
+            kind: OptionKind::Select,
+            id: id.clone(),
+            label: label.clone(),
+            role: role.map(|role| match role {
+                models::OptionRole::Reasoning => OptionRole::Reasoning,
+            }),
+            choices: choices
+                .iter()
+                .map(|c| Choice {
+                    value: c.value.clone(),
+                    label: c.label.clone(),
+                })
+                .collect(),
+            default: default.clone(),
+        },
+        OptionDescriptor::Boolean { id, label, default } => ModelOptionSpec {
+            kind: OptionKind::Boolean,
+            id: id.clone(),
+            label: label.clone(),
+            role: None,
+            choices: Vec::new(),
+            default: Some(default.to_string()),
+        },
+    }
+}
+
+fn configured_or_default_models(
+    instance: &ProviderInstance,
+    driver: &DriverKind,
+    defaults: &[&str],
+) -> Vec<ModelDescriptor> {
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(ConfigValue::List(listed)) = instance.config.get("models") {
+        for id in listed {
+            let trimmed = id.trim();
+            if !trimmed.is_empty() && !ids.iter().any(|existing| existing == trimmed) {
+                ids.push(trimmed.to_owned());
+            }
+        }
+    }
+    if ids.is_empty() {
+        ids.extend(defaults.iter().map(|&id| id.to_owned()));
+    }
+    ids.iter()
+        .enumerate()
+        .map(|(at, id)| models::describe(driver, id, &[], at == 0))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1774,5 +2029,76 @@ mod tests {
             ["claude", "codex", "opencode", "acp", "http"]
         );
         assert_eq!(listed[3].model_prefixes, ["gemini-"]);
+    }
+
+    #[test]
+    fn options_read_as_the_picker_renders_them() {
+        let m = models::describe(&DriverKind::Claude, "claude-opus-5-5", &[], true);
+        let wire = serde_json::to_value(model_to_wire(&m)).unwrap();
+        assert_eq!(wire["shortName"], "Opus 5.5");
+        assert_eq!(wire["isDefault"], true);
+        assert_eq!(wire["options"][0]["id"], "effort");
+        assert_eq!(wire["options"][0]["label"], "Effort");
+        assert_eq!(wire["options"][0]["role"], "reasoning");
+        assert_eq!(wire["options"][0]["default"], "high");
+        assert_eq!(wire["options"][0]["choices"].as_array().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn codex_and_opencode_models_fall_back_from_config() {
+        let mut inst = ProviderInstance {
+            id: "codex-work".to_owned(),
+            driver: ProviderDriver::Codex,
+            continuation_family: String::new(),
+            device: "pc".to_owned(),
+            label: "codex-work".to_owned(),
+            initials: "CW".to_owned(),
+            accent: None,
+            enabled: true,
+            order: None,
+            groups: Vec::new(),
+            groups_only: false,
+            opt_in: false,
+            used_5h: None,
+            used_7d: None,
+            limited_until: None,
+            limited_why: None,
+            health: ProviderHealth::default(),
+            source: ProviderSource::Runner,
+            config: BTreeMap::new(),
+            secrets: BTreeMap::new(),
+            env: Vec::new(),
+            modes: Vec::new(),
+            registry: None,
+            models: Vec::new(),
+            available: None,
+            why: None,
+            mode_choices: Vec::new(),
+        };
+        let codex_models =
+            configured_or_default_models(&inst, &DriverKind::Codex, CODEX_DEFAULT_MODELS);
+        let codex_ids: Vec<&str> = codex_models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(codex_ids, ["gpt-5.4", "gpt-5.4-mini", "o3"]);
+        assert!(codex_models[0].is_default);
+        assert!(
+            codex_models[0].options.iter().any(
+                |o| matches!(o, OptionDescriptor::Select { id, .. } if id == models::REASONING)
+            )
+        );
+
+        inst.driver = ProviderDriver::OpenCode;
+        let default_opencode =
+            configured_or_default_models(&inst, &DriverKind::OpenCode, OPENCODE_DEFAULT_MODELS);
+        assert_eq!(default_opencode.len(), 1);
+        assert_eq!(default_opencode[0].id, "opencode/default");
+
+        inst.config.insert(
+            "models".to_owned(),
+            ConfigValue::List(vec!["anthropic/claude-sonnet-4".to_owned()]),
+        );
+        let custom_models =
+            configured_or_default_models(&inst, &DriverKind::OpenCode, OPENCODE_DEFAULT_MODELS);
+        assert_eq!(custom_models.len(), 1);
+        assert_eq!(custom_models[0].id, "anthropic/claude-sonnet-4");
     }
 }

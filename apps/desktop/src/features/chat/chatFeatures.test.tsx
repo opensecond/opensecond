@@ -19,7 +19,7 @@ import { resetPickerStore } from "@/features/providers/pickerStore.ts";
 import { resetProvidersStore } from "@/features/providers/providersStore.ts";
 import { taskKey } from "@/api/wire.ts";
 import type { OpenSecondApiClient } from "@/api/client.ts";
-import type { ChatMsg, OpenSecondState, PickerPage, ProvidersPage } from "@/api/types.ts";
+import type { ChatMsg, OpenSecondState, ProvidersPage } from "@/api/types.ts";
 
 afterEach(() => {
   cleanup();
@@ -237,26 +237,16 @@ describe("Flagship Chat UI surfaces", () => {
   });
 
   it("shows quota micro-bars ONLY for usage-backed providers and never synthetic bars on ACP/Gemini", async () => {
-    const makePicker = (instanceId: string, driver: string, modelId: string, shortName: string): PickerPage => ({
-      instances: [
-        {
-          id: instanceId,
-          driver,
-          device: "Home (PC)",
-          label: instanceId,
-          initials: driver === "acp" ? "GA" : "PC",
-          auth: "authenticated",
-          available: true,
-          models: [{ id: modelId, name: shortName, shortName, isDefault: true }],
-          modes: [{ mode: "auto", label: "Auto", allowed: true }],
-        },
-      ],
-      favorites: [],
-      selection: { instanceId, model: modelId, options: [], mode: "auto" },
-      ceiling: "auto",
-    });
-    const makeProviders = (id: string, driver: string, used5h: number | null, used7d: number | null): ProvidersPage => ({
+    const makeProviders = (
+      id: string,
+      driver: string,
+      modelId: string,
+      shortName: string,
+      used5h: number | null,
+      used7d: number | null,
+    ): ProvidersPage => ({
       descriptors: [],
+      ceiling: "auto",
       instances: [
         {
           id,
@@ -270,14 +260,15 @@ describe("Flagship Chat UI surfaces", () => {
           used7d,
           health: { installed: true, auth: "authenticated" },
           source: "runner",
+          available: true,
+          models: [{ id: modelId, name: shortName, shortName, isDefault: true }],
+          modeChoices: [{ mode: "auto", label: "Auto", allowed: true }],
         },
       ],
     });
 
-    let currentPicker = makePicker("acp", "acp", "gemini-4-neon", "Gemini 4 Neon");
-    let currentProviders = makeProviders("acp", "acp", 50, 60);
+    let currentProviders = makeProviders("acp", "acp", "gemini-4-neon", "Gemini 4 Neon", 50, 60);
     const client = {
-      getPicker: vi.fn(() => Promise.resolve(currentPicker)),
       getProviders: vi.fn(() => Promise.resolve(currentProviders)),
     } as unknown as OpenSecondApiClient;
 
@@ -291,8 +282,7 @@ describe("Flagship Chat UI surfaces", () => {
 
     resetPickerStore();
     resetProvidersStore();
-    currentPicker = makePicker("primary", "claude", "claude-sonnet-5-5", "Sonnet 5.5");
-    currentProviders = makeProviders("primary", "claude", 34, 48);
+    currentProviders = makeProviders("primary", "claude", "claude-sonnet-5-5", "Sonnet 5.5", 34, 48);
     store.setState({
       state: {
         ...baseState,
@@ -314,8 +304,7 @@ describe("Flagship Chat UI surfaces", () => {
     // When usage values are missing or zero on Claude, no empty/stray usage bars should render next to the model name.
     resetPickerStore();
     resetProvidersStore();
-    currentPicker = makePicker("primary", "claude", "claude-opus-5-5", "Opus 5.5");
-    currentProviders = makeProviders("primary", "claude", null, null);
+    currentProviders = makeProviders("primary", "claude", "claude-opus-5-5", "Opus 5.5", null, null);
     rerender(
       <ThemeProvider>
         <ToastProvider>
@@ -331,7 +320,7 @@ describe("Flagship Chat UI surfaces", () => {
 
     resetPickerStore();
     resetProvidersStore();
-    currentProviders = makeProviders("primary", "claude", 0, 0);
+    currentProviders = makeProviders("primary", "claude", "claude-opus-5-5", "Opus 5.5", 0, 0);
     rerender(
       <ThemeProvider>
         <ToastProvider>

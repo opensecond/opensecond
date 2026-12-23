@@ -4,20 +4,22 @@ import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { ProviderPreferences } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { resetPickerStore } from "@/features/providers/pickerStore.ts";
+import { resetProvidersStore } from "@/features/providers/providersStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
-import { previewPickerPage } from "@/state/previewProviders.ts";
+import { previewProvidersPage } from "@/state/previewProviders.ts";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import EmberModelCard from "./EmberModelCard.tsx";
 
 afterEach(() => {
   cleanup();
   resetPickerStore();
+  resetProvidersStore();
 });
 
 function renderCard(prefs: ProviderPreferences) {
   const saved: ProviderPreferences[] = [];
   const client = {
-    getPicker: vi.fn().mockResolvedValue(previewPickerPage()),
+    getProviders: vi.fn().mockResolvedValue(previewProvidersPage()),
     getProviderPreferences: vi.fn().mockResolvedValue(prefs),
     saveProviderPreferences: vi.fn((p: ProviderPreferences) => {
       saved.push(p);

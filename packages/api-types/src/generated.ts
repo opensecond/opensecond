@@ -4266,6 +4266,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/rooms/{id}/session/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clears a room's kept session and context window so the next turn starts afresh
+         *     (`POST /api/rooms/{id}/session/reset`).
+         */
+        post: operations["reset_room_session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/rooms/{id}/star": {
         parameters: {
             query?: never;
@@ -18103,6 +18123,8 @@ export interface components {
         ProviderInstance: {
             /** @description Its colour, `#rrggbb`; left out for a neutral badge. */
             accent?: string | null;
+            /** @description Whether a room can run on this instance right now (`GET /api/providers`). */
+            available?: boolean | null;
             /** @description Its config fields that are set, by key; never a secret. */
             config?: {
                 [key: string]: components["schemas"]["ConfigValue"];
@@ -18132,6 +18154,13 @@ export interface components {
             limitedUntil?: components["schemas"]["Timestamp"] | null;
             /** @description Short reason for current cooldown, if limited. */
             limitedWhy?: string | null;
+            /** @description Access modes this driver/instance offers, marked allowed/refused under the owner's ceiling. */
+            modeChoices?: components["schemas"]["ModeChoice"][];
+            /**
+             * @description Models this instance offers, with display names and options (Effort, Thinking level).
+             *     Populated by the server on `GET /api/providers`; omitted by runners.
+             */
+            models?: components["schemas"]["PickerModel"][];
             /** @description The access modes it may run with; left out: all of its driver's. */
             modes?: components["schemas"]["AccessMode"][];
             /** @description Whether it is opt-in only inside a pool. */
@@ -18158,6 +18187,8 @@ export interface components {
              * @description 7-day usage percentage (`0..100`), when known.
              */
             used7d?: number | null;
+            /** @description Why this instance cannot run right now when `available == Some(false)`. */
+            why?: string | null;
         };
         /**
          * @description One of: claude, anthropic, deepseek, openrouter, ollama, anthropic-compatible, openai, openai-compatible. A newer server may send another word; clients keep it as it is.
@@ -18279,6 +18310,7 @@ export interface components {
         ProviderSource: string;
         /** @description `GET /api/providers`. */
         ProvidersPage: {
+            ceiling?: components["schemas"]["AccessMode"] | null;
             /** @description The drivers this server knows, in the order the apps list them. */
             descriptors: components["schemas"]["ProviderDescriptor"][];
             /**
@@ -35920,6 +35952,54 @@ export interface operations {
                 };
             };
             /** @description Sign-in is enforced and there is no session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such room */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reset_room_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The room's id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Room session and context cleared; next turn starts afresh */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a room id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device (in either auth mode) */
             401: {
                 headers: {
                     [name: string]: unknown;

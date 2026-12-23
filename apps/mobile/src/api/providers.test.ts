@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Approval, PickerPage, PoolWrite, RegistryInstallReply } from "@/api";
+import type { Approval, PoolWrite, RegistryInstallReply } from "@/api";
 import {
   demoFailoverHistory,
   demoPools,
@@ -68,17 +68,15 @@ describe("the providers endpoints", () => {
     expect(del!.method).toBe("DELETE");
   });
 
-  it("reads a room's picker and sends a selection or the favourites with PUT", async () => {
+  it("queries compute policies and resets a room session via canonical endpoints", async () => {
     const { server, api } = fakeApi();
-    const page: PickerPage = { instances: [], favorites: [], ceiling: "auto" };
-    server.on("GET", "/api/rooms/7/picker", () => json(200, page));
-    server.on("PUT", "/api/rooms/7/picker", () => json(200, page));
-    expect(await api.providers.picker(7)).toEqual(page);
-    const selection = { instanceId: "personal", model: "model-large", options: [{ id: "effort", value: "high" }], mode: "auto" };
-    await api.providers.changePicker(7, { selection });
-    await api.providers.changePicker(7, { favorites: [{ instanceId: "acp", model: "agent-pro" }] });
-    const puts = server.to("/api/rooms/7/picker").filter((r) => r.method === "PUT");
-    expect(puts.map((r) => r.body)).toEqual([{ selection }, { favorites: [{ instanceId: "acp", model: "agent-pro" }] }]);
+    server.on("GET", "/api/compute/policies", () => json(200, { policies: [] }));
+    server.on("POST", "/api/rooms/7/session/reset", () => new Response(null, { status: 204 }));
+    expect(await api.providers.computePolicies()).toEqual({ policies: [] });
+    await api.ember.resetRoomSession(7);
+    expect(server.to("/api/rooms/7/session/reset").map((r) => r.method)).toEqual(["POST"]);
+    server.on("GET", "/api/compute/policies", () => json(404, { ok: false, error: "Not found" }));
+    expect(await api.providers.computePolicies()).toEqual({ policies: [] });
   });
 
   it("throws the server's sentence when the id is taken", async () => {
@@ -186,12 +184,11 @@ describe("the providers endpoints", () => {
     expect(server.to("/api/pools/home-claude").map((r) => r.method)).toEqual(["GET", "PUT", "DELETE"]);
   });
 
-  it("queries failover history and synced preferences, and supports startAfresh + modelOrder in picker", async () => {
+  it("queries failover history and synced preferences via canonical endpoints", async () => {
     const { server, api } = fakeApi();
     server.on("GET", "/api/pools/failover-history", () => json(200, demoFailoverHistory));
     server.on("GET", "/api/providers/preferences", () => json(200, demoPreferences));
     server.on("PUT", "/api/providers/preferences", (req) => json(200, req.body));
-    server.on("PUT", "/api/rooms/7/picker", () => json(200, { instances: [], favorites: [], ceiling: "auto" }));
 
     expect(await api.providers.failoverHistory({ pool: "home-claude", instance: "personal", limit: 20, before: 50 })).toEqual(
       demoFailoverHistory,
@@ -201,16 +198,6 @@ describe("the providers endpoints", () => {
 
     expect(await api.providers.preferences()).toEqual(demoPreferences);
     expect(await api.providers.savePreferences(demoPreferences)).toEqual(demoPreferences);
-
-    await api.providers.changePicker(7, {
-      modelOrder: { personal: ["m2", "m1"] },
-      hiddenModels: [{ instanceId: "personal", model: "m3" }],
-      startAfresh: true,
-    });
-    expect(server.to("/api/rooms/7/picker")[0]!.body).toEqual({
-      modelOrder: { personal: ["m2", "m1"] },
-      hiddenModels: [{ instanceId: "personal", model: "m3" }],
-      startAfresh: true,
-    });
+    expect(server.to("/api/providers/preferences").filter((r) => r.method === "PUT")[0]!.body).toEqual(demoPreferences);
   });
 });

@@ -328,6 +328,19 @@ pub struct ProviderInstance {
     /// registry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<registry::ProviderRegistryInfo>,
+    /// Models this instance offers, with display names and options (Effort, Thinking level).
+    /// Populated by the server on `GET /api/providers`; omitted by runners.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<picker::PickerModel>,
+    /// Whether a room can run on this instance right now (`GET /api/providers`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available: Option<bool>,
+    /// Why this instance cannot run right now when `available == Some(false)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// Access modes this driver/instance offers, marked allowed/refused under the owner's ceiling.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mode_choices: Vec<picker::ModeChoice>,
 }
 
 /// What a driver is, for the apps to render.
@@ -377,6 +390,9 @@ pub struct ProvidersPage {
     /// server itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<String>,
+    /// The owner's access-mode ceiling for rooms (`GET /api/providers`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling: Option<AccessMode>,
 }
 
 /// `PATCH /api/providers/{device}/{id}` (and a runner's `PUT /providers/{id}`): each field
