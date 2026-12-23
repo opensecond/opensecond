@@ -21,7 +21,9 @@ use sea_orm::{
     QueryFilter, QueryOrder,
 };
 
+#[cfg(feature = "legacy-import")]
 pub(crate) use approvers::{create_approver_in, replace_trusted_requesters_in};
+#[cfg(feature = "legacy-import")]
 pub(crate) use lists::{
     replace_accounts_in, replace_channels_in, replace_policies_in, replace_tools_in,
 };

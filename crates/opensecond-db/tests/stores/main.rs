@@ -12,6 +12,7 @@ mod compute;
 mod connections;
 mod dark;
 mod files;
+#[cfg(feature = "legacy-import")]
 mod import;
 mod lab;
 mod live_activities;

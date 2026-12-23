@@ -54,10 +54,14 @@ pub(crate) mod file;
 pub(crate) mod followed_thread;
 pub(crate) mod goal_link;
 pub(crate) mod health_day;
+#[cfg(feature = "legacy-import")]
 pub(crate) mod import_file;
+#[cfg(feature = "legacy-import")]
 pub(crate) mod import_mapping;
 pub(crate) mod import_row;
+#[cfg(feature = "legacy-import")]
 pub(crate) mod import_run;
+#[cfg(feature = "legacy-import")]
 pub(crate) mod import_schema;
 pub(crate) mod import_table;
 pub(crate) mod inbound_mcp_client;

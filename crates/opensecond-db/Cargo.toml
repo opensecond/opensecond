@@ -10,6 +10,11 @@ homepage.workspace = true
 authors.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+# Opt-in legacy archive importer (`crates/opensecond-db/src/import/`).
+legacy-import = []
+
 [dependencies]
 base64 = { workspace = true }
 form_urlencoded = { workspace = true }
@@ -17,7 +22,7 @@ jiff = { workspace = true, features = ["std"] }
 log = { workspace = true }
 sea-orm = { workspace = true, features = ["macros", "runtime-tokio", "sqlx-sqlite"] }
 sea-orm-migration = { workspace = true, features = ["runtime-tokio", "sqlx-sqlite"] }
-serde = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
@@ -26,7 +31,6 @@ opensecond-compute = { workspace = true }
 opensecond-core = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
-serde = { workspace = true, features = ["derive"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 

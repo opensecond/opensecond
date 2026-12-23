@@ -2,7 +2,8 @@
 //! or `pair --json` for a program), a runner's pairing code (`opensecond-server pair-runner`) or the
 //! machine's id (`opensecond-server id`), links the machine to an opensecond.ai account
 //! (`opensecond-server link`, `opensecond-server unlink`), closes the runs with no process behind
-//! them (`opensecond-server runs close-stale [--dry-run]`).
+//! them (`opensecond-server runs close-stale [--dry-run]`), or exports and verifies `import_rows`
+//! and `import_files` into a cold SQLite archive (`opensecond-server archive-imports`).
 //!
 //! Configuration comes from flags and `OPENSECOND_*` environment variables (`opensecond-server --help`).
 
@@ -79,6 +80,13 @@ async fn run(legacy: &[opensecond_env::Adopted]) -> anyhow::Result<()> {
             opensecond_server::close_stale::run(&config, &mut std::io::stdout())
                 .await
                 .with_context(|| format!("no runs were closed in {}", config.database.url))?;
+        }
+        Command::ArchiveImports(config) => {
+            opensecond_server::archive_imports::run(&config, &mut std::io::stdout())
+                .await
+                .with_context(|| {
+                    format!("failed to archive imports from {}", config.db.display())
+                })?;
         }
         Command::Model(config) => {
             let each = opensecond_server::set_model(&config)
