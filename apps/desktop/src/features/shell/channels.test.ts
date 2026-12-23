@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { OpenSecondState, RoomRow } from "@/api/types.ts";
 import {
+  AGENT_MODE_LABEL,
+  AGENT_MODE_LINE,
   activeMention,
   applyScopeView,
   canDeleteChannel,
@@ -103,6 +105,20 @@ describe("Channels (ADR 0045)", () => {
       ["Proof", true],
       ["Invite someone outside…", false],
     ]);
+  });
+
+  it("labels listen mode as Smart with its subtitle while keeping the wire value", () => {
+    expect(AGENT_MODE_LABEL.listen).toBe("Smart");
+    expect(AGENT_MODE_LINE.listen).toBe("Answers when relevant");
+    const choices = mentionCandidates({
+      query: "",
+      roster: [{ agent: "architect", name: "Architect", mode: "listen", lanePolicy: "per_channel", role: "member" }],
+      agents: [{ id: "architect", name: "Architect", room: 2, enabled: true }],
+      people: [],
+      channelLabel: "#general",
+      bounded: false,
+    });
+    expect(choices.find((c) => c.agentId === "architect")?.detail).toBe("Smart");
   });
 
   it("closes the list once what follows @ matches no one, even in a thread", () => {

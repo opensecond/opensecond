@@ -4,6 +4,7 @@ import { DropdownMenu, Icon, Popover, SegmentedControl, Tooltip, cn } from "@/de
 import { AddExternalPeopleDialog } from "@/features/shell/ChannelDialogs.tsx";
 import {
   AGENT_MODE_LABEL,
+  AGENT_MODE_LINE,
   channelVisibility,
   eligibleRosterAgents,
   isBoundedScope,
@@ -50,7 +51,7 @@ const toRoster = (entries: readonly ScopeAgent[]): RosterAgent[] =>
   }));
 
 /**
- * The Channel header's Agents: an avatar stack that opens the roster. Each Agent with its mode (Active, Listen, Mention
+ * The Channel header's Agents: an avatar stack that opens the roster. Each Agent with its mode (Active, Smart, Mention
  * only), its lane, Remove; `+ Add agent`; and in a Thread or Task, `Invite agent as guest` and `Invite someone outside…`.
  */
 /** What a custom roster trigger gets: the popover's toggle and aria, who works now and a ready label. */
@@ -203,6 +204,7 @@ export function AgentRosterPopover({ roomId, renderTrigger, onShowRoutines }: Ag
                         {shared ? "Shared across channels" : "This channel"}
                       </span>
                     </div>
+                    <span className="pl-7 text-caption text-[var(--eh-text-muted)]">{AGENT_MODE_LINE[entry.mode]}</span>
                   </li>
                 );
               })}

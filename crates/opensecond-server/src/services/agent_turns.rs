@@ -87,23 +87,134 @@ pub fn mentions(text: &str, known: &[(AgentId, String)]) -> BTreeSet<AgentId> {
     found
 }
 
+fn is_listen_stop_word(word: &str) -> bool {
+    matches!(
+        word,
+        "about"
+            | "all"
+            | "also"
+            | "and"
+            | "any"
+            | "are"
+            | "been"
+            | "being"
+            | "but"
+            | "can"
+            | "could"
+            | "did"
+            | "does"
+            | "done"
+            | "each"
+            | "every"
+            | "for"
+            | "from"
+            | "had"
+            | "has"
+            | "have"
+            | "her"
+            | "here"
+            | "him"
+            | "his"
+            | "how"
+            | "into"
+            | "its"
+            | "just"
+            | "keep"
+            | "make"
+            | "might"
+            | "more"
+            | "must"
+            | "nor"
+            | "not"
+            | "only"
+            | "onto"
+            | "other"
+            | "our"
+            | "out"
+            | "over"
+            | "she"
+            | "should"
+            | "some"
+            | "such"
+            | "than"
+            | "that"
+            | "the"
+            | "their"
+            | "them"
+            | "then"
+            | "there"
+            | "these"
+            | "they"
+            | "this"
+            | "those"
+            | "too"
+            | "use"
+            | "very"
+            | "was"
+            | "were"
+            | "what"
+            | "when"
+            | "where"
+            | "which"
+            | "while"
+            | "who"
+            | "why"
+            | "will"
+            | "with"
+            | "would"
+            | "yet"
+            | "you"
+            | "your"
+    )
+}
+
+fn listen_words(text: &str) -> BTreeSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() > 2)
+        .map(str::to_lowercase)
+        .filter(|w| !is_listen_stop_word(w))
+        .collect()
+}
+
+fn listen_words_match(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    if short.chars().count() < 4 {
+        return false;
+    }
+    if let Some(rest) = long.strip_prefix(short) {
+        return matches!(rest, "s" | "es" | "ed" | "er" | "ers" | "ing")
+            || (short.ends_with('e') && rest == "d");
+    }
+    if let (Some(short_stem), Some(long_stem)) = (short.strip_suffix('y'), long.strip_suffix("ies"))
+    {
+        return short_stem.chars().count() >= 4 && short_stem == long_stem;
+    }
+    if let Some(stem) = short.strip_suffix('e')
+        && stem.chars().count() >= 4
+        && long
+            .strip_prefix(stem)
+            .is_some_and(|rest| matches!(rest, "ing" | "er" | "ers"))
+    {
+        return true;
+    }
+    false
+}
+
 /// The `listen` relevance gate for `agent` on a message with `text`: respond when the message
 /// names the Agent, or when Perceive read it with confidence (accepted, at or over
-/// [`LISTEN_THRESHOLD`]) and one of its topic cues is in the Agent's name or persona.
+/// [`LISTEN_THRESHOLD`]) and one of its topic cues matches a non-stop-word term in the Agent's
+/// name or persona.
 #[must_use]
 pub fn listen_verdict(
     agent: &Agent,
     text: &str,
     signal: Option<&PerceiveFocusSignal>,
 ) -> turns::ListenVerdict {
-    let words = |s: &str| -> BTreeSet<String> {
-        s.split(|c: char| !c.is_alphanumeric())
-            .filter(|w| w.chars().count() > 2)
-            .map(str::to_lowercase)
-            .collect()
-    };
-    let said = words(text);
-    let name = words(&agent.name);
+    let said = listen_words(text);
+    let name = listen_words(&agent.name);
     if !name.is_empty() && name.iter().all(|w| said.contains(w)) {
         return turns::ListenVerdict::Respond;
     }
@@ -117,13 +228,13 @@ pub fn listen_verdict(
     }
     let profile: BTreeSet<String> = name
         .into_iter()
-        .chain(words(agent.persona.as_deref().unwrap_or_default()))
+        .chain(listen_words(agent.persona.as_deref().unwrap_or_default()))
         .collect();
     let relevant = signal
         .topic_cues
         .iter()
-        .flat_map(|cue| words(cue))
-        .any(|cue| profile.contains(&cue));
+        .flat_map(|cue| listen_words(cue))
+        .any(|cue| profile.iter().any(|word| listen_words_match(&cue, word)));
     if relevant {
         turns::ListenVerdict::Respond
     } else {
@@ -1039,6 +1150,167 @@ mod tests {
             ),
             turns::ListenVerdict::Quiet
         );
+    }
+
+    fn focus_signal(
+        verdict: PerceiveFocusVerdict,
+        confidence: f64,
+        cues: &[&str],
+    ) -> PerceiveFocusSignal {
+        PerceiveFocusSignal {
+            room: RoomId::new(2),
+            message_id: MessageId::new(5),
+            verdict,
+            dialogue_act: Some("request".to_owned()),
+            topic_cues: cues.iter().map(|s| (*s).to_owned()).collect(),
+            step_completion_cue: false,
+            interruption_cue: false,
+            calibrated_confidence: confidence,
+        }
+    }
+
+    fn sample_agents() -> (Agent, Agent) {
+        let architect = agent(
+            "architect",
+            "Architect",
+            Some(
+                "Owns the microkernel boundaries, database migrations, and security state checks \
+                 with the group and keeps them only for core systems from here into production.",
+            ),
+        );
+        let designer = agent(
+            "designer",
+            "Product Designer",
+            Some(
+                "Shapes Doop design frames and interaction flows with the studio so every screen \
+                 is clear for all users from day one.",
+            ),
+        );
+        (architect, designer)
+    }
+
+    #[test]
+    fn listen_ignores_stop_word_only_overlap() {
+        let (architect, designer) = sample_agents();
+        let stop_only = focus_signal(
+            PerceiveFocusVerdict::Accept,
+            0.95,
+            &[
+                "with the team",
+                "and for from that this your into only when not are all",
+            ],
+        );
+        assert_eq!(
+            listen_verdict(&architect, "checking in", Some(&stop_only)),
+            turns::ListenVerdict::Quiet
+        );
+        assert_eq!(
+            listen_verdict(&designer, "checking in", Some(&stop_only)),
+            turns::ListenVerdict::Quiet
+        );
+    }
+
+    #[test]
+    fn listen_matches_domain_cues_and_stems_without_false_prefixes() {
+        let (architect, designer) = sample_agents();
+
+        let microkernel = focus_signal(
+            PerceiveFocusVerdict::Accept,
+            0.85,
+            &["microkernel boundary"],
+        );
+        assert_eq!(
+            listen_verdict(&architect, "let's split this module", Some(&microkernel)),
+            turns::ListenVerdict::Respond
+        );
+        assert_eq!(
+            listen_verdict(&designer, "let's split this module", Some(&microkernel)),
+            turns::ListenVerdict::Quiet
+        );
+
+        let migration = focus_signal(PerceiveFocusVerdict::Accept, 0.85, &["database migration"]);
+        assert_eq!(
+            listen_verdict(&architect, "schema rollout", Some(&migration)),
+            turns::ListenVerdict::Respond
+        );
+        assert_eq!(
+            listen_verdict(&designer, "schema rollout", Some(&migration)),
+            turns::ListenVerdict::Quiet
+        );
+
+        let frames = focus_signal(PerceiveFocusVerdict::Accept, 0.85, &["doop design frames"]);
+        assert_eq!(
+            listen_verdict(&designer, "can we tweak this layout?", Some(&frames)),
+            turns::ListenVerdict::Respond
+        );
+        assert_eq!(
+            listen_verdict(&architect, "can we tweak this layout?", Some(&frames)),
+            turns::ListenVerdict::Quiet
+        );
+
+        let security = focus_signal(PerceiveFocusVerdict::Accept, 0.85, &["security audit"]);
+        assert_eq!(
+            listen_verdict(&architect, "review auth flow", Some(&security)),
+            turns::ListenVerdict::Respond
+        );
+        assert_eq!(
+            listen_verdict(&designer, "review auth flow", Some(&security)),
+            turns::ListenVerdict::Quiet
+        );
+
+        // Non-inflectional prefix pairs must not match.
+        let false_prefixes =
+            focus_signal(PerceiveFocusVerdict::Accept, 0.9, &["statement checkout"]);
+        assert_eq!(
+            listen_verdict(&architect, "monthly review", Some(&false_prefixes)),
+            turns::ListenVerdict::Quiet
+        );
+    }
+
+    #[test]
+    fn listen_responds_when_explicitly_named_without_signal() {
+        let (architect, designer) = sample_agents();
+        assert_eq!(
+            listen_verdict(&architect, "can the architect check this?", None),
+            turns::ListenVerdict::Respond
+        );
+        assert_eq!(
+            listen_verdict(&designer, "can the architect check this?", None),
+            turns::ListenVerdict::Quiet
+        );
+        assert_eq!(
+            listen_verdict(&designer, "hey product designer, take a look", None),
+            turns::ListenVerdict::Respond
+        );
+        assert_eq!(
+            listen_verdict(&architect, "hey product designer, take a look", None),
+            turns::ListenVerdict::Quiet
+        );
+    }
+
+    #[test]
+    fn listen_stays_quiet_below_threshold_or_on_non_accept_verdict() {
+        let (architect, _) = sample_agents();
+        let low_confidence = focus_signal(
+            PerceiveFocusVerdict::Accept,
+            0.59,
+            &["microkernel boundary"],
+        );
+        assert_eq!(
+            listen_verdict(&architect, "split module", Some(&low_confidence)),
+            turns::ListenVerdict::Quiet
+        );
+        for verdict in [
+            PerceiveFocusVerdict::Abstain,
+            PerceiveFocusVerdict::Escalate,
+            PerceiveFocusVerdict::Unavailable,
+        ] {
+            let signal = focus_signal(verdict, 0.99, &["microkernel boundary"]);
+            assert_eq!(
+                listen_verdict(&architect, "split module", Some(&signal)),
+                turns::ListenVerdict::Quiet
+            );
+        }
     }
 
     fn message(id: i64, author: Author, text: &str) -> Message {
