@@ -33,7 +33,6 @@ opensecond-connector-slack = { workspace = true }
 opensecond-durable = { workspace = true }
 opensecond-fleet = { workspace = true }
 opensecond-rebac = { workspace = true }
-opensecond-route = { workspace = true }
 opensecond-provisioner = { workspace = true }
 opensecond-screen = { workspace = true }
 opensecond-vault = { workspace = true }
@@ -137,6 +136,7 @@ jsonschema = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "test-util"] }
 tower = { workspace = true, features = ["util"] }
 opensecond-client = { workspace = true }
+opensecond-route = { workspace = true }
 # A runner joining through the relay, end to end (tests/server_sealed/join.rs).
 opensecond-runner = { path = "../opensecond-runner" }
 opensecond-relay = { path = "../opensecond-relay" }

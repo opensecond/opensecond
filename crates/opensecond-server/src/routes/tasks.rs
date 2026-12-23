@@ -1,10 +1,8 @@
 //! The tasks' routes: any task by key or words (`GET /api/tasks`), one with its page
 //! (`GET /api/tasks/{id}`), the person's rename of it (`PATCH /api/tasks/{id}`), their reply on
-//! it (`POST /api/tasks/{id}/message`), a job a
-//! program on this machine hands the assistant (`POST /api/tasks`), a program's own ask on a task
-//! (`POST /api/tasks/{id}/ask`, `GET /api/tasks/{id}/answers`, `POST /api/tasks/{id}/ask/withdraw`),
-//! what a task produced (`GET /api/artifacts/{id}`, `/thumb`) and the Scheduled page
-//! (`GET /api/scheduled`).
+//! it (`POST /api/tasks/{id}/message`), a job a program on this machine hands the assistant
+//! (`POST /api/tasks`), what a task produced (`GET /api/artifacts/{id}`, `/thumb`) and the
+//! Scheduled page (`GET /api/scheduled`).
 
 use axum::Json;
 use axum::extract::rejection::{PathRejection, QueryRejection};
@@ -12,28 +10,20 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use opensecond_api::error::ErrorBody;
-use opensecond_api::ids::AskId;
 use opensecond_api::scheduled::ScheduledPage;
-use opensecond_api::task_ask::{
-    ProgramAskReply, ProgramAskRequest, TaskAnswer, TaskAnswers, WithdrawAskReply,
-    WithdrawAskRequest,
-};
 use opensecond_api::task_message::{TaskMessageReply, TaskMessageRequest};
 use opensecond_api::task_page::TaskPage;
 use opensecond_api::task_rename::RenameTask;
 use opensecond_api::task_search::FoundTasks;
 use opensecond_api::tasks::{Issue, NewTaskReply, NewTaskRequest};
-use opensecond_core::RoomId;
-use opensecond_core::task::ask::OptionIn;
-use opensecond_core::task::{ArtifactId, TaskId, Who};
+use opensecond_core::task::{ArtifactId, TaskId};
 use serde_json::Value;
 
 use super::uploads::{empty, send};
 use crate::app::AppState;
-use crate::convert::timestamp_to_api;
 use crate::error::ApiError;
-use crate::extract::{Invalid, JsonBody, SignedIn, Valid, Viewer, carries_program_key};
-use crate::services::tasks::{AskInput, MessageFile, TaskError, TasksQuery};
+use crate::extract::{Invalid, JsonBody, SignedIn, Viewer, carries_program_key};
+use crate::services::tasks::{MessageFile, TaskError, TasksQuery};
 use crate::services::uploads::Served;
 
 /// The longest reply on a task's page, in characters (a task's brief's limit).
@@ -150,219 +140,6 @@ pub(super) async fn create(
     };
     match app.tasks().from_program(&request).await {
         Ok(reply) => Json(reply).into_response(),
-        Err(error) => answer(error),
-    }
-}
-
-/// A program on this machine puts its own ask on a task: the decision card the person sees
-/// under Needs you, its text fixed by the program, as the assistant's `task_ask` puts one up
-/// (the task waits). With `alert`, the person's phone is alerted too, in the task's room: the
-/// ask's action line as the title, the question as the text. Only with the server's program
-/// key as the bearer, never a device's session.
-#[utoipa::path(
-    post,
-    path = "/api/tasks/{id}/ask",
-    tag = "tasks",
-    security(("bearer" = [])),
-    params(("id" = i64, Path, description = "The task's number")),
-    request_body = ProgramAskRequest,
-    responses(
-        (status = 200, description = "The ask is up", body = ProgramAskReply),
-        (
-            status = 400,
-            description = "A rule refused it: no question or no answers, a field over its \
-                limit, an unknown kind, more than four answers or two the same, or a day that \
-                isn't `YYYY-MM-DD`",
-            body = ErrorBody
-        ),
-        (status = 401, description = "Not the program key", body = ErrorBody),
-        (status = 404, description = "No such task", body = ErrorBody),
-    )
-)]
-pub(super) async fn ask(
-    State(app): State<AppState>,
-    headers: HeaderMap,
-    path: Result<Path<String>, PathRejection>,
-    body: Result<Valid<ProgramAskRequest>, Invalid>,
-) -> Response {
-    if !carries_program_key(&headers, &app) {
-        return refusal(StatusCode::UNAUTHORIZED, PROGRAMS_USE_THE_KEY);
-    }
-    let Some(id) = task_id(path) else {
-        return refusal(StatusCode::NOT_FOUND, NO_SUCH_TASK);
-    };
-    let request = match body {
-        Ok(Valid(request)) => request,
-        Err(invalid) => return ApiError::from(invalid).into_response(),
-    };
-    match app.tasks().issue(id).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return refusal(StatusCode::NOT_FOUND, NO_SUCH_TASK),
-        Err(error) => return answer(error),
-    }
-    let input = AskInput {
-        question: request.question.clone(),
-        options: request.options.into_iter().map(OptionIn::Plain).collect(),
-        action: request.action,
-        context: request.context,
-        kind: request.kind.map(|kind| kind.as_str().to_owned()),
-        brief: request.brief,
-        same: request.same,
-        decide_by: request.decide_by,
-        ..AskInput::default()
-    };
-    // The card is the program's fixed text: it goes up as the assistant's, unguarded.
-    let (asked, ask) = match app.tasks().ask_with_id(id, input, Who::Assistant).await {
-        Ok(asked) => asked,
-        Err(error) => return answer(error),
-    };
-    let alerted = if request.alert {
-        let title = asked.action.as_deref().unwrap_or(&request.question);
-        alert(&app, id, title, &request.question).await
-    } else {
-        false
-    };
-    Json(ProgramAskReply {
-        ok: true,
-        ask: AskId::new(ask.get()),
-        alerted,
-    })
-    .into_response()
-}
-
-/// Alerts the person's phone about the task `id`, in its room (Main for a family member's
-/// room, which is never the owner's alert's): whether push is set up.
-async fn alert(app: &AppState, id: TaskId, title: &str, detail: &str) -> bool {
-    let room = match app.tasks().alert_room(id).await {
-        Ok(room) => room,
-        Err(error) => {
-            tracing::warn!(%error, task = id.get(), "the ask's room wasn't read: Main is alerted");
-            RoomId::MAIN
-        }
-    };
-    let room = match app.family().store().person_of(room).await {
-        Ok(None) => room,
-        Ok(Some(_)) => RoomId::MAIN,
-        Err(error) => {
-            tracing::warn!(%error, "the room's person wasn't read: Main is alerted");
-            RoomId::MAIN
-        }
-    };
-    let ready = app.talk().alert(room, title, detail).await;
-    if let Err(error) = app
-        .activity()
-        .note(format!("Alerted the owner: {title}"))
-        .await
-    {
-        tracing::warn!(%error, "the alert wasn't logged");
-    }
-    ready
-}
-
-/// The person's answers to a task's latest ask, oldest first, with where the task is now: what
-/// a program that put the ask reads back. Only with the server's program key as the bearer.
-#[utoipa::path(
-    get,
-    path = "/api/tasks/{id}/answers",
-    tag = "tasks",
-    security(("bearer" = [])),
-    params(("id" = i64, Path, description = "The task's number")),
-    responses(
-        (status = 200, description = "The latest ask and its answers", body = TaskAnswers),
-        (status = 401, description = "Not the program key", body = ErrorBody),
-        (status = 404, description = "No such task", body = ErrorBody),
-    )
-)]
-pub(super) async fn answers(
-    State(app): State<AppState>,
-    headers: HeaderMap,
-    path: Result<Path<String>, PathRejection>,
-) -> Response {
-    if !carries_program_key(&headers, &app) {
-        return refusal(StatusCode::UNAUTHORIZED, PROGRAMS_USE_THE_KEY);
-    }
-    let Some(id) = task_id(path) else {
-        return refusal(StatusCode::NOT_FOUND, NO_SUCH_TASK);
-    };
-    let task = match app.tasks().issue(id).await {
-        Ok(Some(task)) => task,
-        Ok(None) => return refusal(StatusCode::NOT_FOUND, NO_SUCH_TASK),
-        Err(error) => return answer(error),
-    };
-    let tasks = app.tasks();
-    let ask = match tasks.last_ask(id).await {
-        Ok(ask) => ask,
-        Err(error) => return answer(error),
-    };
-    let answers = match ask {
-        Some(ask) => match tasks.answers_to(id, ask).await {
-            Ok(lines) => lines
-                .into_iter()
-                .map(|line| TaskAnswer {
-                    at: timestamp_to_api(line.at),
-                    text: line.text,
-                })
-                .collect(),
-            Err(error) => return answer(error),
-        },
-        None => Vec::new(),
-    };
-    Json(TaskAnswers {
-        ask: ask.map(|ask| AskId::new(ask.get())),
-        status: task.status,
-        answers,
-    })
-    .into_response()
-}
-
-/// A program takes a task's open ask down without an answer, when it settled the decision some
-/// other way: the task goes back to work as an answer would carry it on, off Needs you, and
-/// its history says `Ask withdrawn` with the note. Only with the server's program key.
-#[utoipa::path(
-    post,
-    path = "/api/tasks/{id}/ask/withdraw",
-    tag = "tasks",
-    security(("bearer" = [])),
-    params(("id" = i64, Path, description = "The task's number")),
-    request_body = WithdrawAskRequest,
-    responses(
-        (
-            status = 200,
-            description = "Withdrawn, or nothing to withdraw (`withdrawn: false`)",
-            body = WithdrawAskReply
-        ),
-        (status = 400, description = "A note over 2000 characters", body = ErrorBody),
-        (status = 401, description = "Not the program key", body = ErrorBody),
-        (status = 404, description = "No such task", body = ErrorBody),
-    )
-)]
-pub(super) async fn withdraw(
-    State(app): State<AppState>,
-    headers: HeaderMap,
-    path: Result<Path<String>, PathRejection>,
-    body: Result<Valid<WithdrawAskRequest>, Invalid>,
-) -> Response {
-    if !carries_program_key(&headers, &app) {
-        return refusal(StatusCode::UNAUTHORIZED, PROGRAMS_USE_THE_KEY);
-    }
-    let Some(id) = task_id(path) else {
-        return refusal(StatusCode::NOT_FOUND, NO_SUCH_TASK);
-    };
-    let request = match body {
-        Ok(Valid(request)) => request,
-        Err(invalid) => return ApiError::from(invalid).into_response(),
-    };
-    match app.tasks().issue(id).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return refusal(StatusCode::NOT_FOUND, NO_SUCH_TASK),
-        Err(error) => return answer(error),
-    }
-    match app.tasks().withdraw_ask(id, request.note.as_deref()).await {
-        Ok(withdrawn) => Json(WithdrawAskReply {
-            ok: true,
-            withdrawn,
-        })
-        .into_response(),
         Err(error) => answer(error),
     }
 }

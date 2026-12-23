@@ -83,15 +83,6 @@ impl PerceivePersistence {
         Self { store }
     }
 
-    #[expect(
-        dead_code,
-        reason = "convenience wrapper retained for tests and callers without bootstrap defaults"
-    )]
-    pub(crate) async fn load_config(&self) -> Result<PerceiveConfigView, PluginError> {
-        self.load_config_with_defaults(&PerceiveBootstrapConfig::default())
-            .await
-    }
-
     pub(crate) async fn load_config_with_defaults(
         &self,
         defaults: &PerceiveBootstrapConfig,

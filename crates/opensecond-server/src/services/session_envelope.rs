@@ -903,7 +903,7 @@ impl SessionEnvelope {
         &self,
         session_id: &str,
         engine: Engine,
-        lane: &crate::services::agent_turns::SessionLane,
+        lane: &opensecond_core::execution::ExecutionLaneKey,
         prefix: &StaticPrefix,
         seen: Option<&Seen>,
     ) -> Result<(), DbError> {
@@ -949,7 +949,7 @@ impl SessionEnvelope {
         &self,
         session_id: &str,
         engine: Engine,
-        lane: &crate::services::agent_turns::SessionLane,
+        lane: &opensecond_core::execution::ExecutionLaneKey,
         prefix: &StaticPrefix,
         seen: Option<&Seen>,
     ) {

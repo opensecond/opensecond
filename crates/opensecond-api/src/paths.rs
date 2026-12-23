@@ -471,8 +471,7 @@ pub const CHROME_DISCOVERED: &str = "/api/chrome/discovered";
 /// `GET ?q=&limit=&...`: tasks from the whole list ([`crate::task_search::TaskQuery`]);
 /// `GET /{id}`: one task's page ([`crate::task_page::TaskPage`]); `PATCH /{id}`: the person
 /// renames it ([`crate::task_rename::RenameTask`]); `POST /{id}/message`: the person writes on
-/// it ([`crate::task_message::TaskMessageRequest`]); `POST /{id}/ask`, `GET /{id}/answers` and
-/// `POST /{id}/ask/withdraw`: a program's own ask on it ([`crate::task_ask`]).
+/// `POST /{id}/message`: the person writes on it ([`crate::task_message::TaskMessageRequest`]).
 pub const TASKS: &str = "/api/tasks";
 /// `POST`: the tasks a filter keeps, sorted, with each value's count
 /// ([`crate::task_filter::TaskQueryRequest`] → [`crate::task_filter::TaskQueryAnswer`]).
@@ -513,26 +512,6 @@ pub fn task_view(id: i64) -> String {
 #[must_use]
 pub fn task_message(id: crate::ids::TaskId) -> String {
     format!("{TASKS}/{id}/message")
-}
-
-/// `POST`: a program's ask on task `id` ([`crate::task_ask::ProgramAskRequest`]).
-#[must_use]
-pub fn task_ask(id: crate::ids::TaskId) -> String {
-    format!("{TASKS}/{id}/ask")
-}
-
-/// `GET`: the person's answers to the latest ask of task `id`
-/// ([`crate::task_ask::TaskAnswers`]).
-#[must_use]
-pub fn task_answers(id: crate::ids::TaskId) -> String {
-    format!("{TASKS}/{id}/answers")
-}
-
-/// `POST`: a program takes the open ask of task `id` down unanswered
-/// ([`crate::task_ask::WithdrawAskRequest`]).
-#[must_use]
-pub fn task_ask_withdraw(id: crate::ids::TaskId) -> String {
-    format!("{TASKS}/{id}/ask/withdraw")
 }
 
 /// `GET ?task=&room=&direct`: the sessions on the runners; `POST`: open one of the person's own
@@ -700,15 +679,6 @@ pub fn goal_links(id: crate::ids::GoalId) -> String {
 pub const TASK: &str = "/api/tasks/{id}";
 /// `POST`: the person's reply on a task's page ([`crate::task_message::TaskMessageRequest`]).
 pub const TASK_MESSAGE: &str = "/api/tasks/{id}/message";
-/// `POST`: a program puts its own ask on a task, with the program key
-/// ([`crate::task_ask::ProgramAskRequest`] → [`crate::task_ask::ProgramAskReply`]).
-pub const TASK_ASK: &str = "/api/tasks/{id}/ask";
-/// `GET`: the person's answers to a task's latest ask, with the program key
-/// ([`crate::task_ask::TaskAnswers`]).
-pub const TASK_ANSWERS: &str = "/api/tasks/{id}/answers";
-/// `POST`: a program takes a task's open ask down unanswered, with the program key
-/// ([`crate::task_ask::WithdrawAskRequest`] → [`crate::task_ask::WithdrawAskReply`]).
-pub const TASK_ASK_WITHDRAW: &str = "/api/tasks/{id}/ask/withdraw";
 /// `GET`: a file a task produced, in byte ranges.
 pub const ARTIFACT: &str = "/api/artifacts/{id}";
 /// `GET`: a small JPEG of a picture or a video a task produced.

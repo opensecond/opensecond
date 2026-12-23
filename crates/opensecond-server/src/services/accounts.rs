@@ -4,7 +4,7 @@
 //! Each runner keeps its own list of accounts and looks at their use itself; the server reads
 //! every runner's list each minute ([`RunnerService::tick`]) and keeps it (the `usage` table).
 //! "Check now" ([`AccountService::check_usage`]) asks every runner to look again, at most once in
-//! 2 minutes. The person's pin is a pref (the `prefs` table): an account id the assistant runs
+//! 2 minutes. The person's pin resolves via [`ComputeService`]: an account id the assistant runs
 //! on until they set automatic again, unless it can't take work, when the assistant runs on the
 //! one with the most room and says so (`pinOut`).
 
@@ -18,7 +18,7 @@ use opensecond_core::agents::AgentId;
 use opensecond_core::compute::{ComputeTarget, DriverKind as ComputeDriverKind};
 use opensecond_core::failover::Limit;
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{DbError, PrefStore, RoomStore, UsageStore};
+use opensecond_db::{DbError, RoomStore, UsageStore};
 
 use crate::convert::{room_to_api, timestamp_to_api};
 use crate::services::activity::ActivityLog;
@@ -63,7 +63,6 @@ impl AccountService {
     #[must_use]
     pub fn new(
         usage: UsageStore,
-        _prefs: PrefStore,
         runners: RunnerService,
         activity: ActivityLog,
         clock: Arc<dyn Clock>,

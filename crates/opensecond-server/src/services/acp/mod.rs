@@ -30,7 +30,7 @@ mod transcript;
 mod wire;
 pub mod worker;
 
-use crate::services::agent_turns::SessionLane;
+use opensecond_core::execution::ExecutionLaneKey;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash as _, Hasher as _};
@@ -203,8 +203,8 @@ impl Session {
 /// Agent's lane in a room runs on the CLI engine, which takes configured Agents.
 #[derive(Debug, Default)]
 struct Rooms {
-    open: HashMap<SessionLane, Session>,
-    busy: HashSet<SessionLane>,
+    open: HashMap<ExecutionLaneKey, Session>,
+    busy: HashSet<ExecutionLaneKey>,
     invalid_argument_sessions: HashMap<RoomId, String>,
 }
 
@@ -1214,7 +1214,7 @@ impl AcpAssistant {
         let now = self.clock.now();
         let idle = jiff::SignedDuration::try_from(IDLE).unwrap_or_default();
         let mut state = self.state();
-        let lanes: Vec<SessionLane> = state
+        let lanes: Vec<ExecutionLaneKey> = state
             .open
             .iter()
             .filter(|(_, session)| now.duration_since(session.used_at) >= idle)
@@ -1502,7 +1502,7 @@ enum Heard {
 /// Marks a room in a turn while it lives.
 struct Busy<'a> {
     assistant: &'a AcpAssistant,
-    lane: SessionLane,
+    lane: ExecutionLaneKey,
 }
 
 impl Drop for Busy<'_> {

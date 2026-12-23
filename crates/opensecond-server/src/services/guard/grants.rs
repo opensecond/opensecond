@@ -76,7 +76,8 @@ pub(crate) const POST_OKS: SettingKey<BTreeMap<String, PostOk>> = SettingKey::ne
 pub(crate) const STEP_CARDS: SettingKey<BTreeMap<String, Vec<StepCard>>> =
     SettingKey::new("stepCards");
 
-/// The person's request for a task, as the tasks keep it (`requested`).
+/// The person's request for a task, as the tasks keep it (`requested`). Additional stored fields
+/// (such as `room`) are ignored on deserialization.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct Requested {
     /// When.
@@ -85,10 +86,6 @@ pub(crate) struct Requested {
     /// The person's message it came from.
     #[serde(default)]
     pub(crate) msg: Option<i64>,
-    /// The room it was said in.
-    #[serde(default)]
-    #[expect(dead_code, reason = "the stored shape, read whole")]
-    pub(crate) room: Option<i64>,
 }
 
 /// A message or post step's OK: the line the step says.

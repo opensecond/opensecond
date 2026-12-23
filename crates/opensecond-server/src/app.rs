@@ -771,18 +771,16 @@ impl AppState {
             Arc::clone(&clock),
             agent_permission_override.as_deref(),
         );
-        let ember_models = ember_models
-            .unwrap_or_else(|| {
-                crate::services::ember_model::EmberModels::new(
-                    db.settings(),
-                    db.rooms(),
-                    db.messages(),
-                    Arc::clone(&clock),
-                    crate::services::ember_model::Catalog::default(),
-                    None,
-                )
-            })
-            .with_prefs(db.prefs());
+        let ember_models = ember_models.unwrap_or_else(|| {
+            crate::services::ember_model::EmberModels::new(
+                db.settings(),
+                db.rooms(),
+                db.messages(),
+                Arc::clone(&clock),
+                crate::services::ember_model::Catalog::default(),
+                None,
+            )
+        });
         let browser_secrets = secrets_dir.clone();
         let browser_url = chrome_url.unwrap_or_else(|| public_url.clone());
         let secret_links = SecretLinkService::new(SecretLinkParts {
@@ -2518,7 +2516,6 @@ fn runner_area(inputs: RunnerInputs<'_>) -> RunnerArea {
     let jobs = JobService::new(runner_service.clone(), activity.clone(), Arc::clone(clock));
     let accounts = AccountService::new(
         db.usage(),
-        db.prefs(),
         runner_service.clone(),
         activity.clone(),
         Arc::clone(clock),

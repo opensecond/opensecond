@@ -8,7 +8,7 @@
 //! each message `@mention`s, and the `listen` verdicts. It keeps the read cursors in
 //! `agent_cursors` (restored into the router on first use, so a restart loses nothing: a turn
 //! cut off by it leaves its cursor where it was and the next slice repeats it), writes the thread
-//! guests a person's mention lets in, and turns the router's lanes into [`SessionLane`]s, the
+//! guests a person's mention lets in, and turns the router's lanes into [`ExecutionLaneKey`]s, the
 //! keys the engines' sessions are kept under.
 //!
 //! The room's own Agent keeps answering through the room's turn pipeline (`TalkService`): its
@@ -31,7 +31,7 @@ use opensecond_core::{Clock, MessageId, RoomId, SpaceId};
 use opensecond_db::{AgentStore, Database, DbError, MessageStore};
 use opensecond_plugin_perceive::{PerceiveFocusFeed, PerceiveFocusSignal, PerceiveFocusVerdict};
 
-pub use opensecond_core::agents::turn_taking::{LISTEN_THRESHOLD, mentions};
+pub use opensecond_core::agents::turn_taking::{SMART_THRESHOLD, mentions};
 
 use super::scopes::{ScopeService, ScopeSnapshot};
 
@@ -40,10 +40,6 @@ const OWNER_PERSON: &str = "owner";
 
 /// How long a `listen` Agent's relevance gate waits for Perceive's reading of a message.
 const LISTEN_WAIT: Duration = Duration::from_secs(90);
-
-/// Compatibility alias preserving the module export while retiring the asymmetric `SessionLane::Own`
-/// variant in favor of symmetric [`ExecutionLaneKey`].
-pub type SessionLane = ExecutionLaneKey;
 
 /// Helper constructing the DM lane key for `room` (preserving legacy `room:<id>` ledger key).
 #[must_use]
@@ -63,10 +59,10 @@ fn smart_signal(signal: &PerceiveFocusSignal) -> turn_taking::SmartSignal<'_> {
     }
 }
 
-/// The `listen` relevance gate for `agent` on a message with `text`: delegates to
+/// The Smart (`listen`) relevance gate for `agent` on a message with `text`: delegates to
 /// [`turn_taking::is_smart_relevant`].
 #[must_use]
-pub fn listen_verdict(
+pub fn smart_verdict(
     agent: &Agent,
     text: &str,
     signal: Option<&PerceiveFocusSignal>,
@@ -100,7 +96,7 @@ pub struct LaneStart {
     /// The Scope the turn answers in.
     pub room: RoomId,
     /// Its session's lane.
-    pub lane: SessionLane,
+    pub lane: ExecutionLaneKey,
     /// The router's lane, to end the turn with.
     pub key: turns::LaneKey,
     /// The Agent.
@@ -1152,11 +1148,11 @@ mod tests {
     fn listen_answers_its_name_or_a_confident_topic() {
         let billing = agent("billing", "Billing", Some("Handles invoices and refunds"));
         assert_eq!(
-            listen_verdict(&billing, "can billing check this?", None),
+            smart_verdict(&billing, "can billing check this?", None),
             turns::ListenVerdict::Respond
         );
         assert_eq!(
-            listen_verdict(&billing, "what's for lunch?", None),
+            smart_verdict(&billing, "what's for lunch?", None),
             turns::ListenVerdict::Quiet
         );
         let read = |confidence, cue: &str| PerceiveFocusSignal {
@@ -1170,7 +1166,7 @@ mod tests {
             calibrated_confidence: confidence,
         };
         assert_eq!(
-            listen_verdict(
+            smart_verdict(
                 &billing,
                 "the March one is wrong",
                 Some(&read(0.9, "invoices"))
@@ -1178,7 +1174,7 @@ mod tests {
             turns::ListenVerdict::Respond
         );
         assert_eq!(
-            listen_verdict(
+            smart_verdict(
                 &billing,
                 "the March one is wrong",
                 Some(&read(0.4, "invoices"))
@@ -1187,7 +1183,7 @@ mod tests {
             "below the threshold"
         );
         assert_eq!(
-            listen_verdict(
+            smart_verdict(
                 &billing,
                 "the March one is wrong",
                 Some(&read(0.9, "weather"))
@@ -1245,11 +1241,11 @@ mod tests {
             ],
         );
         assert_eq!(
-            listen_verdict(&architect, "checking in", Some(&stop_only)),
+            smart_verdict(&architect, "checking in", Some(&stop_only)),
             turns::ListenVerdict::Quiet
         );
         assert_eq!(
-            listen_verdict(&designer, "checking in", Some(&stop_only)),
+            smart_verdict(&designer, "checking in", Some(&stop_only)),
             turns::ListenVerdict::Quiet
         );
     }
@@ -1264,41 +1260,41 @@ mod tests {
             &["microkernel boundary"],
         );
         assert_eq!(
-            listen_verdict(&architect, "let's split this module", Some(&microkernel)),
+            smart_verdict(&architect, "let's split this module", Some(&microkernel)),
             turns::ListenVerdict::Respond
         );
         assert_eq!(
-            listen_verdict(&designer, "let's split this module", Some(&microkernel)),
+            smart_verdict(&designer, "let's split this module", Some(&microkernel)),
             turns::ListenVerdict::Quiet
         );
 
         let migration = focus_signal(PerceiveFocusVerdict::Accept, 0.85, &["database migration"]);
         assert_eq!(
-            listen_verdict(&architect, "schema rollout", Some(&migration)),
+            smart_verdict(&architect, "schema rollout", Some(&migration)),
             turns::ListenVerdict::Respond
         );
         assert_eq!(
-            listen_verdict(&designer, "schema rollout", Some(&migration)),
+            smart_verdict(&designer, "schema rollout", Some(&migration)),
             turns::ListenVerdict::Quiet
         );
 
         let frames = focus_signal(PerceiveFocusVerdict::Accept, 0.85, &["doop design frames"]);
         assert_eq!(
-            listen_verdict(&designer, "can we tweak this layout?", Some(&frames)),
+            smart_verdict(&designer, "can we tweak this layout?", Some(&frames)),
             turns::ListenVerdict::Respond
         );
         assert_eq!(
-            listen_verdict(&architect, "can we tweak this layout?", Some(&frames)),
+            smart_verdict(&architect, "can we tweak this layout?", Some(&frames)),
             turns::ListenVerdict::Quiet
         );
 
         let security = focus_signal(PerceiveFocusVerdict::Accept, 0.85, &["security audit"]);
         assert_eq!(
-            listen_verdict(&architect, "review auth flow", Some(&security)),
+            smart_verdict(&architect, "review auth flow", Some(&security)),
             turns::ListenVerdict::Respond
         );
         assert_eq!(
-            listen_verdict(&designer, "review auth flow", Some(&security)),
+            smart_verdict(&designer, "review auth flow", Some(&security)),
             turns::ListenVerdict::Quiet
         );
 
@@ -1306,7 +1302,7 @@ mod tests {
         let false_prefixes =
             focus_signal(PerceiveFocusVerdict::Accept, 0.9, &["statement checkout"]);
         assert_eq!(
-            listen_verdict(&architect, "monthly review", Some(&false_prefixes)),
+            smart_verdict(&architect, "monthly review", Some(&false_prefixes)),
             turns::ListenVerdict::Quiet
         );
     }
@@ -1315,19 +1311,19 @@ mod tests {
     fn listen_responds_when_explicitly_named_without_signal() {
         let (architect, designer) = sample_agents();
         assert_eq!(
-            listen_verdict(&architect, "can the architect check this?", None),
+            smart_verdict(&architect, "can the architect check this?", None),
             turns::ListenVerdict::Respond
         );
         assert_eq!(
-            listen_verdict(&designer, "can the architect check this?", None),
+            smart_verdict(&designer, "can the architect check this?", None),
             turns::ListenVerdict::Quiet
         );
         assert_eq!(
-            listen_verdict(&designer, "hey product designer, take a look", None),
+            smart_verdict(&designer, "hey product designer, take a look", None),
             turns::ListenVerdict::Respond
         );
         assert_eq!(
-            listen_verdict(&architect, "hey product designer, take a look", None),
+            smart_verdict(&architect, "hey product designer, take a look", None),
             turns::ListenVerdict::Quiet
         );
     }
@@ -1341,7 +1337,7 @@ mod tests {
             &["microkernel boundary"],
         );
         assert_eq!(
-            listen_verdict(&architect, "split module", Some(&low_confidence)),
+            smart_verdict(&architect, "split module", Some(&low_confidence)),
             turns::ListenVerdict::Quiet
         );
         for verdict in [
@@ -1351,7 +1347,7 @@ mod tests {
         ] {
             let signal = focus_signal(verdict, 0.99, &["microkernel boundary"]);
             assert_eq!(
-                listen_verdict(&architect, "split module", Some(&signal)),
+                smart_verdict(&architect, "split module", Some(&signal)),
                 turns::ListenVerdict::Quiet
             );
         }

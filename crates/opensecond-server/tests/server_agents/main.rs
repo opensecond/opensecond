@@ -63,12 +63,6 @@ mod fake_personal;
     dead_code,
     reason = "shared harness across server, server_tasks, server_routes, and server_agents"
 )]
-#[path = "../server/fake_push.rs"]
-mod fake_push;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, server_tasks, server_routes, and server_agents"
-)]
 #[path = "../server/fake_runner.rs"]
 mod fake_runner;
 #[expect(

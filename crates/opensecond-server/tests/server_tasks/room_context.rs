@@ -155,8 +155,7 @@ async fn switch_app(cli: Arc<FakeCli>) -> TestApp {
                 clock as _,
                 catalog,
                 Some(Arc::clone(&claude)),
-            )
-            .with_prefs(db.prefs());
+            );
             *made.lock().unwrap() = Some(models.clone());
             Arc::new(EngineSwitch::new(claude, Some(acp), models)) as Arc<dyn Assistant>
         },

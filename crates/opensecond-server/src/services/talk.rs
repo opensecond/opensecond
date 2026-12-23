@@ -140,7 +140,7 @@ pub struct Turn {
     pub fresh_session: bool,
     /// The session lane it runs on: the room's own, or another Agent's in the room
     /// (ADR 0045).
-    pub lane: crate::services::agent_turns::SessionLane,
+    pub lane: opensecond_core::execution::ExecutionLaneKey,
 }
 
 impl Turn {

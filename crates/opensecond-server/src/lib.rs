@@ -1053,8 +1053,7 @@ fn switch(
         Arc::clone(clock),
         catalog(&config.agent),
         Some(Arc::clone(runtime)),
-    )
-    .with_prefs(db.prefs());
+    );
     let answers = Arc::new(services::acp::engine::EngineSwitch::new(
         Arc::clone(runtime),
         acp_assistant(config, db, clock),
@@ -1149,8 +1148,7 @@ pub async fn set_model(
         Arc::new(SystemClock),
         catalog(&config.agent),
         None,
-    )
-    .with_prefs(db.prefs());
+    );
     let refused = |error: services::ember_model::ModelError| RunError::Model(error.to_string());
     if let Some(provider) = config.provider.map(Provider::from) {
         let model = match &config.chosen {
