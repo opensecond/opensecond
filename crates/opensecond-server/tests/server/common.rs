@@ -841,7 +841,6 @@ impl Scripted {
 
     /// Scripts a sequence of distinct replies consumed one per turn (falling back to the last
     /// configured `reply` once empty).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn answers_sequence(&self, replies: &[Option<&str>]) {
         let mut script = self.script.lock().unwrap();
         script.reply_queue = replies

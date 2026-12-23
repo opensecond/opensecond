@@ -701,17 +701,14 @@ async fn picker_app() -> TestApp {
                 &["claude-opus-5-5".to_owned(), "claude-sonnet-5-5".to_owned()],
                 vec!["personal".to_owned(), "team".to_owned()],
             );
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(
-                EmberModels::new(
-                    db.settings(),
-                    db.rooms(),
-                    db.messages(),
-                    clock,
-                    catalog,
-                    None,
-                )
-                .with_prefs(db.prefs()),
-            );
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(EmberModels::new(
+                db.settings(),
+                db.rooms(),
+                db.messages(),
+                clock,
+                catalog,
+                None,
+            ));
             Arc::new(Scripted::default())
         },
         move |deps, _| Dependencies {

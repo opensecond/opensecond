@@ -68,12 +68,6 @@ mod fake_personal;
     dead_code,
     reason = "shared harness across server, services, and ext test binaries"
 )]
-#[path = "../server/fake_push.rs"]
-mod fake_push;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, services, and ext test binaries"
-)]
 #[path = "../server/fake_runner.rs"]
 mod fake_runner;
 #[expect(
@@ -82,12 +76,6 @@ mod fake_runner;
 )]
 #[path = "../server/fake_workers.rs"]
 mod fake_workers;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, services, and ext test binaries"
-)]
-#[path = "../server/messaging_fakes.rs"]
-mod messaging_fakes;
 #[expect(
     dead_code,
     reason = "shared harness across server, services, and ext test binaries"

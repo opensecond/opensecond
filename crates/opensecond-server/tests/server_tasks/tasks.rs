@@ -1,7 +1,6 @@
 //! The tasks' routes and what the state shows of them: `GET /api/tasks` and `/api/tasks/{id}`,
-//! `POST /api/tasks` (a program's job), a program's own ask (`POST /api/tasks/{id}/ask`,
-//! `GET /api/tasks/{id}/answers`, `POST /api/tasks/{id}/ask/withdraw`) and
-//! `/api/tasks/{id}/message` (a reply on a task's page), what a task produced (`/api/artifacts/{id}`, `/thumb`), the Scheduled page, and the
+//! `POST /api/tasks` (a program's job) and `/api/tasks/{id}/message` (a reply on a task's page),
+//! what a task produced (`/api/artifacts/{id}`, `/thumb`), the Scheduled page, and the
 //! state's `issues`, `today`, `projects`, `goals`, `todos`, `weekStart`, `focus`, `areas`,
 //! `report`, `loops` and `tasks`.
 #![expect(
@@ -16,7 +15,6 @@ use opensecond_api::background::{BackgroundTask, WorkStatus};
 use opensecond_api::ids::RoomId;
 use opensecond_api::scheduled::{ScheduledItem, ScheduledPage, ScheduledTask};
 use opensecond_api::state::State;
-use opensecond_api::task_ask::{ProgramAskReply, TaskAnswers, WithdrawAskReply};
 use opensecond_api::task_message::TaskMessageReply;
 use opensecond_api::task_page::TaskPage;
 use opensecond_api::task_search::FoundTasks;
@@ -30,7 +28,6 @@ use opensecond_server::services::scheduled::ScheduleSource;
 use serde_json::{Value, json};
 
 use crate::common::{Call, TestApp, text};
-use crate::fake_push::FakePush;
 
 fn new(title: &str) -> NewTask {
     NewTask {
@@ -189,210 +186,6 @@ pub(crate) async fn a_program_hands_the_assistant_a_job_with_the_key() {
             .unwrap()
             .starts_with("Requested by the person in the study app")
     );
-}
-
-#[tokio::test]
-pub(crate) async fn a_program_puts_its_ask_up_reads_the_answer_and_withdraws_it() {
-    let (apns, _fcm, senders) = FakePush::pair();
-    let app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| {
-        opensecond_server::app::Dependencies {
-            program_key: Some("program-key-for-tests".to_owned()),
-            push: senders,
-            ..deps
-        }
-    })
-    .await;
-    let key = "Bearer program-key-for-tests";
-    let session = app.sign_in().await;
-    app.call(
-        Call::post(opensecond_api::paths::DEVICES)
-            .token(&session)
-            .json(&json!({ "token": "a".repeat(64), "env": "production" })),
-    )
-    .await;
-    let tasks = app.state.tasks();
-    let queue = tasks
-        .create(new("Post the next item"), Who::Person)
-        .await
-        .unwrap();
-    let ask_path = format!("/api/tasks/{}/ask", queue.id);
-    let answers_path = format!("/api/tasks/{}/answers", queue.id);
-    let withdraw_path = format!("/api/tasks/{}/ask/withdraw", queue.id);
-    let card = json!({
-        "question": "The next item is ready. Post it at the next slot?",
-        "options": ["Post it", "Skip it"],
-        "action": "Approve the next post",
-        "kind": "approve",
-        "brief": ["Text: a note on the release"],
-        "alert": true
-    });
-
-    for path in [&ask_path, &withdraw_path] {
-        let refused = app.call(Call::post(path).json(&card)).await;
-        assert_eq!(refused.status, 401);
-        assert_eq!(refused.json()["error"], "programs use the key");
-        let with_session = app.call(Call::post(path).token(&session).json(&card)).await;
-        assert_eq!(
-            with_session.status, 401,
-            "a device's session is not the programs' key"
-        );
-    }
-    let read_by_device = app.call(Call::get(&answers_path).token(&session)).await;
-    assert_eq!(read_by_device.status, 401);
-    assert_eq!(read_by_device.json()["error"], "programs use the key");
-    for path in ["/api/tasks/999/ask", "/api/tasks/999/ask/withdraw"] {
-        let missing = app
-            .call(Call::post(path).header("authorization", key).json(&card))
-            .await;
-        assert_eq!(missing.status, 404);
-        assert_eq!(missing.json()["error"], "no such task");
-    }
-    let missing = app
-        .call(Call::get("/api/tasks/999/answers").header("authorization", key))
-        .await;
-    assert_eq!(missing.status, 404);
-
-    let never_asked: TaskAnswers = app
-        .call(Call::get(&answers_path).header("authorization", key))
-        .await
-        .read_as();
-    assert_eq!(
-        (never_asked.ask, never_asked.status.as_str()),
-        (None, "todo")
-    );
-    let no_options = app
-        .call(
-            Call::post(&ask_path)
-                .header("authorization", key)
-                .json(&json!({ "question": "Post it?", "options": [] })),
-        )
-        .await;
-    assert_eq!(no_options.status, 400);
-    assert!(
-        no_options.json()["error"]
-            .as_str()
-            .unwrap()
-            .starts_with("options:")
-    );
-    let bad_day =
-        app.call(Call::post(&ask_path).header("authorization", key).json(
-            &json!({ "question": "Post it?", "options": ["Yes", "No"], "decideBy": "soon" }),
-        ))
-        .await;
-    assert_eq!(bad_day.status, 400);
-    let too_many = app
-        .call(
-            Call::post(&ask_path)
-                .header("authorization", key)
-                .json(&json!({ "question": "Which?", "options": ["A", "B", "C", "D", "E"] })),
-        )
-        .await;
-    assert_eq!(too_many.status, 400);
-    assert_eq!(
-        tasks
-            .issue(queue.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .status
-            .as_str(),
-        "todo",
-        "a refused ask puts nothing up"
-    );
-
-    let asked: ProgramAskReply = app
-        .call(
-            Call::post(&ask_path)
-                .header("authorization", key)
-                .json(&card),
-        )
-        .await
-        .read_as();
-    assert!(asked.ok && asked.alerted);
-    let alerts = apns.sent();
-    assert_eq!(alerts.len(), 1);
-    let (_, alert) = &alerts[0];
-    assert_eq!(alert.title(), "Approve the next post");
-    assert_eq!(
-        alert.body(),
-        "The next item is ready. Post it at the next slot?"
-    );
-    assert_eq!(alert.room(), Some(opensecond_core::RoomId::MAIN));
-    let waiting = tasks.issue(queue.id).await.unwrap().unwrap();
-    assert_eq!(waiting.status.as_str(), "waiting");
-    let decision = waiting.decision.unwrap();
-    assert_eq!(decision.options, ["Post it", "Skip it"]);
-    assert_eq!(decision.kind.unwrap().as_str(), "approve");
-    assert!(tasks.asks_approval(queue.id).await.unwrap());
-    let open: TaskAnswers = app
-        .call(Call::get(&answers_path).header("authorization", key))
-        .await
-        .read_as();
-    assert_eq!(open.ask, Some(asked.ask));
-    assert_eq!(open.status.as_str(), "waiting");
-    assert!(open.answers.is_empty(), "no answer yet");
-
-    tasks.decide(queue.id, "Post it").await.unwrap();
-    let answered: TaskAnswers = app
-        .call(Call::get(&answers_path).header("authorization", key))
-        .await
-        .read_as();
-    assert_eq!(answered.ask, Some(asked.ask));
-    assert_eq!(answered.status.as_str(), "todo");
-    let texts: Vec<&str> = answered.answers.iter().map(|a| a.text.as_str()).collect();
-    assert_eq!(texts, ["Chose: Post it"]);
-
-    let quiet: ProgramAskReply = app
-        .call(
-            Call::post(&ask_path)
-                .header("authorization", key)
-                .json(&json!({ "question": "Post the one after too?", "options": ["Yes", "No"] })),
-        )
-        .await
-        .read_as();
-    assert!(!quiet.alerted, "no alert asked for");
-    assert_ne!(quiet.ask, asked.ask, "every ask has its own id");
-    assert_eq!(apns.sent().len(), 1);
-    let fresh: TaskAnswers = app
-        .call(Call::get(&answers_path).header("authorization", key))
-        .await
-        .read_as();
-    assert_eq!(fresh.ask, Some(quiet.ask));
-    assert!(
-        fresh.answers.is_empty(),
-        "the earlier answer was to another ask"
-    );
-
-    let long_note = app
-        .call(
-            Call::post(&withdraw_path)
-                .header("authorization", key)
-                .json(&json!({ "note": "n".repeat(2001) })),
-        )
-        .await;
-    assert_eq!(long_note.status, 400);
-    let withdrawn: WithdrawAskReply = app
-        .call(
-            Call::post(&withdraw_path)
-                .header("authorization", key)
-                .json(&json!({ "note": "Approved on another card" })),
-        )
-        .await
-        .read_as();
-    assert!(withdrawn.ok && withdrawn.withdrawn);
-    let back = tasks.issue(queue.id).await.unwrap().unwrap();
-    assert_eq!(back.status.as_str(), "todo");
-    assert!(back.decision.is_none() && back.action.is_none());
-    let detail = tasks.detail(queue.id).await.unwrap().unwrap();
-    assert_eq!(
-        detail.history.last().unwrap().text,
-        "Ask withdrawn: Approved on another card"
-    );
-    let again: WithdrawAskReply = app
-        .call(Call::post(&withdraw_path).header("authorization", key))
-        .await
-        .read_as();
-    assert!(!again.withdrawn, "no open ask is left to withdraw");
 }
 
 #[tokio::test]

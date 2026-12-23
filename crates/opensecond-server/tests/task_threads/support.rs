@@ -62,17 +62,14 @@ pub(crate) async fn thread_app(cli: Option<Arc<FakeCli>>, with_catalog: bool) ->
                         &["gemini-neon=Gemini Neon".to_owned()],
                         vec!["plan-a".to_owned()],
                     );
-                *models_slot.lock().unwrap() = Some(
-                    EmberModels::new(
-                        db.settings(),
-                        db.rooms(),
-                        db.messages(),
-                        clock as _,
-                        catalog,
-                        None,
-                    )
-                    .with_prefs(db.prefs()),
-                );
+                *models_slot.lock().unwrap() = Some(EmberModels::new(
+                    db.settings(),
+                    db.rooms(),
+                    db.messages(),
+                    clock as _,
+                    catalog,
+                    None,
+                ));
             }
             Arc::new(EchoAssistant)
         },

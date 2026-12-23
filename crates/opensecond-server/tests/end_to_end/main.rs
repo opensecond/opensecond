@@ -18,12 +18,6 @@ mod fake_browser;
     dead_code,
     reason = "shared harness across server, services, and end_to_end test binaries"
 )]
-#[path = "../server/fake_cli.rs"]
-mod fake_cli;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, services, and end_to_end test binaries"
-)]
 #[path = "../server/fake_coding_app.rs"]
 mod fake_coding_app;
 #[expect(
@@ -50,12 +44,6 @@ mod fake_model;
 )]
 #[path = "../server/fake_personal.rs"]
 mod fake_personal;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, services, and end_to_end test binaries"
-)]
-#[path = "../server/fake_push.rs"]
-mod fake_push;
 #[expect(
     dead_code,
     reason = "shared harness across server, services, and end_to_end test binaries"

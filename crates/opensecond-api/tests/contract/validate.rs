@@ -12,7 +12,6 @@ use opensecond_api::seen::SeenRequest;
 use opensecond_api::settings::SettingsRequest;
 use opensecond_api::switches::SwitchAction;
 use opensecond_api::talk::TalkRequest;
-use opensecond_api::task_ask::{ProgramAskRequest, WithdrawAskRequest};
 use opensecond_api::theme::{AccentChange, ThemeChange};
 use opensecond_api::uploads::UploadQuery;
 use opensecond_api::wake::EventRequest;
@@ -68,30 +67,6 @@ fn a_change_names_what_it_changes() {
     let mut fact = crate::support::fixture("settings_fact_set.json");
     fact["factSet"]["text"] = json!(" ");
     assert!(from_value::<SettingsRequest>(fact).validate().is_err());
-}
-
-#[test]
-fn a_programs_ask_needs_a_question_and_an_answer() {
-    read::<ProgramAskRequest>("program_ask_request.json")
-        .validate()
-        .unwrap();
-    let name = "program_ask_request.json";
-    fails::<ProgramAskRequest>(name, "question", &json!("  "));
-    fails::<ProgramAskRequest>(name, "question", &json!("q".repeat(4001)));
-    fails::<ProgramAskRequest>(name, "options", &json!([]));
-    fails::<ProgramAskRequest>(name, "action", &json!("a".repeat(301)));
-    fails::<ProgramAskRequest>(name, "context", &json!("c".repeat(401)));
-    fails::<ProgramAskRequest>(name, "kind", &json!("maybe"));
-    fails::<ProgramAskRequest>(name, "brief", &json!(["a", "b", "c", "d", "e"]));
-    fails::<ProgramAskRequest>(name, "brief", &json!(["b".repeat(161)]));
-    read::<WithdrawAskRequest>("withdraw_ask_request.json")
-        .validate()
-        .unwrap();
-    fails::<WithdrawAskRequest>(
-        "withdraw_ask_request.json",
-        "note",
-        &json!("n".repeat(2001)),
-    );
 }
 
 #[test]

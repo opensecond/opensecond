@@ -22,7 +22,7 @@ use crate::scope::AgentMode;
 pub const NO_REPLY: &str = "NO_REPLY";
 
 /// Calibrated confidence Perceive must reach for a Smart (`listen`) agent to answer on a topic.
-pub const LISTEN_THRESHOLD: f64 = 0.6;
+pub const SMART_THRESHOLD: f64 = 0.6;
 
 /// Epsilon used when comparing floating-point Smart relevance scores for tie-breaking.
 const SCORE_EPSILON: f64 = 1e-9;
@@ -141,7 +141,7 @@ pub struct SmartSignal<'a> {
 /// Relevance score breakdown for a single Smart (`listen`) agent.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SmartScore {
-    /// Composite relevance score; must meet [`LISTEN_THRESHOLD`] to qualify.
+    /// Composite relevance score; must meet [`SMART_THRESHOLD`] to qualify.
     pub score: f64,
     /// Whether the message explicitly contained all terms in the agent's display name.
     pub direct_name_match: bool,
@@ -342,7 +342,7 @@ pub fn score_smart_agent(
 
     if let Some(sig) = signal
         && sig.accepted
-        && sig.confidence >= LISTEN_THRESHOLD
+        && sig.confidence >= SMART_THRESHOLD
         && !is_non_substantive_dialogue_act(sig.dialogue_act)
     {
         let cue_words: BTreeSet<String> = sig
@@ -390,13 +390,13 @@ pub fn score_smart_agent(
     }
 }
 
-/// Whether `agent` clears [`LISTEN_THRESHOLD`] on `text` and optional Perceive `signal`.
+/// Whether `agent` clears [`SMART_THRESHOLD`] on `text` and optional Perceive `signal`.
 #[must_use]
 pub fn is_smart_relevant(agent: &Agent, text: &str, signal: Option<&SmartSignal<'_>>) -> bool {
-    score_smart_agent(agent, text, signal).score >= LISTEN_THRESHOLD
+    score_smart_agent(agent, text, signal).score >= SMART_THRESHOLD
 }
 
-/// Selects at most the single best-matching Smart (`listen`) agent above [`LISTEN_THRESHOLD`].
+/// Selects at most the single best-matching Smart (`listen`) agent above [`SMART_THRESHOLD`].
 ///
 /// Tie-breaking order:
 /// 1. direct name match (`true` before `false`);
@@ -413,7 +413,7 @@ pub fn select_smart_winner(
     let mut best: Option<(&Agent, SmartScore)> = None;
     for &candidate in candidates {
         let scored = score_smart_agent(candidate, text, signal);
-        if scored.score < LISTEN_THRESHOLD {
+        if scored.score < SMART_THRESHOLD {
             continue;
         }
         let wins = match best {

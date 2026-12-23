@@ -15,12 +15,12 @@ use opensecond_api::scopes::{ExternalConnection, ScopeView};
 use opensecond_api::state::State;
 use opensecond_api::task_message::{MessageTo, TaskMessageReply};
 use opensecond_core::agents::{Agent, AgentId, AgentPrincipalKind};
+use opensecond_core::execution::ExecutionLaneKey;
 use opensecond_core::message::{Author, HistoryQuery, Message};
 use opensecond_core::session::Session;
 use opensecond_core::task::Who;
 use opensecond_core::{RoomId, SpaceId};
 use opensecond_db::{Database, NewSpace, NewTask};
-use opensecond_server::services::agent_turns::SessionLane;
 use serde_json::json;
 
 use crate::common::{Call, TestApp};
@@ -342,7 +342,7 @@ async fn every_task_has_a_scope_and_chats_in_it_like_a_channel() {
     assert_eq!(turn.room, scope);
     assert_eq!(
         turn.lane,
-        opensecond_core::execution::ExecutionLaneKey::ThreadWork {
+        ExecutionLaneKey::ThreadWork {
             thread_id: scope,
             agent_id: AgentId::MAIN,
         },
@@ -456,7 +456,7 @@ async fn a_mention_runs_only_that_agent_on_its_lane_and_agents_stop_at_the_hop_l
     assert_eq!(turns.len(), 1, "{turns:#?}");
     assert_eq!(
         turns[0].lane,
-        SessionLane::Channel {
+        ExecutionLaneKey::Channel {
             scope_id: room,
             agent_id: AgentId::parse("scribe").unwrap(),
         }
@@ -1347,7 +1347,7 @@ async fn main_and_peers_read_each_other_symmetrically_with_channel_context() {
     assert_eq!(turns.len(), 1, "{turns:#?}");
     assert_eq!(
         turns[0].lane,
-        SessionLane::Channel {
+        ExecutionLaneKey::Channel {
             scope_id: room,
             agent_id: AgentId::parse("architect").unwrap(),
         }

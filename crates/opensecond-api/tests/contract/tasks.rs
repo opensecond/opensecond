@@ -1,20 +1,17 @@
-//! A task's page, the task search, a message on a task, a program's ask on one, a rename, the
-//! task actions and today's health.
+//! A task's page, the task search, a message on a task, a rename, the task actions and today's
+//! health.
 
 use opensecond_api::health_today::HealthToday;
-use opensecond_api::ids::{AgentId, AskId, ProjectId, RunId, TaskId};
+use opensecond_api::ids::{AgentId, ProjectId, RunId, TaskId};
 use opensecond_api::state::State;
 use opensecond_api::task_actions::{Edit, TaskAction, TaskChange};
-use opensecond_api::task_ask::{
-    ProgramAskReply, ProgramAskRequest, TaskAnswers, WithdrawAskReply, WithdrawAskRequest,
-};
 use opensecond_api::task_live::{LiveState, TaskLive};
 use opensecond_api::task_message::{MessageTo, TaskMessageReply, TaskMessageRequest};
 use opensecond_api::task_page::{LinkKind, TaskPage};
 use opensecond_api::task_plan::StepState;
 use opensecond_api::task_rename::{RenameTask, TITLE_MAX};
 use opensecond_api::task_search::{FoundTasks, ProjectScope, TaskQuery};
-use opensecond_api::tasks::{AskKind, Issue, Landed, TaskSize, TaskStatus};
+use opensecond_api::tasks::{Issue, Landed, TaskSize, TaskStatus};
 use opensecond_api::time::{Day, Timestamp};
 use opensecond_api::ultra::{AgentKind, AgentState, UltraState};
 use opensecond_api::work::WorkState;
@@ -219,57 +216,6 @@ fn a_message_on_a_task_round_trips() {
     let to_the_assistant: TaskMessageReply =
         from_value(json!({"ok": true, "to": MessageTo::ASSISTANT}));
     assert_eq!(to_the_assistant.to, MessageTo::Assistant);
-}
-
-#[test]
-fn a_programs_ask_its_answers_and_its_withdrawal_round_trip() {
-    let request: ProgramAskRequest = assert_round_trip("program_ask_request.json");
-    assert_eq!(request.options, ["Post it", "Skip it"]);
-    assert_eq!(request.kind, Some(AskKind::Approve));
-    assert_eq!(request.decide_by.as_deref(), Some("2026-12-04"));
-    assert!(request.alert && !request.same);
-    let bare: ProgramAskRequest =
-        from_value(json!({"question": "Post it?", "options": ["Yes", "No"]}));
-    assert!(bare.action.is_none() && !bare.alert && !bare.same);
-    assert_eq!(
-        to_value(&bare),
-        json!({"question": "Post it?", "options": ["Yes", "No"], "same": false, "alert": false})
-    );
-    let reply: ProgramAskReply = assert_round_trip("program_ask_reply.json");
-    assert_eq!((reply.ask, reply.alerted), (AskId::new(418), true));
-
-    let answers: TaskAnswers = assert_round_trip("task_answers.json");
-    assert_eq!(answers.ask, Some(AskId::new(418)));
-    assert_eq!(answers.status, TaskStatus::Working);
-    assert_eq!(answers.answers[0].text, "Chose: Post it");
-    let never_asked = TaskAnswers {
-        ask: None,
-        status: TaskStatus::Todo,
-        answers: Vec::new(),
-    };
-    assert_eq!(
-        to_value(&never_asked),
-        json!({"ask": null, "status": "todo", "answers": []}),
-        "a task never asked anything says so with null"
-    );
-
-    let withdraw: WithdrawAskRequest = assert_round_trip("withdraw_ask_request.json");
-    assert_eq!(withdraw.note.as_deref(), Some("Approved on another card"));
-    let empty: WithdrawAskRequest = from_value(json!({}));
-    assert!(empty.note.is_none());
-    let withdrawn: WithdrawAskReply = assert_round_trip("withdraw_ask_reply.json");
-    assert!(withdrawn.withdrawn);
-
-    let task = TaskId::new(12);
-    assert_eq!(opensecond_api::paths::task_ask(task), "/api/tasks/12/ask");
-    assert_eq!(
-        opensecond_api::paths::task_answers(task),
-        "/api/tasks/12/answers"
-    );
-    assert_eq!(
-        opensecond_api::paths::task_ask_withdraw(task),
-        "/api/tasks/12/ask/withdraw"
-    );
 }
 
 #[test]

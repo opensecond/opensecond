@@ -12,7 +12,7 @@ use opensecond_core::agents::AgentId;
 use opensecond_core::compute::{ComputeTarget, CostClass, DriverKind as ComputeDriverKind};
 use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{DbError, MessageStore, PrefStore, RoomStore, SettingStore};
+use opensecond_db::{DbError, MessageStore, RoomStore, SettingStore};
 use serde::{Deserialize, Serialize};
 
 use crate::services::claude::ClaudeAssistant;
@@ -281,12 +281,6 @@ impl EmberModels {
                 compute: OnceLock::new(),
             }),
         }
-    }
-
-    /// Retains constructor signature compatibility; compute defaults live in [`ComputeService`].
-    #[must_use]
-    pub fn with_prefs(self, _prefs: PrefStore) -> Self {
-        self
     }
 
     /// Binds [`ComputeService`] so room and default chat model lookups use Agent Brains and

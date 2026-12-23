@@ -2088,52 +2088,6 @@ A program on the server's machine hands the assistant a job the person asked it 
 200 `{ ok, id, key }`; 400 `{ "error": "a task needs a title and a body (the brief)" }`; 401
 `{ "error": "programs use the key" }`, a device's session too.
 
-### POST /api/tasks/{id}/ask, GET /api/tasks/{id}/answers, POST /api/tasks/{id}/ask/withdraw
-
-A program on the server's machine that owns a decision (a posting queue, say) puts its own card in
-front of the person and reads the answer, without waking the assistant to ask with `task_ask`.
-Only with the server's program key as the bearer; anything else is 401
-`{ "error": "programs use the key" }`, a device's session too. A task that doesn't exist is 404 `{ "error": "no such task" }`.
-
-`POST /api/tasks/{id}/ask` (`ProgramAskRequest`) puts the ask up as the assistant's `task_ask`
-does: the task waits under Needs you with the card as sent, its text the program's own.
-
-```json
-{ "question": "The next post is ready. Post it at the next slot?", "options": ["Post it", "Skip it"],
-  "action": "Approve the next post", "context": "The next slot opens at noon.", "kind": "approve",
-  "brief": ["Text: a short note on the release"], "decideBy": "2026-12-04", "same": false,
-  "alert": true }
-```
-
-`question` (not blank, 4000 characters at most) and `options` (one to four plain answers, each
-different) are required. `action` is the card's headline (300 characters; made from the question
-when left out), `context` a line on why now (400), `kind` `approve`, `choose` or `do` (an `approve`
-ask is answered only from a signed-in device, as every such ask), `brief` up to four bullets of
-160 characters, `decideBy` a `YYYY-MM-DD` day (the task's own when left out, else a week out when it
-has no deadline), and `same: true` a re-check that keeps the time it was first asked. With
-`alert: true` the person's phone is alerted too, in the task's room (its thread's, else the room it
-was made in, else its project's, else Main): the action line as the title, the question as the
-text. 200 `{ "ok": true, "ask": 418, "alerted": true }` (`ProgramAskReply`): `ask` is the ask's id,
-and `alerted` is `false` when no alert was asked for or push isn't set up. 400 `{ error }` with the
-rule's words: `options: ...` for no answers, `<field>: <rule>` for a field over its limit or an
-unknown kind, the ask rules' words for more than four answers or two the same, the day rule's for a
-day that isn't `YYYY-MM-DD`.
-
-`GET /api/tasks/{id}/answers` (`TaskAnswers`): `{ "ask": 418, "status": "working", "answers": [{
-"at": "2026-12-03T10:15:00.000Z", "text": "Chose: Post it" }] }`, the person's answers to the
-task's latest ask, oldest first, as its history says them (`Chose: <answer>`). `ask` is `null`
-for a task never asked anything; `status` is the task's (`waiting` while the ask is open). An answer
-carries the task on as any answer does (to the person's list, or back to the assistant or its
-worker).
-
-`POST /api/tasks/{id}/ask/withdraw` (`WithdrawAskRequest`, body optional: `{ "note": "Approved on
-another card" }`, 2000 characters at most) takes the task's open ask down without an answer, when
-the program settled it some other way: the task goes back to work as an answer would carry it on
-(the assistant's to `working`, the person's to `todo`), off Needs you, and its history says
-`Ask withdrawn: <note>` (`Ask withdrawn` without one). 200 `{ "ok": true, "withdrawn": true }`
-(`WithdrawAskReply`); `withdrawn: false` when the task had no open ask. 400 for a note over the
-limit.
-
 ### GET /api/artifacts/{id}, GET /api/artifacts/{id}/thumb
 
 A file a task produced, by its artifact's id, in byte ranges (as `/uploads/`); `/thumb` a small

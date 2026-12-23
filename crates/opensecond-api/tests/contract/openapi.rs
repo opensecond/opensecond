@@ -80,7 +80,6 @@ use opensecond_api::scopes::{
 use opensecond_api::settings::SettingsRequest;
 use opensecond_api::state::State;
 use opensecond_api::switches::{SwitchAction, SwitchPage};
-use opensecond_api::task_ask::{ProgramAskReply, ProgramAskRequest, TaskAnswers};
 use opensecond_api::task_live::{TaskIdle, TaskLiveEvent};
 use opensecond_api::task_thread::{
     AnchorThread, BranchTaskReply, BranchTaskRequest, ThreadMeta, ThreadSteerReply,
@@ -171,9 +170,6 @@ fn document() -> Value {
     components = with::<RoomNotificationPage>(components);
     components = with::<RoomNotificationsEvent>(components);
     components = with::<RoomsEvent>(components);
-    components = with::<ProgramAskRequest>(components);
-    components = with::<ProgramAskReply>(components);
-    components = with::<TaskAnswers>(components);
     components = with::<ClaudeCliStatus>(components);
     components = with::<TaskIdle>(components);
     components = with::<PluginHealthInfo>(components);
@@ -448,9 +444,6 @@ fn schemas_use_the_wire_names() {
     assert!(properties(&document, "RoomNotificationPage").contains_key("effectiveMode"));
     assert!(properties(&document, "RoomNotificationPage").contains_key("updatedAt"));
     assert!(properties(&document, "RoomNotificationsEvent").contains_key("effectiveMode"));
-    assert!(properties(&document, "ProgramAskRequest").contains_key("decideBy"));
-    assert!(properties(&document, "ProgramAskReply").contains_key("alerted"));
-    assert!(properties(&document, "TaskAnswer").contains_key("at"));
     for key in [
         "mode",
         "cliPermissionMode",

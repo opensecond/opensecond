@@ -55,7 +55,7 @@ pub mod judge;
 mod stream;
 pub mod worker;
 
-use crate::services::agent_turns::SessionLane;
+use opensecond_core::execution::ExecutionLaneKey;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
@@ -251,7 +251,7 @@ pub(crate) fn kept_key(room: RoomId) -> SettingKey<KeptSession> {
 }
 
 /// Where the session on `lane` is kept: a room's own lane keeps its room's key.
-pub(crate) fn lane_kept_key(lane: &SessionLane) -> SettingKey<KeptSession> {
+pub(crate) fn lane_kept_key(lane: &ExecutionLaneKey) -> SettingKey<KeptSession> {
     let suffix = lane.kept_suffix();
     if suffix.is_empty() {
         kept_key(lane.room().unwrap_or(RoomId::MAIN))
@@ -311,12 +311,12 @@ impl Session {
 struct Rooms {
     /// Each lane's session while no turn runs on it (a turn holds its own): a room's own, or
     /// another Agent's in a Scope (ADR 0045).
-    open: HashMap<SessionLane, Session>,
+    open: HashMap<ExecutionLaneKey, Session>,
     /// The model and account each room's next turn is to run on, when chosen for it (see
     /// [`ClaudeAssistant::choose_for`]); a room left out runs on the configuration's.
     chosen: HashMap<RoomId, RoomChoice>,
     /// Lanes in a turn: their sessions are open too, held by the turn.
-    busy: HashSet<SessionLane>,
+    busy: HashSet<ExecutionLaneKey>,
     /// Rooms whose next answer is a pretend limit.
     test_limit: Vec<RoomId>,
     /// Standalone fallback account pool when [`PoolService`] is not bound (unit tests).
@@ -872,7 +872,7 @@ impl ClaudeAssistant {
 
     /// `room`'s open session, when it runs on the model chosen for the room (one on another
     /// is closed, so the turn starts it again on the new one, the conversation going on).
-    fn take_open(&self, lane: &SessionLane, chosen: &RoomChoice) -> Option<Session> {
+    fn take_open(&self, lane: &ExecutionLaneKey, chosen: &RoomChoice) -> Option<Session> {
         let open = self.state().open.remove(lane)?;
         if open.model == chosen.model {
             return Some(open);
@@ -921,7 +921,7 @@ impl ClaudeAssistant {
             .open
             .keys()
             .filter_map(|lane| match lane {
-                SessionLane::DirectDm { room_id, .. } => Some(*room_id),
+                ExecutionLaneKey::DirectDm { room_id, .. } => Some(*room_id),
                 _ => None,
             })
             .collect();
@@ -1408,7 +1408,7 @@ impl ClaudeAssistant {
     async fn delivered(
         &self,
         envelope: &SessionEnvelope,
-        lane: &SessionLane,
+        lane: &ExecutionLaneKey,
         kept: &KeptSession,
         session: &Session,
         delivery: &Prepared,
@@ -1758,7 +1758,7 @@ impl ClaudeAssistant {
     }
 
     /// How the session on `lane` was last kept.
-    async fn kept(&self, lane: &SessionLane) -> Result<KeptSession, DbError> {
+    async fn kept(&self, lane: &ExecutionLaneKey) -> Result<KeptSession, DbError> {
         Ok(self
             .settings
             .get(&lane_kept_key(lane))
@@ -1902,7 +1902,7 @@ impl ClaudeAssistant {
     async fn handle_turn_step(
         &self,
         room: RoomId,
-        lane: &SessionLane,
+        lane: &ExecutionLaneKey,
         session: &mut Session,
         kept: &mut KeptSession,
         progress: &mut TurnProgress,
@@ -2018,7 +2018,7 @@ impl ClaudeAssistant {
     async fn handle_init(
         &self,
         room: RoomId,
-        lane: &SessionLane,
+        lane: &ExecutionLaneKey,
         session: &mut Session,
         kept: &mut KeptSession,
         session_id: String,
@@ -2311,7 +2311,7 @@ impl ClaudeAssistant {
     }
 
     /// Closes the sessions of rooms (not Main, not `room`) idle for [`IDLE`].
-    fn close_idle_but(&self, lane: Option<&SessionLane>) {
+    fn close_idle_but(&self, lane: Option<&ExecutionLaneKey>) {
         let now = self.clock.now();
         let idle = jiff::SignedDuration::try_from(IDLE).unwrap_or_default();
         let main = crate::services::agent_turns::direct_dm_lane(
@@ -2333,7 +2333,7 @@ impl ClaudeAssistant {
     /// while the open ones, those in a turn included, would be more than
     /// [`ClaudeConfig::max_sessions`] with `room`'s. When every other one is Main's or in a
     /// turn, `room`'s starts anyway.
-    fn make_room(&self, room: &SessionLane) {
+    fn make_room(&self, room: &ExecutionLaneKey) {
         let main = crate::services::agent_turns::direct_dm_lane(
             RoomId::MAIN,
             opensecond_core::agents::AgentId::MAIN,
@@ -2409,7 +2409,7 @@ impl crate::services::workers_view::AssistantTasks for ClaudeAssistant {
                 .open
                 .iter_mut()
                 .find(|(lane, _)| {
-                    matches!(lane, SessionLane::DirectDm { room_id, .. } if *room_id == room)
+                    matches!(lane, ExecutionLaneKey::DirectDm { room_id, .. } if *room_id == room)
                 })
                 .map(|(_, s)| s)
             {
@@ -2417,7 +2417,7 @@ impl crate::services::workers_view::AssistantTasks for ClaudeAssistant {
                 return session.pipes.send(stream::stop_task(&request, id));
             }
             if state.busy.iter().any(
-                |lane| matches!(lane, SessionLane::DirectDm { room_id, .. } if *room_id == room),
+                |lane| matches!(lane, ExecutionLaneKey::DirectDm { room_id, .. } if *room_id == room),
             ) {
                 state.stops.push((room, id.to_owned()));
                 return true;
@@ -2563,7 +2563,7 @@ impl Assistant for ClaudeAssistant {
             .open
             .iter()
             .filter_map(|(lane, sess)| match lane {
-                SessionLane::DirectDm { room_id, .. } => {
+                ExecutionLaneKey::DirectDm { room_id, .. } => {
                     sess.account.clone().map(|account| (*room_id, account))
                 }
                 _ => None,
@@ -2620,7 +2620,7 @@ impl Assistant for ClaudeAssistant {
 /// Marks a room in a turn while it lives (also when the turn is dropped half-way).
 struct InTurn<'a> {
     assistant: &'a ClaudeAssistant,
-    lane: SessionLane,
+    lane: ExecutionLaneKey,
 }
 
 impl Drop for InTurn<'_> {
