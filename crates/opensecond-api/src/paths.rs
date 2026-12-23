@@ -115,6 +115,8 @@ pub const MCP_HUT: &str = crate::wire::mcp::HUT_PATH;
 /// ([`crate::room_target`]). `{id}` is the room.
 pub const ROOM_TARGET: &str = "/api/rooms/{id}/target";
 
+/// `PATCH`: update a top-level room or channel's name, description, Space, legacy project link, or
+/// archive state ([`crate::rooms::RoomUpdateRequest`] → [`crate::rooms::RoomUpdateResponse`]).
 /// `DELETE`: permanently delete a channel and its bounded child task threads (never Main, a
 /// configured agent's room, or a family room). `{id}` is the room. A signed-in device only.
 pub const ROOM: &str = "/api/rooms/{id}";

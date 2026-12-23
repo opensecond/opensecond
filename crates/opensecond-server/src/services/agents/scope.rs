@@ -40,8 +40,8 @@ pub enum TaskOwner {
 }
 
 /// Resolves whose `task` is directly from `thread_work.assignee_agent_id` (no room lookup, no
-/// 8-hop requester walk). Fails closed to [`TaskOwner::Orphaned`] for `legacy-orphaned` or missing
-/// specialist records.
+/// 8-hop requester walk). Fails closed to [`TaskOwner::Orphaned`] for
+/// [`opensecond_core::agents::LEGACY_ORPHANED_AGENT_ID`] or missing specialist records.
 ///
 /// # Errors
 ///
@@ -56,9 +56,7 @@ pub async fn task_owner(
         Some((_, opensecond_core::task::ThreadAssignee::Agent(id))) if id.is_main() => {
             Ok(TaskOwner::Owner)
         }
-        Some((_, opensecond_core::task::ThreadAssignee::Agent(id)))
-            if id.as_str() == "legacy-orphaned" =>
-        {
+        Some((_, opensecond_core::task::ThreadAssignee::Agent(id))) if id.is_legacy_orphaned() => {
             Ok(TaskOwner::Orphaned)
         }
         Some((_, opensecond_core::task::ThreadAssignee::Agent(id))) => match agents.get(&id).await?

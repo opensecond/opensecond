@@ -32,7 +32,7 @@ pub use agent::{
 };
 pub use channel::{Channel, ChannelKind, validate_channels};
 pub use error::AgentError;
-pub use id::{AGENT_FACTS_PREFIX, AgentId, InvalidAgentId};
+pub use id::{AGENT_FACTS_PREFIX, AgentId, InvalidAgentId, LEGACY_ORPHANED_AGENT_ID};
 pub use tools::{
     AgentTool, OWNER_TOOL_PREFIXES, OWNER_TOOLS, ToolKind, acts_as_owner, validate_tools,
 };

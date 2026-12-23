@@ -1080,3 +1080,89 @@ async fn append_attributed_with_files_is_atomic_and_clears_non_assistant() {
         assert_eq!(row.run_id, None);
     }
 }
+
+#[tokio::test]
+async fn room_card_clear_and_update_owner_fields_space_cascade() {
+    use opensecond_core::SpaceId;
+    use opensecond_core::task::Who;
+    use opensecond_db::{NewSpace, NewTask, RoomOwnerUpdate};
+
+    let (_dir, db) = database().await;
+    let rooms = db.rooms();
+
+    let chan = rooms.create_owner("platform", None, at(1)).await.unwrap();
+    let task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Subtask".to_owned(),
+                room: Some(chan.id),
+                ..NewTask::default()
+            },
+            Who::Person,
+            at(2),
+        )
+        .await
+        .unwrap();
+    let thread = rooms.of_task(task.id).await.unwrap().unwrap();
+    let nested = db
+        .scopes()
+        .create_thread(thread.id, "Nested", at(3))
+        .await
+        .unwrap();
+
+    // Room card set & clear.
+    db.room_cards()
+        .set(chan.id, "Platform channel summary", "person", at(4))
+        .await
+        .unwrap();
+    assert_eq!(
+        db.room_cards().get(chan.id).await.unwrap().unwrap().body,
+        "Platform channel summary"
+    );
+    assert!(db.room_cards().clear(chan.id).await.unwrap());
+    assert!(!db.room_cards().clear(chan.id).await.unwrap());
+    assert!(db.room_cards().get(chan.id).await.unwrap().is_none());
+
+    // Moving the channel to a new Space cascades to all bounded descendants.
+    let space = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Engineering".to_owned(),
+                ..NewSpace::default()
+            },
+            at(5),
+        )
+        .await
+        .unwrap();
+    let moved = rooms
+        .update_owner_fields(
+            chan.id,
+            RoomOwnerUpdate {
+                name: Some("platform-core".to_owned()),
+                space: Some(space.id),
+                ..RoomOwnerUpdate::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(moved.name, "platform-core");
+    assert_eq!(
+        db.scopes().meta(chan.id).await.unwrap().unwrap().space,
+        space.id
+    );
+    assert_eq!(
+        db.scopes().meta(thread.id).await.unwrap().unwrap().space,
+        space.id
+    );
+    assert_eq!(
+        db.scopes().meta(nested.id).await.unwrap().unwrap().space,
+        space.id
+    );
+    // Main remains in the Personal Space.
+    assert_eq!(
+        db.scopes().meta(RoomId::MAIN).await.unwrap().unwrap().space,
+        SpaceId::PERSONAL
+    );
+}

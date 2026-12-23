@@ -449,7 +449,7 @@ mod tests {
     #[test]
     fn audience_skips_disabled_and_corrupt_personal_external_agents() {
         let mut corrupt = Agent::main();
-        corrupt.id = AgentId::parse("legacy-orphaned").unwrap();
+        corrupt.id = AgentId::LEGACY_ORPHANED;
         corrupt.enabled = false;
         corrupt.home_space = SpaceId::PERSONAL;
         corrupt.principal_kind = opensecond_core::agents::AgentPrincipalKind::ExternalPrincipal;
@@ -655,10 +655,8 @@ impl ScopeRoutes {
         &self,
         new: opensecond_api::scopes::NewChannel,
     ) -> Result<opensecond_api::scopes::ScopeView, ScopeError> {
-        let name = new.name.trim();
-        if name.is_empty() {
-            return Err(ScopeError::refused("a Channel needs a name"));
-        }
+        let name = crate::services::rooms::validate_room_name(&new.name)
+            .map_err(|err| ScopeError::refused(err.to_string()))?;
         let space = match new.space_id {
             None => SpaceId::PERSONAL,
             Some(id) if id <= 0 => {
@@ -698,7 +696,7 @@ impl ScopeRoutes {
             .store()
             .create_channel(
                 opensecond_db::NewChannel {
-                    name: name.to_owned(),
+                    name,
                     space,
                     visibility,
                     agents,

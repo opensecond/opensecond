@@ -110,6 +110,18 @@ impl RoomCardStore {
             updated_by: updated_by.to_owned(),
         })
     }
+
+    /// Removes `room`'s card if one exists; returns `true` when a row was deleted.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn clear(&self, room: RoomId) -> Result<bool, DbError> {
+        let deleted = room_card::Entity::delete_by_id(room.get())
+            .exec(&self.conn)
+            .await?;
+        Ok(deleted.rows_affected > 0)
+    }
 }
 
 fn from_row(row: room_card::Model) -> Result<StoredRoomCard, DbError> {

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{GoalId, MessageId, ProjectId, RoomId, TaskId};
 use crate::open_enum::open_enum;
+use crate::patch::Patch;
 use crate::tasks::ProjectStatus;
 use crate::time::{Day, Timestamp};
 
@@ -42,11 +43,74 @@ pub struct RoomsEvent {
     /// The linked project, when linked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectId>,
+    /// The room's current Space id, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<i64>,
     /// Whether the room is currently archived.
     #[serde(default)]
     pub archived: bool,
     /// When the change occurred.
     pub at: Timestamp,
+}
+
+/// Request body for `PATCH /api/rooms/{id}`: renames a top-level room or channel, updates its
+/// description (distilled room card), moves it between Spaces, links or clears a legacy project,
+/// or archives/restores it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct RoomUpdateRequest {
+    /// New display name (1 to 120 characters, unique case-insensitively across top-level rooms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 120)))]
+    pub name: Option<String>,
+    /// Keep (omitted), clear (`null`), or replace the room's description card.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub description: Patch<String>,
+    /// Keep (omitted), clear (`null`), or link a legacy project id.
+    #[serde(default, alias = "project_id", skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<ProjectId>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub project_id: Patch<ProjectId>,
+    /// Move the room (and its bounded child threads) to this owning Space id.
+    #[serde(default, alias = "space_id", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(range(min = 1)))]
+    pub space_id: Option<i64>,
+    /// `true` to archive the room, `false` to restore an archived room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub archived: Option<bool>,
+}
+
+/// Response body for `PATCH /api/rooms/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RoomUpdateResponse {
+    /// The updated room's id.
+    pub id: RoomId,
+    /// Its current display name.
+    pub name: String,
+    /// Its owning Space id (`1`: the Personal Space).
+    pub space_id: i64,
+    /// `public` (`#`) or `private` (`🔒`).
+    pub visibility: String,
+    /// `ongoing` (a Channel), `direct` (a private 1:1 Agent DM), or `bounded` (a Thread or a Task).
+    pub kind: String,
+    /// Its description card text, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Legacy linked project id, when linked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ProjectId>,
+    /// Legacy linked project name, when linked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    /// Whether the room is currently archived.
+    pub archived: bool,
 }
 
 /// One room's line in the switcher: what waits there and the last thing said.
@@ -284,6 +348,7 @@ mod tests {
             kind: RoomsChangeKind::Created,
             name: "Design".to_owned(),
             project: Some(ProjectId::new(3)),
+            space_id: Some(2),
             archived: false,
             at: Timestamp::from("2026-12-05T01:00:00.000Z".to_owned()),
         };
@@ -295,6 +360,7 @@ mod tests {
                 "kind": "created",
                 "name": "Design",
                 "project": 3,
+                "spaceId": 2,
                 "archived": false,
                 "at": "2026-12-05T01:00:00.000Z",
             })
@@ -309,11 +375,13 @@ mod tests {
             kind: RoomsChangeKind::Archived,
             name: "Design".to_owned(),
             project: None,
+            space_id: None,
             archived: true,
             at: Timestamp::from("2026-12-05T02:00:00.000Z".to_owned()),
         };
         let archived_json = serde_json::to_value(&archived).unwrap();
         assert!(archived_json.get("project").is_none());
+        assert!(archived_json.get("spaceId").is_none());
         assert_eq!(
             serde_json::from_value::<RoomsEvent>(archived_json).unwrap(),
             archived
@@ -324,6 +392,7 @@ mod tests {
             kind: RoomsChangeKind::Deleted,
             name: "Design".to_owned(),
             project: None,
+            space_id: None,
             archived: false,
             at: Timestamp::from("2026-12-05T03:00:00.000Z".to_owned()),
         };
@@ -333,5 +402,101 @@ mod tests {
             serde_json::from_value::<RoomsEvent>(deleted_json).unwrap(),
             deleted
         );
+    }
+
+    #[test]
+    fn room_update_request_and_response_round_trip() {
+        let keep: RoomUpdateRequest = serde_json::from_str("{}").unwrap();
+        assert_eq!(keep.description, Patch::Keep);
+        assert_eq!(keep.project_id, Patch::Keep);
+        assert_eq!(serde_json::to_string(&keep).unwrap(), "{}");
+
+        let camel: RoomUpdateRequest = serde_json::from_value(serde_json::json!({
+            "name": "Engineering",
+            "description": null,
+            "projectId": 4,
+            "spaceId": 2,
+            "archived": false
+        }))
+        .unwrap();
+        assert_eq!(camel.name.as_deref(), Some("Engineering"));
+        assert_eq!(camel.description, Patch::Clear);
+        assert_eq!(camel.project_id, Patch::Set(ProjectId::new(4)));
+        assert_eq!(camel.space_id, Some(2));
+        assert_eq!(camel.archived, Some(false));
+        assert_eq!(
+            serde_json::from_value::<RoomUpdateRequest>(serde_json::to_value(&camel).unwrap())
+                .unwrap(),
+            camel
+        );
+
+        // Snake-case aliases are tolerated on input.
+        let snake: RoomUpdateRequest = serde_json::from_value(serde_json::json!({
+            "project_id": null,
+            "space_id": 3
+        }))
+        .unwrap();
+        assert_eq!(snake.project_id, Patch::Clear);
+        assert_eq!(snake.space_id, Some(3));
+
+        let reply = RoomUpdateResponse {
+            id: RoomId::new(9),
+            name: "Engineering".to_owned(),
+            space_id: 2,
+            visibility: "public".to_owned(),
+            kind: "ongoing".to_owned(),
+            description: Some("Core platform channel".to_owned()),
+            project_id: None,
+            project_name: None,
+            archived: false,
+        };
+        let reply_json = serde_json::to_value(&reply).unwrap();
+        assert_eq!(
+            reply_json,
+            serde_json::json!({
+                "id": 9,
+                "name": "Engineering",
+                "spaceId": 2,
+                "visibility": "public",
+                "kind": "ongoing",
+                "description": "Core platform channel",
+                "archived": false,
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<RoomUpdateResponse>(reply_json).unwrap(),
+            reply
+        );
+    }
+
+    #[cfg(feature = "validate")]
+    #[test]
+    fn room_update_request_validates_name_and_space_id() {
+        use garde::Validate as _;
+
+        let empty_name = RoomUpdateRequest {
+            name: Some(String::new()),
+            ..RoomUpdateRequest::default()
+        };
+        assert!(empty_name.validate().is_err());
+
+        let too_long = RoomUpdateRequest {
+            name: Some("a".repeat(121)),
+            ..RoomUpdateRequest::default()
+        };
+        assert!(too_long.validate().is_err());
+
+        let bad_space = RoomUpdateRequest {
+            space_id: Some(0),
+            ..RoomUpdateRequest::default()
+        };
+        assert!(bad_space.validate().is_err());
+
+        let valid = RoomUpdateRequest {
+            name: Some("Valid".to_owned()),
+            space_id: Some(2),
+            ..RoomUpdateRequest::default()
+        };
+        assert!(valid.validate().is_ok());
     }
 }

@@ -452,6 +452,8 @@ pub(crate) async fn create_in(
     if !agent.id.is_main()
         && let Some(dm_room_id) = agent.dm_room_id
     {
+        // Reclaim historical or quarantined work threads that were parked under the
+        // archived-agent tombstone when their DM room is mapped to a concrete agent.
         thread_work::Entity::update_many()
             .col_expr(
                 thread_work::Column::AssigneeKind,
@@ -462,7 +464,10 @@ pub(crate) async fn create_in(
                 sea_orm::sea_query::Expr::value(agent.id.as_str()),
             )
             .filter(thread_work::Column::OriginRoom.eq(dm_room_id.get()))
-            .filter(thread_work::Column::AssigneeAgentId.eq("legacy-orphaned"))
+            .filter(
+                thread_work::Column::AssigneeAgentId
+                    .eq(opensecond_core::agents::LEGACY_ORPHANED_AGENT_ID),
+            )
             .exec(conn)
             .await?;
     }

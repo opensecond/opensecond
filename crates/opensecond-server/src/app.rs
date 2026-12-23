@@ -915,6 +915,9 @@ impl AppState {
         });
         let rooms = RoomsService::new(db.rooms(), db.messages(), db.events(), Arc::clone(&clock))
             .with_projects(db.projects())
+            .with_spaces(db.spaces())
+            .with_scopes(db.scopes())
+            .with_cards(db.room_cards())
             .with_agents(db.agents())
             .with_family(db.family());
         let wake = WakeService::new(WakeParts {

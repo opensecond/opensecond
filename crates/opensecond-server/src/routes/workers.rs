@@ -214,7 +214,8 @@ pub(super) async fn mcp_worker(
 pub(super) fn worker_tools_for_agent(app: &AppState, agent_id: &AgentId, ultra: bool) -> ToolSet {
     if agent_id.is_main() {
         app.plugins().tools().worker_tools(ultra)
-    } else if agent_id.as_str() == "legacy-orphaned" {
+    } else if agent_id.is_legacy_orphaned() {
+        // Fail closed with zero tools for the historical archived-agent tombstone sentinel.
         ToolSet::new(Vec::new())
     } else {
         app.plugins().tools().agent_worker_tools(ultra)
@@ -294,5 +295,26 @@ pub(super) async fn ultra_gate(
             )
                 .into_response()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opensecond_db::{Database, DatabaseUrl};
+
+    use super::*;
+    use crate::app::Dependencies;
+    use crate::config::AuthMode;
+
+    #[tokio::test]
+    async fn legacy_orphaned_agent_gets_empty_worker_toolset() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let url = DatabaseUrl::from_path(&dir.path().join("opensecond.db")).expect("db url");
+        let db = Database::connect(&url).await.expect("connect");
+        let app = AppState::new(&db, Dependencies::default(), AuthMode::Enforce);
+        let tools = worker_tools_for_agent(&app, &AgentId::LEGACY_ORPHANED, false);
+        assert_eq!(tools.iter().count(), 0);
+        let ultra_tools = worker_tools_for_agent(&app, &AgentId::LEGACY_ORPHANED, true);
+        assert_eq!(ultra_tools.iter().count(), 0);
     }
 }

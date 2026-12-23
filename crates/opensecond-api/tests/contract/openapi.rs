@@ -72,7 +72,7 @@ use opensecond_api::room_notifications::{
     RoomNotificationIcon, RoomNotificationPage, RoomNotificationPatch, RoomNotificationPrefs,
     RoomNotificationsEvent,
 };
-use opensecond_api::rooms::RoomsEvent;
+use opensecond_api::rooms::{RoomUpdateRequest, RoomUpdateResponse, RoomsEvent};
 use opensecond_api::runner::pairing::{NewRunnerCode, PairRunner, RunnerCode, RunnersPage};
 use opensecond_api::scopes::{
     NewChannel, NewThreadGuest, RosterAgent, RosterChange, ScopeAgent, ScopeView,
@@ -202,6 +202,8 @@ fn document() -> Value {
     components = add_provisioning_schemas(components);
     components = add_compute_schemas(components);
     components = add_space_agent_schemas(components);
+    components = with::<RoomUpdateRequest>(components);
+    components = with::<RoomUpdateResponse>(components);
     let json = OpenApiBuilder::new()
         .components(Some(components.build()))
         .build()
@@ -1039,5 +1041,40 @@ fn canonical_thread_schemas_use_camel_case() {
         "history",
     ] {
         assert!(detail_props.contains_key(key), "ThreadDetail missing {key}");
+    }
+}
+
+#[test]
+fn room_update_and_event_schemas_use_camel_case() {
+    let document = document();
+    for key in ["name", "description", "projectId", "spaceId", "archived"] {
+        assert!(
+            properties(&document, "RoomUpdateRequest").contains_key(key),
+            "RoomUpdateRequest missing {key}"
+        );
+    }
+    for key in [
+        "id",
+        "name",
+        "spaceId",
+        "visibility",
+        "kind",
+        "description",
+        "projectId",
+        "projectName",
+        "archived",
+    ] {
+        assert!(
+            properties(&document, "RoomUpdateResponse").contains_key(key),
+            "RoomUpdateResponse missing {key}"
+        );
+    }
+    for key in [
+        "room", "kind", "name", "project", "spaceId", "archived", "at",
+    ] {
+        assert!(
+            properties(&document, "RoomsEvent").contains_key(key),
+            "RoomsEvent missing {key}"
+        );
     }
 }

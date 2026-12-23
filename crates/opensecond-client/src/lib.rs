@@ -84,6 +84,7 @@ mod providers;
 mod provisioning;
 mod releases;
 mod renewal;
+mod rooms;
 pub mod routes;
 mod runner;
 mod runners;
