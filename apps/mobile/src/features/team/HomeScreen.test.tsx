@@ -13,6 +13,8 @@ const world = vi.hoisted(() => ({
   session: { status: "signedIn", serverUrl: "https://home.example.com" as string | null },
   offline: null as string | null,
   refetch: vi.fn(async () => undefined),
+  spacesRefetch: vi.fn(async () => undefined),
+  pullRefetch: null as (() => Promise<unknown>) | null,
   /** Each button and circle drawn, by its label, so a test can press it. */
   press: new Map<string, () => void>(),
 }));
@@ -43,7 +45,7 @@ vi.mock("@/state/hooks", () => ({
   useSession: (pick: (s: unknown) => unknown) => pick(world.session),
 }));
 vi.mock("@/state/queries", () => ({ useOpenSecondState: () => ({ data: world.state, refetch: world.refetch }) }));
-vi.mock("@/state/spaces", () => ({ useSpaces: () => ({ data: undefined }) }));
+vi.mock("@/state/spaces", () => ({ useSpaces: () => ({ data: undefined, refetch: world.spacesRefetch }) }));
 vi.mock("@/ui", () => {
   const pressable = ({ label, testID, onPress }: { label: string; testID?: string; onPress: () => void }) => {
     world.press.set(label, onPress);
@@ -78,7 +80,10 @@ vi.mock("@/ui", () => {
     TitleCapsule: ({ title, testID }: { title: string; testID?: string }) => <b data-testid={testID}>{title}</b>,
     WarmGlow: () => null,
     floatingTopInset: (top: number, circle: number) => top + circle,
-    usePullRefresh: () => ({ refreshing: false, onRefresh: vi.fn() }),
+    usePullRefresh: (refetch: () => Promise<unknown>) => {
+      world.pullRefetch = refetch;
+      return { refreshing: false, onRefresh: vi.fn() };
+    },
   };
 });
 vi.mock("@/features/connection/UpdateNotice", () => ({ UpdateNotice: () => null }));
@@ -121,6 +126,8 @@ function expectChrome(html: string) {
 beforeEach(() => {
   navigate.mockClear();
   world.refetch.mockClear();
+  world.spacesRefetch.mockClear();
+  world.pullRefetch = null;
   world.state = undefined;
   world.session = { status: "signedIn", serverUrl: "https://home.example.com" };
   world.offline = null;
@@ -153,6 +160,7 @@ describe("Home before your team is here", () => {
     expectChrome(html);
     press("Try again");
     expect(world.refetch).toHaveBeenCalledOnce();
+    expect(world.spacesRefetch).toHaveBeenCalledOnce();
     press("Open Ember Lite");
     expect(navigate).toHaveBeenLastCalledWith("Chat", {});
     press("Devices");
@@ -166,6 +174,15 @@ describe("Home before your team is here", () => {
     expect(html).toContain('data-testid="home-list"');
     expect(html).not.toContain("asleep");
     expectChrome(html);
+  });
+
+  it("refetches both state and spaces in parallel on pull-to-refresh", async () => {
+    world.state = {};
+    draw();
+    expect(world.pullRefetch).not.toBeNull();
+    await world.pullRefetch!();
+    expect(world.refetch).toHaveBeenCalledOnce();
+    expect(world.spacesRefetch).toHaveBeenCalledOnce();
   });
 });
 

@@ -1006,6 +1006,130 @@ pub(crate) async fn space_scoped_roster_and_thread_guest_isolation() {
 }
 
 #[tokio::test]
+pub(crate) async fn chief_of_staff_joins_shared_space_channel_while_others_stay_isolated() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+    let eng = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Engineering".to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let northwind = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Client Northwind".to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let helper = make_space_agent(
+        &db,
+        "personal-helper",
+        "Personal Helper",
+        SpaceId::PERSONAL,
+        AgentPrincipalKind::InternalSpecialist,
+        now,
+    )
+    .await;
+    let eng_lead = make_space_agent(
+        &db,
+        "eng-lead",
+        "Engineering Lead",
+        eng.id,
+        AgentPrincipalKind::InternalSpecialist,
+        now,
+    )
+    .await;
+    let liaison = make_space_agent(
+        &db,
+        "northwind-liaison",
+        "Northwind Liaison",
+        northwind.id,
+        AgentPrincipalKind::ExternalPrincipal,
+        now,
+    )
+    .await;
+
+    let created = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "general",
+            "spaceId": eng.id.get(),
+            "agents": [{ "agent": "main", "mode": "active" }]
+        })))
+        .await;
+    assert_eq!(created.status, 200, "{}", created.text);
+    let channel: ScopeView = created.read_as();
+    assert_eq!(channel.space, eng.id.get());
+    assert!(channel.agents.iter().any(|a| a.agent == "main"));
+
+    let legacy_agents_path = format!("/api/rooms/{}/agents", channel.room.get());
+    let updated = app
+        .call(Call::put(&legacy_agents_path).token(&session).json(&json!({
+            "agents": [
+                { "agent": "main", "mode": "active" },
+                { "agent": eng_lead.id.as_str(), "mode": "listen" }
+            ]
+        })))
+        .await;
+    assert_eq!(updated.status, 200, "{}", updated.text);
+    let updated_view: ScopeView = updated.read_as();
+    assert_eq!(updated_view.agents.len(), 2);
+    assert!(
+        updated_view
+            .agents
+            .iter()
+            .any(|a| a.agent == "main" && a.mode == "active")
+    );
+    assert!(
+        updated_view
+            .agents
+            .iter()
+            .any(|a| a.agent == eng_lead.id.as_str() && a.mode == "listen")
+    );
+
+    let scope_url = paths::room_scope(channel.room);
+    let fetched: ScopeView = app
+        .call(Call::get(&scope_url).token(&session))
+        .await
+        .read_as();
+    assert_eq!(fetched.agents.len(), 2);
+
+    let cross_space = app
+        .call(
+            Call::put(&legacy_agents_path)
+                .token(&session)
+                .json(&json!({ "agents": [{ "agent": helper.id.as_str() }] })),
+        )
+        .await;
+    assert_eq!(cross_space.status, 403, "{}", cross_space.text);
+    assert_eq!(cross_space.json()["code"], "cross_space_agent_forbidden");
+
+    let ext_reject = app
+        .call(
+            Call::put(&legacy_agents_path)
+                .token(&session)
+                .json(&json!({ "agents": [{ "agent": liaison.id.as_str() }] })),
+        )
+        .await;
+    assert_eq!(ext_reject.status, 403, "{}", ext_reject.text);
+    assert_eq!(
+        ext_reject.json()["code"],
+        "external_principal_channel_forbidden"
+    );
+}
+
+#[tokio::test]
 pub(crate) async fn delete_channel_enforces_guards_stops_turns_and_cascades() {
     use opensecond_api::rooms::RoomsChangeKind;
 

@@ -84,6 +84,7 @@ import { normalizeAcpRegistryQuery, normalizeFailoverHistoryQuery, queryClient, 
 import { isRoomChatStale, staleRoomIdsFromState, type RoomPreviewLike } from "./roomSync";
 import { coalesced, statePollMs } from "./statePolling";
 import { applyRoomNotificationsToState } from "./roomNotifications";
+import { spaceKeys } from "./spaces";
 
 /** When the server last answered with each room's state. */
 const answeredAt = new Map<number, number>();
@@ -1700,6 +1701,7 @@ export function useRoomLive(room: number) {
             } else {
               inBackground(client.invalidateQueries({ queryKey: queryKeys.allStates }), "queries: rooms changed");
             }
+            inBackground(client.invalidateQueries({ queryKey: spaceKeys.spaces }), "queries: spaces changed");
           },
           onTaskLive: (event) => {
             refresh();

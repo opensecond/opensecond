@@ -41,10 +41,10 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const { spacing, warm } = useTheme();
   const insets = useSafeAreaInsets();
   const state = useOpenSecondState();
-  const pull = usePullRefresh(state.refetch);
+  const spaces = useSpaces();
+  const pull = usePullRefresh(() => Promise.all([state.refetch(), spaces.refetch()]));
   const gone = useActions(selectActionGone);
   const space = usePrefs((s) => s.space);
-  const spaces = useSpaces();
   const starting = useSession((s) => s.status === "starting");
   const hasServer = useSession((s) => s.serverUrl !== null);
   const offline = useConnection(offlineReason) !== null;
@@ -145,7 +145,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
           homeName={homeName}
           top={top}
           bottom={dockSpace}
-          onRetry={() => inBackground(state.refetch(), "HomeScreen: refetch")}
+          onRetry={() => inBackground(Promise.all([state.refetch(), spaces.refetch()]), "HomeScreen: refetch")}
           onLite={openChat}
           onLinkComputer={() => navigation.navigate("AddServer", { role: "server" })}
           onDevices={() => navigation.navigate("Machines")}

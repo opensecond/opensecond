@@ -414,7 +414,9 @@ pub fn check_role(lifetime: ScopeLifetime, role: ScopeRole) -> Result<(), ScopeR
 ///
 /// - `ThreadGuest` is refused on ongoing Channels (`ScopeRefusal::GuestInChannel`) and allowed on
 ///   bounded Threads and Tasks.
-/// - `Member` requires `agent#home_space@space:<scope.space>` AND rejects `ExternalPrincipal`
+/// - `Member` requires `agent#home_space@space:<scope.space>` (except the owner's Chief of Staff
+///   [`AgentId::MAIN`] when it is not an `ExternalPrincipal`, which may join Scopes in any owned
+///   `Personal` or `Shared` Space, but not `Agent` pseudo-spaces) AND rejects `ExternalPrincipal`
 ///   agents from Personal Scopes or Scopes outside their owning Space (`403`).
 ///
 /// # Errors
@@ -446,7 +448,10 @@ pub fn check_agent_roster_membership(
             scope_space: scope.space,
         });
     }
-    if !in_scope_space {
+    let chief_of_staff_in_owned_space = agent.id.is_main()
+        && !is_external
+        && matches!(scope_space_kind, SpaceKind::Personal | SpaceKind::Shared);
+    if !in_scope_space && !chief_of_staff_in_owned_space {
         return Err(ScopeRefusal::CrossSpaceAgent {
             agent: agent.id.clone(),
             agent_space: agent.home_space,
@@ -526,7 +531,7 @@ pub struct Audience {
     viewers: BTreeMap<RoomId, OnceLock<BTreeSet<SubjectRef>>>,
     guests: BTreeSet<RoomId>,
     meta: BTreeMap<RoomId, ScopeMeta>,
-    bound_agents: BTreeSet<AgentId>,
+    bound_agents: BTreeMap<AgentId, PrincipalKind>,
 }
 
 impl Audience {
@@ -697,8 +702,12 @@ impl Audience {
                     }
                     if object.ty.as_str() == TYPE_AGENT
                         && let Some(agent_id) = parse_agent_ref(object)
-                        && self.bound_agents.contains(&agent_id)
+                        && let Some(&principal_kind) = self.bound_agents.get(&agent_id)
                     {
+                        if agent_id.is_main() && principal_kind != PrincipalKind::ExternalPrincipal
+                        {
+                            return true;
+                        }
                         return self
                             .access
                             .agent_belongs_to_space(&agent_id, scope_meta.space, None)
@@ -795,11 +804,11 @@ impl ScopeRelations {
 fn bind_agents_in_access<'a>(
     access: &mut SpaceAccess,
     agents: impl IntoIterator<Item = &'a Agent>,
-) -> Result<BTreeSet<AgentId>, AccessError> {
-    let mut bound = BTreeSet::new();
+) -> Result<BTreeMap<AgentId, PrincipalKind>, AccessError> {
+    let mut bound = BTreeMap::new();
     for agent in agents {
         access.bind_agent_space(&agent.id, agent.home_space, agent.principal_kind)?;
-        bound.insert(agent.id.clone());
+        bound.insert(agent.id.clone(), agent.principal_kind);
     }
     Ok(bound)
 }
@@ -1370,5 +1379,100 @@ mod tests {
             RoomId::new(9),
         ));
         assert!(!audience.has_guests(RoomId::new(9)));
+    }
+
+    #[test]
+    fn chief_of_staff_joins_owned_spaces_while_other_cross_space_agents_stay_isolated() {
+        let main = Agent::main();
+        let helper = test_agent("personal-helper", 1, PrincipalKind::InternalSpecialist);
+        let eng_lead = test_agent("eng-lead", 2, PrincipalKind::InternalSpecialist);
+        let liaison = test_agent("northwind-liaison", 3, PrincipalKind::ExternalPrincipal);
+        let mut external_main = Agent::main();
+        external_main.principal_kind = PrincipalKind::ExternalPrincipal;
+
+        let mut access = SpaceAccess::new().unwrap();
+        for a in [&main, &helper, &eng_lead, &liaison] {
+            access
+                .bind_agent_space(&a.id, a.home_space, a.principal_kind)
+                .unwrap();
+        }
+
+        let personal_channel = channel(10, Visibility::Private, &[]).meta;
+        let eng_channel = in_space(channel(20, Visibility::Public, &[]), 2).meta;
+        let eng_thread = in_space(thread(21, 20, vec![]), 2).meta;
+        let agent_space_channel = in_space(channel(40, Visibility::Public, &[]), 4).meta;
+
+        for (scope, kind) in [
+            (&eng_channel, SpaceKind::Shared),
+            (&eng_thread, SpaceKind::Shared),
+        ] {
+            assert_eq!(
+                check_agent_roster_membership(&access, &main, scope, kind, ScopeRole::Member),
+                Ok(())
+            );
+        }
+
+        let main_in_agent_space = check_agent_roster_membership(
+            &access,
+            &main,
+            &agent_space_channel,
+            SpaceKind::Agent,
+            ScopeRole::Member,
+        )
+        .unwrap_err();
+        assert_eq!(main_in_agent_space.code(), "cross_space_agent_forbidden");
+        assert!(main_in_agent_space.is_forbidden());
+
+        for (who, scope, kind, expected_code) in [
+            (
+                &external_main,
+                &personal_channel,
+                SpaceKind::Personal,
+                "external_principal_channel_forbidden",
+            ),
+            (
+                &external_main,
+                &eng_channel,
+                SpaceKind::Shared,
+                "external_principal_channel_forbidden",
+            ),
+            (
+                &helper,
+                &eng_channel,
+                SpaceKind::Shared,
+                "cross_space_agent_forbidden",
+            ),
+            (
+                &liaison,
+                &personal_channel,
+                SpaceKind::Personal,
+                "external_principal_channel_forbidden",
+            ),
+            (
+                &liaison,
+                &eng_channel,
+                SpaceKind::Shared,
+                "external_principal_channel_forbidden",
+            ),
+        ] {
+            let err = check_agent_roster_membership(&access, who, scope, kind, ScopeRole::Member)
+                .unwrap_err();
+            assert_eq!(err.code(), expected_code);
+            assert!(err.is_forbidden());
+        }
+
+        let shared_with_main = in_space(channel(22, Visibility::Public, &["main", "eng-lead"]), 2);
+        let shared_with_helper = in_space(channel(23, Visibility::Public, &["personal-helper"]), 2);
+        let audience = Audience::build_with_agents(
+            [shared_with_main, shared_with_helper],
+            [],
+            [&main, &helper, &eng_lead],
+        )
+        .unwrap();
+        assert!(audience.space_memory_allowed(RoomId::new(22)));
+        let partitions = audience.memory_partitions(RoomId::new(22), &main.id);
+        assert!(partitions.contains(&MemoryPartition::Space(SpaceId::new(2))));
+        assert!(!partitions.contains(&MemoryPartition::Space(SpaceId::PERSONAL)));
+        assert!(!audience.space_memory_allowed(RoomId::new(23)));
     }
 }
