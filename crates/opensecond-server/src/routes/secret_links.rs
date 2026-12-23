@@ -111,6 +111,7 @@ pub(super) async fn save(
         Saved::Gone => return Ok(html(StatusCode::NOT_FOUND, GONE)),
         Saved::Saved(names) if names.is_empty() => "<p>Nothing was entered.</p>".to_owned(),
         Saved::Saved(names) => {
+            app.state_versioner().bump_global();
             let names: Vec<String> = names.iter().map(|name| escape(name.as_str())).collect();
             format!(
                 "<p>Saved {}. You can close this page.</p>",

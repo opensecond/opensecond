@@ -29,18 +29,31 @@ const EVENTS_CAPACITY: usize = 64;
 #[derive(Clone, Debug)]
 pub struct RoomNotificationEvents {
     sender: broadcast::Sender<RoomNotificationsEvent>,
+    versioner: Arc<std::sync::OnceLock<crate::services::state_version::StateVersioner>>,
 }
 
 impl Default for RoomNotificationEvents {
     fn default() -> Self {
         let (sender, _) = broadcast::channel(EVENTS_CAPACITY);
-        Self { sender }
+        Self {
+            sender,
+            versioner: Arc::default(),
+        }
     }
 }
 
 impl RoomNotificationEvents {
+    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) bumped on
+    /// room notification preference changes.
+    pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
+        drop(self.versioner.set(versioner));
+    }
+
     /// Emits a room notification update to all connected SSE subscribers.
     pub fn send(&self, event: RoomNotificationsEvent) {
+        if let Some(versioner) = self.versioner.get() {
+            versioner.bump_room_and_global(RoomId::new(event.room.get()));
+        }
         drop(self.sender.send(event));
     }
 

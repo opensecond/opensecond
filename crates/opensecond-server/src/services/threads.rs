@@ -169,6 +169,7 @@ pub struct ThreadService {
     errors: Arc<Mutex<BTreeMap<String, Option<String>>>>,
     /// When each machine's app last answered a poll.
     polled: Arc<Mutex<BTreeMap<String, Timestamp>>>,
+    versioner: Arc<std::sync::OnceLock<crate::services::state_version::StateVersioner>>,
 }
 
 impl ThreadService {
@@ -181,7 +182,14 @@ impl ThreadService {
             app,
             errors: Arc::default(),
             polled: Arc::default(),
+            versioner: Arc::default(),
         }
+    }
+
+    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) bumped on
+    /// machine poll/error updates.
+    pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
+        drop(self.versioner.set(versioner));
     }
 
     /// Stores `thread`'s new look; when it is followed and has just come to an end, what the
@@ -569,6 +577,9 @@ impl ThreadService {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(machine.clone(), self.clock.now());
+            if let Some(versioner) = self.versioner.get() {
+                versioner.bump_global();
+            }
         }
         Ok(ends)
     }
@@ -633,6 +644,9 @@ impl ThreadService {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(machine.to_owned(), error);
+        if let Some(versioner) = self.versioner.get() {
+            versioner.bump_global();
+        }
     }
 }
 

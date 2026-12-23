@@ -12,12 +12,13 @@
 //! transaction, and the app state is read in one.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use sea_orm::sqlx::sqlite::{SqliteJournalMode, SqliteSynchronous};
 use sea_orm::{
-    ConnectOptions, DatabaseConnection, DatabaseTransaction, DbErr, RuntimeErr,
-    SqliteTransactionMode, TransactionOptions, TransactionTrait,
+    ConnectOptions, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr,
+    RuntimeErr, SqliteTransactionMode, Statement, TransactionOptions, TransactionTrait,
 };
 use sea_orm_migration::MigratorTrait;
 
@@ -318,10 +319,80 @@ pub enum DbError {
     },
 }
 
+/// Tracks database writes via SQLite's `PRAGMA data_version` on a dedicated read-only
+/// connection that never performs writes.
+///
+/// Any commit that modifies database pages — whether from another connection in this process's
+/// pool or from an external process — changes the value reported by SQLite. Reads stay in RAM
+/// against the WAL-index header and do not advance for zero-row no-op transactions.
+#[derive(Clone, Debug)]
+pub struct DbVersionProbe {
+    inner: Arc<DbVersionProbeInner>,
+}
+
+#[derive(Debug)]
+struct DbVersionProbeInner {
+    conn: DatabaseConnection,
+    state: tokio::sync::Mutex<ProbeState>,
+}
+
+#[derive(Debug)]
+struct ProbeState {
+    last_raw: Option<i64>,
+    monotonic: u64,
+}
+
+impl DbVersionProbe {
+    fn new(conn: DatabaseConnection) -> Self {
+        Self {
+            inner: Arc::new(DbVersionProbeInner {
+                conn,
+                state: tokio::sync::Mutex::new(ProbeState {
+                    last_raw: None,
+                    monotonic: 1,
+                }),
+            }),
+        }
+    }
+
+    /// Returns a monotonically increasing version number that advances whenever another
+    /// connection commits a write modifying database pages.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`] if `PRAGMA data_version` fails or returns an unexpected row.
+    pub async fn data_version(&self) -> Result<u64, DbError> {
+        let mut state = self.inner.state.lock().await;
+        let row = self
+            .inner
+            .conn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "PRAGMA data_version",
+            ))
+            .await?;
+        let raw = row
+            .ok_or_else(|| DbErr::Custom("PRAGMA data_version returned no row".to_owned()))?
+            .try_get_by_index::<i64>(0)?;
+        if state.last_raw != Some(raw) {
+            if state.last_raw.is_some() {
+                state.monotonic = state.monotonic.wrapping_add(1);
+            }
+            state.last_raw = Some(raw);
+        }
+        Ok(state.monotonic)
+    }
+
+    async fn close(&self) -> Result<(), DbError> {
+        Ok(self.inner.conn.clone().close().await?)
+    }
+}
+
 /// The database: a pool of connections with its schema up to date. Cheap to clone.
 #[derive(Clone, Debug)]
 pub struct Database {
     conn: DatabaseConnection,
+    probe: DbVersionProbe,
     /// The database's file.
     path: PathBuf,
 }
@@ -345,8 +416,12 @@ impl Database {
         migrate::<migration::Migrator>(&conn, started + timing.startup)
             .await
             .map_err(DbError::Migrate)?;
+        let probe_conn = sea_orm::Database::connect(version_probe_options(url))
+            .await
+            .map_err(DbError::Connect)?;
         Ok(Self {
             conn,
+            probe: DbVersionProbe::new(probe_conn),
             path: url.path().to_path_buf(),
         })
     }
@@ -375,10 +450,22 @@ impl Database {
         let checked = check_schema::<migration::Migrator>(&probe, url).await;
         probe.close().await?;
         checked?;
+        let conn = open(url, false, Timing::SERVER).await?;
+        let probe_conn = sea_orm::Database::connect(version_probe_options(url))
+            .await
+            .map_err(DbError::Connect)?;
         Ok(Self {
-            conn: open(url, false, Timing::SERVER).await?,
+            conn,
+            probe: DbVersionProbe::new(probe_conn),
             path: url.path().to_path_buf(),
         })
+    }
+
+    /// Returns a handle to the dedicated read-only connection that detects committed writes via
+    /// SQLite's `PRAGMA data_version`.
+    #[must_use]
+    pub fn version_probe(&self) -> DbVersionProbe {
+        self.probe.clone()
     }
 
     /// The store of devices and their sessions.
@@ -846,7 +933,10 @@ impl Database {
     ///
     /// [`DbError::Query`] when the pool cannot be closed cleanly.
     pub async fn close(self) -> Result<(), DbError> {
-        Ok(self.conn.close().await?)
+        let probe_res = self.probe.close().await;
+        let conn_res = self.conn.close().await;
+        probe_res?;
+        Ok(conn_res?)
     }
 }
 
@@ -997,6 +1087,24 @@ fn probe_options(url: &DatabaseUrl) -> ConnectOptions {
         .max_connections(1)
         .sqlx_logging(true)
         .sqlx_logging_level(log::LevelFilter::Debug)
+        .map_sqlx_sqlite_opts(|sqlite| {
+            sqlite
+                .create_if_missing(false)
+                .read_only(true)
+                .busy_timeout(Timing::SERVER.busy)
+        });
+    options
+}
+
+/// A persistent single read-only connection kept open solely for `PRAGMA data_version` probes.
+fn version_probe_options(url: &DatabaseUrl) -> ConnectOptions {
+    let mut options = ConnectOptions::new(url.as_str());
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .sqlx_logging(false)
         .map_sqlx_sqlite_opts(|sqlite| {
             sqlite
                 .create_if_missing(false)
@@ -1326,5 +1434,68 @@ mod tests {
             .unwrap();
         assert!(started.elapsed() >= Duration::from_millis(250));
         release.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn version_probe_advances_on_same_pool_and_external_writes() {
+        use opensecond_core::RoomId;
+        use opensecond_core::message::{Author, NewMessage};
+
+        let dir = tempfile::tempdir().unwrap();
+        let url = url_in(&dir);
+        let db = Database::connect(&url).await.unwrap();
+        let probe = db.version_probe();
+        let now = jiff::Timestamp::from_second(1_800_000_000).unwrap();
+
+        let v1 = probe.data_version().await.unwrap();
+        let v1_again = probe.data_version().await.unwrap();
+        assert_eq!(v1_again, v1);
+
+        let msg = db
+            .messages()
+            .append(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author: Author::User,
+                    text: "first".to_owned(),
+                    reply_to: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        let v2 = probe.data_version().await.unwrap();
+        assert!(v2 > v1, "same-pool write must advance data_version");
+
+        let ext = Database::open_existing(&url).await.unwrap();
+        ext.messages()
+            .append(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author: Author::User,
+                    text: "external".to_owned(),
+                    reply_to: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        let v3 = probe.data_version().await.unwrap();
+        assert!(
+            v3 > v2,
+            "external connection write must advance data_version"
+        );
+        ext.close().await.unwrap();
+
+        db.pinned_messages().pin(msg.id, now).await.unwrap();
+        let v4 = probe.data_version().await.unwrap();
+        assert!(v4 > v3, "pinning must advance data_version");
+
+        // Re-pinning an already-pinned message performs no row writes.
+        db.pinned_messages().pin(msg.id, now).await.unwrap();
+        let v5 = probe.data_version().await.unwrap();
+        assert_eq!(v5, v4, "idempotent no-op txn must not advance data_version");
+
+        db.close().await.unwrap();
     }
 }

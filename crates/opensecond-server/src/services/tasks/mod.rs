@@ -418,6 +418,8 @@ pub struct TaskService {
     /// Room live stream hub bound after construction so mirrored checkpoints, asks, and summaries
     /// reach open Thread views immediately.
     room_live: Arc<OnceLock<crate::services::live::LiveHub>>,
+    /// State versioner bumped whenever task live events emit.
+    versioner: Arc<OnceLock<crate::services::state_version::StateVersioner>>,
 }
 
 /// The records of the sessions read for one answer, by machine and session.
@@ -617,7 +619,14 @@ impl TaskService {
             live_events,
             hooks: Arc::default(),
             room_live: Arc::default(),
+            versioner: Arc::default(),
         }
+    }
+
+    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) bumped on
+    /// task live events.
+    pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
+        drop(self.versioner.set(versioner));
     }
 
     /// Binds [`LiveHub`](crate::services::live::LiveHub) so mirrored Thread checkpoints, asks,
@@ -647,6 +656,9 @@ impl TaskService {
         idle: Option<api::task_live::TaskIdle>,
         plan_step: Option<String>,
     ) {
+        if let Some(versioner) = self.versioner.get() {
+            versioner.bump_global();
+        }
         drop(self.live_events.send(api::task_live::TaskLiveEvent {
             task_id: shape::task_to_api(task_id),
             status,
@@ -686,6 +698,9 @@ impl TaskService {
         let plan_step = issue
             .plan
             .and_then(|plan| plan.current.map(|step| step.title));
+        if let Some(versioner) = self.versioner.get() {
+            versioner.bump_global();
+        }
         drop(self.live_events.send(api::task_live::TaskLiveEvent {
             task_id: shape::task_to_api(id),
             status: issue.status,

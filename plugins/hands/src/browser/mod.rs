@@ -617,6 +617,45 @@ impl BrowserService {
 
     // ── What the owner's app shows ──
 
+    /// Fast in-memory fingerprint of the dynamic fields exposed by [`Self::summary`], used to
+    /// invalidate cached `/api/state` snapshots without querying the browser.
+    #[must_use]
+    pub fn state_fingerprint(&self) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let connected = self.engine().connected();
+        connected.hash(&mut hasher);
+        self.engine()
+            .file_ask()
+            .map(|ask| ask.multiple)
+            .hash(&mut hasher);
+        let own = self.own();
+        own.surface.url.hash(&mut hasher);
+        own.surface.title.hash(&mut hasher);
+        own.surface.driver.hash(&mut hasher);
+        own.surface.task.hash(&mut hasher);
+        own.surface
+            .at
+            .map(Timestamp::as_millisecond)
+            .hash(&mut hasher);
+        matches!(own.control, Control::Owner).hash(&mut hasher);
+        own.handoff.hash(&mut hasher);
+        own.device.hash(&mut hasher);
+        own.chrome_ui.hash(&mut hasher);
+        own.file_at.map(Timestamp::as_millisecond).hash(&mut hasher);
+        own.tabs.len().hash(&mut hasher);
+        for tab in &own.tabs {
+            format!("{tab:?}").hash(&mut hasher);
+        }
+        let needs_look = connected && own.last_look.is_none_or(|at| at.elapsed() >= FRAME_FRESH);
+        needs_look.hash(&mut hasher);
+        if needs_look {
+            self.now().as_second().hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
     /// The browser as the state shows it (`GET /api/state`'s `browser`).
     pub async fn summary(&self) -> BrowserInfo {
         self.restore().await;

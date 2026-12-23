@@ -439,6 +439,7 @@ pub struct RunnerService {
     compute: OnceLock<crate::services::compute::ComputeService>,
     execution_tokens: OnceLock<crate::mcp::execution_tokens::ExecutionTokenRegistry>,
     mcp_base_url: OnceLock<String>,
+    versioner: OnceLock<crate::services::state_version::StateVersioner>,
     mirrored_turns: Arc<Mutex<HashSet<(RoomId, String)>>>,
     mirrored_prompts: Arc<Mutex<HashSet<(RoomId, String)>>>,
     mirrored_questions: Arc<Mutex<HashSet<(RoomId, String)>>>,
@@ -478,12 +479,19 @@ impl RunnerService {
             compute: OnceLock::new(),
             execution_tokens: OnceLock::new(),
             mcp_base_url: OnceLock::new(),
+            versioner: OnceLock::new(),
             mirrored_turns: Arc::default(),
             mirrored_prompts: Arc::default(),
             mirrored_questions: Arc::default(),
             live_relays: Arc::default(),
             relay_traces: Arc::default(),
         }
+    }
+
+    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) bumped on
+    /// runner health/seen updates.
+    pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
+        drop(self.versioner.set(versioner));
     }
 
     /// Binds [`PoolService`](crate::services::pools::PoolService) so runner `account` failover
@@ -637,12 +645,16 @@ impl RunnerService {
     /// Notes that `machine` was heard from now.
     pub fn heard(&self, machine: &str) {
         let now = self.parts.clock.now();
-        self.looks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(machine.to_owned())
-            .or_default()
-            .at = Some(now);
+        let changed = {
+            let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+            let look = looks.entry(machine.to_owned()).or_default();
+            let changed = look.at != Some(now);
+            look.at = Some(now);
+            changed
+        };
+        if changed && let Some(versioner) = self.versioner.get() {
+            versioner.bump_global();
+        }
     }
 
     /// Each runner's error at its last look (`None`: it answered), for the state's `machines`.
@@ -3061,13 +3073,21 @@ impl RunnerService {
     /// Looks at `machine`'s runner once: its health, and when it answers, its accounts.
     pub async fn tick_one(&self, machine: &str) {
         let error = self.parts.api.health(machine).await.err();
-        {
+        let changed = {
             let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
             let look = looks.entry(machine.to_owned()).or_default();
+            let error_changed = look.error != error;
             look.error.clone_from(&error);
+            let mut at_changed = false;
             if error.is_none() {
-                look.at = Some(self.parts.clock.now());
+                let now = self.parts.clock.now();
+                at_changed = look.at != Some(now);
+                look.at = Some(now);
             }
+            error_changed || at_changed
+        };
+        if changed && let Some(versioner) = self.versioner.get() {
+            versioner.bump_global();
         }
         if error.is_none()
             && let Err(error) = self.refresh_accounts(machine).await

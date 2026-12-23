@@ -197,6 +197,7 @@ pub struct PlanService {
     clock: Arc<dyn Clock>,
     /// Each change to the goals, for the `goals` event on `GET /api/live`.
     events: tokio::sync::broadcast::Sender<GoalsEvent>,
+    versioner: Arc<std::sync::OnceLock<crate::services::state_version::StateVersioner>>,
 }
 
 impl PlanService {
@@ -209,7 +210,14 @@ impl PlanService {
             log,
             clock,
             events,
+            versioner: Arc::default(),
         }
+    }
+
+    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) bumped on
+    /// goal/plan announcements.
+    pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
+        drop(self.versioner.set(versioner));
     }
 
     /// The goals' changes, as they happen.
@@ -220,6 +228,9 @@ impl PlanService {
 
     /// Tells the apps a goal (none: the list) changed, and how.
     pub fn announce(&self, goal: Option<i64>, change: &str) {
+        if let Some(versioner) = self.versioner.get() {
+            versioner.bump_global();
+        }
         // No listener is not a failure: the next state read shows the change.
         drop(self.events.send(GoalsEvent {
             goal_id: goal.map(GoalId::new),
