@@ -19,10 +19,6 @@ use crate::services::messaging::web::{WebClient, WebRequest};
 const CALL_WAIT: Duration = Duration::from_secs(20);
 /// How long a file's upload may take.
 const UPLOAD_WAIT: Duration = Duration::from_secs(120);
-/// The button that approves: its `action_id`.
-pub(crate) const APPROVE_ACTION: &str = "approve";
-/// The button that rejects: its `action_id`.
-pub(crate) const REJECT_ACTION: &str = "reject";
 
 /// A file to upload into the DM, read by the server and checked against its hash.
 #[derive(Clone, PartialEq, Eq)]
@@ -420,57 +416,24 @@ impl SlackDm for HttpSlackDm {
     }
 }
 
-/// Plain text Slack shows as it is: no mrkdwn, no mentions, no links made from it.
-fn plain(text: &str) -> Value {
-    json!({ "type": "plain_text", "text": text, "emoji": false })
-}
-
 /// A section of plain text.
 fn plain_section(text: &str) -> Value {
-    json!({ "type": "section", "text": plain(text) })
+    json!({ "type": "section", "text": { "type": "plain_text", "text": text, "emoji": false } })
 }
 
 /// The request's message: its heading and summary, the exact words in a preformatted block,
 /// its files, and the two buttons carrying the request id and hash (no hash is shown: the
 /// approver may be outside the owner's team, so the card names what the step does and no more).
 fn request_blocks(message: &DmMessage) -> Value {
-    let mut blocks = vec![
-        plain_section(&message.heading),
-        plain_section(&message.summary),
-    ];
-    if let Some(text) = &message.text {
-        blocks.push(json!({
-            "type": "rich_text",
-            "elements": [{
-                "type": "rich_text_preformatted",
-                "elements": [{ "type": "text", "text": text }],
-            }],
-        }));
-    }
-    let context: Vec<Value> = message.file_lines.iter().map(|line| plain(line)).collect();
-    if !context.is_empty() {
-        blocks.push(json!({ "type": "context", "elements": context }));
-    }
-    blocks.push(json!({
-        "type": "actions",
-        "elements": [
-            {
-                "type": "button",
-                "action_id": APPROVE_ACTION,
-                "style": "primary",
-                "text": plain("Approve"),
-                "value": message.button_value,
-            },
-            {
-                "type": "button",
-                "action_id": REJECT_ACTION,
-                "style": "danger",
-                "text": plain("Reject"),
-                "value": message.button_value,
-            },
-        ],
-    }));
-    Value::Array(blocks)
+    opensecond_core::approvals::slack::request_blocks(
+        &opensecond_core::approvals::slack::SlackDmSpec {
+            heading: &message.heading,
+            summary: &message.summary,
+            text: message.text.as_deref(),
+            file_lines: &message.file_lines,
+            button_value: &message.button_value,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -482,6 +445,8 @@ mod tests {
     use axum::extract::State;
     use axum::http::Request;
     use axum::response::{IntoResponse, Json};
+
+    use opensecond_core::approvals::slack::{APPROVE_ACTION, REJECT_ACTION};
 
     use super::*;
 

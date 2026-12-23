@@ -12,14 +12,13 @@ use flate2::write::GzEncoder;
 use jiff::Timestamp;
 use opensecond_api::workspace::{FORMAT_VERSION, WorkspaceManifest, WorkspaceManifestEntry};
 use opensecond_core::RandomSource;
-use opensecond_core::workspace_transfer::{hex_lower, manifest_digest};
-use opensecond_identity::MachineId;
+use opensecond_core::workspace_transfer::{
+    DATA_ENTRIES, DATABASE_MEMBER, MACHINE_KEY, hex_lower, manifest_digest,
+};
 use sha2::{Digest, Sha256};
 
-use crate::services::backup::{DATA_ENTRIES, DATABASE_MEMBER};
-use crate::services::transfer::MACHINE_KEY;
-
 use super::crypto::{CryptoError, DecryptingReader, EncryptingWriter, random_bytes};
+use super::host::WorkspaceStorage;
 
 const MANIFEST_ENTRY: &str = "manifest.json";
 const IDENTITY_KEY_ENTRY: &str = "identity/machine.key";
@@ -614,6 +613,7 @@ pub async fn stage_and_verify(
     paths: &WorkspacePaths,
     master_key: [u8; 32],
     random: &dyn RandomSource,
+    storage: &dyn WorkspaceStorage,
 ) -> Result<StagedRestore, ArchiveError> {
     fs::create_dir_all(&paths.data_dir)?;
     let suffix = hex_lower(
@@ -641,7 +641,7 @@ pub async fn stage_and_verify(
     };
 
     let staged_db = staging_dir.join(DATABASE_MEMBER);
-    if let Err(err) = opensecond_db::verify_sqlite_integrity(&staged_db).await {
+    if let Err(err) = storage.verify_sqlite_integrity(&staged_db).await {
         ignore_dir_cleanup(&staging_dir);
         return Err(ArchiveError::Database(err.to_string()));
     }
@@ -860,48 +860,6 @@ impl Drop for PendingSwap {
     }
 }
 
-/// Persists post-restore `MACHINE_ID` / role settings inside the newly swapped database before
-/// starting or restarting the server.
-///
-/// # Errors
-///
-/// [`ArchiveError`] if opening or updating the restored SQLite database fails.
-pub async fn update_restored_settings(
-    db_file: &Path,
-    machine_id: Option<&MachineId>,
-    workspace_role: Option<&str>,
-    primary_machine_id: Option<&MachineId>,
-) -> Result<(), ArchiveError> {
-    let url = opensecond_db::DatabaseUrl::from_path(db_file)
-        .map_err(|err| ArchiveError::Database(err.to_string()))?;
-    let db = opensecond_db::Database::connect(&url)
-        .await
-        .map_err(|err| ArchiveError::Database(err.to_string()))?;
-    let settings = db.settings();
-    if let Some(id) = machine_id {
-        settings
-            .set(&opensecond_db::MACHINE_ID, &id.to_string())
-            .await
-            .map_err(|err| ArchiveError::Database(err.to_string()))?;
-    }
-    if let Some(role) = workspace_role {
-        settings
-            .set(&opensecond_db::WORKSPACE_ROLE, &role.to_owned())
-            .await
-            .map_err(|err| ArchiveError::Database(err.to_string()))?;
-    }
-    if let Some(primary_id) = primary_machine_id {
-        settings
-            .set(&opensecond_db::PRIMARY_MACHINE_ID, &primary_id.to_string())
-            .await
-            .map_err(|err| ArchiveError::Database(err.to_string()))?;
-    }
-    db.close()
-        .await
-        .map_err(|err| ArchiveError::Database(err.to_string()))?;
-    Ok(())
-}
-
 fn remove_any(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_dir() => fs::remove_dir_all(path),
@@ -977,12 +935,68 @@ fn set_dir_tree_private(dir: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use futures_util::future::BoxFuture;
     use opensecond_core::OsRandom;
-    use opensecond_db::{Database, DatabaseUrl};
 
     use super::*;
+    use crate::host::{NoWorkspaceStorage, WorkspaceStorageError};
 
-    async fn make_source_workspace(dir: &Path) -> (WorkspacePaths, PathBuf) {
+    #[derive(Debug)]
+    struct AcceptAnyStorage;
+
+    impl WorkspaceStorage for AcceptAnyStorage {
+        fn snapshot_into<'a>(
+            &'a self,
+            _: &'a Path,
+        ) -> BoxFuture<'a, Result<(), WorkspaceStorageError>> {
+            NoWorkspaceStorage.snapshot_into(Path::new(""))
+        }
+
+        fn verify_sqlite_integrity<'a>(
+            &'a self,
+            path: &'a Path,
+        ) -> BoxFuture<'a, Result<(), WorkspaceStorageError>> {
+            let exists = path.is_file();
+            Box::pin(async move {
+                if exists {
+                    Ok(())
+                } else {
+                    Err(WorkspaceStorageError("missing staged db".to_owned()))
+                }
+            })
+        }
+
+        fn update_restored_settings<'a>(
+            &'a self,
+            _: &'a Path,
+            _: Option<&'a opensecond_identity::MachineId>,
+            _: Option<&'a str>,
+            _: Option<&'a opensecond_identity::MachineId>,
+        ) -> BoxFuture<'a, Result<(), WorkspaceStorageError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn workspace_role(&self) -> BoxFuture<'_, Result<Option<String>, WorkspaceStorageError>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn mark_demoted<'a>(
+            &'a self,
+            _: &'a opensecond_identity::MachineId,
+        ) -> BoxFuture<'a, Result<(), WorkspaceStorageError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn load_machine_key<'a>(
+            &'a self,
+            _: &'a Path,
+        ) -> BoxFuture<'a, Result<Option<opensecond_identity::SecretKey>, WorkspaceStorageError>>
+        {
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    fn make_source_workspace(dir: &Path) -> (WorkspacePaths, PathBuf) {
         let data_dir = dir.join("data");
         let secrets_dir = dir.join("secrets");
         fs::create_dir_all(data_dir.join("uploads")).unwrap();
@@ -995,15 +1009,9 @@ mod tests {
         fs::write(data_dir.join("machine.key"), [0x55_u8; 32]).unwrap();
 
         let db_file = data_dir.join("opensecond.db");
-        let url = DatabaseUrl::from_path(&db_file).unwrap();
-        let db = Database::connect(&url).await.unwrap();
-        db.settings()
-            .set(&opensecond_db::WORKSPACE_ROLE, &"source_value".to_owned())
-            .await
-            .unwrap();
+        fs::write(&db_file, b"source_db_bytes").unwrap();
         let snap = dir.join("snapshot.db");
-        db.backups().snapshot_into(&snap).await.unwrap();
-        db.close().await.unwrap();
+        fs::write(&snap, b"source_db_bytes").unwrap();
 
         let paths = WorkspacePaths::from_locations(db_file, secrets_dir, None);
         (paths, snap)
@@ -1013,7 +1021,7 @@ mod tests {
     async fn sealed_archive_round_trip_and_rollback_preserve_live_state() {
         let src_tmp = tempfile::tempdir().unwrap();
         let dst_tmp = tempfile::tempdir().unwrap();
-        let (src_paths, snap) = make_source_workspace(src_tmp.path()).await;
+        let (src_paths, snap) = make_source_workspace(src_tmp.path());
 
         let key = [0x9a_u8; 32];
         let cipher_path = dst_tmp.path().join("bundle.oswt");
@@ -1042,13 +1050,21 @@ mod tests {
                 .any(|e| e.path == "secrets/connections-vault-key")
         );
 
-        let (dst_paths, dst_data, dst_secrets, dst_db) =
-            seed_target_workspace(dst_tmp.path()).await;
+        let dst_data = dst_tmp.path().join("live");
+        let dst_secrets = dst_tmp.path().join("live_secrets");
+        fs::create_dir_all(dst_data.join("uploads")).unwrap();
+        fs::create_dir_all(&dst_secrets).unwrap();
+        let dst_db = dst_data.join("opensecond.db");
+        fs::write(&dst_db, b"original_db_bytes").unwrap();
+        fs::write(dst_data.join("uploads/old.txt"), b"keep me on rollback").unwrap();
+        fs::write(dst_secrets.join("connections-vault-key"), b"old_vault").unwrap();
+        let dst_paths = WorkspacePaths::from_locations(dst_db.clone(), dst_secrets.clone(), None);
 
         // 1. Explicit rollback restores exact prior live state.
-        let staged_for_rollback = stage_and_verify(&cipher_path, &dst_paths, key, &OsRandom)
-            .await
-            .unwrap();
+        let staged_for_rollback =
+            stage_and_verify(&cipher_path, &dst_paths, key, &OsRandom, &AcceptAnyStorage)
+                .await
+                .unwrap();
         let pending_rollback =
             PendingSwap::apply(staged_for_rollback, &dst_paths, true, &OsRandom).unwrap();
         pending_rollback.rollback();
@@ -1061,12 +1077,13 @@ mod tests {
             fs::read(dst_secrets.join("connections-vault-key")).unwrap(),
             b"old_vault"
         );
-        assert_eq!(read_role(&dst_db).await.as_deref(), Some("original"));
+        assert_eq!(fs::read(&dst_db).unwrap(), b"original_db_bytes");
 
         // 2. Commit swaps DB, DATA_ENTRIES, secrets, and machine.key.
-        let staged_for_commit = stage_and_verify(&cipher_path, &dst_paths, key, &OsRandom)
-            .await
-            .unwrap();
+        let staged_for_commit =
+            stage_and_verify(&cipher_path, &dst_paths, key, &OsRandom, &AcceptAnyStorage)
+                .await
+                .unwrap();
         let pending_commit =
             PendingSwap::apply(staged_for_commit, &dst_paths, true, &OsRandom).unwrap();
         assert!(pending_commit.machine_key_restored);
@@ -1083,7 +1100,7 @@ mod tests {
             fs::read(dst_data.join("machine.key")).unwrap(),
             &[0x55_u8; 32]
         );
-        assert_eq!(read_role(&dst_db).await.as_deref(), Some("source_value"));
+        assert_eq!(fs::read(&dst_db).unwrap(), b"source_db_bytes");
 
         // 3. Corrupt ciphertext byte fails stage_and_verify cleanly.
         let mut raw = fs::read(&cipher_path).unwrap();
@@ -1091,43 +1108,9 @@ mod tests {
         let bad_path = dst_tmp.path().join("bad.oswt");
         fs::write(&bad_path, raw).unwrap();
         assert!(
-            stage_and_verify(&bad_path, &dst_paths, key, &OsRandom)
+            stage_and_verify(&bad_path, &dst_paths, key, &OsRandom, &AcceptAnyStorage)
                 .await
                 .is_err()
         );
-    }
-
-    async fn seed_target_workspace(root: &Path) -> (WorkspacePaths, PathBuf, PathBuf, PathBuf) {
-        let dst_data = root.join("live");
-        let dst_secrets = root.join("live_secrets");
-        fs::create_dir_all(dst_data.join("uploads")).unwrap();
-        fs::create_dir_all(&dst_secrets).unwrap();
-        let dst_db = dst_data.join("opensecond.db");
-        let orig_db = Database::connect(&DatabaseUrl::from_path(&dst_db).unwrap())
-            .await
-            .unwrap();
-        orig_db
-            .settings()
-            .set(&opensecond_db::WORKSPACE_ROLE, &"original".to_owned())
-            .await
-            .unwrap();
-        orig_db.close().await.unwrap();
-        fs::write(dst_data.join("uploads/old.txt"), b"keep me on rollback").unwrap();
-        fs::write(dst_secrets.join("connections-vault-key"), b"old_vault").unwrap();
-        let dst_paths = WorkspacePaths::from_locations(dst_db.clone(), dst_secrets.clone(), None);
-        (dst_paths, dst_data, dst_secrets, dst_db)
-    }
-
-    async fn read_role(db_path: &Path) -> Option<String> {
-        let db = Database::connect(&DatabaseUrl::from_path(db_path).unwrap())
-            .await
-            .unwrap();
-        let val = db
-            .settings()
-            .get(&opensecond_db::WORKSPACE_ROLE)
-            .await
-            .unwrap();
-        db.close().await.unwrap();
-        val
     }
 }

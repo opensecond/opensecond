@@ -29,8 +29,9 @@
 //! touched: the owner's rules decide, as before. A trusted requester's request
 //! (`Guard::trusted_request`) counts for a default agent's task only.
 
-use opensecond_core::agents::{Agent, AgentId, plain};
-use opensecond_core::approvals::{ActionKind, steps};
+use opensecond_core::agents::{Agent, AgentId};
+use opensecond_core::approvals::steps;
+use opensecond_core::guard::agents::{extract_http_address, outward_target_from, plain_summary};
 use opensecond_core::guard::grants as grant_rules;
 use opensecond_core::guard::outward as outward_rules;
 use opensecond_core::task::{Task, TaskId};
@@ -152,12 +153,7 @@ impl Guard {
         let target = if page.trim().is_empty() { what } else { page };
         // A final click in a page an exemption of its kind names (its address without the
         // scheme) needs no approval.
-        let address = page.split_whitespace().find_map(|word| {
-            let rest = word
-                .strip_prefix("https://")
-                .or_else(|| word.strip_prefix("http://"))?;
-            Some(rest.split(['?', '#']).next().unwrap_or(rest).to_owned())
-        });
+        let address = extract_http_address(page);
         if let Some(address) = address {
             let exemptions = hook.agents.exemptions(&agent.id).await?;
             if opensecond_core::approvals::exemption::exempt(
@@ -207,7 +203,7 @@ impl Guard {
 
     /// As [`Self::agent_outward`], with the worker's own words for what the command does
     /// (`description`, its shell tool's): an approval it asks for says that, when it is plain
-    /// words ([`plain::is_plain`]), and otherwise the step's kind and repositories alone, never
+    /// words ([`opensecond_core::agents::plain::is_plain`]), and otherwise the step's kind and repositories alone, never
     /// the command, a path or the task.
     ///
     /// # Errors
@@ -416,50 +412,6 @@ impl Guard {
     }
 }
 
-/// Longest a held step's summary is, in characters.
-const SUMMARY_MAX: usize = 200;
-
-/// A held step's summary, in plain words: the worker's `description` of it when that is plain,
-/// else its kind and, when they can be told, its repositories (`target`, unless it is the
-/// folder `cwd`): "A merge to owner/repo", "A deploy".
-fn plain_summary(kind: ActionKind, target: &str, cwd: &str, description: Option<&str>) -> String {
-    if let Some(words) = description.map(str::trim).filter(|words| !words.is_empty()) {
-        let words: String = words.chars().take(SUMMARY_MAX).collect();
-        if plain::is_plain(&words) {
-            return words;
-        }
-    }
-    let what = match kind.as_str() {
-        "other" => "An outward step".to_owned(),
-        word => format!("A {}", word.replace('_', " ")),
-    };
-    if target != cwd && plain::is_plain(target) {
-        format!("{what} to {target}")
-    } else {
-        what
-    }
-}
-
-/// The kind of an outward command and where it goes, from already-parsed `steps`: the
-/// repositories they touch, or `cwd` when none can be told.
-fn outward_target_from(steps: &[outward_rules::Step], cwd: &str) -> (ActionKind, String) {
-    let words: Vec<&str> = steps.iter().map(|step| step.what.as_str()).collect();
-    let kind = steps::outward(Some(&words));
-    let mut repos: Vec<String> = steps
-        .iter()
-        .filter_map(|step| step.repos.clone())
-        .flatten()
-        .collect();
-    repos.sort_unstable();
-    repos.dedup();
-    let target = if repos.is_empty() {
-        cwd.to_owned()
-    } else {
-        repos.join(", ")
-    };
-    (kind, target)
-}
-
 /// Who a task was made for, when not the owner (`requested_by`, the reference server's shape).
 #[derive(Clone, Debug, serde::Deserialize)]
 struct RequestedBy {
@@ -467,48 +419,4 @@ struct RequestedBy {
     who: String,
     /// When (an ISO instant).
     at: String,
-}
-
-#[cfg(test)]
-mod tests {
-    use opensecond_core::approvals::ActionKind;
-
-    use super::plain_summary;
-
-    #[test]
-    fn a_held_steps_summary_is_the_workers_plain_words() {
-        assert_eq!(
-            plain_summary(
-                ActionKind::Deploy,
-                "/srv/work/T-1/app",
-                "/srv/work/T-1/app",
-                Some("Redeploy staging")
-            ),
-            "Redeploy staging"
-        );
-    }
-
-    #[test]
-    fn a_summary_never_names_a_path_a_command_or_the_task() {
-        let cwd = "/home/someone/live/data/work/T-4/platform";
-        for description in [
-            None,
-            Some(""),
-            Some("deploy from /home/someone/live/data/work/T-4/platform"),
-            Some("curl -X POST https://api.example.com/deploy"),
-        ] {
-            assert_eq!(
-                plain_summary(ActionKind::Deploy, cwd, cwd, description),
-                "A deploy"
-            );
-        }
-        assert_eq!(
-            plain_summary(ActionKind::Merge, "owner/repo", cwd, None),
-            "A merge to owner/repo"
-        );
-        assert_eq!(
-            plain_summary(ActionKind::Other, cwd, cwd, None),
-            "An outward step"
-        );
-    }
 }

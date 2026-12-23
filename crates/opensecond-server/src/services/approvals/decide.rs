@@ -24,17 +24,19 @@ use garde::Validate as _;
 use opensecond_api::approvals::WebhookDecision;
 use opensecond_core::agents::AgentId;
 use opensecond_core::approvals::link::{self, LinkClaims};
-use opensecond_core::approvals::slack::signing_secret_name;
+use opensecond_core::approvals::slack::{
+    self, SlackAuthError, SlackClickError, is_slack_id, parse_form_payload, parse_request_id,
+    signing_secret_name,
+};
 use opensecond_core::approvals::{
     ApprovalRequest, Approver, ApproverRecord, DecidedVia, Decision, PayloadHash, SlackIdentity,
-    slack, webhook,
+    webhook,
 };
 use opensecond_core::secret_link::SecretName;
 use opensecond_core::{ApprovalId, DeviceId};
 use opensecond_db::DecisionMade;
 use serde_json::Value;
 
-use super::channels::{APPROVE_ACTION, REJECT_ACTION};
 use super::{ApprovalError, ApprovalService};
 
 /// A call that signs itself: its headers' timestamp and signature, and its raw body.
@@ -196,7 +198,7 @@ impl ApprovalService {
         call: InboundCall<'_>,
     ) -> Result<ApprovalRequest, ApprovalError> {
         let (timestamp, signature) = call.headers()?;
-        let payload = form_payload(call.body).ok_or(ApprovalError::Unproven(UNPROVEN))?;
+        let payload = parse_form_payload(call.body).ok_or(ApprovalError::Unproven(UNPROVEN))?;
         let team = payload["team"]["id"]
             .as_str()
             .filter(|team| is_slack_id(team))
@@ -250,71 +252,53 @@ impl ApprovalService {
         team: &str,
         bridged_for: Option<&AgentId>,
     ) -> Result<ApprovalRequest, ApprovalError> {
-        let user = payload["user"]["id"]
-            .as_str()
-            .ok_or(ApprovalError::Malformed("the click names no user"))?;
-        let action = &payload["actions"][0];
-        let decision = match action["action_id"].as_str() {
-            Some(APPROVE_ACTION) => Decision::Approve,
-            Some(REJECT_ACTION) => Decision::Reject,
-            _ => return Err(ApprovalError::Malformed("not an approval's button")),
-        };
-        let (id, hash) = action["value"]
-            .as_str()
-            .and_then(|value| value.split_once('.'))
-            .ok_or(ApprovalError::Malformed("not an approval's button"))?;
-        let id = request_id(id).ok_or(ApprovalError::NotFound)?;
-        let hash = hash_of(hash)?;
+        let click = slack::parse_slack_click(payload).map_err(|err| match err {
+            SlackClickError::MissingUser => ApprovalError::Malformed("the click names no user"),
+            SlackClickError::NotApprovalButton => {
+                ApprovalError::Malformed("not an approval's button")
+            }
+            SlackClickError::UnknownRequest => ApprovalError::NotFound,
+            _ => ApprovalError::Malformed("not an approval's button"),
+        })?;
+        let hash = hash_of(&click.payload_hash_hex)?;
         let request = self
             .inner
             .approvals
-            .get(id)
+            .get(click.request_id)
             .await?
             .filter(|request| bridged_for.is_none_or(|agent| request.agent == *agent))
             .ok_or(ApprovalError::NotFound)?;
         let clicked = SlackIdentity {
             workspace: team.to_owned(),
-            user: user.to_owned(),
+            user: click.user.clone(),
         };
         let approvers = self.approvers_of(&request).await?;
-        let matching: Vec<&ApproverRecord> = approvers
-            .iter()
-            .filter(|record| record.slack.as_ref() == Some(&clicked))
-            .collect();
-        if matching.is_empty() {
-            return Err(ApprovalError::NotYours(
-                "only the request's approver decides it",
-            ));
-        }
-        let container = &payload["container"];
-        let chan = container["channel_id"].as_str();
-        let ts = container["message_ts"].as_str();
-        let on_its_message = matching.iter().any(|record| {
-            if request.slack_posts.is_empty() {
-                matches!(&request.approver, Approver::External(id) if *id == record.id)
-                    && request.shown.as_ref().is_some_and(|shown| {
-                        chan == Some(shown.channel.as_str()) && ts == Some(shown.ts.as_str())
-                    })
-            } else {
-                request.slack_posts.iter().any(|posted| {
-                    posted.approver == record.id
-                        && chan == Some(posted.post.channel.as_str())
-                        && ts == Some(posted.post.ts.as_str())
-                })
+        slack::authorize_slack_click(
+            &request,
+            &approvers,
+            &clicked,
+            click.channel_id.as_deref(),
+            click.message_ts.as_deref(),
+        )
+        .map_err(|err| match err {
+            SlackAuthError::NotApprover => {
+                ApprovalError::NotYours("only the request's approver decides it")
             }
-        });
-        if !on_its_message {
-            return Err(ApprovalError::NotYours(
-                "the button is not on the request's own message",
-            ));
-        }
+            SlackAuthError::WrongMessage => {
+                ApprovalError::NotYours("the button is not on the request's own message")
+            }
+            _ => ApprovalError::NotYours("only the request's approver decides it"),
+        })?;
         self.record(
             &request,
             &hash,
-            decision,
+            click.decision,
             &match bridged_for {
-                None => format!("Slack user {user} of {team}"),
-                Some(_) => format!("Slack user {user} of {team}, through the agent's bridge"),
+                None => format!("Slack user {} of {team}", click.user),
+                Some(_) => format!(
+                    "Slack user {} of {team}, through the agent's bridge",
+                    click.user
+                ),
             },
             DecidedVia::Slack,
             None,
@@ -343,26 +327,11 @@ impl ApprovalService {
             .approvals
             .by_link_nonce_with_approver(&claims.nonce.hash())
             .await?
-            .filter(|(request, _)| {
-                claims.is_for(request.id, &request.payload_hash) && request.is_open(now)
-            })
         else {
             return Err(ApprovalError::Gone);
         };
-        let target_id = match linked_approver {
-            Some(id) => {
-                if !request.approver.contains_external(&id) {
-                    return Err(ApprovalError::Gone);
-                }
-                id
-            }
-            None => match &request.approver {
-                Approver::External(id) => id.clone(),
-                Approver::AnyOf(_) | Approver::Owner | Approver::Nobody => {
-                    return Err(ApprovalError::Gone);
-                }
-            },
-        };
+        let target_id = link::resolve_link_approver(&request, &claims, linked_approver, now)
+            .ok_or(ApprovalError::Gone)?;
         let record = self
             .inner
             .agents
@@ -440,7 +409,7 @@ impl ApprovalService {
     ) -> Result<ApprovalRequest, ApprovalError> {
         let (timestamp, signature) = call.headers()?;
         let unproven = || ApprovalError::Unproven(UNPROVEN);
-        let id = request_id(id).ok_or_else(unproven)?;
+        let id = parse_request_id(id).ok_or_else(unproven)?;
         let request = self.inner.approvals.get(id).await?.ok_or_else(unproven)?;
         let approvers = self.approvers_of(&request).await?;
         let now = self.now();
@@ -490,45 +459,5 @@ impl ApprovalService {
             ApprovalError::Closed,
         )
         .await
-    }
-}
-
-/// A request's id written as `text`: a positive whole number.
-fn request_id(text: &str) -> Option<ApprovalId> {
-    text.parse::<i64>()
-        .ok()
-        .filter(|id| *id > 0 && text.bytes().all(|b| b.is_ascii_digit()))
-        .map(ApprovalId::new)
-}
-
-/// Slack's interactivity body: a form whose `payload` field is JSON.
-fn form_payload(body: &[u8]) -> Option<Value> {
-    form_urlencoded::parse(body)
-        .find(|(name, _)| name == "payload")
-        .and_then(|(_, payload)| serde_json::from_str(&payload).ok())
-}
-
-/// Whether `text` could be a Slack team id: capital letters and digits.
-fn is_slack_id(text: &str) -> bool {
-    (2..=32).contains(&text.len())
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ids_and_payloads_are_read_strictly() {
-        assert_eq!(request_id("7"), Some(ApprovalId::new(7)));
-        assert_eq!(request_id("+7"), None);
-        assert_eq!(request_id("0"), None);
-        assert_eq!(request_id("{id}"), None);
-        let body = b"payload=%7B%22team%22%3A%7B%22id%22%3A%22T0EXAMPLE%22%7D%7D";
-        assert_eq!(form_payload(body).unwrap()["team"]["id"], "T0EXAMPLE");
-        assert!(form_payload(b"other=1").is_none());
-        assert!(is_slack_id("T0EXAMPLE") && !is_slack_id("t0example") && !is_slack_id("../x"));
     }
 }

@@ -483,7 +483,7 @@ impl Guard {
             .await
             .unwrap_or_default()
         };
-        let key = verdict_key(command, cwd, own, &shown);
+        let key = rules::verdict_key(command, cwd, own, &shown);
         if let Some(seen) = self
             .inner
             .read_only
@@ -502,7 +502,7 @@ impl Guard {
         )
         .await;
         let verdict = match said {
-            Ok(Some(text)) => read_verdict(&text),
+            Ok(Some(text)) => rules::read_verdict(&text),
             // No answer (or none in time) isn't kept: the next try asks again.
             Ok(None) | Err(_) => return false,
         };
@@ -515,46 +515,5 @@ impl Guard {
         let extra = kept.len().saturating_sub(VERDICTS_KEPT);
         kept.drain(..extra);
         verdict
-    }
-}
-
-/// What a judge's verdict is kept under: the command, where it runs, the folders it may write
-/// in and a digest of the scripts it was shown, so an edited script is read again.
-fn verdict_key(command: &str, cwd: &str, own: &[String], shown: &[(String, String)]) -> String {
-    use std::hash::{Hash as _, Hasher as _};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    shown.hash(&mut hasher);
-    format!(
-        "{cwd}\n{}\n{:016x}\n{command}",
-        own.join("\n"),
-        hasher.finish()
-    )
-}
-
-/// The judge's verdict: `{"reads_only": true}` alone is a yes.
-fn read_verdict(said: &str) -> bool {
-    let (Some(start), Some(end)) = (said.find('{'), said.rfind('}')) else {
-        return false;
-    };
-    said.get(start..=end)
-        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
-        .and_then(|value| value.get("reads_only").and_then(serde_json::Value::as_bool))
-        .unwrap_or(false)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::read_verdict;
-
-    #[test]
-    fn only_a_clear_yes_reads_as_read_only() {
-        assert!(read_verdict(
-            r#"{"reads_only": true, "why": "it prints a file"}"#
-        ));
-        assert!(read_verdict("Here it is:\n{\"reads_only\": true}"));
-        assert!(!read_verdict(r#"{"reads_only": false, "why": "it posts"}"#));
-        assert!(!read_verdict(r#"{"reads_only": "true"}"#));
-        assert!(!read_verdict("yes, it only reads"));
-        assert!(!read_verdict(""));
     }
 }

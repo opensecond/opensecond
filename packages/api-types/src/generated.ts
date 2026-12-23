@@ -1156,11 +1156,11 @@ export interface paths {
             cookie?: never;
         };
         /** Read a single cloud VM snapshot. */
-        get: operations["get"];
+        get: operations["get__get_api_cloud_vms_id"];
         put?: never;
         post?: never;
         /** Shut down, destroy, and remove a cloud VM record. */
-        delete: operations["delete"];
+        delete: operations["delete__delete_api_cloud_vms_id"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1176,7 +1176,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Record activity or advance idle timers on a cloud VM. */
-        post: operations["activity"];
+        post: operations["activity__post_api_cloud_vms_id_activity"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2245,7 +2245,7 @@ export interface paths {
          *     diary, the corrections, the standing rules and the rules on trial). Only a signed-in device
          *     gets it, in either auth mode.
          */
-        get: operations["export__get_api_memory_export"];
+        get: operations["export"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3696,7 +3696,7 @@ export interface paths {
         put: operations["update"];
         post?: never;
         /** Deletes a failover pool by id. */
-        delete: operations["delete__delete_api_pools_id"];
+        delete: operations["delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5048,7 +5048,7 @@ export interface paths {
          * How the built-in services run their model calls: Ember Lite (the default), a model on the
          *     owner's device, their own model, or off; and what runs now.
          */
-        get: operations["get__get_api_settings_builtin_ai"];
+        get: operations["get"];
         /**
          * Changes how the built-in services run their model calls. A custom model's key is kept as a
          *     secret and never sent back.
@@ -5203,7 +5203,7 @@ export interface paths {
             cookie?: never;
         };
         /** The thread's title, status and latest steps, read from the coding-thread app now. */
-        get: operations["activity__get_api_t3_activity"];
+        get: operations["activity"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5757,7 +5757,7 @@ export interface paths {
          * Stream an end-to-end AEAD-encrypted workspace bundle (`opensecond.db`, `DATA_ENTRIES`,
          *     `secrets`, and optional `machine.key` continuity material).
          */
-        post: operations["export"];
+        post: operations["export__post_api_workspace_export"];
         delete?: never;
         options?: never;
         head?: never;
@@ -26984,7 +26984,7 @@ export interface operations {
             };
         };
     };
-    get: {
+    get__get_api_cloud_vms_id: {
         parameters: {
             query?: never;
             header?: never;
@@ -27025,7 +27025,7 @@ export interface operations {
             };
         };
     };
-    delete: {
+    delete__delete_api_cloud_vms_id: {
         parameters: {
             query?: never;
             header?: never;
@@ -27066,7 +27066,7 @@ export interface operations {
             };
         };
     };
-    activity: {
+    activity__post_api_cloud_vms_id_activity: {
         parameters: {
             query?: never;
             header?: never;
@@ -30155,7 +30155,7 @@ export interface operations {
             };
         };
     };
-    export__get_api_memory_export: {
+    export: {
         parameters: {
             query?: never;
             header?: never;
@@ -33830,7 +33830,7 @@ export interface operations {
             };
         };
     };
-    delete__delete_api_pools_id: {
+    delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -38115,7 +38115,7 @@ export interface operations {
             };
         };
     };
-    get__get_api_settings_builtin_ai: {
+    get: {
         parameters: {
             query?: never;
             header?: never;
@@ -38667,7 +38667,7 @@ export interface operations {
             };
         };
     };
-    activity__get_api_t3_activity: {
+    activity: {
         parameters: {
             query?: {
                 /** @description The machine, as the server names the coding-thread app there. */
@@ -40491,7 +40491,7 @@ export interface operations {
             };
         };
     };
-    export: {
+    export__post_api_workspace_export: {
         parameters: {
             query?: never;
             header?: never;

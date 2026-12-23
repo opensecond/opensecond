@@ -641,16 +641,12 @@ impl Guard {
         idle: Option<f64>,
         stopped: Option<f64>,
     ) -> Result<Option<String>, super::GuardError> {
-        if stopped.is_some_and(|s| s < 600.0) {
+        if stopped.is_some_and(|s| s < rules::SCREEN_STOPPED_COOLDOWN_SECS) {
             return Ok(None);
         }
         if let Some(grant) = self.job_grant(task).await? {
             return Ok(Some(grant));
         }
-        #[expect(clippy::cast_precision_loss, reason = "a few minutes")]
-        let idle_for = (rules::IDLE_MINUTES * 60) as f64;
-        Ok(idle
-            .filter(|idle| *idle >= idle_for)
-            .map(|idle| format!("your Mac idle for {} minutes", (idle / 60.0).floor())))
+        Ok(rules::screen_idle_ok(idle, stopped))
     }
 }

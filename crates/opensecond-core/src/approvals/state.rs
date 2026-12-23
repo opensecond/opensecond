@@ -12,9 +12,69 @@
 //! Every other move is refused: a decision is made once, an approval is used once, and an
 //! ended request stays ended. The same payload approved again is a new request.
 
+use std::fmt;
+
 use jiff::{SignedDuration, Timestamp};
 
+use super::approver::Approver;
+use super::payload::PayloadHash;
+use super::request::ApprovalRequest;
 use crate::wire::wire_enum;
+
+/// Why an approval request cannot be spent for a given step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UseRefusal {
+    /// Step payload hash does not match the approved payload hash.
+    PayloadChanged,
+    /// Request is not in [`RequestState::Approved`].
+    NotApproved(RequestState),
+    /// Agent policy now assigns a different approver than the one who approved the request.
+    ApproverChanged,
+    /// Approval exceeded its validity window.
+    Expired,
+    /// Approval was already consumed.
+    AlreadyUsed,
+}
+
+impl fmt::Display for UseRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PayloadChanged => f.write_str(
+                "The step is not what was approved: its words, target or files changed. \
+                 Ask again for this payload.",
+            ),
+            Self::NotApproved(state) => write!(f, "The request is {state}, not approved."),
+            Self::ApproverChanged => {
+                f.write_str("The agent's policy names another approver now: ask again.")
+            }
+            Self::Expired => f.write_str("The approval has expired: ask again."),
+            Self::AlreadyUsed => f.write_str("The approval was used already."),
+        }
+    }
+}
+
+/// Evaluates why `request` could not be consumed for `hash` under `current_approver` at `now`.
+#[must_use]
+pub fn why_cannot_use(
+    request: &ApprovalRequest,
+    hash: &PayloadHash,
+    current_approver: &Approver,
+    now: Timestamp,
+) -> UseRefusal {
+    if request.payload_hash != *hash {
+        return UseRefusal::PayloadChanged;
+    }
+    if request.state != RequestState::Approved {
+        return UseRefusal::NotApproved(request.state);
+    }
+    if *current_approver != request.approver {
+        return UseRefusal::ApproverChanged;
+    }
+    if request.expires_at().is_none_or(|at| now >= at) {
+        return UseRefusal::Expired;
+    }
+    UseRefusal::AlreadyUsed
+}
 
 /// How long a request waits for its answer.
 pub const PENDING_LIFETIME: SignedDuration = SignedDuration::from_hours(72);
@@ -239,5 +299,80 @@ mod tests {
         assert_eq!(expires_at(Rejected, made, Some(decided)), None);
         assert_eq!(pending_cutoff(three_days), made);
         assert_eq!(approved_cutoff(day_later), decided);
+    }
+
+    #[test]
+    fn why_cannot_use_covers_every_refusal_reason() {
+        use super::super::approver::ApproverId;
+        use super::super::kind::ActionKind;
+        use super::super::payload::Sha256Digest;
+        use super::super::request::DecisionRecord;
+        use crate::ApprovalId;
+        use crate::agents::AgentId;
+
+        let made = Timestamp::from_second(1_800_000_000).unwrap();
+        let hash = Sha256Digest::of(b"approved");
+        let other_hash = Sha256Digest::of(b"changed");
+        let approver = Approver::Owner;
+        let other_approver = Approver::External(ApproverId::parse("alice").unwrap());
+
+        let mut req = ApprovalRequest {
+            id: ApprovalId::new(1),
+            agent: AgentId::MAIN,
+            kind: ActionKind::Deploy,
+            target: "org/repo".to_owned(),
+            summary: "Deploy".to_owned(),
+            text: None,
+            files: Vec::new(),
+            payload_hash: hash,
+            approver: approver.clone(),
+            amount_cents: None,
+            task: None,
+            state: Approved,
+            state_reason: None,
+            source_ref: None,
+            created_at: made,
+            decided: Some(DecisionRecord {
+                decision: Decision::Approve,
+                at: made,
+                by: "owner".to_owned(),
+                via: DecidedVia::App,
+            }),
+            used: None,
+            closed_at: None,
+            shown: None,
+            slack_posts: Vec::new(),
+        };
+
+        assert_eq!(
+            why_cannot_use(&req, &other_hash, &approver, made),
+            UseRefusal::PayloadChanged
+        );
+        assert_eq!(
+            why_cannot_use(&req, &hash, &other_approver, made),
+            UseRefusal::ApproverChanged
+        );
+        assert_eq!(
+            why_cannot_use(
+                &req,
+                &hash,
+                &approver,
+                made + SignedDuration::from_hours(24)
+            ),
+            UseRefusal::Expired
+        );
+        assert_eq!(
+            why_cannot_use(&req, &hash, &approver, made + SignedDuration::from_secs(10)),
+            UseRefusal::AlreadyUsed
+        );
+        req.state = Pending;
+        assert_eq!(
+            why_cannot_use(&req, &hash, &approver, made),
+            UseRefusal::NotApproved(Pending)
+        );
+        assert_eq!(
+            UseRefusal::NotApproved(Pending).to_string(),
+            "The request is pending, not approved."
+        );
     }
 }

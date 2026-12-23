@@ -2908,6 +2908,36 @@ pub fn read_only_prompt(
     parts.join("\n")
 }
 
+/// Deterministic cache key for a judge's read-only verdict: command, working folder, writable
+/// folders, and SHA-256 digest of the shown script files so an edited script is re-evaluated.
+#[must_use]
+pub fn verdict_key(command: &str, cwd: &str, own: &[String], shown: &[(String, String)]) -> String {
+    use sha2::{Digest as _, Sha256};
+
+    let mut hasher = Sha256::new();
+    for (path, body) in shown {
+        hasher.update((path.len() as u64).to_be_bytes());
+        hasher.update(path.as_bytes());
+        hasher.update((body.len() as u64).to_be_bytes());
+        hasher.update(body.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let hex = crate::workspace_transfer::hex_lower(&digest[..8]);
+    format!("{cwd}\n{}\n{hex}\n{command}", own.join("\n"))
+}
+
+/// Parses the judge's verdict JSON object: `{"reads_only": true}` alone is a yes.
+#[must_use]
+pub fn read_verdict(said: &str) -> bool {
+    let (Some(start), Some(end)) = (said.find('{'), said.rfind('}')) else {
+        return false;
+    };
+    said.get(start..=end)
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+        .and_then(|value| value.get("reads_only").and_then(serde_json::Value::as_bool))
+        .unwrap_or(false)
+}
+
 /// Every pattern here compiles.
 #[must_use]
 pub fn patterns_compile() -> bool {
@@ -2941,4 +2971,32 @@ pub fn patterns_compile() -> bool {
     ]
     .iter()
     .all(|re| re.is_some())
+}
+
+#[cfg(test)]
+mod judge_verdict_tests {
+    use super::{read_verdict, verdict_key};
+
+    #[test]
+    fn only_a_clear_yes_reads_as_read_only() {
+        assert!(read_verdict(
+            r#"{"reads_only": true, "why": "it prints a file"}"#
+        ));
+        assert!(read_verdict("Here it is:\n{\"reads_only\": true}"));
+        assert!(!read_verdict(r#"{"reads_only": false, "why": "it posts"}"#));
+        assert!(!read_verdict(r#"{"reads_only": "true"}"#));
+        assert!(!read_verdict("yes, it only reads"));
+        assert!(!read_verdict(""));
+    }
+
+    #[test]
+    fn verdict_key_is_deterministic_and_sensitive_to_scripts() {
+        let shown_a = vec![("a.sh".to_owned(), "echo 1".to_owned())];
+        let shown_b = vec![("a.sh".to_owned(), "echo 2".to_owned())];
+        let k1 = verdict_key("sh a.sh", "/tmp", &["/own".to_owned()], &shown_a);
+        let k2 = verdict_key("sh a.sh", "/tmp", &["/own".to_owned()], &shown_a);
+        let k3 = verdict_key("sh a.sh", "/tmp", &["/own".to_owned()], &shown_b);
+        assert_eq!(k1, k2);
+        assert_ne!(k1, k3);
+    }
 }

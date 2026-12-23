@@ -6,10 +6,6 @@
 //! teardown. Provider API tokens and join codes are never persisted or echoed in run snapshots,
 //! error messages, or SSE events.
 
-pub mod catalog;
-pub mod probe;
-pub mod transport;
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,7 +20,6 @@ use opensecond_api::provisioning::{
 };
 use opensecond_api::workspace::TransferCodeRequest;
 use opensecond_core::{Clock as CoreClock, RandomSource};
-use opensecond_db::{SettingKey, SettingStore};
 use opensecond_provisioner::providers::{digitalocean, hetzner};
 use opensecond_provisioner::{
     ApiToken, CloudProvider, DigitalOceanProvider, GenericLinuxSpec, HetznerProvider,
@@ -37,13 +32,11 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 use zeroize::Zeroizing;
 
-use self::probe::{HttpHealthProbe, TokioClock};
-use self::transport::{ReqwestTransport, scrub_secrets};
-use crate::services::live::LiveHub;
-use crate::services::workspace_transfer::WorkspaceTransferService;
+use crate::catalog;
+use crate::host::{ProvisioningLivePublisher, ProvisioningStorage, TransferCodeMinter};
+use crate::probe::{HttpHealthProbe, TokioClock};
+use crate::transport::{ReqwestTransport, scrub_secrets};
 
-const PROVISIONING_RUNS_KEY: SettingKey<Vec<ProvisionRunSnapshot>> =
-    SettingKey::new("provisioningRuns");
 const STREAM_CAPACITY: usize = 128;
 const MAX_PERSISTED_RUNS: usize = 50;
 const MAX_EVENTS_PER_RUN: usize = 256;
@@ -88,12 +81,12 @@ pub enum ProvisioningError {
 /// Construction dependencies for [`ProvisioningService`].
 #[derive(Clone, Debug)]
 pub struct ProvisioningDeps {
-    /// Settings store persisting non-secret provisioning run summaries.
-    pub settings: SettingStore,
-    /// Wave 3A workspace transfer service for minting single-use `--join-primary` codes.
-    pub workspace_transfer: WorkspaceTransferService,
-    /// Global live event hub for broadcasting provisioning progress on `/api/live`.
-    pub live: LiveHub,
+    /// Persistence adapter for non-secret provisioning run summaries.
+    pub storage: Arc<dyn ProvisioningStorage>,
+    /// Transfer code minter for single-use `--join-primary` codes.
+    pub transfer_codes: Arc<dyn TransferCodeMinter>,
+    /// Global live event publisher for broadcasting provisioning progress on `/api/live`.
+    pub live: Arc<dyn ProvisioningLivePublisher>,
     /// Wall clock for RFC 3339 timestamps.
     pub clock: Arc<dyn CoreClock>,
     /// Random bytes source for run identifiers.
@@ -118,9 +111,9 @@ pub struct ProvisioningService {
 }
 
 struct Inner {
-    settings: SettingStore,
-    workspace_transfer: WorkspaceTransferService,
-    live: LiveHub,
+    storage: Arc<dyn ProvisioningStorage>,
+    transfer_codes: Arc<dyn TransferCodeMinter>,
+    live: Arc<dyn ProvisioningLivePublisher>,
     clock: Arc<dyn CoreClock>,
     random: Arc<dyn RandomSource>,
     stopping: CancellationToken,
@@ -145,8 +138,8 @@ impl ProvisioningService {
     pub fn new(deps: ProvisioningDeps) -> Self {
         Self {
             inner: Arc::new(Inner {
-                settings: deps.settings,
-                workspace_transfer: deps.workspace_transfer,
+                storage: deps.storage,
+                transfer_codes: deps.transfer_codes,
                 live: deps.live,
                 clock: deps.clock,
                 random: deps.random,
@@ -354,14 +347,14 @@ impl ProvisioningService {
         }
         let ticket = self
             .inner
-            .workspace_transfer
+            .transfer_codes
             .create_transfer_code(TransferCodeRequest {
                 ttl_seconds,
                 include_machine_key: Some(include_machine_key),
                 source_url: None,
             })
             .await
-            .map_err(|err| ProvisioningError::BadRequest(err.to_string()))?;
+            .map_err(ProvisioningError::BadRequest)?;
         let meta = MintedJoinTransfer {
             expires_at: ticket.expires_at,
             source_url: ticket.source_url,
@@ -525,7 +518,7 @@ impl ProvisioningService {
             rec.snapshot.destroyed_at = Some(now_str.clone());
             rec.snapshot.updated_at = now_str;
             drop(rec.tx.send(ev.clone()));
-            self.inner.live.publish_provisioning_progress(ev);
+            self.inner.live.publish_progress(ev);
             rec.snapshot.clone()
         };
         self.persist().await?;
@@ -804,7 +797,7 @@ impl ProvisioningService {
                 rec.snapshot.finished_at = Some(now_str);
                 rec.cancel = None;
                 drop(rec.tx.send(ev.clone()));
-                self.inner.live.publish_provisioning_progress(ev);
+                self.inner.live.publish_progress(ev);
             }
         }
         drop(self.persist().await);
@@ -855,7 +848,7 @@ impl ProvisioningService {
             }
             push_bounded_event(&mut rec.snapshot.events, ev.clone());
             drop(rec.tx.send(ev.clone()));
-            self.inner.live.publish_provisioning_progress(ev);
+            self.inner.live.publish_progress(ev);
         }
     }
 
@@ -935,11 +928,10 @@ impl ProvisioningService {
         }
         let stored = self
             .inner
-            .settings
-            .get(&PROVISIONING_RUNS_KEY)
+            .storage
+            .load_runs()
             .await
-            .map_err(|err| ProvisioningError::Internal(err.to_string()))?
-            .unwrap_or_default();
+            .map_err(|err| ProvisioningError::Internal(err.to_string()))?;
 
         let now_str = self.inner.clock.now().to_string();
         let mut guard = self.lock_runs();
@@ -978,8 +970,8 @@ impl ProvisioningService {
         });
         list.truncate(MAX_PERSISTED_RUNS);
         self.inner
-            .settings
-            .set(&PROVISIONING_RUNS_KEY, &list)
+            .storage
+            .save_runs(&list)
             .await
             .map_err(|err| ProvisioningError::Internal(err.to_string()))
     }

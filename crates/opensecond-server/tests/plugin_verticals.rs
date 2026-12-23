@@ -361,7 +361,7 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     let (st, body) = get_json(&router, paths::PLUGINS, &bearer).await;
     assert_eq!(st, 200);
     let page: PluginsPage = serde_json::from_str(&body).unwrap();
-    assert_eq!(page.plugins.len(), 22);
+    assert_eq!(page.plugins.len(), 25);
     for id in [
         "focus",
         "briefings",
@@ -385,6 +385,9 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         "messaging",
         "lab",
         "connections",
+        "workspace-transfer",
+        "provisioning",
+        "screen",
     ] {
         let p = page
             .plugins
@@ -431,6 +434,29 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         Some("/api/connections")
     );
     assert_eq!(connections.ui_slots.len(), 1);
+
+    let wt = page
+        .plugins
+        .iter()
+        .find(|p| p.id == "workspace-transfer")
+        .unwrap();
+    assert_eq!(wt.route_prefix.as_deref(), Some("/api/workspace"));
+    assert_eq!(wt.ui_slots.len(), 1);
+
+    let provisioning = page
+        .plugins
+        .iter()
+        .find(|p| p.id == "provisioning")
+        .unwrap();
+    assert_eq!(
+        provisioning.route_prefix.as_deref(),
+        Some("/api/provisioning")
+    );
+    assert_eq!(provisioning.ui_slots.len(), 1);
+
+    let screen = page.plugins.iter().find(|p| p.id == "screen").unwrap();
+    assert_eq!(screen.route_prefix.as_deref(), Some("/api/screen"));
+    assert_eq!(screen.ui_slots.len(), 1);
 
     let voice = page.plugins.iter().find(|p| p.id == "voice").unwrap();
     assert_eq!(voice.route_prefix.as_deref(), Some("/api/voice"));
@@ -587,6 +613,9 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         "messaging",
         "lab",
         "connections",
+        "workspace-transfer",
+        "provisioning",
+        "screen",
     ] {
         let disabled = setup_app_with(&[disabled_id]).await;
         let tok = sign_in_bearer(&disabled.state).await;

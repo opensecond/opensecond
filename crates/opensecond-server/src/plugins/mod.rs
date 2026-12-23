@@ -132,6 +132,9 @@ fn builtin_plugins_around(
         Arc::new(opensecond_plugin_messaging::MessagingPlugin::new()),
         Arc::new(opensecond_plugin_lab::LabPlugin::new()),
         Arc::new(opensecond_plugin_connections::ConnectionsPlugin::new()),
+        Arc::new(opensecond_plugin_workspace_transfer::WorkspaceTransferPlugin::new()),
+        Arc::new(opensecond_plugin_provisioning::ProvisioningPlugin::new()),
+        Arc::new(opensecond_plugin_screen::ScreenPlugin::new()),
     ]
 }
 

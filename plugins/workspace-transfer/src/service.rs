@@ -1,8 +1,8 @@
 //! Sealed workspace export, single-use transfer ticket registry, atomic restore with rollback,
 //! streaming SSE migration progress, and pre-boot `--join-primary` bootstrap.
 
-pub mod archive;
-pub mod crypto;
+//! Sealed workspace export, single-use transfer ticket registry, atomic restore with rollback,
+//! streaming SSE migration progress, and pre-boot `--join-primary` bootstrap.
 
 use std::collections::HashMap;
 use std::fs;
@@ -27,22 +27,20 @@ use opensecond_core::workspace_transfer::{
     parse_transfer_code,
 };
 use opensecond_core::{Clock, OsRandom, RandomSource};
-use opensecond_db::{
-    BackupStore, PRIMARY_MACHINE_ID, SettingStore, WORKSPACE_ROLE, verify_sqlite_integrity,
+use opensecond_identity::{
+    KeyHandoverStatement, MachineId, MachineName, RelayDomain, Role, SecretKey, UnixMillis,
 };
-use opensecond_identity::{KeyHandoverStatement, RelayDomain, Role, SecretKey, UnixMillis};
 use reqwest::Client;
 use tokio::io::AsyncWriteExt as _;
 use tokio::sync::{Mutex, Semaphore, broadcast};
 use tokio_util::sync::CancellationToken;
 
-use crate::config::{RelayUplink, ServeConfig};
-use crate::identity::{self, Machine};
-
-use archive::{
+use crate::archive::{
     ArchiveError, IdentityEnvelope, PendingSwap, SealedArchiveSpec, WorkspacePaths,
-    stage_and_verify, update_restored_settings, write_sealed_archive,
+    stage_and_verify, write_sealed_archive,
 };
+use crate::crypto;
+use crate::host::{WorkspaceHooks, WorkspaceIdentity, WorkspaceStorage};
 
 const TRANSFER_PROGRESS_EMIT_BYTES: u64 = 256 * 1024;
 const MAX_CIPHERTEXT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -132,16 +130,16 @@ impl From<ArchiveError> for WorkspaceTransferError {
 /// Construction parameters for [`WorkspaceTransferService`].
 #[derive(Clone, Debug)]
 pub struct WorkspaceTransferDeps {
-    /// SQLite backup store (`VACUUM INTO`).
-    pub backups: BackupStore,
-    /// SQLite key-value settings store (`WORKSPACE_ROLE`, `PRIMARY_MACHINE_ID`).
-    pub settings: SettingStore,
+    /// Host persistence and SQLite verification adapter.
+    pub storage: Arc<dyn WorkspaceStorage>,
+    /// Optional notifications invoked after workspace restore or handover.
+    pub hooks: Arc<dyn WorkspaceHooks>,
     /// Live host paths for database, data entries, secrets, and `machine.key`.
     pub paths: WorkspacePaths,
     /// Default base URL advertised in minted transfer codes.
     pub public_url: String,
     /// Server identity key + name, when configured.
-    pub machine: Option<Arc<Machine>>,
+    pub machine: Option<Arc<dyn WorkspaceIdentity>>,
     /// Clock source for ticket expiration and timestamps.
     pub clock: Arc<dyn Clock>,
     /// CSPRNG source for transfer codes, job ids, and AEAD stream salts.
@@ -154,6 +152,65 @@ pub struct WorkspaceTransferDeps {
     pub relay_domain: Option<RelayDomain>,
     /// Relay directory base HTTP/HTTPS URL when configured.
     pub directory_url: Option<String>,
+}
+
+/// Parameters for pre-boot [`run_join_primary`] execution.
+#[derive(Debug)]
+pub struct JoinPrimaryParams {
+    /// Raw `<url>#oswt_...` or bare `oswt_...` join specification.
+    pub join_spec: String,
+    /// Optional fallback source URL when `join_spec` has no `#` prefix.
+    pub fallback_source_url: Option<String>,
+    /// Live destination workspace paths.
+    pub paths: WorkspacePaths,
+    /// Target machine identity prepared before the join.
+    pub machine_key: SecretKey,
+    /// Target machine display name.
+    pub machine_name: MachineName,
+    /// Whether to restore `machine.key` from the source bundle instead of rotating identity.
+    pub restore_machine_key: bool,
+    /// Optional relay directory HTTP/HTTPS base URL.
+    pub directory_url: Option<String>,
+    /// Optional relay domain for primary promotion.
+    pub relay_domain: Option<RelayDomain>,
+    /// Optional bearer token for the account directory's promote endpoint.
+    pub account_token: Option<String>,
+}
+
+enum TargetIdentity {
+    Host(Arc<dyn WorkspaceIdentity>),
+    Owned {
+        id: MachineId,
+        name: MachineName,
+        key: Box<SecretKey>,
+    },
+}
+
+impl TargetIdentity {
+    fn from_machine(machine: Arc<dyn WorkspaceIdentity>) -> Self {
+        Self::Host(machine)
+    }
+
+    fn id(&self) -> MachineId {
+        match self {
+            Self::Host(m) => m.id(),
+            Self::Owned { id, .. } => *id,
+        }
+    }
+
+    fn name(&self) -> &MachineName {
+        match self {
+            Self::Host(m) => m.name(),
+            Self::Owned { name, .. } => name,
+        }
+    }
+
+    fn key(&self) -> &SecretKey {
+        match self {
+            Self::Host(m) => m.key(),
+            Self::Owned { key, .. } => key,
+        }
+    }
 }
 
 struct MigrationJobRecord {
@@ -170,11 +227,11 @@ pub struct WorkspaceTransferService {
 }
 
 struct Inner {
-    backups: BackupStore,
-    settings: SettingStore,
+    storage: Arc<dyn WorkspaceStorage>,
+    hooks: Arc<dyn WorkspaceHooks>,
     paths: WorkspacePaths,
     public_url: String,
-    machine: Option<Arc<Machine>>,
+    machine: Option<Arc<dyn WorkspaceIdentity>>,
     clock: Arc<dyn Clock>,
     random: Arc<dyn RandomSource>,
     http: Client,
@@ -222,8 +279,8 @@ impl WorkspaceTransferService {
     pub fn new(deps: WorkspaceTransferDeps) -> Self {
         Self {
             inner: Arc::new(Inner {
-                backups: deps.backups,
-                settings: deps.settings,
+                storage: deps.storage,
+                hooks: deps.hooks,
                 paths: deps.paths,
                 public_url: deps.public_url,
                 machine: deps.machine,
@@ -238,6 +295,11 @@ impl WorkspaceTransferService {
                 jobs: Mutex::new(HashMap::new()),
             }),
         }
+    }
+
+    /// Notifies host hooks (e.g. onboarding readiness) after restore or handover.
+    pub async fn notify_workspace_changed(&self) {
+        self.inner.hooks.notify_workspace_changed().await;
     }
 
     /// Mints a short-lived, single-use transfer code bound to a fresh ephemeral AEAD key.
@@ -315,7 +377,7 @@ impl WorkspaceTransferService {
             .map_err(|err| WorkspaceTransferError::Internal(err.to_string()))?;
         let snap_db = stage_dir.path().join("opensecond.db");
         self.inner
-            .backups
+            .storage
             .snapshot_into(&snap_db)
             .await
             .map_err(|err| WorkspaceTransferError::Internal(err.to_string()))?;
@@ -429,6 +491,7 @@ impl WorkspaceTransferService {
             &self.inner.paths,
             transfer_key,
             self.inner.random.as_ref(),
+            self.inner.storage.as_ref(),
         )
         .await?;
 
@@ -440,17 +503,23 @@ impl WorkspaceTransferService {
         )?;
         let machine_key_restored = swap.machine_key_restored;
         let align_id = if machine_key_restored {
-            identity::load(&self.inner.paths.machine_key_path)
+            self.inner
+                .storage
+                .load_machine_key(&self.inner.paths.machine_key_path)
+                .await
                 .map_err(|err| WorkspaceTransferError::Internal(err.to_string()))?
                 .map(|key| key.machine_id())
         } else {
             self.inner.machine.as_ref().map(|machine| machine.id())
         };
-        if let Err(err) =
-            update_restored_settings(&self.inner.paths.db_file, align_id.as_ref(), None, None).await
+        if let Err(err) = self
+            .inner
+            .storage
+            .update_restored_settings(&self.inner.paths.db_file, align_id.as_ref(), None, None)
+            .await
         {
             swap.rollback();
-            return Err(err.into());
+            return Err(WorkspaceTransferError::CorruptArchive(err.to_string()));
         }
         let manifest = swap.commit();
         Ok(WorkspaceRestoreResponse {
@@ -480,8 +549,8 @@ impl WorkspaceTransferService {
         if req.action == HandoverAction::Sign {
             let current_role = self
                 .inner
-                .settings
-                .get(&WORKSPACE_ROLE)
+                .storage
+                .workspace_role()
                 .await
                 .map_err(|err| WorkspaceTransferError::Internal(err.to_string()))?;
             if current_role.as_deref() == Some(ROLE_RUNNER) {
@@ -519,13 +588,8 @@ impl WorkspaceTransferService {
         let demoted = req.action == HandoverAction::Demote;
         if demoted {
             self.inner
-                .settings
-                .set(&WORKSPACE_ROLE, &ROLE_RUNNER.to_owned())
-                .await
-                .map_err(|err| WorkspaceTransferError::Internal(err.to_string()))?;
-            self.inner
-                .settings
-                .set(&PRIMARY_MACHINE_ID, &new_machine_id.to_string())
+                .storage
+                .mark_demoted(&new_machine_id)
                 .await
                 .map_err(|err| WorkspaceTransferError::Internal(err.to_string()))?;
         }
@@ -674,36 +738,35 @@ impl WorkspaceTransferService {
 /// # Errors
 ///
 /// Returns an error string describing any configuration, network, crypto, or relay failure.
-pub async fn run_join_primary(config: &ServeConfig) -> Result<(), String> {
-    let Some(raw_spec) = config.join_primary.as_deref() else {
-        return Ok(());
-    };
+#[expect(
+    clippy::too_many_lines,
+    reason = "linear pre-boot join flow keeping pull, verify, swap, cutover, rollback, and demote together"
+)]
+pub async fn run_join_primary(
+    params: JoinPrimaryParams,
+    storage: &dyn WorkspaceStorage,
+) -> Result<(), String> {
     let (source_url, clean_code) =
-        parse_join_spec(raw_spec, config.primary_url.as_deref()).map_err(|e| e.to_string())?;
+        parse_join_spec(&params.join_spec, params.fallback_source_url.as_deref())
+            .map_err(|e| e.to_string())?;
     let material = parse_transfer_code(&clean_code).map_err(|e| e.to_string())?;
-
-    let db_file = config.database.url.path().to_path_buf();
-    let paths = WorkspacePaths::from_locations(
-        db_file,
-        config.secrets_dir.clone(),
-        config.machine_key.file.clone(),
-    );
-    let machine_key = identity::load_or_create_for_join(&paths.machine_key_path)
-        .map_err(|err| format!("failed preparing machine identity key: {err}"))?;
-    let machine_name = identity::machine_name(config.machine_name.name.as_ref());
-    let machine = Machine::new(machine_key, machine_name);
+    let paths = params.paths;
+    let target = TargetIdentity::Owned {
+        id: params.machine_key.machine_id(),
+        name: params.machine_name,
+        key: Box::new(params.machine_key),
+    };
 
     let http = crate::http::shared_client().map_err(|err| err.to_string())?;
-    let directory_url = config
+    let directory_url = params
         .directory_url
         .as_deref()
         .map(normalize_http_url)
         .transpose()
-        .map_err(|err| err.to_string())?
-        .or_else(|| config.relay.as_ref().map(relay_directory_url));
-    let relay_domain = config.relay.as_ref().map(|relay| relay.domain().clone());
-    let account_token = std::env::var("OPENSECOND_JOIN_ACCOUNT_TOKEN")
-        .ok()
+        .map_err(|err| err.to_string())?;
+    let relay_domain = params.relay_domain;
+    let account_token = params
+        .account_token
         .filter(|value| !value.trim().is_empty());
 
     fs::create_dir_all(&paths.data_dir).map_err(|err| err.to_string())?;
@@ -716,10 +779,16 @@ pub async fn run_join_primary(config: &ServeConfig) -> Result<(), String> {
     pull_export_to_file(&http, &source_url, &material, &cipher_path, None, None)
         .await
         .map_err(|err| err.to_string())?;
-    let staged = stage_and_verify(&cipher_path, &paths, *material.transfer_key, &OsRandom)
-        .await
-        .map_err(|err| err.to_string())?;
-    let swap = PendingSwap::apply(staged, &paths, config.join_restore_machine_key, &OsRandom)
+    let staged = stage_and_verify(
+        &cipher_path,
+        &paths,
+        *material.transfer_key,
+        &OsRandom,
+        storage,
+    )
+    .await
+    .map_err(|err| err.to_string())?;
+    let swap = PendingSwap::apply(staged, &paths, params.restore_machine_key, &OsRandom)
         .map_err(|err| err.to_string())?;
 
     let handover_time =
@@ -729,7 +798,7 @@ pub async fn run_join_primary(config: &ServeConfig) -> Result<(), String> {
             &http,
             &source_url,
             &material,
-            &machine,
+            &target,
             directory_url.as_deref(),
             relay_domain.as_ref(),
             account_token.as_deref(),
@@ -741,33 +810,40 @@ pub async fn run_join_primary(config: &ServeConfig) -> Result<(), String> {
         return Err(err.to_string());
     }
 
-    let final_machine = if swap.machine_key_restored {
-        let loaded = identity::load(&paths.machine_key_path)
+    let final_target = if swap.machine_key_restored {
+        let loaded = storage
+            .load_machine_key(&paths.machine_key_path)
+            .await
             .map_err(|err| err.to_string())?
             .ok_or_else(|| "restored machine key missing after swap".to_owned())?;
-        Machine::new(loaded, machine.name().clone())
+        TargetIdentity::Owned {
+            id: loaded.machine_id(),
+            name: target.name().clone(),
+            key: Box::new(loaded),
+        }
     } else {
-        machine
+        target
     };
-    if let Err(err) = update_restored_settings(
-        &paths.db_file,
-        Some(&final_machine.id()),
-        Some(ROLE_PRIMARY),
-        Some(&final_machine.id()),
-    )
-    .await
+    if let Err(err) = storage
+        .update_restored_settings(
+            &paths.db_file,
+            Some(&final_target.id()),
+            Some(ROLE_PRIMARY),
+            Some(&final_target.id()),
+        )
+        .await
     {
         swap.rollback();
         return Err(err.to_string());
     }
     let _manifest = swap.commit();
 
-    if !config.join_restore_machine_key
+    if !params.restore_machine_key
         && let Err(err) = send_demote(
             &http,
             &source_url,
             &material,
-            final_machine.key(),
+            final_target.key(),
             relay_domain.as_ref(),
             handover_time,
         )
@@ -775,19 +851,12 @@ pub async fn run_join_primary(config: &ServeConfig) -> Result<(), String> {
     {
         tracing::warn!(%err, "failed notifying previous primary to record local demotion");
     }
-    verify_sqlite_integrity(&paths.db_file)
+    storage
+        .verify_sqlite_integrity(&paths.db_file)
         .await
         .map_err(|err| err.to_string())?;
-    tracing::info!(machine = %final_machine.id(), "workspace hydrated and promoted as primary");
+    tracing::info!(machine = %final_target.id(), "workspace hydrated and promoted as primary");
     Ok(())
-}
-
-/// Derives the HTTP/HTTPS directory base URL from a server's `--relay` uplink configuration.
-#[must_use]
-pub fn relay_directory_url(relay: &RelayUplink) -> String {
-    let scheme = if relay.is_tls() { "https" } else { "http" };
-    let host = relay.host().as_str();
-    format!("{scheme}://{host}")
 }
 
 #[derive(Clone)]
@@ -1029,6 +1098,7 @@ async fn pull_verify_and_swap_inner(
         &inner.paths,
         *material.transfer_key,
         inner.random.as_ref(),
+        inner.storage.as_ref(),
     )
     .await
     .map_err(|err| {
@@ -1113,12 +1183,13 @@ async fn finish_post_swap_migration(
         .await;
 
     let handover_time = clock_unix_millis(inner.clock.as_ref());
+    let target_identity = TargetIdentity::from_machine(Arc::clone(target_machine));
     let (manifest, machine_key_restored) = match promote_and_commit_swap(
         inner,
         swap,
         source_url,
         material,
-        target_machine,
+        &target_identity,
         directory_url,
         relay_domain,
         req.account_token.as_deref(),
@@ -1188,7 +1259,7 @@ async fn promote_and_commit_swap(
     swap: PendingSwap,
     source_url: &str,
     material: &DerivedTransferMaterial,
-    target_machine: &Machine,
+    target_machine: &TargetIdentity,
     directory_url: Option<&str>,
     relay_domain: Option<&RelayDomain>,
     account_token: Option<&str>,
@@ -1214,14 +1285,16 @@ async fn promote_and_commit_swap(
         ));
     }
 
-    let target_id = resolved_machine_id(inner, target_machine, swap.machine_key_restored);
-    if let Err(err) = update_restored_settings(
-        &inner.paths.db_file,
-        target_id.as_ref(),
-        Some(ROLE_PRIMARY),
-        target_id.as_ref(),
-    )
-    .await
+    let target_id = resolved_machine_id(inner, target_machine, swap.machine_key_restored).await;
+    if let Err(err) = inner
+        .storage
+        .update_restored_settings(
+            &inner.paths.db_file,
+            target_id.as_ref(),
+            Some(ROLE_PRIMARY),
+            target_id.as_ref(),
+        )
+        .await
     {
         swap.rollback();
         return Err((
@@ -1243,15 +1316,20 @@ async fn commit_restore_only(
     source_machine_id: Option<String>,
 ) {
     let align_id = if swap.machine_key_restored {
-        identity::load(&inner.paths.machine_key_path)
+        inner
+            .storage
+            .load_machine_key(&inner.paths.machine_key_path)
+            .await
             .ok()
             .flatten()
             .map(|key| key.machine_id())
     } else {
         inner.machine.as_ref().map(|machine| machine.id())
     };
-    if let Err(err) =
-        update_restored_settings(&inner.paths.db_file, align_id.as_ref(), None, None).await
+    if let Err(err) = inner
+        .storage
+        .update_restored_settings(&inner.paths.db_file, align_id.as_ref(), None, None)
+        .await
     {
         swap.rollback();
         emitter
@@ -1280,13 +1358,16 @@ async fn commit_restore_only(
         .await;
 }
 
-fn resolved_machine_id(
+async fn resolved_machine_id(
     inner: &Inner,
-    target_machine: &Machine,
+    target_machine: &TargetIdentity,
     machine_key_restored: bool,
-) -> Option<opensecond_identity::MachineId> {
+) -> Option<MachineId> {
     if machine_key_restored {
-        identity::load(&inner.paths.machine_key_path)
+        inner
+            .storage
+            .load_machine_key(&inner.paths.machine_key_path)
+            .await
             .ok()
             .flatten()
             .map(|key| key.machine_id())
@@ -1401,7 +1482,7 @@ async fn execute_cutover(
     http: &Client,
     source_url: &str,
     material: &DerivedTransferMaterial,
-    target_machine: &Machine,
+    target_machine: &TargetIdentity,
     directory_url: Option<&str>,
     relay_domain: Option<&RelayDomain>,
     account_token: Option<&str>,

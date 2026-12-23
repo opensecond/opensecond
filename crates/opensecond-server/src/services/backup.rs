@@ -48,10 +48,10 @@ use tokio_util::sync::CancellationToken;
 
 /// What the server keeps next to its database, by name, and backs up when it is there. A part
 /// that keeps data in a new file or folder of the data folder adds its name here.
-pub const DATA_ENTRIES: &[&str] = &["uploads", "files", "context", "calls", "browser", "mac"];
+pub use opensecond_core::workspace_transfer::DATA_ENTRIES;
 
 /// The database snapshot's name, in the archive and in the private folder.
-pub const DATABASE_MEMBER: &str = "opensecond.db";
+pub use opensecond_core::workspace_transfer::DATABASE_MEMBER;
 
 /// How the private folders for a snapshot start, in the data folder.
 pub const STAGING_PREFIX: &str = ".opensecond-backup-";

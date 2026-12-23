@@ -1,17 +1,27 @@
 //! Zero-open-ports cloud VM lifecycle routes (`/api/cloud/vms/*`).
 
 use axum::Json;
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use opensecond_api::cloud_vm::{
     CloudVmActionResponse, CloudVmActivityRequest, CloudVmSleepRequest, CloudVmSnapshot,
     CloudVmWakeRequest, CloudVmsPage, CreateCloudVmRequest, DeleteCloudVmResponse,
 };
 use opensecond_api::error::ErrorBody;
 
-use crate::app::AppState;
-use crate::error::ApiError;
-use crate::extract::{Invalid, SignedIn, Valid};
+use super::{cloud_vm_error, internal_error, parse_valid_body};
+use crate::ProvisioningPluginState;
+use crate::cloud_vm::CloudVmService;
+
+fn service_or_500(state: &ProvisioningPluginState) -> Result<&CloudVmService, Box<Response>> {
+    state.cloud_vm().ok_or_else(|| {
+        tracing::error!("cloud VM plugin route called before service binding");
+        Box::new(internal_error())
+    })
+}
 
 /// List all tracked zero-open-ports cloud VMs and their sleep/wake state.
 #[utoipa::path(
@@ -24,12 +34,15 @@ use crate::extract::{Invalid, SignedIn, Valid};
         (status = 401, description = "No signed-in device", body = ErrorBody),
     )
 )]
-pub(super) async fn list(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-) -> Result<Json<CloudVmsPage>, ApiError> {
-    let _device = super::acting(device)?;
-    Ok(Json(app.cloud_vm().list().await?))
+pub(super) async fn list(State(state): State<ProvisioningPluginState>) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    match service.list().await {
+        Ok(page) => Json(page).into_response(),
+        Err(err) => cloud_vm_error(&err),
+    }
 }
 
 /// Validate a zero-open-ports `CloudVmProfile`, render cloud-init YAML, and register its
@@ -48,14 +61,21 @@ pub(super) async fn list(
     )
 )]
 pub(super) async fn create(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-    body: Result<Valid<CreateCloudVmRequest>, Invalid>,
-) -> Result<(StatusCode, Json<CloudVmSnapshot>), ApiError> {
-    let _device = super::acting(device)?;
-    let Valid(request) = body.map_err(ApiError::Invalid)?;
-    let snapshot = app.cloud_vm().create(request).await?;
-    Ok((StatusCode::CREATED, Json(snapshot)))
+    State(state): State<ProvisioningPluginState>,
+    raw: Result<Bytes, BytesRejection>,
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    let request: CreateCloudVmRequest = match parse_valid_body(raw) {
+        Ok(req) => req,
+        Err(resp) => return *resp,
+    };
+    match service.create(request).await {
+        Ok(snapshot) => (StatusCode::CREATED, Json(snapshot)).into_response(),
+        Err(err) => cloud_vm_error(&err),
+    }
 }
 
 /// Read a single cloud VM snapshot.
@@ -72,12 +92,17 @@ pub(super) async fn create(
     )
 )]
 pub(super) async fn get(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
+    State(state): State<ProvisioningPluginState>,
     Path(id): Path<String>,
-) -> Result<Json<CloudVmSnapshot>, ApiError> {
-    let _device = super::acting(device)?;
-    Ok(Json(app.cloud_vm().get(&id).await?))
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    match service.get(&id).await {
+        Ok(snapshot) => Json(snapshot).into_response(),
+        Err(err) => cloud_vm_error(&err),
+    }
 }
 
 /// Wake a sleeping or hibernated cloud VM (or keep an awake VM warm).
@@ -96,14 +121,22 @@ pub(super) async fn get(
     )
 )]
 pub(super) async fn wake(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
+    State(state): State<ProvisioningPluginState>,
     Path(id): Path<String>,
-    body: Result<Valid<CloudVmWakeRequest>, Invalid>,
-) -> Result<Json<CloudVmActionResponse>, ApiError> {
-    let _device = super::acting(device)?;
-    let Valid(request) = body.map_err(ApiError::Invalid)?;
-    Ok(Json(app.cloud_vm().wake(&id, request).await?))
+    raw: Result<Bytes, BytesRejection>,
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    let request: CloudVmWakeRequest = match parse_valid_body(raw) {
+        Ok(req) => req,
+        Err(resp) => return *resp,
+    };
+    match service.wake(&id, request).await {
+        Ok(response) => Json(response).into_response(),
+        Err(err) => cloud_vm_error(&err),
+    }
 }
 
 /// Trigger display sleep or VM hibernation (deferred automatically while guarded).
@@ -122,14 +155,22 @@ pub(super) async fn wake(
     )
 )]
 pub(super) async fn sleep(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
+    State(state): State<ProvisioningPluginState>,
     Path(id): Path<String>,
-    body: Result<Valid<CloudVmSleepRequest>, Invalid>,
-) -> Result<Json<CloudVmActionResponse>, ApiError> {
-    let _device = super::acting(device)?;
-    let Valid(request) = body.map_err(ApiError::Invalid)?;
-    Ok(Json(app.cloud_vm().sleep(&id, request).await?))
+    raw: Result<Bytes, BytesRejection>,
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    let request: CloudVmSleepRequest = match parse_valid_body(raw) {
+        Ok(req) => req,
+        Err(resp) => return *resp,
+    };
+    match service.sleep(&id, request).await {
+        Ok(response) => Json(response).into_response(),
+        Err(err) => cloud_vm_error(&err),
+    }
 }
 
 /// Record activity or advance idle timers on a cloud VM.
@@ -149,14 +190,22 @@ pub(super) async fn sleep(
     )
 )]
 pub(super) async fn activity(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
+    State(state): State<ProvisioningPluginState>,
     Path(id): Path<String>,
-    body: Result<Valid<CloudVmActivityRequest>, Invalid>,
-) -> Result<Json<CloudVmActionResponse>, ApiError> {
-    let _device = super::acting(device)?;
-    let Valid(request) = body.map_err(ApiError::Invalid)?;
-    Ok(Json(app.cloud_vm().activity(&id, request).await?))
+    raw: Result<Bytes, BytesRejection>,
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    let request: CloudVmActivityRequest = match parse_valid_body(raw) {
+        Ok(req) => req,
+        Err(resp) => return *resp,
+    };
+    match service.activity(&id, request).await {
+        Ok(response) => Json(response).into_response(),
+        Err(err) => cloud_vm_error(&err),
+    }
 }
 
 /// Shut down, destroy, and remove a cloud VM record.
@@ -173,10 +222,15 @@ pub(super) async fn activity(
     )
 )]
 pub(super) async fn delete(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
+    State(state): State<ProvisioningPluginState>,
     Path(id): Path<String>,
-) -> Result<Json<DeleteCloudVmResponse>, ApiError> {
-    let _device = super::acting(device)?;
-    Ok(Json(app.cloud_vm().delete(&id).await?))
+) -> Response {
+    let service = match service_or_500(&state) {
+        Ok(svc) => svc,
+        Err(resp) => return *resp,
+    };
+    match service.delete(&id).await {
+        Ok(response) => Json(response).into_response(),
+        Err(err) => cloud_vm_error(&err),
+    }
 }

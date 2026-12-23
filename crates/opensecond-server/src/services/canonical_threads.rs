@@ -243,19 +243,17 @@ impl CanonicalThreadService {
             }
         }
 
-        let live_screen_label = self
-            .app
-            .live_screen()
-            .state_summary()
-            .await
-            .and_then(|sum| {
+        let live_screen_label = match self.app.live_screen() {
+            Some(screen) => screen.state_summary().await.and_then(|sum| {
                 sum.sessions
                     .iter()
                     .find(|s| {
                         s.sidecar_state == opensecond_api::live_screen::ScreenSidecarState::Running
                     })
                     .map(|s| format!("cloud_vm:{}", s.vm_id))
-            });
+            }),
+            None => None,
+        };
 
         Ok(ProjectionContext {
             snapshot,

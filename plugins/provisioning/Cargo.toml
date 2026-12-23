@@ -1,0 +1,40 @@
+[package]
+name = "opensecond-plugin-provisioning"
+description = "Built-in Provisioning & Cloud VM microkernel plugin: self-hosted provider catalog, cloud-init rendering, rollback-first provisioning runs, zero-open-ports cloud VM lifecycle, /api/provisioning/*, and /api/cloud/vms/* routes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { workspace = true, features = ["json", "tokio"] }
+futures-util = { workspace = true, features = ["alloc"] }
+garde = { workspace = true }
+opensecond-api = { workspace = true, features = ["openapi", "validate"] }
+opensecond-core = { workspace = true, features = ["serde"] }
+opensecond-plugin-sdk = { workspace = true }
+opensecond-provisioner = { workspace = true }
+reqwest = { workspace = true, features = ["http2", "rustls-no-provider", "stream"] }
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing = { workspace = true }
+url = { workspace = true }
+utoipa = { workspace = true, features = ["macros"] }
+utoipa-axum = { workspace = true }
+webpki-roots = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tower = { workspace = true, features = ["util"] }
+
+[lints]
+workspace = true

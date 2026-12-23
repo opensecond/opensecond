@@ -103,7 +103,7 @@ struct Resolved {
 }
 
 /// The machine's key file beside the database (ADR 0007).
-pub const MACHINE_KEY: &str = "machine.key";
+pub use opensecond_core::workspace_transfer::MACHINE_KEY;
 
 /// The files the server keeps beside its database `database` that are never sent: the
 /// database itself, its journals (`-wal`, `-shm`, `-journal`) and the machine's key
