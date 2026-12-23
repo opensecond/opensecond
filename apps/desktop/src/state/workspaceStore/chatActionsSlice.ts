@@ -1,0 +1,416 @@
+import type { BusySendMode, ChatMsg, PinnedMessage, TalkRequest } from "@/api/types.ts";
+import { hasQuoteComment, queuedPreviewOf, replyTargetsToChatQuotes, replyTargetsToQuoteInputs } from "@/features/chat/quoteTargets.ts";
+import { persistWorkspaceSnapshot } from "../offlineCache.ts";
+import { PREVIEW_LIVE_TURN } from "../previewFixtures.ts";
+import { mergeMessagesById, revokeAttachmentList, syncMessagePinFlags } from "./helpers.ts";
+import type { FailedOutgoing, WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceState, WorkspaceSyncController } from "./types.ts";
+
+type ChatActionsSlice = Pick<
+  WorkspaceState,
+  | "sendMessage"
+  | "sendPrompt"
+  | "dropQuickReplies"
+  | "retryFailedSend"
+  | "dismissFailedSend"
+  | "interruptTurn"
+  | "pinMessage"
+  | "unpinMessage"
+  | "setBusySendMode"
+  | "setShowContextIndicator"
+  | "applyRoomContextEvent"
+  | "cancelQueued"
+  | "editQueued"
+  | "runQueuedNow"
+>;
+
+export function createChatActionsSlice(
+  rt: WorkspaceRuntime,
+  set: WorkspaceSet,
+  get: WorkspaceGet,
+  sync: WorkspaceSyncController,
+): ChatActionsSlice {
+  return {
+    sendMessage: async (roomId, overrideMode) => {
+      const s = get();
+      const text = (s.drafts[roomId] ?? "").trim();
+      const roomAttachments = s.attachments[roomId] ?? [];
+      const readyFiles = roomAttachments.filter((a) => a.uploaded).map((a) => a.uploaded!);
+      const targets = s.replyTargets[roomId] ?? [];
+      if (!text && readyFiles.length === 0 && !hasQuoteComment(targets)) return false;
+      if (s.sendingRooms[roomId]) return false;
+
+      const wireQuotes = replyTargetsToQuoteInputs(targets);
+      const firstQuote = wireQuotes[0];
+      const isWorkingNow = Boolean(rt.liveStore.getState().byRoom[roomId] || (s.state?.room === roomId && s.state.busy));
+      const mode: BusySendMode | undefined = overrideMode ?? (isWorkingNow ? s.busySendMode : undefined);
+
+      const req: TalkRequest = {
+        room: roomId,
+        text,
+        files: readyFiles,
+        ...(firstQuote ? { replyTo: firstQuote.messageId } : {}),
+        ...(firstQuote?.excerpt ? { replyQuote: firstQuote.excerpt } : {}),
+        ...(wireQuotes.length > 0 ? { quotes: wireQuotes } : {}),
+        ...(mode ? { mode } : {}),
+      };
+
+      set((cur) => ({
+        sendingRooms: { ...cur.sendingRooms, [roomId]: true },
+        drafts: { ...cur.drafts, [roomId]: "" },
+        replyTargets: { ...cur.replyTargets, [roomId]: [] },
+        attachments: { ...cur.attachments, [roomId]: [] },
+      }));
+      revokeAttachmentList(roomAttachments);
+
+      if (!rt.client || s.connectionMode === "preview") {
+        const newId = Date.now();
+        const chatQuotes = replyTargetsToChatQuotes(targets);
+        const newMsg: ChatMsg = {
+          id: newId,
+          mine: true,
+          time: "Now",
+          at: new Date().toISOString(),
+          text,
+          files: readyFiles.length > 0 ? readyFiles : undefined,
+          reply: chatQuotes[0],
+          quotes: chatQuotes.length > 0 ? chatQuotes : undefined,
+        };
+        set((cur) => {
+          const existing = cur.roomMessages[roomId] ?? [];
+          const queueBehind = isWorkingNow && (mode ?? "queue") === "queue";
+          // Queued, it waits in the tray only: it joins the chat when its turn starts.
+          const nextMsgs = queueBehind ? existing : mergeMessagesById(existing, [newMsg]);
+          const queuedText = queuedPreviewOf(text, chatQuotes, readyFiles);
+          const nextQueued = queueBehind
+            ? [...(cur.queuedByRoom[roomId] ?? []), { id: newId, text: queuedText, fullText: text, at: new Date().toISOString() }]
+            : [];
+          if (isWorkingNow && mode === "interrupt") {
+            rt.liveStore.getState().set(roomId, null);
+          }
+          return {
+            sendingRooms: { ...cur.sendingRooms, [roomId]: false },
+            roomMessages: { ...cur.roomMessages, [roomId]: nextMsgs },
+            queuedByRoom: { ...cur.queuedByRoom, [roomId]: nextQueued },
+            state: cur.state ? { ...cur.state, chat: nextMsgs, queued: nextQueued, busy: queueBehind } : cur.state,
+          };
+        });
+        return true;
+      }
+
+      try {
+        // One way in for every room, Task Scopes included: the server answers a Task's own chat like any Channel's
+        // (and an older server still hands a thread's message to its run).
+        await rt.client.postTalk(req);
+        await get().refreshRoomState(roomId);
+        set((cur) => ({ sendingRooms: { ...cur.sendingRooms, [roomId]: false } }));
+        return true;
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : "Failed to send message";
+        const failedItem: FailedOutgoing = {
+          localId: `fail-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          room: roomId,
+          text,
+          files: readyFiles,
+          replyTo: firstQuote?.messageId,
+          replyQuote: firstQuote?.excerpt,
+          quotes: wireQuotes.length > 0 ? wireQuotes : undefined,
+          replyTargets: targets.length > 0 ? [...targets] : undefined,
+          mode,
+          error: errMsg,
+          at: new Date().toISOString(),
+        };
+        set((cur) => ({
+          sendingRooms: { ...cur.sendingRooms, [roomId]: false },
+          failedSends: { ...cur.failedSends, [roomId]: [...(cur.failedSends[roomId] ?? []), failedItem] },
+        }));
+        return false;
+      }
+    },
+
+    sendPrompt: async (roomId, rawText) => {
+      const text = rawText.trim();
+      if (!text) return false;
+      const s = get();
+      if (!rt.client || s.connectionMode === "preview") {
+        const newId = Date.now();
+        const newMsg: ChatMsg = {
+          id: newId,
+          mine: true,
+          time: "Now",
+          at: new Date().toISOString(),
+          text,
+        };
+        set((cur) => {
+          const existing = cur.roomMessages[roomId] ?? [];
+          const nextMsgs = mergeMessagesById(existing, [newMsg]);
+          return {
+            roomMessages: { ...cur.roomMessages, [roomId]: nextMsgs },
+            state: cur.state && cur.state.room === roomId ? { ...cur.state, chat: nextMsgs } : cur.state,
+          };
+        });
+        return true;
+      }
+      const mode = rt.liveStore.getState().byRoom[roomId] || (s.state?.room === roomId && s.state.busy) ? s.busySendMode : undefined;
+      if (s.state?.thread?.room === roomId && mode !== "interrupt") {
+        await rt.client.steerThread(roomId, { text, files: [] });
+      } else {
+        await rt.client.postTalk({ room: roomId, text, files: [], ...(mode ? { mode } : {}) });
+      }
+      await get().refreshRoomState(roomId);
+      return true;
+    },
+
+    dropQuickReplies: (roomId, messageId) =>
+      set((cur) => {
+        const drop = (msgs: ChatMsg[]) => msgs.map((m) => (m.id === messageId ? { ...m, suggestedReplies: null } : m));
+        return {
+          roomMessages: { ...cur.roomMessages, [roomId]: drop(cur.roomMessages[roomId] ?? []) },
+          state: cur.state && cur.state.room === roomId ? { ...cur.state, chat: drop(cur.state.chat) } : cur.state,
+        };
+      }),
+
+    retryFailedSend: async (roomId, localId) => {
+      const failed = (get().failedSends[roomId] ?? []).find((f) => f.localId === localId);
+      if (!failed) return false;
+      get().dismissFailedSend(roomId, localId);
+      if (!rt.client) {
+        get().setDraft(roomId, failed.text);
+        if (failed.replyTargets && failed.replyTargets.length > 0) {
+          for (const target of failed.replyTargets) {
+            get().addReplyTarget(roomId, target);
+          }
+        }
+        return get().sendMessage(roomId, failed.mode);
+      }
+      try {
+        const legacyQuote = failed.replyQuote ?? failed.quotes?.[0]?.excerpt;
+        const legacyReplyTo = failed.replyTo ?? failed.quotes?.[0]?.messageId;
+        if (get().state?.thread?.room === roomId && failed.mode !== "interrupt") {
+          await rt.client.steerThread(roomId, {
+            text: failed.text,
+            files: failed.files,
+            ...(legacyReplyTo !== undefined ? { replyTo: legacyReplyTo } : {}),
+            ...(legacyQuote !== undefined ? { replyQuote: legacyQuote } : {}),
+            ...(failed.quotes && failed.quotes.length > 0 ? { quotes: failed.quotes } : {}),
+          });
+        } else {
+          await rt.client.postTalk({
+            room: roomId,
+            text: failed.text,
+            files: failed.files,
+            ...(legacyReplyTo !== undefined ? { replyTo: legacyReplyTo } : {}),
+            ...(legacyQuote !== undefined ? { replyQuote: legacyQuote } : {}),
+            ...(failed.quotes && failed.quotes.length > 0 ? { quotes: failed.quotes } : {}),
+            ...(failed.mode !== undefined ? { mode: failed.mode } : {}),
+          });
+        }
+        await get().refreshRoomState(roomId);
+        return true;
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : "Retry failed";
+        set((cur) => ({
+          failedSends: {
+            ...cur.failedSends,
+            [roomId]: [...(cur.failedSends[roomId] ?? []), { ...failed, error: errMsg }],
+          },
+        }));
+        return false;
+      }
+    },
+
+    dismissFailedSend: (roomId, localId) =>
+      set((s) => ({
+        failedSends: {
+          ...s.failedSends,
+          [roomId]: (s.failedSends[roomId] ?? []).filter((f) => f.localId !== localId),
+        },
+      })),
+
+    interruptTurn: async (roomId) => {
+      if (!rt.client || get().connectionMode === "preview") {
+        rt.liveStore.getState().set(roomId, null);
+        set((s) => ({
+          liveTurn: null,
+          state: s.state ? { ...s.state, busy: false, live: null } : s.state,
+        }));
+        return;
+      }
+      const reply = await rt.client.applySettings({ room: roomId, interrupt: true });
+      sync.applyServerState(reply);
+    },
+
+    pinMessage: async (roomId, messageId) => {
+      const s = get();
+      const prevPinned = s.pinnedByRoom[roomId] ?? [];
+      const prevMsgs = s.roomMessages[roomId] ?? [];
+      const msg = prevMsgs.find((m) => m.id === messageId);
+      if (!msg || msg.event) return;
+
+      const optimisticEntry: PinnedMessage = {
+        id: msg.id,
+        mine: msg.mine,
+        at: msg.at ?? new Date().toISOString(),
+        pinnedAt: new Date().toISOString(),
+        text: msg.text.replace(/\s+/g, " ").trim().slice(0, 160),
+        file: msg.files?.[0] ?? null,
+      };
+      const nextPinned = [optimisticEntry, ...prevPinned.filter((p) => p.id !== messageId)];
+      set((cur) => ({
+        pinnedByRoom: { ...cur.pinnedByRoom, [roomId]: nextPinned },
+        roomMessages: { ...cur.roomMessages, [roomId]: syncMessagePinFlags(cur.roomMessages[roomId] ?? [], nextPinned) },
+      }));
+
+      if (!rt.client || s.connectionMode === "preview") return;
+      try {
+        const res = await rt.client.pinMessage(messageId);
+        set((cur) => ({
+          pinnedByRoom: { ...cur.pinnedByRoom, [res.room]: res.pinned },
+          roomMessages: {
+            ...cur.roomMessages,
+            [res.room]: syncMessagePinFlags(cur.roomMessages[res.room] ?? [], res.pinned),
+          },
+        }));
+      } catch (err) {
+        set((cur) => ({
+          pinnedByRoom: { ...cur.pinnedByRoom, [roomId]: prevPinned },
+          roomMessages: { ...cur.roomMessages, [roomId]: syncMessagePinFlags(cur.roomMessages[roomId] ?? [], prevPinned) },
+        }));
+        throw err;
+      }
+    },
+
+    unpinMessage: async (roomId, messageId) => {
+      const s = get();
+      const prevPinned = s.pinnedByRoom[roomId] ?? [];
+      const nextPinned = prevPinned.filter((p) => p.id !== messageId);
+      set((cur) => ({
+        pinnedByRoom: { ...cur.pinnedByRoom, [roomId]: nextPinned },
+        roomMessages: { ...cur.roomMessages, [roomId]: syncMessagePinFlags(cur.roomMessages[roomId] ?? [], nextPinned) },
+      }));
+
+      if (!rt.client || s.connectionMode === "preview") return;
+      try {
+        const res = await rt.client.unpinMessage(messageId);
+        set((cur) => ({
+          pinnedByRoom: { ...cur.pinnedByRoom, [res.room]: res.pinned },
+          roomMessages: {
+            ...cur.roomMessages,
+            [res.room]: syncMessagePinFlags(cur.roomMessages[res.room] ?? [], res.pinned),
+          },
+        }));
+      } catch (err) {
+        set((cur) => ({
+          pinnedByRoom: { ...cur.pinnedByRoom, [roomId]: prevPinned },
+          roomMessages: { ...cur.roomMessages, [roomId]: syncMessagePinFlags(cur.roomMessages[roomId] ?? [], prevPinned) },
+        }));
+        throw err;
+      }
+    },
+
+    setBusySendMode: async (mode) => {
+      const prev = get().busySendMode;
+      set({ busySendMode: mode });
+      if (!rt.client || get().connectionMode === "preview") {
+        set((s) => ({ state: s.state ? { ...s.state, busySendMode: mode } : s.state }));
+        return;
+      }
+      try {
+        const reply = await rt.client.applySettings({ room: get().activeRoom, busySendMode: mode });
+        sync.applyServerState(reply);
+      } catch (err) {
+        set({ busySendMode: prev });
+        throw err;
+      }
+    },
+
+    setShowContextIndicator: async (show) => {
+      const prev = get().showContextIndicator;
+      set((s) => ({
+        showContextIndicator: show,
+        state: s.state ? { ...s.state, showContextIndicator: show } : s.state,
+      }));
+      if (!rt.client || get().connectionMode === "preview") return;
+      try {
+        const reply = await rt.client.applySettings({ room: get().activeRoom, showContextIndicator: show });
+        sync.applyServerState(reply);
+      } catch (err) {
+        set((s) => ({
+          showContextIndicator: prev,
+          state: s.state ? { ...s.state, showContextIndicator: prev } : s.state,
+        }));
+        throw err;
+      }
+    },
+
+    applyRoomContextEvent: (event) => {
+      const nextContext = event.context ?? null;
+      set((s) => ({
+        roomContextByRoom: { ...s.roomContextByRoom, [event.room]: nextContext },
+        state: s.state && s.state.room === event.room ? { ...s.state, roomContext: nextContext } : s.state,
+      }));
+      const next = get();
+      if (next.connectionMode !== "preview" && next.primaryUrl && next.state) {
+        persistWorkspaceSnapshot(next.primaryUrl, next.state.room, next.state);
+      }
+    },
+
+    cancelQueued: async (roomId, messageId) => {
+      const prevQueued = get().queuedByRoom[roomId] ?? [];
+      const nextQueued = prevQueued.filter((q) => q.id !== messageId);
+      set((s) => ({
+        queuedByRoom: { ...s.queuedByRoom, [roomId]: nextQueued },
+      }));
+      if (!rt.client || get().connectionMode === "preview") return;
+      try {
+        const reply = await rt.client.applySettings({ queueCancel: { room: roomId, message: messageId } });
+        sync.applyServerState(reply);
+      } catch (err) {
+        set((s) => ({ queuedByRoom: { ...s.queuedByRoom, [roomId]: prevQueued } }));
+        throw err;
+      }
+    },
+
+    editQueued: async (roomId, messageId, text) => {
+      const prevQueued = get().queuedByRoom[roomId] ?? [];
+      const nextQueued = prevQueued.map((q) =>
+        q.id === messageId ? { ...q, text: queuedPreviewOf(text, [], []) || q.text, fullText: text } : q,
+      );
+      set((s) => ({ queuedByRoom: { ...s.queuedByRoom, [roomId]: nextQueued } }));
+      if (!rt.client || get().connectionMode === "preview") return;
+      try {
+        const reply = await rt.client.applySettings({ queueEdit: { room: roomId, message: messageId, text } });
+        sync.applyServerState(reply);
+      } catch (err) {
+        set((s) => ({ queuedByRoom: { ...s.queuedByRoom, [roomId]: prevQueued } }));
+        throw err;
+      }
+    },
+
+    runQueuedNow: async (roomId, messageId) => {
+      const prevQueued = get().queuedByRoom[roomId] ?? [];
+      const item = prevQueued.find((q) => q.id === messageId);
+      const nextQueued = prevQueued.filter((q) => q.id !== messageId);
+      set((s) => ({
+        queuedByRoom: { ...s.queuedByRoom, [roomId]: nextQueued },
+      }));
+      if (!rt.client || get().connectionMode === "preview") {
+        if (item) {
+          rt.liveStore.getState().set(roomId, {
+            ...PREVIEW_LIVE_TURN,
+            turn: (PREVIEW_LIVE_TURN.turn ?? 14) + 1,
+            doing: `Running "${item.text.slice(0, 48)}" now`,
+            text: `Switched immediately to your queued request: **${item.text}**`,
+          });
+        }
+        return;
+      }
+      try {
+        const reply = await rt.client.applySettings({ queueRunNow: { room: roomId, message: messageId } });
+        sync.applyServerState(reply);
+      } catch (err) {
+        set((s) => ({ queuedByRoom: { ...s.queuedByRoom, [roomId]: prevQueued } }));
+        throw err;
+      }
+    },
+  };
+}
