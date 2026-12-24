@@ -245,6 +245,11 @@ async fn the_real_sender_trades_an_assertion_keeps_the_token_and_sends_the_messa
         Delivery::Failed(_)
     ));
     std::fs::write(&file, account_file()).unwrap();
+    assert!(!sender.ready().await, "missing key stays cached within TTL");
+    clock.advance(
+        SignedDuration::try_from(opensecond_server::services::push::keys::KEY_MISSING_RECHECK)
+            .unwrap(),
+    );
     assert!(sender.ready().await, "read when needed: no restart");
 
     assert_eq!(

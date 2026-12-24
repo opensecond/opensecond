@@ -3,10 +3,12 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use jiff::{SignedDuration, Timestamp};
+use opensecond_core::Clock;
 use serde_json::Value;
 
 /// Why a signed token could not be made.
@@ -72,12 +74,18 @@ pub const KEY_MISSING_RECHECK: Duration = Duration::from_secs(15);
 enum CachedKey {
     Present {
         text: Arc<str>,
-        read_at: Instant,
+        read_at: Timestamp,
     },
     Missing {
         kind: std::io::ErrorKind,
-        checked_at: Instant,
+        checked_at: Timestamp,
     },
+}
+
+fn is_fresh(now: Timestamp, since: Timestamp, ttl: Duration) -> bool {
+    let elapsed = now.duration_since(since);
+    elapsed >= SignedDuration::ZERO
+        && elapsed < SignedDuration::try_from(ttl).unwrap_or(SignedDuration::MAX)
 }
 
 /// A key file in the secrets directory. It is read with tokio's file system calls, which run
@@ -87,14 +95,16 @@ enum CachedKey {
 #[derive(Debug)]
 pub(crate) struct KeyFile {
     path: PathBuf,
+    clock: Arc<dyn Clock>,
     kept: Mutex<Option<CachedKey>>,
 }
 
 impl KeyFile {
-    /// The key file at `path`, not read yet.
-    pub(crate) fn new(path: PathBuf) -> Self {
+    /// The key file at `path`, telling cache expiry with `clock`, not read yet.
+    pub(crate) fn new(path: PathBuf, clock: Arc<dyn Clock>) -> Self {
         Self {
             path,
+            clock,
             kept: Mutex::new(None),
         }
     }
@@ -106,12 +116,13 @@ impl KeyFile {
     ///
     /// [`KeyError::Read`] when the file can't be read (it isn't there yet, most often).
     pub(crate) async fn text(&self) -> Result<Arc<str>, KeyError> {
+        let now = self.clock.now();
         match self.kept().as_ref() {
-            Some(CachedKey::Present { text, read_at }) if read_at.elapsed() < KEY_RECHECK => {
+            Some(CachedKey::Present { text, read_at }) if is_fresh(now, *read_at, KEY_RECHECK) => {
                 return Ok(Arc::clone(text));
             }
             Some(CachedKey::Missing { kind, checked_at })
-                if checked_at.elapsed() < KEY_MISSING_RECHECK =>
+                if is_fresh(now, *checked_at, KEY_MISSING_RECHECK) =>
             {
                 return Err(KeyError::Read(std::io::Error::new(
                     *kind,
@@ -125,14 +136,14 @@ impl KeyFile {
                 let text: Arc<str> = text.into();
                 *self.kept() = Some(CachedKey::Present {
                     text: Arc::clone(&text),
-                    read_at: Instant::now(),
+                    read_at: self.clock.now(),
                 });
                 Ok(text)
             }
             Err(error) => {
                 *self.kept() = Some(CachedKey::Missing {
                     kind: error.kind(),
-                    checked_at: Instant::now(),
+                    checked_at: self.clock.now(),
                 });
                 Err(KeyError::Read(error))
             }
@@ -158,7 +169,10 @@ mod tests {
     async fn missing_key_error_is_cached_until_forget_or_ttl() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("missing.p8");
-        let key = KeyFile::new(path.clone());
+        let clock = Arc::new(opensecond_core::ManualClock::new(
+            Timestamp::from_second(1_800_000_000).unwrap(),
+        ));
+        let key = KeyFile::new(path.clone(), Arc::clone(&clock) as _);
 
         assert!(matches!(key.text().await, Err(KeyError::Read(_))));
         // Creating the file within KEY_MISSING_RECHECK must still return the cached error.
@@ -175,12 +189,8 @@ mod tests {
         key.forget();
         assert!(matches!(key.text().await, Err(KeyError::Read(_))));
 
-        // Simulating TTL expiry forces a re-read and picks up a newly created file.
-        if let Some(CachedKey::Missing { checked_at, .. }) = key.kept().as_mut() {
-            *checked_at = Instant::now()
-                .checked_sub(KEY_MISSING_RECHECK + Duration::from_millis(10))
-                .unwrap();
-        }
+        // Advancing the clock past KEY_MISSING_RECHECK forces a re-read and picks up a new file.
+        clock.advance(SignedDuration::try_from(KEY_MISSING_RECHECK).unwrap());
         tokio::fs::write(&path, "reloaded-key").await.unwrap();
         assert_eq!(key.text().await.unwrap().as_ref(), "reloaded-key");
     }

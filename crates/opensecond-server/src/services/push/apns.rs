@@ -91,7 +91,7 @@ impl HttpApns {
     /// [`ApnsSetupError`] when its HTTPS client cannot be made.
     pub fn new(config: ApnsConfig, clock: Arc<dyn Clock>) -> Result<Self, ApnsSetupError> {
         Ok(Self {
-            key: KeyFile::new(config.key_file.clone()),
+            key: KeyFile::new(config.key_file.clone(), Arc::clone(&clock)),
             config,
             client: HttpClient::new(Protocol::Http2Only).map_err(ApnsSetupError)?,
             clock,

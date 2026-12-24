@@ -164,7 +164,7 @@ impl HttpFcm {
         clock: Arc<dyn Clock>,
     ) -> Result<Self, FcmSetupError> {
         Ok(Self {
-            account_file: KeyFile::new(account_file),
+            account_file: KeyFile::new(account_file, Arc::clone(&clock)),
             endpoints,
             client: HttpClient::new(Protocol::Any).map_err(FcmSetupError)?,
             clock,
