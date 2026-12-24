@@ -1165,7 +1165,6 @@ fn read_options(url: &DatabaseUrl, timing: Timing) -> ConnectOptions {
     let mut options = ConnectOptions::new(url.as_str());
     options
         .max_connections(READ_MAX_CONNECTIONS)
-        .idle_timeout(Duration::from_secs(30))
         .sqlx_logging(true)
         .sqlx_logging_level(log::LevelFilter::Debug)
         .sqlx_slow_statements_logging_settings(log::LevelFilter::Warn, SLOW_STATEMENT)

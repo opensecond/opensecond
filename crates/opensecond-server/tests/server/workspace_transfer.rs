@@ -1049,7 +1049,34 @@ pub(crate) async fn migration_sse_streams_ordered_phases_through_completed_and_f
     assert_migration_route_auth_and_bad_requests(&target, &target_session, &source_tcp.base_url)
         .await;
 
-    // 2. Start valid migration and stream ordered SSE phases through Completed.
+    // 2. Failure scenario (non-destructive, run before restore swaps the database):
+    //    valid syntax unknown code terminates in Failed.
+    let fake_code = format!("oswt_{}", encode_token_b64(&[0xcd_u8; 32]));
+    let fail_job: WorkspaceMigrationJob = target
+        .call(
+            Call::post(paths::WORKSPACE_MIGRATIONS)
+                .token(&target_session)
+                .json(&body(&StartMigrationRequest {
+                    code: fake_code,
+                    source_url: source_tcp.base_url.clone(),
+                    promote_primary: true,
+                    restore_machine_key: false,
+                    directory_url: None,
+                    relay_domain: None,
+                    account_token: None,
+                })),
+        )
+        .await
+        .read_as();
+    let fail_events = read_sse_events(
+        &target,
+        bearer,
+        &paths::workspace_migration_events(&fail_job.id),
+    )
+    .await;
+    assert_eq!(fail_events.last().unwrap().phase, MigrationPhase::Failed);
+
+    // 3. Start valid migration and stream ordered SSE phases through Completed.
     let ticket: TransferCodeResponse = source
         .call(
             Call::post(paths::WORKSPACE_TRANSFER_CODE)
@@ -1109,32 +1136,6 @@ pub(crate) async fn migration_sse_streams_ordered_phases_through_completed_and_f
     let snapshot: WorkspaceMigrationJob = snapshot_ans.read_as();
     assert_eq!(snapshot.phase, MigrationPhase::Completed);
     assert!(snapshot.manifest.is_some());
-
-    // 3. Failure scenario: valid syntax unknown code terminates in Failed.
-    let fake_code = format!("oswt_{}", encode_token_b64(&[0xcd_u8; 32]));
-    let fail_job: WorkspaceMigrationJob = target
-        .call(
-            Call::post(paths::WORKSPACE_MIGRATIONS)
-                .token(&target_session)
-                .json(&body(&StartMigrationRequest {
-                    code: fake_code,
-                    source_url: source_tcp.base_url.clone(),
-                    promote_primary: true,
-                    restore_machine_key: false,
-                    directory_url: None,
-                    relay_domain: None,
-                    account_token: None,
-                })),
-        )
-        .await
-        .read_as();
-    let fail_events = read_sse_events(
-        &target,
-        bearer,
-        &paths::workspace_migration_events(&fail_job.id),
-    )
-    .await;
-    assert_eq!(fail_events.last().unwrap().phase, MigrationPhase::Failed);
 
     assert_rollback_on_relay_conflict().await;
     source_tcp.shutdown().await;
