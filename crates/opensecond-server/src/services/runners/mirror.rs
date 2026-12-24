@@ -4,7 +4,7 @@ use std::sync::PoisonError;
 
 use jiff::Timestamp;
 use opensecond_api as api;
-use opensecond_api::chat::{ChatMessage, DecisionCardBlock, MessageBlock};
+use opensecond_api::chat::{ChatMessage, DecisionCardBlock, DecisionCardState, MessageBlock};
 use opensecond_api::live::TurnEndReason;
 use opensecond_api::tasks::AskKind;
 use opensecond_core::RoomId;
@@ -58,6 +58,38 @@ pub(crate) fn chat_message_from_stored(
     }
 }
 
+fn parse_runner_question_options(
+    q: &Value,
+    options: &mut Vec<String>,
+    notes: &mut Vec<String>,
+    has_notes: &mut bool,
+) {
+    let Some(opts) = q.get("options").and_then(Value::as_array) else {
+        return;
+    };
+    for opt in opts {
+        let Some(label) = opt
+            .get("label")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        options.push(mask_secrets(label, &[], None));
+        let desc = opt
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| mask_secrets(s, &[], None));
+        if desc.is_some() {
+            *has_notes = true;
+        }
+        notes.push(desc.unwrap_or_default());
+    }
+}
+
 fn build_runner_question_block(
     task: TaskId,
     room: RoomId,
@@ -67,6 +99,8 @@ fn build_runner_question_block(
     let mut action: Option<String> = None;
     let mut question_parts: Vec<String> = Vec::new();
     let mut options: Vec<String> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    let mut has_notes = false;
     let mut multi_select = false;
     if let Some(questions) = payload.get("questions").and_then(Value::as_array) {
         for q in questions {
@@ -89,18 +123,7 @@ fn build_runner_question_block(
             if q.get("multiSelect").and_then(Value::as_bool) == Some(true) {
                 multi_select = true;
             }
-            if let Some(opts) = q.get("options").and_then(Value::as_array) {
-                for opt in opts {
-                    if let Some(label) = opt
-                        .get("label")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        options.push(mask_secrets(label, &[], None));
-                    }
-                }
-            }
+            parse_runner_question_options(q, &mut options, &mut notes, &mut has_notes);
         }
     }
     if question_parts.is_empty()
@@ -123,10 +146,6 @@ fn build_runner_question_block(
         markdown.push_str("**\n\n");
     }
     markdown.push_str(&question);
-    for opt in &options {
-        markdown.push_str("\n- ");
-        markdown.push_str(opt);
-    }
     let kind = if options.is_empty() {
         AskKind::Do
     } else if options.len() <= 2 {
@@ -135,12 +154,16 @@ fn build_runner_question_block(
         AskKind::Choose
     };
     let block = DecisionCardBlock {
+        ask_id: None,
         task_id: Some(task_to_api(task)),
         thread_id: Some(room_to_api(room)),
         session_id: Some(session_id.to_owned()),
         action,
         question,
         options,
+        choices: None,
+        notes: has_notes.then_some(notes),
+        context: None,
         brief: None,
         recommend: None,
         draft: None,
@@ -148,6 +171,11 @@ fn build_runner_question_block(
         kind: Some(kind),
         multi_select,
         urgency: None,
+        asked: None,
+        checked: None,
+        state: Some(DecisionCardState::Open),
+        answered_choice: None,
+        answered_at: None,
     };
     Some((markdown, block))
 }
@@ -464,7 +492,7 @@ impl RunnerService {
         live_turn: Option<u64>,
         at: Timestamp,
     ) -> Option<api::ids::MessageId> {
-        let (markdown, block) = build_runner_question_block(task, room, session_id, payload)?;
+        let (markdown, mut block) = build_runner_question_block(task, room, session_id, payload)?;
         let dedup_key = payload
             .get("id")
             .and_then(Value::as_str)
@@ -519,6 +547,8 @@ impl RunnerService {
                 return None;
             }
         };
+        block.ask_id = Some(message_to_api(msg.id));
+        block.asked = Some(timestamp_to_api(at));
         let msg_block = MessageBlock::Decision(Box::new(block));
         if let Err(error) = crate::services::message_blocks::keep(
             &rt.blocks,

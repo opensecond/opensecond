@@ -432,7 +432,8 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         .with_traces(db.message_traces())
         .with_proposals(db.message_proposals())
         .with_suggested_replies(db.suggested_replies())
-        .with_blocks(db.message_blocks());
+        .with_blocks(db.message_blocks())
+        .with_tasks(db.tasks());
     let live = LiveHub::default();
     let plugins = PluginRegistry::new(
         db.clone(),

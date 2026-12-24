@@ -3,6 +3,7 @@ import type {
   AccountPickerBlock,
   AgentsIntroBlock,
   ConnectAppsBlock,
+  DecisionCardBlock,
   DelegationGroupBlock,
   FirstStepsBlock,
   HostingChoicesBlock,
@@ -16,6 +17,7 @@ import type {
 import type { DesktopRoute } from "@/app/routes.ts";
 import { Badge, Button, Icon, LogoTile, cn, useToast } from "@/design-system/index.ts";
 import { AccountPickerCard } from "./AccountPickerCard.tsx";
+import { DecisionBlockCard } from "./DecisionBlockCard.tsx";
 import { DelegationGroupCard } from "./DelegationGroupCard.tsx";
 import { SecondOpinionCard, type SecondOpinionBlock } from "./multiAgent/SecondOpinionBlock.tsx";
 import { markForConnector } from "@/features/connections/connectorMarks.ts";
@@ -619,12 +621,14 @@ function HowTasksWorkCard({ block, roomId }: { block: HowTasksWorkBlock; roomId:
 export interface MessageBlocksProps {
   blocks: readonly MessageBlock[];
   roomId: number;
+  messageText?: string;
+  onDecisionAnswered?: () => void;
   onNavigate: (route: DesktopRoute) => void;
   onOpenExternal: (url: string) => void;
 }
 
 /** Renders structured interactive `MessageBlock` cards attached to an assistant turn. Unknown kinds are ignored cleanly. */
-export function MessageBlocks({ blocks, roomId, onNavigate, onOpenExternal }: MessageBlocksProps) {
+export function MessageBlocks({ blocks, roomId, messageText, onDecisionAnswered, onNavigate, onOpenExternal }: MessageBlocksProps) {
   return (
     <div data-testid="message-blocks" className="flex flex-col gap-2.5 pt-1">
       {blocks.map((block, idx) => {
@@ -659,6 +663,16 @@ export function MessageBlocks({ blocks, roomId, onNavigate, onOpenExternal }: Me
             return <HowTasksWorkCard key={`${block.kind}-${idx}`} block={block.payload as HowTasksWorkBlock} roomId={roomId} />;
           case "account_picker":
             return <AccountPickerCard key={`${block.kind}-${idx}`} block={block.payload as AccountPickerBlock} />;
+          case "decision":
+            return (
+              <DecisionBlockCard
+                key={`${block.kind}-${(block.payload as DecisionCardBlock).askId ?? idx}`}
+                block={block.payload as DecisionCardBlock}
+                messageText={messageText}
+                roomId={roomId}
+                onDecisionAnswered={onDecisionAnswered}
+              />
+            );
           case "delegation_group":
             return <DelegationGroupCard key={`${block.kind}-${idx}`} block={block.payload as DelegationGroupBlock} roomId={roomId} />;
           case "second_opinion":

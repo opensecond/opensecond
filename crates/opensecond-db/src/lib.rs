@@ -205,8 +205,8 @@ pub use snapshot::{HistoryPage, RoomLine, Snapshot, SnapshotStore};
 pub use spaces::{NewSpace, SpaceChange, SpaceRemoval, SpaceStore};
 pub use task_views::{StoredView, TaskViewStore, ViewChange};
 pub use tasks::{
-    HistoryLine, LineKind, NewTask, NewTaskThread, StoredPlan, TaskLine, TaskStore, TaskStoreError,
-    TrackedSessionCreated, TrackedSessionTask,
+    AskHydrationRow, HistoryLine, LineKind, NewTask, NewTaskThread, StoredPlan, TaskLine,
+    TaskStore, TaskStoreError, TrackedSessionCreated, TrackedSessionTask,
 };
 pub use threads::{Recorded, ThreadStore};
 pub use token_leases::{

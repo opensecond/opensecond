@@ -13,8 +13,8 @@ use opensecond_core::task::live::{NewRun, RunKind};
 use opensecond_core::task::search::TaskSearch;
 use opensecond_core::task::wire::KEY_PREFIX;
 use opensecond_core::task::{
-    AreaId, Landed, Owner, PARKED_BY_ARCHIVE, ProjectId, Status, TaskChange, TaskId, TaskRefusal,
-    Who,
+    AreaId, AskId, Landed, Owner, PARKED_BY_ARCHIVE, ProjectId, Status, TaskChange, TaskId,
+    TaskRefusal, Who,
 };
 use opensecond_db::{AreaChange, NewTask, ProjectStoreError, TaskStoreError};
 
@@ -816,8 +816,8 @@ async fn every_ask_has_its_own_id_and_an_answer_names_the_latest_ask() {
             .await
             .unwrap()
     );
-    let again = ask("Re-checked: still needs you", 4).await;
-    assert_ne!(first, again, "a re-check is an ask of its own");
+    let again = ask("Updated question?", 4).await;
+    assert_ne!(first, again, "a new ask is an ask of its own");
     assert_eq!(tasks.last_ask(t.id).await.unwrap(), Some(again));
     let answered: Vec<String> = tasks
         .answers_to(t.id, first)
@@ -834,6 +834,116 @@ async fn every_ask_has_its_own_id_and_an_answer_names_the_latest_ask() {
             .await
             .unwrap(),
         "no such task"
+    );
+}
+
+#[tokio::test]
+async fn recheck_ask_updates_in_place_without_inserting_a_message() {
+    let (_dir, db) = database().await;
+    let tasks = db.tasks();
+    let t = tasks
+        .create(new("Pick search vendor"), Who::Assistant, at(1))
+        .await
+        .unwrap();
+    let room = tasks.ensure_thread(t.id, at(1)).await.unwrap().unwrap();
+    let (_, first) = tasks
+        .ask(
+            t.id,
+            r#"{"question":"Pick one","options":["A","B"],"checked":"2026-11-05T11:24:00Z"}"#
+                .to_owned(),
+            "Pick vendor".to_owned(),
+            None,
+            "Pick one",
+            Who::Assistant,
+            at(2),
+        )
+        .await
+        .unwrap();
+    let before_msgs = db
+        .messages()
+        .page(room, opensecond_core::message::HistoryQuery::default())
+        .await
+        .unwrap();
+    let before_note = tasks.get(t.id).await.unwrap().unwrap().last;
+
+    assert_eq!(
+        tasks
+            .recheck_ask(
+                t.id,
+                AskId::new(first.get() + 999),
+                r#"{"question":"Pick one","options":["A","B"],"checked":"2026-11-06T00:00:00Z"}"#
+                    .to_owned(),
+                "Pick vendor".to_owned(),
+                None,
+                at(50),
+            )
+            .await
+            .unwrap(),
+        None,
+        "mismatched expected ask id must not update in place"
+    );
+
+    let updated = tasks
+        .recheck_ask(
+            t.id,
+            first,
+            r#"{"question":"Pick one","options":["A","B"],"checked":"2026-11-06T00:00:00Z"}"#
+                .to_owned(),
+            "Pick vendor".to_owned(),
+            None,
+            at(60),
+        )
+        .await
+        .unwrap()
+        .expect("existing ask updated in place");
+    assert_eq!(updated.1, first);
+    assert_eq!(tasks.last_ask(t.id).await.unwrap(), Some(first));
+    assert_eq!(updated.0.last, before_note);
+    assert!(
+        updated
+            .0
+            .decision
+            .as_deref()
+            .unwrap()
+            .contains("2026-11-06T00:00:00Z")
+    );
+
+    let after_msgs = db
+        .messages()
+        .page(room, opensecond_core::message::HistoryQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        after_msgs.len(),
+        before_msgs.len(),
+        "recheck must not insert a new chat message"
+    );
+
+    let rows = tasks.ask_hydration_rows(&[t.id]).await.unwrap();
+    assert_eq!(rows.get(&t.id).unwrap().last_ask, Some(first));
+    assert!(
+        tasks
+            .answer(t.id, Who::Person, "Chose: A", at(65))
+            .await
+            .unwrap()
+    );
+    let answers = tasks.answers_for_asks(&[first]).await.unwrap();
+    assert_eq!(answers.get(&first).unwrap().text, "Chose: A");
+    assert_eq!(
+        tasks
+            .recheck_ask(
+                t.id,
+                first,
+                r#"{"question":"Pick one","options":["A","B"],"checked":"2026-11-06T01:00:00Z"}"#
+                    .to_owned(),
+                "Pick vendor".to_owned(),
+                None,
+                at(70),
+            )
+            .await
+            .unwrap(),
+        None,
+        "answered task must not update in place"
     );
 }
 

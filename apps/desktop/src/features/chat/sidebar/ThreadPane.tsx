@@ -48,6 +48,7 @@ import {
   type ThreadPlanStepView,
   type ThreadToolStepView,
 } from "./threadModel.ts";
+import { formatWaitingSince, hasOpenInlineDecision, isLegacyRecheckMessage } from "../decisionCards.ts";
 import { collectThreadOutputs, fallbackCloudVmSnapshot, resolveDesktopLiveScreen } from "./threadPaneHelpers.ts";
 
 const LazyThreadOutputsPanel = lazy(() => import("./ThreadOutputsPanel.tsx").then((m) => ({ default: m.ThreadOutputsPanel })));
@@ -363,6 +364,7 @@ function ThreadTurn({
   roomId,
   onNavigate,
   onOpenLink,
+  onDecisionAnswered,
   children,
 }: {
   message: ThreadMessageView;
@@ -371,6 +373,7 @@ function ThreadTurn({
   roomId?: number;
   onNavigate?: (route: DesktopRoute) => void;
   onOpenLink: (url: string) => void;
+  onDecisionAnswered?: () => void;
   children?: ReactNode;
 }) {
   const meta = [message.role, message.place, message.time].filter((part) => Boolean(part && part.trim())).join(" · ");
@@ -415,7 +418,14 @@ function ThreadTurn({
         {message.blocks && message.blocks.length > 0 && roomId != null && onNavigate && (
           <div className="mt-2">
             <Suspense fallback={null}>
-              <LazyMessageBlocks blocks={message.blocks} roomId={roomId} onNavigate={onNavigate} onOpenExternal={onOpenLink} />
+              <LazyMessageBlocks
+                blocks={message.blocks}
+                roomId={roomId}
+                messageText={message.text}
+                onDecisionAnswered={onDecisionAnswered}
+                onNavigate={onNavigate}
+                onOpenExternal={onOpenLink}
+              />
             </Suspense>
           </div>
         )}
@@ -842,6 +852,10 @@ export function ThreadPane({
   ]);
 
   const decisionDraft = (fetchedTask?.decision ?? threadIssue?.decision)?.draft ?? null;
+  const waitingSinceLabel = useMemo(
+    () => formatWaitingSince((fetchedTask?.decision ?? threadIssue?.decision)?.asked ?? matchingApproval?.createdAt ?? null),
+    [fetchedTask?.decision, matchingApproval?.createdAt, threadIssue?.decision],
+  );
   const effectiveTitle = fetchedTask?.title || threadIssue?.title || thread.title;
   const effectiveGroup = thread.group;
   const isWorking = effectiveGroup === "working" || Boolean(liveSession.head?.running);
@@ -850,25 +864,30 @@ export function ThreadPane({
   const showPillBar = !isDiscussion || outputs.totalCount > 0 || liveScreenTarget !== null;
 
   const messages = useMemo<ThreadMessageView[]>(() => {
-    if (fetchedMsgs && fetchedMsgs.length > 0) {
-      return fetchedMsgs.map((m) => {
-        const matched = m.authorAgentId ? state?.agents?.find((a) => a.id === m.authorAgentId) : undefined;
-        return {
-          id: String(m.id),
-          mine: m.mine,
-          author: m.mine ? "You" : (matched?.name ?? m.authorAgentId ?? thread.workerName ?? "OpenSecond"),
-          authorAgentId: m.authorAgentId ?? null,
-          role: m.authorAgentId === "main" ? "Lead" : null,
-          place: null,
-          time: m.time,
-          text: m.text,
-          refs: undefined,
-          blocks: m.blocks ?? undefined,
-        };
-      });
-    }
-    return thread.messages ?? [];
+    const raw =
+      fetchedMsgs && fetchedMsgs.length > 0
+        ? fetchedMsgs.map((m) => {
+            const matched = m.authorAgentId ? state?.agents?.find((a) => a.id === m.authorAgentId) : undefined;
+            return {
+              id: String(m.id),
+              mine: m.mine,
+              author: m.mine ? "You" : (matched?.name ?? m.authorAgentId ?? thread.workerName ?? "OpenSecond"),
+              authorAgentId: m.authorAgentId ?? null,
+              role: m.authorAgentId === "main" ? "Lead" : null,
+              place: null,
+              time: m.time,
+              text: m.text,
+              refs: undefined,
+              blocks: m.blocks ?? undefined,
+            };
+          })
+        : (thread.messages ?? []);
+    return raw.filter((m) => !isLegacyRecheckMessage(m));
   }, [fetchedMsgs, state?.agents, thread.messages, thread.workerName]);
+  const hasInlineDecision = useMemo(
+    () => hasOpenInlineDecision(messages, thread.taskId ?? fetchedTask?.id ?? threadIssue?.id),
+    [fetchedTask?.id, messages, thread.taskId, threadIssue?.id],
+  );
 
   const effectiveAssigneeKind = fetchedDetail?.assigneeKind ?? thread.assigneeKind ?? (thread.assigneeAgentId ? "agent" : "human");
   const effectiveAssigneeAgentId = fetchedDetail?.assigneeAgentId ?? thread.assigneeAgentId ?? null;
@@ -1264,9 +1283,14 @@ export function ThreadPane({
             </span>
           )}
           {isWaiting && (
-            <span className={HEADER_STATUS_CLS}>
-              <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-[var(--eh-sun)]" />
-              <span>Waiting on you</span>
+            <span
+              data-testid="thread-status-pill"
+              className="text-caption inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border bg-[var(--eh-sun-soft)] px-2.5 whitespace-nowrap"
+              style={{ borderColor: "color-mix(in srgb, var(--eh-sun) 38%, transparent)" }}
+            >
+              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-sun)]" />
+              <span className="font-semibold text-[var(--eh-sun-text)]">Needs you</span>
+              {waitingSinceLabel && <span className="font-medium text-[var(--eh-text-muted)]">· {waitingSinceLabel}</span>}
             </span>
           )}
           {isDiscussion && (
@@ -1518,6 +1542,9 @@ export function ThreadPane({
                   <ThreadTurn
                     message={openingDiscussionMsg}
                     roomId={threadRoomId ?? roomId}
+                    onDecisionAnswered={() => {
+                      refreshThreadDetail().catch(() => undefined);
+                    }}
                     onNavigate={navigateRoute}
                     onOpenLink={onOpenExternal}
                   />
@@ -1537,6 +1564,9 @@ export function ThreadPane({
                     key={reply.id}
                     message={reply}
                     roomId={threadRoomId ?? roomId}
+                    onDecisionAnswered={() => {
+                      refreshThreadDetail().catch(() => undefined);
+                    }}
                     onNavigate={navigateRoute}
                     onOpenLink={onOpenExternal}
                   />
@@ -1561,6 +1591,9 @@ export function ThreadPane({
                   }
                   teammate={thread.teammate ?? thread.workerName}
                   roomId={threadRoomId ?? roomId}
+                  onDecisionAnswered={() => {
+                    refreshThreadDetail().catch(() => undefined);
+                  }}
                   onNavigate={navigateRoute}
                   onOpenLink={onOpenExternal}
                   action={
@@ -1619,6 +1652,9 @@ export function ThreadPane({
                   message={msg}
                   teammate={msg.authorAgentId ?? thread.teammate ?? msg.author}
                   roomId={threadRoomId ?? roomId}
+                  onDecisionAnswered={() => {
+                    refreshThreadDetail().catch(() => undefined);
+                  }}
                   onNavigate={navigateRoute}
                   onOpenLink={onOpenExternal}
                 />
@@ -1643,7 +1679,7 @@ export function ThreadPane({
                   <UserBubble key={msg.id} text={msg.text} onOpenLink={onOpenExternal} />
                 ))}
 
-              {isWaiting && decision && (
+              {isWaiting && decision && (!hasInlineDecision || Boolean(matchingApproval)) && (
                 <div
                   data-testid="thread-waiting-callout"
                   className="flex flex-col gap-3 rounded-[var(--eh-radius-card)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)]/55 p-4"

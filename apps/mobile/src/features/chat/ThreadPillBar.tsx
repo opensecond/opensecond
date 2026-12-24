@@ -6,6 +6,7 @@ import { CircularProgressRing } from "@/features/tasks/CircularProgressRing";
 import { resolveThreadPhase, ringState, type ThreadPhase } from "@/features/tasks/threadState";
 import { MOTION, useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
+import { formatWaitingSince } from "./decisionCards";
 import type { ThreadPillSummary } from "./threadSecondScreen";
 
 export interface ThreadPillBarProps {
@@ -17,9 +18,14 @@ export interface ThreadPillBarProps {
   onHeightChange?: (height: number) => void;
 }
 
-function phasePalette(phase: ThreadPhase, dark: boolean) {
+function phasePalette(phase: ThreadPhase, dark: boolean): { bg: string; ink: string; dot: string; border?: string } | null {
   if (phase.kind === "waiting") {
-    return { bg: dark ? "rgba(255,184,77,0.12)" : "#FFF6E4", ink: dark ? "#FFD085" : "#8A5200", dot: "#FFB84D" };
+    return {
+      bg: dark ? "rgba(255,184,77,0.14)" : "#FFF6E4",
+      ink: dark ? "#FFD085" : "#8A5200",
+      dot: "#FFB84D",
+      border: dark ? "rgba(255,184,77,0.36)" : "rgba(224,148,30,0.40)",
+    };
   }
   if (phase.kind === "blocked") {
     return { bg: dark ? "rgba(245,142,126,0.13)" : "#FFF1EE", ink: dark ? "#F8B4A8" : "#8F2F24", dot: dark ? "#F58E7E" : "#C4382A" };
@@ -64,7 +70,8 @@ export function ThreadPillBar({
   const tone = phasePalette(phase, scheme === "dark");
   const statusColor =
     tone?.dot ?? (summary.state === "done" ? colors.done : summary.state === "failed" ? colors.danger : colors.textTertiary);
-  const pillLabel = tone ? phase.label : summary.label;
+  const pillLabel = phase.kind === "waiting" ? "Needs you" : tone ? phase.label : summary.label;
+  const waitingSinceLabel = phase.kind === "waiting" ? formatWaitingSince(summary.waitingSince) : null;
   const r = 4.5;
   const circ = 2 * Math.PI * r;
   const progress = phase.progress ?? 0.5;
@@ -94,9 +101,12 @@ export function ThreadPillBar({
         <Animated.View
           testID="thread-status-pill"
           accessible
-          accessibilityLabel={`Status: ${pillLabel}`}
+          accessibilityLabel={waitingSinceLabel ? `Status: ${pillLabel} · ${waitingSinceLabel}` : `Status: ${pillLabel}`}
           layout={reduced ? undefined : LinearTransition.duration(MOTION.base)}
-          style={[...pillBase, tone && { backgroundColor: tone.bg, borderColor: "transparent", height: 26 }]}
+          style={[
+            ...pillBase,
+            tone && { backgroundColor: tone.bg, borderColor: tone.border ?? "transparent", borderWidth: tone.border ? 1 : 0, height: 26 },
+          ]}
         >
           {phase.kind === "ci" ? (
             <Svg width={12} height={12} viewBox="0 0 12 12">
@@ -124,6 +134,11 @@ export function ThreadPillBar({
           <Text variant="caption" weight="600" style={{ color: tone?.ink ?? colors.text }}>
             {pillLabel}
           </Text>
+          {waitingSinceLabel ? (
+            <Text variant="caption" weight="500" style={{ color: colors.textSecondary }}>
+              {`· ${waitingSinceLabel}`}
+            </Text>
+          ) : null}
         </Animated.View>
 
         {onOpenAssignee ? (

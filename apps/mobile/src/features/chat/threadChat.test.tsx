@@ -15,6 +15,7 @@ const shown = vi.hoisted(() => ({
   mirror: { pendingByRoom: {} as Record<number, unknown>, pendingClientIdByRoom: {} as Record<number, string | undefined> },
   retryItem: vi.fn(),
   activeServerId: "machine:test" as string | null,
+  chat: [] as unknown[],
 }));
 
 /** A piece of the room that isn't under test: it only notes that it was drawn, and with what. */
@@ -25,6 +26,11 @@ function piece(name: string) {
   };
 }
 
+vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => undefined) }));
+vi.mock("expo-haptics", () => ({
+  impactAsync: vi.fn(async () => undefined),
+  ImpactFeedbackStyle: { Light: "Light" },
+}));
 vi.mock("react-native", () => ({
   Alert: { alert: vi.fn() },
   StyleSheet: { create: <T,>(s: T) => s },
@@ -70,7 +76,7 @@ vi.mock("@/state/hooks", async () => {
   return {
     useActiveAgentIds: () => new Set<string>(),
     useLiveTurns: () => [],
-    useChat: holding({ chats: { 40: [] }, complete: {} }),
+    useChat: (select: (s: unknown) => unknown) => select({ chats: { 40: shown.chat }, complete: {} }),
     useConnection: () => null,
     useFallback: holding({ using: "primary" }),
     useLite: holding({ mobileFirstMode: false, sending: false }),
@@ -113,6 +119,7 @@ vi.mock("@/state/queries", () => {
   };
 });
 vi.mock("@/services", () => ({
+  actionsStore: { getState: () => ({ decide: vi.fn() }) },
   api: {},
   chatStore: {},
   draftStore: {
@@ -291,10 +298,11 @@ describe("an open thread's conversation", () => {
   });
 
   it("dots the menu, shows inline decision card, and labels its row while waiting on your answer", () => {
+    shown.chat = [];
     const { pieces } = open({ asks: true });
     expect(topBar().right.waiting).toBe(true);
     expect(topBar().menu[0]!.label).toBe("Plan & progress · waits on you");
-    // Decision card mounts when issue carries a decision.
+    // Decision card mounts as fallback when issue carries a decision with no inline bubble card.
     shown.state = {
       room: 40,
       thread,
@@ -312,6 +320,28 @@ describe("an open thread's conversation", () => {
     );
     expect(html2).toContain('data-piece="ThreadDecisionInline"');
     expect(pieces).toContain("ThreadPillBar");
+
+    // When an open ask-linked DecisionCardBlock is already inline in chat, the floating overlay is suppressed.
+    shown.chat = [
+      {
+        id: 77,
+        mine: false,
+        text: "Ship?",
+        time: "now",
+        at: "2026-11-05T11:24:00Z",
+        blocks: [{ kind: "decision", payload: { askId: 77, taskId: 12, question: "Ship?", options: ["Yes", "No"], state: "open" } }],
+      },
+    ];
+    const htmlInline = renderToStaticMarkup(
+      <ChatScreen
+        {...({
+          route: { params: { room: 40 } },
+          navigation: { navigate, goBack, setOptions: vi.fn(), setParams: vi.fn() },
+        } as unknown as Parameters<typeof ChatScreen>[0])}
+      />,
+    );
+    expect(htmlInline).not.toContain('data-piece="ThreadDecisionInline"');
+    shown.chat = [];
   });
 
   it("keeps Stop in the message box while the thread's turn runs", () => {

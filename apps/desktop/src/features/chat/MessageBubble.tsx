@@ -617,7 +617,13 @@ export function MessageBubble({
             ) : null}
             {message.blocks?.length ? (
               <Suspense fallback={null}>
-                <LazyMessageBlocks blocks={message.blocks} roomId={roomId ?? 1} onNavigate={onNavigate} onOpenExternal={onOpenExternal} />
+                <LazyMessageBlocks
+                  blocks={message.blocks}
+                  roomId={roomId ?? 1}
+                  messageText={message.text}
+                  onNavigate={onNavigate}
+                  onOpenExternal={onOpenExternal}
+                />
               </Suspense>
             ) : null}
             {onQuickReply && message.suggestedReplies?.length ? (

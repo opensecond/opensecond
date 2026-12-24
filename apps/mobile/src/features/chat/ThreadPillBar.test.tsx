@@ -127,7 +127,8 @@ describe("ThreadPillBar", () => {
 
     expect(renderLabel(base)).toContain("In CI · 5/7");
     expect(renderLabel({ ...base, label: "Merging branch" })).toContain("Merging…");
-    expect(renderLabel({ ...base, state: "waiting", label: "Needs you" })).toContain("Waiting for you");
+    expect(renderLabel({ ...base, state: "waiting", label: "Needs you" })).toContain("Needs you");
+    expect(renderLabel({ ...base, state: "waiting", label: "Needs you", waitingSince: "2026-11-05T11:24:00Z" })).toContain("since Nov 5");
     expect(renderLabel({ ...base, label: "Blocked on Seattle deploy" })).toContain("Blocked");
   });
 

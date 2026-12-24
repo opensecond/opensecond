@@ -252,10 +252,16 @@ async fn runner_streams_live_steps_questions_and_attributes_assistant_prompts() 
         .find(|m| m.text.contains("Use option A or B?"))
         .expect("runner question mirrored inline");
     assert!(
+        !q_msg.text.contains("- Option A") && !q_msg.text.contains("- Option B"),
+        "runner question text must not copy options into markdown: {}",
+        q_msg.text
+    );
+    assert!(
         q_msg.blocks.iter().any(|b| matches!(
             b,
             MessageBlock::Decision(card)
                 if card.session_id.as_deref() == Some("r-a101")
+                    && card.ask_id == Some(q_msg.id)
                     && card.options == vec!["Option A", "Option B"]
         )),
         "{:?}",
@@ -583,4 +589,308 @@ async fn thread_mcp_contract_mirrors_checkpoints_asks_and_anchors_to_channel() {
 
     // Verify LiveHub idle after stop + done.
     assert!(app.state.live().now(RoomId::new(thread_id)).is_none());
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies re-check in-place update, live ask hydration, and no-copy option rules end-to-end"
+)]
+async fn thread_ask_recheck_updates_in_place_and_answering_hydrates_decision_card() {
+    use opensecond_api::chat::{ChatPage, DecisionCardState};
+
+    let app = thread_app(None, false).await;
+    let owner = app.sign_in().await;
+    let channel = create_room(&app, "Docs").await;
+
+    let opened = room_rpc(
+        &app,
+        channel.id,
+        None,
+        None,
+        "thread_open",
+        json!({
+            "title": "Search vendor decision",
+            "brief": "Compare two search vendors."
+        }),
+    )
+    .await;
+    assert_ne!(opened.is_error, Some(true), "{opened:?}");
+    let open_json: Value = serde_json::from_str(text(&opened)).unwrap();
+    let handle = open_json["handle"].as_str().unwrap().to_owned();
+    let thread_id = open_json["thread_id"].as_i64().unwrap();
+    let task_id = TaskId::new(open_json["task_id"].as_i64().unwrap());
+
+    let asked = room_rpc(
+        &app,
+        channel.id,
+        None,
+        None,
+        "thread_ask",
+        json!({
+            "thread": handle,
+            "action": "Pick search vendor",
+            "question": "Benchmarked both on 120k docs — here is the tradeoff:",
+            "context": "Before next week beta",
+            "kind": "choose",
+            "options": [
+                {
+                    "label": "Pick A",
+                    "title": "Option A · Managed Search",
+                    "summary": "$180/mo · zero ops · 34ms p95",
+                    "pick": true,
+                    "why": "Ready today"
+                },
+                {
+                    "label": "Pick B",
+                    "title": "Option B · Self-hosted index",
+                    "summary": "$45/mo · ~1 day setup"
+                }
+            ]
+        }),
+    )
+    .await;
+    assert_ne!(asked.is_error, Some(true), "{asked:?}");
+
+    let before_state: State = app
+        .call(
+            Call::get(paths::STATE)
+                .query(&format!("room={thread_id}"))
+                .token(&owner),
+        )
+        .await
+        .read_as();
+    let before_count = before_state.chat.len();
+    let ask_msg = before_state
+        .chat
+        .iter()
+        .find(|m| {
+            m.blocks
+                .iter()
+                .any(|b| matches!(b, MessageBlock::Decision(_)))
+        })
+        .expect("ask message carries decision block");
+    assert!(
+        !ask_msg.text.contains("Option A · Managed Search") && !ask_msg.text.contains("- Pick A"),
+        "options must not be serialized into plain message text: {}",
+        ask_msg.text
+    );
+    let first_card = ask_msg
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            MessageBlock::Decision(card) => Some(card.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(first_card.ask_id, Some(ask_msg.id));
+    assert_eq!(first_card.state, Some(DecisionCardState::Open));
+    assert_eq!(first_card.choices.as_ref().map(Vec::len), Some(2));
+    assert_eq!(first_card.context.as_deref(), Some("Before next week beta"));
+    let first_asked = first_card.asked.clone().expect("asked timestamp set");
+    let first_checked = first_card.checked.clone().expect("checked timestamp set");
+
+    // Re-checking with same=true must update checked timestamp in place without adding a message.
+    app.advance_minutes(5);
+    let rechecked = room_rpc(
+        &app,
+        channel.id,
+        None,
+        None,
+        "thread_ask",
+        json!({
+            "thread": handle,
+            "action": "Pick search vendor",
+            "question": "Benchmarked both on 120k docs — here is the tradeoff:",
+            "options": ["Pick A", "Pick B"],
+            "same": true
+        }),
+    )
+    .await;
+    assert_ne!(rechecked.is_error, Some(true), "{rechecked:?}");
+
+    let after_recheck: State = app
+        .call(
+            Call::get(paths::STATE)
+                .query(&format!("room={thread_id}"))
+                .token(&owner),
+        )
+        .await
+        .read_as();
+    assert_eq!(
+        after_recheck.chat.len(),
+        before_count,
+        "re-check must not insert a Re-checked bubble"
+    );
+    assert!(
+        after_recheck
+            .chat
+            .iter()
+            .all(|m| !m.text.starts_with("Re-checked")),
+        "no Re-checked text should be stored: {:?}",
+        after_recheck.chat
+    );
+    let rechecked_card = after_recheck
+        .chat
+        .iter()
+        .find(|m| m.id == ask_msg.id)
+        .unwrap()
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            MessageBlock::Decision(card) => Some(card.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(rechecked_card.ask_id, Some(ask_msg.id));
+    assert_eq!(rechecked_card.asked.as_ref(), Some(&first_asked));
+    assert_ne!(rechecked_card.checked.as_ref(), Some(&first_checked));
+    assert_eq!(rechecked_card.choices.as_ref().map(Vec::len), Some(2));
+    assert_eq!(rechecked_card.state, Some(DecisionCardState::Open));
+
+    // Modifying question/brief with same=true must allocate a new ask_id and resolve the old card.
+    app.advance_minutes(5);
+    let replaced = room_rpc(
+        &app,
+        channel.id,
+        None,
+        None,
+        "thread_ask",
+        json!({
+            "thread": handle,
+            "action": "Pick search vendor",
+            "question": "Updated scope: pick search vendor for 500k docs?",
+            "options": ["Pick A", "Pick B"],
+            "same": true
+        }),
+    )
+    .await;
+    assert_ne!(replaced.is_error, Some(true), "{replaced:?}");
+    let after_replace: State = app
+        .call(
+            Call::get(paths::STATE)
+                .query(&format!("room={thread_id}"))
+                .token(&owner),
+        )
+        .await
+        .read_as();
+    let old_card = after_replace
+        .chat
+        .iter()
+        .find(|m| m.id == ask_msg.id)
+        .unwrap()
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            MessageBlock::Decision(card) => Some(card.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(old_card.state, Some(DecisionCardState::Resolved));
+    let new_ask_msg = after_replace
+        .chat
+        .iter()
+        .find(|m| {
+            m.id != ask_msg.id
+                && m.blocks
+                    .iter()
+                    .any(|b| matches!(b, MessageBlock::Decision(_)))
+        })
+        .expect("modified ask with same=true allocates a new decision message");
+    let new_card = new_ask_msg
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            MessageBlock::Decision(card) => Some(card.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(new_card.ask_id, Some(new_ask_msg.id));
+    assert_ne!(new_card.ask_id, Some(ask_msg.id));
+    assert_eq!(new_card.state, Some(DecisionCardState::Open));
+    let ask_msg = new_ask_msg;
+
+    // Answering via PATCH /api/threads/{id}/work clears the open ask and hydrates state=answered.
+    app.advance_minutes(5);
+    let answered = app
+        .call(
+            Call::patch(&format!("/api/threads/{thread_id}/work"))
+                .token(&owner)
+                .json(&json!({ "decideChoice": "Pick A" })),
+        )
+        .await;
+    assert_eq!(answered.status, 200, "{}", answered.text);
+    let detail_json: Value = serde_json::from_str(&answered.text).unwrap();
+    assert!(
+        detail_json["work"]["decision"].is_null(),
+        "open decision must be cleared on answer: {detail_json}"
+    );
+    let thread_card = detail_json["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"].as_i64() == Some(ask_msg.id.get()))
+        .unwrap()["blocks"][0]["payload"]
+        .clone();
+    assert_eq!(thread_card["state"], "answered");
+    assert_eq!(thread_card["answeredChoice"], "Pick A");
+    assert!(thread_card["answeredAt"].is_string());
+
+    let after_state: State = app
+        .call(
+            Call::get(paths::STATE)
+                .query(&format!("room={thread_id}"))
+                .token(&owner),
+        )
+        .await
+        .read_as();
+    let state_card = after_state
+        .chat
+        .iter()
+        .find(|m| m.id == ask_msg.id)
+        .unwrap()
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            MessageBlock::Decision(card) => Some(card.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(state_card.state, Some(DecisionCardState::Answered));
+    assert_eq!(state_card.answered_choice.as_deref(), Some("Pick A"));
+    assert!(state_card.answered_at.is_some());
+
+    let history_page: ChatPage = app
+        .call(
+            Call::get("/api/history")
+                .query(&format!("room={thread_id}"))
+                .token(&owner),
+        )
+        .await
+        .read_as();
+    let history_card = history_page
+        .chat
+        .iter()
+        .find(|m| m.id == ask_msg.id)
+        .unwrap()
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            MessageBlock::Decision(card) => Some(card.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(history_card.state, Some(DecisionCardState::Answered));
+    assert_eq!(history_card.answered_choice.as_deref(), Some("Pick A"));
+    assert_eq!(
+        app.state
+            .tasks()
+            .detail(task_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .task
+            .decision,
+        None
+    );
 }

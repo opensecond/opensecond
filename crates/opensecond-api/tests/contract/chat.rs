@@ -162,13 +162,42 @@ fn sample_account_picker_block() -> opensecond_api::connections::AccountPickerBl
 }
 
 fn sample_decision_block() -> opensecond_api::chat::DecisionCardBlock {
+    use opensecond_api::chat::DecisionCardState;
+    use opensecond_api::choices::{Choice, ChoiceField};
+    use opensecond_api::time::Timestamp;
+
     opensecond_api::chat::DecisionCardBlock {
+        ask_id: Some(MessageId::new(99)),
         task_id: Some(TaskId::new(12)),
         thread_id: Some(RoomId::new(34)),
         session_id: Some("r-1a2b3c4d".to_owned()),
         action: Some("Approve migration".to_owned()),
         question: "Should we proceed with rollout?".to_owned(),
         options: vec!["Proceed".to_owned(), "Hold".to_owned()],
+        choices: Some(vec![
+            Choice {
+                label: "Proceed".to_owned(),
+                title: Some("Option A · Proceed".to_owned()),
+                summary: Some("Zero downtime".to_owned()),
+                why: Some("Keeps schedule on track".to_owned()),
+                fields: Some(vec![ChoiceField {
+                    key: "Risk".to_owned(),
+                    value: "Low".to_owned(),
+                }]),
+                ..Choice::default()
+            },
+            Choice {
+                label: "Hold".to_owned(),
+                title: Some("Option B · Hold".to_owned()),
+                summary: Some("Wait for next window".to_owned()),
+                ..Choice::default()
+            },
+        ]),
+        notes: Some(vec![
+            "Starts rollout immediately".to_owned(),
+            "Keeps current release".to_owned(),
+        ]),
+        context: Some("Window opens today".to_owned()),
         brief: Some(vec!["Zero schema breakage".to_owned()]),
         recommend: Some(0),
         draft: None,
@@ -176,6 +205,11 @@ fn sample_decision_block() -> opensecond_api::chat::DecisionCardBlock {
         kind: Some(opensecond_api::tasks::AskKind::Approve),
         multi_select: false,
         urgency: None,
+        asked: Some(Timestamp::new("2026-12-17T09:00:00.000Z")),
+        checked: Some(Timestamp::new("2026-12-17T10:00:00.000Z")),
+        state: Some(DecisionCardState::Open),
+        answered_choice: None,
+        answered_at: None,
     }
 }
 
@@ -341,4 +375,43 @@ fn chat_message_blocks_round_trip_all_variants_and_unknown_fallback() {
     let encoded = serde_json::to_value(&msg_with_blocks).unwrap();
     assert_eq!(encoded["blocks"].as_array().unwrap().len(), 11);
     assert_eq!(from_value::<ChatMessage>(encoded), msg_with_blocks);
+}
+
+#[test]
+fn decision_card_block_round_trips_ask_link_fields_and_accepts_legacy_payload() {
+    use opensecond_api::chat::{DecisionCardBlock, DecisionCardState};
+    use opensecond_api::time::Timestamp;
+    use serde_json::json;
+
+    let mut full = sample_decision_block();
+    full.state = Some(DecisionCardState::Answered);
+    full.answered_choice = Some("Proceed".to_owned());
+    full.answered_at = Some(Timestamp::new("2026-12-17T10:30:00.000Z"));
+    let encoded = serde_json::to_value(&full).unwrap();
+    assert_eq!(encoded["askId"], 99);
+    assert_eq!(encoded["choices"].as_array().unwrap().len(), 2);
+    assert_eq!(encoded["notes"].as_array().unwrap().len(), 2);
+    assert_eq!(encoded["context"], "Window opens today");
+    assert_eq!(encoded["asked"], "2026-12-17T09:00:00.000Z");
+    assert_eq!(encoded["checked"], "2026-12-17T10:00:00.000Z");
+    assert_eq!(encoded["state"], "answered");
+    assert_eq!(encoded["answeredChoice"], "Proceed");
+    assert_eq!(encoded["answeredAt"], "2026-12-17T10:30:00.000Z");
+    assert_eq!(from_value::<DecisionCardBlock>(encoded), full);
+
+    let legacy: DecisionCardBlock = from_value(json!({
+        "taskId": 12,
+        "threadId": 34,
+        "question": "Continue?",
+        "options": ["Yes", "No"]
+    }));
+    assert_eq!(legacy.ask_id, None);
+    assert_eq!(legacy.choices, None);
+    assert_eq!(legacy.notes, None);
+    assert_eq!(legacy.context, None);
+    assert_eq!(legacy.asked, None);
+    assert_eq!(legacy.checked, None);
+    assert_eq!(legacy.state, None);
+    assert_eq!(legacy.answered_choice, None);
+    assert_eq!(legacy.answered_at, None);
 }

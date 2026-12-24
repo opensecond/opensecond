@@ -5,6 +5,7 @@ import type {
   AnchorThread,
   ChatFile,
   ChatQuote,
+  DecisionCardBlock,
   DelegationGroupBlock,
   MessageBlock,
   MessageRef,
@@ -23,6 +24,7 @@ import { userBubbleSurface } from "./agentSurfaces";
 import { chatInk } from "./chatCard";
 import { assistantSurfaceStyle, bubbleRadii, warmAssistantSurface, warmUserBubble } from "./chatSurface";
 import { DelegationGroupCard } from "./DelegationGroupCard";
+import { InlineDecisionCard } from "./InlineDecisionCard";
 import { QuoteView } from "./QuoteView";
 import { messageQuotesOf } from "./quoteSelection";
 import { RefChips } from "./RefChips";
@@ -234,6 +236,7 @@ export interface AssistantBubbleProps extends BubbleProps {
   blocks?: readonly MessageBlock[] | null;
   agents?: readonly AgentRow[];
   onCancelDelegation?: (parentThreadId: number) => void | Promise<void>;
+  onPickDecision?: (block: DecisionCardBlock, choice: string) => Promise<void> | void;
   /** Who `@mention`ed the Agent this reply answers ("you"), for its `replying to @…` line. */
   replyingTo?: string | null;
   /** True right after this reply finishes handing off so the character settles with happy `^ ^` eyes. */
@@ -287,6 +290,7 @@ export const AssistantBubble = memo(function AssistantBubble({
   blocks,
   agents,
   onCancelDelegation,
+  onPickDecision,
   replyingTo,
   justArrived = false,
 }: AssistantBubbleProps) {
@@ -307,7 +311,14 @@ export const AssistantBubble = memo(function AssistantBubble({
   const quoteItems = useMemo(() => messageQuotesOf({ reply, quotes }), [reply, quotes]);
   const cacheKey = buildMarkdownCacheKey(messageId, updatedAt ?? at);
   const parsedBlocks = useMemo(() => (words ? getCachedBlocks(text, cacheKey, { split: true }) : EMPTY_BLOCKS), [words, text, cacheKey]);
-  const rich = useMemo(() => parsedBlocks.some((block) => block.kind !== "para"), [parsedBlocks]);
+  const decisionBlocks = useMemo(
+    () => (blocks ?? []).filter((b): b is Extract<MessageBlock, { kind: "decision" }> => b.kind === "decision"),
+    [blocks],
+  );
+  const rich = useMemo(
+    () => parsedBlocks.some((block) => block.kind !== "para") || decisionBlocks.length > 0,
+    [parsedBlocks, decisionBlocks.length],
+  );
   const hasTrace = messageId !== undefined && trace !== null && trace !== undefined && trace.steps > 0;
   const badgeColor = rollup ? rollupToneColor(rollup.trigger, colors) : colors.accent;
   const attachmentOnly = !words && quoteItems.length === 0 && files && files.length > 0;
@@ -373,7 +384,7 @@ export const AssistantBubble = memo(function AssistantBubble({
           <Attachments files={files} />
         ))}
       {quoteItems.length > 0 && <BubbleQuotesStrip quotes={quoteItems} onBubble={false} onQuote={onQuote} />}
-      {words && (
+      {(words || decisionBlocks.length > 0) && (
         <Pressable
           testID="assistant-bubble"
           onLongPress={onMenu}
@@ -381,17 +392,33 @@ export const AssistantBubble = memo(function AssistantBubble({
           accessibilityHint={onMenu ? "Long press to pin, reply or copy" : undefined}
           style={surface.surface}
         >
-          <Markdown
-            text={text}
-            blocks={parsedBlocks}
-            variant="chat"
-            split
-            taskRefs
-            mentions={mentions}
-            onMentionPress={onMentionPress}
-            onLink={onLink}
-            image={inlineImage}
-          />
+          {words ? (
+            <Markdown
+              text={text}
+              blocks={parsedBlocks}
+              variant="chat"
+              split
+              taskRefs
+              mentions={mentions}
+              onMentionPress={onMentionPress}
+              onLink={onLink}
+              image={inlineImage}
+            />
+          ) : null}
+          {decisionBlocks.map((block, idx) => {
+            const payload = block.payload as DecisionCardBlock;
+            const liveTaskStatus = payload.taskId != null ? taskStatus(payload.taskId) : undefined;
+            const resolvedFallback = payload.state == null && liveTaskStatus != null && liveTaskStatus !== "waiting";
+            return (
+              <InlineDecisionCard
+                key={`${block.kind}-${payload.askId ?? idx}`}
+                block={payload}
+                messageText={text}
+                resolvedFallback={resolvedFallback}
+                onPick={onPickDecision}
+              />
+            );
+          })}
         </Pressable>
       )}
       {hasTrace ? <TraceRow messageId={messageId} summary={trace} workedMs={workedMs} /> : null}

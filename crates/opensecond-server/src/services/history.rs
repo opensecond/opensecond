@@ -9,7 +9,7 @@ use opensecond_core::message::HistoryQuery;
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{
     DbError, MessageBlockStore, MessageProposalStore, MessageRefStore, MessageTraceStore,
-    SnapshotStore, SuggestedReplyStore,
+    SnapshotStore, SuggestedReplyStore, TaskStore,
 };
 
 use crate::services::chat::chat_lines;
@@ -25,6 +25,7 @@ pub struct HistoryService {
     proposals: Option<MessageProposalStore>,
     suggested_replies: Option<SuggestedReplyStore>,
     blocks: Option<MessageBlockStore>,
+    tasks: Option<TaskStore>,
     task_threads: Arc<OnceLock<TaskThreadService>>,
 }
 
@@ -40,6 +41,7 @@ impl HistoryService {
             proposals: None,
             suggested_replies: None,
             blocks: None,
+            tasks: None,
             task_threads: Arc::default(),
         }
     }
@@ -74,6 +76,13 @@ impl HistoryService {
     #[must_use]
     pub fn with_blocks(mut self, blocks: MessageBlockStore) -> Self {
         self.blocks = Some(blocks);
+        self
+    }
+
+    /// The same service, hydrating ask-linked `DecisionCardBlock` entries from `tasks`.
+    #[must_use]
+    pub fn with_tasks(mut self, tasks: TaskStore) -> Self {
+        self.tasks = Some(tasks);
         self
     }
 
@@ -152,6 +161,9 @@ impl HistoryService {
         crate::services::proposals::apply(proposals_map, &mut chat);
         crate::services::suggested_replies::apply(replies_map, &mut chat);
         crate::services::message_blocks::apply(blocks_map, &mut chat);
+        if let Some(tasks) = &self.tasks {
+            crate::services::message_blocks::hydrate_decisions(tasks, &mut chat).await?;
+        }
         if let Some(tt) = self.task_threads.get() {
             tt.fill_anchors(&mut chat, &[]).await?;
         }

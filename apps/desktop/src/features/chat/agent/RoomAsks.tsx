@@ -8,6 +8,7 @@ import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { approvalNeedsFullReview, roomApprovals, roomQuestions, type RoomQuestion } from "./agentSurfaces.ts";
 import { NeedsYouCard, QuestionCard, ResolvedRow } from "./HumanLoopCards.tsx";
+import { inlineDecisionTaskIds } from "../decisionCards.ts";
 
 type Resolution = { key: string; outcome: "approved" | "rejected" | "answered"; label: string };
 type PendingUndo = { key: string; label: string; remainingSec: number; commit: () => void };
@@ -43,6 +44,8 @@ export function RoomAsks({ roomId, onPrefill }: RoomAsksProps) {
       latest.blocks?.some((b) => b.kind === "account_picker" && !(b.payload as AccountPickerBlock).resolvedConnectionId),
     );
   });
+  const roomMsgs = useWorkspace((s) => s.roomMessages[roomId]);
+  const inlineTaskIds = useMemo(() => inlineDecisionTaskIds(roomMsgs), [roomMsgs]);
 
   const [done, setDone] = useState<Record<string, true>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -65,8 +68,8 @@ export function RoomAsks({ roomId, onPrefill }: RoomAsksProps) {
     [approvals, agents, roomId, mainRoomId, done],
   );
   const questions = useMemo(
-    () => roomQuestions(working, rooms, roomId, mainRoomId).filter((q) => !done[`q${q.id}`]),
-    [working, rooms, roomId, mainRoomId, done],
+    () => roomQuestions(working, rooms, roomId, mainRoomId).filter((q) => !done[`q${q.id}`] && !inlineTaskIds.has(q.taskId)),
+    [working, rooms, roomId, mainRoomId, done, inlineTaskIds],
   );
 
   const settle = useCallback((key: string, outcome: Resolution["outcome"], label: string) => {

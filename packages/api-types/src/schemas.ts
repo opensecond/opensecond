@@ -269,6 +269,7 @@ export type Day = components["schemas"]["Day"];
 export type DecidedVia = components["schemas"]["DecidedVia"];
 export type Decision = components["schemas"]["Decision"];
 export type DecisionCardBlock = components["schemas"]["DecisionCardBlock"];
+export type DecisionCardState = components["schemas"]["DecisionCardState"];
 export type DecisionRequest = components["schemas"]["DecisionRequest"];
 export type DelegateChildSpec = components["schemas"]["DelegateChildSpec"];
 export type DelegateThreadRequest = components["schemas"]["DelegateThreadRequest"];
