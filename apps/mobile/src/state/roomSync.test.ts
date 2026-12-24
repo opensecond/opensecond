@@ -112,7 +112,29 @@ describe("createRoomSyncStore", () => {
     expect(store.getState().roomReconnectSeq[4]).toBe(1);
     expect(store.getState().revealNewestSeq[4]).toBe(1);
     store.getState().reset();
-    expect(store.getState()).toMatchObject({ ssePaused: false, reconnectSeq: 0, roomReconnectSeq: {}, revealNewestSeq: {} });
+    expect(store.getState()).toMatchObject({
+      ssePaused: false,
+      reconnectSeq: 0,
+      roomReconnectSeq: {},
+      revealNewestSeq: {},
+      jumpTargetByRoom: {},
+    });
+  });
+
+  it("queues jump-to-message requests with monotonic seq per room and clears only matching seq", () => {
+    const store = createRoomSyncStore();
+    store.getState().requestJumpToMessage(4, 101);
+    expect(store.getState().jumpTargetByRoom[4]).toEqual({ id: 101, seq: 1 });
+
+    store.getState().requestJumpToMessage(4, 202);
+    expect(store.getState().jumpTargetByRoom[4]).toEqual({ id: 202, seq: 2 });
+
+    // Stale seq must not clear a newer jump request.
+    store.getState().clearJumpToMessage(4, 1);
+    expect(store.getState().jumpTargetByRoom[4]).toEqual({ id: 202, seq: 2 });
+
+    store.getState().clearJumpToMessage(4, 2);
+    expect(store.getState().jumpTargetByRoom[4]).toBeUndefined();
   });
 });
 

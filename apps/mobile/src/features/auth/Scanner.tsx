@@ -6,7 +6,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { linkErrorText, parsePairingLink, type PairingLink } from "@/connect/pairingLink";
 import { inBackground } from "@/log";
 import { useTheme } from "@/theme";
-import { FloatingTopBar, GlassCircle, Icon, Text, TitleCapsule, floatingTopInset } from "@/ui";
+import { FloatingTopBar, GlassCircle, Icon, LeftEdgeSwipeBack, Text, TitleCapsule, floatingTopInset } from "@/ui";
 import { GlassButton, InkPill, OutlinePill, PageLightSwitch, warmSurfaces } from "./WarmParts";
 
 /**
@@ -15,7 +15,7 @@ import { GlassButton, InkPill, OutlinePill, PageLightSwitch, warmSurfaces } from
  */
 export function Scanner({ visible, onLink, onClose }: { visible: boolean; onLink: (link: PairingLink) => void; onClose: () => void }) {
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       {visible ? <ScannerBody onLink={onLink} onClose={onClose} /> : null}
     </Modal>
   );
@@ -60,104 +60,106 @@ function ScannerBody({ onLink, onClose }: { onLink: (link: PairingLink) => void;
   const granted = permission?.granted === true;
   const top = floatingTopInset(insets.top, warm.circle);
   return (
-    <View testID="scanner" style={[styles.fill, { backgroundColor: surfaces.paper }]}>
-      <ScrollView contentContainerStyle={{ paddingTop: top + 6, paddingHorizontal: 24, paddingBottom: insets.bottom + 110 }}>
-        <View
-          testID="scanner-viewport"
-          style={[
-            styles.viewport,
-            { borderColor: surfaces.hairline, backgroundColor: granted ? "#1C1917" : surfaces.sand, shadowColor: warm.glassShadow },
-          ]}
-        >
-          {granted ? (
-            <>
-              <CameraView
-                style={StyleSheet.absoluteFill}
-                facing="back"
-                barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-                onBarcodeScanned={scanned}
-              />
-              {brackets.map(({ key, ...place }) => (
-                <View key={key} pointerEvents="none" style={[styles.bracket, { borderColor: warm.sun }, place]} />
-              ))}
-              <View pointerEvents="none" style={styles.scanLine}>
-                <Svg width="100%" height="100%">
-                  <Defs>
-                    <LinearGradient id="scan-line" x1="0" y1="0" x2="1" y2="0">
-                      <Stop offset="0" stopColor={warm.sun} stopOpacity={0} />
-                      <Stop offset="0.5" stopColor={warm.sun} stopOpacity={1} />
-                      <Stop offset="1" stopColor={warm.sun} stopOpacity={0} />
-                    </LinearGradient>
-                  </Defs>
-                  <Rect width="100%" height="100%" fill="url(#scan-line)" />
-                </Svg>
-              </View>
-              <View pointerEvents="none" style={styles.steady} accessibilityLiveRegion="polite">
-                <View style={[styles.dot, { backgroundColor: warm.sun }]} />
-                <Text style={styles.steadyText}>Hold steady · reading code</Text>
-              </View>
-            </>
-          ) : (
-            <View style={styles.ask}>
-              <Icon name="qr-code-outline" size={44} color={colors.text} weight="duotone" />
-              <Text align="center" style={[styles.askText, { color: colors.text }]}>
-                OpenSecond uses the camera only to read the pairing QR code. Nothing is recorded.
-              </Text>
-              {permission === null || permission.canAskAgain ? (
-                <InkPill
-                  testID="scanner-allow"
-                  label="Allow the camera"
-                  height={46}
-                  onPress={() => inBackground(ask(), "Scanner: ask for the camera")}
+    <LeftEdgeSwipeBack enabled onBack={onClose} scrim>
+      <View testID="scanner" style={[styles.fill, { backgroundColor: surfaces.paper }]}>
+        <ScrollView contentContainerStyle={{ paddingTop: top + 6, paddingHorizontal: 24, paddingBottom: insets.bottom + 110 }}>
+          <View
+            testID="scanner-viewport"
+            style={[
+              styles.viewport,
+              { borderColor: surfaces.hairline, backgroundColor: granted ? "#1C1917" : surfaces.sand, shadowColor: warm.glassShadow },
+            ]}
+          >
+            {granted ? (
+              <>
+                <CameraView
+                  style={StyleSheet.absoluteFill}
+                  facing="back"
+                  barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+                  onBarcodeScanned={scanned}
                 />
-              ) : (
-                <>
-                  <Text align="center" style={[styles.askText, { color: colors.textSecondary }]}>
-                    The camera is off for OpenSecond. Turn it on in the system settings, or paste the link instead.
-                  </Text>
-                  <OutlinePill
-                    testID="scanner-settings"
-                    label="Open settings"
+                {brackets.map(({ key, ...place }) => (
+                  <View key={key} pointerEvents="none" style={[styles.bracket, { borderColor: warm.sun }, place]} />
+                ))}
+                <View pointerEvents="none" style={styles.scanLine}>
+                  <Svg width="100%" height="100%">
+                    <Defs>
+                      <LinearGradient id="scan-line" x1="0" y1="0" x2="1" y2="0">
+                        <Stop offset="0" stopColor={warm.sun} stopOpacity={0} />
+                        <Stop offset="0.5" stopColor={warm.sun} stopOpacity={1} />
+                        <Stop offset="1" stopColor={warm.sun} stopOpacity={0} />
+                      </LinearGradient>
+                    </Defs>
+                    <Rect width="100%" height="100%" fill="url(#scan-line)" />
+                  </Svg>
+                </View>
+                <View pointerEvents="none" style={styles.steady} accessibilityLiveRegion="polite">
+                  <View style={[styles.dot, { backgroundColor: warm.sun }]} />
+                  <Text style={styles.steadyText}>Hold steady · reading code</Text>
+                </View>
+              </>
+            ) : (
+              <View style={styles.ask}>
+                <Icon name="qr-code-outline" size={44} color={colors.text} weight="duotone" />
+                <Text align="center" style={[styles.askText, { color: colors.text }]}>
+                  OpenSecond uses the camera only to read the pairing QR code. Nothing is recorded.
+                </Text>
+                {permission === null || permission.canAskAgain ? (
+                  <InkPill
+                    testID="scanner-allow"
+                    label="Allow the camera"
                     height={46}
-                    onPress={() => inBackground(Linking.openSettings(), "Scanner: open settings")}
+                    onPress={() => inBackground(ask(), "Scanner: ask for the camera")}
                   />
-                </>
-              )}
-            </View>
-          )}
-        </View>
-        <View style={styles.words}>
-          <Text accessibilityRole="header" style={[styles.h2, { color: colors.text }]}>
-            Point at the code
-          </Text>
-          <Text style={[styles.how, { color: colors.textSecondary }]}>
-            On your computer, open OpenSecond and go to{" "}
-            <Text style={[styles.how, styles.bold, { color: colors.text }]}>Settings › Devices</Text>, then make a pairing code. A code
-            works once, for 10 minutes.
-          </Text>
-          {problem ? (
-            <Text variant="callout" tone="danger" align="center" accessibilityLiveRegion="polite" style={styles.problem}>
-              {problem}
+                ) : (
+                  <>
+                    <Text align="center" style={[styles.askText, { color: colors.textSecondary }]}>
+                      The camera is off for OpenSecond. Turn it on in the system settings, or paste the link instead.
+                    </Text>
+                    <OutlinePill
+                      testID="scanner-settings"
+                      label="Open settings"
+                      height={46}
+                      onPress={() => inBackground(Linking.openSettings(), "Scanner: open settings")}
+                    />
+                  </>
+                )}
+              </View>
+            )}
+          </View>
+          <View style={styles.words}>
+            <Text accessibilityRole="header" style={[styles.h2, { color: colors.text }]}>
+              Point at the code
             </Text>
-          ) : null}
+            <Text style={[styles.how, { color: colors.textSecondary }]}>
+              On your computer, open OpenSecond and go to{" "}
+              <Text style={[styles.how, styles.bold, { color: colors.text }]}>Settings › Devices</Text>, then make a pairing code. A code
+              works once, for 10 minutes.
+            </Text>
+            {problem ? (
+              <Text variant="callout" tone="danger" align="center" accessibilityLiveRegion="polite" style={styles.problem}>
+                {problem}
+              </Text>
+            ) : null}
+          </View>
+        </ScrollView>
+        <View pointerEvents="box-none" style={[styles.alt, { bottom: insets.bottom + 18 }]}>
+          <GlassButton
+            testID="scanner-type-instead"
+            label="Type address and code instead"
+            icon="options-outline"
+            height={48}
+            onPress={onClose}
+          />
         </View>
-      </ScrollView>
-      <View pointerEvents="box-none" style={[styles.alt, { bottom: insets.bottom + 18 }]}>
-        <GlassButton
-          testID="scanner-type-instead"
-          label="Type address and code instead"
-          icon="options-outline"
-          height={48}
-          onPress={onClose}
+        <FloatingTopBar
+          ground={surfaces.paper}
+          left={<GlassCircle testID="scanner-back" icon="chevron-back" label="Back" onPress={onClose} />}
+          center={<TitleCapsule title="Scan to pair" />}
+          right={<PageLightSwitch testID="scanner-light" />}
         />
       </View>
-      <FloatingTopBar
-        ground={surfaces.paper}
-        left={<GlassCircle testID="scanner-back" icon="chevron-back" label="Back" onPress={onClose} />}
-        center={<TitleCapsule title="Scan to pair" />}
-        right={<PageLightSwitch testID="scanner-light" />}
-      />
-    </View>
+    </LeftEdgeSwipeBack>
   );
 }
 

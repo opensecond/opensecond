@@ -23,6 +23,7 @@ interface ScreenProps {
 }
 
 const screens = new Map<string, ScreenProps>();
+let navigatorScreenOptions: Options | undefined;
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 // Every screen RootStack imports is stood in for by its name: the stack's own options are what is tested here. Its source
@@ -40,7 +41,10 @@ for (const [, names, path] of source("./RootStack.tsx").matchAll(/import \{ ([^}
 vi.doMock("react-native", () => ({ Platform: { OS: "ios" } }));
 vi.doMock("@react-navigation/native-stack", () => ({
   createNativeStackNavigator: () => ({
-    Navigator: ({ children }: { children: ReactNode }) => children,
+    Navigator: ({ children, screenOptions }: { children: ReactNode; screenOptions?: Options }) => {
+      navigatorScreenOptions = screenOptions;
+      return children;
+    },
     Screen: (props: ScreenProps) => {
       screens.set(props.name, props);
       return null;
@@ -70,7 +74,17 @@ const { getStateFromPath } = (await import(pathToFileURL(corePath).href)) as Pic
   "getStateFromPath"
 >;
 
-const { CHAT_SCREEN_OPTIONS, RootStack, linking } = await import("./RootStack");
+const {
+  BROWSER_SCREEN_OPTIONS,
+  CHAT_SCREEN_OPTIONS,
+  FILE_SCREEN_OPTIONS,
+  LIVE_SCREEN_OPTIONS,
+  MORE_SCREEN_OPTIONS,
+  THREADS_SCREEN_OPTIONS,
+  WAITING_SCREEN_OPTIONS,
+  RootStack,
+  linking,
+} = await import("./RootStack");
 renderToStaticMarkup(<RootStack />);
 
 const optionsOf = (screen: ScreenProps): Options =>
@@ -79,12 +93,16 @@ const modals = [...screens.values()].filter((s) => ["modal", "fullScreenModal"].
 const floats = (s: ScreenProps) => source(files.get(s.component.screen)!).includes("<FloatingTopBar");
 
 describe("the stack's modals", () => {
-  it.each(["Waiting", "AddServer", "Browser"])("%s floats its own bar and hides the stack's header from the start", (name) => {
-    expect(optionsOf(screens.get(name)!).headerShown).toBe(false);
+  it("never presents full-screen pages as fullScreenModal", () => {
+    expect(modals.some((s) => optionsOf(s).presentation === "fullScreenModal")).toBe(false);
+  });
+
+  it("AddServer floats its own bar and hides the stack's header from the start", () => {
+    expect(optionsOf(screens.get("AddServer")!).headerShown).toBe(false);
   });
 
   it("shows one bar on every modal: its own floating one, or else the stack's", () => {
-    expect(modals.length).toBeGreaterThan(10);
+    expect(modals.length).toBeGreaterThanOrEqual(9);
     const bars = modals.map((s) => [s.name, floats(s) ? "floating" : "none", optionsOf(s).headerShown === false ? "none" : "stack"]);
     for (const [name, own, stack] of bars)
       expect([own, stack], name).toEqual(own === "floating" ? ["floating", "none"] : ["none", "stack"]);
@@ -95,7 +113,11 @@ describe("the stack's modals", () => {
   });
 });
 
-describe("the Chat stack route", () => {
+describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
+  it("enables native swipe-back by default on RootStack", () => {
+    expect(navigatorScreenOptions?.gestureEnabled).toBe(true);
+  });
+
   it("mounts Chat directly on the root stack with left-edge swipe-back enabled and full-screen swipe off", () => {
     const chat = screens.get("Chat");
     expect(chat).toBeDefined();
@@ -110,7 +132,65 @@ describe("the Chat stack route", () => {
     });
   });
 
-  it("places Tabs beneath Chat when cold-launching from a chat deep link or notification", () => {
+  it.each([
+    "Chat",
+    "More",
+    "Threads",
+    "Waiting",
+    "Browser",
+    "LiveScreen",
+    "File",
+    "GroupInfo",
+    "AgentInfo",
+    "Apps",
+    "TeamDrawer",
+    "Settings",
+    "Agents",
+    "Notifications",
+  ])("pushes %s on RootStack with swipe-back enabled", (name) => {
+    const screen = screens.get(name);
+    expect(screen, name).toBeDefined();
+    const opts = optionsOf(screen!);
+    expect(opts.presentation, name).toBeUndefined();
+    expect(opts.gestureEnabled, name).not.toBe(false);
+  });
+
+  it.each([
+    ["Chat", CHAT_SCREEN_OPTIONS],
+    ["Waiting", WAITING_SCREEN_OPTIONS],
+    ["Browser", BROWSER_SCREEN_OPTIONS],
+    ["LiveScreen", LIVE_SCREEN_OPTIONS],
+    ["File", FILE_SCREEN_OPTIONS],
+  ] as const)("restricts %s interactive pop to the left edge so mid-screen gestures remain unobstructed", (name, expected) => {
+    const opts = optionsOf(screens.get(name)!);
+    expect(opts).toMatchObject(expected);
+    expect(opts.gestureEnabled).toBe(true);
+    expect(opts.fullScreenGestureEnabled).toBe(false);
+  });
+
+  it.each([
+    "Chat",
+    "More",
+    "Threads",
+    "Waiting",
+    "Browser",
+    "GroupInfo",
+    "AgentInfo",
+    "Apps",
+    "TeamDrawer",
+    "Settings",
+    "Agents",
+    "Notifications",
+  ])("hides the native stack header statically on floating-chrome screen %s", (name) => {
+    expect(optionsOf(screens.get(name)!).headerShown, name).toBe(false);
+  });
+
+  it("exports pushed options for More and Threads", () => {
+    expect(optionsOf(screens.get("More")!)).toEqual(MORE_SCREEN_OPTIONS);
+    expect(optionsOf(screens.get("Threads")!)).toEqual(THREADS_SCREEN_OPTIONS);
+  });
+
+  it("places Tabs beneath cold-launched deep links so swipe-back returns Home", () => {
     expect(linking.config?.initialRouteName).toBe("Tabs");
 
     const withRoom = getStateFromPath("chat?room=4", linking.config);
@@ -118,8 +198,21 @@ describe("the Chat stack route", () => {
     expect(withRoom?.routes.map((r) => r.name)).toEqual(["Tabs", "Chat"]);
     expect(withRoom?.routes[1]?.params).toEqual({ room: 4 });
 
-    const bare = getStateFromPath("chat", linking.config);
-    expect(bare?.index).toBe(1);
-    expect(bare?.routes.map((r) => r.name)).toEqual(["Tabs", "Chat"]);
+    for (const [path, routeName] of [
+      ["chat", "Chat"],
+      ["waiting", "Waiting"],
+      ["browser", "Browser"],
+      ["apps", "Apps"],
+      ["diary", "Diary"],
+      ["approvals", "Approvals"],
+      ["more", "More"],
+    ] as const) {
+      const state = getStateFromPath(path, linking.config);
+      expect(state?.index, path).toBe(1);
+      expect(
+        state?.routes.map((r) => r.name),
+        path,
+      ).toEqual(["Tabs", routeName]);
+    }
   });
 });

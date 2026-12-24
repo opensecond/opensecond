@@ -31,7 +31,7 @@ import { inBackground } from "@/log";
 import { useOpenLink } from "@/navigation/links";
 import { resolveChatBack } from "@/navigation/openChat";
 import type { ChatTeammateContext, RootScreenProps } from "@/navigation/types";
-import { api, chatStore, draftStore, liteStore, liveStore, prefsStore, syncEngine, talkStore } from "@/services";
+import { api, chatStore, draftStore, liteStore, liveStore, prefsStore, roomSyncStore, syncEngine, talkStore } from "@/services";
 import { offlineReason } from "@/state/connection";
 import { selectDraftAttachments, selectDraftQuotes, selectDraftText } from "@/state/drafts";
 import {
@@ -97,7 +97,7 @@ import { isDefaultRoomNotificationPrefs, isRoomMuted } from "@/features/notifica
 import { ConnectionPill, useConnectionStatus } from "@/features/connection/ConnectionPill";
 import { isUnreachable } from "@/features/connection/connectionStatus";
 import { EmberLiteView, LiteRepliesTray } from "@/features/lite/EmberLiteView";
-import { openRoomThread as navigateRoomThread, openTask as navigateOpenTask, resolveThreadRoom } from "@/navigation/openTask";
+import { openTask as navigateOpenTask, resolveThreadRoom } from "@/navigation/openTask";
 import { AgentConfigSheet } from "@/features/agents/AgentConfigSheet";
 import { HandoffBanner, PausedBanner } from "./Banners";
 import { roomApprovalAsk } from "./agentSurfaces";
@@ -111,7 +111,6 @@ import { ChatTitle } from "./ChatTitle";
 import { ChatTopBar } from "./ChatTopBar";
 import { Composer } from "./Composer";
 import { ContextDetailSheet } from "./ContextDetailSheet";
-import { chatFiles, discussion, pinnedChips } from "./threadsContext";
 import { clampContextPercent, hasDisplayableContext } from "./contextFormat";
 import { computeChatBottomInset } from "./composerSurface";
 import { LivePlanDock } from "./LivePlanDock";
@@ -124,13 +123,13 @@ import { PinnedMessagesSheet } from "./PinnedMessagesSheet";
 import { QueuedTray } from "./QueuedTray";
 import { QuoteSelectionSheet } from "./QuoteSelectionSheet";
 import { quoteExcerptOf, quoteOf } from "./rows";
-import { listedThreads, threadsTone, type RoomThread } from "./roomThreads";
+import { listedThreads, threadsTone } from "./roomThreads";
 import { opensecondStatus } from "./status";
 import { ThreadAssigneeSheet } from "./ThreadAssigneeSheet";
 import { ThreadPillBar } from "./ThreadPillBar";
 import { ThreadDecisionInline, ThreadOutputsDetailsSheet, ThreadPlanSheet } from "./ThreadSecondScreenSheets";
 import { buildThreadPillSummary } from "./threadSecondScreen";
-import { ThreadsView } from "./ThreadsView";
+import type { ThreadsContextTab } from "./threadsContext";
 import { useSeen } from "./useSeen";
 import { WarmChat } from "./warmChat";
 
@@ -288,8 +287,13 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     [data, working, offline, activeRuntime, emberLiteActive],
   );
   const openSettings = useCallback(() => setSettingsOpen(true), []);
-  const [threadsOpen, setThreadsOpen] = useState(false);
-  const openThreads = useCallback(() => setThreadsOpen(true), []);
+  const openThreads = useCallback(
+    (initialTab?: ThreadsContextTab) => {
+      if (route.params?.room === undefined) navigation.setParams({ room });
+      navigation.navigate("Threads", initialTab ? { room, initialTab } : { room });
+    },
+    [navigation, room, route.params?.room],
+  );
   const [planSheetOpen, setPlanSheetOpen] = useState(false);
   const [outputsSheetOpen, setOutputsSheetOpen] = useState(false);
   const [decisionSheetOpen, setDecisionSheetOpen] = useState(false);
@@ -342,13 +346,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const runOnDevice = useCallback(
     () => navigation.navigate("RunOnDevice", thread ? { task: thread.task, title: threadIssue?.title } : undefined),
     [navigation, thread, threadIssue?.title],
-  );
-  const openRoomThread = useCallback(
-    (t: RoomThread) => {
-      if (route.params?.room === undefined) navigation.setParams({ room });
-      navigateRoomThread(navigation, prefsStore.getState().setRoom, t, data, t.threadRoom !== room ? { push: true } : undefined);
-    },
-    [navigation, data, room, route.params?.room],
   );
   // The Scope's Agents (its roster), the header's pill and the `@` typeahead's first names.
   const [rosterOpen, setRosterOpen] = useState(false);
@@ -605,7 +602,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       else if (id === "usage") openContextSheet();
       else if (id === "agents") openRoster();
       else if (id === "approvals" && agent) navigation.navigate("Approvals", { agent: agent.id });
-      else if (id === "context") openThreads();
+      else if (id === "context") openThreads("context");
       else if (id === "notifications") openRoomNotifications();
       else if (id === "node") openNodeDetails();
       else if (id === "device") runOnDevice();
@@ -777,24 +774,22 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     setPinnedSheetOpen(false);
     setContextSheetOpen(false);
     setSettingsOpen(false);
-    setThreadsOpen(false);
     setPlanSheetOpen(false);
     setOutputsSheetOpen(false);
     setDecisionSheetOpen(false);
     setPinnedBarHeight(36);
     setJumpTarget(null);
   }
-  // What the room's Context side shows: its pinned messages as chips, the files sent in it, the Agents talking now.
-  const contextPinned = useMemo(() => pinnedChips(pinned), [pinned]);
-  const contextFiles = useMemo(() => (threadsOpen ? chatFiles(chat, noticer) : []), [threadsOpen, chat, noticer]);
-  const discussing = useMemo(
-    () =>
-      discussion(
-        liveTurnsHere.map((l) => ({ text: l.text, doing: l.doing ?? null })),
-        laneAgent,
-      ),
-    [liveTurnsHere, laneAgent],
-  );
+  const pendingJump = useRoomSync((s) => s.jumpTargetByRoom?.[room] ?? null);
+  const [takenJump, setTakenJump] = useState<{ id: number; seq: number } | null>(null);
+  if (focused && pendingJump && pendingJump !== takenJump) {
+    setTakenJump(pendingJump);
+    setJumpTarget((cur) => ({ id: pendingJump.id, seq: (cur?.seq ?? 0) + 1 }));
+  }
+  useEffect(() => {
+    if (!focused || !pendingJump) return;
+    roomSyncStore.getState().clearJumpToMessage(room, pendingJump.seq);
+  }, [focused, pendingJump, room]);
   const jumpToPinned = useCallback((id: number) => {
     setJumpTarget((cur) => ({ id, seq: (cur?.seq ?? 0) + 1 }));
   }, []);
@@ -1009,7 +1004,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
               }
             />
           }
-          right={thread ? { kind: "menu", waiting: agentWaiting > 0 || taskAsks } : { kind: "threads", tone, onPress: openThreads }}
+          right={thread ? { kind: "menu", waiting: agentWaiting > 0 || taskAsks } : { kind: "threads", tone, onPress: () => openThreads() }}
           menu={menu}
           menuOpen={settingsOpen}
           onMenuOpen={setSettingsOpen}
@@ -1242,29 +1237,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             applySettings.mutate({ showContextIndicator: false });
             setContextSheetOpen(false);
           }}
-        />
-        <ThreadsView
-          visible={threadsOpen}
-          onClose={() => setThreadsOpen(false)}
-          threads={thread ? null : threads}
-          usage={roomContext}
-          agents={roster.map((a) => rosterName(a, data?.agents, assistant))}
-          onOpenThread={(t) => {
-            setThreadsOpen(false);
-            openRoomThread(t);
-          }}
-          roomName={current?.name ?? name}
-          pinned={contextPinned}
-          onJumpPinned={(id) => {
-            setThreadsOpen(false);
-            jumpToPinned(id);
-          }}
-          files={contextFiles}
-          onOpenFile={(f) => {
-            setThreadsOpen(false);
-            navigation.navigate("File", { path: f.file.url, name: f.file.name, kind: f.file.kind });
-          }}
-          discussing={discussing}
         />
         <NodeDetailsSheet
           visible={nodeDetailsOpen}

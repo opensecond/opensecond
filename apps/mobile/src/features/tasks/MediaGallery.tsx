@@ -5,7 +5,7 @@ import type { TaskArtifact } from "@/api";
 import { Video } from "@/features/files/FileScreen";
 import { ServerImage } from "@/features/files/ServerImage";
 import { useTheme } from "@/theme";
-import { Icon, Text } from "@/ui";
+import { Icon, LeftEdgeSwipeBack, Text } from "@/ui";
 import { groupResultRounds, humanizeFileName, roundCount, roundState, shownRound, type ResultRound } from "./resultRounds";
 import { mediaKind } from "./threadState";
 
@@ -276,41 +276,51 @@ export function MediaViewer({
   const insets = useSafeAreaInsets();
   const item = items[index]!;
   return (
-    <Modal visible animationType="fade" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
-      <View testID="thread-media-viewer" style={[styles.viewer, { paddingTop: insets.top }]}>
-        <View style={[styles.row, styles.viewerBar]}>
-          <Text variant="callout" weight="600" numberOfLines={1} style={[styles.flex, { color: "#FFFFFF" }]}>
-            {label(item)}
-          </Text>
-          <Text variant="footnote" style={{ color: "#FFFFFFB3" }}>
-            {`${index + 1} / ${items.length}`}
-          </Text>
-          <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" hitSlop={10}>
-            <Icon name="close" size={26} color="#FFFFFF" />
-          </Pressable>
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+      supportedOrientations={["portrait", "landscape"]}
+      statusBarTranslucent
+      navigationBarTranslucent
+    >
+      <LeftEdgeSwipeBack enabled onBack={onClose} scrim>
+        <View testID="thread-media-viewer" style={[styles.viewer, { paddingTop: insets.top }]}>
+          <View style={[styles.row, styles.viewerBar]}>
+            <Text variant="callout" weight="600" numberOfLines={1} style={[styles.flex, { color: "#FFFFFF" }]}>
+              {label(item)}
+            </Text>
+            <Text variant="footnote" style={{ color: "#FFFFFFB3" }}>
+              {`${index + 1} / ${items.length}`}
+            </Text>
+            <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" hitSlop={10}>
+              <Icon name="close" size={26} color="#FFFFFF" />
+            </Pressable>
+          </View>
+          <FlatList
+            data={items as TaskArtifact[]}
+            keyExtractor={(a) => String(a.id)}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            initialScrollIndex={index}
+            getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
+            onMomentumScrollEnd={(e) => onIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
+            renderItem={({ item: a, index: i }) => (
+              <View style={{ width, height: height - insets.top - 64 }}>
+                {isVideo(a) && i === index ? (
+                  <Video path={a.url} />
+                ) : isVideo(a) ? (
+                  <Still item={a} width={width} height={height - insets.top - 64} radius={0} />
+                ) : (
+                  <ServerImage path={a.url} style={styles.fill} resizeMode="contain" accessibilityLabel={label(a)} />
+                )}
+              </View>
+            )}
+          />
         </View>
-        <FlatList
-          data={items as TaskArtifact[]}
-          keyExtractor={(a) => String(a.id)}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          initialScrollIndex={index}
-          getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
-          onMomentumScrollEnd={(e) => onIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
-          renderItem={({ item: a, index: i }) => (
-            <View style={{ width, height: height - insets.top - 64 }}>
-              {isVideo(a) && i === index ? (
-                <Video path={a.url} />
-              ) : isVideo(a) ? (
-                <Still item={a} width={width} height={height - insets.top - 64} radius={0} />
-              ) : (
-                <ServerImage path={a.url} style={styles.fill} resizeMode="contain" accessibilityLabel={label(a)} />
-              )}
-            </View>
-          )}
-        />
-      </View>
+      </LeftEdgeSwipeBack>
     </Modal>
   );
 }

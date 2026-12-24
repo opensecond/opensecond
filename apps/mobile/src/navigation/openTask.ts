@@ -16,6 +16,8 @@ export function resolveThreadRoom(state: OpenSecondState | undefined, taskId: nu
 export interface OpenRoomOptions {
   /** Push a new Chat entry onto the stack so left-edge swipe returns to the previous room. */
   push?: boolean;
+  /** Replace the current route (for example Threads) so left-edge swipe returns to the screen beneath it. */
+  replace?: boolean;
   /** Keep the raw session transcript view instead of redirecting to its linked thread. */
   transcript?: boolean;
 }
@@ -77,11 +79,16 @@ export function openSessionThread(
     openTask(navigation, setRoom, resolved.taskId, null, options);
     return;
   }
-  navigation.navigate("Session", {
+  const sessionParams = {
     id: session.id,
     ...(session.title ? { title: session.title } : {}),
     ...(options?.transcript ? { transcript: true } : {}),
-  });
+  };
+  if (options?.replace && typeof navigation.replace === "function") {
+    navigation.replace("Session", sessionParams);
+    return;
+  }
+  navigation.navigate("Session", sessionParams);
 }
 
 /**
@@ -117,11 +124,17 @@ export interface RoomNavigator {
   navigate(screen: "Task", params: RootStackParamList["Task"]): void;
   popTo?: PopsTo["popTo"];
   push?: (screen: "Chat", params: NonNullable<RootStackParamList["Chat"]>) => void;
+  replace?(screen: "Chat", params: NonNullable<RootStackParamList["Chat"]>): void;
+  replace?(screen: "Task", params: RootStackParamList["Task"]): void;
 }
 
 /** Switches to `room` and opens its Chat screen, pushing when requested or popping pushed screens cleanly when `popTo` exists. */
 export function openRoom(navigation: RoomNavigator, setRoom: (room: number) => void, room: number, options?: OpenRoomOptions): void {
   setRoom(room);
+  if (options?.replace && typeof navigation.replace === "function") {
+    navigation.replace("Chat", { room });
+    return;
+  }
   if (options?.push && typeof navigation.push === "function") {
     navigation.push("Chat", { room });
     return;
@@ -148,6 +161,10 @@ export function openTask(
     openRoom(navigation, setRoom, threadRoom, options);
     return;
   }
+  if (options?.replace && typeof navigation.replace === "function") {
+    navigation.replace("Task", { id });
+    return;
+  }
   navigation.navigate("Task", { id });
 }
 
@@ -155,4 +172,7 @@ export interface ThreadNavigator extends RoomNavigator {
   navigate(screen: "Chat", params: NonNullable<RootStackParamList["Chat"]>): void;
   navigate(screen: "Task", params: RootStackParamList["Task"]): void;
   navigate(screen: "Session", params: RootStackParamList["Session"]): void;
+  replace?(screen: "Chat", params: NonNullable<RootStackParamList["Chat"]>): void;
+  replace?(screen: "Task", params: RootStackParamList["Task"]): void;
+  replace?(screen: "Session", params: RootStackParamList["Session"]): void;
 }

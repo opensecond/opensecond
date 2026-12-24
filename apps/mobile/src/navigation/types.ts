@@ -2,14 +2,13 @@ import type { NativeBottomTabScreenProps } from "@bottom-tabs/react-navigation";
 import type { CompositeScreenProps, NavigatorScreenParams } from "@react-navigation/native";
 import type { NativeStackNavigationOptions, NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { ChatFile } from "@/api";
+import type { ThreadsContextTab } from "@/features/chat/threadsContext";
 import type { SettingsFocus, GroupId as SettingsGroupId } from "@/features/settings/entries";
 import type { PairRole } from "@/state/session";
 
 export type TabParamList = {
   /** Your team: the Spaces switcher, the Waiting pill while something waits, your teammates and channels, the dock. */
   Home: undefined;
-  /** What your ember knows about you, settings, the browser. */
-  More: undefined;
 };
 
 export interface ChatTeammateContext {
@@ -28,6 +27,10 @@ export type RootStackParamList = {
   Tabs: NavigatorScreenParams<TabParamList> | undefined;
   /** A room's chat; without `room`, the one last open. `draft` starts the message box with it (Talk on a task). */
   Chat: { room?: number; draft?: string; teammateContext?: ChatTeammateContext } | undefined;
+  /** Profile and quick access to day, tools, settings and account. */
+  More: undefined;
+  /** A room's threads and context on a pushed screen above Chat. */
+  Threads: { room: number; initialTab?: ThreadsContextTab };
   /** The room switcher. */
   Rooms: undefined;
   /** What waits on you, a card at a time: swipe or hold to approve (from the Waiting pill). */

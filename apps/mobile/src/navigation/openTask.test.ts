@@ -76,6 +76,37 @@ describe("openRoom and openTask", () => {
     expect(nav.popTo).toHaveBeenCalledWith("Chat", { room: 77 });
   });
 
+  it("replaces the current screen when replace is requested on openRoom, openTask, and openSessionThread", () => {
+    const setRoom = vi.fn();
+    const nav: ThreadNavigator = {
+      navigate: vi.fn(),
+      popTo: vi.fn(),
+      push: vi.fn(),
+      replace: vi.fn(),
+    };
+    openRoom(nav, setRoom, 88, { replace: true });
+    expect(setRoom).toHaveBeenCalledWith(88);
+    expect(nav.replace).toHaveBeenCalledWith("Chat", { room: 88 });
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(nav.popTo).not.toHaveBeenCalled();
+
+    setRoom.mockClear();
+    openTask(nav, setRoom, 18, null, { replace: true });
+    expect(nav.replace).toHaveBeenLastCalledWith("Task", { id: 18 });
+
+    openSessionThread(nav, setRoom, { id: "r-solo", title: "Solo" }, undefined, { replace: true });
+    expect(nav.replace).toHaveBeenLastCalledWith("Session", { id: "r-solo", title: "Solo" });
+
+    // Falls back gracefully when replace is absent.
+    const fallbackNav: ThreadNavigator = { navigate: vi.fn(), popTo: vi.fn() };
+    openRoom(fallbackNav, setRoom, 91, { replace: true });
+    expect(fallbackNav.popTo).toHaveBeenCalledWith("Chat", { room: 91 });
+    openTask(fallbackNav, setRoom, 19, null, { replace: true });
+    expect(fallbackNav.navigate).toHaveBeenCalledWith("Task", { id: 19 });
+    openSessionThread(fallbackNav, setRoom, { id: "r-solo-2" }, undefined, { replace: true });
+    expect(fallbackNav.navigate).toHaveBeenCalledWith("Session", { id: "r-solo-2" });
+  });
+
   it("opens the Task screen when no thread room is known", () => {
     const setRoom = vi.fn();
     const nav: RoomNavigator = {

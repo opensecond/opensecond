@@ -102,6 +102,8 @@ export function LiveView({
         scrollEnabled={false}
         setBuiltInZoomControls={false}
         overScrollMode="never"
+        // Keep WKWebView from intercepting UIKit's left-edge swipe-back gesture on BrowserScreen.
+        allowsBackForwardNavigationGestures={false}
         mediaPlaybackRequiresUserAction={false}
         allowsInlineMediaPlayback
         setSupportMultipleWindows={false}

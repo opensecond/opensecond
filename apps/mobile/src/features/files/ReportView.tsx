@@ -28,6 +28,8 @@ export function ReportView({ html }: { html: string }) {
       cacheEnabled={false}
       allowFileAccess={false}
       javaScriptCanOpenWindowsAutomatically={false}
+      // Keep WKWebView from intercepting UIKit's left-edge swipe-back gesture on FileScreen.
+      allowsBackForwardNavigationGestures={false}
       style={{ backgroundColor: colors.background }}
     />
   );

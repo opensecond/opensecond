@@ -494,7 +494,7 @@ export function GroupInfoScreen({ route, navigation }: RootScreenProps<"GroupInf
             )
           }
           onSearch={() => navigation.goBack()}
-          onThreads={() => navigation.goBack()}
+          onThreads={() => navigation.navigate("Threads", { room })}
           onApps={() => navigation.navigate("Apps")}
           onToggleMute={toggleMute}
           onToggleStar={toggleStar}

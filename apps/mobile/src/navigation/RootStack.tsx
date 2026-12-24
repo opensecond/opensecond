@@ -20,6 +20,7 @@ import { BrowserScreen } from "@/features/browser/BrowserScreen";
 import { ChatScreen } from "@/features/chat/ChatScreen";
 import { GroupInfoScreen } from "@/features/chat/GroupInfoScreen";
 import { RoomsScreen } from "@/features/chat/RoomsScreen";
+import { ThreadsScreen } from "@/features/chat/ThreadsScreen";
 import { DiaryScreen } from "@/features/diary/DiaryScreen";
 import { QuickNoteScreen } from "@/features/diary/QuickNoteScreen";
 import { CredentialsScreen } from "@/features/ember/CredentialsScreen";
@@ -34,6 +35,7 @@ import { FocusScreen } from "@/features/focus/FocusScreen";
 import { FileScreen } from "@/features/files/FileScreen";
 import { LiveScreenScreen } from "@/features/cloudVm/LiveScreenScreen";
 import { MachinesScreen } from "@/features/machines/MachinesScreen";
+import { MoreScreen } from "@/features/more/MoreScreen";
 import { NotificationsSettingsScreen } from "@/features/notifications/NotificationsSettingsScreen";
 import { RoomNotificationsScreen } from "@/features/notifications/RoomNotificationsScreen";
 import { RunOnDeviceScreen } from "@/features/tasks/RunOnDeviceScreen";
@@ -72,6 +74,47 @@ export const CHAT_SCREEN_OPTIONS: NativeStackNavigationOptions = {
   scrollEdgeEffects: { top: "hidden", bottom: "hidden" },
 };
 
+export const MORE_SCREEN_OPTIONS: NativeStackNavigationOptions = {
+  title: "Profile",
+  headerShown: false,
+  gestureEnabled: true,
+};
+
+export const THREADS_SCREEN_OPTIONS: NativeStackNavigationOptions = {
+  title: "Threads",
+  headerShown: false,
+  gestureEnabled: true,
+};
+
+/** Waiting contains horizontal Choose carousels and hold-to-confirm controls; restrict pop to the left edge. */
+export const WAITING_SCREEN_OPTIONS: NativeStackNavigationOptions = {
+  title: "Waiting",
+  headerShown: false,
+  gestureEnabled: true,
+  fullScreenGestureEnabled: false,
+};
+
+/** Live browser streams an interactive remote Chrome WebView; restrict pop to the left edge. */
+export const BROWSER_SCREEN_OPTIONS: NativeStackNavigationOptions = {
+  title: "OpenSecond's browser",
+  headerShown: false,
+  gestureEnabled: true,
+  fullScreenGestureEnabled: false,
+};
+
+/** Cloud VM Live Screen is an interactive viewer; restrict pop to the left edge. */
+export const LIVE_SCREEN_OPTIONS: NativeStackNavigationOptions = {
+  title: "Live screen",
+  gestureEnabled: true,
+  fullScreenGestureEnabled: false,
+};
+
+/** File viewer hosts pinch/pan images and sandboxed HTML reports; restrict pop to the left edge. */
+export const FILE_SCREEN_OPTIONS: NativeStackNavigationOptions = {
+  gestureEnabled: true,
+  fullScreenGestureEnabled: false,
+};
+
 /**
  * The account's screen, in builds with the account on; null in the others. Chosen on the literal env var, as
  * AccountProvider is, so that in builds without the account Clerk (which the screen uses) isn't bundled at all.
@@ -99,6 +142,7 @@ export const linking: LinkingOptions<RootStackParamList> = {
     screens: {
       Tabs: { screens: { Home: "home" } },
       Chat: { path: "chat", parse: { room: Number } },
+      More: "more",
       Task: { path: "task/:id", parse: { id: Number } },
       Project: { path: "project/:id", parse: { id: Number } },
       Session: "session/:id",
@@ -131,6 +175,7 @@ export function RootStack() {
       screenOptions={{
         headerStyle: { backgroundColor: colors.surface },
         headerTintColor: colors.text,
+        gestureEnabled: true,
         // Android: the same 48px tonal top bar as the tabs, with a back button (TopBar.tsx).
         ...(Platform.OS === "android" ? { header: (props: NativeStackHeaderProps) => <TopBar {...props} /> } : {}),
         contentStyle: { backgroundColor: colors.background },
@@ -147,6 +192,8 @@ export function RootStack() {
         <>
           <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
           <Stack.Screen name="Chat" component={ChatScreen} options={CHAT_SCREEN_OPTIONS} />
+          <Stack.Screen name="More" component={MoreScreen} options={MORE_SCREEN_OPTIONS} />
+          <Stack.Screen name="Threads" component={ThreadsScreen} options={THREADS_SCREEN_OPTIONS} />
           <Stack.Screen name="GroupInfo" component={GroupInfoScreen} options={{ headerShown: false, title: "Group info" }} />
           <Stack.Screen name="AgentInfo" component={AgentInfoScreen} options={{ headerShown: false, title: "Agent info" }} />
           <Stack.Screen
@@ -169,14 +216,10 @@ export function RootStack() {
           {/* What waits on you, a card at a time, over the home list. A modal that floats its own chrome hides the stack's
               header here, never with setOptions: on iOS a modal's header is part of how it is presented, and one hidden
               after that stays on screen above the floating bar (RootStack.test.tsx holds every such modal to it). */}
-          <Stack.Screen
-            name="Waiting"
-            component={NeedsYouScreen}
-            options={{ title: "Waiting", presentation: "fullScreenModal", headerShown: false }}
-          />
+          <Stack.Screen name="Waiting" component={NeedsYouScreen} options={WAITING_SCREEN_OPTIONS} />
           <Stack.Screen name="TaskList" component={TasksScreen} options={{ title: "Tasks" }} />
-          <Stack.Screen name="Apps" component={AppsScreen} options={{ title: "Apps" }} />
-          <Stack.Screen name="TeamDrawer" component={TeamDrawerScreen} options={{ title: "Teammates" }} />
+          <Stack.Screen name="Apps" component={AppsScreen} options={{ title: "Apps", headerShown: false }} />
+          <Stack.Screen name="TeamDrawer" component={TeamDrawerScreen} options={{ title: "Teammates", headerShown: false }} />
           <Stack.Screen
             name="ImportTeammate"
             component={ImportTeammateScreen}
@@ -193,20 +236,16 @@ export function RootStack() {
           />
           <Stack.Screen name="RunOnDevice" component={RunOnDeviceScreen} options={{ title: "Run on device", presentation: "modal" }} />
           <Stack.Screen name="RenameTask" component={RenameTaskScreen} options={{ title: "Rename task", presentation: "modal" }} />
-          <Stack.Screen
-            name="Browser"
-            component={BrowserScreen}
-            options={{ title: "OpenSecond's browser", presentation: "fullScreenModal", headerShown: false }}
-          />
+          <Stack.Screen name="Browser" component={BrowserScreen} options={BROWSER_SCREEN_OPTIONS} />
           <Stack.Screen
             name="File"
             component={FileScreen}
-            // A page sheet: it swipes down to close, and its header has Done (FileScreen).
-            options={({ route }) => ({ title: route.params.name, presentation: "modal" })}
+            // Pushed viewer so iOS left-edge swipe-back closes it alongside the native back button; Share sits on the right.
+            options={({ route }) => ({ ...FILE_SCREEN_OPTIONS, title: route.params.name })}
           />
           <Stack.Screen name="AboutYou" component={AboutYouScreen} options={{ title: aboutYouTitle }} />
           <Stack.Screen name="Fact" component={FactScreen} options={{ title: "Fix a fact", presentation: "modal" }} />
-          <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: "Settings" }} />
+          <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: "Settings", headerShown: false }} />
           <Stack.Screen
             name="AddServer"
             component={AddServerScreen}
@@ -223,7 +262,7 @@ export function RootStack() {
           />
           <Stack.Screen name="Credentials" component={CredentialsScreen} options={{ title: "What your assistant thinks with" }} />
           <Stack.Screen name="EmberModel" component={EmberModelScreen} options={{ title: "Assistant's model" }} />
-          <Stack.Screen name="Agents" component={AgentsScreen} options={{ title: "Teammates" }} />
+          <Stack.Screen name="Agents" component={AgentsScreen} options={{ title: "Teammates", headerShown: false }} />
           <Stack.Screen
             name="AgentDetail"
             component={AgentDetailScreen}
@@ -259,7 +298,11 @@ export function RootStack() {
             options={({ route }) => ({ title: `Edit ${route.params.label ?? route.params.id}`, presentation: "modal" })}
           />
           <Stack.Screen name="Focus" component={FocusScreen} options={{ title: "Focus" }} />
-          <Stack.Screen name="Notifications" component={NotificationsSettingsScreen} options={{ title: "Notifications" }} />
+          <Stack.Screen
+            name="Notifications"
+            component={NotificationsSettingsScreen}
+            options={{ title: "Notifications", headerShown: false }}
+          />
           <Stack.Screen
             name="RoomNotifications"
             component={RoomNotificationsScreen}
@@ -268,7 +311,7 @@ export function RootStack() {
             })}
           />
           <Stack.Screen name="Machines" component={MachinesScreen} options={{ title: "Devices" }} />
-          <Stack.Screen name="LiveScreen" component={LiveScreenScreen} options={{ title: "Live screen", presentation: "modal" }} />
+          <Stack.Screen name="LiveScreen" component={LiveScreenScreen} options={LIVE_SCREEN_OPTIONS} />
           {account}
           <Stack.Screen name="Approvals" component={ApprovalsScreen} options={{ title: "Approvals" }} />
           <Stack.Screen name="Approval" component={ApprovalScreen} options={{ title: "Approval" }} />

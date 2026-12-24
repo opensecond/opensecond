@@ -78,7 +78,7 @@ vi.mock("@/state/hooks", async () => {
     useMirror: (select: (s: unknown) => unknown) => select(shown.mirror),
     usePrefs: holding({ room: 40, look: "warm", homeDeviceName: null }),
     useRoomNotificationsStore: () => ({}),
-    useRoomSync: (select: (s: unknown) => unknown) => select({ revealNewestSeq: {} }),
+    useRoomSync: (select: (s: unknown) => unknown) => select({ revealNewestSeq: {}, jumpTargetByRoom: {} }),
     useServerKey: () => "https://opensecond.example",
     useDraftStore: holding({ byServer: {} }),
     useSession: holding({ serverUrl: "https://opensecond.example" }),
@@ -132,6 +132,7 @@ vi.mock("@/services", () => ({
   },
   talkStore: {},
   prefsStore: { getState: () => ({ room: 40, setRoom: vi.fn() }) },
+  roomSyncStore: { getState: () => ({ clearJumpToMessage: vi.fn(), requestJumpToMessage: vi.fn() }) },
 }));
 vi.mock("@/features/browser/browserDevice", () => ({ useBrowserDevice: () => null }));
 vi.mock("@/features/browser/useBrowserInput", () => ({ useBrowserInput: () => ({ mutate: vi.fn(), isPending: false }) }));
@@ -167,7 +168,6 @@ vi.mock("./ThreadSecondScreenSheets", () => ({
   ThreadOutputsDetailsSheet: piece("ThreadOutputsDetailsSheet"),
   ThreadDecisionInline: piece("ThreadDecisionInline"),
 }));
-vi.mock("./ThreadsView", () => ({ ThreadsView: () => null }));
 vi.mock("./useSeen", () => ({ useSeen: vi.fn() }));
 
 const { ChatScreen } = await import("./ChatScreen");
@@ -176,6 +176,7 @@ const thread: ThreadMeta = { room: 40, task: 12, parent: 2, parentName: "Launch"
 const issue = { id: 12, key: "NS-12", title: "Launch page", status: "working", plan: { done: 3, total: 8 } } as unknown as Issue;
 const navigate = vi.fn();
 const goBack = vi.fn();
+const setParams = vi.fn();
 
 interface NavOverrides {
   canGoBack?: () => boolean;
@@ -188,11 +189,13 @@ function open({
   asks = false,
   pinned = [],
   threadValue = thread,
+  routeParams = { room: 40 },
   nav = {},
 }: {
   asks?: boolean;
   pinned?: PinnedMessage[];
   threadValue?: ThreadMeta | null;
+  routeParams?: { room?: number };
   nav?: NavOverrides;
 } = {}) {
   shown.state = {
@@ -203,8 +206,8 @@ function open({
     issues: [asks ? { ...issue, status: "waiting" } : issue],
   } as unknown as OpenSecondState;
   const props = {
-    route: { params: { room: 40 } },
-    navigation: { navigate, goBack, setOptions: vi.fn(), setParams: vi.fn(), ...nav },
+    route: { params: routeParams },
+    navigation: { navigate, goBack, setOptions: vi.fn(), setParams, ...nav },
   };
   const html = renderToStaticMarkup(<ChatScreen {...(props as unknown as Parameters<typeof ChatScreen>[0])} />);
   return { html, pieces: [...html.matchAll(/data-piece="(\w+)"/g)].map((m) => m[1]) };
@@ -230,6 +233,7 @@ describe("an open thread's conversation", () => {
     shown.retryItem.mockClear();
     navigate.mockClear();
     goBack.mockClear();
+    setParams.mockClear();
   });
 
   it("holds the messages, the three-control bar, the compact pill bar and the message box", () => {
@@ -383,5 +387,21 @@ describe("an open thread's conversation", () => {
     expect(list.delivered).toBe(false);
     list.onRetry();
     expect(shown.retryItem).toHaveBeenCalledWith("machine:test", "cid-40");
+  });
+
+  it("navigates to the pushed Threads screen from a room header and stamps room param when omitted", () => {
+    open({ threadValue: null, routeParams: { room: 40 } });
+    const right = topBar().right as unknown as { kind: string; onPress: () => void };
+    expect(right.kind).toBe("threads");
+    right.onPress();
+    expect(setParams).not.toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith("Threads", { room: 40 });
+
+    navigate.mockClear();
+    setParams.mockClear();
+    open({ threadValue: null, routeParams: {} });
+    (topBar().right as unknown as { onPress: () => void }).onPress();
+    expect(setParams).toHaveBeenCalledWith({ room: 40 });
+    expect(navigate).toHaveBeenCalledWith("Threads", { room: 40 });
   });
 });
