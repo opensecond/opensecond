@@ -23,8 +23,9 @@ describe("app.config", () => {
     expect(config.scheme).toBe("opensecond");
   });
 
-  it("includes the expo-sqlite config plugin", () => {
+  it("includes the expo-sqlite and native crypto config plugins", () => {
     expect(config.plugins).toContain("expo-sqlite");
+    expect(config.plugins).toContain("./plugins/withNativeCrypto.js");
   });
 
   it("makes the push channel the server names, the one the app creates", () => {

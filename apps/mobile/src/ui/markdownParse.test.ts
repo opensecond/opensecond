@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { taskKey } from "@/api";
-import { copyText, isRightToLeft, parseBlocks, parseInline, plainText, tableCells } from "./markdownParse";
+import {
+  MARKDOWN_CACHE_MAX_ENTRIES,
+  buildMarkdownCacheKey,
+  clearMarkdownCache,
+  copyText,
+  createMarkdownCache,
+  getCachedBlocks,
+  getCachedInline,
+  getMarkdownCacheStats,
+  isRightToLeft,
+  parseBlocks,
+  parseInline,
+  plainText,
+  tableCells,
+} from "./markdownParse";
 
 describe("parseBlocks", () => {
   it("joins a paragraph's lines and splits paragraphs at blank lines", () => {
@@ -232,5 +246,86 @@ describe("LaTeX math parsing and guards", () => {
       { kind: "para", text: String.raw`Let $x = 1. A$ hold. Second sentence.` },
       { kind: "para", text: "Third sentence." },
     ]);
+  });
+});
+
+describe("bounded LRU markdown AST cache", () => {
+  it("returns cached block and inline AST references, isolates options, and invalidates on text edit", () => {
+    clearMarkdownCache();
+    const key = buildMarkdownCacheKey(42, "2026-12-24T12:00:00Z");
+    expect(key).toBe("42:2026-12-24T12:00:00Z");
+    expect(buildMarkdownCacheKey(undefined, "2026-12-24T12:00:00Z")).toBeUndefined();
+
+    const first = getCachedBlocks("First. Second. Third.", key, { split: true });
+    const second = getCachedBlocks("First. Second. Third.", key, { split: true });
+    expect(second).toBe(first);
+
+    const unsplit = getCachedBlocks("First. Second. Third.", key, { split: false });
+    expect(unsplit).not.toBe(first);
+    expect(unsplit).toHaveLength(1);
+
+    const edited = getCachedBlocks("Updated text.", key, { split: true });
+    expect(edited).not.toBe(first);
+    expect(edited).toEqual([{ kind: "para", text: "Updated text." }]);
+
+    const inlinePlain = getCachedInline("ask @coder", key, { taskRefs: false });
+    const inlinePlainRepeat = getCachedInline("ask @coder", key, { taskRefs: false });
+    const inlineRefs = getCachedInline("ask @coder", key, { taskRefs: true });
+    expect(inlinePlainRepeat).toBe(inlinePlain);
+    expect(inlineRefs).not.toBe(inlinePlain);
+
+    const stats = getMarkdownCacheStats();
+    expect(stats.blockHits).toBe(1);
+    expect(stats.inlineHits).toBe(1);
+    clearMarkdownCache();
+  });
+
+  it("evicts the least-recently-used entry and promotes accessed entries in O(1)", () => {
+    let blockParses = 0;
+    const cache = createMarkdownCache({
+      maxEntries: 3,
+      parseBlocksFn: (text, options) => {
+        blockParses += 1;
+        return parseBlocks(text, options);
+      },
+    });
+
+    const a = cache.getCachedBlocks("alpha", "1");
+    cache.getCachedBlocks("beta", "2");
+    cache.getCachedBlocks("gamma", "3");
+    // Access "1" so "2" becomes the least recently used entry.
+    expect(cache.getCachedBlocks("alpha", "1")).toBe(a);
+    // Insert "4", which must evict "2" and retain "1", "3", "4".
+    cache.getCachedBlocks("delta", "4");
+
+    expect(cache.stats().blockSize).toBe(3);
+    expect(blockParses).toBe(4);
+    expect(cache.getCachedBlocks("alpha", "1")).toBe(a);
+    expect(blockParses).toBe(4);
+    cache.getCachedBlocks("beta", "2");
+    expect(blockParses).toBe(5);
+  });
+
+  it("caps default cache memory at MARKDOWN_CACHE_MAX_ENTRIES and hashes long content keys safely", () => {
+    clearMarkdownCache();
+    expect(MARKDOWN_CACHE_MAX_ENTRIES).toBe(500);
+    for (let i = 0; i < 600; i += 1) {
+      getCachedBlocks(`Message ${i} body`, String(i));
+      getCachedInline(`Inline ${i} span`, String(i));
+    }
+    const stats = getMarkdownCacheStats();
+    expect(stats.blockSize).toBe(MARKDOWN_CACHE_MAX_ENTRIES);
+    expect(stats.inlineSize).toBe(MARKDOWN_CACHE_MAX_ENTRIES);
+
+    const prefix = "a".repeat(200);
+    const suffix = "b".repeat(200);
+    const longOne = `${prefix}-one-${suffix}`;
+    const longTwo = `${prefix}-two-${suffix}`;
+    const b1 = getCachedBlocks(longOne);
+    const b1Again = getCachedBlocks(longOne);
+    const b2 = getCachedBlocks(longTwo);
+    expect(b1Again).toBe(b1);
+    expect(b2).not.toBe(b1);
+    clearMarkdownCache();
   });
 });

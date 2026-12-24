@@ -1,0 +1,16 @@
+{
+  "cxxNamespace": ["opensecond", "nativecrypto"],
+  "ios": {
+    "iosModuleName": "OpenSecondNativeCrypto"
+  },
+  "android": {
+    "androidNamespace": ["ai", "opensecond", "mobile", "nativecrypto"],
+    "androidCxxLibName": "OpenSecondNativeCrypto"
+  },
+  "autolinking": {
+    "OpenSecondNativeCrypto": {
+      "swift": "NativeCryptoHybrid",
+      "kotlin": "NativeCryptoHybrid"
+    }
+  }
+}

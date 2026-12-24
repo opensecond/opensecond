@@ -94,4 +94,38 @@ describe("SwipeReplyRow gesture controller", () => {
     config.onStartShouldSetPanResponderCapture?.({ nativeEvent: {} });
     expect(config.onMoveShouldSetPanResponder?.({ nativeEvent: {} }, { x0: 0, moveX: 34, dx: 24, dy: 0 })).toBe(false);
   });
+
+  it("resets offset, armed state, and touch tracking immediately when a recycled cell switches message ids", () => {
+    captured.length = 0;
+    const onGrant = vi.fn();
+    const onOffset = vi.fn();
+    const onArmedChange = vi.fn();
+    const onReply = vi.fn();
+    const controller = createSwipeController({ onGrant, onOffset, onArmedChange, onHaptic: vi.fn() });
+    controller.sync({ enabled: true, onReply, reducedMotion: false });
+    const config = captured[0]!;
+
+    config.onStartShouldSetPanResponderCapture?.({ nativeEvent: { pageX: 120 } });
+    expect(config.onMoveShouldSetPanResponder?.({ nativeEvent: { pageX: 144 } }, { x0: 0, moveX: 144, dx: 24, dy: 0 })).toBe(true);
+    config.onPanResponderGrant?.();
+    config.onPanResponderMove?.({}, { dx: 70, dy: 0 });
+    expect(onArmedChange).toHaveBeenLastCalledWith(true);
+
+    onGrant.mockClear();
+    onOffset.mockClear();
+    onArmedChange.mockClear();
+    controller.resetImmediate();
+
+    expect(onGrant).toHaveBeenCalledOnce();
+    expect(onArmedChange).toHaveBeenCalledWith(false);
+    expect(onOffset).toHaveBeenCalledWith(0, false, true);
+
+    // After immediate reset, a gesture release must not fire reply for the previous cell's drag.
+    config.onPanResponderRelease?.();
+    expect(onReply).not.toHaveBeenCalled();
+
+    // And left-edge protection starts clean with no stale mid-screen startX.
+    config.onStartShouldSetPanResponderCapture?.({ nativeEvent: {} });
+    expect(config.onMoveShouldSetPanResponder?.({ nativeEvent: {} }, { x0: 0, moveX: 34, dx: 24, dy: 0 })).toBe(false);
+  });
 });

@@ -19,7 +19,8 @@ const maxOutputLines = 20;
 export function TraceRow({ messageId, summary, workedMs }: { messageId: number; summary: TraceSummary; workedMs?: number | null }) {
   const { colors, radius, spacing } = useTheme();
   const reduced = useReducedMotion();
-  const [open, setOpen] = useState(false);
+  const [openForId, setOpenForId] = useState<number | null>(null);
+  const open = openForId === messageId;
   const query = useMessageTrace(messageId, open);
   const label = recapLabel(workedMs, summary.steps);
   const detail = traceSummaryLine(summary);
@@ -27,7 +28,7 @@ export function TraceRow({ messageId, summary, workedMs }: { messageId: number; 
   return (
     <Animated.View layout={reduced ? undefined : LinearTransition.duration(160)} style={[traceLayout.root, { gap: spacing.xs }]}>
       <Pressable
-        onPress={() => setOpen((was) => !was)}
+        onPress={() => setOpenForId((was) => (was === messageId ? null : messageId))}
         hitSlop={6}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
