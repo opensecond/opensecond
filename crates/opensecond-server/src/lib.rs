@@ -346,7 +346,7 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
             .clone()
             .keep_sending(state.stopping().clone()),
     );
-    let huts_reconnect = {
+    let runner_reconnect = {
         let state = state.clone();
         let stop = state.stopping().clone();
         let mut connected = state.runner_links().on_connect();
@@ -360,7 +360,7 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                     }
                 };
-                state.huts().recover_dropped(&machine).await;
+                state.runner_turns().recover_dropped(&machine).await;
                 if let Err(error) = state
                     .runner_dispatch()
                     .wake_tasks_for_runner(&machine)
@@ -473,7 +473,7 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     if let Some(task) = collecting {
         task.abort();
     }
-    huts_reconnect.abort();
+    runner_reconnect.abort();
     if let Some(bridging) = bridging {
         bridging.abort();
     }

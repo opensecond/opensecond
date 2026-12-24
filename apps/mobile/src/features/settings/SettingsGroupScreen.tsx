@@ -31,7 +31,7 @@ import { useSettingsNow } from "./useSettingsNow";
 
 /** Where the agent's model sends what it reads, said once on Privacy. */
 const dataFlow =
-  "Your messages, and what Ember reads to answer them (facts about you, mail, pages), go to the model you picked. " +
+  "Your messages, and what your assistant reads to answer them (facts about you, mail, pages), go to the model you picked. " +
   "Gmail and Slack are read from their own servers. Phone alerts pass through Apple's push service.";
 
 /** One group of Settings on a screen of its own, built of the rows Settings had: how it stands first, then its rows. */
@@ -123,8 +123,8 @@ function OpensRows({ now }: { now: Now }) {
         <ListRow
           key="model"
           icon="sparkles-outline"
-          title="Your ember's model"
-          subtitle={now.model ?? "Claude or Gemini, for every room; a room can have its own"}
+          title="Assistant's model"
+          subtitle={now.model ?? "Claude or Gemini, for every channel; a channel can have its own"}
           onPress={() => navigate("EmberModel")}
         />
         <ListRow
@@ -210,7 +210,7 @@ function FocusRow() {
           key="focus"
           icon="layers-outline"
           title="Focus"
-          subtitle={config.data ? focusStatusLine(config.data.status).text : "Keeps track of what you're working on in each room"}
+          subtitle={config.data ? focusStatusLine(config.data.status).text : "Keeps track of what you're working on in each channel"}
           onPress={() => navigation.navigate("Focus")}
         />
       </Section>
@@ -235,8 +235,8 @@ function DevicesRows() {
           <ListRow
             key="room-notifications"
             icon="notifications-outline"
-            title="Room notifications"
-            subtitle="Per-room mode, urgency, sound, preview, and custom icon"
+            title="Channel notifications"
+            subtitle="Per-channel mode, urgency, sound, preview, and custom icon"
             onPress={() => navigate("Notifications")}
           />
           <HealthRow key="health" />

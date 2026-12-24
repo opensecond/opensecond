@@ -141,7 +141,7 @@ describe("composer chip", () => {
   it("falls back to Default model when providers can't be loaded", async () => {
     const client = pickerClient(new Error("Not Found"));
     renderCapsule(client);
-    expect(await screen.findByText("Couldn't load this room's models.")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load this channel's models.")).toBeInTheDocument();
     expect(screen.getByTestId("room-runtime-capsule")).toHaveTextContent("Default model");
     expect(screen.queryByTestId("model-picker")).not.toBeInTheDocument();
   });

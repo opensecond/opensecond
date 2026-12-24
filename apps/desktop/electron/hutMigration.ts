@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { HutPaths } from "./hutSidecar.ts";
+import type { RunnerPaths } from "./runnerSidecar.ts";
 
 /** The database file's companions SQLite keeps beside it: its write-ahead log and its index, or a rollback journal. */
 const WAL_SUFFIX = "-wal";
@@ -49,7 +49,7 @@ export type HutMigrationResult =
   | { status: "failed"; from: string; to: string; error: string };
 
 /** Whether a hut folder holds a machine: its key, or a database with something in it. */
-export function hutHoldsData(paths: Pick<HutPaths, "machineKeyPath" | "databasePath">, fsOps: HutMigrationFs): boolean {
+export function hutHoldsData(paths: Pick<RunnerPaths, "machineKeyPath" | "databasePath">, fsOps: HutMigrationFs): boolean {
   return fsOps.exists(paths.machineKeyPath) || (fsOps.fileSize(paths.databasePath) ?? 0) > 0;
 }
 
@@ -62,8 +62,8 @@ export function hutHoldsData(paths: Pick<HutPaths, "machineKeyPath" | "databaseP
  * The copy is made in a staging folder and renamed into place, so a failure leaves no half-copied folder.
  */
 export function migrateLegacyHutData(options: {
-  legacy: HutPaths;
-  current: HutPaths;
+  legacy: RunnerPaths;
+  current: RunnerPaths;
   fsImpl?: HutMigrationFs;
   now?: () => number;
 }): HutMigrationResult {

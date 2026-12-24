@@ -119,7 +119,7 @@ export function JobDetailPage({ jobId }: JobDetailPageProps) {
                 className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-text)]/40 hover:text-[var(--eh-text)]"
               >
                 <Icon name="server" className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>{job.place || "Hut"}</span>
+                <span>{job.place || "Home"}</span>
               </button>
               {job.exit && <span>· {job.exit}</span>}
             </div>

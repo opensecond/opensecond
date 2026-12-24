@@ -221,7 +221,7 @@ export function ScheduledPage({ embedded = false }: ScheduledPageProps = {}) {
         <div>
           {!embedded && <h1 className="text-section-title font-bold tracking-[-0.02em] text-[var(--eh-text)]">Scheduled</h1>}
           <p className="text-caption text-[var(--eh-text-muted)]">
-            Every room’s watches, check-ins, and recurring routines, soonest first.
+            Every channel’s watches, check-ins, and recurring routines, soonest first.
           </p>
         </div>
         <Button
@@ -265,7 +265,7 @@ export function ScheduledPage({ embedded = false }: ScheduledPageProps = {}) {
               value={roomFilter}
               onChange={setRoomFilter}
               options={[
-                { value: "all", label: "Room: All" },
+                { value: "all", label: "Channel: All" },
                 ...distinctRooms.map((id) => ({ value: String(id), label: roomsById.get(id) ?? `Room ${id}` })),
               ]}
             />
@@ -319,7 +319,7 @@ export function ScheduledPage({ embedded = false }: ScheduledPageProps = {}) {
           description={
             hasFilters
               ? "Clear a filter to see the rest of your scheduled watches and check-ins."
-              : "Ember’s running watches, check-ins, and routines appear here, soonest first."
+              : "Your assistant’s running watches, check-ins, and routines appear here, soonest first."
           }
         />
       ) : (

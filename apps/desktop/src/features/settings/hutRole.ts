@@ -146,7 +146,7 @@ export function resolveMachineRole(input: {
       tone: "info",
       headline: `Connected to ${host}`,
       description:
-        "This app connects to your Home device on another computer. Your rooms, memory, and tasks live there; pair this device if you also want coding sessions to run locally.",
+        "This app connects to your Home device on another computer. Your channels, memory, and threads live there; pair this device if you also want coding sessions to run locally.",
       endpointDisplay: endpoint,
       localHutRunning: Boolean(input.hutStatus?.running),
     };
@@ -162,7 +162,7 @@ export function resolveMachineRole(input: {
       tone: "success",
       headline: "This computer is your Home device",
       description:
-        "Your rooms, memory, tasks, and local coding sessions run on this device. Companion phones and other computers connect here.",
+        "Your channels, memory, threads, and local coding sessions run on this device. Companion phones and other computers connect here.",
       endpointDisplay,
       localHutRunning: Boolean(input.hutStatus?.running),
     };

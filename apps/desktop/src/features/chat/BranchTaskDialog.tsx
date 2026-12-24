@@ -38,7 +38,7 @@ export function BranchTaskDialog({ message, onClose, onBranched }: BranchTaskDia
     if (!message || submitting) return;
     const cleanTitle = title.trim();
     if (!cleanTitle) {
-      setError("Give the task a title.");
+      setError("Give the thread a title.");
       return;
     }
     const cleanBrief = brief.trim();
@@ -92,7 +92,7 @@ export function BranchTaskDialog({ message, onClose, onBranched }: BranchTaskDia
       onBranched?.(reply);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? `Couldn't branch task: ${err.message}` : "Couldn't branch task.");
+      setError(err instanceof Error ? `Couldn't branch thread: ${err.message}` : "Couldn't branch thread.");
     } finally {
       setSubmitting(false);
     }
@@ -107,10 +107,10 @@ export function BranchTaskDialog({ message, onClose, onBranched }: BranchTaskDia
       title={
         <span className="inline-flex items-center gap-2">
           <Icon name="git-branch" className="h-4 w-4 text-[var(--eh-text)]" aria-hidden="true" />
-          <span>Branch as task</span>
+          <span>Branch as thread</span>
         </span>
       }
-      description="Creates a tracked task anchored to this message and inherits the room's model and execution target."
+      description="Creates a tracked thread anchored to this message and inherits the channel's model and execution target."
       footer={
         <>
           <Button variant="ghost" disabled={submitting} onClick={onClose}>
@@ -124,14 +124,14 @@ export function BranchTaskDialog({ message, onClose, onBranched }: BranchTaskDia
               handleSubmit().catch(() => undefined);
             }}
           >
-            {startImmediately ? "Branch & Start" : "Branch Task"}
+            {startImmediately ? "Branch & Start" : "Branch Thread"}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-3" data-testid="branch-task-dialog">
         <Input
-          label="Task title"
+          label="Thread title"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           onKeyDown={(e) => {
@@ -140,7 +140,7 @@ export function BranchTaskDialog({ message, onClose, onBranched }: BranchTaskDia
               handleSubmit().catch(() => undefined);
             }
           }}
-          placeholder="Task title"
+          placeholder="Thread title"
         />
 
         <Textarea

@@ -100,7 +100,7 @@ export function DesignSystemGallery() {
   const [splitWidth, setSplitWidth] = useState(220);
 
   const menuEntries: MenuEntry[] = [
-    { kind: "label", id: "grp-1", label: "Room actions" },
+    { kind: "label", id: "grp-1", label: "Channel actions" },
     {
       id: "reply",
       label: "Quote reply",
@@ -118,7 +118,7 @@ export function DesignSystemGallery() {
     { kind: "separator", id: "sep-1" },
     {
       id: "delete",
-      label: "Archive room",
+      label: "Archive channel",
       icon: <Icon name="trash" className="h-3.5 w-3.5" />,
       danger: true,
       onSelect: () => pushToast({ title: "Archive preview triggered", tone: "warn" }),
@@ -399,11 +399,11 @@ export function DesignSystemGallery() {
                 <Checkbox checked={checkMix} onCheckedChange={(next) => setCheckMix(next)} label="Indeterminate selection" />
               </div>
               <Select
-                label="Room execution target"
+                label="Channel execution target"
                 value={selectTarget}
                 onChange={setSelectTarget}
                 options={[
-                  { value: "local-hut", label: "This computer (Local Hut)", description: "127.0.0.1:18990 · Connected" },
+                  { value: "local-hut", label: "This computer (Local Home)", description: "127.0.0.1:18990 · Connected" },
                   { value: "build-node", label: "Linux Runner Node", description: "Remote runner · 2 slots free" },
                   { value: "server", label: "Primary Server", description: "Fallback when pinned hut is offline" },
                 ]}
@@ -508,9 +508,9 @@ export function DesignSystemGallery() {
                   action={
                     <IconButton
                       size="sm"
-                      aria-label="Add room"
+                      aria-label="Add channel"
                       icon={<Icon name="plus" className="h-3.5 w-3.5" />}
-                      onClick={() => pushToast({ title: "New room action", tone: "info" })}
+                      onClick={() => pushToast({ title: "New channel action", tone: "info" })}
                     />
                   }
                 >
@@ -576,7 +576,7 @@ export function DesignSystemGallery() {
                 >
                   {(close) => (
                     <div className="flex flex-col gap-2 p-1">
-                      <div className="text-caption font-semibold">Room Target & Model</div>
+                      <div className="text-caption font-semibold">Channel Target & Model</div>
                       <p className="text-caption text-[var(--eh-text-muted)]">
                         Press <kbd className="font-mono">Esc</kbd> or click outside to dismiss cleanly.
                       </p>
@@ -676,7 +676,7 @@ export function DesignSystemGallery() {
                     <span className="px-2 pb-1 text-micro font-semibold uppercase tracking-[0.06em] text-[var(--eh-text-faint)]">
                       Resizable Pane
                     </span>
-                    <ListRow title="Main Room" compact selected />
+                    <ListRow title="Main Channel" compact selected />
                     <ListRow title="Architecture" compact />
                     <ListRow title="Design Tokens" compact />
                   </div>

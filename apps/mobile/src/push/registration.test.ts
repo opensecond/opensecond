@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createDialect, parseDialect, type PushAddress } from "@/api";
+import type { PushAddress } from "@/api";
 import { createSessionStore } from "@/state/session";
 import { fakeApi, fixedAddress, json, tokens } from "@/test/fakes";
 import { linkOf, tappedLink } from "./link";
@@ -239,13 +239,5 @@ describe("a tapped notification", () => {
     expect(tappedLink(null, { type: "push", payload: apns })).toBe("opensecond://chat?room=4");
     expect(tappedLink(null, { type: "push", payload: { aps: {} } })).toBeNull();
     expect(tappedLink(null, null)).toBeNull();
-  });
-
-  it("reads a link in a server's dialect as the app's own", () => {
-    const words = createDialect(parseDialect(JSON.stringify({ prefixes: [["other://", "opensecond://"]] })));
-    expect(linkOf({ link: "other://task/12" }, words)).toBe("opensecond://task/12");
-    expect(linkOf({ link: "opensecond://task/12" }, words)).toBe("opensecond://task/12");
-    expect(linkOf({ link: "https://example.com" }, words)).toBeNull();
-    expect(tappedLink(null, { type: "push", payload: { link: "other://task/12" } }, words)).toBe("opensecond://task/12");
   });
 });

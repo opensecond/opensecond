@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import appConfig, { cameraReason, createExpoConfig, microphoneReason } from "../../app.config";
 import { cidrOf, privateIpv4Ranges, privateIpv6Ranges } from "@/api/localNetwork";
-import { dialect } from "@/api/dialect";
 import { PUSH_CHANNEL } from "@/api/wire";
 import { channelId } from "@/push/link";
 import { DEFAULT_ANDROID_BUILD_NUMBER, DEFAULT_IOS_BUILD_NUMBER, DEFAULT_VERSION } from "./release";
@@ -29,7 +28,7 @@ describe("app.config", () => {
       string,
       { defaultChannel: string },
     ];
-    expect(notifications[1].defaultChannel).toBe(dialect.writeText(PUSH_CHANNEL));
+    expect(notifications[1].defaultChannel).toBe(PUSH_CHANNEL);
     expect(channelId).toBe(notifications[1].defaultChannel);
   });
 

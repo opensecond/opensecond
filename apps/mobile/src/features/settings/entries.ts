@@ -33,7 +33,7 @@ export const settingsSectionOf: Record<GroupId, SettingsSectionId> = {
 
 /** Each group's name, as its section row and its screen's title say it. */
 export const groupName: Record<GroupId, string> = {
-  ember: "Ember",
+  ember: "Assistant",
   appearance: "Appearance",
   devices: "Devices",
   connections: "Connections",
@@ -181,7 +181,7 @@ export const entries: readonly Entry[] = [
   {
     id: "ember-name",
     title: "Name",
-    line: (now) => (now.emberName ? `Called ${now.emberName} · rename it` : "Give Ember a name of your own"),
+    line: (now) => (now.emberName ? `Called ${now.emberName} · rename it` : "Give your assistant a name of your own"),
     group: "ember",
     synonyms: ["name", "rename", "call it", "nickname", "what to call", "assistant name", "change name"],
     // Its group's card, its name open to type a new one.
@@ -200,7 +200,7 @@ export const entries: readonly Entry[] = [
   {
     id: "context-indicator",
     title: "Context usage indicator",
-    line: (now) => (now.showContextIndicator ? "Shown in chat rooms" : "Hidden in chat rooms"),
+    line: (now) => (now.showContextIndicator ? "Shown in channels" : "Hidden in channels"),
     group: "ember",
     synonyms: ["context", "tokens", "window", "context usage", "indicator", "meter", "ring", "compaction"],
     to: { group: "ember" },
@@ -208,7 +208,7 @@ export const entries: readonly Entry[] = [
   },
   {
     id: "thinks-with",
-    title: "What Ember thinks with",
+    title: "What your assistant thinks with",
     line: (now) => now.provider ?? "Claude, OpenAI, DeepSeek, OpenRouter, Ollama…",
     group: "ember",
     place: "What it thinks with",
@@ -218,8 +218,8 @@ export const entries: readonly Entry[] = [
   },
   {
     id: "ember-model",
-    title: "Your ember's model",
-    line: (now) => now.model ?? "Claude or Gemini, for every room; a room can have its own",
+    title: "Assistant's model",
+    line: (now) => now.model ?? "Claude or Gemini, for every channel; a channel can have its own",
     group: "ember",
     place: "What it thinks with",
     synonyms: ["model", "opus", "sonnet", "neon", "room model", "per room", "switch model", "default model", "answers with"],
@@ -248,7 +248,7 @@ export const entries: readonly Entry[] = [
   },
   {
     id: "about-you",
-    title: "What Ember knows about you",
+    title: "What your assistant knows about you",
     line: (now) => (now.facts === undefined ? "Fix or forget any of it" : `${counted(now.facts, "thing")} · fix or forget any`),
     group: "ember",
     place: "What it knows",
@@ -278,7 +278,7 @@ export const entries: readonly Entry[] = [
   {
     id: "ember-look",
     title: "Look",
-    line: "Ember's theme, picked by how it looks",
+    line: "Your assistant's theme, picked by how it looks",
     group: "ember",
     synonyms: ["theme", "colour", "color", "look", "style", "dark", "tint"],
     to: { group: "ember" },
@@ -287,7 +287,7 @@ export const entries: readonly Entry[] = [
   {
     id: "models",
     title: "Technical details",
-    line: "The model and the side rooms' fast model",
+    line: "The model and threads' fast model",
     group: "ember",
     synonyms: ["fast model", "side room", "session"],
     technical: true,
@@ -405,7 +405,7 @@ export const entries: readonly Entry[] = [
     title: "Devices & Home",
     line: "Your Home computer and other devices: online or asleep, how much each account has used",
     group: "devices",
-    place: "Devices Ember works on",
+    place: "Devices your assistant works on",
     synonyms: [
       "huts",
       "machines",
@@ -435,7 +435,7 @@ export const entries: readonly Entry[] = [
   {
     id: "chrome",
     title: "Chrome profiles",
-    line: "Ember reads and clicks only in its own tab group",
+    line: "OpenSecond reads and clicks only in its own tab group",
     group: "connections",
     place: "Chrome",
     synonyms: ["chrome", "browser", "profile", "tab group", "pair a profile"],
@@ -456,7 +456,7 @@ export const entries: readonly Entry[] = [
   {
     id: "skills",
     title: "Skills",
-    line: "What Ember knows how to do, each with a switch",
+    line: "What your assistant knows how to do, each with a switch",
     group: "connections",
     place: "Skills",
     synonyms: ["abilities", "know how"],
@@ -467,7 +467,7 @@ export const entries: readonly Entry[] = [
   {
     id: "sharing",
     title: "Sharing",
-    line: "Only you can talk to Ember · early preview",
+    line: "Only you can talk to your assistant · early preview",
     group: "sharing",
     synonyms: ["share", "invite", "others", "people", "team", "access"],
     to: { group: "sharing" },
@@ -475,8 +475,8 @@ export const entries: readonly Entry[] = [
   },
   {
     id: "archived-rooms",
-    title: "Archived rooms",
-    line: "Open or bring back a room you archived",
+    title: "Archived channels",
+    line: "Open or bring back a channel you archived",
     group: "privacy",
     synonyms: ["archive", "unarchive", "old rooms", "restore", "rooms"],
     to: { group: "privacy" },
@@ -513,7 +513,7 @@ export const entries: readonly Entry[] = [
   },
   {
     id: "server",
-    title: "Ember's Home",
+    title: "OpenSecond Home",
     line: "The Home computer's address",
     group: "advanced",
     synonyms: ["server", "address", "url", "host", "port", "home"],
@@ -524,7 +524,7 @@ export const entries: readonly Entry[] = [
   {
     id: "phone-push",
     title: "Notifications",
-    line: "Phone alerts and per-room mode, urgency, sound, preview, and icon",
+    line: "Phone alerts and per-channel mode, urgency, sound, preview, and icon",
     group: "devices",
     synonyms: ["notifications", "push", "alerts", "apns", "room notifications", "mute", "sound", "preview", "room icon"],
     to: { screen: "Notifications" },
@@ -543,7 +543,7 @@ export const entries: readonly Entry[] = [
   },
   {
     id: "workplaces",
-    title: "Where Ember works",
+    title: "Where your assistant works",
     line: "Runners, workers, its browser, coding apps",
     group: "advanced",
     synonyms: ["runner", "worker", "browser", "coding app", "environment", "repair", "start"],

@@ -148,7 +148,7 @@ export function leaving(typed: string, custom: string | undefined): Leaving {
 
 /** The server's reason without the field's name it starts with (`name: 24 characters at most`). */
 function reasonOf(cause: unknown): string {
-  if (cause instanceof ApiError && cause.unreachable) return "Can't reach Ember";
+  if (cause instanceof ApiError && cause.unreachable) return "Can't reach OpenSecond";
   const message = cause instanceof Error ? cause.message : "no reason given";
   const words = message.replace(/^name:\s*/u, "");
   return words.charAt(0).toUpperCase() + words.slice(1);

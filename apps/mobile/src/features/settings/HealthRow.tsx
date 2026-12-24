@@ -45,7 +45,7 @@ export function HealthRow() {
         title="Share Health"
         subtitle={healthLine(on, sending, sentAt, error)}
         onPress={blocked ? () => inBackground(Linking.openURL("x-apple-health://"), "HealthRow: openHealth") : undefined}
-        trailing={<Toggle value={on} onChange={toggle} label="Share Health with Ember" />}
+        trailing={<Toggle value={on} onChange={toggle} label="Share Health with your assistant" />}
       />
       <HealthScopeSheet visible={scopeOpen} onContinue={continueToHealthPrompt} onCancel={() => setScopeOpen(false)} />
     </>

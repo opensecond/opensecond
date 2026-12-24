@@ -1,26 +1,22 @@
 import { useNavigation } from "@react-navigation/native";
 import { Alert } from "react-native";
-import { hasWireDialect } from "@/api";
 import { inBackground } from "@/log";
 import { fallbackStore, sessionStore } from "@/services";
 import { useFallback, useSession } from "@/state/hooks";
-import { ListRow, Section, Toggle } from "@/ui";
+import { ListRow, Section } from "@/ui";
 import { hostOf } from "./servers";
 
 /**
  * The fallback server: the one the app goes to by itself when this phone's server stops answering, and leaves only when
  * Try again finds the server answering. Set up by pairing: a new server, keeping this one as the fallback, or a fallback
- * beside this one. In a build with a wire dialect, which of the two speaks it.
+ * beside this one.
  */
 export function FallbackServer() {
   const navigation = useNavigation();
   const fallback = useSession((s) => s.fallback);
-  const speaksDialect = useSession((s) => s.speaksDialect);
   const using = useFallback((s) => s.using);
   const checking = useFallback((s) => s.checking);
   const stillDown = useFallback((s) => s.stillDown);
-  const setDialect = (slot: "server" | "fallback", on: boolean) =>
-    inBackground(sessionStore.getState().setSpeaksDialect(slot, on), "FallbackServer: setSpeaksDialect");
   const remove = () =>
     Alert.alert("Remove the fallback server?", "This phone signs out of it. When the server stops answering, the app has nowhere to go.", [
       { text: "Cancel", style: "cancel" },
@@ -52,30 +48,6 @@ export function FallbackServer() {
           title={checking ? "Asking the server…" : "Try the server again"}
           onPress={checking ? undefined : () => inBackground(fallbackStore.getState().tryAgain(), "FallbackServer: tryAgain")}
           opens={false}
-        />
-      ) : null}
-      {hasWireDialect ? (
-        <ListRow
-          key="server-dialect"
-          icon="language-outline"
-          title="The server speaks this build's dialect"
-          trailing={
-            <Toggle value={speaksDialect} onChange={(on) => setDialect("server", on)} label="The server speaks this build's dialect" />
-          }
-        />
-      ) : null}
-      {fallback && hasWireDialect ? (
-        <ListRow
-          key="fallback-dialect"
-          icon="language-outline"
-          title="The fallback server speaks it"
-          trailing={
-            <Toggle
-              value={fallback.speaksDialect}
-              onChange={(on) => setDialect("fallback", on)}
-              label="The fallback server speaks this build's dialect"
-            />
-          }
         />
       ) : null}
       <ListRow

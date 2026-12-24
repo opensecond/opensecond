@@ -105,11 +105,12 @@ const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? 
 /** What to suggest now, what needs a look first, at most [`mostSuggested`]. */
 export function suggestions(now: Now): Row[] {
   const rows: [string, string, string][] = [];
-  if (now.lessons > 0) rows.push(["lessons", `Review ${counted(now.lessons, "lesson")}`, "Ember is trying them out: keep or drop each"]);
+  if (now.lessons > 0)
+    rows.push(["lessons", `Review ${counted(now.lessons, "lesson")}`, "Your assistant is trying them out: keep or drop each"]);
   const tool = now.failingTools[0];
-  if (tool) rows.push(["tools", `Reconnect ${tool}`, "It can't connect, so Ember can't use it"]);
+  if (tool) rows.push(["tools", `Reconnect ${tool}`, "It can't connect, so your assistant can't use it"]);
   const source = now.sourcesToFix[0];
-  if (source) rows.push(["sources", `Fix ${source}`, "It needs a look before Ember can read it"]);
+  if (source) rows.push(["sources", `Fix ${source}`, "It needs a look before your assistant can read it"]);
   if (now.signedIn) {
     rows.push(
       now.otherDevices
@@ -130,7 +131,7 @@ export function suggestions(now: Now): Row[] {
   );
   rows.push([
     "about-you",
-    "See what Ember knows about you",
+    "See what your assistant knows about you",
     now.facts === undefined ? "Fix or forget any of it" : `${counted(now.facts, "thing")} · fix or forget any`,
   ]);
   return rows.slice(0, mostSuggested).flatMap(([id, title, line]) => {

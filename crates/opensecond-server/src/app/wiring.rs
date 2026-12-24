@@ -49,7 +49,7 @@ pub(super) struct WiredRunners {
     pub(super) switches: SwitchService,
     pub(super) environments: EnvironmentService,
     pub(super) room_targets: crate::services::room_target::RoomTargetService,
-    pub(super) huts: Arc<crate::services::hut_turns::HutAssistant>,
+    pub(super) runner_turns: Arc<crate::services::runner_turns::RunnerAssistant>,
     pub(super) agent_turns: crate::services::agent_turns::AgentTurns,
     pub(super) runner_dispatch: RunnerTaskDispatcher,
     pub(super) task_threads: TaskThreadService,
@@ -94,7 +94,7 @@ pub(super) struct AssembleInputs {
 
 struct TargetAndTalkWire {
     room_targets: crate::services::room_target::RoomTargetService,
-    huts: Arc<crate::services::hut_turns::HutAssistant>,
+    runner_turns: Arc<crate::services::runner_turns::RunnerAssistant>,
     agent_turns: crate::services::agent_turns::AgentTurns,
 }
 
@@ -127,8 +127,8 @@ fn wire_targets_and_talk(
     area.accounts.use_assistant(tm.talk.assistant_weak());
     area.runner_pairing
         .use_execution_tokens(f.core.execution_tokens.clone());
-    let huts = Arc::new(crate::services::hut_turns::HutAssistant::new(
-        crate::services::hut_turns::HutParts {
+    let runner_turns = Arc::new(crate::services::runner_turns::RunnerAssistant::new(
+        crate::services::runner_turns::RunnerParts {
             api: Arc::clone(area.runner_service.shared_api()),
             targets: room_targets.clone(),
             models: ui.ember_models.clone(),
@@ -147,13 +147,13 @@ fn wire_targets_and_talk(
             ),
         },
     ));
-    huts.use_assistant(ui.assistant_weak.clone());
-    huts.use_nodes(ui.node_service.clone());
-    huts.use_room_context(ui.room_context.clone());
-    huts.use_uploads(f.uploads.clone());
+    runner_turns.use_assistant(ui.assistant_weak.clone());
+    runner_turns.use_nodes(ui.node_service.clone());
+    runner_turns.use_room_context(ui.room_context.clone());
+    runner_turns.use_uploads(f.uploads.clone());
     tm.talk
         .assistant()
-        .use_huts(Arc::clone(&huts), room_targets.clone());
+        .use_runner_turns(Arc::clone(&runner_turns), room_targets.clone());
     tm.talk.assistant().use_nodes(ui.node_service.clone());
     tm.talk
         .assistant()
@@ -192,7 +192,7 @@ fn wire_targets_and_talk(
         )));
     TargetAndTalkWire {
         room_targets,
-        huts,
+        runner_turns,
         agent_turns,
     }
 }
@@ -285,7 +285,7 @@ pub(super) fn build_runners_and_wires(
         switches: area.switches,
         environments: area.environments,
         room_targets: wired.room_targets,
-        huts: wired.huts,
+        runner_turns: wired.runner_turns,
         agent_turns: wired.agent_turns,
         runner_dispatch,
         task_threads,
@@ -631,7 +631,7 @@ fn build_compute_stack(
     ui.ember_models.use_compute(compute.clone());
     wr.accounts.use_compute(compute.clone());
     tm.talk.assistant().use_compute(compute.clone());
-    wr.huts.use_compute(compute.clone());
+    wr.runner_turns.use_compute(compute.clone());
     wr.runner_service.use_compute(compute.clone());
     wr.runner_dispatch.use_compute(compute.clone());
     (providers, pools, compute)
@@ -772,7 +772,7 @@ impl WiredRunners {
             runner_dispatch: self.runner_dispatch,
             worker_sessions: self.worker_sessions,
             assistant_tasks,
-            huts: self.huts,
+            runner_turns: self.runner_turns,
         };
         let runners = RunnerKernel {
             engine_setup,

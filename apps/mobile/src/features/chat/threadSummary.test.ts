@@ -22,7 +22,7 @@ describe("threadSummary", () => {
 
   it("extracts a clean default branch title from message text", () => {
     expect(branchTitleFromText("## Fix auth token refresh\nDetails here")).toBe("Fix auth token refresh");
-    expect(branchTitleFromText("   ")).toBe("Follow-up task");
+    expect(branchTitleFromText("   ")).toBe("Follow-up thread");
   });
 });
 

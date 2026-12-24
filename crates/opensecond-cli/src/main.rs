@@ -27,12 +27,6 @@ use crate::exit::Exit;
 use crate::output::Out;
 
 fn main() -> ExitCode {
-    // SAFETY: first thing in `main`, before the command starts any thread or reads a setting.
-    #[expect(
-        unsafe_code,
-        reason = "reads EMBERHUT_* settings from before the rename; sound before any thread starts"
-    )]
-    let legacy = unsafe { opensecond_env::adopt() };
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
@@ -49,9 +43,6 @@ fn main() -> ExitCode {
         }
     };
     let mut out = Out::system(cli.global.json, cli.global.color);
-    if let Some(warning) = opensecond_env::warning(&legacy) {
-        out.note(&warning);
-    }
     let outcome = Dirs::from_env().and_then(|dirs| {
         let connector = Connector::new(dirs, credentials::Keychain::system());
         let terminal = std::io::stdin().is_terminal();

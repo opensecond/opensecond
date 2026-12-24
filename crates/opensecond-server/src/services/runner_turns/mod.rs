@@ -1,6 +1,6 @@
 //! Running a room's turns on a pinned runner hut (ADR 0038).
 //!
-//! Instead of running the agent CLI on the server machine, [`HutAssistant`] opens or sends to
+//! Instead of running the agent CLI on the server machine, [`RunnerAssistant`] opens or sends to
 //! a `room` session on the chosen runner hut via [`RunnerApi`], streams `GET /sessions/{id}/live`
 //! into the room's [`LiveSink`] and [`Activity`](crate::services::live_steps::Activity) (producing
 //! masked, sanitized traces), enforces answer deduplication by runner turn id, recovers dropped
@@ -40,9 +40,9 @@ struct Applied {
     model: Option<String>,
 }
 
-/// Dependencies for [`HutAssistant`].
+/// Dependencies for [`RunnerAssistant`].
 #[derive(Clone, Debug)]
-pub struct HutParts {
+pub struct RunnerParts {
     /// Transport to configured and paired runners.
     pub api: Arc<dyn RunnerApi>,
     /// Room target resolver and flags (`serverOnce`, `handover`, `unattended`).
@@ -86,7 +86,7 @@ struct DroppedTurn {
 
 /// Errors specific to hut turn execution.
 #[derive(Debug, thiserror::Error)]
-enum HutError {
+enum RunnerTurnError {
     #[error("{0}")]
     Msg(String),
     #[error(transparent)]
@@ -98,8 +98,8 @@ enum HutError {
 }
 
 /// Runs room turns on pinned runner huts.
-pub struct HutAssistant {
-    pub(super) parts: HutParts,
+pub struct RunnerAssistant {
+    pub(super) parts: RunnerParts,
     pub(super) assistant: OnceLock<Weak<dyn Assistant>>,
     pub(super) nodes: OnceLock<crate::services::nodes::NodeService>,
     pub(super) compute: OnceLock<crate::services::compute::ComputeService>,
@@ -109,18 +109,18 @@ pub struct HutAssistant {
     pub(super) recovering: tokio::sync::Mutex<()>,
 }
 
-impl std::fmt::Debug for HutAssistant {
+impl std::fmt::Debug for RunnerAssistant {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HutAssistant")
+        f.debug_struct("RunnerAssistant")
             .field("mcp_url", &self.parts.mcp_url)
             .finish_non_exhaustive()
     }
 }
 
-impl HutAssistant {
-    /// Creates a new [`HutAssistant`].
+impl RunnerAssistant {
+    /// Creates a new [`RunnerAssistant`].
     #[must_use]
-    pub fn new(parts: HutParts) -> Self {
+    pub fn new(parts: RunnerParts) -> Self {
         Self {
             parts,
             assistant: OnceLock::new(),
@@ -239,7 +239,7 @@ impl HutAssistant {
     }
 }
 
-impl Assistant for HutAssistant {
+impl Assistant for RunnerAssistant {
     fn respond(
         &self,
         turn: Turn,

@@ -127,8 +127,8 @@ describe("htmlToMarkdown", () => {
   });
 
   it("renders PREVIEW_REPORT_HTML into structured Markdown without CSS leakage", () => {
-    const md = htmlToMarkdown(PREVIEW_REPORT_HTML, "Electron + Rust Hut Runtime Profile");
-    expect(md).toContain("# Electron + Rust Hut Runtime Profile");
+    const md = htmlToMarkdown(PREVIEW_REPORT_HTML, "Electron + Rust Runtime Profile");
+    expect(md).toContain("# Electron + Rust Runtime Profile");
     expect(md).toContain("1\n\nBrowserWindow");
     expect(md).toContain("| Surface | Mechanism | Status |");
     expect(md).toContain("| Report View | Sandboxed iframe srcDoc inside resizable SplitPane | Verified |");

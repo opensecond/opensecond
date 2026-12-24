@@ -1,6 +1,5 @@
 import type { ConfigContext, ExpoConfig } from "expo/config";
 import { cidrOf, privateIpv4Ranges, privateIpv6Ranges } from "./src/api/localNetwork.ts";
-import { dialect } from "./src/api/dialect.ts";
 import { PUSH_CHANNEL } from "./src/api/wire.ts";
 import { readAccountSettings } from "./src/config/account.ts";
 import { checkLiteUrl } from "./src/config/lite.ts";
@@ -16,11 +15,8 @@ const BRAND = { name: "OpenSecond", domain: "opensecond.ai" };
 const appId = `${BRAND.domain.split(".").reverse().join(".")}.mobile`;
 const scheme = BRAND.domain.split(".")[0];
 
-/**
- * The Android channel the server's pushes name, in its spelling when the build has a wire dialect
- * (EXPO_PUBLIC_OPENSECOND_WIRE_DIALECT, src/api/dialect.ts). A malformed dialect stops the build when it's read.
- */
-const pushChannel = dialect.writeText(PUSH_CHANNEL);
+/** The Android channel the server's pushes name. */
+const pushChannel = PUSH_CHANNEL;
 
 /**
  * The opensecond.ai account's build-time settings (src/config/account.ts, ADR 0007 section 5), unset in builds from source,

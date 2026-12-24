@@ -1,5 +1,4 @@
 import { PUSH_CHANNEL, type RoomNotificationPrefs, type RoomRow } from "@/api";
-import { dialect, type Dialect } from "@/api/dialect";
 import {
   asKnownPriority,
   asKnownSound,
@@ -77,7 +76,7 @@ const BASE_CHANNEL_DEFS: readonly {
   {
     suffix: "_chime",
     name: "OpenSecond (Chime)",
-    description: "Room alerts using the Chime tone",
+    description: "Channel alerts using the Chime tone",
     importance: "high",
     soundPreset: "chime",
     sound: "default",
@@ -87,7 +86,7 @@ const BASE_CHANNEL_DEFS: readonly {
   {
     suffix: "_ember",
     name: "OpenSecond (Ember)",
-    description: "Room alerts using the Ember tone",
+    description: "Channel alerts using the Ember tone",
     importance: "high",
     soundPreset: "ember",
     sound: "default",
@@ -97,7 +96,7 @@ const BASE_CHANNEL_DEFS: readonly {
   {
     suffix: "_pulse",
     name: "OpenSecond (Pulse)",
-    description: "Room alerts using the Pulse tone",
+    description: "Channel alerts using the Pulse tone",
     importance: "high",
     soundPreset: "pulse",
     sound: "default",
@@ -107,7 +106,7 @@ const BASE_CHANNEL_DEFS: readonly {
   {
     suffix: "_glass",
     name: "OpenSecond (Glass)",
-    description: "Room alerts using the Glass tone",
+    description: "Channel alerts using the Glass tone",
     importance: "high",
     soundPreset: "glass",
     sound: "default",
@@ -117,7 +116,7 @@ const BASE_CHANNEL_DEFS: readonly {
   {
     suffix: "_knock",
     name: "OpenSecond (Knock)",
-    description: "Room alerts using the Knock tone",
+    description: "Channel alerts using the Knock tone",
     importance: "high",
     soundPreset: "knock",
     sound: "default",
@@ -126,13 +125,9 @@ const BASE_CHANNEL_DEFS: readonly {
   },
 ];
 
-function channelPrefix(words: Dialect): string {
-  return words.writeText(PUSH_CHANNEL);
-}
-
 /** Returns all canonical Android notification channels matching the server's FCM channel IDs. */
-export function buildBaseAndroidChannels(words: Dialect = dialect): AndroidChannelSpec[] {
-  const prefix = channelPrefix(words);
+export function buildBaseAndroidChannels(): AndroidChannelSpec[] {
+  const prefix = PUSH_CHANNEL;
   return BASE_CHANNEL_DEFS.map((def) => ({
     id: `${prefix}${def.suffix}`,
     name: def.name,
@@ -145,11 +140,11 @@ export function buildBaseAndroidChannels(words: Dialect = dialect): AndroidChann
   }));
 }
 
-export const ANDROID_BASE_CHANNELS: readonly AndroidChannelSpec[] = buildBaseAndroidChannels(dialect);
+export const ANDROID_BASE_CHANNELS: readonly AndroidChannelSpec[] = buildBaseAndroidChannels();
 
 /** Resolves the canonical server FCM channel id for `(sound, priority)`. */
-export function channelIdForPrefs(prefs: Pick<RoomNotificationPrefs, "sound" | "priority">, words: Dialect = dialect): string {
-  const prefix = channelPrefix(words);
+export function channelIdForPrefs(prefs: Pick<RoomNotificationPrefs, "sound" | "priority">): string {
+  const prefix = PUSH_CHANNEL;
   const sound = asKnownSound(prefs.sound);
   const priority = asKnownPriority(prefs.priority);
 
@@ -174,15 +169,14 @@ export function channelIdForPrefs(prefs: Pick<RoomNotificationPrefs, "sound" | "
   }
 }
 
-export function roomChannelId(roomId: number, words: Dialect = dialect): string {
-  return `${channelPrefix(words)}_room_${roomId}`;
+export function roomChannelId(roomId: number): string {
+  return `${PUSH_CHANNEL}_room_${roomId}`;
 }
 
 /** Builds the Android notification channel spec for a room with customized notification prefs. */
 export function buildRoomChannelSpec(
   room: Pick<RoomRow, "id" | "name">,
   prefsInput: Partial<RoomNotificationPrefs>,
-  words: Dialect = dialect,
   nowMs = Date.now(),
 ): AndroidChannelSpec {
   const prefs = normalizeRoomNotificationPrefs(prefsInput);
@@ -200,7 +194,7 @@ export function buildRoomChannelSpec(
 
   const lightColor = prefs.icon?.kind === "badge" || prefs.icon?.kind === "geometry" ? prefs.icon.color : null;
   return {
-    id: roomChannelId(room.id, words),
+    id: roomChannelId(room.id),
     name: prefs.customTitle ?? room.name,
     description: `Notifications for ${room.name}`,
     importance,
@@ -238,12 +232,8 @@ export function createAndroidChannelSyncState(): AndroidChannelSyncState {
 }
 
 /** Registers all 9 server-matched Android base channels (`opensecond`, `opensecond_passive`, `opensecond_urgent`, `opensecond_silent`, preset tones). */
-export async function syncBaseAndroidChannels(
-  setChannel: SetAndroidChannel,
-  words: Dialect = dialect,
-  cache?: AndroidChannelSyncState,
-): Promise<void> {
-  for (const spec of buildBaseAndroidChannels(words)) {
+export async function syncBaseAndroidChannels(setChannel: SetAndroidChannel, cache?: AndroidChannelSyncState): Promise<void> {
+  for (const spec of buildBaseAndroidChannels()) {
     const sig = fingerprint(spec);
     if (cache && cache.fingerprints.get(spec.id) === sig) continue;
     await setChannel(spec);
@@ -257,11 +247,10 @@ export async function syncRoomAndroidChannels(
   setChannel: SetAndroidChannel,
   deleteChannel?: DeleteAndroidChannel,
   cache: AndroidChannelSyncState = defaultSyncCache,
-  words: Dialect = dialect,
   nowMs = Date.now(),
 ): Promise<void> {
   for (const room of rooms) {
-    const id = roomChannelId(room.id, words);
+    const id = roomChannelId(room.id);
     if (!room.notifications || isDefaultRoomNotificationPrefs(room.notifications)) {
       if (cache.fingerprints.has(id)) {
         if (deleteChannel) await deleteChannel(id);
@@ -269,7 +258,7 @@ export async function syncRoomAndroidChannels(
       }
       continue;
     }
-    const spec = buildRoomChannelSpec(room, room.notifications, words, nowMs);
+    const spec = buildRoomChannelSpec(room, room.notifications, nowMs);
     const sig = fingerprint(spec);
     if (cache.fingerprints.get(id) === sig) continue;
     await setChannel(spec);

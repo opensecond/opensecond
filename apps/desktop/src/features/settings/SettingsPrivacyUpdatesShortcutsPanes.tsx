@@ -442,7 +442,12 @@ export function SettingsAboutYouPane() {
             placeholder="preferences / work / life"
           />
           <Input label="Title" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Short label" />
-          <Textarea label="Detail" value={newText} onChange={(e) => setNewText(e.target.value)} placeholder="What should Ember remember?" />
+          <Textarea
+            label="Detail"
+            value={newText}
+            onChange={(e) => setNewText(e.target.value)}
+            placeholder="What should your assistant remember?"
+          />
         </div>
       </Dialog>
 
@@ -742,16 +747,16 @@ export function SettingsPrivacyPane() {
             }
           : prev,
       );
-      pushToast({ title: "Room restored to active workspace", tone: "success" });
+      pushToast({ title: "Channel restored to active workspace", tone: "success" });
       return;
     }
     setUnarchivingRoomId(roomId);
     try {
       await client.applySettings(projectId ? { projectSet: { id: projectId, status: "active" } } : { room: roomId, on: true });
       await store.getState().refreshRoomState();
-      pushToast({ title: "Room unarchived", tone: "success" });
+      pushToast({ title: "Channel unarchived", tone: "success" });
     } catch (err) {
-      pushToast({ title: "Could not restore room", description: err instanceof Error ? err.message : "Error", tone: "danger" });
+      pushToast({ title: "Could not restore channel", description: err instanceof Error ? err.message : "Error", tone: "danger" });
     } finally {
       setUnarchivingRoomId(null);
     }
@@ -897,7 +902,7 @@ export function SettingsPrivacyPane() {
             <span>Inactive &amp; Archived Channels ({inactiveRooms.length})</span>
           </div>
           {inactiveRooms.length === 0 ? (
-            <div className="text-caption text-[var(--eh-text-muted)]">All rooms are currently active.</div>
+            <div className="text-caption text-[var(--eh-text-muted)]">All channels are currently active.</div>
           ) : (
             inactiveRooms.map((r) => {
               const linkedPid = r.project ?? null;
@@ -958,7 +963,7 @@ export function SettingsSharingPane() {
     <div className="flex flex-col gap-5" data-testid="settings-pane-sharing">
       <div>
         <h2 className="text-chat font-semibold text-[var(--eh-text)]">Sharing &amp; Collaboration</h2>
-        <p className="text-caption text-[var(--eh-text-muted)]">End-to-end encrypted room and project sharing for companion Huts.</p>
+        <p className="text-caption text-[var(--eh-text-muted)]">End-to-end encrypted channel and project sharing for companion devices.</p>
       </div>
 
       <Card>
@@ -970,7 +975,7 @@ export function SettingsSharingPane() {
           </div>
           <p className="text-caption text-[var(--eh-text-muted)]">
             Collaborate selectively on specific project rooms while keeping personal notes, memory facts, and credentials local to your own
-            Hut.
+            Home.
           </p>
           <div>
             <Button
@@ -1031,7 +1036,7 @@ export function SettingsAdvancedPane({ isMac }: { isMac: boolean }) {
       { category: "Navigation", combo: isMac ? "⌘\\" : "Ctrl+\\", action: "Toggle sidebar" },
       { category: "Navigation", combo: `${mod}[`, action: "Go back in navigation history" },
       { category: "Navigation", combo: `${mod},`, action: "Open Settings" },
-      { category: "Navigation", combo: `${mod}0 .. ${mod}9`, action: "Quick-switch chat rooms" },
+      { category: "Navigation", combo: `${mod}0 .. ${mod}9`, action: "Quick-switch channels" },
       { category: "Quick Capture", combo: `${mod}+Shift+N`, action: "Open Quick Note overlay" },
       { category: "Quick Capture", combo: `${mod}+Shift+D`, action: "Open Daily Notes / Diary" },
       { category: "Views", combo: `${mod}+Shift+Y`, action: "Open Calendar & Deadlines" },
@@ -1153,7 +1158,7 @@ export function SettingsAdvancedPane({ isMac }: { isMac: boolean }) {
                 Measure loop lag
               </Button>
               <Button size="sm" variant="ghost" onClick={() => store.getState().navigate({ kind: "connect" })}>
-                Switch Hut / Workplace
+                Switch Home / Workspace
               </Button>
             </div>
           </div>

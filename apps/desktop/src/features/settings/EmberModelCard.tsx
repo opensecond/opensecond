@@ -44,7 +44,7 @@ export default function EmberModelCard() {
       const saved = await saveDefaultChat(src, selection);
       setCurrent(saved ? (saved.defaultChat ?? null) : selection);
       pushToast({
-        title: picked ? `Rooms now answer with ${picked.label}` : "Rooms now answer with the server's first model",
+        title: picked ? `Channels now answer with ${picked.label}` : "Channels now answer with the server's first model",
         tone: "success",
       });
     } catch (err) {
@@ -58,14 +58,14 @@ export default function EmberModelCard() {
     <Card>
       <CardBody className="flex flex-col gap-2.5 py-3.5" data-testid="settings-ember-model">
         <div>
-          <div className="text-list font-semibold text-[var(--eh-text)]">Your ember&apos;s model</div>
+          <div className="text-list font-semibold text-[var(--eh-text)]">Assistant&apos;s model</div>
           <p className="text-caption text-[var(--eh-text-muted)]">
-            What every room answers with, unless the room has its own: pick a room&apos;s own from the model chip in its header.
+            What every channel answers with, unless the channel has its own: pick a channel&apos;s own from the model chip in its header.
           </p>
         </div>
         <div className="max-w-[360px]">
           <Select
-            label="Model for every room"
+            label="Model for every channel"
             disabled={saving || providers.page === null}
             value={current ? (at >= 0 ? String(at) : "current") : ""}
             onChange={(value) => {

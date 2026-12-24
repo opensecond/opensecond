@@ -32,8 +32,8 @@ export function EmberModelScreen() {
     <Screen scroll {...pull}>
       <View style={{ gap: spacing.lg }}>
         <Section
-          title="Every room"
-          footer="A room can have its own: tap the model under its name, at the top of its chat. A change answers from the next message."
+          title="Every channel"
+          footer="A channel can have its own: tap the model under its name, at the top of its chat. A change answers from the next message."
         >
           <ListRow
             key="server"

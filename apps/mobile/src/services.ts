@@ -15,8 +15,6 @@ import {
   createReach,
   createServerAddress,
   createServerHttp,
-  dialect,
-  hasWireDialect,
   slotPrefix,
   type Fetch,
   type OpenSecondState,
@@ -134,7 +132,6 @@ const http = createServerHttp({
   using: () => fallbackStore.getState().using,
   fetch: mobileTransport.fetch,
   uploadFile: mobileTransport.uploadFile,
-  dialect,
 });
 // The account's sign-in token for Ember Lite: handed to Home in memory, never kept on the phone (src/account/liteToken.ts).
 export const liteTokenForwarder = createLiteTokenForwarder({
@@ -238,12 +235,6 @@ export const fallbackStore = createFallbackStore({
     serverChanged();
     liveActivities.reset();
   },
-});
-// The server in use now speaks, or stops speaking, the build's dialect: what was read before was read in the other words.
-sessionStore.subscribe((now, before) => {
-  const using = fallbackStore.getState().using;
-  const words = (s: typeof now) => (using === "server" ? s.speaksDialect : s.fallback?.speaksDialect);
-  if (hasWireDialect && words(now) !== words(before)) serverChanged();
 });
 // Another server, or another sign-in on the same one, before the first answer: nothing of the last one is shown for it.
 sessionStore.subscribe((now, before) => {

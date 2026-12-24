@@ -448,7 +448,7 @@ describe("BranchTaskDialog & messageExtraActions", () => {
     );
 
     expect(deriveBranchTaskTitle("## Investigate flaky test\nSecond line")).toBe("Investigate flaky test");
-    expect(deriveBranchTaskTitle("   ")).toBe("Follow-up task");
+    expect(deriveBranchTaskTitle("   ")).toBe("Follow-up thread");
     expect(deriveBranchTaskTitle("x".repeat(95)).endsWith("…")).toBe(true);
 
     const theirs: ChatMsg = {
@@ -491,12 +491,12 @@ describe("BranchTaskDialog & messageExtraActions", () => {
     };
 
     renderWithApp(<BranchTaskDialog message={msg} onClose={onClose} onBranched={onBranched} />);
-    const input = screen.getByLabelText<HTMLInputElement>("Task title");
+    const input = screen.getByLabelText<HTMLInputElement>("Thread title");
     expect(input.value).toBe("Audit deploy checklist");
 
     fireEvent.change(input, { target: { value: "   " } });
     fireEvent.click(screen.getByTestId("branch-task-submit"));
-    expect(await screen.findByTestId("branch-task-error")).toHaveTextContent("Give the task a title.");
+    expect(await screen.findByTestId("branch-task-error")).toHaveTextContent("Give the thread a title.");
 
     fireEvent.change(input, { target: { value: "Verify deploy gate" } });
     fireEvent.click(screen.getByTestId("branch-task-submit"));

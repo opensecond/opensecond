@@ -1,5 +1,4 @@
-// The wire words: values the API contract spells, each written once here and read from here. A build for a server that
-// spells some of them differently rewrites them at the edge (src/api/dialect.ts), so the app only ever sees these. No
+// The wire words: values the API contract spells, each written once here and read from here. No
 // imports, so app.config.ts reads it too.
 
 /**
@@ -28,13 +27,12 @@ export const CONTRACT_TASK_KEY_PREFIX = "T-";
 
 /**
  * How a task key's prefix may be spelt: letters, then digits or letters, then a dash ("T-", "OT-"). So it holds no regex
- * metacharacters, and the dialect's rule for a prefix ending in - (a digit must follow) applies to it.
+ * metacharacters.
  */
 const KEY_PREFIX = /^[A-Za-z][A-Za-z0-9]*-$/;
 
 /**
- * The task-key prefix a build shows, from EXPO_PUBLIC_OPENSECOND_TASK_KEY_PREFIX: unset or blank is the contract's. Keys
- * are read into it from every server and written back in the server's own spelling (src/api/dialect.ts). Anything that
+ * The task-key prefix a build shows, from EXPO_PUBLIC_OPENSECOND_TASK_KEY_PREFIX: unset or blank is the contract's. Anything that
  * isn't a prefix throws, which stops the build when app.config.ts reads it.
  */
 export function taskKeyPrefixFrom(value: string | undefined): string {

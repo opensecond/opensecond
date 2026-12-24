@@ -16,7 +16,7 @@ export function Environments({ show }: { show: "sources" | "workplaces" }) {
   const items = page.data.groups.flatMap((g) => g.items);
   const sources = items.filter((e) => e.group === "connections");
   const machines = items.filter((e) => ["runners", "workers", "browser", EXTERNAL_THREADS_GROUP].includes(e.group));
-  const [title, rows] = show === "sources" ? ["Data sources", sources] : ["Where Ember works", machines];
+  const [title, rows] = show === "sources" ? ["Data sources", sources] : ["Where your assistant works", machines];
   return (
     <Section title={title} count={rows.length}>
       {rows.map((e) => (

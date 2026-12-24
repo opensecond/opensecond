@@ -1,13 +1,4 @@
-import {
-  AuthSession,
-  createApi,
-  OpenSecondHttp,
-  type Dialect,
-  type Fetch,
-  type SecureStorage,
-  type ServerAddress,
-  type UploadFile,
-} from "@/api";
+import { AuthSession, createApi, OpenSecondHttp, type Fetch, type SecureStorage, type ServerAddress, type UploadFile } from "@/api";
 
 export interface Sent {
   url: URL;
@@ -83,16 +74,14 @@ const baseUrl = "http://opensecond.test:18990";
 export function fixedAddress(): ServerAddress {
   return {
     url: baseUrl,
-    speaksDialect: true,
     load: async () => baseUrl,
     save: async () => undefined,
-    setSpeaksDialect: async () => undefined,
     clear: async () => undefined,
   };
 }
 
 /** An API on a fake server, with a clock the test moves. */
-export function fakeApi(options: { storage?: ReturnType<typeof memoryStorage>; dialect?: Dialect } = {}) {
+export function fakeApi(options: { storage?: ReturnType<typeof memoryStorage> } = {}) {
   const server = fakeServer();
   const storage = options.storage ?? memoryStorage();
   const clock = { now: Date.parse("2026-11-24T10:00:00Z") };
@@ -110,7 +99,7 @@ export function fakeApi(options: { storage?: ReturnType<typeof memoryStorage>; d
     onProgress?.(1);
     return server.fetch(url, { method: "POST", headers, body: fileUri, signal });
   };
-  const http = new OpenSecondHttp({ baseUrl: () => baseUrl, fetch: server.fetch, auth, uploadFile, dialect: options.dialect });
+  const http = new OpenSecondHttp({ baseUrl: () => baseUrl, fetch: server.fetch, auth, uploadFile });
   return { server, storage, clock, auth, http, api: createApi(http) };
 }
 

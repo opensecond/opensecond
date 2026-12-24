@@ -57,7 +57,7 @@ export function RoomNotificationsOverviewCard() {
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
               <Icon name="bell-ring" className="h-4 w-4 text-[var(--eh-text)]" />
-              <span>Per-Room Notification Rules</span>
+              <span>Per-Channel Notification Rules</span>
             </div>
             <Badge tone={customizedCount > 0 ? "accent" : "neutral"} variant="soft">
               {customizedCount > 0 ? `${customizedCount} customized` : `${rooms.length} rooms`}
@@ -133,7 +133,7 @@ export function RoomNotificationsOverviewCard() {
                         variant="ghost"
                         data-testid={`room-notif-quick-mute-${room.id}`}
                         aria-label={isMuted ? `Unmute ${room.name}` : `Mute ${room.name} for 1 hour`}
-                        tooltip={isMuted ? "Unmute room" : "Mute for 1 hour"}
+                        tooltip={isMuted ? "Unmute channel" : "Mute for 1 hour"}
                         disabled={togglingRoomId === room.id}
                         onClick={() => {
                           handleToggleQuickMute(room.id, room.name, isMuted).catch(() => undefined);

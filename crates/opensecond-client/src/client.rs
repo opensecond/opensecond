@@ -49,7 +49,6 @@ use opensecond_api::uploads::{UploadQuery, UploadReply};
 use opensecond_identity::MachineId;
 use serde::Serialize;
 
-use crate::dialect::Dialect;
 use crate::exchange::{self, Http};
 use crate::live::{self, LiveEnd, RoomEvent};
 use crate::renewal::{Renewal, Sessions};
@@ -183,13 +182,6 @@ impl Client {
     #[must_use]
     pub fn base_url(&self) -> Cow<'_, str> {
         self.http.base_url()
-    }
-
-    /// The dialect this client speaks to its server in (see [`crate::dialect`]): what a link or
-    /// a value passed to or taken from the server outside a request goes through.
-    #[must_use]
-    pub fn dialect(&self) -> Dialect {
-        self.http.dialect()
     }
 
     /// Whether the server answers (`GET /health`, unsigned), within `within`: a check to make

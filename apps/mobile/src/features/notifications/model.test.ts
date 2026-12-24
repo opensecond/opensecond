@@ -127,7 +127,7 @@ describe("room notification policy, mute expiry & banner preview", () => {
     expect(summarizeRoomNotifications(DEFAULT_ROOM_NOTIFICATION_PREFS, baseNow)).toBe("All messages");
     expect(
       summarizeRoomNotifications({ mode: "important", priority: "time_sensitive", sound: "ember", preview: "room_only" }, baseNow),
-    ).toBe("Important only · Time-Sensitive · Ember · Room only");
+    ).toBe("Important only · Time-Sensitive · Ember · Channel only");
     expect(summarizeRoomNotifications({ mode: "muted", mutedUntil: 1_800_003_600, sound: "silent", preview: "hidden" }, baseNow)).toBe(
       "Muted · 1 hr left · Silent · Preview hidden",
     );

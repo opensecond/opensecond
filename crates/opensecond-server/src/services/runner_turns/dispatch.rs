@@ -14,7 +14,7 @@ use opensecond_db::DbError;
 use serde_json::{Value, json};
 
 use super::recovery::speaker_line;
-use super::{ActiveSession, Applied, HutAssistant, HutError};
+use super::{ActiveSession, Applied, RunnerAssistant, RunnerTurnError};
 use crate::convert::room_to_api;
 use crate::mcp::execution_tokens::ExecutionTokenRegistry;
 use crate::services::claude::{KeptSession, kept_key};
@@ -37,12 +37,12 @@ struct PreparedTurn {
     by_str: &'static str,
 }
 
-impl HutAssistant {
+impl RunnerAssistant {
     pub(super) async fn run_turn(
         &self,
         turn: Turn,
         live: LiveSink,
-    ) -> Result<Option<String>, HutError> {
+    ) -> Result<Option<String>, RunnerTurnError> {
         let room = turn.room;
         let prep = self.prepare_turn(&turn).await?;
         let (session_id, turn_id, applied, started_fresh) = self
@@ -86,13 +86,15 @@ impl HutAssistant {
             .await
     }
 
-    async fn prepare_turn(&self, turn: &Turn) -> Result<PreparedTurn, HutError> {
+    async fn prepare_turn(&self, turn: &Turn) -> Result<PreparedTurn, RunnerTurnError> {
         let room = turn.room;
         let ResolvedTarget::Hut {
             pinned, hut_label, ..
         } = self.parts.targets.resolve_for(room).await?
         else {
-            return Err(HutError::Msg("room is not targeting a hut".to_owned()));
+            return Err(RunnerTurnError::Msg(
+                "room is not targeting a hut".to_owned(),
+            ));
         };
         let machine = pinned.machine;
         let mut kept: KeptSession = self
@@ -191,7 +193,7 @@ impl HutAssistant {
         &self,
         machine: &str,
         from_owner: bool,
-    ) -> Result<Option<Permission>, HutError> {
+    ) -> Result<Option<Permission>, RunnerTurnError> {
         if from_owner {
             Ok(Some(Permission::Ask))
         } else if self.parts.targets.unattended_allowed(machine).await? {
@@ -206,7 +208,7 @@ impl HutAssistant {
         room: RoomId,
         turn: &Turn,
         has_existing: bool,
-    ) -> Result<String, HutError> {
+    ) -> Result<String, RunnerTurnError> {
         if !self.parts.targets.take_handover(room) || has_existing {
             return Ok(turn.prompt.clone());
         }
@@ -254,7 +256,7 @@ impl HutAssistant {
         room: RoomId,
         agent: Option<&opensecond_core::agents::AgentId>,
         is_event: bool,
-    ) -> Result<Applied, HutError> {
+    ) -> Result<Applied, RunnerTurnError> {
         if let Some(compute) = self.compute.get() {
             match compute
                 .resolve_chat(crate::services::compute::roles::ChatAsk {
@@ -283,7 +285,7 @@ impl HutAssistant {
                         .await
                         .unwrap_or(false) =>
                 {
-                    return Err(HutError::Msg(err.to_string()));
+                    return Err(RunnerTurnError::Msg(err.to_string()));
                 }
                 Ok(None) | Err(_) => {}
             }
@@ -395,7 +397,7 @@ impl HutAssistant {
         files: &[crate::services::uploads::Attachment],
         token: &str,
         permission: Option<Permission>,
-    ) -> Result<(String, String, Applied, bool), HutError> {
+    ) -> Result<(String, String, Applied, bool), RunnerTurnError> {
         let target = self.resolve_turn_compute(room, agent, is_event).await?;
         let Some(id) = existing_id else {
             let system = self.room_system_prompt(room).await?;
@@ -474,8 +476,8 @@ impl HutAssistant {
         room: RoomId,
         kept: KeptSession,
         turn_id: String,
-        stream_result: Result<Option<String>, HutError>,
-    ) -> Result<Option<String>, HutError> {
+        stream_result: Result<Option<String>, RunnerTurnError>,
+    ) -> Result<Option<String>, RunnerTurnError> {
         match stream_result {
             Ok(Some(text)) => {
                 if let Some(entry) = self.active().get_mut(&room) {
@@ -583,7 +585,7 @@ impl HutAssistant {
         token: &str,
         resume: Option<&str>,
         permission: Option<Permission>,
-    ) -> Result<(String, String), HutError> {
+    ) -> Result<(String, String), RunnerTurnError> {
         let mut headers = BTreeMap::new();
         headers.insert("Authorization".to_owned(), TOKEN_HEADER_VALUE.to_owned());
         headers.insert(SESSION_HEADER.to_owned(), SESSION_HEADER_VALUE.to_owned());
@@ -645,7 +647,7 @@ impl HutAssistant {
             .and_then(Value::as_str)
             .or_else(|| resp.pointer("/session/id").and_then(Value::as_str))
             .map(str::to_owned)
-            .ok_or_else(|| HutError::Msg("runner did not return a session id".to_owned()))?;
+            .ok_or_else(|| RunnerTurnError::Msg("runner did not return a session id".to_owned()))?;
         if let Some(tid) = resp.get("turn").and_then(Value::as_str)
             && !tid.is_empty()
             && files.is_empty()

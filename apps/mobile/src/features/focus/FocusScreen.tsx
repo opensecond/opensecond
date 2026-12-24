@@ -58,7 +58,7 @@ function FocusSettings({ config }: { config: FocusConfigView }) {
           key="on"
           icon="layers-outline"
           title="Focus"
-          subtitle={on ? "On in every room" : "Off"}
+          subtitle={on ? "On in every channel" : "Off"}
           trailing={<Toggle value={on} onChange={toggle} label="Focus" disabled={save.isPending} />}
         />
       </Section>

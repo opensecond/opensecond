@@ -34,7 +34,7 @@ import { PresetCard } from "./PresetCard";
 
 const agentsPlaces: readonly { value: AgentsPlace; label: string }[] = [
   { value: "below", label: "Below channels" },
-  { value: "above", label: "Before paused rooms" },
+  { value: "above", label: "Before paused channels" },
 ];
 
 /**
@@ -314,10 +314,10 @@ export function Appearance() {
       </Section>
 
       {tints.length > 0 ? (
-        <Section title="Ember Tint" footer="The glowing face tint shown across Ember's mark.">
+        <Section title="Assistant Tint" footer="The glowing face tint shown across your assistant's mark.">
           <View key="tints" style={{ padding: spacing.md, gap: spacing.sm }}>
             <ControlLabel icon="flame-outline" label="Face tint" accent />
-            <View accessibilityRole="radiogroup" accessibilityLabel="Ember tint" style={[styles.row, styles.wrap, { gap: spacing.sm }]}>
+            <View accessibilityRole="radiogroup" accessibilityLabel="Assistant tint" style={[styles.row, styles.wrap, { gap: spacing.sm }]}>
               {tints.map((tint) => (
                 <Pressable
                   key={tint.id}

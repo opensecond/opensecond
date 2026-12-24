@@ -65,7 +65,7 @@ function BranchSheetModal({ message, onClose, onBranched }: { message: ChatMsg; 
           gap: spacing.md,
         }}
       >
-        <Text variant="headline">Branch as task</Text>
+        <Text variant="headline">Branch as thread</Text>
         <View style={{ gap: spacing.xs }}>
           <Text variant="caption" tone="secondary">
             Title
@@ -73,7 +73,7 @@ function BranchSheetModal({ message, onClose, onBranched }: { message: ChatMsg; 
           <TextInput
             value={title}
             onChangeText={setTitle}
-            placeholder="Task title"
+            placeholder="Thread title"
             placeholderTextColor={colors.textTertiary}
             style={[
               styles.input,
@@ -104,12 +104,12 @@ function BranchSheetModal({ message, onClose, onBranched }: { message: ChatMsg; 
         </View>
         {branch.isError && (
           <Text variant="footnote" tone="danger">
-            {branch.error instanceof Error ? branch.error.message : "Couldn't branch task"}
+            {branch.error instanceof Error ? branch.error.message : "Couldn't branch thread"}
           </Text>
         )}
         <View style={[styles.actions, { gap: spacing.sm }]}>
           <Button label="Cancel" variant="plain" onPress={close} />
-          <Button label="Branch as task" onPress={() => branch.mutate()} loading={branch.isPending} disabled={title.trim() === ""} />
+          <Button label="Branch as thread" onPress={() => branch.mutate()} loading={branch.isPending} disabled={title.trim() === ""} />
         </View>
       </View>
     </Modal>

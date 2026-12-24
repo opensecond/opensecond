@@ -381,7 +381,7 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input label="Task title" placeholder="What this run is for…" value={title} onChange={(e) => setTitle(e.target.value)} />
             <Select
-              label="Room"
+              label="Channel"
               value={roomId}
               onChange={setRoomId}
               options={rooms.length > 0 ? rooms.map((r) => ({ value: String(r.id), label: r.name })) : [{ value: "1", label: "Main" }]}

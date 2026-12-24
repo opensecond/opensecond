@@ -2,10 +2,10 @@ import type { Fact, FactsPage, SettingsChange, TrialRule } from "@/api";
 import type { IconName } from "@/ui";
 
 /** The page's title, as its header and the way to it name it. */
-export const aboutYouTitle = "What Ember knows about you";
+export const aboutYouTitle = "What your assistant knows about you";
 
 /** The search field's placeholder. */
-export const searchPlaceholder = "Search what Ember knows";
+export const searchPlaceholder = "Search what your assistant knows";
 
 /** What the page says when the server took a keep but the lesson is still on trial: a server older than `trialKeep`. */
 export const cantKeepEarly = "Your server can't keep lessons early yet; it will decide when the lesson's days are up";
@@ -94,16 +94,16 @@ export function toConfirm(facts: readonly Fact[], query: string): Fact[] {
 }
 
 /** What forgetting a fact does, as the ask before it says. */
-export const forgetEverywhere = "Ember stops using it, and what was said about it goes from its memory too.";
+export const forgetEverywhere = "Your assistant stops using it, and what was said about it goes from its memory too.";
 
 /** What "To confirm" says about its facts. */
-export const toConfirmFooter = "Kept from someone else's message. Ember doesn't use these until you confirm them.";
+export const toConfirmFooter = "Kept from someone else's message. Your assistant doesn't use these until you confirm them.";
 
 /** Why Ember knows a fact, in a few words with where it was said: null when it doesn't say. */
 export function whyIKnow(fact: Fact): string | null {
   const who: Record<string, string> = {
     owner: "You added it",
-    assistant: "You told Ember",
+    assistant: "You told your assistant",
     message: "From someone else's message",
     web: "From a web page",
     import: "Brought in from before",

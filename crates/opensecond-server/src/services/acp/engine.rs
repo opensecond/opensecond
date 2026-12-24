@@ -18,8 +18,8 @@ use opensecond_db::DbError;
 use super::{AcpAssistant, AcpError};
 use crate::services::claude::{ClaudeAssistant, RoomChoice};
 use crate::services::ember_model::{EmberModels, ModelChoice, Provider, TurnModelError};
-use crate::services::hut_turns::HutAssistant;
 use crate::services::room_target::RoomTargetService;
+use crate::services::runner_turns::RunnerAssistant;
 use crate::services::talk::{Assistant, AssistantError, LiveSink, Turn};
 
 /// The assistant that answers each room on its model.
@@ -28,7 +28,7 @@ pub struct EngineSwitch {
     cli: Arc<ClaudeAssistant>,
     acp: Option<Arc<AcpAssistant>>,
     models: EmberModels,
-    huts: OnceLock<(Arc<HutAssistant>, RoomTargetService)>,
+    runner_turns: OnceLock<(Arc<RunnerAssistant>, RoomTargetService)>,
     room_context: OnceLock<crate::services::room_context::RoomContextService>,
 }
 
@@ -44,7 +44,7 @@ impl EngineSwitch {
             cli,
             acp,
             models,
-            huts: OnceLock::new(),
+            runner_turns: OnceLock::new(),
             room_context: OnceLock::new(),
         }
     }
@@ -60,7 +60,7 @@ impl EngineSwitch {
             live.set_executed_target(crate::services::talk::ExecutedTarget::Local);
             return Assistant::respond(&*self.cli, turn, live).await;
         }
-        if let Some((huts, targets)) = self.huts.get()
+        if let Some((runner_turns, targets)) = self.runner_turns.get()
             && !targets.take_server_once(room)
             && matches!(
                 targets
@@ -70,7 +70,7 @@ impl EngineSwitch {
                 ResolvedTarget::Hut { .. }
             )
         {
-            return Assistant::respond(huts.as_ref(), turn, live).await;
+            return Assistant::respond(runner_turns.as_ref(), turn, live).await;
         }
         live.set_executed_target(crate::services::talk::ExecutedTarget::Local);
         let turn_model = match self
@@ -291,8 +291,8 @@ impl Assistant for EngineSwitch {
 
     fn close_all(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            if let Some((huts, _)) = self.huts.get() {
-                Assistant::close_all(huts.as_ref()).await;
+            if let Some((runner_turns, _)) = self.runner_turns.get() {
+                Assistant::close_all(runner_turns.as_ref()).await;
             }
             if let Some(acp) = &self.acp {
                 acp.close_all().await;
@@ -302,8 +302,8 @@ impl Assistant for EngineSwitch {
     }
 
     fn close_idle(&self) {
-        if let Some((huts, _)) = self.huts.get() {
-            Assistant::close_idle(huts.as_ref());
+        if let Some((runner_turns, _)) = self.runner_turns.get() {
+            Assistant::close_idle(runner_turns.as_ref());
         }
         if let Some(acp) = &self.acp {
             acp.close_idle();
@@ -352,11 +352,11 @@ impl Assistant for EngineSwitch {
         }
     }
 
-    fn use_huts(&self, huts: Arc<HutAssistant>, targets: RoomTargetService) {
+    fn use_runner_turns(&self, runner_turns: Arc<RunnerAssistant>, targets: RoomTargetService) {
         if let Some(ctx) = self.room_context.get() {
-            huts.use_room_context(ctx.clone());
+            runner_turns.use_room_context(ctx.clone());
         }
-        drop(self.huts.set((huts, targets)));
+        drop(self.runner_turns.set((runner_turns, targets)));
     }
 
     fn room_prompt(&self, room: RoomId) -> BoxFuture<'_, Result<Option<String>, DbError>> {
@@ -376,8 +376,8 @@ impl Assistant for EngineSwitch {
         if let Some(acp) = &self.acp {
             acp.use_room_context(context.clone());
         }
-        if let Some((huts, _)) = self.huts.get() {
-            huts.use_room_context(context);
+        if let Some((runner_turns, _)) = self.runner_turns.get() {
+            runner_turns.use_room_context(context);
         }
     }
 }

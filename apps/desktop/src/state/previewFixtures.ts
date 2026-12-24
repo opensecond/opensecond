@@ -40,7 +40,7 @@ export const PREVIEW_REPORT_HTML = `<!doctype html>
   <style>:root{color-scheme:light dark;font-family:sans-serif}body{margin:0;padding:24px;background:#1e1915;color:#f5ede3}.card{padding:14px;border-radius:10px;border:1px solid #3b3027;background:#26201b}p.muted{color:#b7aa99;font-size:13px}html[data-eh-scheme="light"] body{background:#fffdf9;color:#1d1712}html[data-eh-scheme="light"] .card{background:#f6f0e6;border-color:#dfd6c7}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:8px;border-bottom:1px solid #44382e}</style>
 </head>
 <body>
-  <h1>Electron + Rust Hut Runtime Profile</h1>
+  <h1>Electron + Rust Runtime Profile</h1>
   <p class="muted">Single BrowserWindow shell paired with local opensecond-server sidecar over loopback SSE v3.</p>
   <div class="grid">
     <div class="card"><div class="kpi">1</div><div class="label">BrowserWindow</div></div>
@@ -200,7 +200,7 @@ export const PREVIEW_MESSAGES_BY_ROOM: Record<number, readonly ChatMsg[]> = {
         {
           kind: "report",
           label: "runtime-profile.html",
-          title: "Electron + Rust Hut Runtime Profile",
+          title: "Electron + Rust Runtime Profile",
           url: "preview://runtime-profile.html",
         },
         {

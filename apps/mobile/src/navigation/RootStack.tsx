@@ -217,8 +217,8 @@ export function RootStack() {
             component={SettingsGroupScreen}
             options={({ route }) => ({ title: groupName[route.params.group] })}
           />
-          <Stack.Screen name="Credentials" component={CredentialsScreen} options={{ title: "What Ember thinks with" }} />
-          <Stack.Screen name="EmberModel" component={EmberModelScreen} options={{ title: "Your ember's model" }} />
+          <Stack.Screen name="Credentials" component={CredentialsScreen} options={{ title: "What your assistant thinks with" }} />
+          <Stack.Screen name="EmberModel" component={EmberModelScreen} options={{ title: "Assistant's model" }} />
           <Stack.Screen name="Agents" component={AgentsScreen} options={{ title: "Teammates" }} />
           <Stack.Screen
             name="AgentDetail"
@@ -260,7 +260,7 @@ export function RootStack() {
             name="RoomNotifications"
             component={RoomNotificationsScreen}
             options={({ route }) => ({
-              title: route.params.roomName ? `${route.params.roomName} notifications` : "Room notifications",
+              title: route.params.roomName ? `${route.params.roomName} notifications` : "Channel notifications",
             })}
           />
           <Stack.Screen name="Machines" component={MachinesScreen} options={{ title: "Devices" }} />

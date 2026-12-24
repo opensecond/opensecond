@@ -1,12 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { createDialect, parseDialect, type RoomRow } from "@/api";
+import type { RoomRow } from "@/api";
 import {
   ANDROID_BASE_CHANNELS,
-  buildBaseAndroidChannels,
   buildRoomChannelSpec,
   channelIdForPrefs,
   createAndroidChannelSyncState,
-  roomChannelId,
   syncBaseAndroidChannels,
   syncRoomAndroidChannels,
   type AndroidChannelSpec,
@@ -46,24 +44,14 @@ describe("Android notification channels", () => {
     expect(chime?.soundPreset).toBe("chime");
   });
 
-  it("rewrites channel IDs when a wire dialect is active", () => {
-    // Dialect pairs are [server, app].
-    const words = createDialect(parseDialect(JSON.stringify({ words: [["acme", "opensecond"]], prefixes: [["acme_", "opensecond_"]] })));
-    const channels = buildBaseAndroidChannels(words);
-    expect(channels[0]?.id).toBe("acme");
-    expect(channels[1]?.id).toBe("acme_passive");
-    expect(channelIdForPrefs({ sound: "ember", priority: "normal" }, words)).toBe("acme_ember");
-    expect(roomChannelId(4, words)).toBe("acme_room_4");
-  });
-
   it("builds per-room Android channels and deduplicates/deletes cleanly on sync", async () => {
     const cache = createAndroidChannelSyncState();
     const setChannel = vi.fn(async (_spec: AndroidChannelSpec) => undefined);
     const deleteChannel = vi.fn(async (_id: string) => undefined);
 
-    await syncBaseAndroidChannels(setChannel, undefined, cache);
+    await syncBaseAndroidChannels(setChannel, cache);
     expect(setChannel).toHaveBeenCalledTimes(9);
-    await syncBaseAndroidChannels(setChannel, undefined, cache);
+    await syncBaseAndroidChannels(setChannel, cache);
     expect(setChannel).toHaveBeenCalledTimes(9);
 
     const rooms: Pick<RoomRow, "id" | "name" | "notifications">[] = [

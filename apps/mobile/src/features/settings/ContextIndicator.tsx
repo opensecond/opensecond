@@ -8,14 +8,14 @@ export function ContextIndicatorSection() {
   const shown = state.data?.showContextIndicator ?? true;
   const footer = apply.error
     ? `Not saved: ${apply.error.message}`
-    : "Show conversation context window usage in chat rooms. Syncs across devices.";
+    : "Show conversation context window usage in channels. Syncs across devices.";
 
   return (
     <Section title="Context usage indicator" footer={footer}>
       <ListRow
         icon="speedometer-outline"
-        title="Show in rooms"
-        subtitle={shown ? "Shown in each room's ••• menu when context usage is available" : "Hidden in chat rooms"}
+        title="Show in channels"
+        subtitle={shown ? "Shown in each channel's ••• menu when context usage is available" : "Hidden in channels"}
         trailing={
           <Toggle value={shown} onChange={(next) => apply.mutate({ showContextIndicator: next })} label="Show context usage indicator" />
         }

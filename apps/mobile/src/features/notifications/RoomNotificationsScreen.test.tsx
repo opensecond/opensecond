@@ -490,7 +490,7 @@ describe("RoomNotificationsScreen & NotificationsSettingsScreen UI", () => {
     expect(html).toContain("Main");
     expect(html).toContain("Backend");
     expect(html).toContain("Prod Ops");
-    expect(html).toContain("Important only · Time-Sensitive · Chime · Room only");
+    expect(html).toContain("Important only · Time-Sensitive · Chime · Channel only");
     expect(html).toContain("Alerts");
     expect(html).toContain("http://opensecond.test/uploads/avatars/ops.png");
 

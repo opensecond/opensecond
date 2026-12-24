@@ -117,7 +117,7 @@ describe("What your ember knows about you", () => {
     expect(factGroups(facts, "").flatMap((g) => g.facts.map((f) => f.id))).toEqual(["sara"]);
     expect(toConfirm(facts, "").map((f) => f.id)).toEqual(["orders"]);
     expect(toConfirm(facts, "nothing like it")).toEqual([]);
-    expect(whyIKnow(facts[0]!)).toBe("You told Ember · chat #12");
+    expect(whyIKnow(facts[0]!)).toBe("You told your assistant · chat #12");
     expect(whyIKnow(facts[1]!)).toBe("From someone else's message · chat #40");
     expect(whyIKnow(fact("old", "home"))).toBeNull();
   });

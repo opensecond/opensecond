@@ -469,7 +469,7 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId, newTab }: St
       <div
         ref={tabsRef}
         role="tablist"
-        aria-label="Open in this room"
+        aria-label="Open in this channel"
         className="flex h-full min-w-0 flex-1 items-end gap-0.5"
         style={{ overflowX: "clip", paddingLeft: flush ? 0 : 10 }}
       >
@@ -489,7 +489,7 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId, newTab }: St
         )}
         {hidden.length > 0 && (
           <DropdownMenu
-            aria-label="More in this room"
+            aria-label="More in this channel"
             items={hidden.map((item) => ({
               id: item.id,
               label: `${item.label ? `${item.label} ` : ""}${item.title}${countOf(item) ? ` · ${countOf(item)}` : ""}`,

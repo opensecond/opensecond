@@ -14,37 +14,23 @@ export type Slot = keyof typeof slotPrefix;
 export interface ServerAddress {
   /** The address as "https://host:port" (no trailing slash), or null before one was given. */
   readonly url: string | null;
-  /**
-   * The server speaks this build's wire dialect (src/api/dialect.ts): its requests and answers are rewritten through it.
-   * True unless turned off, so a server paired before servers had this flag keeps the build's behaviour. A build without
-   * a dialect has nothing to rewrite either way.
-   */
-  readonly speaksDialect: boolean;
   load(): Promise<string | null>;
   save(url: string): Promise<void>;
-  setSpeaksDialect(on: boolean): Promise<void>;
-  /** Forgets the address (and the flag): a fallback server that was removed. */
+  /** Forgets the address: a fallback server that was removed. */
   clear(): Promise<void>;
 }
 
 /** The address kept under `prefix` (slotPrefix): this phone's server by default. */
 export function createServerAddress(storage: SecureStorage, prefix: string = slotPrefix.server): ServerAddress {
   const key = `${prefix}server`;
-  // Only "off" is ever stored: no entry means the flag's default.
-  const dialectKey = `${prefix}dialect`;
   let url: string | null = null;
-  let speaksDialect = true;
   return {
     get url() {
       return url;
     },
-    get speaksDialect() {
-      return speaksDialect;
-    },
     async load() {
-      const [kept, dialect] = await Promise.all([storage.getItem(key), storage.getItem(dialectKey)]);
+      const kept = await storage.getItem(key);
       url = serverUrlFrom(kept ?? "");
-      speaksDialect = dialect !== "off";
       return url;
     },
     async save(next) {
@@ -52,15 +38,9 @@ export function createServerAddress(storage: SecureStorage, prefix: string = slo
       await storage.setItem(key, next);
       url = next;
     },
-    async setSpeaksDialect(on) {
-      if (on) await storage.deleteItem(dialectKey);
-      else await storage.setItem(dialectKey, "off");
-      speaksDialect = on;
-    },
     async clear() {
-      await Promise.all([storage.deleteItem(key), storage.deleteItem(dialectKey)]);
+      await storage.deleteItem(key);
       url = null;
-      speaksDialect = true;
     },
   };
 }

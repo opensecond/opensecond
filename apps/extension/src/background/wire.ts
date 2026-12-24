@@ -1,18 +1,17 @@
 // The socket to the server, as the rest of the worker uses it: whether it's ready (the server said hello) and how to
-// tell the server something, in the server's words.
+// tell the server something.
 
-import { createDialect, parseDialect } from "../dialect";
-import { writeMessage, type Message } from "../messages";
+/** A message on the socket, either way. */
+export interface Message {
+  id?: unknown;
+  method?: unknown;
+  params?: unknown;
+  [other: string]: unknown;
+}
 
-/** The dialect file's JSON, injected by scripts/build.ts: empty when the build has none. */
-declare const OPENSECOND_WIRE_DIALECT: string;
-
-/** This build's wire dialect (src/dialect.ts): without one, the extension's own words, unchanged. */
-export const dialect = createDialect(parseDialect(OPENSECOND_WIRE_DIALECT));
-
-/** `message` as the server spells it, as JSON. */
+/** `message` serialized as JSON. */
 export function serverJson(message: Message): string {
-  return JSON.stringify(writeMessage(dialect, message));
+  return JSON.stringify(message);
 }
 
 /** One socket and what the back-off knows of it. */

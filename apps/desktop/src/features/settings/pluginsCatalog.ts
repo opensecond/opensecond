@@ -123,7 +123,7 @@ function buildGuidedMcpPrompt(
     envNames.length > 0
       ? ` Also create a one-time secret_link for ${envNames.join(", ")} so I can store the required secret(s) privately without pasting them in chat.`
       : "";
-  return `Please add the ${pluginName} MCP server ("${serverKey}") to my Central Hut MCP config using this mcpServers entry (never paste secrets in chat):${secretClause}\n\n\`\`\`json\n${jsonText}\n\`\`\``;
+  return `Please add the ${pluginName} MCP server ("${serverKey}") to my Home MCP config using this mcpServers entry (never paste secrets in chat):${secretClause}\n\n\`\`\`json\n${jsonText}\n\`\`\``;
 }
 
 export const MCP_PLUGIN_CATALOG: readonly McpPluginCatalogEntry[] = [
@@ -218,7 +218,7 @@ export const MCP_PLUGIN_CATALOG: readonly McpPluginCatalogEntry[] = [
     category: "mcp",
     name: "Filesystem",
     icon: "folder-open",
-    unlocks: "Grant scoped read/write access to specific local folders on your Central Hut or Runner.",
+    unlocks: "Grant scoped read/write access to specific local folders on your Home or Runner.",
     transport: "stdio",
     packageOrEndpoint: "@modelcontextprotocol/server-filesystem",
     keywords: ["filesystem", "files", "folders", "local", "directory", "disk", "mcp"],
@@ -273,7 +273,7 @@ export const MCP_PLUGIN_CATALOG: readonly McpPluginCatalogEntry[] = [
     category: "mcp",
     name: "Brave Search",
     icon: "search",
-    unlocks: "Perform fast web and news searches via Brave Search API from any room or task.",
+    unlocks: "Perform fast web and news searches via Brave Search API from any channel or thread.",
     transport: "stdio",
     packageOrEndpoint: "@modelcontextprotocol/server-brave-search",
     keywords: ["brave", "search", "web", "internet", "mcp"],

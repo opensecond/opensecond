@@ -1,6 +1,6 @@
 [package]
 name = "opensecond-env"
-description = "Reads the environment variables of installs from before the rename: EMBERHUT_* as OPENSECOND_*."
+description = "Canonical OPENSECOND_* environment variable prefix and lookup helpers."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

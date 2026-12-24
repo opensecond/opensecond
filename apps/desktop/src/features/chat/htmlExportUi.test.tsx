@@ -135,18 +135,18 @@ describe("ReportSplitPane & FileViewerHost HTML Export Menu", () => {
 
     await waitFor(() => expect(exportHtmlToPdf).toHaveBeenCalledTimes(1));
     const firstPdfReq = exportHtmlToPdf.mock.calls[0]?.[0];
-    expect(firstPdfReq?.defaultName).toBe("Electron + Rust Hut Runtime Profile.pdf");
-    expect(firstPdfReq?.html).toContain("Electron + Rust Hut Runtime Profile");
+    expect(firstPdfReq?.defaultName).toBe("Electron + Rust Runtime Profile.pdf");
+    expect(firstPdfReq?.html).toContain("Electron + Rust Runtime Profile");
 
-    resolvePdf({ saved: true, path: "/tmp/Electron + Rust Hut Runtime Profile.pdf" });
+    resolvePdf({ saved: true, path: "/tmp/Electron + Rust Runtime Profile.pdf" });
 
     await waitFor(() => {
-      expect(screen.getByText("Exported Electron + Rust Hut Runtime Profile.pdf")).toBeInTheDocument();
+      expect(screen.getByText("Exported Electron + Rust Runtime Profile.pdf")).toBeInTheDocument();
     });
     expect(screen.getByTestId("html-export-trigger")).toBeEnabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Show in folder" }));
-    expect(revealPath).toHaveBeenCalledWith("/tmp/Electron + Rust Hut Runtime Profile.pdf");
+    expect(revealPath).toHaveBeenCalledWith("/tmp/Electron + Rust Runtime Profile.pdf");
 
     // Second trigger: failure toast
     fireEvent.click(screen.getByTestId("html-export-trigger"));
@@ -185,12 +185,12 @@ describe("ReportSplitPane & FileViewerHost HTML Export Menu", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Export as HTML (.html)" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Exported Electron + Rust Hut Runtime Profile.html")).toBeInTheDocument();
+      expect(screen.getByText("Exported Electron + Rust Runtime Profile.html")).toBeInTheDocument();
     });
 
     const htmlReq = saveFile.mock.calls[0]?.[0];
     expect(htmlReq).toMatchObject({
-      name: "Electron + Rust Hut Runtime Profile.html",
+      name: "Electron + Rust Runtime Profile.html",
       mimeType: "text/html",
       mode: "dialog",
       filters: [{ name: "HTML Document", extensions: ["html", "htm"] }],
@@ -201,17 +201,17 @@ describe("ReportSplitPane & FileViewerHost HTML Export Menu", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Export as Markdown (.md)" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Exported Electron + Rust Hut Runtime Profile.md")).toBeInTheDocument();
+      expect(screen.getByText("Exported Electron + Rust Runtime Profile.md")).toBeInTheDocument();
     });
 
     const mdCall = saveFile.mock.calls[1]?.[0];
     expect(mdCall).toMatchObject({
-      name: "Electron + Rust Hut Runtime Profile.md",
+      name: "Electron + Rust Runtime Profile.md",
       mimeType: "text/markdown",
       mode: "dialog",
       filters: [{ name: "Markdown Document", extensions: ["md"] }],
     });
-    expect(mdCall?.text).toContain("# Electron + Rust Hut Runtime Profile");
+    expect(mdCall?.text).toContain("# Electron + Rust Runtime Profile");
     expect(mdCall?.text).toContain("| Surface | Mechanism | Status |");
     store.getState().dispose();
   });
@@ -245,7 +245,7 @@ describe("ReportSplitPane & FileViewerHost HTML Export Menu", () => {
     await waitFor(() => expect(exportHtmlToPdf).toHaveBeenCalledTimes(1));
     const viewerPdfReq = exportHtmlToPdf.mock.calls[0]?.[0];
     expect(viewerPdfReq?.defaultName).toBe("runtime-profile.pdf");
-    expect(viewerPdfReq?.html).toContain("Electron + Rust Hut Runtime Profile");
+    expect(viewerPdfReq?.html).toContain("Electron + Rust Runtime Profile");
 
     fireEvent.click(screen.getByTestId("html-export-trigger"));
     fireEvent.click(screen.getByRole("menuitem", { name: "Export as Markdown (.md)" }));
@@ -258,7 +258,7 @@ describe("ReportSplitPane & FileViewerHost HTML Export Menu", () => {
       mode: "dialog",
       filters: [{ name: "Markdown Document", extensions: ["md"] }],
     });
-    expect(viewerMdReq?.text).toContain("# Electron + Rust Hut Runtime Profile");
+    expect(viewerMdReq?.text).toContain("# Electron + Rust Runtime Profile");
 
     // Switching to an image file hides Export menu and restores plain Save button
     fireEvent.click(screen.getByText("architecture-overview.svg"));

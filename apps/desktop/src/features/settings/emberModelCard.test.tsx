@@ -50,8 +50,8 @@ describe("Settings › Your ember's model", () => {
       defaultChat: { instanceId: "primary", model: "claude-opus-5-5", options: [] },
     });
     const card = await screen.findByTestId("settings-ember-model");
-    expect(card).toHaveTextContent("Your ember's model");
-    const trigger = await screen.findByRole("combobox", { name: "Model for every room" });
+    expect(card).toHaveTextContent("Assistant's model");
+    const trigger = await screen.findByRole("combobox", { name: "Model for every channel" });
     await waitFor(() => expect(trigger).toHaveTextContent("Claude Opus 5.5 · Personal Claude"));
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole("option", { name: "Gemini 4 Neon · Gemini (agy)" }));
@@ -66,7 +66,7 @@ describe("Settings › Your ember's model", () => {
       favorites: [],
       defaultChat: { instanceId: "acp", model: "gemini-4-neon", options: [] },
     });
-    const trigger = await screen.findByRole("combobox", { name: "Model for every room" });
+    const trigger = await screen.findByRole("combobox", { name: "Model for every channel" });
     await waitFor(() => expect(trigger).toHaveTextContent("Gemini 4 Neon · Gemini (agy)"));
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole("option", { name: "The server's first model" }));

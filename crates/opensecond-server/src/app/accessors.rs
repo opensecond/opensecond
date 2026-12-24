@@ -530,8 +530,8 @@ impl AppState {
 
     /// Runs room turns on pinned runner huts.
     #[must_use]
-    pub fn huts(&self) -> &Arc<crate::services::hut_turns::HutAssistant> {
-        &self.inner.execution.huts
+    pub fn runner_turns(&self) -> &Arc<crate::services::runner_turns::RunnerAssistant> {
+        &self.inner.execution.runner_turns
     }
 
     /// The runner machines' samples and states.

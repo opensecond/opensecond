@@ -33,7 +33,7 @@ import { isAccountSignInProvider, type AccountAuthManager } from "./accountAuth.
 import type { CredentialStore } from "./credentials.ts";
 import { decodeHeicToPng } from "./heic.ts";
 import type { HtmlPreviewStore } from "./htmlPreview.ts";
-import type { HutSidecar } from "./hutSidecar.ts";
+import type { RunnerSidecar } from "./runnerSidecar.ts";
 import type { AppLockController } from "./lock.ts";
 import { buildElectronNotificationOptions } from "./notificationIcon.ts";
 import { exportHtmlToPdf } from "./pdfExport.ts";
@@ -161,7 +161,7 @@ export interface IpcDependencies {
   getWindow: () => BrowserWindow | null;
   appVersion: string;
   credentials: CredentialStore;
-  hut: HutSidecar;
+  hut: RunnerSidecar;
   updater?: UpdaterManager;
   lock?: AppLockController;
   accountAuth?: AccountAuthManager;

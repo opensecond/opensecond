@@ -1,5 +1,4 @@
 import { LINK_SCHEME, type RoomNotificationIcon } from "@/api";
-import { dialect, type Dialect } from "@/api/dialect";
 import { isAppLink } from "@/config";
 import { validateBadgeColor, validateBadgeGlyph, validateGeometryShape, validateImageIconPath } from "@/features/notifications/model";
 
@@ -105,7 +104,7 @@ export function parseRoomIconMetadata(raw: unknown): RoomNotificationIcon | null
 }
 
 /** Extracts normalized room/icon/sound/priority/link metadata from Expo notification content data & native trigger payload. */
-export function parsePushMetadata(data: unknown, trigger?: unknown, words: Dialect = dialect): PushNotificationMetadata | null {
+export function parsePushMetadata(data: unknown, trigger?: unknown): PushNotificationMetadata | null {
   const records: Record<string, unknown>[] = [];
   const dataRecord = asRecord(data);
   if (dataRecord) records.push(dataRecord);
@@ -113,12 +112,10 @@ export function parsePushMetadata(data: unknown, trigger?: unknown, words: Diale
   if (records.length === 0) return null;
 
   const rawLink = readStringField(records, "link");
-  const normalizedLink = rawLink ? words.readText(rawLink) : null;
-  const link = normalizedLink && isAppLink(normalizedLink) ? normalizedLink : null;
+  const link = rawLink && isAppLink(rawLink) ? rawLink : null;
 
   const roomId = readRoomId(records);
-  const rawName = readStringField(records, "room_name");
-  const roomName = rawName ? words.readText(rawName) : null;
+  const roomName = readStringField(records, "room_name");
   const channelId = readStringField(records, "channel_id", "channelId");
   const thread = readStringField(records, "thread", "group");
   const priority = readStringField(records, "priority");

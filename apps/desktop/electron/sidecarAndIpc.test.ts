@@ -10,27 +10,27 @@ import {
   buildSystemdUnit,
   databaseUrlFromPath,
   findServerBinary,
-  HutSidecar,
+  RunnerSidecar,
   parsePairOutput,
-  resolveHutPaths,
+  resolveRunnerPaths,
   shouldAutoStartLocalServer,
   type LoopbackProber,
   type ProcessRunner,
   type SidecarFs,
-} from "./hutSidecar.ts";
+} from "./runnerSidecar.ts";
 import { accountPairFailure, isSafeExternalUrl, PickedFileRegistry } from "./ipc.ts";
 
-describe("HutSidecar paths, discovery, and lifecycle", () => {
+describe("RunnerSidecar paths, discovery, and lifecycle", () => {
   it("resolves ADR 0030 paths across macOS, Windows, and Linux", () => {
-    const mac = resolveHutPaths("darwin", "/home/example", {});
+    const mac = resolveRunnerPaths("darwin", "/home/example", {});
     expect(mac.dataDir).toBe("/home/example/Library/Application Support/OpenSecond/Hut");
     expect(mac.logPath).toBe("/home/example/Library/Logs/OpenSecond/hut.log");
 
-    const win = resolveHutPaths("win32", "C:\\Users\\example", { LOCALAPPDATA: "C:\\Users\\example\\AppData\\Local" });
+    const win = resolveRunnerPaths("win32", "C:\\Users\\example", { LOCALAPPDATA: "C:\\Users\\example\\AppData\\Local" });
     expect(win.dataDir).toContain("OpenSecond");
     expect(win.dataDir).toContain("Hut");
 
-    const linux = resolveHutPaths("linux", "/home/example", {
+    const linux = resolveRunnerPaths("linux", "/home/example", {
       XDG_DATA_HOME: "/home/example/custom-data",
       XDG_STATE_HOME: "/home/example/custom-state",
     });
@@ -130,10 +130,10 @@ describe("HutSidecar paths, discovery, and lifecycle", () => {
       probeMachineId: (port) => Promise.resolve(port === 18990 ? "stranger-machine" : "machine-abc"),
     };
 
-    const paths = resolveHutPaths("linux", "/home/example", {});
+    const paths = resolveRunnerPaths("linux", "/home/example", {});
     files.set(paths.machineKeyPath, "key");
 
-    const sidecar = new HutSidecar({
+    const sidecar = new RunnerSidecar({
       platform: "linux",
       paths,
       binaryPath: "/usr/local/bin/opensecond-server",
@@ -167,7 +167,7 @@ describe("HutSidecar paths, discovery, and lifecycle", () => {
   it("writes systemd unit and launchd plist on Keep Lit toggle and cleans them up when disabled", async () => {
     const files = new Map<string, string>();
     const syncCommands: Array<{ prog: string; args: string[] }> = [];
-    const linuxPaths = resolveHutPaths("linux", "/home/example", {});
+    const linuxPaths = resolveRunnerPaths("linux", "/home/example", {});
     files.set(linuxPaths.machineKeyPath, "k");
 
     const fakeFs: SidecarFs = {
@@ -184,7 +184,7 @@ describe("HutSidecar paths, discovery, and lifecycle", () => {
       },
     };
 
-    const linuxSidecar = new HutSidecar({
+    const linuxSidecar = new RunnerSidecar({
       platform: "linux",
       paths: linuxPaths,
       binaryPath: "/usr/local/bin/opensecond-server",
@@ -239,13 +239,13 @@ describe("HutSidecar paths, discovery, and lifecycle", () => {
 
   it("reads log tail lines and preserves process when Keep Lit is enabled", async () => {
     const files = new Map<string, string>();
-    const paths = resolveHutPaths("linux", "/home/example", {});
+    const paths = resolveRunnerPaths("linux", "/home/example", {});
     files.set(paths.machineKeyPath, "key");
     files.set(paths.logPath, ["line-1", "line-2", "line-3", "line-4"].join("\n"));
     files.set(paths.statePath, JSON.stringify({ pid: 9001, keep: { whenClosed: false, atLogin: false } }));
 
     const terminated: number[] = [];
-    const sidecar = new HutSidecar({
+    const sidecar = new RunnerSidecar({
       platform: "linux",
       paths,
       binaryPath: "/usr/local/bin/opensecond-server",

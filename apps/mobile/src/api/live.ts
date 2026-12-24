@@ -154,43 +154,43 @@ function isRoomContextUsage(value: unknown): value is RoomContextUsage {
 export function decodeRoomStreamEvent(http: OpenSecondHttp, event: string, data: string): RoomStreamEvent | undefined {
   switch (event) {
     case SNAPSHOT_EVENT: {
-      const payload = parseJson<LiveSnapshot>(http, data);
+      const payload = parseJson<LiveSnapshot>(data);
       return payload && typeof payload === "object" && "seq" in payload ? { kind: "snapshot", payload } : undefined;
     }
     case DELTA_EVENT: {
-      const payload = parseJson<LiveDelta>(http, data);
+      const payload = parseJson<LiveDelta>(data);
       return payload && typeof payload === "object" && typeof payload.turn === "number" ? { kind: "delta", payload } : undefined;
     }
     case THINK_EVENT: {
-      const payload = parseJson<LiveThink>(http, data);
+      const payload = parseJson<LiveThink>(data);
       return payload && typeof payload === "object" && typeof payload.turn === "number" ? { kind: "think", payload } : undefined;
     }
     case STEP_EVENT: {
-      const payload = parseJson<LiveStepEvent>(http, data);
+      const payload = parseJson<LiveStepEvent>(data);
       return payload && typeof payload === "object" && typeof payload.turn === "number" ? { kind: "step", payload } : undefined;
     }
     case PLAN_EVENT: {
-      const payload = parseJson<LivePlanEvent>(http, data);
+      const payload = parseJson<LivePlanEvent>(data);
       return payload && typeof payload === "object" && typeof payload.turn === "number" && Array.isArray(payload.items)
         ? { kind: "plan", payload }
         : undefined;
     }
     case SUBAGENT_EVENT: {
-      const payload = parseJson<LiveSubagentEvent>(http, data);
+      const payload = parseJson<LiveSubagentEvent>(data);
       return payload && typeof payload === "object" && typeof payload.turn === "number" && Array.isArray(payload.subagents)
         ? { kind: "subagent", payload }
         : undefined;
     }
     case MESSAGE_EVENT: {
-      const payload = parseJson<LiveMessageEvent>(http, data);
+      const payload = parseJson<LiveMessageEvent>(data);
       return payload && typeof payload === "object" && payload.message ? { kind: "chat_message", payload } : undefined;
     }
     case TURN_END_EVENT: {
-      const payload = parseJson<LiveTurnEnd>(http, data);
+      const payload = parseJson<LiveTurnEnd>(data);
       return payload && typeof payload === "object" && typeof payload.turn === "number" ? { kind: "turn_end", payload } : undefined;
     }
     case QUEUE_EVENT: {
-      const payload = parseJson<LiveQueueEvent>(http, data);
+      const payload = parseJson<LiveQueueEvent>(data);
       return payload && typeof payload === "object" && Array.isArray(payload.queued)
         ? { kind: "queue", payload: { queued: payload.queued } }
         : undefined;
@@ -215,12 +215,12 @@ export function followRoomLive(
     (signal) => openStream(http, "/api/live", { room, v: LIVE_STREAM_V4 }, { signal, idleMs: options.idleMs }),
     (message) => {
       if (message.event === APPROVALS_EVENT) {
-        const event = parseJson<ApprovalsEvent>(http, message.data);
+        const event = parseJson<ApprovalsEvent>(message.data);
         if (typeof event === "object" && event !== null && typeof event.id === "number") options.onApprovals?.(event);
         return;
       }
       if (message.event === ROOM_NOTIFICATIONS_EVENT) {
-        const event = parseJson<RoomNotificationsEvent>(http, message.data);
+        const event = parseJson<RoomNotificationsEvent>(message.data);
         if (
           typeof event === "object" &&
           event !== null &&
@@ -233,7 +233,7 @@ export function followRoomLive(
         return;
       }
       if (message.event === ROOM_CONTEXT_EVENT) {
-        const event = parseJson<RoomContextEvent>(http, message.data);
+        const event = parseJson<RoomContextEvent>(message.data);
         if (typeof event !== "object" || event === null || typeof event.room !== "number") return;
         if (event.context === undefined || event.context === null) {
           options.onRoomContext?.({ room: event.room, context: null });
@@ -243,7 +243,7 @@ export function followRoomLive(
         return;
       }
       if (message.event === ROOMS_EVENT) {
-        const event = parseJson<RoomsEvent>(http, message.data);
+        const event = parseJson<RoomsEvent>(message.data);
         if (
           typeof event === "object" &&
           event !== null &&
@@ -256,7 +256,7 @@ export function followRoomLive(
         return;
       }
       if (message.event === TASK_LIVE_EVENT) {
-        const event = parseJson<TaskLiveEvent>(http, message.data);
+        const event = parseJson<TaskLiveEvent>(message.data);
         if (typeof event === "object" && event !== null && typeof event.taskId === "number" && typeof event.state === "string") {
           options.onTaskLive?.(event);
         }
@@ -268,7 +268,7 @@ export function followRoomLive(
         return;
       }
       if (message.event !== "message") return;
-      const live = parseJson<Live | null>(http, message.data);
+      const live = parseJson<Live | null>(message.data);
       if (live !== undefined) onLive(live);
     },
     options,
@@ -296,7 +296,7 @@ export function followSession(
         { signal, idleMs: options.idleMs },
       ),
     (message) => {
-      const event = parseJson<SessionLiveEvent>(http, message.data);
+      const event = parseJson<SessionLiveEvent>(message.data);
       if (event === undefined || event === null) return;
       if (event.type === "step") after = Math.max(after, event.step.seq);
       const shown = agentEvent(id, from.agent, event);
@@ -306,10 +306,10 @@ export function followSession(
   );
 }
 
-/** An event's data, in the app's words; undefined when it isn't JSON. */
-function parseJson<T>(http: OpenSecondHttp, data: string): T | undefined {
+/** An event's data as JSON; undefined when it isn't JSON. */
+function parseJson<T>(data: string): T | undefined {
   try {
-    return http.dialect.read(JSON.parse(data)) as T;
+    return JSON.parse(data) as T;
   } catch {
     return undefined;
   }

@@ -414,11 +414,11 @@ export function deriveTaskIdleDiagnostic(issue: Issue, emberName: string): TaskI
       case "slots_busy":
         return { code: idle.code, title: "Queued behind active workers", message: idle.message };
       case "hut_offline":
-        return { code: idle.code, title: "Hut offline", message: idle.message, actionLabel: "Open Huts", actionKind: "open_huts" };
+        return { code: idle.code, title: "Device offline", message: idle.message, actionLabel: "Open Devices", actionKind: "open_huts" };
       case "agent_disabled":
         return { code: idle.code, title: "Agent disabled", message: idle.message, actionLabel: "Open Agents", actionKind: "open_agents" };
       case "placement_failed":
-        return { code: idle.code, title: "Placement failed", message: idle.message, actionLabel: "Open Huts", actionKind: "open_huts" };
+        return { code: idle.code, title: "Placement failed", message: idle.message, actionLabel: "Open Devices", actionKind: "open_huts" };
       case "start_deadline_exceeded":
         return {
           code: idle.code,

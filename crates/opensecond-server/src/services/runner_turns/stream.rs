@@ -4,13 +4,13 @@ use futures_util::StreamExt as _;
 use opensecond_core::RoomId;
 use serde_json::Value;
 
-use super::{HutAssistant, HutError};
+use super::{RunnerAssistant, RunnerTurnError};
 use crate::services::live_steps::Activity;
 use crate::services::runner_api::Verb;
 use crate::services::talk::{LiveSink, Turn};
 use crate::services::traces::apply_step_json;
 
-impl HutAssistant {
+impl RunnerAssistant {
     #[expect(
         clippy::too_many_arguments,
         reason = "follows one hut turn's live SSE stream with session, compaction, and fresh state"
@@ -25,7 +25,7 @@ impl HutAssistant {
         turn_id: &str,
         started_fresh: bool,
         prev_compacted_at: Option<&opensecond_api::time::Timestamp>,
-    ) -> Result<Option<String>, HutError> {
+    ) -> Result<Option<String>, RunnerTurnError> {
         let mut stream = match self
             .parts
             .api
@@ -149,7 +149,7 @@ impl HutAssistant {
         started_fresh: bool,
         prev_compacted_at: Option<&opensecond_api::time::Timestamp>,
         tool_outputs: &[u32],
-    ) -> Result<String, HutError> {
+    ) -> Result<String, RunnerTurnError> {
         if let Ok(state) = self
             .parts
             .api
@@ -183,7 +183,9 @@ impl HutAssistant {
             answer = delta_text;
         }
         if outcome == "failed" && answer.trim().is_empty() {
-            return Err(HutError::Msg("the hut session turn failed".to_owned()));
+            return Err(RunnerTurnError::Msg(
+                "the hut session turn failed".to_owned(),
+            ));
         }
         self.record_hut_turn_usage(
             room,

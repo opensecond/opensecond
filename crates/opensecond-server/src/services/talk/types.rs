@@ -357,9 +357,9 @@ pub trait Assistant: fmt::Debug + Send + Sync {
     fn reset_room_session(&self, _room: RoomId) {}
 
     /// Binds hut turn execution onto an assistant that routes by room target.
-    fn use_huts(
+    fn use_runner_turns(
         &self,
-        _huts: Arc<crate::services::hut_turns::HutAssistant>,
+        _runner_turns: Arc<crate::services::runner_turns::RunnerAssistant>,
         _targets: crate::services::room_target::RoomTargetService,
     ) {
     }

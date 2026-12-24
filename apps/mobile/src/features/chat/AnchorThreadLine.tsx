@@ -26,7 +26,7 @@ export function AnchorThreadLine({ thread, onOpen }: AnchorThreadLineProps) {
       onPress={() => onOpen(thread.room)}
       accessibilityRole="button"
       accessibilityLabel={unread ? `${summary}, ${thread.unread} unread` : summary}
-      accessibilityHint="Opens this task thread"
+      accessibilityHint="Opens this thread"
       hitSlop={6}
       style={({ pressed }) => [styles.row, { opacity: pressed ? 0.6 : 1 }]}
     >

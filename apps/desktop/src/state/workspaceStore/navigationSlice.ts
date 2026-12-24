@@ -267,7 +267,7 @@ export function createNavigationSlice(
         reportPane:
           demoMode === "report"
             ? {
-                title: "Electron + Rust Hut Runtime Profile",
+                title: "Electron + Rust Runtime Profile",
                 url: "preview://runtime-profile.html",
                 html: PREVIEW_REPORT_HTML,
                 loading: false,

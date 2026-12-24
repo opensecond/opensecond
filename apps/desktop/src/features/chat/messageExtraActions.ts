@@ -173,7 +173,7 @@ export function deriveBranchTaskTitle(text: string): string {
     text
       .split(/\r?\n/)
       .map((line) => line.trim())
-      .find((line) => line.length > 0) ?? "Follow-up task";
+      .find((line) => line.length > 0) ?? "Follow-up thread";
   const cleaned = firstLine.replace(/^[#*\-> ]+/, "");
   const title = cleaned.length > 0 ? cleaned : firstLine;
   const chars = Array.from(title);
@@ -231,7 +231,7 @@ export function buildExtraMessageMenuEntries({
       },
       {
         id: "branch-as-task",
-        label: "Branch as task…",
+        label: "Branch as thread…",
         icon: createElement(Icon, { name: "git-branch", className: "h-3.5 w-3.5" }),
         onSelect: () => onBranchAsTask(message),
       },

@@ -49,7 +49,7 @@ export function AboutYouScreen() {
         <EmptyState
           icon="person-circle-outline"
           title="Link a Home computer"
-          message="Ember learns facts and lessons about you once a Home computer is linked."
+          message="Your assistant learns facts and lessons about you once a Home computer is linked."
         />
       </Screen>
     );
@@ -69,7 +69,7 @@ export function AboutYouScreen() {
       { text: "Forget", style: "destructive", onPress: () => change.mutate({ factDrop: fact.id }) },
     ]);
   const drop = (rule: TrialRule) =>
-    Alert.alert("Drop this lesson?", "Ember stops following it.", [
+    Alert.alert("Drop this lesson?", "Your assistant stops following it.", [
       { text: "Cancel", style: "cancel" },
       { text: "Drop", style: "destructive", onPress: () => change.mutate({ trialDrop: rule.id }) },
     ]);
@@ -87,7 +87,7 @@ export function AboutYouScreen() {
         <EmptyState
           icon="person-circle-outline"
           title="Nothing yet"
-          message="As Ember learns about you, short facts show up here, and you can fix or forget any of them."
+          message="As your assistant learns about you, short facts show up here, and you can fix or forget any of them."
         />
       ) : null}
       {change.isError ? (
@@ -311,7 +311,7 @@ function FactRow({ fact, onForget, onConfirm }: { fact: Fact; onForget: () => vo
             {fact.title}
           </Text>
           {fact.profile === "pin" ? (
-            <Icon name="pin" size={13} color={colors.textTertiary} accessibilityLabel="Always in what Ember knows" />
+            <Icon name="pin" size={13} color={colors.textTertiary} accessibilityLabel="Always in what your assistant knows" />
           ) : null}
           {fact.important ? (
             <Icon name="notifications" size={13} color={colors.warning} accessibilityLabel="Tells you right away when they write" />

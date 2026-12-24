@@ -76,7 +76,7 @@ export function HandOffSheet({ task, rooms, ember, onClose, onHandedOff }: HandO
             “{task.title}” leaves your list and goes to {ember} in the room you pick.
           </Text>
         ) : null}
-        <View accessibilityRole="radiogroup" accessibilityLabel="Room" style={{ gap: 2 }}>
+        <View accessibilityRole="radiogroup" accessibilityLabel="Channel" style={{ gap: 2 }}>
           {choices.map((r) => {
             const picked = r.id === room;
             return (

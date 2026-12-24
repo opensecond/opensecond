@@ -40,7 +40,7 @@ export function setupTarget(model: UnavailableModel | null | undefined): SetupTa
 export function setupIntro(target: SetupTarget): string {
   return (
     `${engineLabel(target.engine)} isn't set up on ${target.deviceLabel} yet. ` +
-    "Ember can install and configure it automatically — you won't need a terminal."
+    "OpenSecond can install and configure it automatically — you won't need a terminal."
   );
 }
 

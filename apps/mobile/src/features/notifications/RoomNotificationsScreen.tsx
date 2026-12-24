@@ -235,7 +235,7 @@ export function RoomNotificationsScreen({ route, navigation }: RootScreenProps<"
           onPress={handleSave}
           disabled={!canSave}
           accessibilityRole="button"
-          accessibilityLabel="Save room notification settings"
+          accessibilityLabel="Save channel notification settings"
           accessibilityState={{ disabled: !canSave }}
           hitSlop={12}
         >
@@ -325,7 +325,7 @@ export function RoomNotificationsScreen({ route, navigation }: RootScreenProps<"
                 <View style={styles.muteStatusRow}>
                   <Text variant="footnote" tone="secondary" style={styles.fill}>
                     {draft.mutedUntil === null
-                      ? "Muted until you unmute this room."
+                      ? "Muted until you unmute this channel."
                       : muteRemaining
                         ? `Mute active · ${muteRemaining}`
                         : "Previous mute window expired — choose a duration or switch mode."}
@@ -350,7 +350,7 @@ export function RoomNotificationsScreen({ route, navigation }: RootScreenProps<"
           </View>
         </Section>
 
-        <Section title="Sound" subtitle="Select an alert tone for notifications from this room.">
+        <Section title="Sound" subtitle="Select an alert tone for notifications from this channel.">
           <View key="sound" style={[styles.chipWrap, { padding: spacing.md, gap: spacing.sm }]}>
             {SOUND_OPTIONS.map((option) => (
               <PickChip
@@ -413,13 +413,13 @@ export function RoomNotificationsScreen({ route, navigation }: RootScreenProps<"
           </View>
         </Section>
 
-        <Section title="Room icon" subtitle="Shown on iOS Communication Notifications, Android alerts, and room lists.">
+        <Section title="Channel icon" subtitle="Shown on iOS Communication Notifications, Android alerts, and channel lists.">
           <View key="icon-controls" style={{ padding: spacing.md, gap: spacing.md }}>
             <Segmented
               options={ICON_KIND_OPTIONS}
               value={draft.iconKind}
               onChange={(iconKind) => updateDraft((prev) => ({ ...prev, iconKind }))}
-              accessibilityLabel="Room icon style"
+              accessibilityLabel="Channel icon style"
             />
             {draft.iconKind === "geometry" ? (
               <View style={{ gap: spacing.md }}>
@@ -586,7 +586,7 @@ export function RoomNotificationsScreen({ route, navigation }: RootScreenProps<"
                   placeholder="avatars/ops.png"
                   autoCapitalize="none"
                   autoCorrect={false}
-                  accessibilityLabel="Room icon image path"
+                  accessibilityLabel="Channel icon image path"
                 />
                 {resolved.imageError ? (
                   <Text variant="caption" tone="danger">

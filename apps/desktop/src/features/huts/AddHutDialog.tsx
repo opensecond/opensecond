@@ -133,7 +133,7 @@ export function AddHutDialog({ open, onOpenChange, onJoined }: AddHutDialogProps
       onOpenChange={onOpenChange}
       size="md"
       title="Add a device"
-      description="Pair another Mac, Linux workstation, or server so Ember can run coding sessions there."
+      description="Pair another Mac, Linux workstation, or server so your assistant can run coding sessions there."
       footer={
         <>
           {stage.kind === "waiting" && connectionMode === "preview" && (

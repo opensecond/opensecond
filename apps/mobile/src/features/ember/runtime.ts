@@ -217,7 +217,7 @@ export function summarizeRuntime(
       parts.push(providerLabel);
     }
   }
-  if (own) parts.push("room override");
+  if (own) parts.push("channel override");
 
   return {
     targetLabel,

@@ -37,10 +37,6 @@ ureq-proto = { workspace = true, features = ["client"] }
 webpki-roots.workspace = true
 yamux.workspace = true
 
-[build-dependencies]
-# Reads the wire dialect file named by OPENSECOND_WIRE_DIALECT (build.rs).
-serde_json.workspace = true
-
 [dev-dependencies]
 # The fake relay and machine of the sealed transport's tests run their yamux on one thread.
 futures = { workspace = true, features = ["executor"] }

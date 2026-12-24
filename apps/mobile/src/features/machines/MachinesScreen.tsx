@@ -182,7 +182,7 @@ export function MachinesScreen() {
         <Text tone="secondary">Add a device</Text>
       </Pressable>
       <Card>
-        <Text variant="headline">Keep Ember awake 24/7</Text>
+        <Text variant="headline">Keep OpenSecond awake 24/7</Text>
         <Text variant="callout" tone="secondary">
           Tip: Add an always-on computer (like a Mac mini or Linux desktop) in Devices so Ember stays awake with full tools when your laptop
           sleeps.

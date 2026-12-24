@@ -6,12 +6,12 @@ import type { HutKeepLit, HutPairResult, HutStatusSnapshot } from "../src/shared
 import { buildClaudeSearchPath, detectLocalClaudeBinary, resolveUserShellPath } from "./claudeCli.ts";
 import { hutHoldsData, migrateLegacyHutData, nodeHutMigrationFs, type HutMigrationFs, type HutMigrationResult } from "./hutMigration.ts";
 
-export const DEFAULT_HUT_PORT = 18990;
-export const EXTRA_HUT_PORTS = 20;
+export const DEFAULT_RUNNER_PORT = 18990;
+export const EXTRA_RUNNER_PORTS = 20;
 export const SERVER_BINARY_BASE = "opensecond-server";
 export const SERVER_BIN_ENV = "OPENSECOND_SERVER_BIN";
 
-export interface HutPaths {
+export interface RunnerPaths {
   dataDir: string;
   databasePath: string;
   machineKeyPath: string;
@@ -23,7 +23,7 @@ export interface HutPaths {
   systemdUnitPath?: string;
 }
 
-export interface HutStateFile {
+export interface RunnerStateFile {
   port?: number;
   server?: string;
   pid?: number;
@@ -67,7 +67,7 @@ export interface SidecarFs {
 }
 
 /** The names the local hut's folders, database and Keep Lit services go by. */
-export interface HutNames {
+export interface RunnerNames {
   /** The folder under Application Support / LOCALAPPDATA. */
   appDir: string;
   /** The folder under the XDG data and state folders. */
@@ -77,7 +77,7 @@ export interface HutNames {
   systemdUnit: string;
 }
 
-export const HUT_NAMES: HutNames = {
+export const RUNNER_NAMES: RunnerNames = {
   appDir: "OpenSecond",
   xdgDir: "opensecond",
   database: "opensecond.db",
@@ -86,7 +86,7 @@ export const HUT_NAMES: HutNames = {
 };
 
 /** The names before the rename (Emberhut is now OpenSecond): where an existing install's hut keeps its data. */
-export const LEGACY_HUT_NAMES: HutNames = {
+export const LEGACY_RUNNER_NAMES: RunnerNames = {
   appDir: "Emberhut",
   xdgDir: "emberhut",
   database: "emberhut.db",
@@ -95,12 +95,12 @@ export const LEGACY_HUT_NAMES: HutNames = {
 };
 
 /** Resolves ADR 0030 data, database, secrets, state, and log paths for the host OS (`names`: the current ones by default). */
-export function resolveHutPaths(
+export function resolveRunnerPaths(
   platform: NodeJS.Platform,
   homeDir: string,
   env: Record<string, string | undefined>,
-  names: HutNames = HUT_NAMES,
-): HutPaths {
+  names: RunnerNames = RUNNER_NAMES,
+): RunnerPaths {
   const xdg = (name: string, fallbackParts: string[]): string => {
     const val = env[name];
     if (val && path.isAbsolute(val)) return val;
@@ -468,9 +468,9 @@ export const fetchLoopbackProber: LoopbackProber = {
   },
 };
 
-export interface HutSidecarOptions {
+export interface RunnerSidecarOptions {
   platform: NodeJS.Platform;
-  paths: HutPaths;
+  paths: RunnerPaths;
   binaryPath: string | null;
   runner: ProcessRunner;
   prober: LoopbackProber;
@@ -483,13 +483,13 @@ export interface HutSidecarOptions {
   onLoginItemChange?: (openAtLogin: boolean) => void;
   resolveShellPath?: () => string | null;
   resolveAgentCommand?: (pathEnv: string) => string;
-  /** Where the hut kept its data before the rename (`resolveHutPaths(..., LEGACY_HUT_NAMES)`): moved once on first start. */
-  legacyPaths?: HutPaths;
+  /** Where the hut kept its data before the rename (`resolveRunnerPaths(..., LEGACY_RUNNER_NAMES)`): moved once on first start. */
+  legacyPaths?: RunnerPaths;
   migrationFs?: HutMigrationFs;
 }
 
 /** Manages the local `opensecond-server` sidecar lifecycle per ADR 0030 and ADR 0036. */
-export class HutSidecar {
+export class RunnerSidecar {
   private child: SpawnedProcess | null = null;
   private activePort: number | null = null;
   private lastError: string | null = null;
@@ -499,13 +499,13 @@ export class HutSidecar {
   /** What the one-time move from the pre-rename folder did, for logs and tests. */
   lastMigration: HutMigrationResult | null = null;
 
-  constructor(private readonly options: HutSidecarOptions) {}
+  constructor(private readonly options: RunnerSidecarOptions) {}
 
-  private readStateAt(statePath: string): HutStateFile {
+  private readStateAt(statePath: string): RunnerStateFile {
     const raw = this.options.fs.readText(statePath);
     if (!raw) return {};
     try {
-      return JSON.parse(raw) as HutStateFile;
+      return JSON.parse(raw) as RunnerStateFile;
     } catch {
       return {};
     }
@@ -528,7 +528,7 @@ export class HutSidecar {
   }
 
   /** Takes the pre-rename Keep Lit service down and off (its launch agent or unit points at the old app and folder). */
-  private retireLegacyService(legacy: HutPaths): void {
+  private retireLegacyService(legacy: RunnerPaths): void {
     if (this.options.platform === "darwin" && legacy.launchAgentPath && this.options.fs.exists(legacy.launchAgentPath)) {
       const uid = typeof process.getuid === "function" ? process.getuid() : 501;
       const label = path.basename(legacy.launchAgentPath, ".plist");
@@ -561,7 +561,7 @@ export class HutSidecar {
 
     this.retireLegacyService(legacy);
     const legacyState = this.readStateAt(legacy.statePath);
-    const port = legacyState.port ?? this.options.basePort ?? DEFAULT_HUT_PORT;
+    const port = legacyState.port ?? this.options.basePort ?? DEFAULT_RUNNER_PORT;
     if (await this.hutAnswers(port)) {
       const pid = legacyState.pid;
       // Only a process the old state file names, while a hut answers on the old port, is the old hut.
@@ -597,13 +597,13 @@ export class HutSidecar {
     return next;
   }
 
-  private readState(): HutStateFile {
+  private readState(): RunnerStateFile {
     return this.readStateAt(this.options.paths.statePath);
   }
 
-  private writeState(patch: HutStateFile): void {
+  private writeState(patch: RunnerStateFile): void {
     const current = this.readState();
-    const merged: HutStateFile = { ...current, ...patch };
+    const merged: RunnerStateFile = { ...current, ...patch };
     this.options.fs.ensureDirPrivate(this.options.paths.dataDir);
     this.options.fs.writeTextPrivate(this.options.paths.statePath, JSON.stringify(merged, null, 2));
   }
@@ -627,7 +627,7 @@ export class HutSidecar {
 
   async status(): Promise<HutStatusSnapshot> {
     const state = this.readState();
-    const candidatePort = this.activePort ?? state.port ?? this.options.basePort ?? DEFAULT_HUT_PORT;
+    const candidatePort = this.activePort ?? state.port ?? this.options.basePort ?? DEFAULT_RUNNER_PORT;
     const running = await this.options.prober.checkHealth(candidatePort);
     const keep: HutKeepLit = {
       whenClosed: Boolean(state.keep?.whenClosed),
@@ -666,10 +666,10 @@ export class HutSidecar {
       this.options.fs.ensureFilePrivate(this.options.paths.databasePath);
 
       const state = this.readState();
-      const firstPort = state.port ?? this.options.basePort ?? DEFAULT_HUT_PORT;
+      const firstPort = state.port ?? this.options.basePort ?? DEFAULT_RUNNER_PORT;
       const ports: number[] = [firstPort];
-      const base = this.options.basePort ?? DEFAULT_HUT_PORT;
-      for (let p = base; p <= base + EXTRA_HUT_PORTS; p += 1) {
+      const base = this.options.basePort ?? DEFAULT_RUNNER_PORT;
+      for (let p = base; p <= base + EXTRA_RUNNER_PORTS; p += 1) {
         if (!ports.includes(p)) ports.push(p);
       }
 
@@ -693,7 +693,7 @@ export class HutSidecar {
       }
 
       if (chosenPort === null) {
-        this.lastError = `No free loopback port available between ${base} and ${base + EXTRA_HUT_PORTS}.`;
+        this.lastError = `No free loopback port available between ${base} and ${base + EXTRA_RUNNER_PORTS}.`;
         return this.status();
       }
 
@@ -847,7 +847,7 @@ export class HutSidecar {
 
     const enabled = keep.whenClosed || keep.atLogin;
     const state = this.readState();
-    const port = this.activePort ?? state.port ?? this.options.basePort ?? DEFAULT_HUT_PORT;
+    const port = this.activePort ?? state.port ?? this.options.basePort ?? DEFAULT_RUNNER_PORT;
     const { pathEnv, agentCommand } = this.resolveSidecarRuntime();
     const serveArgs = [
       "serve",

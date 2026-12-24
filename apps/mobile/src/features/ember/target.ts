@@ -18,7 +18,7 @@ export function targetChip(badge: TargetBadge | null | undefined): TargetChipLoo
   if (!badge) return null;
   const hasHut = badge.machine != null && badge.machine !== "";
   const offline = hasHut && !badge.online;
-  const whose = badge.own ? "this room's own" : "automatic";
+  const whose = badge.own ? "this channel's own" : "automatic";
   const status = offline ? ", offline" : "";
   return {
     label: badge.label,

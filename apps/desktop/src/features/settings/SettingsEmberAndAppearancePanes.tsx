@@ -61,7 +61,7 @@ export function SettingsEmberPane() {
   const handleToggleOnDuty = async (on: boolean) => {
     const client = store.getState().getClient();
     if (!client || connectionMode === "preview") {
-      pushToast({ title: on ? "Ember back on duty (preview)" : "Ember paused (preview)", tone: "info" });
+      pushToast({ title: on ? "Assistant back on duty (preview)" : "Assistant paused (preview)", tone: "info" });
       return;
     }
     setBusyToggle(true);
@@ -91,7 +91,7 @@ export function SettingsEmberPane() {
   return (
     <div className="flex flex-col gap-5" data-testid="settings-pane-ember">
       <div>
-        <h2 className="text-chat font-semibold text-[var(--eh-text)]">Ember &amp; Chat Behavior</h2>
+        <h2 className="text-chat font-semibold text-[var(--eh-text)]">Assistant &amp; Chat Behavior</h2>
         <p className="text-caption text-[var(--eh-text-muted)]">
           Assistant identity, its model, busy turn handling, and sidebar structure.
         </p>
@@ -107,7 +107,7 @@ export function SettingsEmberPane() {
                 value={emberName}
                 onChange={(e) => setEmberName(e.target.value)}
                 placeholder="Ember"
-                hint="Shown in notifications, room headers, and agent introductions."
+                hint="Shown in notifications, channel headers, and agent introductions."
               />
             </div>
             <Button
@@ -129,7 +129,7 @@ export function SettingsEmberPane() {
               onCheckedChange={(checked) => {
                 handleToggleOnDuty(checked).catch(() => undefined);
               }}
-              label="Ember on duty"
+              label="Assistant on duty"
               description="Pause scheduled check-ins and proactive wakes without shutting down the host service."
             />
           </div>
@@ -147,7 +147,7 @@ export function SettingsEmberPane() {
             <div>
               <div className="text-list font-semibold text-[var(--eh-text)]">Sending while working</div>
               <p className="text-caption text-[var(--eh-text-muted)]">
-                Choose whether pressing Enter while Ember is mid-turn queues behind the turn or interrupts immediately.
+                Choose whether pressing Enter while your assistant is mid-turn queues behind the turn or interrupts immediately.
               </p>
             </div>
             <SegmentedControl
@@ -180,7 +180,7 @@ export function SettingsEmberPane() {
                   });
               }}
               label="Context usage indicator"
-              description="Show a compact context window ring in the room composer. Syncs across devices."
+              description="Show a compact context window ring in the channel composer. Syncs across devices."
             />
           </div>
         </CardBody>
@@ -235,7 +235,7 @@ export function SettingsEmberPane() {
                 store.getState().setShowAllSidebarSections(checked);
               }}
               label="Show all sidebar sections"
-              description="Name the main chat after its room and list your projects and plugin panels directly in the sidebar."
+              description="Name the main chat after its channel and list your projects and plugin panels directly in the sidebar."
             />
           </div>
           <Switch

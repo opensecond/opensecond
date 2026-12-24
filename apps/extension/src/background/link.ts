@@ -5,7 +5,6 @@
 import { TICK_MS, fromBeforeSleep, isStale, retryAt as nextTry, slept } from "../backoff";
 import { firstMessage } from "../first-message";
 import { inBackground, messageOf } from "../log";
-import { readMessage, type Message } from "../messages";
 import type { About } from "../first-message";
 import type { PairWith } from "../pairing";
 import { pausedNow } from "../pause";
@@ -19,7 +18,7 @@ import { onServerMessage } from "./server-messages";
 import { setSettings, settings } from "./state";
 import { letGoAll } from "./tabs";
 import { maybeReload } from "./update";
-import { dialect, emit, link, serverJson, setLink, type Link } from "./wire";
+import { emit, link, serverJson, setLink, type Link, type Message } from "./wire";
 
 const VERSION = chrome.runtime.getManifest().version;
 const PONG = serverJson({ method: "pong" });
@@ -122,7 +121,7 @@ async function onMessage(made: Link, server: string, asked: PairWith | null, dat
   try {
     const parsed: unknown = JSON.parse(data);
     if (typeof parsed !== "object" || parsed === null) return;
-    m = readMessage(dialect, parsed as Message);
+    m = parsed as Message;
   } catch {
     return;
   }

@@ -5,14 +5,14 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { migrateLegacyHutData, nodeHutMigrationFs, type HutMigrationFs } from "./hutMigration.ts";
 import {
-  HUT_NAMES,
-  HutSidecar,
-  LEGACY_HUT_NAMES,
+  RUNNER_NAMES,
+  RunnerSidecar,
+  LEGACY_RUNNER_NAMES,
   nodeSidecarFs,
-  resolveHutPaths,
-  type HutPaths,
+  resolveRunnerPaths,
+  type RunnerPaths,
   type ProcessRunner,
-} from "./hutSidecar.ts";
+} from "./runnerSidecar.ts";
 
 const tempDirs: string[] = [];
 
@@ -29,7 +29,7 @@ function tempHome(): { home: string; env: Record<string, string> } {
   };
 }
 
-function seedLegacyHut(legacy: HutPaths, state: object = { port: 18990, pid: 777, keep: { whenClosed: false, atLogin: false } }): void {
+function seedLegacyHut(legacy: RunnerPaths, state: object = { port: 18990, pid: 777, keep: { whenClosed: false, atLogin: false } }): void {
   fs.mkdirSync(path.join(legacy.secretsDir), { recursive: true, mode: 0o700 });
   fs.writeFileSync(legacy.machineKeyPath, "machine-secret-key", { mode: 0o600 });
   fs.writeFileSync(legacy.databasePath, "sqlite main file");
@@ -52,20 +52,20 @@ afterEach(() => {
 
 describe("migrateLegacyHutData", () => {
   it("names the hut's folders, database and services from before the rename", () => {
-    const mac = resolveHutPaths("darwin", "/Users/example", {}, LEGACY_HUT_NAMES);
+    const mac = resolveRunnerPaths("darwin", "/Users/example", {}, LEGACY_RUNNER_NAMES);
     expect(mac.dataDir).toBe("/Users/example/Library/Application Support/Emberhut/Hut");
     expect(mac.databasePath).toBe("/Users/example/Library/Application Support/Emberhut/Hut/emberhut.db");
     expect(mac.launchAgentPath).toBe("/Users/example/Library/LaunchAgents/com.emberhut.hut.plist");
-    const linux = resolveHutPaths("linux", "/home/example", {}, LEGACY_HUT_NAMES);
+    const linux = resolveRunnerPaths("linux", "/home/example", {}, LEGACY_RUNNER_NAMES);
     expect(linux.dataDir).toBe("/home/example/.local/share/emberhut/hut");
     expect(linux.systemdUnitPath).toBe("/home/example/.config/systemd/user/emberhut-hut.service");
-    expect(resolveHutPaths("linux", "/home/example", {})).toEqual(resolveHutPaths("linux", "/home/example", {}, HUT_NAMES));
+    expect(resolveRunnerPaths("linux", "/home/example", {})).toEqual(resolveRunnerPaths("linux", "/home/example", {}, RUNNER_NAMES));
   });
 
   it("copies the machine key, the database with its WAL and the secrets, and leaves the old folder as it was", () => {
     const { home, env } = tempHome();
-    const legacy = resolveHutPaths("linux", home, env, LEGACY_HUT_NAMES);
-    const current = resolveHutPaths("linux", home, env);
+    const legacy = resolveRunnerPaths("linux", home, env, LEGACY_RUNNER_NAMES);
+    const current = resolveRunnerPaths("linux", home, env);
     seedLegacyHut(legacy);
     const before = listTree(legacy.dataDir);
 
@@ -88,8 +88,8 @@ describe("migrateLegacyHutData", () => {
 
   it("keeps a rollback journal with its database", () => {
     const { home, env } = tempHome();
-    const legacy = resolveHutPaths("linux", home, env, LEGACY_HUT_NAMES);
-    const current = resolveHutPaths("linux", home, env);
+    const legacy = resolveRunnerPaths("linux", home, env, LEGACY_RUNNER_NAMES);
+    const current = resolveRunnerPaths("linux", home, env);
     seedLegacyHut(legacy);
     fs.rmSync(`${legacy.databasePath}-wal`);
     fs.writeFileSync(`${legacy.databasePath}-journal`, "hot journal");
@@ -102,8 +102,8 @@ describe("migrateLegacyHutData", () => {
 
   it("sets aside a new folder that holds no machine yet instead of deleting it", () => {
     const { home, env } = tempHome();
-    const legacy = resolveHutPaths("linux", home, env, LEGACY_HUT_NAMES);
-    const current = resolveHutPaths("linux", home, env);
+    const legacy = resolveRunnerPaths("linux", home, env, LEGACY_RUNNER_NAMES);
+    const current = resolveRunnerPaths("linux", home, env);
     seedLegacyHut(legacy);
     fs.mkdirSync(current.dataDir, { recursive: true });
     fs.writeFileSync(current.databasePath, "");
@@ -120,8 +120,8 @@ describe("migrateLegacyHutData", () => {
 
   it("never touches a new folder that already holds a machine", () => {
     const { home, env } = tempHome();
-    const legacy = resolveHutPaths("linux", home, env, LEGACY_HUT_NAMES);
-    const current = resolveHutPaths("linux", home, env);
+    const legacy = resolveRunnerPaths("linux", home, env, LEGACY_RUNNER_NAMES);
+    const current = resolveRunnerPaths("linux", home, env);
     seedLegacyHut(legacy);
     fs.mkdirSync(current.dataDir, { recursive: true });
     fs.writeFileSync(current.machineKeyPath, "new-key");
@@ -137,8 +137,8 @@ describe("migrateLegacyHutData", () => {
 
   it("does nothing without an old machine", () => {
     const { home, env } = tempHome();
-    const legacy = resolveHutPaths("linux", home, env, LEGACY_HUT_NAMES);
-    const current = resolveHutPaths("linux", home, env);
+    const legacy = resolveRunnerPaths("linux", home, env, LEGACY_RUNNER_NAMES);
+    const current = resolveRunnerPaths("linux", home, env);
     expect(migrateLegacyHutData({ legacy, current })).toEqual({
       status: "skipped",
       reason: "nothing-to-move",
@@ -150,8 +150,8 @@ describe("migrateLegacyHutData", () => {
 
   it("puts back a folder it set aside and removes its staging copy when the move fails", () => {
     const { home, env } = tempHome();
-    const legacy = resolveHutPaths("linux", home, env, LEGACY_HUT_NAMES);
-    const current = resolveHutPaths("linux", home, env);
+    const legacy = resolveRunnerPaths("linux", home, env, LEGACY_RUNNER_NAMES);
+    const current = resolveRunnerPaths("linux", home, env);
     seedLegacyHut(legacy);
     fs.mkdirSync(current.dataDir, { recursive: true });
     fs.writeFileSync(current.statePath, '{"port":18991}');
@@ -172,7 +172,7 @@ describe("migrateLegacyHutData", () => {
   });
 });
 
-describe("HutSidecar's first start after the rename", () => {
+describe("RunnerSidecar's first start after the rename", () => {
   function fakeRunner(calls: string[][], alive: { value: boolean }): ProcessRunner {
     return {
       spawnDetachedLog: () => {
@@ -190,15 +190,15 @@ describe("HutSidecar's first start after the rename", () => {
 
   it("takes the old Keep Lit unit off, moves the data, starts on it and puts Keep Lit back under the new name", async () => {
     const { home, env } = tempHome();
-    const legacy = resolveHutPaths("linux", home, env, LEGACY_HUT_NAMES);
-    const current = resolveHutPaths("linux", home, env);
+    const legacy = resolveRunnerPaths("linux", home, env, LEGACY_RUNNER_NAMES);
+    const current = resolveRunnerPaths("linux", home, env);
     seedLegacyHut(legacy, { port: 18990, pid: 777, keep: { whenClosed: true, atLogin: true } });
     fs.mkdirSync(path.dirname(legacy.systemdUnitPath ?? ""), { recursive: true });
     fs.writeFileSync(legacy.systemdUnitPath ?? "", "[Unit]\nDescription=Emberhut personal server\n");
     const calls: string[][] = [];
     const alive = { value: false };
 
-    const sidecar = new HutSidecar({
+    const sidecar = new RunnerSidecar({
       platform: "linux",
       paths: current,
       legacyPaths: legacy,
@@ -234,12 +234,12 @@ describe("HutSidecar's first start after the rename", () => {
 
   it("doesn't start, or make a new machine, while the old hut still answers", async () => {
     const { home, env } = tempHome();
-    const legacy = resolveHutPaths("linux", home, env, LEGACY_HUT_NAMES);
-    const current = resolveHutPaths("linux", home, env);
+    const legacy = resolveRunnerPaths("linux", home, env, LEGACY_RUNNER_NAMES);
+    const current = resolveRunnerPaths("linux", home, env);
     seedLegacyHut(legacy, { port: 18995, pid: 777 });
     const calls: string[][] = [];
 
-    const sidecar = new HutSidecar({
+    const sidecar = new RunnerSidecar({
       platform: "linux",
       paths: current,
       legacyPaths: legacy,

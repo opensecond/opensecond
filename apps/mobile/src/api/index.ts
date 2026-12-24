@@ -102,21 +102,6 @@ export { SCOPES_UNSUPPORTED } from "./endpoints/scopes";
 export { IMPORT_UNSUPPORTED, isMissingRoute } from "./endpoints/spaces";
 export { isUnsupportedThreadRoute } from "./endpoints/threads";
 export { isServerPath, type Fetch, type UploadFile } from "./fetch";
-export {
-  contractWords,
-  createDialect,
-  dialect,
-  fromServer,
-  hasWireDialect,
-  identityDialect,
-  jsonFromServer,
-  jsonToServer,
-  parseDialect,
-  toServer,
-  withTaskKeyPrefix,
-  type Dialect,
-  type DialectTable,
-} from "./dialect";
 export { OpenSecondHttp, type RequestAuth } from "./http";
 export { createServerHttp, type ServerHttpOptions, type ServerPlace } from "./places";
 export { createReach, firstReachable, type Reach, type RouteAnswer } from "./reach";

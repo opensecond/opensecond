@@ -103,7 +103,7 @@ export function TasksScreen({ navigation }: RootScreenProps<"TaskList">) {
         {state.isError && offline ? (
           <ErrorState message={offline} onRetry={() => inBackground(state.refetch(), "TasksScreen: refetch")} />
         ) : (
-          <Loading label="Reaching Ember" />
+          <Loading label="Reaching OpenSecond" />
         )}
       </Screen>
     );

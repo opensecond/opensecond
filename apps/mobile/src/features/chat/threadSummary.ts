@@ -18,7 +18,7 @@ export function branchTitleFromText(text: string): string {
     text
       .split("\n")
       .map((l) => l.trim())
-      .find((l) => l.length > 0) ?? "Follow-up task";
+      .find((l) => l.length > 0) ?? "Follow-up thread";
   const cleaned = first.replace(/^[#*\->\s]+/, "");
   const title = cleaned.length > 0 ? cleaned : first;
   return title.length > 80 ? `${title.slice(0, 80)}…` : title;

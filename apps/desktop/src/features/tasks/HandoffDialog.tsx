@@ -107,7 +107,7 @@ export function HandoffDialog({ task, onClose, onHandedOff }: HandoffDialogProps
       }}
       size="sm"
       title={`Hand off to ${emberName}`}
-      description="It leaves your list and continues as a thread in the room you pick."
+      description="It leaves your list and continues as a thread in the channel you pick."
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -132,8 +132,8 @@ export function HandoffDialog({ task, onClose, onHandedOff }: HandoffDialogProps
               <div className="text-list font-medium text-[var(--eh-text)]">{task.title}</div>
             </div>
             <Select
-              label="Room"
-              aria-label="Room"
+              label="Channel"
+              aria-label="Channel"
               value={roomId}
               onChange={setRoomId}
               options={choices.map((r) => {

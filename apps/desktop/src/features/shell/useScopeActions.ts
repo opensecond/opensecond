@@ -45,11 +45,11 @@ export function useScopeActions() {
         const code = apiErrorCode(err);
         const description =
           code === "cross_space_agent_forbidden"
-            ? "That agent belongs to another Space. Invite it as a guest inside a Thread or Task instead."
+            ? "That agent belongs to another Space. Invite it as a guest inside a Thread instead."
             : code === "external_principal_channel_forbidden"
               ? "External-principal agents cannot join this Channel outside their owning Space."
               : code === "guest_in_channel"
-                ? "Guests can only be invited to bounded Threads or Tasks, not ongoing Channels."
+                ? "Guests can only be invited to bounded Threads, not ongoing Channels."
                 : err instanceof Error
                   ? err.message
                   : "Request failed";

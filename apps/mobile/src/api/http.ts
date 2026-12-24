@@ -1,5 +1,4 @@
 import type { AuthSession } from "./auth";
-import { dialect, type Dialect } from "./dialect";
 import { ApiError, reasonOf } from "./errors";
 import { buildUrl, readJson, timeoutSignal, type Fetch, type Query, type UploadFile } from "./fetch";
 
@@ -20,8 +19,6 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** A file going up (`file`): how much of it has, 0 to 1. */
   onProgress?: (fraction: number) => void;
-  /** The answer as the server gave it, past the dialect: it holds values that are no one's words (a sign-in). */
-  raw?: boolean;
 }
 
 /** What requests need of a session: an AuthSession, or one standing for whichever server is in use. */
@@ -33,11 +30,6 @@ export interface OpenSecondHttpOptions {
   fetch: Fetch;
   auth: RequestAuth;
   uploadFile?: UploadFile;
-  /**
-   * How the server spells the wire words: this build's dialect by default (src/api/dialect.ts). A function is asked at
-   * each request: the server in use may change, and only one that speaks the dialect is spoken to in it.
-   */
-  dialect?: Dialect | (() => Dialect);
 }
 
 /** Requests to OpenSecond's server with this device's session. */
@@ -48,32 +40,17 @@ export class OpenSecondHttp {
     return this.options.baseUrl();
   }
 
-  /** The wire words' spelling on this server: answers are read through it, requests written through it. */
-  get dialect(): Dialect {
-    const given = this.options.dialect;
-    return typeof given === "function" ? given() : (given ?? dialect);
-  }
-
   url(path: string, query?: Query): string {
-    return buildUrl(this.options.baseUrl(), path, query && this.serverQuery(query));
+    return buildUrl(this.options.baseUrl(), path, query);
   }
 
-  /** An answer's JSON body, in the app's words; undefined when it has none or isn't JSON. */
+  /** An answer's JSON body; undefined when it has none or isn't JSON. */
   async readBody(response: Response): Promise<unknown> {
-    return this.dialect.read(await readJson(response));
-  }
-
-  private serverQuery(query: Query): Query {
-    const { dialect: words } = this;
-    if (words.identity) return query;
-    return Object.fromEntries(
-      Object.entries(query).map(([key, value]) => [words.writeKey(key), typeof value === "string" ? words.writeText(value) : value]),
-    );
+    return readJson(response);
   }
 
   /** A server file's URL for a player that can't send headers: the session rides in the address. */
   fileUrl(path: string): string {
-    // The token is opaque: it goes as it is, past the dialect.
     return buildUrl(this.options.baseUrl(), path, { token: this.options.auth.currentAccess() });
   }
 
@@ -88,13 +65,12 @@ export class OpenSecondHttp {
     const { auth, fetch, uploadFile } = this.options;
     const url = this.url(path, options.query);
     if (options.file !== undefined && !uploadFile) throw new Error("This API has no uploadFile to send a file with");
-    const headers: Record<string, string> = {};
-    for (const [name, value] of Object.entries(options.headers ?? {})) headers[this.dialect.writeHeader(name)] = value;
+    const headers: Record<string, string> = { ...options.headers };
     const access = await auth.accessToken();
     if (access !== null) headers.Authorization = `Bearer ${access}`;
     let body: BodyInit | undefined = options.body;
     if (options.json !== undefined) {
-      body = JSON.stringify(this.dialect.write(options.json));
+      body = JSON.stringify(options.json);
       headers["Content-Type"] = "application/json";
     } else if (body !== undefined || options.file !== undefined) {
       headers["Content-Type"] = options.contentType ?? "application/octet-stream";
@@ -127,7 +103,7 @@ export class OpenSecondHttp {
   /** A JSON answer; throws ApiError on an error status or an `{ ok: false }` body. */
   async json<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const response = await this.send(path, options);
-    const body = options.raw && response.ok ? await readJson(response) : await this.readBody(response);
+    const body = await this.readBody(response);
     if (!response.ok) throw new ApiError(response.status, reasonOf(body) ?? `HTTP ${response.status}`, body);
     if (typeof body === "object" && body !== null && (body as { ok?: unknown }).ok === false) {
       throw new ApiError(response.status, reasonOf(body) ?? "Refused", body);

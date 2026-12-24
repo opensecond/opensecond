@@ -8,12 +8,6 @@ use clap::Parser as _;
 use tracing_subscriber::EnvFilter;
 
 fn main() -> std::process::ExitCode {
-    // SAFETY: first thing in `main`, before the runner starts any thread or reads a setting.
-    #[expect(
-        unsafe_code,
-        reason = "reads EMBERHUT_* settings from before the rename; sound before any thread starts"
-    )]
-    let legacy = unsafe { opensecond_env::adopt() };
     let cli = opensecond_runner::cli::Cli::parse();
     let filter =
         EnvFilter::try_from_env("OPENSECOND_RUNNER_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
@@ -47,9 +41,6 @@ fn main() -> std::process::ExitCode {
             .try_init(),
     };
     started.unwrap_or_default();
-    if let Some(warning) = opensecond_env::warning(&legacy) {
-        tracing::warn!("{warning}");
-    }
     match opensecond_runner::cli::main(cli) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {

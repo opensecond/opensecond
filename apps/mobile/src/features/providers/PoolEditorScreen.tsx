@@ -211,7 +211,7 @@ export function PoolEditorScreen({ navigation, route }: RootScreenProps<"PoolEdi
           <ListRow
             key="enabled"
             title="Pool enabled"
-            subtitle={draft.enabled ? "Active for rooms and sessions" : "Paused: bypassed during selection"}
+            subtitle={draft.enabled ? "Active for channels and sessions" : "Paused: bypassed during selection"}
             trailing={<Toggle value={draft.enabled} onChange={(enabled) => updateDraft((d) => ({ ...d, enabled }))} label="Pool enabled" />}
           />
         </Section>
@@ -234,7 +234,7 @@ export function PoolEditorScreen({ navigation, route }: RootScreenProps<"PoolEdi
           <ListRow
             key="groupsOnly"
             title="Groups only"
-            subtitle="Take only tasks and rooms tagged with matching groups"
+            subtitle="Take only threads and channels tagged with matching groups"
             trailing={
               <Toggle value={draft.groupsOnly} onChange={(groupsOnly) => updateDraft((d) => ({ ...d, groupsOnly }))} label="Groups only" />
             }

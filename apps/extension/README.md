@@ -112,36 +112,6 @@ tab and only once per version.
 Keep "Allow access to file URLs" off for the extension at `chrome://extensions`: with it off, Chrome lets no extension
 debug a `file://` page, and the extension refuses them as well.
 
-## Building it for a server that spells some words differently
-
-A build can carry a wire dialect, the same file the desktop client (`opensecond-client`) and the mobile app are built
-with: `OPENSECOND_WIRE_DIALECT=/path/to/dialect.json pnpm --filter @opensecond/extension run build`. `scripts/build.ts`
-checks the file (a malformed one fails the build) and esbuild's `define` puts its table into the bundle; unset or empty,
-the bundle carries an empty string and the extension speaks its own words, rewriting nothing.
-
-```json
-{
-  "words": [["helper", "assistant"]],
-  "prefixes": [
-    ["other.", "opensecond."],
-    ["K-", "T-"]
-  ]
-}
-```
-
-Each pair is the server's spelling, then the extension's, and the rules are the desktop client's and the mobile app's
-(`src/dialect.ts`; written out in [apps/mobile/README.md](../mobile/README.md), with the cases all three answer alike in
-`crates/opensecond-client/tests/fixtures/dialect.json`). On the socket (`src/messages.ts`), with the example above:
-
-- every message's name goes through it both ways, so the server's `other.start` is read as `opensecond.start` and
-  `opensecond.stopped` is sent as `other.stopped`;
-- the params of the protocol's own named messages (`src/protocol.ts`) go through it too, keys and string values (a
-  handback `by` of `helper` is read as `assistant`), except a `token`, which is opaque;
-- a relayed call's arguments, its answer, the browser's events and the first message's params carry the pages' own text
-  and addresses, and go as they are. `headers` is accepted and unused.
-
-The manifest, its key and the extension's id stay the same with any dialect.
-
 ## Working on it
 
 - `pnpm install --frozen-lockfile` at the repository root.
@@ -158,6 +128,6 @@ The manifest, its key and the extension's id stay the same with any dialect.
   (`scripts/release.ts`); the zips go on the release's draft. The store listing's words, the permissions' reasons and
   the privacy answers are in [store/listing.md](store/listing.md).
 - The logic that needs no browser (the rules, the pause, the back-off, pairing links, the transport rule, the
-  disclosure, versions, the page scripts, the popup's words, the zip writer and the release rules, the wire dialect)
+  disclosure, versions, the page scripts, the popup's words, the zip writer and the release rules)
   has vitest tests; the modules under `src/background/` call Chrome's APIs and are checked by type and lint. The
   server's tests drive a scripted extension over a real socket.

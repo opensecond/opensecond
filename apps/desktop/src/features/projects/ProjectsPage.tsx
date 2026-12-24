@@ -160,7 +160,7 @@ export function ProjectsPage() {
         files: [],
       });
       await store.getState().refreshRoomState();
-      pushToast({ title: "Sent project creation to Ember", tone: "success" });
+      pushToast({ title: "Sent project creation to assistant", tone: "success" });
     }
 
     setCreateOpen(false);

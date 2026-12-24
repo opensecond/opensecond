@@ -52,7 +52,7 @@ describe("Per-room notification UI & Settings overview", () => {
     fireEvent.click(screen.getByTestId("mute-preset-8h"));
     expect(screen.getByTestId("room-notif-preview-card")).toHaveTextContent(/Muted/i);
 
-    // Switch back to Important only + Time-Sensitive + Silent + Room name only + Custom title
+    // Switch back to Important only + Time-Sensitive + Silent + Channel name only + Custom title
     fireEvent.click(screen.getByRole("radio", { name: "Important only" }));
     fireEvent.click(screen.getByRole("radio", { name: "Time-Sensitive" }));
 
@@ -62,7 +62,7 @@ describe("Per-room notification UI & Settings overview", () => {
 
     const previewTrigger = screen.getAllByRole("combobox")[1]!;
     fireEvent.click(previewTrigger);
-    fireEvent.click(screen.getByRole("option", { name: /Room name only/i }));
+    fireEvent.click(screen.getByRole("option", { name: /Channel name only/i }));
 
     fireEvent.change(screen.getByLabelText("Custom title (optional)"), { target: { value: "Core Alerts" } });
     expect(screen.getByTestId("room-notif-preview-title")).toHaveTextContent("Core Alerts");
@@ -73,9 +73,9 @@ describe("Per-room notification UI & Settings overview", () => {
     fireEvent.click(screen.getByRole("option", { name: /^Hidden/i }));
     expect(screen.getByTestId("room-notif-preview-title")).toHaveTextContent("OpenSecond");
 
-    // Restore Room name only and configure Badge glyph + color
+    // Restore Channel name only and configure Badge glyph + color
     fireEvent.click(screen.getAllByRole("combobox")[1]!);
-    fireEvent.click(screen.getByRole("option", { name: /Room name only/i }));
+    fireEvent.click(screen.getByRole("option", { name: /Channel name only/i }));
     fireEvent.click(screen.getByRole("radio", { name: "Badge" }));
     fireEvent.click(screen.getByRole("button", { name: "Select glyph 🚀" }));
     fireEvent.click(screen.getByRole("button", { name: "Select color #2563EB" }));
@@ -163,7 +163,7 @@ describe("Per-room notification UI & Settings overview", () => {
     // Edit button opens RoomNotificationModal for room 2 ("Desktop Shell")
     fireEvent.click(screen.getByTestId("room-notif-edit-2"));
     expect(screen.getByTestId("room-notification-modal")).toBeInTheDocument();
-    expect(screen.getByText("Room icon & notifications · Desktop Shell")).toBeInTheDocument();
+    expect(screen.getByText("Channel icon & notifications · Desktop Shell")).toBeInTheDocument();
   });
 
   it("dispatches customized test notification via Electron bridge", async () => {
@@ -247,7 +247,7 @@ describe("Per-room notification UI & Settings overview", () => {
     renderWithStore(<UnifiedSidebar isMac={false} />);
     fireEvent.contextMenu(screen.getByTestId("sidebar-row-3"));
     fireEvent.click(screen.getByRole("menuitem", { name: /Icon & notifications/ }));
-    expect(await screen.findByText("Room icon & notifications · Design System")).toBeInTheDocument();
+    expect(await screen.findByText("Channel icon & notifications · Design System")).toBeInTheDocument();
     expect(screen.getByTestId("room-geometry-hex")).toHaveAttribute("aria-pressed", "true");
   });
 });

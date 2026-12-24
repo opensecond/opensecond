@@ -23,8 +23,6 @@ export type PairRole = "server" | "switch" | "fallback";
 /** The server this phone goes back to when its own stops answering (src/state/fallback.ts), with its own session. */
 export interface FallbackServer {
   url: string;
-  /** It speaks this build's wire dialect (ServerAddress.speaksDialect). */
-  speaksDialect: boolean;
   /** Its session is kept: false once it signed this phone out, until it is paired again. */
   signedIn: boolean;
   /** The id its key proved at pairing; null without one. */
@@ -79,8 +77,6 @@ export interface SessionState {
   machineId: string | null;
   /** The machine the next pairing must be, when it was picked from the account; null for any. */
   pin: PinnedMachine | null;
-  /** The server speaks this build's wire dialect (ServerAddress.speaksDialect). */
-  speaksDialect: boolean;
   /** The fallback server, or null without one. */
   fallback: FallbackServer | null;
   /** Reads the kept server and sign-in, then asks the server whether it enforces sign-in. Never rejects. */
@@ -101,8 +97,6 @@ export interface SessionState {
    * (older, or not linked) falls back to the pairing screen, pinned to that Home.
    */
   pairAccount: (home: AccountHome, token: () => Promise<string | null>, name?: string) => Promise<AccountPairOutcome>;
-  /** Whether the server (or the fallback server) speaks this build's wire dialect. */
-  setSpeaksDialect: (slot: Slot, on: boolean) => Promise<void>;
   /** Signs out of the fallback server (best effort) and forgets it here. */
   removeFallback: () => Promise<void>;
   /**
@@ -174,7 +168,6 @@ export function createSessionStore({
     fallback?.address.url
       ? {
           url: fallback.address.url,
-          speaksDialect: fallback.address.speaksDialect,
           signedIn: fallback.auth.signedIn,
           machineId: fallback.auth.machine?.id ?? null,
         }
@@ -210,9 +203,6 @@ export function createSessionStore({
           if (kept === null) throw new Error("No session to keep");
           await fallback.auth.adopt(kept);
           await fallback.address.save(address.url);
-          await fallback.address.setSpeaksDialect(address.speaksDialect);
-          // A server paired to take over from one that is kept as the fallback is a new one: it speaks the app's words.
-          await address.setSpeaksDialect(false);
         }
         if (url === address.url) return;
         await address.save(url);
@@ -221,9 +211,7 @@ export function createSessionStore({
       outcome = await auth.pair(code, named, { url, expected, commit });
     }
     store.setState(
-      outcome.ok
-        ? { pairError: null, pin: null, fallback: fallbackNow(), speaksDialect: address.speaksDialect }
-        : { pairError: outcome.error, fallback: fallbackNow() },
+      outcome.ok ? { pairError: null, pin: null, fallback: fallbackNow() } : { pairError: outcome.error, fallback: fallbackNow() },
     );
     return outcome.ok;
   }
@@ -242,13 +230,12 @@ export function createSessionStore({
     startError: null,
     machineId: null,
     pin: null,
-    speaksDialect: true,
     fallback: null,
 
     async start() {
       set({ startError: null });
       try {
-        set({ serverUrl: await address.load(), speaksDialect: address.speaksDialect });
+        set({ serverUrl: await address.load() });
         if (address.url !== null) await auth.load();
         if (fallback !== undefined && (await fallback.address.load()) !== null) await fallback.auth.load();
         set({ fallback: fallbackNow() });
@@ -339,7 +326,7 @@ export function createSessionStore({
               const outcome = await auth.acceptSealedPair(paired.tokens, link.id, paired.baseUrl, commit);
               store.setState(
                 outcome.ok
-                  ? { pairError: null, pin: null, fallback: fallbackNow(), speaksDialect: address.speaksDialect }
+                  ? { pairError: null, pin: null, fallback: fallbackNow() }
                   : { pairError: outcome.error, fallback: fallbackNow() },
               );
               if (outcome.ok) return true;
@@ -401,7 +388,7 @@ export function createSessionStore({
         };
         const outcome = await auth.acceptSealedPair(paired.tokens, home.id, paired.baseUrl, commit);
         if (outcome.ok) {
-          set({ pairError: null, pin: null, fallback: fallbackNow(), speaksDialect: address.speaksDialect });
+          set({ pairError: null, pin: null, fallback: fallbackNow() });
           return "paired";
         }
         set({ pairError: outcome.error, fallback: fallbackNow() });
@@ -434,16 +421,6 @@ export function createSessionStore({
       if (id !== null) await revokeOn("server", id).catch(() => undefined);
       await auth.signOut();
       if (onSignOut) await onSignOut();
-    },
-
-    async setSpeaksDialect(slot, on) {
-      if (slot === "server") {
-        await address.setSpeaksDialect(on);
-      } else {
-        if (!fallback?.address.url) return;
-        await fallback.address.setSpeaksDialect(on);
-      }
-      set({ speaksDialect: address.speaksDialect, fallback: fallbackNow() });
     },
 
     async removeFallback() {

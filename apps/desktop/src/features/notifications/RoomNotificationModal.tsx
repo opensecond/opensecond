@@ -414,7 +414,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
       pushToast({ title: `Updated notifications for ${roomName}`, tone: "success" });
       onOpenChange(false);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "Failed to save room notification settings");
+      setSubmitError(err instanceof Error ? err.message : "Failed to save channel notification settings");
     } finally {
       setSaving(false);
     }
@@ -427,8 +427,8 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
       open={open}
       onOpenChange={onOpenChange}
       size="lg"
-      title={`Room icon & notifications · ${roomName}`}
-      description="Choose the room's emblem, delivery rules, alert sound and banner privacy across Desktop and Mobile."
+      title={`Channel icon & notifications · ${roomName}`}
+      description="Choose the channel's emblem, delivery rules, alert sound and banner privacy across Desktop and Mobile."
       footer={
         <div className="flex w-full items-center justify-between gap-3">
           <Button
@@ -544,10 +544,10 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
         {/* Room Icon Customization */}
         <div className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-caption font-medium text-[var(--eh-text)]">Room icon</div>
+            <div className="text-caption font-medium text-[var(--eh-text)]">Channel icon</div>
             <SegmentedControl<IconKindChoice>
               size="sm"
-              aria-label="Room icon type"
+              aria-label="Channel icon type"
               value={iconKind}
               onChange={(next) => setIconKind(next)}
               options={[
@@ -560,7 +560,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
 
           {iconKind === "geometry" && (
             <div data-testid="room-geometry-picker" className="flex flex-col gap-3 sm:flex-row sm:items-start">
-              <div role="group" aria-label="Room geometry" className="grid w-fit shrink-0 grid-cols-4 gap-1.5">
+              <div role="group" aria-label="Channel geometry" className="grid w-fit shrink-0 grid-cols-4 gap-1.5">
                 {ROOM_GEOMETRY_SHAPES.map((shape) => (
                   <button
                     key={shape}
@@ -591,7 +591,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
                     {geometryColorLabel}
                   </span>
                 </span>
-                <div role="group" aria-label="Room icon colour" className="flex flex-wrap items-center gap-2">
+                <div role="group" aria-label="Channel icon colour" className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     data-testid="room-geometry-color-auto"
