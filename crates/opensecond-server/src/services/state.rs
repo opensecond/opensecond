@@ -928,6 +928,8 @@ impl StateService {
         crate::services::proposals::apply(proposals_map, &mut chat);
         crate::services::suggested_replies::apply(replies_map, &mut chat);
         crate::services::message_blocks::apply(blocks_map, &mut chat);
+        crate::services::message_blocks::hydrate_decisions(self.sections.tasks.store(), &mut chat)
+            .await?;
         Ok((snapshot, chat))
     }
 

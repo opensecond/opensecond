@@ -15,6 +15,7 @@ import Animated, { useReducedMotion } from "react-native-reanimated";
 import type {
   AgentRow,
   ChatMsg,
+  DecisionCardBlock,
   DelegationGroupBlock,
   Live,
   LiveActivityGroup,
@@ -174,6 +175,7 @@ export interface MessageListProps {
   roomRow?: Pick<RoomRow, "id" | "kind" | "agents">;
   isDirectDm?: boolean;
   onCancelDelegation?: (parentThreadId: number) => void | Promise<void>;
+  onPickDecision?: (block: DecisionCardBlock, choice: string) => Promise<void> | void;
   /** Active delegation groups shown at the newest end of a Thread before their rollup message lands. */
   liveDelegations?: readonly DelegationGroupBlock[];
   /** Stopped or failed turn outcome shown in-place with optional Retry / partial draft. */
@@ -610,6 +612,7 @@ export function MessageList(props: MessageListProps) {
     isDirectDm: propsIsDirectDm,
     onOpenThread: propsOnOpenThread,
     onCancelDelegation: propsOnCancelDelegation,
+    onPickDecision: propsOnPickDecision,
     mentions: propsMentions,
     onMentionPress: propsOnMentionPress,
     onReply: propsOnReply,
@@ -672,6 +675,7 @@ export function MessageList(props: MessageListProps) {
               onMentionPress={propsOnMentionPress}
               onOpenThread={propsOnOpenThread}
               onCancelDelegation={propsOnCancelDelegation}
+              onPickDecision={propsOnPickDecision}
               onLink={onLink}
               onOpenMenu={handleOpenMenu}
               onQuote={jump}
@@ -714,6 +718,7 @@ export function MessageList(props: MessageListProps) {
       propsOnMentionPress,
       propsOnOpenThread,
       propsOnCancelDelegation,
+      propsOnPickDecision,
       handleOpenMenu,
       propsOnReply,
       taskStatus,
@@ -926,6 +931,7 @@ const MessageRow = memo(function MessageRow({
   onMentionPress,
   onOpenThread,
   onCancelDelegation,
+  onPickDecision,
   onLink,
   onOpenMenu,
   onQuote,
@@ -955,6 +961,7 @@ const MessageRow = memo(function MessageRow({
   onMentionPress?: (meta: MentionMeta) => void;
   onOpenThread?: (room: number) => void;
   onCancelDelegation?: (parentThreadId: number) => void | Promise<void>;
+  onPickDecision?: (block: DecisionCardBlock, choice: string) => Promise<void> | void;
   onLink: (url: string) => void;
   onOpenMenu: (m: ChatMsg) => void;
   onQuote: (id: number) => void;
@@ -1017,6 +1024,7 @@ const MessageRow = memo(function MessageRow({
       blocks={msg.blocks}
       agents={agents}
       onCancelDelegation={onCancelDelegation}
+      onPickDecision={onPickDecision}
       at={msg.at}
       replyingTo={replyLine}
       justArrived={justArrived}

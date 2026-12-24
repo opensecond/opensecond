@@ -225,6 +225,23 @@ pub struct TaskLine {
     pub line: HistoryLine,
 }
 
+/// Minimal task ask state needed to hydrate ask-linked `DecisionCardBlock`s on read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskHydrationRow {
+    /// The task id.
+    pub task_id: TaskId,
+    /// Current task status.
+    pub status: Status,
+    /// Current open ask decision JSON, if any.
+    pub decision: Option<String>,
+    /// Current ask headline, if any.
+    pub action: Option<String>,
+    /// Message id of the latest ask on this task, kept even after answered or cleared.
+    pub last_ask: Option<AskId>,
+    /// Last updated timestamp.
+    pub updated: Timestamp,
+}
+
 /// Reads and writes tasks.
 #[derive(Clone, Debug)]
 pub struct TaskStore {
@@ -1327,6 +1344,136 @@ impl TaskStore {
         let task = find(&txn, id).await?.ok_or(TaskRefusal::NoTask(id))?;
         txn.commit().await?;
         Ok((task, AskId::new(ask)))
+    }
+
+    /// Updates an open ask's decision record in place on an unchanged re-check without inserting
+    /// a new message row or changing `last_ask` or `last_note`. Returns `Ok(None)` when the task
+    /// is not waiting, has no prior ask record, or its current `last_ask` does not match
+    /// `expected_ask` so the caller allocates a new ask instead.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskStoreError::Refused`] when there is no such task, [`TaskStoreError::Db`].
+    pub async fn recheck_ask(
+        &self,
+        id: TaskId,
+        expected_ask: AskId,
+        decision: String,
+        action: String,
+        decide_by: Option<Date>,
+        now: Timestamp,
+    ) -> Result<Option<(Task, AskId)>, TaskStoreError> {
+        let txn = begin_write(&self.conn).await?;
+        let row = thread_work::Entity::find()
+            .filter(thread_work::Column::TaskId.eq(id.get()))
+            .one(&txn)
+            .await?
+            .ok_or(TaskRefusal::NoTask(id))?;
+        if row.status != Status::Waiting.as_str() || row.last_ask != Some(expected_ask.get()) {
+            return Ok(None);
+        }
+        if let Some(room_id) = opt_thread_room_of(&txn, id).await?
+            && message::Entity::find()
+                .filter(message::Column::RoomId.eq(room_id))
+                .filter(message::Column::EventAnswers.eq(expected_ask.get()))
+                .one(&txn)
+                .await?
+                .is_some()
+        {
+            return Ok(None);
+        }
+        let mut active = row.clone().into_active_model();
+        active.status = Set(Status::Waiting.as_str().to_owned());
+        active.decision = Set(Some(decision));
+        active.action = Set(Some(action));
+        active.decide_by = Set(decide_by.map(|d| d.to_string()));
+        active.updated = Set(millis(now));
+        if row.parked_until.as_deref() == Some(PARKED_BY_ARCHIVE) {
+            active.parked_until = Set(None);
+        }
+        active.update(&txn).await?;
+        plan::reconcile_for_status(&txn, id, Status::Waiting, now).await?;
+        let task = find(&txn, id).await?.ok_or(TaskRefusal::NoTask(id))?;
+        txn.commit().await?;
+        Ok(Some((task, expected_ask)))
+    }
+
+    /// Reads minimal ask state for `task_ids` in one query to hydrate inline decision blocks.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn ask_hydration_rows(
+        &self,
+        task_ids: &[TaskId],
+    ) -> Result<BTreeMap<TaskId, AskHydrationRow>, DbError> {
+        let mut out = BTreeMap::new();
+        if task_ids.is_empty() {
+            return Ok(out);
+        }
+        let rows = thread_work::Entity::find()
+            .select_only()
+            .columns([
+                thread_work::Column::TaskId,
+                thread_work::Column::Status,
+                thread_work::Column::Decision,
+                thread_work::Column::Action,
+                thread_work::Column::LastAsk,
+                thread_work::Column::Updated,
+            ])
+            .filter(thread_work::Column::TaskId.is_in(task_ids.iter().map(|id| id.get())))
+            .into_tuple::<(
+                i64,
+                String,
+                Option<String>,
+                Option<String>,
+                Option<i64>,
+                i64,
+            )>()
+            .all(&self.conn)
+            .await?;
+        for (task_id, status, decision, action, last_ask, updated) in rows {
+            let tid = TaskId::new(task_id);
+            out.insert(
+                tid,
+                AskHydrationRow {
+                    task_id: tid,
+                    status: Status::parse(&status).unwrap_or(Status::Todo),
+                    decision,
+                    action,
+                    last_ask: last_ask.map(AskId::new),
+                    updated: instant(updated)?,
+                },
+            );
+        }
+        Ok(out)
+    }
+
+    /// Reads the latest answer message for each ask in `ask_ids` in one query.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn answers_for_asks(
+        &self,
+        ask_ids: &[AskId],
+    ) -> Result<BTreeMap<AskId, HistoryLine>, DbError> {
+        let mut out = BTreeMap::new();
+        if ask_ids.is_empty() {
+            return Ok(out);
+        }
+        let rows = message::Entity::find()
+            .filter(message::Column::EventAnswers.is_in(ask_ids.iter().map(|id| id.get())))
+            .order_by_asc(message::Column::CreatedAt)
+            .order_by_asc(message::Column::Id)
+            .all(&self.conn)
+            .await?;
+        for row in rows {
+            if let Some(ask_id) = row.event_answers.map(AskId::new) {
+                out.insert(ask_id, history_line(row)?);
+            }
+        }
+        Ok(out)
     }
 
     /// The person's answer `text` to the task's latest ask goes to its history, naming that

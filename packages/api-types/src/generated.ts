@@ -10627,15 +10627,27 @@ export interface components {
         DecisionCardBlock: {
             /** @description Short bold headline telling the owner what to decide or do. */
             action?: string | null;
+            answeredAt?: components["schemas"]["Timestamp"] | null;
+            /** @description Option chosen by the owner once answered. */
+            answeredChoice?: string | null;
+            asked?: components["schemas"]["Timestamp"] | null;
+            askId?: components["schemas"]["MessageId"] | null;
             /** @description Optional 2-4 concise context bullets. */
             brief?: string[] | null;
             /** @description Destination chat id for `draft`. */
             chat?: string | null;
+            checked?: components["schemas"]["Timestamp"] | null;
+            /** @description Rich option cards hydrated live from the linked ask record. */
+            choices?: components["schemas"]["Choice"][] | null;
+            /** @description One-line context explaining why this decision is asked now. */
+            context?: string | null;
             /** @description Exact plain-text draft for one-tap sending as the owner. */
             draft?: string | null;
             kind?: components["schemas"]["AskKind"] | null;
             /** @description Whether multiple options may be picked together. */
             multiSelect?: boolean;
+            /** @description Per-option descriptions hydrated live from the linked ask record. */
+            notes?: string[] | null;
             /** @description Short selectable option labels. */
             options?: string[];
             /** @description Full question text shown on the card. */
@@ -10647,10 +10659,18 @@ export interface components {
             recommend?: number | null;
             /** @description Linked coding-runner session id, when raised by a runner question event. */
             sessionId?: string | null;
+            state?: components["schemas"]["DecisionCardState"] | null;
             taskId?: components["schemas"]["TaskId"] | null;
             threadId?: components["schemas"]["RoomId"] | null;
             urgency?: components["schemas"]["UrgencyTier"] | null;
         };
+        /**
+         * @description One of: open, answered, resolved. A newer server may send another word; clients keep it as it is.
+         * @example open
+         * @example answered
+         * @example resolved
+         */
+        DecisionCardState: string;
         /**
          * @description `POST /api/approvals/{id}/decision` (and the signed link's form): yes or no, on the payload
          *     hash the approver was shown. A hash that is not the request's decides nothing.

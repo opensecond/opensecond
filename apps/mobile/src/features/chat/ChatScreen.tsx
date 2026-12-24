@@ -15,7 +15,15 @@ import { Alert, Linking, Pressable, StyleSheet, View, type LayoutChangeEvent, ty
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import { type ChatFile, type ChatMsg, type DelegationGroupBlock, type Live, type TaskArtifact } from "@/api";
+import {
+  isUnsupportedThreadRoute,
+  type ChatFile,
+  type ChatMsg,
+  type DecisionCardBlock,
+  type DelegationGroupBlock,
+  type Live,
+  type TaskArtifact,
+} from "@/api";
 import { agentsByRoom, agentWaitingOnYou, visible } from "@/features/approvals/model";
 import { handoffLine } from "@/features/browser/browser";
 import { useBrowserDevice } from "@/features/browser/browserDevice";
@@ -31,7 +39,18 @@ import { inBackground } from "@/log";
 import { useOpenLink } from "@/navigation/links";
 import { resolveChatBack } from "@/navigation/openChat";
 import type { ChatTeammateContext, RootScreenProps } from "@/navigation/types";
-import { api, chatStore, draftStore, liteStore, liveStore, prefsStore, roomSyncStore, syncEngine, talkStore } from "@/services";
+import {
+  actionsStore,
+  api,
+  chatStore,
+  draftStore,
+  liteStore,
+  liveStore,
+  prefsStore,
+  roomSyncStore,
+  syncEngine,
+  talkStore,
+} from "@/services";
 import { offlineReason } from "@/state/connection";
 import { selectDraftAttachments, selectDraftQuotes, selectDraftText } from "@/state/drafts";
 import {
@@ -112,6 +131,8 @@ import { ChatTopBar } from "./ChatTopBar";
 import { Composer } from "./Composer";
 import { ContextDetailSheet } from "./ContextDetailSheet";
 import { clampContextPercent, hasDisplayableContext } from "./contextFormat";
+import { copyDraftFor } from "@/features/tasks/copyDraft";
+import { hasOpenInlineDecision } from "./decisionCards";
 import { computeChatBottomInset } from "./composerSurface";
 import { MessageList } from "./MessageList";
 import { NeedsYouInline } from "./NeedsYouInline";
@@ -249,6 +270,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     () => (thread ? pillSummary?.waitingApproval : roomApprovalAsk(data?.approvals, data?.agents, room, mainRoom)),
     [thread, pillSummary?.waitingApproval, data?.approvals, data?.agents, room],
   );
+  const hasInlineDecision = useMemo(() => thread !== null && hasOpenInlineDecision(chat, thread.task), [thread, chat]);
   const name = thread
     ? (threadDetail?.title ?? threadIssue?.title ?? threadTaskPage?.title ?? current?.name ?? "Thread")
     : chatTitle({ main: room === mainRoom, name: current?.name }, agent ? visible(agent.name) : undefined, customEmberName(data));
@@ -887,6 +909,42 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     },
     [cancelDelegation],
   );
+  const handlePickDecision = useCallback(
+    async (block: DecisionCardBlock, choice: string) => {
+      const targetRoom = block.threadId ?? room;
+      const targetTask = block.taskId ?? thread?.task ?? null;
+      if (block.draft) {
+        copyDraftFor(choice, { question: block.question, options: block.options, draft: block.draft });
+      }
+      if (block.sessionId) {
+        await talkStore.getState().send(targetRoom, { text: choice, files: [], isThread: true });
+        return;
+      }
+      try {
+        await api.threads.updateWork(targetRoom, { decideChoice: choice });
+      } catch (err) {
+        if (targetTask != null && isUnsupportedThreadRoute(err)) {
+          actionsStore.getState().decide(targetTask, choice);
+          return;
+        }
+        throw err;
+      }
+      inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.thread(room) }), "ChatScreen: decision thread");
+      if (targetRoom !== room) {
+        inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.thread(targetRoom) }), "ChatScreen: decision target thread");
+      }
+      inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allThreads }), "ChatScreen: decision threads");
+      inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allStates }), "ChatScreen: decision states");
+      if (targetTask != null) {
+        inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.task(targetTask) }), "ChatScreen: decision task");
+      }
+      inBackground(
+        api.chat.history(room, { after: 0 }).then((page) => chatStore.getState().hold(room, page.chat)),
+        "ChatScreen: decision history",
+      );
+    },
+    [queryClient, room, thread?.task],
+  );
 
   const onBack = useCallback(() => {
     const navState = typeof navigation.getState === "function" ? navigation.getState() : undefined;
@@ -975,6 +1033,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             onDismissOutcome={handleDismissOutcome}
             onRetryOutcome={handleRetryOutcome}
             onCancelDelegation={handleCancelDelegation}
+            onPickDecision={handlePickDecision}
           />
         )}
         {/* The floating top bar and its veil over the list (it stacks at 30); the bars pinned under it (a computer
@@ -1113,7 +1172,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
               />
             )}
             {emberLiteActive && chat !== undefined ? <LiteRepliesTray onOpenAccount={() => navigation.navigate("Account")} /> : null}
-            {thread && pillSummary?.waitingDecision ? (
+            {thread && pillSummary?.waitingDecision && (!hasInlineDecision || decisionSheetOpen) ? (
               <ThreadDecisionInline
                 room={room}
                 taskId={thread.task}
@@ -1123,6 +1182,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
                 artifacts={threadIssue?.artifacts ?? threadTaskPage?.artifacts ?? []}
                 expanded={decisionSheetOpen}
                 onExpandedChange={setDecisionSheetOpen}
+                hideCard={hasInlineDecision}
               />
             ) : null}
             {inlineAsk ? (

@@ -491,6 +491,7 @@ impl utoipa::ToSchema for MessageBlock {
         push::<crate::onboarding::PhonePairQrBlock>(schemas);
         push::<crate::onboarding::HowTasksWorkBlock>(schemas);
         push::<crate::connections::AccountPickerBlock>(schemas);
+        push::<DecisionCardState>(schemas);
         push::<DecisionCardBlock>(schemas);
         push::<crate::delegation::DelegationGroupBlock>(schemas);
         push::<crate::needs_you::NeedsYouDigestBlock>(schemas);
@@ -555,11 +556,26 @@ pub struct GroupEventBlock {
     pub updated_by: Option<String>,
 }
 
+open_enum! {
+    /// Live state of a [`DecisionCardBlock`] hydrated from its linked ask record.
+    pub enum DecisionCardState {
+        /// Still waiting on the owner's decision.
+        Open = "open",
+        /// The owner answered the ask (see `answeredChoice`).
+        Answered = "answered",
+        /// The ask was withdrawn, superseded, or the thread moved on without a choice.
+        Resolved = "resolved",
+    }
+}
+
 /// Interactive decision, approval, or runner question card attached inline to a Thread message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct DecisionCardBlock {
+    /// Authoritative ask record id (`messages.id` == `thread_work.last_ask`) when ask-linked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_id: Option<MessageId>,
     /// Legacy linked task id, when backed by an `issues` row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<TaskId>,
@@ -577,6 +593,15 @@ pub struct DecisionCardBlock {
     /// Short selectable option labels.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    /// Rich option cards hydrated live from the linked ask record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Vec<crate::choices::Choice>>,
+    /// Per-option descriptions hydrated live from the linked ask record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<Vec<String>>,
+    /// One-line context explaining why this decision is asked now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
     /// Optional 2-4 concise context bullets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief: Option<Vec<String>>,
@@ -598,6 +623,21 @@ pub struct DecisionCardBlock {
     /// Calm urgency tier (`quiet`, `soon`, `now`). Left out by older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub urgency: Option<crate::needs_you::UrgencyTier>,
+    /// When the ask was first created, hydrated live from the ask record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<Timestamp>,
+    /// When the ask was last re-checked without replacing the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<Timestamp>,
+    /// Live state (`open`, `answered`, `resolved`), hydrated from the ask record on read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<DecisionCardState>,
+    /// Option chosen by the owner once answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_choice: Option<String>,
+    /// When the ask was answered or resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_at: Option<Timestamp>,
 }
 
 /// A one-tap answer the assistant offers under its reply: a short chip that sends a message.

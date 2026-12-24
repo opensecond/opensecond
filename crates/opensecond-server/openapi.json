@@ -36620,6 +36620,17 @@
           "question"
         ],
         "properties": {
+          "askId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageId",
+                "description": "Authoritative ask record id (`messages.id` == `thread_work.last_ask`) when ask-linked."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "taskId": {
             "oneOf": [
               {
@@ -36666,6 +36677,33 @@
               "type": "string"
             },
             "description": "Short selectable option labels."
+          },
+          "choices": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Choice"
+            },
+            "description": "Rich option cards hydrated live from the linked ask record."
+          },
+          "notes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Per-option descriptions hydrated live from the linked ask record."
+          },
+          "context": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One-line context explaining why this decision is asked now."
           },
           "brief": {
             "type": [
@@ -36724,8 +36762,68 @@
                 "type": "null"
               }
             ]
+          },
+          "asked": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "When the ask was first created, hydrated live from the ask record."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checked": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "When the ask was last re-checked without replacing the message."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DecisionCardState",
+                "description": "Live state (`open`, `answered`, `resolved`), hydrated from the ask record on read."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answeredChoice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Option chosen by the owner once answered."
+          },
+          "answeredAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "When the ask was answered or resolved."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
+      },
+      "DecisionCardState": {
+        "type": "string",
+        "description": "One of: open, answered, resolved. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "open",
+          "answered",
+          "resolved"
+        ]
       },
       "DecisionRequest": {
         "type": "object",

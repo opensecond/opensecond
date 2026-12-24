@@ -3,7 +3,7 @@
 
 use jiff::SignedDuration;
 use opensecond_api as api;
-use opensecond_api::chat::{DecisionCardBlock, MessageBlock};
+use opensecond_api::chat::MessageBlock;
 use opensecond_core::RoomId;
 use opensecond_core::guard::key_mask::mask as mask_secrets;
 use opensecond_core::message::{Author, HistoryQuery, NewMessage};
@@ -93,6 +93,26 @@ fn to_assistant() -> api::task_message::TaskMessageReply {
     }
 }
 
+fn is_unchanged_recheck(
+    task: &opensecond_core::task::Task,
+    was: &api::tasks::Decision,
+    next: &api::tasks::Decision,
+    next_action: &str,
+) -> bool {
+    task.status == Status::Waiting
+        && task.action.as_deref() == Some(next_action)
+        && was.question == next.question
+        && was.options == next.options
+        && was.draft == next.draft
+        && was.kind == next.kind
+        && was.brief == next.brief
+        && was.notes == next.notes
+        && was.recommend == next.recommend
+        && was.context == next.context
+        && was.choices == next.choices
+        && was.chat == next.chat
+}
+
 fn decision_of(task: &opensecond_core::task::Task) -> Option<api::tasks::Decision> {
     task.decision
         .as_deref()
@@ -118,8 +138,10 @@ impl TaskService {
         Ok(self.ask_with_id(id, input, by).await?.0)
     }
 
-    /// [`Self::ask`], with the ask's id: the person's answers name it, and any later ask on the
-    /// task (a re-check too) has another.
+    /// [`Self::ask`], with the ask's id: the person's answers name it. Unchanged `same: true`
+    /// re-checks update `checked` in place keeping the current `AskId`; any change to the ask's
+    /// user-visible fields allocates a new `AskId` so answers to a replacement card cannot apply
+    /// to an earlier ask.
     ///
     /// # Errors
     ///
@@ -137,6 +159,7 @@ impl TaskService {
         let choices = choices_of(&input.options, input.notes.clone(), input.recommend)?;
         let task = self.task(id).await?;
         let was = decision_of(&task);
+        let prev_ask = self.last_ask(id).await.ok().flatten();
         let now = self.now();
         let asked = match (&was, input.same) {
             (Some(was), true) => was
@@ -189,23 +212,58 @@ impl TaskService {
                 waiting_age: Some(now.duration_since(asked_ts)),
             },
         );
+        let same_prompt = input.same
+            && task.status == Status::Waiting
+            && was
+                .as_ref()
+                .is_some_and(|w| w.question == input.question && w.options == choices.options);
+        let brief = input.brief.clone().or_else(|| {
+            same_prompt
+                .then(|| was.as_ref().and_then(|w| w.brief.clone()))
+                .flatten()
+        });
+        let notes = choices.notes.clone().or_else(|| {
+            same_prompt
+                .then(|| was.as_ref().and_then(|w| w.notes.clone()))
+                .flatten()
+        });
+        let kind = input
+            .kind
+            .as_deref()
+            .map(api::tasks::AskKind::from)
+            .or_else(|| {
+                same_prompt
+                    .then(|| was.as_ref().and_then(|w| w.kind.clone()))
+                    .flatten()
+            });
+        let draft = input
+            .draft
+            .as_deref()
+            .filter(|d| !d.trim().is_empty())
+            .map(plain_text)
+            .or_else(|| {
+                same_prompt
+                    .then(|| was.as_ref().and_then(|w| w.draft.clone()))
+                    .flatten()
+            });
+        let chat = input.chat.clone().or_else(|| {
+            same_prompt
+                .then(|| was.as_ref().and_then(|w| w.chat.clone()))
+                .flatten()
+        });
         let decision = api::tasks::Decision {
             question: input.question.clone(),
             options: choices.options.clone(),
-            draft: input
-                .draft
-                .as_deref()
-                .filter(|d| !d.trim().is_empty())
-                .map(plain_text),
-            kind: input.kind.as_deref().map(api::tasks::AskKind::from),
-            brief: input.brief.clone(),
-            notes: choices.notes.clone(),
+            draft,
+            kind,
+            brief: brief.clone(),
+            notes,
             recommend: recommend.and_then(|r| i32::try_from(r).ok()),
             context,
             asked: Some(asked),
             checked: Some(timestamp_to_api(now)),
             choices: cards,
-            chat: input.chat.clone(),
+            chat,
             urgency: Some(crate::services::needs_you_digest::urgency_to_api(
                 urgency_tier,
             )),
@@ -219,30 +277,65 @@ impl TaskService {
                 || action_from(&input.question, &choices.options),
                 str::to_owned,
             );
-        let line = if input.same && was.is_some() {
-            "Re-checked: still needs you".to_owned()
-        } else {
-            input.question.clone()
-        };
         let json = serde_json::to_string(&decision)
             .map_err(|error| TaskError::refused(format!("the ask could not be kept: {error}")))?;
-        let (_, ask) = self
-            .tasks
-            .ask(id, json, action.clone(), decide_by, &line, by, now)
-            .await?;
+        let unchanged_recheck = input.same
+            && was
+                .as_ref()
+                .is_some_and(|w| is_unchanged_recheck(&task, w, &decision, &action));
+        let (ask, created_new_ask) = if unchanged_recheck
+            && let Some(expected_ask) = prev_ask
+            && let Some((_, existing_ask)) = self
+                .tasks
+                .recheck_ask(
+                    id,
+                    expected_ask,
+                    json.clone(),
+                    action.clone(),
+                    decide_by,
+                    now,
+                )
+                .await?
+        {
+            (existing_ask, false)
+        } else {
+            let (_, created) = self
+                .tasks
+                .ask(
+                    id,
+                    json,
+                    action.clone(),
+                    decide_by,
+                    &input.question,
+                    by,
+                    now,
+                )
+                .await?;
+            (created, true)
+        };
         let mut named = input.question.clone();
-        for line in input.brief.iter().flatten() {
+        for line in brief.iter().flatten() {
             named.push('\n');
             named.push_str(line);
         }
         self.scan(id, &named, true, None).await?;
-        if !input.same {
+        if created_new_ask {
             self.mirror_ask_to_thread(id, ask, &action, &decision).await;
-            self.maybe_rollup(id, api::node::RollupTrigger::Ask, &input.question)
-                .await;
+            if let Some(old_ask) = prev_ask
+                && old_ask != ask
+            {
+                self.broadcast_ask_block_update(id, old_ask).await;
+            }
+            if !input.same {
+                self.maybe_rollup(id, api::node::RollupTrigger::Ask, &input.question)
+                    .await;
+            }
+        } else {
+            self.broadcast_ask_block_update(id, ask).await;
         }
         let issue = self.issue(id).await?.ok_or(TaskRefusal::NoTask(id))?;
-        if !input.same
+        if created_new_ask
+            && !input.same
             && issue.agent.is_none()
             && let Some(push) = self.push.get()
         {
@@ -337,6 +430,9 @@ impl TaskService {
             );
         self.update(id, TaskChange::status(status), Who::Assistant, Some(&line))
             .await?;
+        if let Ok(Some(ask_id)) = self.last_ask(id).await {
+            self.broadcast_ask_block_update(id, ask_id).await;
+        }
         Ok(true)
     }
 
@@ -392,6 +488,27 @@ impl TaskService {
         Ok(self.projects.get(pid).await?.and_then(|p| p.deadline()))
     }
 
+    async fn finish_decide_events(
+        &self,
+        id: TaskId,
+        last_ask: Option<AskId>,
+        said: Option<String>,
+    ) {
+        if let Some(ask_id) = last_ask {
+            self.broadcast_ask_block_update(id, ask_id).await;
+        }
+        self.emit_task_live_snapshot(id).await;
+        if let Some(said) = said {
+            self.emit_plugin_task_event(
+                id,
+                opensecond_plugin_sdk::TaskLifecycleKind::Answered,
+                None,
+                Some(said),
+            )
+            .await;
+        }
+    }
+
     /// The person's answer to an ask (`taskDecide`): `Leave it`, `Not now` and `No` put the
     /// task away; otherwise it carries on: the person's own task goes back to their list and
     /// the assistant is told, the assistant's task that a worker does is queued for its worker
@@ -435,21 +552,15 @@ impl TaskService {
             format!("Chose: {choice}")
         };
         self.note_answer(id, &line).await?;
+        let last_ask = self.last_ask(id).await.ok().flatten();
         if self.answer_taken(id, choice).await {
-            self.emit_task_live_snapshot(id).await;
+            self.finish_decide_events(id, last_ask, None).await;
             return Ok(());
         }
         if cancels(choice) {
             self.update(id, TaskChange::status(Status::Canceled), Who::Person, None)
                 .await?;
-            self.emit_task_live_snapshot(id).await;
-            self.emit_plugin_task_event(
-                id,
-                opensecond_plugin_sdk::TaskLifecycleKind::Answered,
-                None,
-                Some(said),
-            )
-            .await;
+            self.finish_decide_events(id, last_ask, Some(said)).await;
             return Ok(());
         }
         if task.owner != Owner::Assistant || task.tracked {
@@ -472,25 +583,11 @@ impl TaskService {
                 None,
             )
             .await?;
-            self.emit_task_live_snapshot(id).await;
-            self.emit_plugin_task_event(
-                id,
-                opensecond_plugin_sdk::TaskLifecycleKind::Answered,
-                None,
-                Some(said),
-            )
-            .await;
+            self.finish_decide_events(id, last_ask, Some(said)).await;
             return Ok(());
         }
         self.tasks.queue_next(id, &said, true, self.now()).await?;
-        self.emit_task_live_snapshot(id).await;
-        self.emit_plugin_task_event(
-            id,
-            opensecond_plugin_sdk::TaskLifecycleKind::Answered,
-            None,
-            Some(said),
-        )
-        .await;
+        self.finish_decide_events(id, last_ask, Some(said)).await;
         Ok(())
     }
 
@@ -643,6 +740,9 @@ impl TaskService {
             None,
         )
         .await?;
+        if let Ok(Some(ask_id)) = self.last_ask(id).await {
+            self.broadcast_ask_block_update(id, ask_id).await;
+        }
         self.emit_plugin_task_event(
             id,
             opensecond_plugin_sdk::TaskLifecycleKind::Answered,
@@ -804,33 +904,11 @@ impl TaskService {
             }
         };
         let now = self.now();
-        let block = MessageBlock::Decision(Box::new(DecisionCardBlock {
-            task_id: Some(crate::convert::task_to_api(id)),
-            thread_id: Some(crate::convert::room_to_api(room.id)),
-            session_id: None,
-            action: Some(mask_secrets(action, &[], None)),
-            question: mask_secrets(&decision.question, &[], None),
-            options: decision
-                .options
-                .iter()
-                .map(|o| mask_secrets(o, &[], None))
-                .collect(),
-            brief: decision.brief.as_ref().map(|items| {
-                items
-                    .iter()
-                    .map(|item| mask_secrets(item, &[], None))
-                    .collect()
-            }),
-            recommend: decision.recommend,
-            draft: decision
-                .draft
-                .as_deref()
-                .map(|d| mask_secrets(d, &[], None)),
-            chat: decision.chat.clone(),
-            kind: decision.kind.clone(),
-            multi_select: false,
-            urgency: decision.urgency.clone(),
-        }));
+        let block = MessageBlock::Decision(Box::new(
+            crate::services::message_blocks::decision_block_from_ask(
+                id, room.id, ask, action, decision,
+            ),
+        ));
         if let Err(error) = crate::services::message_blocks::keep(
             &self.blocks,
             msg.id,
@@ -844,6 +922,50 @@ impl TaskService {
         if let Some(live) = self.room_live.get() {
             let chat_msg =
                 crate::services::runners::chat_message_from_stored(&msg, now, vec![block]);
+            live.push_message(room.id, None, chat_msg);
+        }
+    }
+
+    /// Re-hydrates an existing ask message's `DecisionCardBlock` from the authoritative task ask
+    /// record and broadcasts it on `LiveHub` so connected clients update the bubble in place.
+    async fn broadcast_ask_block_update(&self, id: TaskId, ask: AskId) {
+        let Some(live) = self.room_live.get() else {
+            return;
+        };
+        let Ok(Some(room)) = self.rooms.of_task(id).await else {
+            return;
+        };
+        let Ok(Some(msg)) = self
+            .messages
+            .get(opensecond_core::MessageId::new(ask.get()))
+            .await
+        else {
+            return;
+        };
+        let now = self.now();
+        let mut lines = vec![crate::services::runners::chat_message_from_stored(
+            &msg,
+            now,
+            Vec::new(),
+        )];
+        if crate::services::message_blocks::fill(&self.blocks, &mut lines)
+            .await
+            .is_err()
+        {
+            return;
+        }
+        if crate::services::message_blocks::hydrate_decisions(&self.tasks, &mut lines)
+            .await
+            .is_err()
+        {
+            return;
+        }
+        if let Some(chat_msg) = lines.pop()
+            && chat_msg
+                .blocks
+                .iter()
+                .any(|b| matches!(b, MessageBlock::Decision(_)))
+        {
             live.push_message(room.id, None, chat_msg);
         }
     }

@@ -349,6 +349,8 @@ export interface ThreadDecisionInlineProps {
   artifacts: TaskArtifact[];
   expanded: boolean;
   onExpandedChange: (open: boolean) => void;
+  /** When true, hides the docked overlay card above the composer (decision options are already inline in chat). */
+  hideCard?: boolean;
 }
 
 /**
@@ -364,6 +366,7 @@ export function ThreadDecisionInline({
   artifacts,
   expanded,
   onExpandedChange,
+  hideCard = false,
 }: ThreadDecisionInlineProps) {
   const theme = useTheme();
   const queryClient = useQueryClient();
@@ -395,54 +398,56 @@ export function ThreadDecisionInline({
 
   return (
     <>
-      <View testID="thread-inline-decision" style={[warmAssistantSurface(ink, false).surface, styles.decisionCard]}>
-        <View style={styles.decisionHead}>
-          <View style={[styles.dot, { backgroundColor: warm.sun }]} />
-          <Text variant="footnote" weight="600" style={{ color: warm.waitingInk, flex: 1 }}>
-            Needs you
-          </Text>
-          <Pressable
-            testID="thread-inline-decision-details"
-            onPress={() => onExpandedChange(true)}
-            accessibilityRole="button"
-            accessibilityLabel="Open full decision details"
-            hitSlop={8}
-          >
-            <Text variant="footnote" weight="600" tone="accent">
-              Details
+      {hideCard ? null : (
+        <View testID="thread-inline-decision" style={[warmAssistantSurface(ink, false).surface, styles.decisionCard]}>
+          <View style={styles.decisionHead}>
+            <View style={[styles.dot, { backgroundColor: warm.sun }]} />
+            <Text variant="footnote" weight="600" style={{ color: warm.waitingInk, flex: 1 }}>
+              Needs you
             </Text>
-          </Pressable>
-        </View>
-        <Text numberOfLines={2} style={[styles.question, { color: colors.text }]}>
-          {decision.question}
-        </Text>
-        {(decision.options?.length ?? 0) > 0 ? (
-          <View style={styles.options}>
-            {(decision.options ?? []).slice(0, 3).map((option, idx) => {
-              const recommended = decision.recommend === idx;
-              return (
-                <Pressable
-                  key={option}
-                  testID={`thread-inline-option-${idx}`}
-                  onPress={() => answer(option)}
-                  accessibilityRole="button"
-                  accessibilityLabel={recommended ? `${answerLabel(option)}, recommended` : answerLabel(option)}
-                  style={({ pressed }) => [
-                    styles.optionPill,
-                    recommended
-                      ? { backgroundColor: pressed ? warm.sunPressed : warm.sun }
-                      : { backgroundColor: ink.card, borderWidth: 1, borderColor: ink.line2, opacity: pressed ? 0.7 : 1 },
-                  ]}
-                >
-                  <Text variant="footnote" weight="600" style={{ color: recommended ? warm.sunInk : colors.text }}>
-                    {answerLabel(option)}
-                  </Text>
-                </Pressable>
-              );
-            })}
+            <Pressable
+              testID="thread-inline-decision-details"
+              onPress={() => onExpandedChange(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Open full decision details"
+              hitSlop={8}
+            >
+              <Text variant="footnote" weight="600" tone="accent">
+                Details
+              </Text>
+            </Pressable>
           </View>
-        ) : null}
-      </View>
+          <Text numberOfLines={2} style={[styles.question, { color: colors.text }]}>
+            {decision.question}
+          </Text>
+          {(decision.options?.length ?? 0) > 0 ? (
+            <View style={styles.options}>
+              {(decision.options ?? []).slice(0, 3).map((option, idx) => {
+                const recommended = decision.recommend === idx;
+                return (
+                  <Pressable
+                    key={option}
+                    testID={`thread-inline-option-${idx}`}
+                    onPress={() => answer(option)}
+                    accessibilityRole="button"
+                    accessibilityLabel={recommended ? `${answerLabel(option)}, recommended` : answerLabel(option)}
+                    style={({ pressed }) => [
+                      styles.optionPill,
+                      recommended
+                        ? { backgroundColor: pressed ? warm.sunPressed : warm.sun }
+                        : { backgroundColor: ink.card, borderWidth: 1, borderColor: ink.line2, opacity: pressed ? 0.7 : 1 },
+                    ]}
+                  >
+                    <Text variant="footnote" weight="600" style={{ color: recommended ? warm.sunInk : colors.text }}>
+                      {answerLabel(option)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+        </View>
+      )}
 
       <Sheet
         visible={expanded}

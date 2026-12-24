@@ -1,4 +1,5 @@
 import type { ChatMsg, GroupEventBlock } from "@/api/types.ts";
+import { isLegacyRecheckMessage } from "./decisionCards.ts";
 import { getGroupEventBlock } from "./groupInfoModel.ts";
 
 /**
@@ -27,6 +28,7 @@ export function buildRows(chat: readonly ChatMsg[]): Row[] {
   const out: Row[] = [];
   let last: number | null = null;
   for (const m of chat) {
+    if (isLegacyRecheckMessage(m)) continue;
     const at = m.at ? Date.parse(m.at) : NaN;
     const prev = out.at(-1);
     const stamp = Number.isNaN(at) || (last !== null && at - last <= GAP_MS) ? null : new Date(at);

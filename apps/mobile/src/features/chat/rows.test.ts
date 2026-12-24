@@ -36,6 +36,19 @@ describe("buildRows", () => {
     const rows = buildRows([m(1, 0, { event: true, text: "- [checkin] am" }), rollup, m(3, 2, { event: true, text: "- [note] pm" })]);
     expect(rows.map((r) => r.kind)).toEqual(["events", "message", "events"]);
   });
+
+  it("hides historical legacy Re-checked bubbles without dropping real messages or decision cards", () => {
+    const rows = buildRows([
+      m(1, 0, { text: "Benchmarked both options." }),
+      m(2, 1, { text: "Re-checked: still waiting on your pick" }),
+      m(3, 2, {
+        text: "Re-checked: pick one",
+        blocks: [{ kind: "decision", payload: { question: "Pick one", options: ["A", "B"] } }],
+      }),
+      m(4, 3, { text: "Follow-up summary." }),
+    ]);
+    expect(rows.map((r) => r.key)).toEqual(["1", "3", "4"]);
+  });
 });
 
 describe("events", () => {

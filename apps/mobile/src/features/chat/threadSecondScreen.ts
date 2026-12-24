@@ -35,6 +35,7 @@ export interface ThreadPillSummary {
   liveScreen: ThreadLiveScreenTarget;
   waitingDecision: Decision | null;
   waitingApproval: Approval | undefined;
+  waitingSince?: string | null;
   assigneeKind?: ThreadAssigneeKind | null;
   assigneeAgentId?: string | null;
   assigneeLabel: string;
@@ -235,6 +236,7 @@ export function buildThreadPillSummary(input: {
   const label = merged ? threadStateLabel({ ...merged, plan: summary ?? merged.plan }) : thread.running ? "Working" : "Ready";
   const waitingDecision = merged?.status === "waiting" ? (merged.decision ?? null) : null;
   const waitingApproval = threadWaitingApproval(detail?.approvals ?? data?.approvals, thread, data?.agents);
+  const waitingSince = waitingDecision?.asked ?? waitingApproval?.createdAt ?? null;
   const { outputs, media, logs, prLinks } = collectThreadOutputArtifacts(issue, fullTask, plan, waitingDecision);
   const liveScreen = resolveThreadLiveScreen(data, handoff);
   const outputsCount = outputs.length + media.length + prLinks.length;
@@ -259,6 +261,7 @@ export function buildThreadPillSummary(input: {
     liveScreen,
     waitingDecision,
     waitingApproval,
+    waitingSince,
     assigneeKind,
     assigneeAgentId,
     assigneeLabel,

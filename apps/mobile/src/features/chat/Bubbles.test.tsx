@@ -45,6 +45,11 @@ vi.mock("expo-clipboard", () => ({
   setStringAsync: vi.fn(async () => undefined),
 }));
 
+vi.mock("expo-haptics", () => ({
+  impactAsync: vi.fn(async () => undefined),
+  ImpactFeedbackStyle: { Light: "Light" },
+}));
+
 vi.mock("@/log", () => ({ inBackground: vi.fn() }));
 
 vi.mock("@/theme", () => ({
