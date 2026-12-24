@@ -289,6 +289,7 @@ impl Tool for TaskTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: TaskArgs) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         ToolOutput::json(&ctx.app.tasks().task_json(TaskId::new(args.id)).await?)
     }
 }

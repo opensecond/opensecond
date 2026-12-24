@@ -1155,13 +1155,13 @@ impl ScopeRoutes {
             if entry.lane_policy == LanePolicy::PerAgent
                 && (!meta.is_ongoing()
                     || visibility == Visibility::Private
-                    || entry.role == ScopeRole::ThreadGuest)
+                    || entry.role.is_guest())
             {
                 return Err(ScopeError::refused(
                     "one session across Channels is only for public Channels with members",
                 ));
             }
-            if !meta.is_ongoing() || entry.role == ScopeRole::ThreadGuest {
+            if !meta.is_ongoing() || entry.role.is_guest() {
                 entry.lane_policy = LanePolicy::PerChannel;
             }
             entries.push(entry);

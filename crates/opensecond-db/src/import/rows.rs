@@ -826,6 +826,7 @@ impl ImportStore {
                 event_round: NotSet,
                 legacy_event_id: NotSet,
                 author_agent_id: NotSet,
+                author_is_guest: NotSet,
                 hop: NotSet,
                 run_id: NotSet,
             });

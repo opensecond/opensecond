@@ -2032,6 +2032,7 @@ mod tests {
             ("configured_agents", "role"),
             ("configured_agents", "notification_mode"),
             ("execution_token_leases", "is_guest"),
+            ("messages", "author_is_guest"),
         ] {
             assert!(manager.has_column(tbl, col).await.unwrap(), "{tbl}.{col}");
         }
@@ -2067,20 +2068,16 @@ mod tests {
         // Down then up with PRAGMA foreign_keys = ON leaves rows intact and schema healthy.
         let msgs_before = table_count(&conn, "messages").await;
         let members_before = table_count(&conn, "scope_agents").await;
+        let checked_cols = [
+            ("rooms", "group_brief"),
+            ("rooms", "group_brief_version"),
+            ("execution_token_leases", "is_guest"),
+            ("messages", "author_is_guest"),
+        ];
         Migrator::down(&conn, Some(1)).await.unwrap();
-        assert!(!manager.has_column("rooms", "group_brief").await.unwrap());
-        assert!(
-            !manager
-                .has_column("rooms", "group_brief_version")
-                .await
-                .unwrap()
-        );
-        assert!(
-            !manager
-                .has_column("execution_token_leases", "is_guest")
-                .await
-                .unwrap()
-        );
+        for (tbl, col) in checked_cols {
+            assert!(!manager.has_column(tbl, col).await.unwrap(), "{tbl}.{col}");
+        }
         assert_eq!(table_count(&conn, "messages").await, msgs_before);
         assert_eq!(table_count(&conn, "scope_agents").await, members_before);
         let mapped_role = conn
@@ -2098,19 +2095,9 @@ mod tests {
         );
 
         Migrator::up(&conn, None).await.unwrap();
-        assert!(manager.has_column("rooms", "group_brief").await.unwrap());
-        assert!(
-            manager
-                .has_column("rooms", "group_brief_version")
-                .await
-                .unwrap()
-        );
-        assert!(
-            manager
-                .has_column("execution_token_leases", "is_guest")
-                .await
-                .unwrap()
-        );
+        for (tbl, col) in checked_cols {
+            assert!(manager.has_column(tbl, col).await.unwrap(), "{tbl}.{col}");
+        }
         assert_eq!(table_count(&conn, "messages").await, msgs_before);
         assert_eq!(table_count(&conn, "scope_agents").await, members_before);
         assert_sqlite_healthy(&conn).await;

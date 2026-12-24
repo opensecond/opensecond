@@ -26,6 +26,8 @@ pub struct Said {
     pub mine: bool,
     /// Optional agent id when authored by an agent (`author_agent_id`).
     pub author_agent_id: Option<AgentId>,
+    /// Whether the authoring agent was a guest in the room when the message was stored.
+    pub author_is_guest: bool,
     /// What was said (never empty).
     pub text: String,
     /// When.
@@ -141,6 +143,7 @@ impl ConversationStore {
                         .author_agent_id
                         .as_deref()
                         .and_then(|s| AgentId::parse(s).ok()),
+                    author_is_guest: row.author_is_guest,
                     at: instant(row.created_at)?,
                     text: row.text,
                 })

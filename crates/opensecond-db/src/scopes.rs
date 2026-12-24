@@ -765,6 +765,21 @@ impl ScopeStore {
         active.update(&self.conn).await?;
         Ok(true)
     }
+
+    /// Maps every configured Agent id to its owning home [`SpaceId`].
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn agent_home_spaces(
+        &self,
+    ) -> Result<std::collections::HashMap<String, SpaceId>, DbError> {
+        let rows = configured_agent::Entity::find().all(&self.conn).await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.id, SpaceId::new(row.home_space)))
+            .collect())
+    }
 }
 
 async fn upsert_agent<C: ConnectionTrait>(

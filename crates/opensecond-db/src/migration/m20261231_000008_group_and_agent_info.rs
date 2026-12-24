@@ -13,6 +13,8 @@
 //! - `configured_agents.notification_mode`: `all` | `important` | `muted` (default `'all'`).
 //! - `execution_token_leases.is_guest`: integer boolean (default `0`) preserving guest status
 //!   across server restarts.
+//! - `messages.author_is_guest`: integer boolean (default `0`) preserving guest authorship
+//!   provenance even after a guest is removed from the room roster.
 //!
 //! On `down()`, any `scope_agents.role = 'channel_guest'` rows are mapped losslessly to
 //! `'thread_guest'` so pre-migration `ScopeRole::parse` continues to parse every roster row.
@@ -151,6 +153,16 @@ impl MigrationTrait for Migration {
                 )
                 .await?;
         }
+        if !manager.has_column("messages", "author_is_guest").await? {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(Messages::Table)
+                        .add_column(integer(Messages::AuthorIsGuest).default(0_i32))
+                        .to_owned(),
+                )
+                .await?;
+        }
         Ok(())
     }
 
@@ -163,6 +175,14 @@ impl MigrationTrait for Migration {
             )
             .await?;
         for (table, col, drop) in [
+            (
+                "messages",
+                "author_is_guest",
+                Table::alter()
+                    .table(Messages::Table)
+                    .drop_column(Messages::AuthorIsGuest)
+                    .to_owned(),
+            ),
             (
                 "execution_token_leases",
                 "is_guest",
@@ -271,4 +291,10 @@ enum ConfiguredAgents {
 enum ExecutionTokenLeases {
     Table,
     IsGuest,
+}
+
+#[derive(DeriveIden)]
+enum Messages {
+    Table,
+    AuthorIsGuest,
 }

@@ -324,32 +324,52 @@ impl RecallStorage for KernelRecallStorage {
                 .await
                 .map_err(|err| MemoryStorageError(err.to_string()))?;
             let mut guest_by_room: HashMap<RoomId, HashSet<String>> = HashMap::new();
+            let mut room_space_by_room: HashMap<RoomId, SpaceId> = HashMap::new();
+            let mut agent_home_spaces: HashMap<String, SpaceId> = HashMap::new();
             if let Some(scopes) = &self.scopes {
                 let rooms: HashSet<RoomId> = rows
                     .iter()
                     .filter(|m| m.author_agent_id.is_some())
                     .map(|m| m.room)
                     .collect();
-                for room in rooms {
-                    let guests: HashSet<String> = scopes
-                        .roster(room)
-                        .await
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter(|e| e.role.is_guest())
-                        .map(|e| e.agent.as_str().to_owned())
-                        .collect();
-                    guest_by_room.insert(room, guests);
+                if !rooms.is_empty() {
+                    let rooms_vec: Vec<RoomId> = rooms.iter().copied().collect();
+                    if let Ok(metas) = scopes.metas_of(&rooms_vec).await {
+                        for (rid, meta) in metas {
+                            room_space_by_room.insert(rid, meta.space);
+                        }
+                    }
+                    if let Ok(homes) = scopes.agent_home_spaces().await {
+                        agent_home_spaces = homes;
+                    }
+                    for room in rooms {
+                        let guests: HashSet<String> = scopes
+                            .roster(room)
+                            .await
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|e| e.role.is_guest())
+                            .map(|e| e.agent.as_str().to_owned())
+                            .collect();
+                        guest_by_room.insert(room, guests);
+                    }
                 }
             }
             Ok(rows
                 .into_iter()
                 .map(|m| {
-                    let is_guest = m.author_agent_id.as_ref().is_some_and(|agent_id| {
-                        guest_by_room
-                            .get(&m.room)
-                            .is_some_and(|guests| guests.contains(agent_id.as_str()))
-                    });
+                    let is_guest = m.author_is_guest
+                        || m.author_agent_id.as_ref().is_some_and(|agent_id| {
+                            guest_by_room
+                                .get(&m.room)
+                                .is_some_and(|guests| guests.contains(agent_id.as_str()))
+                                || (!agent_id.is_main()
+                                    && room_space_by_room.get(&m.room).is_some_and(|room_space| {
+                                        agent_home_spaces
+                                            .get(agent_id.as_str())
+                                            .is_some_and(|home| home != room_space)
+                                    }))
+                        });
                     SaidRecord {
                         id: m.id,
                         room: m.room,

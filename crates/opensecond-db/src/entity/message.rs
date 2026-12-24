@@ -70,6 +70,8 @@ pub(crate) struct Model {
     pub(crate) legacy_event_id: Option<i64>,
     /// Agent principal that authored this message (`Some` for attributed assistant replies).
     pub(crate) author_agent_id: Option<String>,
+    /// Whether the authoring agent was a guest in this room at insert time.
+    pub(crate) author_is_guest: bool,
     /// Multi-agent routing hop depth (`0` for user/event lines).
     pub(crate) hop: i32,
     /// Execution run that produced this message, when known.

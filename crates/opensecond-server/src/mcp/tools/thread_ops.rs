@@ -218,6 +218,7 @@ async fn resolve_default_thread(ctx: &ToolContext) -> Result<(RoomId, TaskId), T
 }
 
 async fn check_write_scope(ctx: &ToolContext, target: TaskId) -> Result<(), ToolError> {
+    super::ensure_not_guest_or_revoked(ctx, "thread_write").await?;
     if ctx
         .identity
         .as_ref()
