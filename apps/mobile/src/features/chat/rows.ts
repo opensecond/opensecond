@@ -1,11 +1,13 @@
-import type { ChatMsg, ChatQuote } from "@/api";
+import type { ChatMsg, ChatQuote, GroupEventBlock } from "@/api";
+import { getGroupEventBlock } from "./groupEvents";
 import { normalizeQuoteExcerpt } from "./quoteSelection";
 
-// The chat as rows: each message on its own, every run of the server's event lines folded into one, a time over a row
-// when 15 minutes passed since the one before (as Messages does).
+// The chat as rows: each message on its own, group event pills standalone, every run of the server's event lines folded
+// into one, a time over a row when 15 minutes passed since the one before (as Messages does).
 
 export type Row =
   | { kind: "message"; key: string; msg: ChatMsg; stamp: Date | null }
+  | { kind: "groupEvent"; key: string; msg: ChatMsg; block: GroupEventBlock; stamp: Date | null }
   | { kind: "events"; key: string; text: string; ids: number[]; stamp: Date | null };
 
 const gapMs = 15 * 60_000;
@@ -21,11 +23,17 @@ export function buildRows(chat: readonly ChatMsg[]): Row[] {
   for (const m of chat) {
     const at = m.at ? Date.parse(m.at) : NaN;
     const prev = out.at(-1);
+    const stamp = Number.isNaN(at) || (last !== null && at - last <= gapMs) ? null : new Date(at);
+    const groupBlock = getGroupEventBlock(m);
+    if (groupBlock) {
+      out.push({ kind: "groupEvent", key: String(m.id), msg: m, block: groupBlock, stamp });
+      if (!Number.isNaN(at)) last = at;
+      continue;
+    }
     const eventRow = Boolean(m.event) && !isRollup(m);
     if (eventRow && prev?.kind === "events") {
       out[out.length - 1] = { ...prev, text: `${prev.text}\n${m.text}`, ids: [...prev.ids, m.id] };
     } else {
-      const stamp = Number.isNaN(at) || (last !== null && at - last <= gapMs) ? null : new Date(at);
       out.push(
         eventRow
           ? { kind: "events", key: String(m.id), text: m.text, ids: [m.id], stamp }

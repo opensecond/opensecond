@@ -5,6 +5,7 @@ import { linkSchemes } from "@/config";
 import { accountConfig } from "@/config/account";
 import { AboutYouScreen } from "@/features/aboutYou/AboutYouScreen";
 import { AgentDetailScreen } from "@/features/agents/AgentDetailScreen";
+import { AgentInfoScreen } from "@/features/agents/AgentInfoScreen";
 import { AgentsScreen } from "@/features/agents/AgentsScreen";
 import { TeamDrawerScreen } from "@/features/agents/TeamDrawerScreen";
 import { ApprovalScreen } from "@/features/approvals/ApprovalScreen";
@@ -17,6 +18,7 @@ import { aboutYouTitle } from "@/features/aboutYou/facts";
 import { AddServerScreen, SignInScreen } from "@/features/auth/SignInScreen";
 import { BrowserScreen } from "@/features/browser/BrowserScreen";
 import { ChatScreen } from "@/features/chat/ChatScreen";
+import { GroupInfoScreen } from "@/features/chat/GroupInfoScreen";
 import { RoomsScreen } from "@/features/chat/RoomsScreen";
 import { DiaryScreen } from "@/features/diary/DiaryScreen";
 import { QuickNoteScreen } from "@/features/diary/QuickNoteScreen";
@@ -145,6 +147,8 @@ export function RootStack() {
         <>
           <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
           <Stack.Screen name="Chat" component={ChatScreen} options={CHAT_SCREEN_OPTIONS} />
+          <Stack.Screen name="GroupInfo" component={GroupInfoScreen} options={{ headerShown: false, title: "Group info" }} />
+          <Stack.Screen name="AgentInfo" component={AgentInfoScreen} options={{ headerShown: false, title: "Agent info" }} />
           <Stack.Screen
             name="Rooms"
             component={RoomsScreen}

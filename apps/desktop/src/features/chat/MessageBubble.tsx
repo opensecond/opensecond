@@ -28,7 +28,10 @@ import { MessageAttachments } from "./MessageAttachments.tsx";
 import { ProposalCards } from "./ProposalCards.tsx";
 import { QuickReplies } from "./QuickReplies.tsx";
 import { EventBatch } from "./EventBatch.tsx";
+import { GroupEventPill } from "./GroupEventPill.tsx";
+import { getGroupEventBlock } from "./groupInfoModel.ts";
 import { isRollup } from "./eventRows.ts";
+import { openRoomSidebarAgentInfo } from "./sidebar/roomSidebarStore.ts";
 import { buildExtraMessageMenuEntries, formatForPasting } from "./messageExtraActions.ts";
 import { QuoteCard } from "./QuoteCard.tsx";
 import { ThreadChip } from "./ThreadChip.tsx";
@@ -152,6 +155,20 @@ export function MessageBubble({
                   </div>
                 </div>
               </div>
+              {profile?.kind === "agent" && roomId != null && (
+                <button
+                  type="button"
+                  data-testid="mention-popover-info"
+                  onClick={() => {
+                    close();
+                    openRoomSidebarAgentInfo(roomId, profile.id);
+                  }}
+                  className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-3 text-caption font-medium text-[var(--eh-text)] transition-colors hover:bg-[var(--eh-hover)]"
+                >
+                  <Icon name="user" className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Agent info</span>
+                </button>
+              )}
               {profile?.dmRoomId != null && (
                 <button
                   type="button"
@@ -171,13 +188,18 @@ export function MessageBubble({
         </Popover>
       );
     },
-    [mentionProfiles, message.mine, store],
+    [mentionProfiles, message.mine, roomId, store],
   );
   // A thread is drawn as whoever works it: the teammate whose room it runs in, else the one writing.
   const threadRole = (t: AnchorThread): TeammateRole => {
     const agent = roomAgent(t.room, rooms ?? [], agents);
     return agent ? castRoleFor(agent) : authorRole;
   };
+
+  const groupBlock = getGroupEventBlock(message);
+  if (groupBlock) {
+    return <GroupEventPill block={groupBlock} fallbackText={message.text} id={message.id} isHighlighted={isHighlighted} />;
+  }
 
   if (message.event && !isRollup(message)) {
     return <EventBatch text={message.text} noticer={authorLabel} ids={[message.id]} isHighlighted={isHighlighted} />;

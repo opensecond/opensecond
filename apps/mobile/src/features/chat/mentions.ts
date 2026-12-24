@@ -1,4 +1,4 @@
-import type { AgentRow, ChatMsg, ExternalConnection, ScopeAgent } from "@/api";
+import type { AgentAvailabilityStatus, AgentMode, AgentRow, ChatMsg, ExternalConnection, ScopeAgent } from "@/api";
 
 /** One name the `@` typeahead offers: an Agent or a person, in the Scope already or elsewhere in the Space. */
 export interface MentionCandidate {
@@ -10,6 +10,15 @@ export interface MentionCandidate {
   here: boolean;
   /** What goes after the `@`: the name with dashes for spaces, as the server reads a mention. */
   handle: string;
+  /** Optional W13 metadata from `/api/rooms/{id}/mention-candidates`. */
+  mode?: AgentMode;
+  isLead?: boolean;
+  isGuest?: boolean;
+  homeSpaceName?: string;
+  role?: string | null;
+  availabilityStatus?: AgentAvailabilityStatus;
+  defaultSharePastMessages?: boolean;
+  fromServer?: boolean;
 }
 
 /** The `@` being typed at the end of `text` (or before `caret`): where it starts and what follows it, or null. */

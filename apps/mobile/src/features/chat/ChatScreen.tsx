@@ -49,10 +49,12 @@ import {
 } from "@/state/hooks";
 import { isRoomWorking, liveLine } from "@/state/live";
 import {
+  useAddGroupMembers,
   useApplySettings,
   useAssignThread,
   useCancelDelegation,
   useDeleteRoom,
+  useMentionCandidates,
   useOpenAgentDm,
   useOpenSecondState,
   useMessagePin,
@@ -349,6 +351,8 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const [invitingOutside, setInvitingOutside] = useState(false);
   const [configAgent, setConfigAgent] = useState<{ id: string; name: string } | null>(null);
   const [selectedMention, setSelectedMention] = useState<MentionMeta | null>(null);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [addedMentionCandidates, setAddedMentionCandidates] = useState<MentionCandidate[]>([]);
   const openRoster = useCallback(() => setRosterOpen(true), []);
   const queryClient = useQueryClient();
   const roster = useMemo(() => rosterOf(current, agent?.id), [current, agent?.id]);
@@ -357,9 +361,58 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     () => current?.externalConnections ?? (data?.externalConnections ?? []).filter((c) => c.room === room),
     [current?.externalConnections, data?.externalConnections, room],
   );
+  const serverCandidates = useMentionCandidates(room, mentionQuery ?? "", !isDirectDm && !emberLiteActive && mentionQuery !== null);
+  const addGroupMembers = useAddGroupMembers(room);
   const mentionables = useCallback(
-    (query: string) => mentionCandidates(query, roster, guests, data?.agents, assistant),
-    [roster, guests, data?.agents, assistant],
+    (query: string): MentionCandidate[] => {
+      if (serverCandidates.data && !isDirectDm) {
+        const mappedIn: MentionCandidate[] = serverCandidates.data.inGroup.map((c) => ({
+          id: c.agentId,
+          name: c.name,
+          kind: "agent",
+          here: true,
+          handle: handleOf(c.name),
+          mode: c.mode,
+          isLead: Boolean(c.isLead),
+          isGuest: false,
+          homeSpaceName: c.homeSpaceName,
+          role: c.role ?? null,
+          availabilityStatus: c.availabilityStatus,
+          defaultSharePastMessages: c.defaultSharePastMessages,
+          fromServer: true,
+        }));
+        const mappedAdd: MentionCandidate[] = serverCandidates.data.canAdd.map((c) => ({
+          id: c.agentId,
+          name: c.name,
+          kind: "agent",
+          here: false,
+          handle: handleOf(c.name),
+          mode: c.mode,
+          isLead: Boolean(c.isLead),
+          isGuest: c.isCrossSpaceGuest,
+          homeSpaceName: c.homeSpaceName,
+          role: c.role ?? null,
+          availabilityStatus: c.availabilityStatus,
+          defaultSharePastMessages: c.defaultSharePastMessages,
+          fromServer: true,
+        }));
+        const q = query.trim().toLowerCase();
+        const combined = [...mappedIn, ...mappedAdd];
+        if (!q) return combined;
+        return combined.filter((c) =>
+          [c.name, c.handle, c.id, c.role ?? "", c.homeSpaceName ?? ""].some((w) => w.toLowerCase().includes(q)),
+        );
+      }
+      const local = mentionCandidates(query, roster, guests, data?.agents, assistant);
+      if (addedMentionCandidates.length === 0) return local;
+      const seen = new Set(local.map((c) => `${c.kind}:${c.id}`));
+      const extra = addedMentionCandidates.filter((c) => !seen.has(`${c.kind}:${c.id}`));
+      const combined = [...local, ...extra];
+      const q = query.trim().toLowerCase();
+      if (!q) return combined;
+      return combined.filter((c) => [c.name, c.handle, c.id, c.role ?? "", c.homeSpaceName ?? ""].some((w) => w.toLowerCase().includes(q)));
+    },
+    [serverCandidates.data, isDirectDm, roster, guests, data?.agents, assistant, addedMentionCandidates],
   );
   const mentionHandles = useMemo(
     () => roster.map((a) => handleOf(rosterName(a, data?.agents, assistant))).concat(roster.map((a) => a.agent)),
@@ -415,7 +468,22 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   );
   const bounded = thread !== null || (current ? isBounded(current) : false);
   const addToRoster = useCallback(
-    (c: MentionCandidate) =>
+    (c: MentionCandidate) => {
+      if (c.fromServer || (!isDirectDm && !bounded)) {
+        const sharePastMessages = c.defaultSharePastMessages ?? !c.isGuest;
+        setAddedMentionCandidates((prev) => (prev.some((x) => x.id === c.id) ? prev : [...prev, { ...c, here: true }]));
+        inBackground(
+          addGroupMembers
+            .mutateAsync({
+              agentId: c.id,
+              mode: "listen",
+              sharePastMessages,
+            })
+            .catch((error: unknown) => Alert.alert("Couldn't add teammate", error instanceof Error ? error.message : undefined)),
+          "ChatScreen: 1-tap mention add",
+        );
+        return;
+      }
       Alert.alert(`Add ${c.name} to ${bounded ? "this thread" : `#${current?.name ?? "this channel"}`}?`, undefined, [
         { text: "Not now", style: "cancel" },
         {
@@ -432,7 +500,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
                         mode: a.mode,
                         lanePolicy: a.lanePolicy === "per_agent" ? ("per_agent" as const) : ("per_channel" as const),
                       })),
-                    { agent: c.id, mode: "active" as const },
+                    { agent: c.id, mode: "listen" as const },
                   ],
                 })
                 .then(() => queryClient.invalidateQueries({ queryKey: queryKeys.allStates }))
@@ -440,8 +508,9 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
               "ChatScreen: add to roster",
             ),
         },
-      ]),
-    [bounded, current?.name, room, roster, queryClient],
+      ]);
+    },
+    [addGroupMembers, bounded, current?.name, isDirectDm, room, roster, queryClient],
   );
   // The floating chrome is the room's own (ChatTopBar, over the list): no navigation bar over the conversation.
   useLayoutEffect(() => {
@@ -485,6 +554,8 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const menu = useMemo(
     () =>
       chatMenuItems({
+        groupInfo: !thread && !isDirectDm && !emberLiteActive,
+        agentInfo: !thread && isDirectDm && dmAgent && !emberLiteActive ? { name: visible(dmAgent.name) } : null,
         agent: ownerId && !thread ? { name: ownerName } : null,
         runtime,
         context: contextPercent,
@@ -498,6 +569,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
         canSpinThread: !thread && isDirectDm && Boolean(dmAgent),
       }),
     [
+      emberLiteActive,
       ownerId,
       ownerName,
       thread,
@@ -517,7 +589,9 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   );
   const onMenu = useCallback(
     (id: ChatMenuItem["id"]) => {
-      if (id === "plan") openPlanSheet();
+      if (id === "group_info") navigation.navigate("GroupInfo", { room, name });
+      else if (id === "agent_info" && dmAgent) navigation.navigate("AgentInfo", { id: dmAgent.id, name: visible(dmAgent.name), room });
+      else if (id === "plan") openPlanSheet();
       else if (id === "details") openOutputsSheet();
       else if (id === "spin_thread") {
         setSpinOutTitle("");
@@ -534,6 +608,9 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       else if (id === "delete") requestDeleteChannel();
     },
     [
+      name,
+      room,
+      dmAgent,
       openPlanSheet,
       openOutputsSheet,
       ownerId,
@@ -882,8 +959,18 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
               agent={agent}
               face={face}
               working={working}
-              hint={thread ? "Opens thread outputs and details" : undefined}
-              onPress={thread ? openOutputsSheet : openSettings}
+              hint={
+                thread ? "Opens thread outputs and details" : !isDirectDm ? "Opens group info" : dmAgent ? "Opens agent info" : undefined
+              }
+              onPress={
+                thread
+                  ? openOutputsSheet
+                  : !emberLiteActive && !isDirectDm
+                    ? () => navigation.navigate("GroupInfo", { room, name })
+                    : !emberLiteActive && dmAgent
+                      ? () => navigation.navigate("AgentInfo", { id: dmAgent.id, name: visible(dmAgent.name), room })
+                      : openSettings
+              }
             />
           }
           right={thread ? { kind: "menu", waiting: agentWaiting > 0 || taskAsks } : { kind: "threads", tone, onPress: openThreads }}
@@ -1051,6 +1138,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             hidden={waiting !== undefined}
             onQuickNote={() => navigation.navigate("QuickNote")}
             mentionables={emberLiteActive ? undefined : mentionables}
+            onMentionQueryChange={emberLiteActive || isDirectDm ? undefined : setMentionQuery}
             onMentionOutside={addToRoster}
             onInviteOutside={bounded ? () => setInvitingOutside(true) : undefined}
           />
@@ -1245,6 +1333,19 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             visible
             title={`@${selectedMention.name}`}
             onClose={() => setSelectedMention(null)}
+            left={
+              selectedMention.role !== "human" && selectedMention.id
+                ? {
+                    label: "View info",
+                    onPress: () => {
+                      const targetId = selectedMention.id!;
+                      const targetName = selectedMention.name;
+                      setSelectedMention(null);
+                      navigation.navigate("AgentInfo", { id: targetId, name: targetName, room });
+                    },
+                  }
+                : undefined
+            }
             right={
               selectedMention.dmRoomId != null
                 ? {

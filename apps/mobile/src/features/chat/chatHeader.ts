@@ -72,6 +72,8 @@ export function chatFace(input: {
 /** One row of the conversation's settings, the sheet its title capsule opens (inside a thread, its ••• circle). */
 export interface ChatMenuItem {
   id:
+    | "group_info"
+    | "agent_info"
     | "plan"
     | "details"
     | "agent"
@@ -116,8 +118,18 @@ export function chatMenuItems(input: {
   canDelete?: boolean;
   /** True in a 1:1 Agent DM to offer starting a bounded Thread directly under the DM. */
   canSpinThread?: boolean;
+  /** Opens the W13 Group Info screen for ongoing group channels. */
+  groupInfo?: boolean;
+  /** Opens the W13 Agent Info screen for direct DMs. */
+  agentInfo?: { name: string } | null;
 }): ChatMenuItem[] {
   const items: ChatMenuItem[] = [];
+  if (input.groupInfo) {
+    items.push({ id: "group_info", label: "Group info", icon: "people-outline" });
+  }
+  if (input.agentInfo) {
+    items.push({ id: "agent_info", label: `Agent info (${input.agentInfo.name})`, icon: "person-outline" });
+  }
   if (input.thread) {
     items.push({ id: "plan", label: `Plan & progress${input.thread.asks ? " · waits on you" : ""}`, icon: "list-outline" });
     items.push({ id: "details", label: "Outputs & details", icon: "document-text-outline" });

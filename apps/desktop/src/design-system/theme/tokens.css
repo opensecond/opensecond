@@ -105,6 +105,20 @@
   --eh-pill-running-bg: #edf7fe;
   --eh-pill-running-ink: #15528a;
   --eh-pill-running-dot: #2f7fcb;
+  /* W13 GroupEvent pill, Guest isolation badge, and live availability tokens */
+  --eh-event-pill-bg: #f4efe6;
+  --eh-event-pill-border: rgba(28, 25, 23, 0.08);
+  --eh-event-pill-ink: #5f5952;
+  --eh-guest-bg: #fff1ee;
+  --eh-guest-border: rgba(196, 56, 42, 0.25);
+  --eh-guest-ink: #8f2f24;
+  --eh-lead-bg: #fff6e4;
+  --eh-lead-border: rgba(184, 106, 10, 0.28);
+  --eh-lead-ink: #8a5200;
+  --eh-avail-active: #1f7a4d;
+  --eh-avail-busy: #2f7fcb;
+  --eh-avail-idle: #b86a0a;
+  --eh-avail-offline: #8e877e;
   color-scheme: light dark;
 }
 
@@ -124,6 +138,19 @@
   --eh-pill-running-bg: rgba(124, 196, 248, 0.13);
   --eh-pill-running-ink: #9dd4fc;
   --eh-pill-running-dot: #7cc4f8;
+  --eh-event-pill-bg: #22201d;
+  --eh-event-pill-border: rgba(245, 242, 236, 0.1);
+  --eh-event-pill-ink: #b9b2a8;
+  --eh-guest-bg: rgba(245, 142, 126, 0.14);
+  --eh-guest-border: rgba(245, 142, 126, 0.32);
+  --eh-guest-ink: #f8b4a8;
+  --eh-lead-bg: rgba(255, 184, 77, 0.14);
+  --eh-lead-border: rgba(255, 184, 77, 0.34);
+  --eh-lead-ink: #ffd085;
+  --eh-avail-active: #7fd3a3;
+  --eh-avail-busy: #7cc4f8;
+  --eh-avail-idle: #ffb84d;
+  --eh-avail-offline: #7f7a73;
   color-scheme: dark;
 }
 

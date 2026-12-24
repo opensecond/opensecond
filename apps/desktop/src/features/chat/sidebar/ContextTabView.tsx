@@ -33,6 +33,7 @@ import { demoContextForRoom } from "./demoData.ts";
 import {
   isRightSidebarDemo,
   isW1SidebarDemo,
+  openRoomSidebarGroupInfo,
   patchRoomPreviewEdits,
   useRoomPreviewEdits,
   useRoomSidebar,
@@ -1098,6 +1099,18 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
             )}
           </section>
         )}
+
+        <section className={sectionCls}>
+          <button
+            type="button"
+            data-testid="context-open-group-info"
+            onClick={() => openRoomSidebarGroupInfo(roomId)}
+            className="flex w-full items-center justify-between rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-3 py-2 text-left text-list font-medium text-[var(--eh-text)] hover:border-[var(--eh-border)]"
+          >
+            <span>Group info &amp; members</span>
+            <Icon name="chevron-right" className="h-4 w-4 text-[var(--eh-text-faint)]" aria-hidden="true" />
+          </button>
+        </section>
 
         {deletable && currentRoomRow && (
           <section data-testid="context-danger-zone" className={sectionCls}>

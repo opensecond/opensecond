@@ -9,6 +9,7 @@ import { replyingToLine } from "@/features/shell/channels.ts";
 import { useMentionNames } from "./useComposerMentions.tsx";
 import type { ConnectionMode, FailedOutgoing, ReplyTarget } from "@/state/workspaceStore.ts";
 import { EventBatch } from "./EventBatch.tsx";
+import { GroupEventPill } from "./GroupEventPill.tsx";
 import { buildRows, type Row } from "./eventRows.ts";
 import { workedDurationMs } from "./agent/agentSurfaces.ts";
 import { LiveTurnView } from "./LiveTurnView.tsx";
@@ -73,7 +74,7 @@ const REPIN_PX = 28;
 
 /** 28px after the user's turns, 24px after the assistant's, tighter after event batches. */
 function rowGap(row: Row): string {
-  if (row.kind === "events") return "pb-3.5";
+  if (row.kind === "events" || row.kind === "groupEvent") return "pb-2.5";
   return "pb-[24px]";
 }
 
@@ -152,7 +153,7 @@ export function MessageList({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (idx) => (rows[idx]?.kind === "events" ? 32 : 116),
+    estimateSize: (idx) => (rows[idx]?.kind === "events" || rows[idx]?.kind === "groupEvent" ? 36 : 116),
     initialRect: { width: 780, height: 640 },
     overscan: 6,
     getItemKey: (idx) => rows[idx]?.key ?? idx,
@@ -287,7 +288,7 @@ export function MessageList({
   useEffect(() => {
     if (!jumpRequest || jumpRequest.room !== roomId) return undefined;
     const idx = rows.findIndex((row) =>
-      row.kind === "message" ? row.msg.id === jumpRequest.messageId : row.ids.includes(jumpRequest.messageId),
+      row.kind === "message" || row.kind === "groupEvent" ? row.msg.id === jumpRequest.messageId : row.ids.includes(jumpRequest.messageId),
     );
     if (idx < 0) return undefined;
 
@@ -407,6 +408,9 @@ export function MessageList({
   };
 
   const renderRow = (row: Row) => {
+    if (row.kind === "groupEvent") {
+      return <GroupEventPill block={row.block} fallbackText={row.msg.text} id={row.msg.id} isHighlighted={highlightedId === row.msg.id} />;
+    }
     if (row.kind === "events") {
       return (
         <EventBatch
