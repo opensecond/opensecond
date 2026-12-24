@@ -108,7 +108,7 @@ export function ThinkingSheet({ open, onClose, turns }: ThinkingSheetProps) {
                   style={{ backgroundColor: accent.badgeBg, borderColor: accent.badgeLine }}
                   className="grid h-8 w-8 place-items-center rounded-xl border"
                 >
-                  <LivingHairBot role={member.role} name={member.name} size={28} orbSize={28} showAura={false} />
+                  <LivingHairBot role={member.role} name={member.name} size={28} orbSize={28} showAura={false} still />
                 </span>
               );
             })}

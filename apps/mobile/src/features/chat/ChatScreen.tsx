@@ -22,6 +22,7 @@ import {
   type DecisionCardBlock,
   type DelegationGroupBlock,
   type Live,
+  type LiveTypingState,
   type TaskArtifact,
 } from "@/api";
 import { agentsByRoom, agentWaitingOnYou, visible } from "@/features/approvals/model";
@@ -154,6 +155,8 @@ import type { ThreadsContextTab } from "./threadsContext";
 import { useSeen } from "./useSeen";
 import { WarmChat } from "./warmChat";
 
+const EMPTY_TYPING_STATES: Readonly<Record<string, LiveTypingState>> = {};
+
 /** Main or a project's room: its conversation, OpenSecond's step while it works, and the message box. */
 export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const held = usePrefs((s) => s.room);
@@ -197,6 +200,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const doingSeq = useLive((s) => s.doingSeq[room] ?? 1);
   const thinkingHeading = useLive((s) => s.thinkingHeading[room] ?? null);
   const handedOffId = useLive((s) => s.handedOffId[room] ?? null);
+  const typingStates = useLive((s) => (s.following[room] ? s.typingStateByRoom[room] : undefined) ?? EMPTY_TYPING_STATES);
   const lastOutcome = useLive((s) => s.lastOutcomeByRoom[room] ?? null);
   const working = useLive((s) =>
     isRoomWorking(s, room, {
@@ -1011,6 +1015,8 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             startedAt={live?.startedAt ?? null}
             turnId={live?.turn ?? null}
             handedOffId={handedOffId}
+            typingStates={typingStates}
+            screenFocused={focused}
             agent={ownLiveAgent}
             lanes={laneTurns}
             laneAgent={laneAgent}

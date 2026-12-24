@@ -1,20 +1,10 @@
 import * as Haptics from "expo-haptics";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
-import Animated, {
-  Easing,
-  cancelAnimation,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withDelay,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from "react-native-reanimated";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import Animated, { Easing, cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
+import type { ThinkingPhase } from "@opensecond/bot-icons/motion";
 import { inBackground } from "@/log";
-import type { TurnOutcome } from "@/state/live";
+import { isTurnTyping, type TurnOutcome } from "@/state/live";
 import { useTheme } from "@/theme";
 import { Icon, Text, castRoleFor } from "@/ui";
 import { AgentEmblem } from "./AgentMarks";
@@ -22,9 +12,9 @@ import { LivingHairBot } from "./LivingHairBot";
 import { ThinkingSheet } from "./ThinkingSheet";
 import { TYPING_DEBOUNCE_MS, stackedFaces, type WorkingTurn } from "./workingTurns";
 
-export const SETTLE_HAPPY_MS = 360;
-export const SETTLE_FADE_MS = 180;
-export const SETTLE_TOTAL_MS = 545;
+export const SETTLE_HAPPY_MS = 480;
+export const SETTLE_FADE_MS = 200;
+export const SETTLE_TOTAL_MS = 680;
 
 function selectionFeedback() {
   if (Platform.OS === "ios" || Platform.OS === "android") {
@@ -42,117 +32,37 @@ function earliestStartMs(turns: readonly WorkingTurn[]): number | null {
   return Number.isFinite(min) ? min : null;
 }
 
-function sanitizeId(raw: string): string {
-  return raw.replace(/[^a-zA-Z0-9_-]/g, "") || "shimmer";
-}
-
-function ShimmerDot({ delay, color, reduced }: { delay: number; color: string; reduced: boolean }) {
-  const pulse = useSharedValue(0);
-  useEffect(() => {
-    if (reduced) {
-      cancelAnimation(pulse);
-      pulse.value = 0;
-      return undefined;
-    }
-    pulse.value = withDelay(
-      delay,
-      withRepeat(
-        withSequence(
-          withTiming(1, { duration: 630, easing: Easing.inOut(Easing.sin) }),
-          withTiming(0, { duration: 630, easing: Easing.inOut(Easing.sin) }),
-          withTiming(0, { duration: 540 }),
-        ),
-        -1,
-        false,
-      ),
-    );
-    return () => cancelAnimation(pulse);
-  }, [delay, pulse, reduced]);
-
-  const style = useAnimatedStyle(() =>
-    reduced
-      ? { opacity: delay === 0 ? 0.88 : delay === 240 ? 0.58 : 0.32 }
-      : { opacity: 0.32 + pulse.value * 0.62, transform: [{ scale: 0.9 + pulse.value * 0.18 }] },
-  );
-
-  return <Animated.View style={[styles.shimmerDot, { backgroundColor: color }, style]} />;
-}
-
-function ShimmerCapsule({ dark, reduced }: { dark: boolean; reduced: boolean }) {
-  const uid = sanitizeId(useId());
-  const sweep = useSharedValue(0);
-  useEffect(() => {
-    if (reduced) {
-      cancelAnimation(sweep);
-      sweep.value = 0.5;
-      return undefined;
-    }
-    sweep.value = withRepeat(withTiming(1, { duration: 2800, easing: Easing.inOut(Easing.sin) }), -1, false);
-    return () => cancelAnimation(sweep);
-  }, [reduced, sweep]);
-
-  const sweepStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: 48 - sweep.value * 96 }],
-  }));
-
-  const baseBg = dark ? "#1E1C19" : "#FFFFFF";
-  const border = dark ? "rgba(255, 184, 77, 0.36)" : "rgba(224, 148, 30, 0.40)";
-  const mid1 = dark ? "rgba(255, 184, 77, 0.18)" : "#FFF6E4";
-  const mid2 = dark ? "rgba(255, 208, 133, 0.28)" : "#FFE9BE";
-  const dotColor = dark ? "#FFD085" : "#8A5200";
-
-  return (
-    <View testID="waiting-shimmer-pill" style={[styles.shimmerPill, { backgroundColor: baseBg, borderColor: border }]}>
-      <Animated.View pointerEvents="none" style={[styles.shimmerSweep, sweepStyle]}>
-        <Svg width={96} height={32} viewBox="0 0 96 32">
-          <Defs>
-            <LinearGradient id={`${uid}-grad`} x1="0" y1="0" x2="1" y2="0.25">
-              <Stop offset="0" stopColor={baseBg} stopOpacity={0} />
-              <Stop offset="0.45" stopColor={mid1} stopOpacity={1} />
-              <Stop offset="0.58" stopColor={mid2} stopOpacity={1} />
-              <Stop offset="1" stopColor={baseBg} stopOpacity={0} />
-            </LinearGradient>
-          </Defs>
-          <Rect x={0} y={0} width={96} height={32} fill={`url(#${uid}-grad)`} />
-        </Svg>
-      </Animated.View>
-      <View style={styles.dotsRow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <ShimmerDot delay={0} color={dotColor} reduced={reduced} />
-        <ShimmerDot delay={240} color={dotColor} reduced={reduced} />
-        <ShimmerDot delay={480} color={dotColor} reduced={reduced} />
-      </View>
-    </View>
-  );
-}
-
-/** Room-chat live turn renderer: calm Hair Bot character(s) beside a text-free warm shimmer capsule. */
+/** Room-chat live turn renderer: W12.6 Hair Bot character(s) playing thinking moves and J-swap typing dots. */
 export function LiveTurns({
   turns,
   handedOffId = null,
+  paused = false,
 }: {
   turns: { streaming: readonly WorkingTurn[]; waiting: readonly WorkingTurn[] };
   handedOffId?: number | null;
+  paused?: boolean;
   onLink?: (url: string) => void;
 }) {
   const all = [...turns.streaming, ...turns.waiting];
-  return <WorkingGroup turns={all} handedOffId={handedOffId} />;
+  return <WorkingGroup turns={all} handedOffId={handedOffId} paused={paused} />;
 }
 
 /**
- * Calm W12.4/W12.5 inline waiting row:
- * - Official `@opensecond/bot-icons` Hair Bot character(s) with full headroom above `y = -35` (max 3 + `+N`).
- * - Compact, text-free `[• • •]` warm shimmer capsule (`48×32`, `borderRadius: 16`).
- * - Tapping either the character or capsule opens the Liquid Glass `Thinking` sheet showing ONLY server `thinkingSteps`.
- * - Settles with happy `^ ^` eyes + micro-hop (`360ms`) and gentle fade (`180ms`) when the reply arrives.
+ * W12.6 inline waiting row:
+ * - Official `@opensecond/bot-icons` Hair Bot character(s) on an expanded headroom viewBox (max 3 + `+N`).
+ * - Character-specific thinking moves, shrinking into J-swap plain typing dots when composing, then popping back with happy `^ ^` eyes.
+ * - Tapping the character opens the Liquid Glass `Thinking` sheet showing ONLY server `thinkingSteps`.
  */
 export function WorkingGroup({
   turns,
   handedOffId = null,
   defaultPeekOpen = false,
+  paused = false,
 }: {
   turns: readonly WorkingTurn[];
   handedOffId?: number | null;
   defaultPeekOpen?: boolean;
+  paused?: boolean;
 }) {
   const { scheme } = useTheme();
   const reduced = useReducedMotion();
@@ -235,9 +145,9 @@ export function WorkingGroup({
   if (displayTurns.length === 0 || !visible) return null;
 
   const { shown, overflow } = stackedFaces(displayTurns);
-  const botSize = shown.length >= 3 ? 36 : 38;
-  const orbSize = shown.length >= 3 ? 40 : 42;
-  const botGap = shown.length >= 3 ? 5 : 7;
+  const botSize = shown.length >= 3 ? 38 : shown.length === 2 ? 42 : 46;
+  const orbSize = botSize;
+  const botGap = shown.length >= 3 ? 8 : 10;
 
   const togglePeek = () => {
     if (settling) return;
@@ -257,15 +167,18 @@ export function WorkingGroup({
         >
           {shown.map((t, i) => {
             const role = castRoleFor({ id: t.agent.id, name: t.agent.name, lead: t.agent.id === "main" });
+            const botPhase: ThinkingPhase = settling ? "done" : isTurnTyping({ text: t.text }, t.typingState) ? "typing" : "thinking";
             return (
               <LivingHairBot
-                key={t.key}
+                key={t.agent.id}
                 role={role}
                 name={t.agent.name}
                 size={botSize}
                 orbSize={orbSize}
                 index={i}
-                happy={settling}
+                phase={botPhase}
+                paused={paused || peekOpen}
+                showAura={false}
                 testID={`waiting-bot-${t.agent.id}`}
               />
             );
@@ -284,16 +197,6 @@ export function WorkingGroup({
               <Text style={[styles.overflowText, { color: dark ? "#B2ABA1" : "#645B50" }]}>{`+${overflow}`}</Text>
             </View>
           ) : null}
-        </Pressable>
-
-        <Pressable
-          testID="waiting-pill-trigger"
-          onPress={togglePeek}
-          accessibilityRole="button"
-          accessibilityLabel="Peek at thinking steps"
-          style={({ pressed }) => [styles.pillHit, pressed && styles.pressed]}
-        >
-          <ShimmerCapsule dark={dark} reduced={reduced} />
         </Pressable>
       </View>
 
@@ -388,54 +291,22 @@ export function TurnOutcomeRow({ outcome, onRetry, onDismiss }: { outcome: TurnO
 const styles = StyleSheet.create({
   group: {
     alignSelf: "flex-start",
-    paddingVertical: 4,
+    paddingVertical: 8,
+    overflow: "visible",
   },
   hitRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
     minHeight: 44,
+    overflow: "visible",
   },
   charHit: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     minHeight: 44,
-  },
-  pillHit: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 44,
-  },
-  pressed: {
-    opacity: 0.78,
-  },
-  shimmerPill: {
-    width: 48,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 1,
-    overflow: "hidden",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  shimmerSweep: {
-    position: "absolute",
-    left: -24,
-    top: 0,
-    width: 96,
-    height: 32,
-  },
-  dotsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    height: 12,
-  },
-  shimmerDot: {
-    width: 4.5,
-    height: 4.5,
-    borderRadius: 2.25,
+    overflow: "visible",
   },
   overflowBadge: {
     minWidth: 26,

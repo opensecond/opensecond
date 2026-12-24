@@ -367,7 +367,15 @@ function serverChanged(): void {
   inBackground(stateSnapshot.clear(), "services: clear state snapshot");
   inBackground(metadataCache.clear(), "services: clear metadata cache");
   chatStore.setState({ chats: {}, complete: {} });
-  liveStore.setState({ byRoom: {}, following: {}, doingSeq: {}, thinkingHeading: {}, handedOffId: {}, lastEndedTurn: {} });
+  liveStore.setState({
+    byRoom: {},
+    following: {},
+    doingSeq: {},
+    thinkingHeading: {},
+    handedOffId: {},
+    lastEndedTurn: {},
+    typingStateByRoom: {},
+  });
   roomNotificationsStore.getState().reset();
   roomSyncStore.getState().reset();
   needsUiStore.getState().reset();
@@ -557,7 +565,15 @@ AppState.addEventListener("change", (state) => {
 sessionStore.subscribe((now, before) => {
   if (before.status === "signedIn" && now.status === "signedOut") {
     const oldSid = activeServerId(before, fallbackStore.getState().using);
-    liveStore.setState({ byRoom: {}, following: {}, doingSeq: {}, thinkingHeading: {}, handedOffId: {}, lastEndedTurn: {} });
+    liveStore.setState({
+      byRoom: {},
+      following: {},
+      doingSeq: {},
+      thinkingHeading: {},
+      handedOffId: {},
+      lastEndedTurn: {},
+      typingStateByRoom: {},
+    });
     roomNotificationsStore.getState().reset();
     roomSyncStore.getState().reset();
     needsUiStore.getState().reset();

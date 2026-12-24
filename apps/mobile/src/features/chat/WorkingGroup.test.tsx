@@ -29,6 +29,7 @@ vi.mock("react-native-safe-area-context", () => ({
 
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => undefined }) },
   Modal: ({ children, visible }: { children?: ReactNode; visible: boolean }) => (visible ? <div data-modal="true">{children}</div> : null),
   PanResponder: { create: () => ({ panHandlers: {} }) },
   ScrollView: ({ children, testID }: { children?: ReactNode; testID?: string }) => <div data-testid={testID}>{children}</div>,
@@ -88,7 +89,22 @@ vi.mock("react-native-svg", () => {
     </svg>
   );
   const Defs = ({ children }: { children?: ReactNode }) => <defs>{children}</defs>;
-  const G = ({ children, transform }: { children?: ReactNode; transform?: string }) => <g transform={transform}>{children}</g>;
+  const ClipPath = ({ children, id }: { children?: ReactNode; id?: string }) => <clipPath id={id}>{children}</clipPath>;
+  const G = ({
+    children,
+    transform,
+    opacity,
+    clipPath,
+  }: {
+    children?: ReactNode;
+    transform?: string;
+    opacity?: number;
+    clipPath?: string;
+  }) => (
+    <g transform={transform} opacity={opacity} clipPath={clipPath}>
+      {children}
+    </g>
+  );
   const Path = ({ d, fill, testID }: { d?: string; fill?: string; testID?: string }) => <path data-testid={testID} d={d} fill={fill} />;
   const Rect = ({ x, y, width, height, fill }: { x?: number; y?: number; width?: number; height?: number; fill?: string }) => (
     <rect x={x} y={y} width={width} height={height} fill={fill} />
@@ -114,7 +130,7 @@ vi.mock("react-native-svg", () => {
   const LinearGradient = ({ children, id }: { children?: ReactNode; id?: string }) => <linearGradient id={id}>{children}</linearGradient>;
   const RadialGradient = ({ children, id }: { children?: ReactNode; id?: string }) => <radialGradient id={id}>{children}</radialGradient>;
   const Stop = ({ offset, stopColor }: { offset?: string; stopColor?: string }) => <stop offset={offset} stopColor={stopColor} />;
-  return { default: Svg, Svg, Defs, G, Path, Rect, Circle, Ellipse, LinearGradient, RadialGradient, Stop };
+  return { default: Svg, Svg, ClipPath, Defs, G, Path, Rect, Circle, Ellipse, LinearGradient, RadialGradient, Stop };
 });
 
 vi.mock("@/theme", () => ({
@@ -206,14 +222,14 @@ const ops = turn("ops", "Release Ops", {
   thinkingSteps: [{ id: "ts3", label: "Checking checklist", state: "todo" }],
 });
 
-describe("Mobile calm Hair Bot waiting row & Thinking sheet", () => {
-  it("renders official Hair Bot in native headroom viewBox beside a text-free shimmer pill with zero legacy noise", () => {
+describe("Mobile W12.6 Hair Bot waiting row & Thinking sheet", () => {
+  it("renders official Hair Bot in expanded headroom viewBox with zero legacy shimmer pill or noise", () => {
     const html = renderToStaticMarkup(<WorkingGroup turns={[turn("main", "Your assistant")]} />);
     expect(html).toContain('data-testid="working-group"');
     expect(html).toContain('data-testid="waiting-char-trigger"');
-    expect(html).toContain('data-testid="waiting-pill-trigger"');
-    expect(html).toContain('data-testid="waiting-shimmer-pill"');
-    expect(html).toContain('viewBox="-52 -61 104 104"');
+    expect(html).not.toContain('data-testid="waiting-pill-trigger"');
+    expect(html).not.toContain('data-testid="waiting-shimmer-pill"');
+    expect(html).toContain('viewBox="-76 -104 152 152"');
     expect(html).not.toContain("is typing");
     expect(html).not.toMatch(/· \d/);
     expect(html).not.toContain("Working in background");
@@ -234,6 +250,7 @@ describe("Mobile calm Hair Bot waiting row & Thinking sheet", () => {
     expect(html).toContain('data-testid="thinking-sheet"');
     expect(html).toContain('data-testid="thinking-sheet-close"');
     expect(html).toContain("Thinking");
+    expect(html).toContain('viewBox="-52 -61 104 104"');
     expect(html).toContain("Research Analyst · Reviewed launch brief");
     expect(html).toContain("Research Analyst · Comparing venue windows");
     expect(html).toContain("Release Ops · Checking checklist");
@@ -260,17 +277,38 @@ describe("Mobile calm Hair Bot waiting row & Thinking sheet", () => {
     expect(multi).toContain("Theo · Working on a reply");
   });
 
-  it("buffers text deltas quietly inside the waiting row with no mid-word streaming", () => {
-    const writer = turn("writer", "Launch Writer", { text: "Here is the draft announcement." });
+  it("buffers text deltas quietly into J-swap typing dots with no mid-word streaming", () => {
+    const writer = turn("writer", "Launch Writer", { text: "Here is the draft announcement.", typingState: "composing" });
     const html = renderToStaticMarkup(<LiveTurns turns={splitLiveTurns([writer, analyst, ops])} onLink={vi.fn()} />);
     expect(html).not.toContain("Here is the draft announcement.");
-    expect(html).toContain('data-testid="waiting-shimmer-pill"');
+    expect(html).not.toContain('data-testid="waiting-shimmer-pill"');
+    expect(html).toContain('aria-label="Launch Writer, typing"');
+    expect(html).toContain('r="12.6"');
   });
 
-  it("renders happy ^ ^ eyes path when LivingHairBot settles", () => {
+  it("renders separate space bun paths for Sam and happy curved ^ ^ eyes when LivingHairBot settles", () => {
+    const sam = renderToStaticMarkup(<LivingHairBot role="everyday" name="Sam" testID="bot-sam" />);
+    expect(sam).toContain("M-34 -30a11 11 0 1 0 22 0a11 11 0 1 0 -22 0Z");
+    expect(sam).toContain("M12 -30a11 11 0 1 0 22 0a11 11 0 1 0 -22 0Z");
+
     const html = renderToStaticMarkup(<LivingHairBot role="lead" name="Maya" happy testID="bot-happy" />);
-    expect(html).toContain('viewBox="-52 -61 104 104"');
-    expect(html).toContain("M-17.5 1L-11.5 -6L-5.5 1M5.5 1L11.5 -6L17.5 1");
+    expect(html).toContain('viewBox="-76 -104 152 152"');
+    expect(html).toContain("M-17 1 Q-11.5 -8 -6 1 M6 1 Q11.5 -8 17 1");
+    expect(html).toContain('data-testid="bot-happy-happy-eyes"');
+  });
+
+  it("renders static character and simple static plain dots under Reduce Motion", () => {
+    state.reduced = true;
+    const thinking = renderToStaticMarkup(<LivingHairBot role="lead" name="Maya" phase="thinking" testID="bot-rm-think" />);
+    expect(thinking).toContain('viewBox="-52 -61 104 104"');
+    expect(thinking).toContain('aria-label="Maya, thinking"');
+
+    const typing = renderToStaticMarkup(<LivingHairBot role="lead" name="Maya" phase="typing" testID="bot-rm-type" />);
+    expect(typing).toContain('viewBox="-52 -61 104 104"');
+    expect(typing).toContain('aria-label="Maya, typing"');
+    expect(typing).toContain('opacity="0.55"');
+    expect(typing).toContain('opacity="0.78"');
+    expect(typing).toContain('r="12.6"');
   });
 
   it("renders nothing when no Agents are active", () => {

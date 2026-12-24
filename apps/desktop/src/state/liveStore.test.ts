@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { activeAgentIds, createLiveStore, isRoomWorking, liveAgentKey, liveTurns, reconcilePolledState } from "./liveStore.ts";
+import {
+  activeAgentIds,
+  createLiveStore,
+  isRoomWorking,
+  isTurnTyping,
+  liveAgentKey,
+  liveTurns,
+  reconcilePolledState,
+} from "./liveStore.ts";
 
 describe("Authoritative SSE v3 LiveTurn handoff", () => {
   it("accumulates live deltas/steps/plan and clears streaming bubble atomically on handoff", () => {
@@ -194,6 +202,71 @@ describe("Agent-attributed live turns", () => {
       startedAt: "2026-12-24T10:00:02Z",
     });
     expect(store.getState().lanes[1]?.designer).toBeUndefined();
+    expect(store.getState().typingStateByRoom[1]?.designer).toBeUndefined();
     expect(store.getState().byRoom[1]?.agentId).toBe("main");
+  });
+
+  it("tracks typingStateByRoom across thinking -> tooling -> composing -> idle, deltas, handoff, and endTurn", () => {
+    const store = createLiveStore();
+    store.getState().setFollowing(2, true);
+    store.getState().applyTyping(2, {
+      turn: 30,
+      seq: 1,
+      agentId: "main",
+      agentName: "Maya",
+      state: "thinking",
+      startedAt: "2026-12-24T10:00:00Z",
+    });
+    expect(store.getState().typingStateByRoom[2]?.main).toBe("thinking");
+    expect(isTurnTyping(store.getState().byRoom[2]!, store.getState().typingStateByRoom[2]?.main)).toBe(false);
+
+    // Duplicate heartbeat keeps referential equality.
+    const sameRef = store.getState();
+    store.getState().applyTyping(2, {
+      turn: 30,
+      seq: 2,
+      agentId: "main",
+      agentName: "Maya",
+      state: "thinking",
+      startedAt: "2026-12-24T10:00:00Z",
+    });
+    expect(store.getState()).toBe(sameRef);
+
+    // Phase change from thinking -> composing emits a new state even when Live fields match.
+    store.getState().applyTyping(2, {
+      turn: 30,
+      seq: 3,
+      agentId: "main",
+      agentName: "Maya",
+      state: "composing",
+      hint: "Thinking",
+      startedAt: "2026-12-24T10:00:00Z",
+    });
+    expect(store.getState().typingStateByRoom[2]?.main).toBe("composing");
+    expect(isTurnTyping(store.getState().byRoom[2]!, store.getState().typingStateByRoom[2]?.main)).toBe(true);
+
+    // Concurrent lane typing state stays isolated.
+    store.getState().applyTyping(2, {
+      turn: 31,
+      seq: 4,
+      agentId: "coder",
+      agentName: "Theo",
+      state: "tooling",
+      startedAt: "2026-12-24T10:00:01Z",
+    });
+    expect(store.getState().typingStateByRoom[2]?.coder).toBe("tooling");
+    expect(store.getState().typingStateByRoom[2]?.main).toBe("composing");
+
+    // Non-empty delta promotes lane to composing.
+    store.getState().applyDelta(2, { turn: 31, seq: 5, start: true, text: "Draft reply", agentId: "coder" });
+    expect(store.getState().typingStateByRoom[2]?.coder).toBe("composing");
+
+    // Handoff and endTurn clear only the matching key.
+    expect(store.getState().handOff(2, 30, 901, "main")).toBe(true);
+    expect(store.getState().typingStateByRoom[2]?.main).toBeUndefined();
+    expect(store.getState().typingStateByRoom[2]?.coder).toBe("composing");
+
+    store.getState().endTurn(2, 31, "coder");
+    expect(store.getState().typingStateByRoom[2]?.coder).toBeUndefined();
   });
 });

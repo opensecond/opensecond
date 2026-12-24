@@ -1,4 +1,4 @@
-import type { LiveActivityGroup, LiveStep, LiveSubagent, ThinkingStep } from "@/api";
+import type { LiveActivityGroup, LiveStep, LiveSubagent, LiveTypingState, ThinkingStep } from "@/api";
 import { phaseWord } from "./agentSurfaces";
 import { resolveActivityGroups, visibleTrailSteps } from "./liveSteps";
 
@@ -27,6 +27,8 @@ export interface WorkingTurn {
   turnId: number | null;
   /** The reply buffered so far (not rendered char-by-char in room chats). */
   text: string;
+  /** Latest server typing state (`"thinking"`, `"tooling"`, `"composing"`) when known. */
+  typingState?: LiveTypingState | null;
 }
 
 /**

@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ThinkingPhase } from "@opensecond/bot-icons/motion";
 import { Icon, cn, useTheme } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import { MAIN_AGENT_ID } from "@/features/shell/sidebarRooms.ts";
-import type { TurnOutcome } from "@/state/liveStore.ts";
+import { isTurnTyping, type TurnOutcome } from "@/state/liveStore.ts";
 import { AgentEmblem } from "./agent/AgentEmblem.tsx";
 import { TYPING_DEBOUNCE_MS, stackFaces, typingCaption, type WorkingTurn } from "./agent/workingGroup.ts";
 import { LivingHairBot } from "./LivingHairBot.tsx";
 import { ThinkingSheet } from "./ThinkingSheet.tsx";
 
-export const SETTLE_HAPPY_MS = 360;
-export const SETTLE_FADE_MS = 180;
-export const SETTLE_TOTAL_MS = 545;
+export const SETTLE_HAPPY_MS = 480;
+export const SETTLE_FADE_MS = 200;
+export const SETTLE_TOTAL_MS = 680;
 
 function earliestStartMs(turns: readonly WorkingTurn[]): number | null {
   let min = Infinity;
@@ -22,7 +23,7 @@ function earliestStartMs(turns: readonly WorkingTurn[]): number | null {
   return Number.isFinite(min) ? min : null;
 }
 
-/** Calm W12.4/W12.5 inline waiting row with official Hair Bots, text-free shimmer pill, and tap-to-peek sheet. */
+/** W12.6 inline waiting row: official Hair Bots playing thinking moves, shrinking into J-swap plain dots when typing, and popping back with happy eyes. */
 export function WorkingGroupRow({
   turns,
   handedOffId = null,
@@ -102,9 +103,9 @@ export function WorkingGroupRow({
   if (displayTurns.length === 0 || (!visible && !settling)) return null;
 
   const agents = displayTurns.map((t) => t.agent);
-  const { shown, more } = stackFaces(agents);
-  const botSize = shown.length >= 3 ? 36 : 38;
-  const orbSize = shown.length >= 3 ? 40 : 42;
+  const { shown, more } = stackFaces(displayTurns);
+  const botSize = shown.length >= 3 ? 38 : shown.length === 2 ? 42 : 46;
+  const orbSize = botSize;
   const caption = typingCaption(agents.map((a) => a.name));
 
   const togglePeek = () => {
@@ -117,36 +118,41 @@ export function WorkingGroupRow({
       data-testid="working-group"
       data-count={displayTurns.length}
       className={cn(
-        "flex max-w-full items-center self-start py-1 transition-all duration-200 ease-out",
+        "flex max-w-full items-center self-start overflow-visible py-2 transition-all duration-200 ease-out",
         leaving && "pointer-events-none translate-y-1 scale-95 opacity-0",
       )}
     >
       <span role="status" aria-live="polite" className="sr-only">
         {caption}
       </span>
-      <div className="inline-flex min-h-11 items-center gap-2.5">
+      <div className="inline-flex min-h-11 items-center gap-2.5 overflow-visible">
         <button
           type="button"
           data-testid="waiting-char-trigger"
           aria-label="Peek at thinking steps"
           onClick={togglePeek}
           className={cn(
-            "inline-flex min-h-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--eh-focus-ring)]",
-            shown.length >= 3 ? "gap-1.5" : "gap-2",
+            "inline-flex min-h-11 items-center justify-center overflow-visible rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--eh-focus-ring)]",
+            shown.length >= 3 ? "gap-2" : "gap-2.5",
           )}
         >
-          {shown.map((a, i) => (
-            <LivingHairBot
-              key={a.id}
-              role={castRoleFor(a.id === MAIN_AGENT_ID ? { id: a.id, name: a.name, principal: "owner" } : a)}
-              name={a.name}
-              size={botSize}
-              orbSize={orbSize}
-              index={i}
-              happy={settling}
-              data-testid={`waiting-bot-${a.id}`}
-            />
-          ))}
+          {shown.map((t, i) => {
+            const a = t.agent;
+            const botPhase: ThinkingPhase = settling ? "done" : isTurnTyping(t.live, t.typingState) ? "typing" : "thinking";
+            return (
+              <LivingHairBot
+                key={a.id}
+                role={castRoleFor(a.id === MAIN_AGENT_ID ? { id: a.id, name: a.name, principal: "owner" } : a)}
+                name={a.name}
+                size={botSize}
+                orbSize={orbSize}
+                index={i}
+                phase={botPhase}
+                showAura={false}
+                data-testid={`waiting-bot-${a.id}`}
+              />
+            );
+          })}
           {more > 0 && (
             <span
               data-testid="waiting-overflow-badge"
@@ -155,24 +161,6 @@ export function WorkingGroupRow({
               +{more}
             </span>
           )}
-        </button>
-        <button
-          type="button"
-          data-testid="waiting-pill-trigger"
-          aria-label="Peek at thinking steps"
-          onClick={togglePeek}
-          className="inline-flex min-h-11 items-center justify-center rounded-full transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--eh-focus-ring)]"
-        >
-          <span
-            data-testid="waiting-shimmer-pill"
-            className="eh-pill-shimmer inline-flex h-8 w-12 items-center justify-center rounded-2xl border border-[var(--eh-sun)]/40"
-          >
-            <span aria-hidden="true" className="inline-flex h-3 items-center gap-1">
-              <span className="eh-softdot block h-1 w-1 rounded-full" />
-              <span className="eh-softdot block h-1 w-1 rounded-full" />
-              <span className="eh-softdot block h-1 w-1 rounded-full" />
-            </span>
-          </span>
         </button>
       </div>
       <ThinkingSheet open={peekOpen && !settling} onClose={() => setPeekOpen(false)} turns={displayTurns} />

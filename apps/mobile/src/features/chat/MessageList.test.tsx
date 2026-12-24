@@ -116,7 +116,7 @@ vi.mock("./SwipeReplyRow", () => ({
 vi.mock("./warmChat", () => ({ useWarmChat: () => false }));
 vi.mock("./Welcome", () => ({ Welcome: () => <div data-testid="welcome" /> }));
 vi.mock("./WorkingGroup", () => ({
-  SETTLE_TOTAL_MS: 545,
+  SETTLE_TOTAL_MS: 680,
   LiveTurns: () => <div data-testid="live-turns" />,
   TurnOutcomeRow: () => <div data-testid="turn-outcome" />,
 }));
