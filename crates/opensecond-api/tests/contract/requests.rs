@@ -14,7 +14,7 @@ fn talk_round_trips() {
     assert_eq!(request.reply_to, Some(MessageId::new(39)));
     assert_eq!(request.room, RoomId::new(2));
     let reply: TalkReply = assert_round_trip("talk_reply.json");
-    assert!(reply.ok && reply.started && reply.id.is_none());
+    assert!(reply.ok && reply.started && reply.id == Some(MessageId::new(1)));
 }
 
 #[test]

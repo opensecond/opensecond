@@ -160,6 +160,19 @@ pub(crate) async fn sync_rejects_unauth_and_mcp_execution_tokens_in_both_auth_mo
             "mode={mode:?} home live unauth"
         );
 
+        let unauth_as_agent_room = app
+            .send(
+                Request::get("/api/live?room=1&asAgent=main")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(
+            unauth_as_agent_room.status(),
+            StatusCode::UNAUTHORIZED,
+            "mode={mode:?} room live asAgent unauth"
+        );
+
         // MCP execution tokens are rejected fail-closed with 403 on /api/sync, Home SSE, and room SSE.
         let mcp_sync = app
             .call(Call::get(paths::SYNC).header("authorization", &format!("Bearer {mcp_token}")))
@@ -521,6 +534,30 @@ pub(crate) async fn sync_enforces_guest_cutoff_preserves_guest_authorship_and_at
         .await
         .into_body();
 
+    // Open a room-scoped SSE stream for the Guest and verify global workspace broadcasts are excluded.
+    let mut scoped_room_sse = app
+        .send(
+            Request::get(format!(
+                "/api/live?room={}&v=5&asAgent=visitor",
+                group_id.get()
+            ))
+            .header(
+                "authorization",
+                format!("Bearer {}", session.tokens.access.as_str()),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .into_body();
+    let _sibling_broadcast = app
+        .call(
+            Call::post(paths::CHANNELS)
+                .token(&session)
+                .json(&json!({ "name": "scoped-sse-hidden-sibling", "visibility": "private" })),
+        )
+        .await;
+
     // Append post-cutoff message authored by the Guest.
     let guest_msg = db
         .messages()
@@ -561,7 +598,8 @@ pub(crate) async fn sync_enforces_guest_cutoff_preserves_guest_authorship_and_at
         suggested_replies: Vec::new(),
         blocks: Vec::new(),
     };
-    app.state
+    let guest_seq = app
+        .state
         .sync()
         .publish_message(
             group_id,
@@ -572,6 +610,14 @@ pub(crate) async fn sync_enforces_guest_cutoff_preserves_guest_authorship_and_at
             Some(guest.name.clone()),
         )
         .await;
+    app.state.live().push_message_with_sync(
+        group_id,
+        None,
+        guest_chat,
+        Some(guest_seq),
+        None,
+        true,
+    );
 
     // Verify /api/sync delta carries isGuestAuthored: true and never leaks secrets.
     let delta: Value = app
@@ -615,6 +661,30 @@ pub(crate) async fn sync_enforces_guest_cutoff_preserves_guest_authorship_and_at
     );
     let parsed_frame: Value = serde_json::from_str(&guest_frame.data).unwrap();
     assert_eq!(parsed_frame["isGuestAuthored"], true);
+
+    // Scoped room SSE MUST receive the allowed room message without leaking global `rooms` events.
+    let scoped_room_frames = read_sse_frames_until(&mut scoped_room_sse, |fs| {
+        fs.iter().any(|f| {
+            f.event.as_deref() == Some("chat_message") && f.data.contains("POST_CUTOFF_GUEST_NOTE")
+        })
+    })
+    .await;
+    assert!(
+        scoped_room_frames.iter().any(|f| {
+            f.event.as_deref() == Some("chat_message") && f.data.contains("POST_CUTOFF_GUEST_NOTE")
+        }),
+        "expected guest chat_message on scoped room SSE"
+    );
+    assert!(
+        scoped_room_frames
+            .iter()
+            .all(|f| f.event.as_deref() != Some("rooms")),
+        "scoped room SSE leaked global rooms event: {:?}",
+        scoped_room_frames
+            .iter()
+            .map(|f| &f.event)
+            .collect::<Vec<_>>()
+    );
 
     // Issue an active durable lease for the Guest in group_id, then remove the Guest.
     let guest_lease = mint_mcp_token(&app, group_id, guest.id.as_str()).await;

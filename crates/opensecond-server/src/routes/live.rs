@@ -240,6 +240,9 @@ pub(super) async fn live(
         },
         Err(other) => return other.into_response(),
     };
+    if params.as_agent.is_some() && viewer.is_none() {
+        return ApiError::SignInRequired.into_response();
+    }
     let room = match app.state().resolve(asked).await {
         Ok(room) => room,
         Err(err) => return ApiError::from(err).into_response(),
@@ -291,6 +294,21 @@ pub(super) async fn live(
     };
 
     let live_stream = build_live_stream(&app, room, resolved, &access_scope).await;
+    let room_context = room_context_events(
+        app.room_context().events().subscribe(),
+        room_to_api(room),
+        app.stopping().clone(),
+    );
+    if matches!(access_scope, SyncAccessScope::Scoped { .. }) {
+        let scoped_base = futures_util::stream::select(live_stream, room_context);
+        let events: std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> =
+            if let Some(sync_stream) = room_sync_stream {
+                Box::pin(futures_util::stream::select(scoped_base, sync_stream))
+            } else {
+                Box::pin(scoped_base)
+            };
+        return ([NO_BUFFERING], Sse::new(events).keep_alive(keep_alive)).into_response();
+    }
     let live_and_approvals = futures_util::stream::select(
         live_stream,
         // Approvals are a signed-in device's to hear of, never report mode's pass.
@@ -306,14 +324,7 @@ pub(super) async fn live(
             app.stopping().clone(),
         ),
     );
-    let live_and_context = futures_util::stream::select(
-        live_and_notifs,
-        room_context_events(
-            app.room_context().events().subscribe(),
-            room_to_api(room),
-            app.stopping().clone(),
-        ),
-    );
+    let live_and_context = futures_util::stream::select(live_and_notifs, room_context);
     let live_and_rooms = futures_util::stream::select(
         live_and_context,
         room_list_events(app.rooms().events().subscribe(), app.stopping().clone()),
