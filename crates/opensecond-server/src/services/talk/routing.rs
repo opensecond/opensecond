@@ -41,6 +41,7 @@ impl TalkService {
             return Ok(Said::Posted(said));
         }
         let own_slice = routed.own_slice.take();
+        let scope_snapshot = routed.scope_snapshot.take();
         self.start_user_turn(
             room,
             &said,
@@ -50,23 +51,11 @@ impl TalkService {
             slot,
             mode,
             own_slice,
+            scope_snapshot,
         )
         .await;
         self.after_routing(room, &said, routed);
         Ok(Said::Posted(said))
-    }
-
-    pub(super) async fn space_memory_allowed(&self, room: RoomId) -> bool {
-        let Some(turns) = self.inner.agent_turns.get() else {
-            return true;
-        };
-        match turns.scopes().space_memory_allowed(room).await {
-            Ok(allowed) => allowed,
-            Err(error) => {
-                tracing::warn!(%room, %error, "the Scope's audience wasn't read: no Space memory");
-                false
-            }
-        }
     }
 
     async fn post_for_others(
@@ -206,21 +195,28 @@ impl TalkService {
         run_plugin_context: bool,
     ) -> (Turn, bool) {
         let room = start.room;
-        let prompt = self.lane_prompt(turns, start).await;
-        let is_guest = turns
-            .scopes()
-            .agent_is_guest_in(room, &start.agent)
-            .await
-            .unwrap_or(true);
+        let scope_snapshot = turns.scopes().snapshot().await.ok().map(Arc::new);
+        let prompt = self
+            .lane_prompt(turns, start, scope_snapshot.as_deref())
+            .await;
+        let is_guest = scope_snapshot
+            .as_deref()
+            .is_none_or(|snap| snap.agent_is_guest_in(room, &start.agent));
         let prompt = if run_plugin_context && !is_guest {
-            self.with_plugin_context(
-                room,
-                start.trigger.id,
-                start.trigger.text.clone(),
-                prompt,
-                Some(&start.agent),
-            )
-            .await
+            let input = self
+                .turn_context_input_with_scope(
+                    room,
+                    start.trigger.id,
+                    start.trigger.text.clone(),
+                    Some(&start.agent),
+                    scope_snapshot.as_deref(),
+                )
+                .await;
+            let space_memory = scope_snapshot
+                .as_deref()
+                .is_some_and(|snap| snap.agent_space_memory_allowed(room, &start.agent));
+            self.with_plugin_context_input(&input, prompt, space_memory)
+                .await
         } else {
             prompt
         };
@@ -259,6 +255,7 @@ impl TalkService {
             fresh_session: false,
             is_guest,
             lane: start.lane.clone(),
+            scope_snapshot,
         };
         (turn, is_guest)
     }
@@ -279,7 +276,9 @@ impl TalkService {
             .await;
         let _cancel_guard =
             self.register_lane_cancel(room, start.agent.clone(), turn.interrupt.clone());
-        let agent = self.live_agent(room, Some(&start.agent)).await;
+        let agent = self
+            .live_agent(room, Some(&start.agent), turn.scope_snapshot.as_deref())
+            .await;
         let lane_turn = self.inner.live.begin_lane_turn(
             room,
             &agent,
@@ -403,6 +402,7 @@ impl TalkService {
         &self,
         turns: &crate::services::agent_turns::AgentTurns,
         start: &crate::services::agent_turns::LaneStart,
+        scope_snapshot: Option<&crate::services::scopes::ScopeSnapshot>,
     ) -> String {
         let names: BTreeMap<_, _> = self
             .inner
@@ -420,12 +420,17 @@ impl TalkService {
             _ => String::from("this conversation"),
         };
         let slice = crate::services::agent_turns::slice_prompt(start, &name, &names, &hops);
-        match turns
-            .channel_context(start.room, &start.agent, &name)
-            .await
-            .ok()
-            .flatten()
-        {
+        let channel_ctx = match scope_snapshot {
+            Some(snap) => {
+                turns.channel_context_from_snapshot(snap, start.room, &start.agent, &name)
+            }
+            None => turns
+                .channel_context(start.room, &start.agent, &name)
+                .await
+                .ok()
+                .flatten(),
+        };
+        match channel_ctx {
             Some(ctx) => format!("{ctx}\n\n{slice}"),
             None => slice,
         }
@@ -464,7 +469,8 @@ impl TalkService {
         let mut routed = self.route(room, &reply).await;
         if routed.own_answers {
             let own_slice = routed.own_slice.take();
-            self.wake_own(room, &reply, own_slice);
+            let scope_snapshot = routed.scope_snapshot.take();
+            self.wake_own(room, &reply, own_slice, scope_snapshot);
         }
         self.after_routing(room, &reply, routed);
         Ok(reply.id)
@@ -474,24 +480,33 @@ impl TalkService {
         &self,
         room: RoomId,
         lane: Option<&opensecond_core::agents::AgentId>,
+        scope_snapshot: Option<&crate::services::scopes::ScopeSnapshot>,
     ) -> crate::services::live::LiveAgent {
         let id = match lane {
             Some(agent) => agent.clone(),
-            None => match self.inner.agent_turns.get() {
-                Some(turns) => turns.scopes().snapshot().await.map_or(
-                    opensecond_core::agents::AgentId::MAIN,
-                    |snapshot| {
-                        snapshot
-                            .dm_agent(room)
-                            .unwrap_or(opensecond_core::agents::AgentId::MAIN)
-                    },
-                ),
-                None => opensecond_core::agents::AgentId::MAIN,
+            None => match scope_snapshot {
+                Some(snap) => snap
+                    .dm_agent(room)
+                    .unwrap_or(opensecond_core::agents::AgentId::MAIN),
+                None => match self.inner.agent_turns.get() {
+                    Some(turns) => turns.scopes().snapshot().await.map_or(
+                        opensecond_core::agents::AgentId::MAIN,
+                        |snapshot| {
+                            snapshot
+                                .dm_agent(room)
+                                .unwrap_or(opensecond_core::agents::AgentId::MAIN)
+                        },
+                    ),
+                    None => opensecond_core::agents::AgentId::MAIN,
+                },
             },
         };
-        let name = match self.inner.agents.get(&id).await {
-            Ok(Some(agent)) => Some(agent.name),
-            _ => None,
+        let name = match scope_snapshot.and_then(|snap| snap.agents.get(&id)) {
+            Some(agent) => Some(agent.name.clone()),
+            None => match self.inner.agents.get(&id).await {
+                Ok(Some(agent)) => Some(agent.name),
+                _ => None,
+            },
         };
         crate::services::live::LiveAgent::new(id.as_str(), name)
     }
@@ -501,6 +516,7 @@ impl TalkService {
         room: RoomId,
         message: &Message,
         own_slice: Option<crate::services::agent_turns::OwnSlice>,
+        scope_snapshot: Option<Arc<crate::services::scopes::ScopeSnapshot>>,
     ) {
         if self.is_draining() {
             return;
@@ -521,6 +537,7 @@ impl TalkService {
             replay: false,
             verified_sender: None,
             own_routing: OwnRouting::Routed(own_slice),
+            scope_snapshot,
         };
         let ticket = self.enqueue_system(room);
         let turn = self.clone();
@@ -578,6 +595,7 @@ impl TalkService {
         said: &Message,
         actor_agent_id: &opensecond_core::agents::AgentId,
         start: &Start,
+        scope_snapshot: Option<&crate::services::scopes::ScopeSnapshot>,
     ) -> (String, bool) {
         let Some(turns) = self.inner.agent_turns.get() else {
             return (start.prompt.clone(), false);
@@ -586,12 +604,17 @@ impl TalkService {
             Ok(Some(found)) => found.name,
             _ => String::from("this conversation"),
         };
-        let Some(channel_ctx) = turns
-            .channel_context(room, actor_agent_id, &room_name)
-            .await
-            .ok()
-            .flatten()
-        else {
+        let channel_ctx = match scope_snapshot {
+            Some(snap) => {
+                turns.channel_context_from_snapshot(snap, room, actor_agent_id, &room_name)
+            }
+            None => turns
+                .channel_context(room, actor_agent_id, &room_name)
+                .await
+                .ok()
+                .flatten(),
+        };
+        let Some(channel_ctx) = channel_ctx else {
             return (start.prompt.clone(), false);
         };
         let own_slice = match &start.own_routing {

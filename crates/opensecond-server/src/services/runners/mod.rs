@@ -267,16 +267,20 @@ impl RunnerService {
     }
 
     /// Notes that `machine` was heard from now.
+    ///
+    /// Updates `look.at` without bumping [`crate::services::state_version::StateVersioner`]'s
+    /// global epoch once the runner is already present in `looks`, because `/api/state` renders
+    /// only `look.error`.
     pub fn heard(&self, machine: &str) {
         let now = self.parts.clock.now();
-        let changed = {
+        let inserted = {
             let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+            let inserted = !looks.contains_key(machine);
             let look = looks.entry(machine.to_owned()).or_default();
-            let changed = look.at != Some(now);
             look.at = Some(now);
-            changed
+            inserted
         };
-        if changed && let Some(versioner) = self.versioner.get() {
+        if inserted && let Some(versioner) = self.versioner.get() {
             versioner.bump_global();
         }
     }

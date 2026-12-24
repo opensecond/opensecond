@@ -232,9 +232,11 @@ impl RecallStore {
     pub async fn forget_transcript(&self, path: &str) -> Result<(), DbError> {
         let txn = begin_write(&self.conn).await?;
         let prefix = format!("{path}:");
+        let (lower, upper) = ascii_prefix_bounds(path, b':');
         let rows = doc::Entity::find()
             .filter(doc::Column::Source.is_in([source::SESSION, source::SUMMARY]))
-            .filter(doc::Column::Reference.starts_with(prefix.as_str()))
+            .filter(doc::Column::Reference.gte(lower))
+            .filter(doc::Column::Reference.lt(upper))
             .all(&txn)
             .await?;
         let gone: Vec<i64> = rows
@@ -719,6 +721,18 @@ fn strip_task_status_suffix(title: &str) -> &str {
     title
 }
 
+/// Builds half-open UTF-8/BINARY-collated B-tree range bounds `[base + sep, base + (sep + 1))`
+/// for an ASCII separator byte so SQLite uses `docs_source_reference` instead of a `LIKE` scan.
+fn ascii_prefix_bounds(base: &str, sep: u8) -> (String, String) {
+    let mut lower = String::with_capacity(base.len() + 1);
+    lower.push_str(base);
+    lower.push(char::from(sep));
+    let mut upper = String::with_capacity(base.len() + 1);
+    upper.push_str(base);
+    upper.push(char::from(sep + 1));
+    (lower, upper)
+}
+
 /// Loads normalized-text hashes for existing history chunks belonging to `task_key` via a B-tree
 /// range scan on `docs_source_reference` (`['<task_key>@', '<task_key>A')`).
 async fn existing_task_line_hashes(
@@ -816,9 +830,11 @@ async fn put(
         }
     }
     // A text that got shorter leaves no old pieces behind.
+    let (lower, upper) = ascii_prefix_bounds(&new.reference, b'#');
     let later = doc::Entity::find()
         .filter(doc::Column::Source.eq(new.source.as_str()))
-        .filter(doc::Column::Reference.starts_with(format!("{}#", new.reference).as_str()))
+        .filter(doc::Column::Reference.gte(lower))
+        .filter(doc::Column::Reference.lt(upper))
         .all(conn)
         .await?;
     let gone: Vec<i64> = later
@@ -879,4 +895,111 @@ fn from_row(row: doc::Model) -> Result<Doc, DbError> {
         text: row.text,
         place: row.place,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::QueryTrait as _;
+
+    use super::*;
+    use crate::{Database, DatabaseUrl};
+
+    #[tokio::test]
+    async fn prefix_range_queries_use_docs_source_reference_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = DatabaseUrl::from_path(&dir.path().join("recall-plan.db")).unwrap();
+        let db = Database::connect(&url).await.unwrap();
+
+        let (put_lo, put_hi) = ascii_prefix_bounds("msg:1", b'#');
+        let put_sql = doc::Entity::find()
+            .filter(doc::Column::Source.eq(source::NOTE))
+            .filter(doc::Column::Reference.gte(put_lo))
+            .filter(doc::Column::Reference.lt(put_hi))
+            .build(DbBackend::Sqlite);
+        let put_plan: Vec<String> = db
+            .conn
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                format!("EXPLAIN QUERY PLAN {}", put_sql.sql),
+                put_sql.values.map_or_else(Vec::new, |v| v.0),
+            ))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.try_get_by_index::<String>(3).unwrap())
+            .collect();
+        let put_joined = put_plan.join(" | ");
+        assert!(
+            put_joined.contains("SEARCH docs USING")
+                && put_joined.contains("docs_source_reference"),
+            "put plan must use docs_source_reference index: {put_joined}"
+        );
+        assert!(
+            !put_joined.contains("SCAN docs"),
+            "put plan must not scan docs: {put_joined}"
+        );
+
+        let (tr_lo, tr_hi) = ascii_prefix_bounds("path/to/جلسة", b':');
+        let tr_sql = doc::Entity::find()
+            .filter(doc::Column::Source.is_in([source::SESSION, source::SUMMARY]))
+            .filter(doc::Column::Reference.gte(tr_lo))
+            .filter(doc::Column::Reference.lt(tr_hi))
+            .build(DbBackend::Sqlite);
+        let tr_plan: Vec<String> = db
+            .conn
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                format!("EXPLAIN QUERY PLAN {}", tr_sql.sql),
+                tr_sql.values.map_or_else(Vec::new, |v| v.0),
+            ))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.try_get_by_index::<String>(3).unwrap())
+            .collect();
+        let tr_joined = tr_plan.join(" | ");
+        assert!(
+            tr_joined.contains("SEARCH docs USING") && tr_joined.contains("docs_source_reference"),
+            "forget_transcript plan must use docs_source_reference index: {tr_joined}"
+        );
+        assert!(
+            !tr_joined.contains("SCAN docs"),
+            "forget_transcript plan must not scan docs: {tr_joined}"
+        );
+
+        // Behavioral boundary check: ':' (0x3A) matches, ';' (0x3B) does not.
+        let keep = NewDoc {
+            source: source::SESSION.to_owned(),
+            reference: "transcript/جلسة;1".to_owned(),
+            at: None,
+            title: "Keep".to_owned(),
+            text: "should stay".to_owned(),
+            place: String::new(),
+        };
+        let drop_doc = NewDoc {
+            source: source::SESSION.to_owned(),
+            reference: "transcript/جلسة:0".to_owned(),
+            at: None,
+            title: "Drop".to_owned(),
+            text: "should be forgotten".to_owned(),
+            place: String::new(),
+        };
+        let mut invalidated = Vec::new();
+        put(&db.conn, &keep, &mut invalidated).await.unwrap();
+        put(&db.conn, &drop_doc, &mut invalidated).await.unwrap();
+        db.recall()
+            .forget_transcript("transcript/جلسة")
+            .await
+            .unwrap();
+        let remaining: Vec<String> = doc::Entity::find()
+            .select_only()
+            .column(doc::Column::Reference)
+            .into_tuple()
+            .all(&db.conn)
+            .await
+            .unwrap();
+        assert_eq!(remaining, vec!["transcript/جلسة;1".to_owned()]);
+
+        db.close().await.unwrap();
+    }
 }

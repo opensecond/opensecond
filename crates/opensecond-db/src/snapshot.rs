@@ -91,21 +91,14 @@ impl SnapshotStore {
         // A read transaction: in WAL mode it reads one version of the file throughout, and it
         // takes no write lock.
         let txn = self.conn.begin().await?;
-        let mut lines = Vec::new();
-        // The owner's top-level rooms only: family rooms and task threads are excluded.
         let all = rooms::owners_rows(&txn).await?;
-        for row in all {
-            let each = rooms::from_row(row)?;
-            let last = messages::last_said(&txn, each.id).await?;
-            let unread = messages::count_unread(&txn, each.id, each.seen_through).await?;
-            lines.push(RoomLine {
-                room: each,
-                last,
-                unread,
-            });
-        }
-        let current_room = if let Some(line) = lines.iter().find(|l| l.room.id == room) {
-            Some(line.room.clone())
+        let top_rooms: Vec<Room> = all
+            .into_iter()
+            .map(rooms::from_row)
+            .collect::<Result<_, _>>()?;
+        let room_ids: Vec<RoomId> = top_rooms.iter().map(|r| r.id).collect();
+        let current_room = if let Some(found) = top_rooms.iter().find(|r| r.id == room) {
+            Some(found.clone())
         } else {
             room::Entity::find_by_id(room.get())
                 .one(&txn)
@@ -113,13 +106,23 @@ impl SnapshotStore {
                 .map(rooms::from_row)
                 .transpose()?
         };
-        let current_unread = if let Some(line) = lines.iter().find(|l| l.room.id == room) {
-            line.unread
-        } else if let Some(current) = &current_room {
-            messages::count_unread(&txn, current.id, current.seen_through).await?
-        } else {
-            0
-        };
+        let mut unread_ids = room_ids.clone();
+        if current_room.is_some() && !unread_ids.contains(&room) {
+            unread_ids.push(room);
+        }
+        let mut last_by_room = messages::last_said_many(&txn, &room_ids).await?;
+        let unread_by_room = messages::count_unread_many(&txn, &unread_ids).await?;
+        let mut lines = Vec::with_capacity(top_rooms.len());
+        for each in top_rooms {
+            let last = last_by_room.remove(&each.id);
+            let unread = unread_by_room.get(&each.id).copied().unwrap_or(0);
+            lines.push(RoomLine {
+                room: each,
+                last,
+                unread,
+            });
+        }
+        let current_unread = unread_by_room.get(&room).copied().unwrap_or(0);
         let chat = messages::page(&txn, room, HistoryQuery::default()).await?;
         let earlier = match chat.first() {
             Some(first) => messages::has_before(&txn, room, first.id).await?,
@@ -209,5 +212,151 @@ impl SnapshotStore {
             files,
             pinned_ids,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opensecond_core::message::{Author, NewMessage};
+    use opensecond_core::task::{Owner, Who};
+    use sea_orm::EntityTrait;
+
+    use crate::{Database, DatabaseUrl, NewTask};
+
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers empty, event-only, seen/unread/trace, and bounded-thread snapshot semantics together"
+    )]
+    async fn snapshot_batched_last_and_unread_match_per_room_semantics() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = DatabaseUrl::from_path(&dir.path().join("snap.db")).unwrap();
+        let db = Database::connect(&url).await.unwrap();
+        let now = jiff::Timestamp::from_second(1_800_000_000).unwrap();
+
+        let room_empty = db.rooms().create("Empty", now).await.unwrap();
+        let room_event_only = db.rooms().create("Events", now).await.unwrap();
+        let room_seen = db.rooms().create("Seen", now).await.unwrap();
+
+        db.messages()
+            .append(
+                NewMessage {
+                    room: room_event_only.id,
+                    author: Author::Event,
+                    text: "system note".to_owned(),
+                    reply_to: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+
+        let first = db
+            .messages()
+            .append_attributed_with_files(
+                NewMessage {
+                    room: room_seen.id,
+                    author: Author::Assistant,
+                    text: "seen answer".to_owned(),
+                    reply_to: None,
+                },
+                &[],
+                Some(&opensecond_core::agents::AgentId::MAIN),
+                1,
+                None,
+                now,
+            )
+            .await
+            .unwrap();
+        db.rooms().mark_seen(room_seen.id, now).await.unwrap();
+        db.messages()
+            .append_attributed_with_files(
+                NewMessage {
+                    room: room_seen.id,
+                    author: Author::Assistant,
+                    text: "unread answer".to_owned(),
+                    reply_to: None,
+                },
+                &[],
+                Some(&opensecond_core::agents::AgentId::MAIN),
+                1,
+                None,
+                now,
+            )
+            .await
+            .unwrap();
+        // Trace event must not increment unread count.
+        let mut trace_row = crate::entity::message::ActiveModel {
+            room_id: sea_orm::ActiveValue::Set(room_seen.id.get()),
+            author: sea_orm::ActiveValue::Set(crate::entity::message::Author::Assistant),
+            text: sea_orm::ActiveValue::Set("trace".to_owned()),
+            created_at: sea_orm::ActiveValue::Set(crate::time::millis(now)),
+            event_kind: sea_orm::ActiveValue::Set(Some("trace".to_owned())),
+            ..Default::default()
+        };
+        trace_row.author_agent_id = sea_orm::ActiveValue::Set(Some("main".to_owned()));
+        EntityTrait::insert(trace_row).exec(&db.conn).await.unwrap();
+        let _ = first;
+
+        // Bounded task thread (not in top-level `rooms`).
+        let task = db
+            .tasks()
+            .create(
+                NewTask {
+                    title: "Thread".to_owned(),
+                    owner: Some(Owner::Assistant),
+                    ..NewTask::default()
+                },
+                Who::Assistant,
+                now,
+            )
+            .await
+            .unwrap();
+        let thread_room = db.rooms().of_task(task.id).await.unwrap().unwrap();
+        db.messages()
+            .append_attributed_with_files(
+                NewMessage {
+                    room: thread_room.id,
+                    author: Author::Assistant,
+                    text: "thread reply".to_owned(),
+                    reply_to: None,
+                },
+                &[],
+                Some(&opensecond_core::agents::AgentId::MAIN),
+                1,
+                None,
+                now,
+            )
+            .await
+            .unwrap();
+
+        let snap = db.snapshots().read(thread_room.id).await.unwrap();
+        assert_eq!(snap.current_unread, 1);
+        let line_empty = snap
+            .rooms
+            .iter()
+            .find(|l| l.room.id == room_empty.id)
+            .unwrap();
+        assert!(line_empty.last.is_none());
+        assert_eq!(line_empty.unread, 0);
+        let line_event = snap
+            .rooms
+            .iter()
+            .find(|l| l.room.id == room_event_only.id)
+            .unwrap();
+        assert!(line_event.last.is_none());
+        assert_eq!(line_event.unread, 0);
+        let line_seen = snap
+            .rooms
+            .iter()
+            .find(|l| l.room.id == room_seen.id)
+            .unwrap();
+        assert_eq!(line_seen.unread, 1);
+        assert_eq!(
+            line_seen.last.as_ref().map(|m| m.text.as_str()),
+            Some("trace")
+        );
+
+        db.close().await.unwrap();
     }
 }

@@ -101,21 +101,57 @@ impl HistoryService {
             &page.pinned_ids,
             self.clock.now(),
         );
-        if let Some(refs) = &self.refs {
-            crate::services::refs::fill(refs, &mut chat).await?;
-        }
-        if let Some(traces) = &self.traces {
-            crate::services::traces::fill(traces, &mut chat).await?;
-        }
-        if let Some(proposals) = &self.proposals {
-            crate::services::proposals::fill(proposals, &mut chat).await?;
-        }
-        if let Some(replies) = &self.suggested_replies {
-            crate::services::suggested_replies::fill(replies, &mut chat).await?;
-        }
-        if let Some(blocks) = &self.blocks {
-            crate::services::message_blocks::fill(blocks, &mut chat).await?;
-        }
+        let all_ids: Vec<opensecond_core::MessageId> = chat
+            .iter()
+            .map(|line| crate::convert::message_from_api(line.id))
+            .collect();
+        let non_mine_ids: Vec<opensecond_core::MessageId> = chat
+            .iter()
+            .filter(|line| !line.mine)
+            .map(|line| crate::convert::message_from_api(line.id))
+            .collect();
+        let assistant_ids: Vec<opensecond_core::MessageId> = chat
+            .iter()
+            .filter(|line| !line.mine && !line.event)
+            .map(|line| crate::convert::message_from_api(line.id))
+            .collect();
+        let (refs_map, traces_map, proposals_map, replies_map, blocks_map) = tokio::try_join!(
+            async {
+                match &self.refs {
+                    Some(store) => store.of_messages(&all_ids).await,
+                    None => Ok(std::collections::BTreeMap::new()),
+                }
+            },
+            async {
+                match &self.traces {
+                    Some(store) => store.summaries_of(&assistant_ids).await,
+                    None => Ok(std::collections::BTreeMap::new()),
+                }
+            },
+            async {
+                match &self.proposals {
+                    Some(store) => store.of_messages(&non_mine_ids).await,
+                    None => Ok(std::collections::BTreeMap::new()),
+                }
+            },
+            async {
+                match &self.suggested_replies {
+                    Some(store) => store.of_messages(&assistant_ids).await,
+                    None => Ok(std::collections::BTreeMap::new()),
+                }
+            },
+            async {
+                match &self.blocks {
+                    Some(store) => store.of_messages(&non_mine_ids).await,
+                    None => Ok(std::collections::BTreeMap::new()),
+                }
+            },
+        )?;
+        crate::services::refs::apply(&refs_map, &mut chat);
+        crate::services::traces::apply(&traces_map, &mut chat);
+        crate::services::proposals::apply(proposals_map, &mut chat);
+        crate::services::suggested_replies::apply(replies_map, &mut chat);
+        crate::services::message_blocks::apply(blocks_map, &mut chat);
         if let Some(tt) = self.task_threads.get() {
             tt.fill_anchors(&mut chat, &[]).await?;
         }

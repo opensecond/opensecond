@@ -2627,12 +2627,24 @@ impl Sessions {
                 },
             )
             .await;
-            self.note(l, Some(&id), "end", json!({ "outcome": outcome, "n": t.n }))
-                .await;
+            let context_snap = l.context.snapshot();
+            let mut end_payload = json!({ "outcome": outcome, "n": t.n });
+            if let Some(map) = end_payload.as_object_mut() {
+                if !last.is_empty() {
+                    map.insert("last".to_owned(), json!(last));
+                }
+                if let Some(ctx) = &context_snap {
+                    map.insert("context".to_owned(), ctx.clone());
+                }
+            }
+            self.note(l, Some(&id), "end", end_payload).await;
             l.last_turn_ended_at = Some(Instant::now());
             l.turn_ended();
             l.compacted_while_idle = false;
             let mut extra = obj(json!({ "turn": Self::turn_shape(Some(&t)) }));
+            if let Some(ctx) = context_snap {
+                extra.insert("context".to_owned(), ctx);
+            }
             if let Some((tokens, cost)) = l.usage.take() {
                 extra.insert(
                     "usage".to_owned(),
@@ -3105,11 +3117,18 @@ impl Sessions {
             l.compacting = false;
             return false;
         }
+        let emergency =
+            compaction::is_emergency_pre_turn_compact(Some(&policy), l.context.used_tokens());
         tracing::info!(
             session = %l.id,
             idle_secs = idle_elapsed.as_secs(),
             used_tokens = l.context.used_tokens(),
-            "triggered on-return /compact before queued turn"
+            "{}",
+            if emergency {
+                "triggered emergency hard-ceiling /compact before queued turn"
+            } else {
+                "triggered on-return /compact before queued turn"
+            }
         );
         true
     }
@@ -6384,7 +6403,9 @@ mod tests {
         )
         .await;
 
-        // 1. Default ACP OnReturn: below 225K (200K) skips; at 230K compacts in-place then sends turn.
+        // 1. Default ACP policy is proactive idle (BeforeCacheExpires): returning at 51% (230K)
+        // does not stall synchronously; >= 90% (410K) triggers the emergency hard-ceiling guard;
+        // idle past 240s at 230K triggers proactive idle /compact once.
         let s_def = sessions
             .open(&obj(json!({
                 "cwd": work.display().to_string(),
@@ -6408,7 +6429,7 @@ mod tests {
                     .checked_sub(Duration::from_secs(360))
                     .unwrap(),
             );
-            seed_acp_context(&mut l, 200_000);
+            seed_acp_context(&mut l, 230_000);
         }
         tokio::spawn(listen(
             Arc::clone(&sessions),
@@ -6418,10 +6439,10 @@ mod tests {
             "acp-default".to_owned(),
         ));
         sessions
-            .send(&def_id, "Under threshold", "owner", None)
+            .send(&def_id, "After return ACP", "owner", None)
             .await
             .unwrap();
-        assert_eq!(*said.lock().unwrap(), vec!["Under threshold".to_owned()]);
+        assert_eq!(*said.lock().unwrap(), vec!["After return ACP".to_owned()]);
         tx_def
             .send(AgentOutput::Message(
                 json!({ "type": "result", "subtype": "success", "is_error": false, "result": "ok" }),
@@ -6438,10 +6459,10 @@ mod tests {
                     .checked_sub(Duration::from_secs(360))
                     .unwrap(),
             );
-            seed_acp_context(&mut l, 230_000);
+            seed_acp_context(&mut l, 410_000);
         }
         sessions
-            .send(&def_id, "After return ACP", "owner", None)
+            .send(&def_id, "Emergency ceiling ACP", "owner", None)
             .await
             .unwrap();
         assert_eq!(*said.lock().unwrap(), vec!["/compact".to_owned()]);
@@ -6453,8 +6474,26 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(40)).await;
         assert_eq!(
             *said.lock().unwrap(),
-            vec!["/compact".to_owned(), "After return ACP".to_owned()]
+            vec!["/compact".to_owned(), "Emergency ceiling ACP".to_owned()]
         );
+
+        said.lock().unwrap().clear();
+        {
+            let live = sessions.live(&def_id);
+            let mut l = live.lock().await;
+            l.turn = None;
+            l.compacting = false;
+            l.compacted_while_idle = false;
+            l.last_turn_ended_at = Some(
+                Instant::now()
+                    .checked_sub(Duration::from_secs(250))
+                    .unwrap(),
+            );
+            seed_acp_context(&mut l, 230_000);
+            sessions.maybe_proactive_compact(&mut l).await;
+            sessions.maybe_proactive_compact(&mut l).await;
+        }
+        assert_eq!(*said.lock().unwrap(), vec!["/compact".to_owned()]);
 
         // 2. ACP BeforeCacheExpires fires proactive /compact once after 240s at >= 225K.
         said.lock().unwrap().clear();
@@ -6547,6 +6586,83 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(*said.lock().unwrap(), vec!["Direct Codex".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn finish_turn_emits_last_and_context_on_end_step_and_turn_finished() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let dummy = Arc::new(CaptureEngine {
+            said: Arc::default(),
+        });
+        let sessions =
+            make_test_sessions(dir.path(), Vec::new(), dummy.clone(), dummy.clone(), dummy).await;
+        let id = "s-end-meta".to_owned();
+        sessions
+            .store
+            .add_session(session::Model {
+                id: id.clone(),
+                title: Some("End meta test".to_owned()),
+                cwd: work.display().to_string(),
+                project: None,
+                model: None,
+                effort: None,
+                account: None,
+                claude: None,
+                materialized: 0,
+                status: "running".to_owned(),
+                worktree: None,
+                branch: None,
+                meta: None,
+                seq: 1,
+                resume_at: None,
+                created: Some(now()),
+                updated: Some(now()),
+                background: 0,
+                origin: None,
+            })
+            .await
+            .unwrap();
+        let turn_id = {
+            let live = sessions.live(&id);
+            let mut l = live.lock().await;
+            let t = turn::Model {
+                id: format!("{id}:1"),
+                session: id.clone(),
+                n: 1,
+                prompt: Some("hi".to_owned()),
+                by: Some("owner".to_owned()),
+                requested: Some(now()),
+                started: Some(now()),
+                ended: None,
+                outcome: None,
+                last: None,
+                accounts: None,
+            };
+            sessions.store.add_turn(t.clone()).await.unwrap();
+            l.set_turn(Some(t.id.clone()));
+            seed_acp_context(&mut l, 42_000);
+            sessions.finish_turn(&mut l, "completed", "All done").await;
+            t.id
+        };
+        let events = drain_all_events(&sessions.store).await;
+        let finished = events
+            .iter()
+            .find(|e| e.get("kind").and_then(Value::as_str) == Some(ev::TURN_FINISHED))
+            .expect("turn_finished event");
+        assert_eq!(finished["context"]["usedTokens"], 42_000);
+        let stored_events = sessions.store.events_after(&id, 0, 50).await.unwrap();
+        let end_step = stored_events
+            .iter()
+            .rev()
+            .find(|e| {
+                e.kind.as_deref() == Some("end") && e.turn.as_deref() == Some(turn_id.as_str())
+            })
+            .expect("end transcript step");
+        let payload: Value = serde_json::from_str(end_step.data.as_deref().unwrap()).unwrap();
+        assert_eq!(payload["last"], "All done");
+        assert_eq!(payload["context"]["usedTokens"], 42_000);
     }
 
     #[expect(

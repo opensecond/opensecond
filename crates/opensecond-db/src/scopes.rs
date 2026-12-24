@@ -87,11 +87,12 @@ pub struct NewExternal {
 #[derive(Clone, Debug)]
 pub struct ScopeStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl ScopeStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// What room `id` is as a Scope, if it exists.
@@ -101,7 +102,7 @@ impl ScopeStore {
     /// [`DbError`].
     pub async fn meta(&self, id: RoomId) -> Result<Option<ScopeMeta>, DbError> {
         room::Entity::find_by_id(id.get())
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
             .map(|row| meta_of(&row))
             .transpose()
@@ -115,7 +116,7 @@ impl ScopeStore {
     pub async fn all_meta(&self) -> Result<Vec<ScopeMeta>, DbError> {
         room::Entity::find()
             .order_by_asc(room::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .iter()
             .map(meta_of)
@@ -135,7 +136,7 @@ impl ScopeStore {
         for chunk in ids.chunks(500) {
             let rows = room::Entity::find()
                 .filter(room::Column::Id.is_in(chunk.iter().map(|r| r.get())))
-                .all(&self.conn)
+                .all(&self.read_conn)
                 .await?;
             for row in rows {
                 let meta = meta_of(&row)?;
@@ -156,7 +157,7 @@ impl ScopeStore {
             .filter(room::Column::SpaceId.eq(space.get()))
             .filter(room::Column::ArchivedAt.is_null())
             .order_by_asc(room::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(|row| row.name)
@@ -303,7 +304,7 @@ impl ScopeStore {
         scope_agent::Entity::find()
             .filter(scope_agent::Column::ScopeId.eq(scope.get()))
             .order_by_asc(scope_agent::Column::Agent)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(roster_entry)
@@ -320,7 +321,7 @@ impl ScopeStore {
         for row in scope_agent::Entity::find()
             .order_by_asc(scope_agent::Column::ScopeId)
             .order_by_asc(scope_agent::Column::Agent)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
         {
             let scope = RoomId::new(row.scope_id);
@@ -347,7 +348,7 @@ impl ScopeStore {
                 .filter(scope_agent::Column::ScopeId.is_in(chunk.iter().map(|r| r.get())))
                 .order_by_asc(scope_agent::Column::ScopeId)
                 .order_by_asc(scope_agent::Column::Agent)
-                .all(&self.conn)
+                .all(&self.read_conn)
                 .await?;
             for row in rows {
                 let scope = RoomId::new(row.scope_id);
@@ -414,7 +415,7 @@ impl ScopeStore {
             ]))
             .filter(Expr::col(scope_agent::Column::ScopeId).in_subquery(scopes))
             .order_by_asc(scope_agent::Column::Agent)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         let mut seen = BTreeSet::new();
         for row in rows {
@@ -435,7 +436,7 @@ impl ScopeStore {
         scope_agent::Entity::find()
             .filter(scope_agent::Column::Agent.eq(agent.as_str()))
             .order_by_asc(scope_agent::Column::ScopeId)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(|row| {
@@ -465,7 +466,7 @@ impl ScopeStore {
     /// [`DbError`].
     pub async fn cursors(&self) -> Result<Vec<(RoomId, AgentId, MessageId)>, DbError> {
         agent_cursor::Entity::find()
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(|row| {
@@ -490,7 +491,7 @@ impl ScopeStore {
     ) -> Result<Option<MessageId>, DbError> {
         Ok(
             agent_cursor::Entity::find_by_id((scope.get(), agent.as_str().to_owned()))
-                .one(&self.conn)
+                .one(&self.read_conn)
                 .await?
                 .map(|row| MessageId::new(row.last_seen_msg_id)),
         )
@@ -578,7 +579,7 @@ impl ScopeStore {
         }
         message_hop::Entity::find()
             .filter(message_hop::Column::MessageId.is_in(messages.iter().map(|m| m.get())))
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(|row| {
@@ -650,7 +651,7 @@ impl ScopeStore {
             .filter(scope_star::Column::User.eq(user))
             .order_by_asc(scope_star::Column::StarredAt)
             .order_by_asc(scope_star::Column::ScopeId)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(|row| Ok((RoomId::new(row.scope_id), instant(row.starred_at)?)))
@@ -718,7 +719,7 @@ impl ScopeStore {
         external_connection::Entity::find()
             .filter(external_connection::Column::RevokedAt.is_null())
             .order_by_asc(external_connection::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(external_of)
@@ -733,7 +734,7 @@ impl ScopeStore {
     /// [`DbError`].
     pub async fn session_scope(&self, agent: &AgentId) -> Result<LanePolicy, DbError> {
         let Some(row) = configured_agent::Entity::find_by_id(agent.as_str().to_owned())
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
         else {
             return Ok(LanePolicy::PerChannel);
@@ -774,7 +775,9 @@ impl ScopeStore {
     pub async fn agent_home_spaces(
         &self,
     ) -> Result<std::collections::HashMap<String, SpaceId>, DbError> {
-        let rows = configured_agent::Entity::find().all(&self.conn).await?;
+        let rows = configured_agent::Entity::find()
+            .all(&self.read_conn)
+            .await?;
         Ok(rows
             .into_iter()
             .map(|row| (row.id, SpaceId::new(row.home_space)))

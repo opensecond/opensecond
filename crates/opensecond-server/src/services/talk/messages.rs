@@ -102,6 +102,7 @@ impl TalkService {
             replay: false,
             verified_sender,
             own_routing: OwnRouting::Unrouted,
+            scope_snapshot: None,
         };
         let ticket = self.enqueue_system(room);
         let turn = self.clone();
@@ -119,29 +120,53 @@ impl TalkService {
         sink: &LiveSink,
     ) -> Result<(Vec<MessageRef>, u32, Option<TraceSummary>), TalkError> {
         let refs = crate::services::refs::refs_of(artifacts.text);
-        crate::services::refs::keep(&self.inner.refs, answer_id, artifacts.text).await?;
-        crate::services::proposals::keep(&self.inner.proposals, answer_id, artifacts.proposed)
-            .await?;
-        crate::services::suggested_replies::keep(
-            &self.inner.suggested_replies,
-            answer_id,
-            artifacts.replies,
-        )
-        .await?;
-        crate::services::message_blocks::keep(
-            &self.inner.blocks,
-            answer_id,
-            artifacts.blocks,
-            self.inner.clock.now(),
-        )
-        .await?;
         let trace = sink.take_trace();
         let tool_count = count_trace_tools(trace.as_ref());
-        let trace_summary = if let Some(trace) = trace {
-            crate::services::traces::keep(&self.inner.traces, answer_id, trace).await?
-        } else {
-            None
-        };
+        let ((), _, (), (), trace_summary) = tokio::try_join!(
+            async {
+                crate::services::refs::keep(&self.inner.refs, answer_id, artifacts.text)
+                    .await
+                    .map_err(TalkError::from)
+            },
+            async {
+                crate::services::proposals::keep(
+                    &self.inner.proposals,
+                    answer_id,
+                    artifacts.proposed,
+                )
+                .await
+                .map_err(TalkError::from)
+            },
+            async {
+                crate::services::suggested_replies::keep(
+                    &self.inner.suggested_replies,
+                    answer_id,
+                    artifacts.replies,
+                )
+                .await
+                .map_err(TalkError::from)
+            },
+            async {
+                crate::services::message_blocks::keep(
+                    &self.inner.blocks,
+                    answer_id,
+                    artifacts.blocks,
+                    self.inner.clock.now(),
+                )
+                .await
+                .map_err(TalkError::from)
+            },
+            async {
+                match trace {
+                    Some(trace) => {
+                        crate::services::traces::keep(&self.inner.traces, answer_id, trace)
+                            .await
+                            .map_err(TalkError::from)
+                    }
+                    None => Ok(None),
+                }
+            },
+        )?;
         Ok((refs, tool_count, trace_summary))
     }
 
@@ -154,6 +179,7 @@ impl TalkService {
         room: RoomId,
         turn_id: u64,
         prompt_message_id: MessageId,
+        reply_agent_id: opensecond_core::agents::AgentId,
         start: &Start,
         sink: &LiveSink,
         pre_turn_hut: Option<String>,
@@ -183,20 +209,22 @@ impl TalkService {
             },
             None => crate::services::reply_files::FileSource::Local,
         };
-        let (text, sent) = crate::services::reply_files::attach_reply_files(
-            &self.inner.uploads,
-            self.inner.transfer.get(),
-            source,
-            text,
-            sent,
-        )
-        .await;
+        let ((text, sent), reply_hop) = tokio::join!(
+            crate::services::reply_files::attach_reply_files(
+                &self.inner.uploads,
+                self.inner.transfer.get(),
+                source,
+                text,
+                sent,
+            ),
+            async {
+                match self.inner.agent_turns.get() {
+                    Some(turns) => turns.reply_hop(prompt_message_id).await.unwrap_or(1),
+                    None => 1,
+                }
+            },
+        );
         let ids: Vec<FileId> = sent.iter().map(|file| file.file.id).collect();
-        let reply_agent_id = self.resolve_room_agent(room).await;
-        let reply_hop = match self.inner.agent_turns.get() {
-            Some(turns) => turns.reply_hop(prompt_message_id).await.unwrap_or(1),
-            None => 1,
-        };
         let answer = self
             .inner
             .messages
@@ -214,27 +242,28 @@ impl TalkService {
                 self.inner.clock.now(),
             )
             .await?;
-        let (refs, tool_count, trace_summary) = self
-            .persist_reply_artifacts(
-                answer.id,
-                ReplyArtifacts {
-                    text: &text,
-                    proposed: &proposed,
-                    replies: &replies,
-                    blocks: &blocks,
-                },
-                sink,
-            )
-            .await?;
+        let (refs, tool_count, trace_summary) = Box::pin(self.persist_reply_artifacts(
+            answer.id,
+            ReplyArtifacts {
+                text: &text,
+                proposed: &proposed,
+                replies: &replies,
+                blocks: &blocks,
+            },
+            sink,
+        ))
+        .await?;
         let sent_files_stored: Vec<StoredFile> = sent.iter().map(|f| f.file.clone()).collect();
-        self.push_chat_message(
+        self.push_committed_reply_message(
             room,
             Some(turn_id),
             &answer,
-            &[],
             &sent_files_stored,
             refs,
             trace_summary,
+            replies,
+            blocks,
+            !proposed.is_empty(),
         )
         .await;
         self.inner.live.end_turn(
@@ -406,6 +435,50 @@ impl TalkService {
         if let Some(mut chat_msg) = lines.pop() {
             chat_msg.refs = refs;
             chat_msg.trace = trace;
+            self.inner.live.push_message(room, turn, chat_msg);
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "pushes a newly committed assistant reply reusing in-memory replies/blocks and skipping empty proposal reads"
+    )]
+    async fn push_committed_reply_message(
+        &self,
+        room: RoomId,
+        turn: Option<u64>,
+        message: &Message,
+        files: &[StoredFile],
+        refs: Vec<MessageRef>,
+        trace: Option<TraceSummary>,
+        suggested_replies: Vec<SuggestedReply>,
+        blocks: Vec<MessageBlock>,
+        has_proposals: bool,
+    ) {
+        let mut files_map: BTreeMap<MessageId, Vec<StoredFile>> = BTreeMap::new();
+        if !files.is_empty() {
+            files_map.insert(message.id, files.to_vec());
+        }
+        let mut lines = crate::services::chat::chat_lines(
+            std::slice::from_ref(message),
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &files_map,
+            &BTreeSet::new(),
+            self.inner.clock.now(),
+        );
+        if has_proposals
+            && let Err(error) =
+                crate::services::proposals::fill(&self.inner.proposals, &mut lines).await
+        {
+            tracing::warn!(%error, "an answer's proposals could not be read");
+        }
+        if let Some(mut chat_msg) = lines.pop() {
+            chat_msg.refs = refs;
+            chat_msg.trace = trace;
+            chat_msg.suggested_replies = suggested_replies;
+            chat_msg.blocks = blocks;
             self.inner.live.push_message(room, turn, chat_msg);
         }
     }

@@ -292,6 +292,7 @@ pub(super) struct Start {
     pub(super) replay: bool,
     pub(super) verified_sender: Option<VerifiedIdentity>,
     pub(super) own_routing: OwnRouting,
+    pub(super) scope_snapshot: Option<Arc<crate::services::scopes::ScopeSnapshot>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

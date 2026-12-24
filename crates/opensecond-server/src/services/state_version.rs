@@ -3,10 +3,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use opensecond_core::{ETag, RoomId};
@@ -80,13 +82,62 @@ impl StateStamp {
     }
 }
 
-/// Cached serialized `GET /api/state` output.
-#[derive(Clone, Debug)]
+/// Minimum raw body size (bytes) eligible for pre-compressed caching.
+const PRECOMPRESS_MIN_BYTES: usize = 1024;
+
+/// Cached serialized `GET /api/state` output, with lazy pre-compressed `gzip`/`zstd` variants so
+/// warm `200 OK` hits avoid re-serializing and re-compressing on every request.
+#[derive(Debug)]
 pub struct BuiltState {
     /// Weak content `ETag` of `body`.
     pub etag: ETag,
     /// Pre-serialized JSON payload.
     pub body: Bytes,
+    gzip: OnceLock<Option<Bytes>>,
+    zstd: OnceLock<Option<Bytes>>,
+}
+
+impl BuiltState {
+    /// Creates a cached state entry with empty pre-compressed slots.
+    #[must_use]
+    pub fn new(etag: ETag, body: Bytes) -> Self {
+        Self {
+            etag,
+            body,
+            gzip: OnceLock::new(),
+            zstd: OnceLock::new(),
+        }
+    }
+
+    /// Returns cached gzip-compressed bytes when `body` meets the pre-compression threshold.
+    #[must_use]
+    pub fn gzip_bytes(&self) -> Option<Bytes> {
+        self.gzip
+            .get_or_init(|| {
+                if self.body.len() < PRECOMPRESS_MIN_BYTES {
+                    return None;
+                }
+                let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+                std::io::Write::write_all(&mut encoder, &self.body).ok()?;
+                let compressed = encoder.finish().ok()?;
+                Some(Bytes::from(compressed))
+            })
+            .clone()
+    }
+
+    /// Returns cached zstd-compressed bytes when `body` meets the pre-compression threshold.
+    #[must_use]
+    pub fn zstd_bytes(&self) -> Option<Bytes> {
+        self.zstd
+            .get_or_init(|| {
+                if self.body.len() < PRECOMPRESS_MIN_BYTES {
+                    return None;
+                }
+                let compressed = zstd::bulk::compress(&self.body, 3).ok()?;
+                Some(Bytes::from(compressed))
+            })
+            .clone()
+    }
 }
 
 /// Result of consulting [`StateVersioner`] before building state.
@@ -542,7 +593,7 @@ mod tests {
     fn built(text: &str) -> Arc<BuiltState> {
         let body = Bytes::from(text.to_owned());
         let etag = ETag::of(&body);
-        Arc::new(BuiltState { etag, body })
+        Arc::new(BuiltState::new(etag, body))
     }
 
     fn utc() -> TimeZone {

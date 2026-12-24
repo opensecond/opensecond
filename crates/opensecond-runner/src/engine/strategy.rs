@@ -172,13 +172,44 @@ mod tests {
             default_policy.auto_compact_window,
             Some(DEFAULT_ACP_AUTO_COMPACT_WINDOW)
         );
+        assert_eq!(
+            compaction::effective_idle_compaction(Some(&default_policy)),
+            IdleCompactionMode::BeforeCacheExpires
+        );
+        assert!(!compaction::should_compact_before_cache_expires(
+            Some(&default_policy),
+            Duration::from_secs(250),
+            200_000,
+        ));
+        assert!(compaction::should_compact_before_cache_expires(
+            Some(&default_policy),
+            Duration::from_secs(250),
+            225_000,
+        ));
+        // Default policy avoids synchronous pre-turn stalls at 50% and guards only >= 90%.
         assert!(!compaction::should_compact_on_return(
             Some(&default_policy),
+            Duration::from_secs(360),
+            225_000,
+        ));
+        assert!(compaction::should_compact_on_return(
+            Some(&default_policy),
+            Duration::from_secs(360),
+            405_000,
+        ));
+
+        let on_return = CompactionPolicy {
+            idle_compaction: Some(IdleCompactionMode::OnReturn),
+            ..CompactionPolicy::default()
+        };
+        let resolved_on_return = s.compact.resolve_policy(Some(&on_return)).unwrap();
+        assert!(!compaction::should_compact_on_return(
+            Some(&resolved_on_return),
             Duration::from_secs(360),
             200_000,
         ));
         assert!(compaction::should_compact_on_return(
-            Some(&default_policy),
+            Some(&resolved_on_return),
             Duration::from_secs(360),
             225_000,
         ));

@@ -388,6 +388,14 @@ impl CanonicalThreadService {
     }
 
     async fn resolve_ref(&self, raw: &str) -> Result<ResolvedRef, CanonicalThreadError> {
+        self.resolve_ref_with_snapshot(raw, None).await
+    }
+
+    async fn resolve_ref_with_snapshot(
+        &self,
+        raw: &str,
+        preloaded: Option<&ScopeSnapshot>,
+    ) -> Result<ResolvedRef, CanonicalThreadError> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return Err(CanonicalThreadError::Refused(
@@ -432,16 +440,23 @@ impl CanonicalThreadService {
         let Some(room) = self.app.rooms().store().get(room_id).await? else {
             return Err(CanonicalThreadError::NotFound);
         };
-        let is_bounded = room.task.is_some()
-            || self
-                .app
+        let is_bounded = if room.task.is_some() {
+            true
+        } else if let Some(snapshot) = preloaded {
+            snapshot
+                .metas
+                .get(&room_id)
+                .is_some_and(|m| !m.is_ongoing())
+        } else {
+            self.app
                 .agent_turns()
                 .scopes()
                 .snapshot()
                 .await?
                 .metas
                 .get(&room_id)
-                .is_some_and(|m| !m.is_ongoing());
+                .is_some_and(|m| !m.is_ongoing())
+        };
         if !is_bounded {
             return Err(CanonicalThreadError::Refused(
                 "id refers to an ongoing channel, not a thread".to_owned(),
@@ -987,49 +1002,257 @@ impl CanonicalThreadService {
     ///
     /// [`CanonicalThreadError::NotFound`], [`CanonicalThreadError::Forbidden`],
     /// [`CanonicalThreadError::Refused`], or [`CanonicalThreadError::Database`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "loads only target thread, ancestors, visible children, and approvals in parallel join stages"
+    )]
     pub async fn detail(
         &self,
         id_ref: &str,
         caller_scope: Option<RoomId>,
     ) -> Result<ThreadDetail, CanonicalThreadError> {
-        let ctx = self.load_context().await?;
-        let room = self.resolve_room_only(id_ref, &ctx, caller_scope).await?;
-        let all_rooms = self.app.rooms().store().list().await?;
-        let rooms_by_id: BTreeMap<RoomId, &Room> = all_rooms.iter().map(|r| (r.id, r)).collect();
-
-        let stats = self
-            .app
-            .rooms()
-            .store()
-            .thread_stats(&[room.id])
+        let scopes = self.app.agent_turns().scopes();
+        let snapshot = scopes.snapshot().await?;
+        let room = match self
+            .resolve_ref_with_snapshot(id_ref, Some(&snapshot))
             .await?
-            .remove(&room.id)
-            .unwrap_or_default();
-        let anchor_preview = match room.anchor {
-            Some(msg_id) => self
-                .app
-                .messages()
-                .get(msg_id)
-                .await?
-                .map(|m| preview(&m.text, ANCHOR_PREVIEW_CHARS))
-                .filter(|s| !s.is_empty()),
-            None => None,
+        {
+            ResolvedRef::Room(room) => room,
+            ResolvedRef::StandaloneSession(_) => {
+                return Err(CanonicalThreadError::Refused(
+                    "standalone runner session has no backing thread room".to_owned(),
+                ));
+            }
+        };
+        let audience = snapshot.audience();
+        let owner = owner_subject().map_err(|_| {
+            CanonicalThreadError::Forbidden("access denied to thread scope".to_owned())
+        })?;
+        if let Some(caller) = caller_scope
+            && caller != room.id
+        {
+            let caller_space = snapshot.metas.get(&caller).map(|m| m.space);
+            let target_space = snapshot.metas.get(&room.id).map(|m| m.space);
+            match (caller_space, target_space) {
+                (Some(cs), Some(ts)) if cs == ts => {}
+                _ => {
+                    return Err(CanonicalThreadError::Forbidden(
+                        "calling scope cannot view across Spaces".to_owned(),
+                    ));
+                }
+            }
+        }
+        if let Some(aud) = audience.as_ref() {
+            let Some(viewers) = aud.viewers(room.id) else {
+                return Err(CanonicalThreadError::Forbidden(
+                    "access denied to thread scope".to_owned(),
+                ));
+            };
+            if !viewers.contains(&owner) {
+                return Err(CanonicalThreadError::Forbidden(
+                    "access denied to thread scope".to_owned(),
+                ));
+            }
+            if let Some(caller) = caller_scope
+                && !aud.contains(caller, room.id)
+            {
+                return Err(CanonicalThreadError::Forbidden(
+                    "calling scope cannot view this thread".to_owned(),
+                ));
+            }
+        }
+
+        let mut ancestor_ids = Vec::new();
+        let mut cursor = room.parent;
+        for _ in 0..=opensecond_core::tree::MAX_TREE_DEPTH {
+            let Some(pid) = cursor else { break };
+            if pid == room.id || ancestor_ids.contains(&pid) {
+                break;
+            }
+            ancestor_ids.push(pid);
+            cursor = snapshot.metas.get(&pid).and_then(|m| m.parent);
+        }
+        if !ancestor_ids.contains(&RoomId::MAIN) && room.id != RoomId::MAIN {
+            ancestor_ids.push(RoomId::MAIN);
+        }
+
+        let room_anchor = room.anchor;
+        let room_task = room.task;
+        let (
+            children_res,
+            ancestors_res,
+            stars_res,
+            sessions_res,
+            approvals_res,
+            live_screen_res,
+            anchor_res,
+            task_page_res,
+            history_res,
+        ) = tokio::join!(
+            self.app.rooms().store().children(room.id),
+            self.app.rooms().store().get_many(&ancestor_ids),
+            scopes.store().stars(crate::services::state::STAR_USER),
+            self.app.runners().state_and_my_sessions(),
+            self.app.approvals().pending(),
+            async {
+                match self.app.live_screen() {
+                    Some(screen) => screen.state_summary().await.and_then(|sum| {
+                        sum.sessions
+                            .iter()
+                            .find(|s| {
+                                s.sidecar_state
+                                    == opensecond_api::live_screen::ScreenSidecarState::Running
+                            })
+                            .map(|s| format!("cloud_vm:{}", s.vm_id))
+                    }),
+                    None => None,
+                }
+            },
+            async {
+                match room_anchor {
+                    Some(msg_id) => self.app.messages().get(msg_id).await,
+                    None => Ok(None),
+                }
+            },
+            async {
+                match room_task {
+                    Some(tid) => self.app.tasks().detail(tid).await,
+                    None => Ok(None),
+                }
+            },
+            self.app.history().page(room.id, HistoryQuery::default()),
+        );
+
+        let all_child_rooms = children_res?;
+        let ancestor_rooms = ancestors_res?;
+        let stars: BTreeSet<RoomId> = stars_res?.into_iter().map(|(room_id, _)| room_id).collect();
+        let (state_sessions, my_sessions) = sessions_res?;
+        let all_pending_approvals = approvals_res.unwrap_or_default();
+        let live_screen_label = live_screen_res;
+        let anchor_preview = anchor_res?
+            .map(|m| preview(&m.text, ANCHOR_PREVIEW_CHARS))
+            .filter(|s| !s.is_empty());
+        let task_page = task_page_res?;
+        let messages = history_res?.chat;
+
+        let agents: Vec<_> = snapshot.agents.values().cloned().collect();
+        let tree = executions::build_agent_tree_from_core(&agents);
+        let name_to_id: BTreeMap<String, String> = agents
+            .iter()
+            .filter(|a| !a.id.is_main())
+            .map(|a| (a.name.clone(), a.id.as_str().to_owned()))
+            .collect();
+        let agent_room_by_id: BTreeMap<String, RoomId> = agents
+            .iter()
+            .filter_map(|a| a.dm_room_id.map(|r| (a.id.as_str().to_owned(), r)))
+            .collect();
+
+        let mut sessions_by_room = BTreeMap::new();
+        let mut sessions_by_task = BTreeMap::new();
+        for s in state_sessions.into_iter().chain(my_sessions) {
+            if let Some(tr) = s.thread_room {
+                sessions_by_room
+                    .entry(room_from_api(tr))
+                    .or_insert_with(|| s.clone());
+            }
+            for task_id in &s.tasks {
+                sessions_by_task
+                    .entry(TaskId::new(task_id.get()))
+                    .or_insert_with(|| s.clone());
+            }
+        }
+
+        let mut pending_approval_tasks = BTreeSet::new();
+        let mut pending_approval_rooms = BTreeSet::new();
+        let mut approvals = Vec::new();
+        for approval in all_pending_approvals {
+            if approval.waits_on_owner {
+                if let Some(tid) = approval.task {
+                    pending_approval_tasks.insert(TaskId::new(tid.get()));
+                }
+                if let Some(&room_id) = agent_room_by_id.get(approval.agent.as_str()) {
+                    pending_approval_rooms.insert(room_id);
+                }
+            }
+            if room.task.is_some_and(|tid| {
+                approval.task.map(opensecond_api::ids::TaskId::get) == Some(tid.get())
+            }) {
+                approvals.push(approval);
+            }
+        }
+
+        let child_rooms: Vec<Room> = all_child_rooms
+            .into_iter()
+            .filter(|r| {
+                if let Some(caller) = caller_scope
+                    && caller != r.id
+                {
+                    let caller_space = snapshot.metas.get(&caller).map(|m| m.space);
+                    let target_space = snapshot.metas.get(&r.id).map(|m| m.space);
+                    match (caller_space, target_space) {
+                        (Some(cs), Some(ts)) if cs == ts => {}
+                        _ => return false,
+                    }
+                }
+                match audience.as_ref() {
+                    None => true,
+                    Some(aud) => {
+                        aud.viewers(r.id).is_some_and(|v| v.contains(&owner))
+                            && caller_scope.is_none_or(|caller| aud.contains(caller, r.id))
+                    }
+                }
+            })
+            .collect();
+        let mut stats_room_ids = Vec::with_capacity(1 + child_rooms.len());
+        stats_room_ids.push(room.id);
+        stats_room_ids.extend(child_rooms.iter().map(|r| r.id));
+        let child_task_ids: Vec<TaskId> = child_rooms.iter().filter_map(|r| r.task).collect();
+        let mut needed_task_ids = child_task_ids.clone();
+        if let Some(tid) = room.task {
+            needed_task_ids.push(tid);
+        }
+
+        let (all_stats_res, child_issues_res, task_rows_res) = tokio::join!(
+            self.app.rooms().store().thread_stats(&stats_room_ids),
+            self.app.tasks().issues_for(&child_task_ids),
+            self.app.tasks().store().many(&needed_task_ids),
+        );
+        let mut all_stats = all_stats_res?;
+        let child_issues = child_issues_res?;
+        let task_assignees = task_rows_res?
+            .into_iter()
+            .map(|task_row| (task_row.id, (task_row.assignee(), task_row.fence_token)))
+            .collect();
+
+        let ctx = ProjectionContext {
+            snapshot,
+            audience,
+            tree,
+            name_to_id,
+            stars,
+            sessions_by_room,
+            sessions_by_task,
+            pending_approval_tasks,
+            pending_approval_rooms,
+            task_assignees,
+            live_screen_label,
+            now: self.now(),
         };
 
-        let task_page = match room.task {
-            Some(tid) => self.app.tasks().detail(tid).await?,
-            None => None,
-        };
+        let mut rooms_by_id: BTreeMap<RoomId, &Room> = BTreeMap::new();
+        rooms_by_id.insert(room.id, &room);
+        for ancestor in &ancestor_rooms {
+            rooms_by_id.insert(ancestor.id, ancestor);
+        }
+        for child in &child_rooms {
+            rooms_by_id.insert(child.id, child);
+        }
+
+        let room_stats = all_stats.remove(&room.id).unwrap_or_default();
         let issue = task_page.as_ref().map(|p| &p.task);
         let mut summary =
-            self.build_summary(&ctx, &room, &rooms_by_id, issue, stats, anchor_preview);
+            self.build_summary(&ctx, &room, &rooms_by_id, issue, room_stats, anchor_preview);
 
-        let messages = self
-            .app
-            .history()
-            .page(room.id, HistoryQuery::default())
-            .await?
-            .chat;
         if let Some(newest_preview) = messages
             .iter()
             .rev()
@@ -1041,34 +1264,12 @@ impl CanonicalThreadService {
         let earlier = messages.len() >= HISTORY_PAGE_SIZE;
         let live = self.app.live().now(room.id);
 
-        let approvals = if let Ok(all_pending) = self.app.approvals().pending().await {
-            all_pending
-                .into_iter()
-                .filter(|a| {
-                    room.task.is_some_and(|tid| {
-                        a.task.map(opensecond_api::ids::TaskId::get) == Some(tid.get())
-                    })
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-
-        let child_rooms: Vec<&Room> = all_rooms
-            .iter()
-            .filter(|r| r.parent == Some(room.id))
-            .filter(|r| Self::can_view_in_list(&ctx, r.id, caller_scope))
-            .collect();
-        let child_ids: Vec<RoomId> = child_rooms.iter().map(|r| r.id).collect();
-        let child_stats = self.app.rooms().store().thread_stats(&child_ids).await?;
-        let child_task_ids: Vec<TaskId> = child_rooms.iter().filter_map(|r| r.task).collect();
-        let child_issues = self.app.tasks().issues_for(&child_task_ids).await?;
         let child_issue_map: BTreeMap<i64, &Issue> =
             child_issues.iter().map(|i| (i.id.get(), i)).collect();
         let sub_threads = child_rooms
-            .into_iter()
+            .iter()
             .map(|r| {
-                let st = child_stats.get(&r.id).copied().unwrap_or_default();
+                let st = all_stats.get(&r.id).copied().unwrap_or_default();
                 let ci = r
                     .task
                     .and_then(|tid| child_issue_map.get(&tid.get()).copied());

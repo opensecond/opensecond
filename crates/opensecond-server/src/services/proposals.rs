@@ -172,9 +172,18 @@ pub async fn fill(store: &MessageProposalStore, lines: &mut [ChatMessage]) -> Re
         .filter(|line| !line.mine)
         .map(|line| message_from_api(line.id))
         .collect();
-    let mut kept = store.of_messages(&ids).await?;
+    let kept = store.of_messages(&ids).await?;
+    apply(kept, lines);
+    Ok(())
+}
+
+/// Applies pre-fetched message proposals onto `lines`.
+pub(crate) fn apply(
+    mut kept: std::collections::BTreeMap<MessageId, Vec<StoredProposal>>,
+    lines: &mut [ChatMessage],
+) {
     if kept.is_empty() {
-        return Ok(());
+        return;
     }
     for line in lines {
         if let Some(found) = kept.remove(&message_from_api(line.id)) {
@@ -184,7 +193,6 @@ pub async fn fill(store: &MessageProposalStore, lines: &mut [ChatMessage]) -> Re
                 .collect();
         }
     }
-    Ok(())
 }
 
 /// Starts and sets aside proposals, one change at a time, so a second tap never starts a

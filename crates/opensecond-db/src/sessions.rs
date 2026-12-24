@@ -21,11 +21,21 @@ use crate::{DbError, begin_write};
 #[derive(Clone, Debug)]
 pub struct SessionStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
+    silent_conn: DatabaseConnection,
 }
 
 impl SessionStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(
+        conn: DatabaseConnection,
+        read_conn: DatabaseConnection,
+        silent_conn: DatabaseConnection,
+    ) -> Self {
+        Self {
+            conn,
+            read_conn,
+            silent_conn,
+        }
     }
 
     /// Opens a session with `tokens` for the device `details` describes, at `now`.
@@ -63,7 +73,7 @@ impl SessionStore {
                     .add(session::Column::PreviousAccessHash.eq(hash.clone())),
             )
             .find_also_related(device::Entity)
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?;
         let Some((session, Some(device))) = found else {
             return Ok(None);
@@ -101,7 +111,7 @@ impl SessionStore {
                     .add(session::Column::PreviousRefreshHash.eq(hash.clone())),
             )
             .find_also_related(device::Entity)
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?;
         let Some((session, Some(device))) = found else {
             return Ok(None);
@@ -272,6 +282,23 @@ impl SessionStore {
         Ok(())
     }
 
+    /// Notes that `device` was seen at `now` on the probe's own connection so same-bucket
+    /// display heartbeats do not advance `PRAGMA data_version` or bust cached `/api/state`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn mark_seen_silent(&self, device: DeviceId, now: Timestamp) -> Result<(), DbError> {
+        let txn = begin_write(&self.silent_conn).await?;
+        device::Entity::update_many()
+            .col_expr(device::Column::SeenAt, Expr::value(millis(now)))
+            .filter(device::Column::Id.eq(device.get()))
+            .exec(&txn)
+            .await?;
+        txn.commit().await?;
+        Ok(())
+    }
+
     /// Signs `device` out at `now`: its session is deleted, so every token it had (current
     /// and previous) stops working at once, and so are the push addresses it registered, so it
     /// is sent no more alerts.
@@ -307,7 +334,7 @@ impl SessionStore {
             .filter(device::Column::SeenAt.gte(millis(idle_before(now))))
             .order_by_desc(device::Column::SeenAt)
             .order_by_desc(device::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(|row| {

@@ -531,6 +531,7 @@ impl ThreadService {
                 .map(|thread| (thread.id.clone(), thread))
                 .collect();
             let mut keep = Vec::with_capacity(listed.len());
+            let mut changed = false;
             for item in listed {
                 let was = before.get(&item.id);
                 let mut thread = CodingThread::new(
@@ -566,18 +567,27 @@ impl ThreadService {
                         }
                     }
                 }
+                if was != Some(&thread) {
+                    changed = true;
+                }
                 keep.push(thread.id.clone());
                 if let Some(end) = self.record(&thread).await? {
+                    changed = true;
                     ends.push(end);
                 }
             }
-            self.store.forget_others(&machine, &keep).await?;
+            let keep_set: std::collections::HashSet<&str> =
+                keep.iter().map(String::as_str).collect();
+            if before.keys().any(|id| !keep_set.contains(id.as_str())) {
+                self.store.forget_others(&machine, &keep).await?;
+                changed = true;
+            }
             self.set_error(&machine, None);
             self.polled
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(machine.clone(), self.clock.now());
-            if let Some(versioner) = self.versioner.get() {
+            if changed && let Some(versioner) = self.versioner.get() {
                 versioner.bump_global();
             }
         }
@@ -640,11 +650,16 @@ impl ThreadService {
     }
 
     fn set_error(&self, machine: &str, error: Option<String>) {
-        self.errors
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(machine.to_owned(), error);
-        if let Some(versioner) = self.versioner.get() {
+        let changed = {
+            let mut errors = self.errors.lock().unwrap_or_else(PoisonError::into_inner);
+            if errors.get(machine) == Some(&error) {
+                false
+            } else {
+                errors.insert(machine.to_owned(), error);
+                true
+            }
+        };
+        if changed && let Some(versioner) = self.versioner.get() {
             versioner.bump_global();
         }
     }

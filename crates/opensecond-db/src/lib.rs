@@ -220,8 +220,15 @@ pub use vectors::{
 };
 pub use workers::{Agent, AgentSeen, StreamPlace, WorkerStore, WorkingUnit};
 
-/// Connections in the pool. SQLite runs one writer at a time; the others read alongside it.
-const MAX_CONNECTIONS: u32 = 8;
+/// Connections in the writer pool. SQLite runs one writer at a time; reads use the dedicated
+/// read-only pool (`read_conn`) so burst reads do not queue behind writers.
+const MAX_CONNECTIONS: u32 = 4;
+
+/// Connections in the dedicated read-only WAL pool.
+const READ_MAX_CONNECTIONS: u32 = 12;
+
+/// SQLite `PRAGMA mmap_size`: 1 GiB so larger databases stay memory-mapped without page-fault churn.
+const MMAP_SIZE: &str = "1073741824";
 
 /// How long the database waits for other processes, at start-up and per statement.
 #[derive(Clone, Copy, Debug)]
@@ -406,6 +413,12 @@ impl DbVersionProbe {
         Ok(state.monotonic)
     }
 
+    /// Returns a handle to the dedicated connection that detects committed writes via SQLite's
+    /// `PRAGMA data_version` (and hosts silent telemetry writes that must not bust state caches).
+    pub(crate) fn silent_writer(&self) -> DatabaseConnection {
+        self.inner.conn.clone()
+    }
+
     async fn close(&self) -> Result<(), DbError> {
         Ok(self.inner.conn.clone().close().await?)
     }
@@ -415,6 +428,7 @@ impl DbVersionProbe {
 #[derive(Clone, Debug)]
 pub struct Database {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
     probe: DbVersionProbe,
     vecs: vectors::VecsHandle,
     /// The database's file.
@@ -459,11 +473,15 @@ impl Database {
                 report.cleared_legacy_rows
             );
         }
+        let read_conn = sea_orm::Database::connect(read_options(url, timing))
+            .await
+            .map_err(DbError::Connect)?;
         let probe_conn = sea_orm::Database::connect(version_probe_options(url))
             .await
             .map_err(DbError::Connect)?;
         Ok(Self {
             conn,
+            read_conn,
             probe: DbVersionProbe::new(probe_conn),
             vecs,
             path: url.path().to_path_buf(),
@@ -495,19 +513,23 @@ impl Database {
         probe.close().await?;
         checked?;
         let conn = open(url, false, Timing::SERVER).await?;
+        let read_conn = sea_orm::Database::connect(read_options(url, Timing::SERVER))
+            .await
+            .map_err(DbError::Connect)?;
         let probe_conn = sea_orm::Database::connect(version_probe_options(url))
             .await
             .map_err(DbError::Connect)?;
         let vecs = vectors::VecsHandle::new_on_disk(vecs_path_for(url.path()));
         Ok(Self {
             conn,
+            read_conn,
             probe: DbVersionProbe::new(probe_conn),
             vecs,
             path: url.path().to_path_buf(),
         })
     }
 
-    /// Returns a handle to the dedicated read-only connection that detects committed writes via
+    /// Returns a handle to the dedicated connection that detects committed writes via
     /// SQLite's `PRAGMA data_version`.
     #[must_use]
     pub fn version_probe(&self) -> DbVersionProbe {
@@ -517,7 +539,11 @@ impl Database {
     /// The store of devices and their sessions.
     #[must_use]
     pub fn sessions(&self) -> SessionStore {
-        SessionStore::new(self.conn.clone())
+        SessionStore::new(
+            self.conn.clone(),
+            self.read_conn.clone(),
+            self.probe.silent_writer(),
+        )
     }
 
     /// The store of devices' identity keys and relay tickets.
@@ -535,19 +561,19 @@ impl Database {
     /// The store of rooms.
     #[must_use]
     pub fn rooms(&self) -> RoomStore {
-        RoomStore::new(self.conn.clone())
+        RoomStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The store of messages.
     #[must_use]
     pub fn messages(&self) -> MessageStore {
-        MessageStore::new(self.conn.clone())
+        MessageStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The store of pinned messages.
     #[must_use]
     pub fn pinned_messages(&self) -> PinnedMessageStore {
-        PinnedMessageStore::new(self.conn.clone())
+        PinnedMessageStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The store of the person's messages held back behind a running turn.
@@ -559,7 +585,7 @@ impl Database {
     /// The store of settings.
     #[must_use]
     pub fn settings(&self) -> SettingStore {
-        SettingStore::new(self.conn.clone())
+        SettingStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The prefix ledger: each live agent session's frozen system prompt and what it has seen.
@@ -571,7 +597,7 @@ impl Database {
     /// The activity log.
     #[must_use]
     pub fn log(&self) -> LogStore {
-        LogStore::new(self.conn.clone())
+        LogStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The store of events.
@@ -607,13 +633,13 @@ impl Database {
     /// The reader of the app state's snapshots.
     #[must_use]
     pub fn snapshots(&self) -> SnapshotStore {
-        SnapshotStore::new(self.conn.clone())
+        SnapshotStore::new(self.read_conn.clone())
     }
 
     /// The store of the chat's files.
     #[must_use]
     pub fn files(&self) -> FileStore {
-        FileStore::new(self.conn.clone())
+        FileStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The database file's path: the server keeps the chat's files beside it.
@@ -637,7 +663,7 @@ impl Database {
     /// The store of tasks and their history.
     #[must_use]
     pub fn tasks(&self) -> TaskStore {
-        TaskStore::new(self.conn.clone())
+        TaskStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The store of projects.
@@ -673,25 +699,25 @@ impl Database {
     /// The tasks the assistant proposed with its answers.
     #[must_use]
     pub fn message_proposals(&self) -> MessageProposalStore {
-        MessageProposalStore::new(self.conn.clone())
+        MessageProposalStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// Structured interactive blocks attached to chat messages.
     #[must_use]
     pub fn message_blocks(&self) -> MessageBlockStore {
-        MessageBlockStore::new(self.conn.clone())
+        MessageBlockStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The one-tap answers the assistant offered with its latest answers.
     #[must_use]
     pub fn suggested_replies(&self) -> SuggestedReplyStore {
-        SuggestedReplyStore::new(self.conn.clone())
+        SuggestedReplyStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The assistant's answers' chips.
     #[must_use]
     pub fn message_refs(&self) -> MessageRefStore {
-        MessageRefStore::new(self.conn.clone())
+        MessageRefStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The Lab's reads of the gates' receipts, and its labels (developer mode).
@@ -703,13 +729,13 @@ impl Database {
     /// The answers' tool traces.
     #[must_use]
     pub fn message_traces(&self) -> MessageTraceStore {
-        MessageTraceStore::new(self.conn.clone())
+        MessageTraceStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// Spaces (`spaces`): the Personal Space, with Main as its home Channel, and any others.
     #[must_use]
     pub fn spaces(&self) -> SpaceStore {
-        SpaceStore::new(self.conn.clone())
+        SpaceStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// Goal links (`goal_links`): the Spaces, Channels and task subtrees serving each goal.
@@ -763,7 +789,7 @@ impl Database {
     /// external connections.
     #[must_use]
     pub fn scopes(&self) -> ScopeStore {
-        ScopeStore::new(self.conn.clone())
+        ScopeStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// Distilled node cards (`room_cards`).
@@ -793,7 +819,7 @@ impl Database {
     /// Per-room notification preferences (`room_notification_prefs`).
     #[must_use]
     pub fn room_notifications(&self) -> RoomNotificationStore {
-        RoomNotificationStore::new(self.conn.clone())
+        RoomNotificationStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The owner's quick notes and the assistant's diary.
@@ -829,19 +855,19 @@ impl Database {
     /// The store of coding threads and their follows.
     #[must_use]
     pub fn threads(&self) -> ThreadStore {
-        ThreadStore::new(self.conn.clone())
+        ThreadStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The runner machines' samples and points.
     #[must_use]
     pub fn machines(&self) -> MachineStore {
-        MachineStore::new(self.conn.clone())
+        MachineStore::new(self.read_conn.clone(), self.probe.silent_writer())
     }
 
     /// The runners' accounts and their use.
     #[must_use]
     pub fn usage(&self) -> UsageStore {
-        UsageStore::new(self.conn.clone())
+        UsageStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// Unified failover pool policies (`provider_pools`).
@@ -937,13 +963,13 @@ impl Database {
     /// The store of agents, their lists, approvers, policies, trusted requesters and threads.
     #[must_use]
     pub fn agents(&self) -> AgentStore {
-        AgentStore::new(self.conn.clone())
+        AgentStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The store of approval requests.
     #[must_use]
     pub fn approvals(&self) -> ApprovalStore {
-        ApprovalStore::new(self.conn.clone())
+        ApprovalStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The store of family members' rooms and phones.
@@ -985,9 +1011,11 @@ impl Database {
     pub async fn close(self) -> Result<(), DbError> {
         let vecs_res = self.vecs.close_if_open().await;
         let probe_res = self.probe.close().await;
+        let read_res = self.read_conn.close().await;
         let conn_res = self.conn.close().await;
         vecs_res?;
         probe_res?;
+        read_res?;
         Ok(conn_res?)
     }
 }
@@ -1126,7 +1154,27 @@ fn connect_options(url: &DatabaseUrl, create: bool, timing: Timing) -> ConnectOp
                 .pragma("secure_delete", "on")
                 .pragma("cache_size", "-16384")
                 .pragma("temp_store", "memory")
-                .pragma("mmap_size", "268435456")
+                .pragma("mmap_size", MMAP_SIZE)
+                .busy_timeout(timing.busy)
+        });
+    options
+}
+
+/// Dedicated read-only WAL connection pool for concurrent state and detail queries.
+fn read_options(url: &DatabaseUrl, timing: Timing) -> ConnectOptions {
+    let mut options = ConnectOptions::new(url.as_str());
+    options
+        .max_connections(READ_MAX_CONNECTIONS)
+        .sqlx_logging(true)
+        .sqlx_logging_level(log::LevelFilter::Debug)
+        .sqlx_slow_statements_logging_settings(log::LevelFilter::Warn, SLOW_STATEMENT)
+        .map_sqlx_sqlite_opts(move |sqlite| {
+            sqlite
+                .create_if_missing(false)
+                .read_only(true)
+                .pragma("cache_size", "-16384")
+                .pragma("temp_store", "memory")
+                .pragma("mmap_size", MMAP_SIZE)
                 .busy_timeout(timing.busy)
         });
     options
@@ -1148,7 +1196,9 @@ fn probe_options(url: &DatabaseUrl) -> ConnectOptions {
     options
 }
 
-/// A persistent single read-only connection kept open solely for `PRAGMA data_version` probes.
+/// A persistent single connection used for `PRAGMA data_version` probes and silent telemetry
+/// writes. SQLite advances `data_version` only when a *different* connection commits, so telemetry
+/// writes executed here never invalidate cached state while normal and external commits still do.
 fn version_probe_options(url: &DatabaseUrl) -> ConnectOptions {
     let mut options = ConnectOptions::new(url.as_str());
     options
@@ -1160,7 +1210,8 @@ fn version_probe_options(url: &DatabaseUrl) -> ConnectOptions {
         .map_sqlx_sqlite_opts(|sqlite| {
             sqlite
                 .create_if_missing(false)
-                .read_only(true)
+                .foreign_keys(true)
+                .synchronous(SqliteSynchronous::Normal)
                 .busy_timeout(Timing::SERVER.busy)
         });
     options
@@ -1547,6 +1598,132 @@ mod tests {
         db.pinned_messages().pin(msg.id, now).await.unwrap();
         let v5 = probe.data_version().await.unwrap();
         assert_eq!(v5, v4, "idempotent no-op txn must not advance data_version");
+
+        db.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "verifies mmap_size, silent telemetry writes, real/external write detection, and concurrent WAL reads together"
+    )]
+    async fn silent_telemetry_writes_do_not_advance_data_version_and_mmap_is_1gib() {
+        use opensecond_core::message::{Author, NewMessage};
+        use opensecond_core::session::IssuedTokens;
+        use opensecond_core::{DeviceDetails, OsRandom, RoomId};
+
+        let dir = tempfile::tempdir().unwrap();
+        let url = url_in(&dir);
+        let db = Database::connect(&url).await.unwrap();
+        let probe = db.version_probe();
+        let now = jiff::Timestamp::from_second(1_800_000_000).unwrap();
+
+        // Check configured PRAGMA mmap_size on both writer and reader pools.
+        let mmap_row = db
+            .conn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "PRAGMA mmap_size",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(mmap_row.try_get_by_index::<i64>(0).unwrap(), 1_073_741_824);
+        let read_mmap_row = db
+            .read_conn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "PRAGMA mmap_size",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            read_mmap_row.try_get_by_index::<i64>(0).unwrap(),
+            1_073_741_824
+        );
+
+        let tokens = IssuedTokens::issue(&OsRandom, now).unwrap();
+        let device = db
+            .sessions()
+            .open(
+                &DeviceDetails::new(Some("phone"), Some("test"), None),
+                &tokens,
+                now,
+            )
+            .await
+            .unwrap();
+
+        let v0 = probe.data_version().await.unwrap();
+
+        // MachineStore::take writes on silent_writer -> data_version stays unchanged.
+        let sample = StoredSample {
+            machine: "box-1".to_owned(),
+            at: now,
+            data: r#"{"machine":"box-1"}"#.to_owned(),
+        };
+        db.machines()
+            .take(&sample, 1_800_000_000_000, |_| "{}".to_owned(), None)
+            .await
+            .unwrap();
+        assert_eq!(probe.data_version().await.unwrap(), v0);
+        assert_eq!(db.machines().latest().await.unwrap().len(), 1);
+
+        // mark_seen_silent writes on silent_writer -> data_version stays unchanged.
+        let later = now + jiff::SignedDuration::from_secs(61);
+        db.sessions().mark_seen_silent(device, later).await.unwrap();
+        assert_eq!(probe.data_version().await.unwrap(), v0);
+
+        // Normal write on main pool followed immediately by silent telemetry MUST still advance.
+        db.messages()
+            .append(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author: Author::User,
+                    text: "real write".to_owned(),
+                    reply_to: None,
+                },
+                later,
+            )
+            .await
+            .unwrap();
+        db.machines()
+            .take(&sample, 1_800_000_000_000, |_| "{}".to_owned(), None)
+            .await
+            .unwrap();
+        let v1 = probe.data_version().await.unwrap();
+        assert!(
+            v1 > v0,
+            "normal write followed by silent write must advance"
+        );
+
+        // External process write followed immediately by silent telemetry MUST still advance.
+        let ext = Database::open_existing(&url).await.unwrap();
+        ext.messages()
+            .append(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author: Author::User,
+                    text: "external write".to_owned(),
+                    reply_to: None,
+                },
+                later,
+            )
+            .await
+            .unwrap();
+        ext.close().await.unwrap();
+        db.sessions().mark_seen_silent(device, later).await.unwrap();
+        let v2 = probe.data_version().await.unwrap();
+        assert!(
+            v2 > v1,
+            "external write followed by silent write must advance"
+        );
+
+        // Concurrent read via SnapshotStore succeeds while a write txn is held on conn.
+        let txn = begin_write(&db.conn).await.unwrap();
+        let snap = db.snapshots().read(RoomId::MAIN).await.unwrap();
+        assert_ne!(snap.chat, [] as [opensecond_core::message::Message; 0]);
+        txn.commit().await.unwrap();
 
         db.close().await.unwrap();
     }

@@ -23,6 +23,12 @@ use crate::services::uploads::Served;
 /// How long a client may keep a whole file it fetched (a stored file never changes).
 const CACHE: &str = "private, max-age=3600";
 
+/// Optional query parameters for `GET /uploads/{path}`.
+#[derive(Debug, Default, serde::Deserialize)]
+pub(super) struct FileQuery {
+    w: Option<u32>,
+}
+
 /// Stores the file that is the request's body, as it arrives, under the name `?name=` gives
 /// (none: `file`). The answer's file is sent back whole with the message it goes with.
 #[utoipa::path(
@@ -85,6 +91,7 @@ pub(super) async fn upload(
     security(("bearer" = [])),
     params(
         ("path" = String, Path, description = "The file's stored name"),
+        ("w" = Option<u32>, Query, description = "Optional thumbnail target width in pixels (clamped to 64..=1600) for resizable image uploads"),
         ("range" = Option<String>, Header, description = "One byte range: bytes=a-b, a- or -n"),
     ),
     responses(
@@ -103,13 +110,21 @@ pub(super) async fn file(
     State(app): State<AppState>,
     _viewer: Viewer,
     path: Result<Path<String>, PathRejection>,
+    query: Result<Query<FileQuery>, QueryRejection>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    let width = query.ok().and_then(|Query(q)| q.w);
     let opened = match path {
-        Ok(Path(name)) => app.uploads().open(&name).await.map_err(|error| {
-            tracing::error!(%error, "a stored file could not be opened");
-            ApiError::Internal
-        })?,
+        Ok(Path(name)) => {
+            let res = match width {
+                Some(w) => app.uploads().open_thumbnail(&name, w).await,
+                None => app.uploads().open(&name).await,
+            };
+            res.map_err(|error| {
+                tracing::error!(%error, "a stored file could not be opened");
+                ApiError::Internal
+            })?
+        }
         // A name that doesn't decode (a malformed escape) names no file.
         Err(_) => None,
     };

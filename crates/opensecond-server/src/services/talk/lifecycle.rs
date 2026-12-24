@@ -136,6 +136,7 @@ impl TalkService {
             replay: false,
             verified_sender: None,
             own_routing: OwnRouting::Unrouted,
+            scope_snapshot: None,
         };
         let ticket = self.enqueue_system(room);
         let turn = self.clone();
@@ -266,6 +267,7 @@ impl TalkService {
             replay,
             verified_sender: None,
             own_routing: OwnRouting::Unrouted,
+            scope_snapshot: None,
         };
         let ticket = self.enqueue_system(room);
         let turn = self.clone();

@@ -30,8 +30,8 @@ use crate::services::health::measure;
 /// The header that carries a request's id, set when the client sent none and echoed back.
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
-/// Bodies at least this big are gzipped for a client that takes it: the state, mostly.
-const COMPRESS_FROM: u64 = 16 * 1024;
+/// Bodies at least this big are compressed (`zstd` or `gzip`) for a client that accepts it.
+const COMPRESS_FROM: u64 = 1024;
 
 /// The longest request id taken from a client; a longer one is replaced.
 const REQUEST_ID_LIMIT: usize = 64;
@@ -41,10 +41,10 @@ const REQUEST_ID_LIMIT: usize = 64;
 /// From the outside in: secrets in headers are kept out of logs; each request gets an id
 /// (the client's `x-request-id` when it is at most 64 visible ASCII characters, else a new
 /// UUID) that its log span carries and its response echoes; each response is logged with its
-/// status and latency; a panicking handler answers 500; a body over 16 KiB is gzipped for a
-/// client that takes it; a request that takes longer than `request_timeout` answers 503 (an
-/// upload or a backup excepted); and every poll of a handler that holds a worker 50 ms or more
-/// is noted for `GET /api/loop`.
+/// status and latency; a panicking handler answers 500; a body over 1 KiB is compressed (`zstd`
+/// or `gzip`) for a client that takes it; a request that takes longer than `request_timeout`
+/// answers 503 (an upload or a backup excepted); and every poll of a handler that holds a worker
+/// 50 ms or more is noted for `GET /api/loop`.
 pub fn router(state: AppState, request_timeout: Duration) -> Router {
     let routes = routes::router_for(&state);
     with_middleware(routes, state, request_timeout)
@@ -85,10 +85,11 @@ fn with_middleware(routes: Router<AppState>, state: AppState, request_timeout: D
         .with_state(state)
 }
 
-/// When to gzip an answer: when the client takes gzip and the body is [big enough](COMPRESS_FROM).
-/// tower-http's default predicate also leaves out images, gRPC and event streams, so the live
-/// stream is never held back to be compressed; and a body that is gzip already (the backup) is
-/// not gzipped twice.
+/// When to compress an answer: when the client accepts `zstd` or `gzip` and the body is
+/// [big enough](COMPRESS_FROM). tower-http's default predicate also leaves out images, gRPC and
+/// event streams, so the live stream is never held back to be compressed; and a body that is gzip
+/// already (the backup) or already carries `Content-Encoding` (pre-compressed state cache) is
+/// never compressed twice.
 fn compress_when() -> impl Predicate {
     DefaultPredicate::new()
         .and(SizeAbove::new(COMPRESS_FROM))

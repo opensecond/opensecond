@@ -31,11 +31,12 @@ pub struct StoredTrace {
 #[derive(Clone, Debug)]
 pub struct MessageTraceStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl MessageTraceStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Keeps `trace` for `trace.message`, replacing any trace it had.
@@ -73,7 +74,7 @@ impl MessageTraceStore {
     /// [`DbError::Query`].
     pub async fn get(&self, message: MessageId) -> Result<Option<StoredTrace>, DbError> {
         Ok(message_trace::Entity::find_by_id(message.get())
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
             .map(|row| StoredTrace {
                 message: MessageId::new(row.message_id),
@@ -105,7 +106,7 @@ impl MessageTraceStore {
             .column(message_trace::Column::Summary)
             .filter(message_trace::Column::MessageId.is_in(messages.iter().map(|id| id.get())))
             .into_tuple()
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         Ok(rows
             .into_iter()

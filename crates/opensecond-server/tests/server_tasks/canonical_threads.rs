@@ -259,6 +259,22 @@ pub(crate) async fn canonical_threads_cover_crud_messages_work_and_rebac() {
         assert_eq!(detail.summary.id, created.summary.id);
     }
 
+    // 304 Not Modified when If-None-Match matches the thread detail ETag.
+    let detail_res = app
+        .call(Call::get(&paths::thread(&tid)).token(&session))
+        .await;
+    assert_eq!(detail_res.status, 200, "{}", detail_res.text);
+    let etag = detail_res.header("etag").to_owned();
+    let not_mod = app
+        .call(
+            Call::get(&paths::thread(&tid))
+                .token(&session)
+                .header(opensecond_api::headers::IF_NONE_MATCH, &etag),
+        )
+        .await;
+    assert_eq!(not_mod.status, 304, "{}", not_mod.text);
+    assert_eq!(not_mod.text, "");
+
     // Legacy /api/tasks/{id} still reads the same backing work item seamlessly.
     let legacy_res = app
         .call(Call::get(&format!("/api/tasks/{legacy_task_id}")).token(&session))

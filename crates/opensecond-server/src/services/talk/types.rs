@@ -99,6 +99,8 @@ pub struct Turn {
     pub is_guest: bool,
     /// The session lane it runs on (ADR 0045).
     pub lane: opensecond_core::execution::ExecutionLaneKey,
+    /// Cached scope snapshot carried from routing/turn start to avoid redundant DB snapshots.
+    pub scope_snapshot: Option<Arc<crate::services::scopes::ScopeSnapshot>>,
 }
 
 impl Turn {

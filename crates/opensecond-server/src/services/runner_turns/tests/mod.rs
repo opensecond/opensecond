@@ -325,7 +325,7 @@ async fn setup_huts(
     runner: Arc<FakeHutRunner>,
     clock: Arc<MutableClock>,
 ) -> (RunnerAssistant, RoomTargetService, RoomId, LiveHub) {
-    setup_huts_with_uploads(db, runner, clock, None).await
+    Box::pin(setup_huts_with_uploads(db, runner, clock, None)).await
 }
 
 async fn setup_huts_with_uploads(

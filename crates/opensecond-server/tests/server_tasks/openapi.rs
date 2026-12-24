@@ -989,6 +989,13 @@ const COVERED: &[Covered] = &[
     Covered {
         method: "GET",
         path: paths::THREAD,
+        status: 304,
+        name: "canonical_threads_cover_crud_messages_work_and_rebac",
+        test: crate::canonical_threads::canonical_threads_cover_crud_messages_work_and_rebac,
+    },
+    Covered {
+        method: "GET",
+        path: paths::THREAD,
         status: 400,
         name: "canonical_threads_cover_crud_messages_work_and_rebac",
         test: crate::canonical_threads::canonical_threads_cover_crud_messages_work_and_rebac,

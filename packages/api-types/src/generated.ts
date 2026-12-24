@@ -40629,7 +40629,10 @@ export interface operations {
     detail: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The ETag of the thread detail the client holds */
+                "if-none-match"?: string | null;
+            };
             path: {
                 /** @description Canonical thread id, handle, or legacy task/session ref */
                 id: string;
@@ -40641,11 +40644,22 @@ export interface operations {
             /** @description Unified thread detail */
             200: {
                 headers: {
+                    /** @description The thread detail's fingerprint (a weak tag) */
+                    etag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ThreadDetail"];
                 };
+            };
+            /** @description Unchanged since the ETag sent */
+            304: {
+                headers: {
+                    /** @description The thread detail's fingerprint (a weak tag) */
+                    etag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid thread reference or ongoing channel id */
             400: {
@@ -42651,7 +42665,10 @@ export interface operations {
     };
     file: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional thumbnail target width in pixels (clamped to 64..=1600) for resizable image uploads */
+                w?: number;
+            };
             header?: {
                 /** @description One byte range: bytes=a-b, a- or -n */
                 range?: string | null;

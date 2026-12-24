@@ -384,6 +384,7 @@ impl TalkService {
         slot: Slot,
         mode: BusySendMode,
         own_slice: Option<crate::services::agent_turns::OwnSlice>,
+        scope_snapshot: Option<Arc<crate::services::scopes::ScopeSnapshot>>,
     ) {
         let ticket = self.enqueue_turn(room, None, mode);
         self.push_chat_message(
@@ -416,6 +417,7 @@ impl TalkService {
             replay: false,
             verified_sender: None,
             own_routing: OwnRouting::Routed(own_slice),
+            scope_snapshot,
         };
         self.inner
             .tracker
@@ -505,7 +507,7 @@ impl TalkService {
             None,
         )
         .await;
-        let own_routing = if self.inner.agent_turns.get().is_some() {
+        let (own_routing, scope_snapshot) = if self.inner.agent_turns.get().is_some() {
             let mut routed = self.route(room, &said).await;
             if !routed.own_answers {
                 drop(active);
@@ -514,10 +516,11 @@ impl TalkService {
                 return;
             }
             let own_slice = routed.own_slice.take();
+            let scope_snapshot = routed.scope_snapshot.take();
             self.after_routing(room, &said, routed);
-            OwnRouting::Routed(own_slice)
+            (OwnRouting::Routed(own_slice), scope_snapshot)
         } else {
-            OwnRouting::Unrouted
+            (OwnRouting::Unrouted, None)
         };
         if self.inner.live.now(room).is_none() {
             self.sink(room).doing(READING);
@@ -536,6 +539,7 @@ impl TalkService {
             replay: false,
             verified_sender: None,
             own_routing,
+            scope_snapshot,
         };
         self.answer_turn(said, files, start, active).await;
     }

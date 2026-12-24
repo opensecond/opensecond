@@ -117,6 +117,85 @@ impl ScopeSnapshot {
         Vec::new()
     }
 
+    /// Whether `room`'s effective roster currently includes any cross-Space or bounded-thread
+    /// Guest.
+    #[must_use]
+    pub fn room_has_guests(&self, room: RoomId) -> bool {
+        self.roster(room).iter().any(|e| e.role.is_guest())
+    }
+
+    /// Whether `agent` participates in `room` strictly as a guest (`thread_guest` or
+    /// `channel_guest`).
+    #[must_use]
+    pub fn agent_is_guest_in(&self, room: RoomId, agent: &AgentId) -> bool {
+        self.roster(room)
+            .iter()
+            .any(|e| e.agent == *agent && e.role.is_guest())
+    }
+
+    /// Computes `actor`'s membership classification in `room` without issuing any DB query.
+    #[must_use]
+    pub fn actor_room_membership(
+        &self,
+        room: RoomId,
+        actor: &AgentId,
+    ) -> opensecond_core::memory::recall::ActorRoomMembership {
+        use opensecond_core::memory::recall::ActorRoomMembership;
+
+        let Some(meta) = self.metas.get(&room) else {
+            return ActorRoomMembership::NotMember;
+        };
+        let roster = self.roster(room);
+        if let Some(entry) = roster.into_iter().find(|e| e.agent == *actor) {
+            return if entry.role.is_guest() {
+                ActorRoomMembership::Guest {
+                    agent_id: actor.clone(),
+                    room,
+                    share_past_messages: entry.share_past_messages,
+                    history_cutoff_message_id: entry.history_cutoff_message_id,
+                    joined_at: entry.added_at,
+                }
+            } else {
+                ActorRoomMembership::Member {
+                    agent_id: actor.clone(),
+                    room,
+                    room_space: meta.space,
+                    share_past_messages: entry.share_past_messages,
+                    history_cutoff_message_id: entry.history_cutoff_message_id,
+                    joined_at: entry.added_at,
+                }
+            };
+        }
+        if actor.is_main()
+            && self.stored.get(&room).is_none_or(Vec::is_empty)
+            && self.dm_agent(room).is_none()
+        {
+            return ActorRoomMembership::OwnerSpace { space: meta.space };
+        }
+        ActorRoomMembership::NotMember
+    }
+
+    /// Computes the fail-closed [`ReadableScope`](opensecond_core::memory::recall::ReadableScope)
+    /// for `actor` in `room` without issuing any DB query.
+    #[must_use]
+    pub fn readable_scope(
+        &self,
+        room: RoomId,
+        actor: &AgentId,
+    ) -> opensecond_core::memory::recall::ReadableScope {
+        opensecond_core::memory::recall::compute_readable_scope(
+            &self.actor_room_membership(room, actor),
+        )
+    }
+
+    /// Whether `agent` in `room` may access host-Space memory (fail-closed if audience cannot be
+    /// built).
+    #[must_use]
+    pub fn agent_space_memory_allowed(&self, room: RoomId, agent: &AgentId) -> bool {
+        self.audience()
+            .is_some_and(|audience| audience.agent_can_access_space_memory(room, agent))
+    }
+
     /// The external connections of `room`.
     pub fn external_of(&self, room: RoomId) -> impl Iterator<Item = &ExternalConnection> {
         self.external.iter().filter(move |c| c.scope == room)
@@ -232,40 +311,7 @@ impl ScopeService {
         room: RoomId,
         actor: &AgentId,
     ) -> Result<opensecond_core::memory::recall::ActorRoomMembership, DbError> {
-        use opensecond_core::memory::recall::ActorRoomMembership;
-
-        let snapshot = self.snapshot().await?;
-        let Some(meta) = snapshot.metas.get(&room) else {
-            return Ok(ActorRoomMembership::NotMember);
-        };
-        let roster = snapshot.roster(room);
-        if let Some(entry) = roster.into_iter().find(|e| e.agent == *actor) {
-            return Ok(if entry.role.is_guest() {
-                ActorRoomMembership::Guest {
-                    agent_id: actor.clone(),
-                    room,
-                    share_past_messages: entry.share_past_messages,
-                    history_cutoff_message_id: entry.history_cutoff_message_id,
-                    joined_at: entry.added_at,
-                }
-            } else {
-                ActorRoomMembership::Member {
-                    agent_id: actor.clone(),
-                    room,
-                    room_space: meta.space,
-                    share_past_messages: entry.share_past_messages,
-                    history_cutoff_message_id: entry.history_cutoff_message_id,
-                    joined_at: entry.added_at,
-                }
-            });
-        }
-        if actor.is_main()
-            && snapshot.stored.get(&room).is_none_or(Vec::is_empty)
-            && snapshot.dm_agent(room).is_none()
-        {
-            return Ok(ActorRoomMembership::OwnerSpace { space: meta.space });
-        }
-        Ok(ActorRoomMembership::NotMember)
+        Ok(self.snapshot().await?.actor_room_membership(room, actor))
     }
 
     /// Computes the mandatory fail-closed [`ReadableScope`](opensecond_core::memory::recall::ReadableScope)
@@ -279,9 +325,7 @@ impl ScopeService {
         room: RoomId,
         actor: &AgentId,
     ) -> Result<opensecond_core::memory::recall::ReadableScope, DbError> {
-        Ok(opensecond_core::memory::recall::compute_readable_scope(
-            &self.actor_room_membership(room, actor).await?,
-        ))
+        Ok(self.snapshot().await?.readable_scope(room, actor))
     }
 
     /// Whether `room`'s effective roster currently includes any cross-Space or bounded-thread
@@ -291,12 +335,7 @@ impl ScopeService {
     ///
     /// [`DbError`].
     pub async fn room_has_guests(&self, room: RoomId) -> Result<bool, DbError> {
-        Ok(self
-            .snapshot()
-            .await?
-            .roster(room)
-            .iter()
-            .any(|e| e.role.is_guest()))
+        Ok(self.snapshot().await?.room_has_guests(room))
     }
 
     /// Whether `agent` participates in `room` strictly as a guest (`thread_guest` or
@@ -337,8 +376,7 @@ impl ScopeService {
         Ok(self
             .snapshot()
             .await?
-            .audience()
-            .is_some_and(|audience| audience.agent_can_access_space_memory(room, agent)))
+            .agent_space_memory_allowed(room, agent))
     }
 
     /// History-sharing policy for `agent` in `room`: `(share_past_messages, cutoff_message_id)`.

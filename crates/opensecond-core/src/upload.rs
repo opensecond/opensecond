@@ -57,6 +57,58 @@ pub const HTML: &str = "text/html; charset=utf-8";
 /// The content type of a file whose extension isn't known.
 pub const UNKNOWN_TYPE: &str = "application/octet-stream";
 
+/// Minimum width (in pixels) accepted for resized image thumbnails.
+pub const THUMBNAIL_MIN_WIDTH: u32 = 64;
+
+/// Maximum width (in pixels) accepted for resized image thumbnails.
+pub const THUMBNAIL_MAX_WIDTH: u32 = 1600;
+
+/// Soft disk budget for cached image thumbnails (128 MiB).
+pub const THUMBNAIL_CACHE_MAX_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Soft file count limit for cached image thumbnails.
+pub const THUMBNAIL_CACHE_MAX_FILES: usize = 2048;
+
+/// Clamps a requested thumbnail width into `[THUMBNAIL_MIN_WIDTH, THUMBNAIL_MAX_WIDTH]`.
+#[must_use]
+pub const fn clamp_thumbnail_width(requested: u32) -> u32 {
+    if requested < THUMBNAIL_MIN_WIDTH {
+        THUMBNAIL_MIN_WIDTH
+    } else if requested > THUMBNAIL_MAX_WIDTH {
+        THUMBNAIL_MAX_WIDTH
+    } else {
+        requested
+    }
+}
+
+/// Whether `content_type` is an image format supported for server-side thumbnail resizing.
+#[must_use]
+pub fn is_resizable_image_content_type(content_type: &str) -> bool {
+    matches!(
+        content_type,
+        "image/jpeg" | "image/png" | "image/webp" | "image/gif"
+    )
+}
+
+/// Computes target `(width, height)` for a downscaled thumbnail preserving aspect ratio.
+///
+/// Returns `None` when either original dimension is zero or the image is already at or narrower
+/// than `target_width` (never upscales).
+#[must_use]
+pub fn thumbnail_dimensions(
+    orig_width: u32,
+    orig_height: u32,
+    target_width: u32,
+) -> Option<(u32, u32)> {
+    if orig_width == 0 || orig_height == 0 || target_width == 0 || orig_width <= target_width {
+        return None;
+    }
+    let numerator = u128::from(orig_height) * u128::from(target_width) + u128::from(orig_width) / 2;
+    let scaled = numerator / u128::from(orig_width);
+    let height = u32::try_from(scaled.max(1)).unwrap_or(u32::MAX);
+    Some((target_width, height))
+}
+
 /// The `Content-Security-Policy` an HTML file is served with: an origin of its own (no cookies or
 /// storage of the server's), its inline styles and scripts, pictures, and no requests, forms,
 /// frames or framing. A page that could reach the server from the person's device would be let in
@@ -424,5 +476,31 @@ mod tests {
         ] {
             assert_eq!(ByteRange::of(Some(whole), 10), ByteRange::Whole, "{whole}");
         }
+    }
+
+    #[test]
+    fn thumbnail_policy_clamps_preserves_aspect_and_never_upscales() {
+        assert_eq!(clamp_thumbnail_width(0), THUMBNAIL_MIN_WIDTH);
+        assert_eq!(clamp_thumbnail_width(16), THUMBNAIL_MIN_WIDTH);
+        assert_eq!(clamp_thumbnail_width(64), 64);
+        assert_eq!(clamp_thumbnail_width(400), 400);
+        assert_eq!(clamp_thumbnail_width(1600), 1600);
+        assert_eq!(clamp_thumbnail_width(5000), THUMBNAIL_MAX_WIDTH);
+
+        assert!(is_resizable_image_content_type("image/jpeg"));
+        assert!(is_resizable_image_content_type("image/png"));
+        assert!(is_resizable_image_content_type("image/webp"));
+        assert!(is_resizable_image_content_type("image/gif"));
+        assert!(!is_resizable_image_content_type("image/heic"));
+        assert!(!is_resizable_image_content_type("application/pdf"));
+
+        assert_eq!(thumbnail_dimensions(0, 100, 64), None);
+        assert_eq!(thumbnail_dimensions(100, 0, 64), None);
+        assert_eq!(thumbnail_dimensions(100, 100, 0), None);
+        assert_eq!(thumbnail_dimensions(400, 300, 400), None);
+        assert_eq!(thumbnail_dimensions(200, 100, 400), None);
+        assert_eq!(thumbnail_dimensions(1600, 900, 400), Some((400, 225)));
+        assert_eq!(thumbnail_dimensions(1000, 1, 100), Some((100, 1)));
+        assert_eq!(thumbnail_dimensions(1000, 667, 300), Some((300, 200)));
     }
 }

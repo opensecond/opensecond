@@ -39,6 +39,16 @@ struct Pending {
     acted: bool,
 }
 
+/// Slot holding either a completed synchronous assessment or a background shadow task.
+#[derive(Debug)]
+enum PendingSlot {
+    Ready(Pending),
+    InFlight {
+        message_id: MessageId,
+        handle: tokio::task::JoinHandle<Pending>,
+    },
+}
+
 /// Why a route failed.
 #[derive(Debug)]
 pub enum CompactOpError {
@@ -122,7 +132,7 @@ struct Inner {
     context: OnceLock<PluginContext>,
     clock: OnceLock<Arc<dyn Clock>>,
     settings: RwLock<CompactSettings>,
-    pending: Mutex<HashMap<RoomId, Pending>>,
+    pending: Mutex<HashMap<RoomId, PendingSlot>>,
     pruned_at: Mutex<i64>,
 }
 
@@ -280,6 +290,10 @@ impl CompactService {
 
     /// Scores the turn about to start and, when `active` and net saving is positive for a cold
     /// reset, compiles an anti-drift checkpoint and requests a fresh session.
+    ///
+    /// In `shadow` mode, scoring runs asynchronously off the synchronous turn-start critical path
+    /// and returns [`SessionCompactAction::Keep`] immediately; [`Self::after_turn`] awaits the
+    /// spawned task so shadow receipts are still recorded deterministically.
     pub(crate) async fn before_turn_compact(
         &self,
         input: &TurnContextInput,
@@ -292,6 +306,17 @@ impl CompactService {
         }
         let settings = self.settings();
         if settings.mode == CompactMode::Off {
+            return Ok(SessionCompactAction::Keep);
+        }
+        if settings.mode == CompactMode::Shadow {
+            let service = self.clone();
+            let room = input.room;
+            let message_id = input.message_id;
+            let handle =
+                tokio::spawn(
+                    async move { service.score_shadow_turn(room, message_id, settings).await },
+                );
+            self.replace_pending(room, PendingSlot::InFlight { message_id, handle });
             return Ok(SessionCompactAction::Keep);
         }
         let store = self.store()?;
@@ -352,6 +377,99 @@ impl CompactService {
         Ok(SessionCompactAction::Keep)
     }
 
+    async fn score_shadow_turn(
+        &self,
+        room: RoomId,
+        message_id: MessageId,
+        settings: CompactSettings,
+    ) -> Pending {
+        let Ok(store) = self.store() else {
+            return Pending {
+                message_id,
+                assessment: None,
+                acted: false,
+            };
+        };
+        let session = match store.latest_session(room).await {
+            Ok(session) => session,
+            Err(err) => {
+                tracing::warn!(%room, %err, "compact shadow failed reading latest session");
+                return Pending {
+                    message_id,
+                    assessment: None,
+                    acted: false,
+                };
+            }
+        };
+        let Some(last) = session.last() else {
+            return Pending {
+                message_id,
+                assessment: None,
+                acted: false,
+            };
+        };
+        let transcript = self.recent_transcript(room).await;
+        let now = self.now_secs();
+        let lengths = match store
+            .session_lengths(
+                room,
+                now - SESSION_LENGTH_DAYS * DAY_SECS,
+                last.session_id.as_deref(),
+            )
+            .await
+        {
+            Ok(lengths) => lengths,
+            Err(err) => {
+                tracing::warn!(%room, %err, "compact shadow failed reading session lengths");
+                return Pending {
+                    message_id,
+                    assessment: None,
+                    acted: false,
+                };
+            }
+        };
+        let base = match store.base_tokens(room).await {
+            Ok(base) => base.unwrap_or(DEFAULT_BASE_TOKENS),
+            Err(err) => {
+                tracing::warn!(%room, %err, "compact shadow failed reading base tokens");
+                DEFAULT_BASE_TOKENS
+            }
+        };
+        let ledger: Vec<_> = session.iter().map(TurnRecord::ledger).collect();
+        let assess_input = AssessInput {
+            room,
+            session_id: last.session_id.as_deref(),
+            ledger: &ledger,
+            transcript: &transcript,
+            now_secs: now,
+            model: last.model.as_deref(),
+            base_tokens: base,
+            remaining_turns: remaining_turns(
+                &lengths,
+                last.turn_index.saturating_add(1),
+                settings.default_remaining_turns,
+            ),
+            settings: &settings,
+        };
+        Pending {
+            message_id,
+            assessment: assess(&assess_input),
+            acted: false,
+        }
+    }
+
+    fn replace_pending(&self, room: RoomId, slot: PendingSlot) {
+        let prev = self
+            .inner
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(room, slot);
+        if let Some(PendingSlot::InFlight { handle, .. }) = prev {
+            handle.abort();
+        }
+    }
+
     fn record_pending(
         &self,
         room: RoomId,
@@ -359,18 +477,14 @@ impl CompactService {
         assessment: Option<Assessment>,
         acted: bool,
     ) {
-        self.inner
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                room,
-                Pending {
-                    message_id,
-                    assessment,
-                    acted,
-                },
-            );
+        self.replace_pending(
+            room,
+            PendingSlot::Ready(Pending {
+                message_id,
+                assessment,
+                acted,
+            }),
+        );
     }
 
     /// Keeps the finished turn, with its receipt when its start was scored.
@@ -379,13 +493,25 @@ impl CompactService {
         if settings.mode == CompactMode::Off {
             return Ok(());
         }
-        let pending = self
+        let slot = self
             .inner
             .pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&event.room)
-            .filter(|p| p.message_id == event.prompt_message_id);
+            .remove(&event.room);
+        let pending = match slot {
+            Some(PendingSlot::Ready(p)) if p.message_id == event.prompt_message_id => Some(p),
+            Some(PendingSlot::InFlight { message_id, handle })
+                if message_id == event.prompt_message_id =>
+            {
+                handle.await.ok()
+            }
+            Some(PendingSlot::InFlight { handle, .. }) => {
+                handle.abort();
+                None
+            }
+            _ => None,
+        };
         let Some(usage) = &event.usage else {
             return Ok(());
         };
@@ -521,4 +647,212 @@ fn set_in(
     }
     *slot = value;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use futures_util::future::BoxFuture;
+    use opensecond_core::Clock;
+    use opensecond_plugin_sdk::{
+        PluginContext, PluginError, PluginStorageBackend, PluginStoreHandle, SqlParam, SqlRow,
+        TurnMessageSummary, TurnOutcome, TurnReader,
+    };
+    use serde_json::Value;
+
+    use super::*;
+
+    #[derive(Debug)]
+    struct FixedClock(jiff::Timestamp);
+
+    impl Clock for FixedClock {
+        fn now(&self) -> jiff::Timestamp {
+            self.0
+        }
+    }
+
+    #[derive(Debug)]
+    struct SlowReader;
+
+    impl TurnReader for SlowReader {
+        fn recent_messages(
+            &self,
+            _room: RoomId,
+            _limit: usize,
+        ) -> BoxFuture<'_, Result<Vec<TurnMessageSummary>, PluginError>> {
+            Box::pin(async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                Ok(Vec::new())
+            })
+        }
+    }
+
+    #[derive(Clone, Debug, Default)]
+    struct MockStorage {
+        inserts: Arc<Mutex<Vec<Vec<SqlParam>>>>,
+    }
+
+    impl PluginStorageBackend for MockStorage {
+        fn plugin_id(&self) -> &'static str {
+            "compact"
+        }
+
+        fn table_prefix(&self) -> &'static str {
+            "plugin_compact_"
+        }
+
+        fn execute<'a>(
+            &'a self,
+            sql: &'a str,
+            params: Vec<SqlParam>,
+        ) -> BoxFuture<'a, Result<u64, PluginError>> {
+            let inserts = Arc::clone(&self.inserts);
+            let is_insert = sql.starts_with("INSERT INTO plugin_compact_turns");
+            Box::pin(async move {
+                if is_insert {
+                    inserts
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(params);
+                }
+                Ok(1)
+            })
+        }
+
+        fn query<'a>(
+            &'a self,
+            sql: &'a str,
+            _params: Vec<SqlParam>,
+        ) -> BoxFuture<'a, Result<Vec<SqlRow>, PluginError>> {
+            let want_turns = sql.contains("ORDER BY id DESC");
+            Box::pin(async move {
+                if !want_turns {
+                    return Ok(Vec::new());
+                }
+                let mut row = SqlRow::new();
+                row.insert("id".to_owned(), serde_json::json!(1));
+                row.insert("room_id".to_owned(), serde_json::json!(1));
+                row.insert(
+                    "session_id".to_owned(),
+                    serde_json::json!("sess-shadow-async"),
+                );
+                row.insert("turn_index".to_owned(), serde_json::json!(1));
+                row.insert("message_id".to_owned(), serde_json::json!(1));
+                row.insert("at_secs".to_owned(), serde_json::json!(1_769_999_900));
+                row.insert("mode".to_owned(), serde_json::json!("shadow"));
+                row.insert("model".to_owned(), serde_json::json!("claude-opus-5-5"));
+                row.insert("input_tokens".to_owned(), serde_json::json!(100));
+                row.insert("cache_read_tokens".to_owned(), serde_json::json!(10_000));
+                row.insert("cache_write_tokens".to_owned(), serde_json::json!(1_000));
+                row.insert("cache_write_1h_tokens".to_owned(), serde_json::json!(0));
+                row.insert("output_tokens".to_owned(), serde_json::json!(200));
+                row.insert("api_calls".to_owned(), serde_json::json!(1));
+                row.insert("context_tokens".to_owned(), serde_json::json!(12_000));
+                row.insert("tool_outputs_json".to_owned(), serde_json::json!("[]"));
+                row.insert("compacted".to_owned(), serde_json::json!(0));
+                row.insert("fresh_session".to_owned(), serde_json::json!(1));
+                row.insert("decision".to_owned(), Value::Null);
+                row.insert("action".to_owned(), Value::Null);
+                row.insert("net_saving_usd".to_owned(), Value::Null);
+                row.insert("tokens_saved_per_turn".to_owned(), Value::Null);
+                row.insert("receipt_json".to_owned(), Value::Null);
+                Ok(vec![row])
+            })
+        }
+
+        fn get_setting<'a>(
+            &'a self,
+            _key: &'a str,
+        ) -> BoxFuture<'a, Result<Option<Value>, PluginError>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn set_setting<'a>(
+            &'a self,
+            _key: &'a str,
+            _value: Value,
+        ) -> BoxFuture<'a, Result<(), PluginError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn delete_setting<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<(), PluginError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn shadow_before_turn_returns_immediately_without_waiting_on_reader() {
+        let storage = MockStorage::default();
+        let clock: Arc<dyn Clock> = Arc::new(FixedClock(
+            jiff::Timestamp::from_second(1_770_000_000).unwrap(),
+        ));
+        let ctx = PluginContext::builder(crate::COMPACT_MANIFEST)
+            .with_clock(clock)
+            .with_plugin_store(PluginStoreHandle::new(Arc::new(storage.clone())))
+            .with_turn_reader(Arc::new(SlowReader))
+            .build();
+        let service = CompactService::default();
+        service.init(&ctx).await.unwrap();
+        assert_eq!(service.settings().mode, CompactMode::Shadow);
+
+        let input = TurnContextInput {
+            room: RoomId::MAIN,
+            message_id: MessageId::new(2),
+            prompt_preview: "hello".to_owned(),
+            active_task_id: None,
+            project: None,
+            remaining_token_budget: 2_000,
+            actor_agent_id: None,
+            readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+            has_guests_in_room: false,
+        };
+        let started = Instant::now();
+        let action = service.before_turn_compact(&input).await.unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(action, SessionCompactAction::Keep);
+        assert!(
+            elapsed < Duration::from_millis(50),
+            "shadow before_turn_compact blocked for {elapsed:?}"
+        );
+
+        let usage = opensecond_core::room_context::TurnUsage {
+            room: RoomId::MAIN,
+            session_id: Some("sess-shadow-async".to_owned()),
+            at: jiff::Timestamp::from_second(1_770_000_001).unwrap(),
+            input_tokens: 100,
+            cache_read_tokens: 10_000,
+            cache_write_tokens: 1_000,
+            cache_write_1h_tokens: 0,
+            output_tokens: 200,
+            api_calls: 1,
+            context_tokens: 12_000,
+            model: Some("claude-opus-5-5".to_owned()),
+            compacted: false,
+            fresh_session: false,
+            tool_outputs: Vec::new(),
+        };
+        let completed = TurnCompletedEvent {
+            room: RoomId::MAIN,
+            prompt_message_id: MessageId::new(2),
+            reply_message_id: Some(MessageId::new(3)),
+            outcome: TurnOutcome::Replied,
+            reply_preview: Some("ok".to_owned()),
+            tool_count: 0,
+            completed_at: jiff::Timestamp::from_second(1_770_000_001).unwrap(),
+            usage: Some(usage),
+            author_is_guest: false,
+        };
+        service.after_turn(&completed).await.unwrap();
+        let inserts = storage.inserts.lock().unwrap();
+        assert_eq!(inserts.len(), 1);
+        assert!(
+            matches!(inserts[0].last(), Some(SqlParam::Text(_))),
+            "expected non-null receipt_json from awaited shadow task: {:?}",
+            inserts[0].last()
+        );
+    }
 }

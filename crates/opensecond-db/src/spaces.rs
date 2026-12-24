@@ -73,11 +73,12 @@ impl From<sea_orm::DbErr> for SpaceRemoval {
 #[derive(Clone, Debug)]
 pub struct SpaceStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl SpaceStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Every Space, oldest first (the Personal Space is first).
@@ -88,7 +89,7 @@ impl SpaceStore {
     pub async fn list(&self) -> Result<Vec<Space>, DbError> {
         space::Entity::find()
             .order_by_asc(space::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)
@@ -102,7 +103,7 @@ impl SpaceStore {
     /// [`DbError::Query`], [`DbError::CorruptValue`] or [`DbError::InstantOutOfRange`].
     pub async fn get(&self, id: SpaceId) -> Result<Option<Space>, DbError> {
         space::Entity::find_by_id(id.get())
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
             .map(from_row)
             .transpose()

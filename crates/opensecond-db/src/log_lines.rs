@@ -15,11 +15,12 @@ use crate::time::{instant, millis};
 #[derive(Clone, Debug)]
 pub struct LogStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl LogStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Writes `text` as done at `at`.
@@ -47,7 +48,7 @@ impl LogStore {
         log_line::Entity::find()
             .order_by_desc(log_line::Column::Id)
             .limit(limit)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)

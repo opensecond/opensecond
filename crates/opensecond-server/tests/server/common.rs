@@ -9,7 +9,7 @@
 )]
 
 use std::collections::{BTreeSet, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::Router;
@@ -145,6 +145,37 @@ impl Thumbnailer for FakeThumbs {
 pub(crate) const PRIVATE_FILES: [&str; 3] =
     ["runner-tokens", "coding-app-tokens", "mac-helper-token"];
 
+/// Closes a `TestApp`'s SQLite connection pools on drop so tests running under low file-descriptor
+/// limits (`ulimit -n 1024`) do not accumulate open WAL connections across `AppState` cycles.
+struct CloseDbOnDrop(Option<Database>);
+
+impl Drop for CloseDbOnDrop {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "best-effort SQLite pool shutdown during TestApp drop"
+    )]
+    fn drop(&mut self) {
+        static CLEANUP_RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+        let Some(db) = self.0.take() else {
+            return;
+        };
+        let rt = CLEANUP_RT.get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("test-db-close")
+                .enable_all()
+                .build()
+                .expect("test cleanup runtime builds")
+        });
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        rt.spawn(async move {
+            let _ = db.close().await;
+            let _ = tx.send(());
+        });
+        let _ = rx.recv_timeout(Duration::from_secs(2));
+    }
+}
+
 /// The app over a fresh database in its own directory, deleted when this is dropped. Its home
 /// (where a task's files may come from, and files sent to a runner) is `home` in that
 /// directory, its thumbnails are [`FakeThumbs`]' and the tasks' workers [`FakeTaskWorkers`]'.
@@ -176,6 +207,8 @@ pub(crate) struct TestApp {
     pub(crate) dark_cloud: Arc<FakeModel>,
     /// The off-the-record room's local model, tried first.
     pub(crate) dark_local: Arc<FakeModel>,
+    /// Closes the SQLite pools before `folder` deletes the database directory.
+    _close_db: CloseDbOnDrop,
     /// The directory itself, deleted with the app.
     folder: TempDir,
 }
@@ -365,6 +398,7 @@ impl TestApp {
             desk,
             dark_cloud,
             dark_local,
+            _close_db: CloseDbOnDrop(Some(db)),
             folder: dir,
         }
     }

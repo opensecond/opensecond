@@ -26,12 +26,16 @@ pub struct StoredSample {
 /// Keeps the runner machines' samples and points.
 #[derive(Clone, Debug)]
 pub struct MachineStore {
-    conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
+    write_conn: DatabaseConnection,
 }
 
 impl MachineStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(read_conn: DatabaseConnection, write_conn: DatabaseConnection) -> Self {
+        Self {
+            read_conn,
+            write_conn,
+        }
     }
 
     /// Every machine's latest sample.
@@ -42,7 +46,7 @@ impl MachineStore {
     pub async fn latest(&self) -> Result<Vec<StoredSample>, DbError> {
         machine_latest::Entity::find()
             .order_by_asc(machine_latest::Column::Machine)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(|row| {
@@ -69,7 +73,7 @@ impl MachineStore {
         fold: impl FnOnce(Option<&str>) -> String + Send,
         prune_before: Option<i64>,
     ) -> Result<(), DbError> {
-        let txn = begin_write(&self.conn).await?;
+        let txn = begin_write(&self.write_conn).await?;
         machine_latest::Entity::insert(machine_latest::ActiveModel {
             machine: Set(sample.machine.clone()),
             at: Set(millis(sample.at)),
@@ -122,7 +126,7 @@ impl MachineStore {
             .filter(machine_point::Column::Machine.eq(machine))
             .filter(machine_point::Column::Bucket.gte(from))
             .order_by_asc(machine_point::Column::Bucket)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(|row| row.data)

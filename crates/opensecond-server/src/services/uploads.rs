@@ -31,6 +31,12 @@ use crate::services::private::PrivatePaths;
 /// The folder of the chat's files, beside the database file.
 pub const FOLDER: &str = "uploads";
 
+/// Bounded cache folder inside uploads holding resized image thumbnails.
+const THUMBNAILS_DIR: &str = ".thumbnails";
+
+/// JPEG quality used when encoding opaque resized thumbnails.
+const THUMBNAIL_JPEG_QUALITY: u8 = 82;
+
 /// The longest wait for the next part of an upload's body: an upload has no overall time
 /// limit (a phone video takes minutes), but one that stops arriving is given up.
 pub const IDLE: Duration = Duration::from_secs(60);
@@ -443,9 +449,83 @@ impl UploadService {
     ///
     /// The I/O error when the file is there but can't be opened.
     pub async fn open(&self, stored_name: &str) -> io::Result<Option<Served>> {
+        let Some((path, meta)) = self.resolve_existing_file(stored_name).await else {
+            return Ok(None);
+        };
+        let file = tokio::fs::File::open(&path).await?;
+        Ok(Some(Served {
+            file,
+            size: meta.len(),
+            content_type: upload::content_type(stored_name).unwrap_or(UNKNOWN_TYPE),
+        }))
+    }
+
+    /// Returns a resized thumbnail for `stored_name` clamped to
+    /// [`upload::THUMBNAIL_MIN_WIDTH`]..=[`upload::THUMBNAIL_MAX_WIDTH`], cached inside
+    /// `<uploads>/.thumbnails/`. Non-images, SVGs, images already smaller than the target width,
+    /// and decode failures fall back transparently to the original file.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error when the original or cached thumbnail file cannot be opened.
+    pub async fn open_thumbnail(
+        &self,
+        stored_name: &str,
+        requested_width: u32,
+    ) -> io::Result<Option<Served>> {
+        let Some((src_path, meta)) = self.resolve_existing_file(stored_name).await else {
+            return Ok(None);
+        };
+        let orig_ct = upload::content_type(stored_name).unwrap_or(UNKNOWN_TYPE);
+        if !upload::is_resizable_image_content_type(orig_ct) {
+            return self.open_path(&src_path, meta.len(), orig_ct).await;
+        }
+        let target_w = upload::clamp_thumbnail_width(requested_width);
+        let mtime_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0_u128, |d| d.as_millis());
+        let hash = opensecond_db::prefix_sha256(&format!(
+            "{stored_name}:{}:{mtime_ms}:w{target_w}",
+            meta.len()
+        ));
+        let key = &hash[..16];
+        let cache_dir = self.inner.dir.join(THUMBNAILS_DIR);
+        let jpg_path = cache_dir.join(format!("{key}.jpg"));
+        let webp_path = cache_dir.join(format!("{key}.webp"));
+        for (candidate, ct) in [(&jpg_path, "image/jpeg"), (&webp_path, "image/webp")] {
+            if let Ok(cached_meta) = tokio::fs::symlink_metadata(candidate).await
+                && cached_meta.is_file()
+            {
+                return self.open_path(candidate, cached_meta.len(), ct).await;
+            }
+        }
+        let src_for_job = src_path.clone();
+        let cache_dir_for_job = cache_dir.clone();
+        let key_owned = key.to_owned();
+        let built = tokio::task::spawn_blocking(move || {
+            build_thumbnail_file(&src_for_job, &cache_dir_for_job, &key_owned, target_w)
+        })
+        .await
+        .map_err(|err| io::Error::other(format!("thumbnail worker failed: {err}")))?;
+        match built {
+            Ok(Some((path, size, ct))) => self.open_path(&path, size, ct).await,
+            Ok(None) => self.open_path(&src_path, meta.len(), orig_ct).await,
+            Err(err) => {
+                tracing::debug!(file = stored_name, %err, "thumbnail build failed; serving original");
+                self.open_path(&src_path, meta.len(), orig_ct).await
+            }
+        }
+    }
+
+    async fn resolve_existing_file(
+        &self,
+        stored_name: &str,
+    ) -> Option<(PathBuf, std::fs::Metadata)> {
         let pulled = is_pulled_name(stored_name);
         if !is_stored_name(stored_name) && !pulled {
-            return Ok(None);
+            return None;
         }
         let path = self.inner.dir.join(stored_name);
         // A brought file's folder is a real folder in the uploads folder, never a link out.
@@ -454,19 +534,25 @@ impl UploadService {
                 .await
                 .is_ok_and(|meta| meta.is_dir())
         {
-            return Ok(None);
+            return None;
         }
         let Ok(meta) = tokio::fs::symlink_metadata(&path).await else {
-            return Ok(None);
+            return None;
         };
-        if !meta.is_file() {
-            return Ok(None);
-        }
-        let file = tokio::fs::File::open(&path).await?;
+        meta.is_file().then_some((path, meta))
+    }
+
+    async fn open_path(
+        &self,
+        path: &Path,
+        size: u64,
+        content_type: &'static str,
+    ) -> io::Result<Option<Served>> {
+        let file = tokio::fs::File::open(path).await?;
         Ok(Some(Served {
             file,
-            size: meta.len(),
-            content_type: upload::content_type(stored_name).unwrap_or(UNKNOWN_TYPE),
+            size,
+            content_type,
         }))
     }
 
@@ -577,5 +663,103 @@ async fn remove(path: &Path) {
         && error.kind() != io::ErrorKind::NotFound
     {
         tracing::warn!(path = %path.display(), %error, "could not remove a part of a file");
+    }
+}
+
+fn build_thumbnail_file(
+    src_path: &Path,
+    cache_dir: &Path,
+    key: &str,
+    target_w: u32,
+) -> io::Result<Option<(PathBuf, u64, &'static str)>> {
+    let reader = image::ImageReader::open(src_path)?.with_guessed_format()?;
+    let Ok(img) = reader.decode() else {
+        return Ok(None);
+    };
+    let Some((new_w, new_h)) = upload::thumbnail_dimensions(img.width(), img.height(), target_w)
+    else {
+        return Ok(None);
+    };
+    let resized = img.resize_exact(new_w, new_h, image::imageops::FilterType::Triangle);
+    let mut encoded = Vec::new();
+    let (ext, content_type) = if resized.color().has_alpha() {
+        let mut cursor = io::Cursor::new(&mut encoded);
+        resized
+            .write_to(&mut cursor, image::ImageFormat::WebP)
+            .map_err(|err| io::Error::other(err.to_string()))?;
+        ("webp", "image/webp")
+    } else {
+        let rgb = resized.to_rgb8();
+        let mut jpeg_enc = image::codecs::jpeg::JpegEncoder::new_with_quality(
+            &mut encoded,
+            THUMBNAIL_JPEG_QUALITY,
+        );
+        jpeg_enc
+            .encode(rgb.as_raw(), new_w, new_h, image::ExtendedColorType::Rgb8)
+            .map_err(|err| io::Error::other(err.to_string()))?;
+        ("jpg", "image/jpeg")
+    };
+    std::fs::create_dir_all(cache_dir)?;
+    let final_path = cache_dir.join(format!("{key}.{ext}"));
+    let tmp_name = format!(
+        ".{key}.{}.{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0_u128, |d| d.as_nanos())
+    );
+    let tmp_path = cache_dir.join(tmp_name);
+    std::fs::write(&tmp_path, &encoded)?;
+    if let Err(err) = std::fs::rename(&tmp_path, &final_path) {
+        drop(std::fs::remove_file(&tmp_path));
+        return Err(err);
+    }
+    prune_thumbnail_cache(cache_dir);
+    let size = u64::try_from(encoded.len()).unwrap_or(0);
+    Ok(Some((final_path, size, content_type)))
+}
+
+fn prune_thumbnail_cache(cache_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        let len = meta.len();
+        total_bytes = total_bytes.saturating_add(len);
+        files.push((modified, len, path));
+    }
+    if files.len() <= upload::THUMBNAIL_CACHE_MAX_FILES
+        && total_bytes <= upload::THUMBNAIL_CACHE_MAX_BYTES
+    {
+        return;
+    }
+    files.sort_by_key(|(modified, _, _)| *modified);
+    let mut count = files.len();
+    for (_, len, path) in files {
+        if count <= upload::THUMBNAIL_CACHE_MAX_FILES
+            && total_bytes <= upload::THUMBNAIL_CACHE_MAX_BYTES
+        {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            count = count.saturating_sub(1);
+            total_bytes = total_bytes.saturating_sub(len);
+        }
     }
 }

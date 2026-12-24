@@ -106,11 +106,12 @@ pub struct DecisionMade<'a> {
 #[derive(Clone, Debug)]
 pub struct ApprovalStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl ApprovalStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Makes the request `new` at `now`, or finds the one still pending (and unexpired) with
@@ -239,7 +240,7 @@ impl ApprovalStore {
     ///
     /// [`DbError`], [`DbError::CorruptValue`] or [`DbError::CorruptHash`] for a corrupt row.
     pub async fn get(&self, id: ApprovalId) -> Result<Option<ApprovalRequest>, DbError> {
-        rows::one(&self.conn, id.get()).await
+        rows::one(&self.read_conn, id.get()).await
     }
 
     /// The requests `filter` names, newest first.
@@ -258,9 +259,9 @@ impl ApprovalStore {
         let found = query
             .order_by_desc(approval_request::Column::Id)
             .limit(filter.limit.unwrap_or(ApprovalFilter::DEFAULT_LIMIT))
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
-        rows::requests(&self.conn, found).await
+        rows::requests(&self.read_conn, found).await
     }
 
     /// How many requests wait on an answer, per agent (agents with none left out), by agent id.
@@ -277,7 +278,7 @@ impl ApprovalStore {
             .group_by(approval_request::Column::AgentId)
             .order_by_asc(approval_request::Column::AgentId)
             .into_tuple()
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         counts
             .into_iter()
