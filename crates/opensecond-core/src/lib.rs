@@ -45,6 +45,7 @@ pub mod memory;
 pub mod message;
 pub mod messaging;
 pub mod needs_you;
+pub mod ops_report;
 pub mod pairing;
 pub mod plan;
 pub mod private_network;

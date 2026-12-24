@@ -190,6 +190,10 @@ pub struct GroupBriefConflictBody {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire row mirrors independent boolean flags on the state payload"
+)]
 pub struct RoomRow {
     /// The room.
     pub id: RoomId,
@@ -278,6 +282,9 @@ pub struct RoomRow {
     /// Optional designated group Lead agent id, when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_agent_id: Option<crate::ids::ConfiguredAgentId>,
+    /// Whether the owner can report messages in this room to the configured `#ops` channel.
+    #[serde(default, skip_serializing_if = "crate::serde_util::is_false")]
+    pub can_report: bool,
 }
 
 #[expect(
@@ -391,6 +398,7 @@ mod tests {
             group_brief_version: 0,
             group_brief_updated_by: None,
             lead_agent_id: None,
+            can_report: false,
         }
     }
 

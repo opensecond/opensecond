@@ -9,6 +9,7 @@ use crate::asks::AskResolver;
 use crate::error::PluginError;
 use crate::events::KernelEventPublisher;
 use crate::manifest::{Capability, PluginManifest};
+use crate::ops::OpsReportHost;
 use crate::readers::{
     CalendarReader, DarkStatusReader, HealthReader, MemoryReader, OnboardingHost, OutageReader,
     RoomReader, TaskReader, TurnReader, WorkspaceReadinessReader,
@@ -34,6 +35,7 @@ pub struct PluginContext {
     outage_reader: Option<Arc<dyn OutageReader>>,
     workspace_readiness_reader: Option<Arc<dyn WorkspaceReadinessReader>>,
     onboarding_host: Option<Arc<dyn OnboardingHost>>,
+    ops_host: Option<Arc<dyn OpsReportHost>>,
     ask_resolver: Option<Arc<dyn AskResolver>>,
     plugin_store: Option<PluginStoreHandle>,
     event_publisher: Option<KernelEventPublisher>,
@@ -202,6 +204,42 @@ impl PluginContext {
         })
     }
 
+    /// Returns the Ops incident reporting host bridge when [`Capability::ReportIncidents`] is
+    /// declared.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::CapabilityDenied`] or [`PluginError::Internal`].
+    pub fn ops_host(&self) -> Result<&dyn OpsReportHost, PluginError> {
+        if !self.manifest.has_capability(Capability::ReportIncidents) {
+            return Err(PluginError::CapabilityDenied {
+                plugin_id: self.manifest.id.to_string(),
+                capability: Capability::ReportIncidents,
+            });
+        }
+        self.ops_host
+            .as_deref()
+            .ok_or_else(|| PluginError::Internal("ops host not configured by kernel".to_owned()))
+    }
+
+    /// Shared handle to the Ops incident reporting host bridge when
+    /// [`Capability::ReportIncidents`] is declared.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::CapabilityDenied`] or [`PluginError::Internal`].
+    pub fn ops_host_arc(&self) -> Result<Arc<dyn OpsReportHost>, PluginError> {
+        if !self.manifest.has_capability(Capability::ReportIncidents) {
+            return Err(PluginError::CapabilityDenied {
+                plugin_id: self.manifest.id.to_string(),
+                capability: Capability::ReportIncidents,
+            });
+        }
+        self.ops_host
+            .clone()
+            .ok_or_else(|| PluginError::Internal("ops host not configured by kernel".to_owned()))
+    }
+
     /// Returns the read-only memory reader when [`Capability::ReadMemory`] is declared.
     ///
     /// # Errors
@@ -325,6 +363,7 @@ pub struct PluginContextBuilder {
     outage_reader: Option<Arc<dyn OutageReader>>,
     workspace_readiness_reader: Option<Arc<dyn WorkspaceReadinessReader>>,
     onboarding_host: Option<Arc<dyn OnboardingHost>>,
+    ops_host: Option<Arc<dyn OpsReportHost>>,
     ask_resolver: Option<Arc<dyn AskResolver>>,
     plugin_store: Option<PluginStoreHandle>,
     event_publisher: Option<KernelEventPublisher>,
@@ -348,6 +387,7 @@ impl PluginContextBuilder {
             outage_reader: None,
             workspace_readiness_reader: None,
             onboarding_host: None,
+            ops_host: None,
             ask_resolver: None,
             plugin_store: None,
             event_publisher: None,
@@ -428,6 +468,15 @@ impl PluginContextBuilder {
         self
     }
 
+    /// Supplies the Ops report host bridge only if [`Capability::ReportIncidents`] is declared.
+    #[must_use]
+    pub fn with_ops_host(mut self, host: Arc<dyn OpsReportHost>) -> Self {
+        if self.manifest.has_capability(Capability::ReportIncidents) {
+            self.ops_host = Some(host);
+        }
+        self
+    }
+
     /// Supplies the memory reader only if [`Capability::ReadMemory`] is declared.
     #[must_use]
     pub fn with_memory_reader(mut self, reader: Arc<dyn MemoryReader>) -> Self {
@@ -499,6 +548,7 @@ impl PluginContextBuilder {
             outage_reader: self.outage_reader,
             workspace_readiness_reader: self.workspace_readiness_reader,
             onboarding_host: self.onboarding_host,
+            ops_host: self.ops_host,
             ask_resolver: self.ask_resolver,
             plugin_store: self.plugin_store,
             event_publisher: self.event_publisher,

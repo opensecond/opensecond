@@ -26,6 +26,23 @@ const ASKED: usize = 400;
 /// Keys per read of the import's archive.
 const KEYS: usize = 500;
 
+/// Lightweight run provenance read for incident forensics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunForensics {
+    /// Run row id.
+    pub id: RunId,
+    /// Linked task id, when present.
+    pub task: Option<TaskId>,
+    /// Machine or runner name.
+    pub machine: String,
+    /// Runner thread or session identifier.
+    pub thread: String,
+    /// Attributed agent id, when recorded.
+    pub agent_id: Option<String>,
+    /// Recorded runtime/driver kind (e.g. `coding_runner`, `guarded_worker`).
+    pub runtime_kind: String,
+}
+
 /// Reads and writes runs.
 #[derive(Clone, Debug)]
 pub struct RunStore {
@@ -35,6 +52,38 @@ pub struct RunStore {
 impl RunStore {
     pub(crate) fn new(conn: DatabaseConnection) -> Self {
         Self { conn }
+    }
+
+    /// Returns lightweight provenance for run `id`, if it exists.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn get_forensics(&self, id: RunId) -> Result<Option<RunForensics>, DbError> {
+        Ok(run::Entity::find_by_id(id.get())
+            .one(&self.conn)
+            .await?
+            .map(|row| RunForensics {
+                id: RunId::new(row.id),
+                task: row.task.map(TaskId::new),
+                machine: row.machine,
+                thread: row.thread,
+                agent_id: row.agent_id,
+                runtime_kind: row.runtime_kind,
+            }))
+    }
+
+    /// Returns run `id`, if it exists.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn get(&self, id: RunId) -> Result<Option<Run>, DbError> {
+        run::Entity::find_by_id(id.get())
+            .one(&self.conn)
+            .await?
+            .map(from_row)
+            .transpose()
     }
 
     /// Opens a run: sent now (and started now, for a worker's session).

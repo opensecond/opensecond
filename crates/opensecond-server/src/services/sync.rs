@@ -1129,6 +1129,7 @@ impl SyncService {
             spaces_raw.iter().map(|s| (s.id, s.name.clone())).collect();
         let active_agents = app.live().active_agent_ids();
 
+        let has_ops_target = crate::plugins::ops_host::has_ops_target_room(&self.db).await;
         let rooms: Vec<RoomRow> = visible_rooms
             .iter()
             .map(|r| {
@@ -1142,6 +1143,7 @@ impl SyncService {
                     last,
                     notif_map.get(&r.id),
                     stars.contains(&r.id),
+                    has_ops_target,
                 )
             })
             .collect();
@@ -1493,6 +1495,7 @@ impl SyncService {
         };
         let rooms_by_id: BTreeMap<RoomId, Room> =
             rooms_list.into_iter().map(|r| (r.id, r)).collect();
+        let has_ops_target = crate::plugins::ops_host::has_ops_target_room(&self.db).await;
         let mut rooms = Vec::new();
         for rid in room_ids {
             match rooms_by_id.get(&rid) {
@@ -1507,6 +1510,7 @@ impl SyncService {
                         last,
                         notif_map.get(&rid),
                         stars.contains(&rid),
+                        has_ops_target,
                     ));
                 }
                 None => tombstones.push(SyncTombstone {
@@ -1740,8 +1744,16 @@ impl SyncService {
             .unwrap_or_default()
             .into_iter()
             .any(|(id, _)| id == room_id);
+        let has_ops_target = crate::plugins::ops_host::has_ops_target_room(&self.db).await;
         Ok(Some((
-            build_room_row(&room, &snapshot, last.as_ref(), notif.as_ref(), starred),
+            build_room_row(
+                &room,
+                &snapshot,
+                last.as_ref(),
+                notif.as_ref(),
+                starred,
+                has_ops_target,
+            ),
             space_id,
         )))
     }
@@ -2034,6 +2046,7 @@ fn build_room_row(
     last: Option<&Message>,
     notifs: Option<&opensecond_core::room_notifications::RoomNotificationPrefs>,
     starred: bool,
+    has_ops_target: bool,
 ) -> RoomRow {
     let archived = room.is_archived() && !room.is_main();
     let meta = snapshot.metas.get(&room.id);
@@ -2107,6 +2120,7 @@ fn build_room_row(
             .lead_agent_id
             .as_ref()
             .map(|id| ConfiguredAgentId::new(id.as_str())),
+        can_report: has_ops_target && !archived,
     }
 }
 

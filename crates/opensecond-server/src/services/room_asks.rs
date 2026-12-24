@@ -153,6 +153,7 @@ mod tests {
             group_brief_version: 0,
             group_brief_updated_by: None,
             lead_agent_id: None,
+            can_report: false,
         }
     }
 

@@ -1,6 +1,7 @@
 import type { ChatMsg, ChatQuote, GroupEventBlock } from "@/api";
 import { isLegacyRecheckMessage } from "./decisionCards";
 import { getGroupEventBlock } from "./groupEvents";
+import { hasIncidentReportBlock } from "./opsBlocks";
 import { normalizeQuoteExcerpt } from "./quoteSelection";
 
 // The chat as rows: each message on its own, group event pills standalone, every run of the server's event lines folded
@@ -15,7 +16,7 @@ const gapMs = 15 * 60_000;
 
 /** Whether an event message is a structured child thread roll-up (kept standalone, never batched). */
 export function isRollup(m: ChatMsg): boolean {
-  return m.rollup != null || Boolean(m.refs?.some((r) => r.kind === "thread"));
+  return m.rollup != null || Boolean(m.refs?.some((r) => r.kind === "thread")) || hasIncidentReportBlock(m.blocks);
 }
 
 export function buildRows(chat: readonly ChatMsg[]): Row[] {

@@ -8,6 +8,7 @@ import type {
   FirstStepsBlock,
   HostingChoicesBlock,
   HowTasksWorkBlock,
+  IncidentReportBlock,
   MemoryIntroBlock,
   MessageBlock,
   OnboardingStepId,
@@ -19,6 +20,7 @@ import { Badge, Button, Icon, LogoTile, cn, useToast } from "@/design-system/ind
 import { AccountPickerCard } from "./AccountPickerCard.tsx";
 import { DecisionBlockCard } from "./DecisionBlockCard.tsx";
 import { DelegationGroupCard } from "./DelegationGroupCard.tsx";
+import { IncidentReportCard } from "./IncidentReportCard.tsx";
 import { SecondOpinionCard, type SecondOpinionBlock } from "./multiAgent/SecondOpinionBlock.tsx";
 import { markForConnector } from "@/features/connections/connectorMarks.ts";
 import { QrMatrixSvg } from "@/features/settings/QrMatrixSvg.tsx";
@@ -677,6 +679,15 @@ export function MessageBlocks({ blocks, roomId, messageText, onDecisionAnswered,
             return <DelegationGroupCard key={`${block.kind}-${idx}`} block={block.payload as DelegationGroupBlock} roomId={roomId} />;
           case "second_opinion":
             return <SecondOpinionCard key={`${block.kind}-${idx}`} block={block.payload as SecondOpinionBlock} roomId={roomId} />;
+          case "incident_report":
+            return (
+              <IncidentReportCard
+                key={`${block.kind}-${(block.payload as IncidentReportBlock).reportId}`}
+                block={block.payload as IncidentReportBlock}
+              />
+            );
+          case "ops_report_receipt":
+            return null;
           default:
             return null;
         }

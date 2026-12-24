@@ -71,6 +71,7 @@ export interface ThreadMessageRef {
 
 export interface ThreadMessageView {
   id: string;
+  messageId?: number;
   mine: boolean;
   author: string;
   authorAgentId?: string | null;

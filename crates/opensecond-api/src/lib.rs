@@ -92,6 +92,7 @@ pub mod needs_you;
 pub mod node;
 pub mod notes;
 pub mod onboarding;
+pub mod ops;
 pub mod patch;
 pub mod paths;
 pub mod plan;

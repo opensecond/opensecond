@@ -38,6 +38,8 @@ import { ThreadChip } from "./ThreadChip.tsx";
 import { openOpensecondHref, openThreadInPane } from "./sidebar/openThread.ts";
 import { canQuoteMessage, readDomMessageSelection } from "./quoteSelection.ts";
 import { messageQuotesOf } from "./quoteTargets.ts";
+import { OpsReportReceiptPill } from "./OpsReportReceiptPill.tsx";
+import { getOpsReportReceiptBlock, hasIncidentReportBlock } from "./opsBlocks.ts";
 
 const LazyMessageBlocks = lazy(() => import("./MessageBlocks.tsx").then((m) => ({ default: m.MessageBlocks })));
 
@@ -79,6 +81,10 @@ export interface MessageBubbleProps {
   isDirectDm?: boolean;
   /** True right after this reply hands off so the character settles with happy `^ ^` eyes. */
   justArrived?: boolean;
+  /** Whether the active room supports reporting messages to `#ops`. */
+  canReport?: boolean;
+  /** Opens the lazy Report to Ops confirmation sheet for this message. */
+  onReportToOps?: (message: ChatMsg) => void;
 }
 
 /** A chat turn: the assistant's 14/22 prose under a quiet mark · name · time header (with its "Worked for" recap inline), an r18 bubble for the user. */
@@ -106,6 +112,8 @@ export function MessageBubble({
   authorTitle,
   isDirectDm = false,
   justArrived = false,
+  canReport = false,
+  onReportToOps,
 }: MessageBubbleProps) {
   const store = useWorkspaceStoreApi();
   const issues = useWorkspace((s) => s.state?.issues);
@@ -338,6 +346,14 @@ export function MessageBubble({
         onSelect: () => onOpenTrace(message.id),
       });
     }
+    if (canReportMessage) {
+      entries.push({
+        id: "report-ops",
+        label: "Report to Ops",
+        icon: <Icon name="alert-circle" className="h-3.5 w-3.5" />,
+        onSelect: () => onReportToOps?.(message),
+      });
+    }
     entries.push(
       ...buildExtraMessageMenuEntries({
         message,
@@ -447,7 +463,11 @@ export function MessageBubble({
     </div>
   );
 
-  // Quiet actions (time, copy, quote): persisted turns only, revealed on hover or focus. Pin and
+  const isIncidentCard = hasIncidentReportBlock(message.blocks);
+  const opsReceipt = getOpsReportReceiptBlock(message.blocks);
+  const canReportMessage = Boolean(canReport && onReportToOps && !message.event && message.id > 0 && !isIncidentCard);
+
+  // Quiet actions (time, copy, quote, report): persisted turns only, revealed on hover or focus. Pin and
   // branch live in the context menu.
   const quietActions = (
     <div
@@ -471,6 +491,17 @@ export function MessageBubble({
         icon={<Icon name="quote" className="h-4 w-4" />}
         onClick={replyWhole}
       />
+      {canReportMessage && (
+        <IconButton
+          size="sm"
+          variant="ghost"
+          data-testid={`report-ops-btn-${message.id}`}
+          aria-label="Report to Ops"
+          tooltip="Report to Ops"
+          icon={<Icon name="alert-circle" className="h-4 w-4" />}
+          onClick={() => onReportToOps?.(message)}
+        />
+      )}
     </div>
   );
 
@@ -486,27 +517,45 @@ export function MessageBubble({
             isHighlighted && "bg-[var(--eh-selected-bg)] px-2 ring-2 ring-[var(--eh-text)]",
           )}
         >
-          <div
-            data-testid={`user-bubble-${message.id}`}
-            className="flex max-w-[500px] min-w-0 flex-col gap-2 rounded-[18px] bg-[var(--eh-bubble-mine)] px-4 py-[11px] text-[var(--eh-text)]"
-          >
-            {sharedQuoteBlock}
-            {message.text && (
-              <Markdown
-                source={message.text}
-                onOpenLink={handleLink}
-                taskRefs
-                resolveTaskTitle={resolveTaskTitle}
-                mentions={mentions}
-                renderMention={renderMention}
-                onUserBubble
-                className={CHAT_PROSE}
-              />
-            )}
-            {sharedAttachments}
-            {sharedRefs}
-            {sharedThreads}
-          </div>
+          {isIncidentCard && message.blocks?.length ? (
+            <div className="flex w-full max-w-[600px] min-w-0 flex-col gap-2">
+              <Suspense fallback={null}>
+                <LazyMessageBlocks
+                  blocks={message.blocks}
+                  roomId={roomId ?? 1}
+                  messageText={message.text}
+                  onNavigate={onNavigate}
+                  onOpenExternal={onOpenExternal}
+                />
+              </Suspense>
+              {sharedAttachments}
+              {sharedRefs}
+              {sharedThreads}
+            </div>
+          ) : (
+            <div
+              data-testid={`user-bubble-${message.id}`}
+              className="flex max-w-[500px] min-w-0 flex-col gap-2 rounded-[18px] bg-[var(--eh-bubble-mine)] px-4 py-[11px] text-[var(--eh-text)]"
+            >
+              {sharedQuoteBlock}
+              {message.text && (
+                <Markdown
+                  source={message.text}
+                  onOpenLink={handleLink}
+                  taskRefs
+                  resolveTaskTitle={resolveTaskTitle}
+                  mentions={mentions}
+                  renderMention={renderMention}
+                  onUserBubble
+                  className={CHAT_PROSE}
+                />
+              )}
+              {sharedAttachments}
+              {sharedRefs}
+              {sharedThreads}
+            </div>
+          )}
+          {opsReceipt && <OpsReportReceiptPill receipt={opsReceipt} align="end" />}
           {statusBadges}
 
           {quietActions}
@@ -629,6 +678,7 @@ export function MessageBubble({
             {onQuickReply && message.suggestedReplies?.length ? (
               <QuickReplies replies={message.suggestedReplies} onPick={onQuickReply} />
             ) : null}
+            {opsReceipt && <OpsReportReceiptPill receipt={opsReceipt} align="start" />}
           </div>
 
           <div className="-ml-1.5 contents">{quietActions}</div>

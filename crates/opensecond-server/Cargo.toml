@@ -96,6 +96,7 @@ opensecond-plugin-memory = { workspace = true }
 opensecond-plugin-messaging = { workspace = true }
 opensecond-plugin-notes = { workspace = true }
 opensecond-plugin-onboarding = { workspace = true }
+opensecond-plugin-ops = { workspace = true }
 opensecond-plugin-perceive = { workspace = true }
 opensecond-plugin-provisioning = { workspace = true }
 opensecond-plugin-routines = { workspace = true }

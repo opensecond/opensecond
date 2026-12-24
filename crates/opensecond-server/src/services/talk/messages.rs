@@ -426,11 +426,10 @@ impl TalkService {
         {
             tracing::warn!(%error, "an answer's suggested replies could not be read");
         }
-        if matches!(message.author, Author::Assistant | Author::Event)
-            && let Err(error) =
-                crate::services::message_blocks::fill(&self.inner.blocks, &mut lines).await
+        if let Err(error) =
+            crate::services::message_blocks::fill(&self.inner.blocks, &mut lines).await
         {
-            tracing::warn!(%error, "an answer's message blocks could not be read");
+            tracing::warn!(%error, "a message's blocks could not be read");
         }
         if let Some(mut chat_msg) = lines.pop() {
             chat_msg.refs = refs;
@@ -714,5 +713,177 @@ impl TalkService {
             stored.author_is_guest,
         );
         Ok(msg)
+    }
+
+    /// Appends an owner-authored message with structured `blocks` (for example an Ops incident
+    /// card), pushes it live once with its blocks hydrated, and wakes the room (queueing cleanly
+    /// if another turn is active).
+    ///
+    /// # Errors
+    ///
+    /// [`TalkError::Blank`] or [`TalkError::Database`].
+    pub async fn post_owner_message_with_blocks(
+        &self,
+        room: RoomId,
+        text: String,
+        blocks: &[MessageBlock],
+    ) -> Result<Message, TalkError> {
+        if text.trim().is_empty() && blocks.is_empty() {
+            return Err(TalkError::Blank);
+        }
+        let now = self.inner.clock.now();
+        let said = self
+            .inner
+            .messages
+            .append(
+                NewMessage {
+                    room,
+                    author: Author::User,
+                    text,
+                    reply_to: None,
+                },
+                now,
+            )
+            .await?;
+        crate::services::message_blocks::keep(&self.inner.blocks, said.id, blocks, now).await?;
+        if self.is_draining() {
+            self.mark(&[said.id], Some(opensecond_db::TurnMark::Interrupted))
+                .await;
+            self.push_chat_message(room, None, &said, &[], &[], Vec::new(), None)
+                .await;
+            return Ok(said);
+        }
+        let slot = match self.reserve(room) {
+            Ok(slot) => slot,
+            Err(error) => {
+                tracing::warn!(%room, message = %said.id, %error, "room queue full; posted message with blocks without waking");
+                self.push_chat_message(room, None, &said, &[], &[], Vec::new(), None)
+                    .await;
+                return Ok(said);
+            }
+        };
+        self.mark(&[said.id], Some(opensecond_db::TurnMark::Waiting))
+            .await;
+        match self
+            .route_and_start(
+                room,
+                said.clone(),
+                &[],
+                Vec::new(),
+                &[],
+                slot,
+                opensecond_api::talk::BusySendMode::Queue,
+            )
+            .await?
+        {
+            super::types::Said::Posted(msg) => Ok(msg),
+            _ => Ok(said),
+        }
+    }
+
+    /// Upserts `block` (matching `kind`) on `message_id` and publishes the refreshed message.
+    ///
+    /// # Errors
+    ///
+    /// [`TalkError::Database`].
+    pub async fn upsert_block_and_publish(
+        &self,
+        room: RoomId,
+        message_id: MessageId,
+        block: MessageBlock,
+    ) -> Result<(), TalkError> {
+        let Ok(payload_json) = block.payload_json() else {
+            tracing::warn!(
+                kind = block.kind(),
+                "message block payload could not be serialized"
+            );
+            return Ok(());
+        };
+        self.inner
+            .blocks
+            .upsert_by_kind(
+                message_id,
+                block.kind(),
+                &payload_json,
+                self.inner.clock.now(),
+            )
+            .await?;
+        self.publish_message_update(room, message_id).await
+    }
+
+    /// Re-hydrates an existing persisted message (including blocks, refs, quotes, files, trace)
+    /// and publishes it to sync + live SSE subscribers so clients merge updates in place.
+    ///
+    /// # Errors
+    ///
+    /// [`TalkError::Database`].
+    pub async fn publish_message_update(
+        &self,
+        room: RoomId,
+        message_id: MessageId,
+    ) -> Result<(), TalkError> {
+        let Some(stored) = self.inner.messages.get(message_id).await? else {
+            return Ok(());
+        };
+        let files = self
+            .inner
+            .files
+            .of_messages(&[message_id])
+            .await
+            .ok()
+            .and_then(|mut map| map.remove(&message_id))
+            .unwrap_or_default();
+        let refs = self
+            .inner
+            .refs
+            .of_messages(&[message_id])
+            .await
+            .ok()
+            .and_then(|mut map| map.remove(&message_id))
+            .and_then(|raw| serde_json::from_str::<Vec<MessageRef>>(&raw).ok())
+            .unwrap_or_default();
+        let trace = if stored.author == Author::Assistant {
+            self.inner
+                .traces
+                .summaries_of(&[message_id])
+                .await
+                .ok()
+                .and_then(|mut map| map.remove(&message_id))
+                .and_then(|raw| serde_json::from_str::<TraceSummary>(&raw).ok())
+        } else {
+            None
+        };
+        let resolved_quotes = if let Ok(quotes_map) =
+            self.inner.messages.quotes(&[message_id]).await
+            && let Some(entries) = quotes_map.get(&message_id)
+            && !entries.is_empty()
+        {
+            super::quotes::resolve_quotes(&self.inner.messages, entries.clone())
+                .await
+                .unwrap_or_default()
+        } else if let Some(reply_to) = stored.reply_to
+            && let Ok(Some(parent)) = self.inner.messages.get(reply_to).await
+        {
+            let excerpt = self
+                .inner
+                .messages
+                .reply_quote(message_id)
+                .await
+                .ok()
+                .flatten();
+            vec![(
+                parent,
+                ReplyQuote {
+                    target: reply_to,
+                    excerpt,
+                    comment: None,
+                },
+            )]
+        } else {
+            Vec::new()
+        };
+        self.push_chat_message(room, None, &stored, &resolved_quotes, &files, refs, trace)
+            .await;
+        Ok(())
     }
 }

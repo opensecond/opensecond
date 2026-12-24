@@ -14,6 +14,7 @@ import { healthDataEndpoints } from "./endpoints/healthData";
 import { liveScreenEndpoints } from "./endpoints/liveScreen";
 import { machineEndpoints } from "./endpoints/machines";
 import { noteEndpoints } from "./endpoints/notes";
+import { opsEndpoints } from "./endpoints/ops";
 import { providerEndpoints } from "./endpoints/providers";
 import { roomNotificationEndpoints } from "./endpoints/roomNotifications";
 import { scopeEndpoints } from "./endpoints/scopes";
@@ -59,6 +60,7 @@ export function createApi(http: OpenSecondHttp, options: ApiOptions = {}) {
     agentProvider: agentProviderEndpoints(http),
     approvals: approvalEndpoints(http),
     notes: noteEndpoints(http),
+    ops: opsEndpoints(http),
     roomNotifications: roomNotificationEndpoints(http),
     scopes: scopeEndpoints(http),
     providers: providerEndpoints(http),

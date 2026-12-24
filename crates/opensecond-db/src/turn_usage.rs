@@ -105,6 +105,41 @@ impl TurnUsageStore {
             .collect()
     }
 
+    /// Finds the turn usage row in `room` nearest to `at` within `±window_ms`.
+    ///
+    /// When `session_id` is supplied, rows matching that session are preferred over rows from a
+    /// different session inside the same window.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`] or [`DbError::InstantOutOfRange`].
+    pub async fn nearest_for_room(
+        &self,
+        room: RoomId,
+        session_id: Option<&str>,
+        at: Timestamp,
+        window_ms: i64,
+    ) -> Result<Option<TurnUsageRow>, DbError> {
+        let target = millis(at);
+        let lo = target.saturating_sub(window_ms.max(0));
+        let hi = target.saturating_add(window_ms.max(0));
+        let rows = room_turn_usage::Entity::find()
+            .filter(room_turn_usage::Column::RoomId.eq(room.get()))
+            .filter(room_turn_usage::Column::At.gte(lo))
+            .filter(room_turn_usage::Column::At.lte(hi))
+            .all(&self.conn)
+            .await?;
+        let best = rows.into_iter().min_by_key(|row| {
+            let session_mismatch = match session_id {
+                Some(wanted) => u8::from(row.session_id.as_deref() != Some(wanted)),
+                None => 0,
+            };
+            let delta = row.at.abs_diff(target);
+            (session_mismatch, delta, row.id)
+        });
+        best.map(from_row).transpose()
+    }
+
     /// Removes turns that ended before `cutoff`; returns how many.
     ///
     /// # Errors
@@ -193,6 +228,45 @@ mod tests {
 
         assert_eq!(store.prune_before(t1).await.unwrap(), 1);
         assert_eq!(store.since(t0).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn nearest_for_room_prefers_matching_session_within_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = DatabaseUrl::from_path(&dir.path().join("turns_nearest.db")).unwrap();
+        let db = Database::connect(&url).await.unwrap();
+        let t0 = Timestamp::from_second(1_800_000_000).unwrap();
+        let t_close = Timestamp::from_millisecond(1_800_000_002_000).unwrap();
+        let t_far = Timestamp::from_millisecond(1_800_000_010_000).unwrap();
+        let room = db.rooms().create("Scratch", t0).await.unwrap().id;
+        let store = db.turn_usage();
+
+        let mut other = turn(room, t_close, 0);
+        other.session_id = Some("other-session".to_owned());
+        other.model = Some("wrong-model".to_owned());
+        store.insert(&other).await.unwrap();
+
+        let mut matched = turn(room, t_far, 0);
+        matched.session_id = Some("wanted-session".to_owned());
+        matched.model = Some("right-model".to_owned());
+        store.insert(&matched).await.unwrap();
+
+        let hit = store
+            .nearest_for_room(room, Some("wanted-session"), t0, 60_000)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.model.as_deref(), Some("right-model"));
+
+        let closest = store
+            .nearest_for_room(room, None, t0, 60_000)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(closest.model.as_deref(), Some("wrong-model"));
+
+        let outside = store.nearest_for_room(room, None, t0, 500).await.unwrap();
+        assert!(outside.is_none());
     }
 
     #[tokio::test]

@@ -144,6 +144,7 @@ import { PinnedMessagesBar } from "./PinnedMessagesBar";
 import { PinnedMessagesSheet } from "./PinnedMessagesSheet";
 import { QueuedTray } from "./QueuedTray";
 import { QuoteSelectionSheet } from "./QuoteSelectionSheet";
+import { ReportToOpsSheet } from "./ReportToOpsSheet";
 import { quoteExcerptOf, quoteOf } from "./rows";
 import { listedThreads, threadsTone } from "./roomThreads";
 import { opensecondStatus } from "./status";
@@ -335,6 +336,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const [nodeDetailsOpen, setNodeDetailsOpen] = useState(false);
   const [branchMsg, setBranchMsg] = useState<ChatMsg | null>(null);
   const [quoteMsg, setQuoteMsg] = useState<ChatMsg | null>(null);
+  const [reportingMsg, setReportingMsg] = useState<ChatMsg | null>(null);
   const composerInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const openRuntime = useCallback(() => setRuntimeOpen(true), []);
   const openTarget = useCallback(() => setPickingTarget(true), []);
@@ -358,6 +360,13 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       navigation.navigate("Chat", { room: targetRoom });
     },
     [navigation],
+  );
+  const handleJumpToRoomMessage = useCallback(
+    (targetRoom: number, targetMessageId: number) => {
+      roomSyncStore.getState().requestJumpToMessage(targetRoom, targetMessageId);
+      if (targetRoom !== room) openRoom(targetRoom);
+    },
+    [openRoom, room],
   );
   const pushThreadRoom = useCallback(
     (targetRoom: number) => {
@@ -1052,6 +1061,9 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             onRetryOutcome={handleRetryOutcome}
             onCancelDelegation={handleCancelDelegation}
             onPickDecision={handlePickDecision}
+            canReport={Boolean(current?.canReport)}
+            onReportToOps={setReportingMsg}
+            onJumpToRoomMessage={handleJumpToRoomMessage}
           />
         )}
         {/* The floating top bar and its veil over the list (it stacks at 30); the bars pinned under it (a computer
@@ -1324,6 +1336,14 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
           onOpenRoom={openRoom}
         />
         <BranchSheet message={branchMsg} onClose={() => setBranchMsg(null)} onBranched={pushThreadRoom} />
+        <ReportToOpsSheet
+          message={reportingMsg}
+          noInternet={noInternet}
+          serverUnreachable={serverAsleep}
+          onFallback={onFallback}
+          onClose={() => setReportingMsg(null)}
+          onJumpToRoomMessage={handleJumpToRoomMessage}
+        />
         <QuoteSelectionSheet
           message={quoteMsg}
           onClose={() => setQuoteMsg(null)}

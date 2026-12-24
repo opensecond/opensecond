@@ -19922,6 +19922,444 @@
         ]
       }
     },
+    "/api/plugins/ops/config": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Returns the configured or auto-discovered `#ops` channel target.",
+        "operationId": "get_config",
+        "responses": {
+          "200": {
+            "description": "Resolved Ops channel configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsConfigResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Owner device session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Execution tokens are forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Sets or clears the explicit `#ops` destination room id.",
+        "operationId": "put_config",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpsConfigUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated Ops channel configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsConfigResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or archived target room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Owner device session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Family rooms or execution tokens are forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/plugins/ops/preview/{message_id}": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Previews the exact server-redacted payload that will be attached when reporting `message_id`.",
+        "operationId": "preview_report",
+        "parameters": [
+          {
+            "name": "message_id",
+            "in": "path",
+            "description": "Message id to inspect",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exact redacted forensics preview and digest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsReportPreviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid message id, missing Ops channel, or incident card recursion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Owner device session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Family/dark rooms or execution tokens are forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Message not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/plugins/ops/reports": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Lists previously submitted incident reports, newest first.",
+        "operationId": "list_reports",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum rows to return (default 50, capped at 200).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "query",
+            "description": "Optional filter matching a single source `messageId`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MessageId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stored incident reports",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsReportListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Owner device session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Execution tokens are forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Submits a message to `#ops` with server-side forensics and attaches a quiet receipt pill.",
+        "operationId": "create_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOpsReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created or deduplicated incident report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateOpsReportResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid payload, missing Ops channel, or incident card recursion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Owner device session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Family/dark rooms or execution tokens are forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Message not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Preview digest mismatch, duplicate in progress, or unresolved previousReportId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/plugins/ops/reports/{report_id}": {
+      "patch": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Transitions an incident report forward (`open -> investigating -> resolved`), atomically\nupdating both the `#ops` card and the source message receipt pill.",
+        "operationId": "update_report_status",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "description": "Incident report id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOpsReportStatusRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated incident report and receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateOpsReportStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid report id or payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Owner device session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Execution tokens are forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Incident report not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Invalid backwards or duplicate status transition",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/calendar": {
       "get": {
         "tags": [
@@ -35998,6 +36436,144 @@
           }
         }
       },
+      "CreateOpsReportRequest": {
+        "type": "object",
+        "description": "`POST /api/plugins/ops/reports` request body.",
+        "required": [
+          "messageId"
+        ],
+        "properties": {
+          "messageId": {
+            "$ref": "#/components/schemas/MessageId",
+            "description": "Message id to report to Ops."
+          },
+          "targetRoomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Optional explicit destination Ops room id (defaults to configured or auto-discovered `#ops`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional owner note describing what went wrong (max 1000 chars)."
+          },
+          "includeContext": {
+            "type": "boolean",
+            "description": "Whether to attach the 2-3 preceding same-room context messages (opt-in, default `false`)."
+          },
+          "previewDigest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Digest returned by `GET /api/plugins/ops/preview/{message_id}` ensuring exact payload match."
+          },
+          "clientReportId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Client-generated idempotency key for safe offline retries."
+          },
+          "clientReportedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when the user tapped Report on the client (clamped `<=` server time)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previousReportId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Prior resolved report id when explicitly filing \"Report again\"."
+          },
+          "telemetry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpsClientTelemetry",
+                "description": "Optional client runtime telemetry captured at tap time."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CreateOpsReportResponse": {
+        "type": "object",
+        "description": "`POST /api/plugins/ops/reports` response body.",
+        "required": [
+          "ok",
+          "alreadyReported",
+          "reportId",
+          "targetRoomId",
+          "targetRoomName",
+          "reportMessageId",
+          "sourceRoomId",
+          "sourceMessageId",
+          "receipt",
+          "incident"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "Always `true` when accepted or deduplicated cleanly."
+          },
+          "alreadyReported": {
+            "type": "boolean",
+            "description": "`true` when matched by `clientReportId`, active report dedup, or un-reopened resolved report."
+          },
+          "reportId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Stored Ops report identifier."
+          },
+          "targetRoomId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Destination `#ops` room id."
+          },
+          "targetRoomName": {
+            "type": "string",
+            "description": "Destination `#ops` room display name."
+          },
+          "reportMessageId": {
+            "$ref": "#/components/schemas/MessageId",
+            "description": "Posted incident message id inside `#ops`."
+          },
+          "sourceRoomId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Original reported message's room id."
+          },
+          "sourceMessageId": {
+            "$ref": "#/components/schemas/MessageId",
+            "description": "Original reported message id."
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/OpsReportReceiptBlock",
+            "description": "Receipt attached to the source message."
+          },
+          "incident": {
+            "$ref": "#/components/schemas/IncidentReportBlock",
+            "description": "Incident card attached to the `#ops` message."
+          }
+        }
+      },
       "CreateProvisionRunRequest": {
         "type": "object",
         "description": "`POST /api/provisioning/runs`: request to create and bootstrap a cloud server.",
@@ -44290,6 +44866,372 @@
           }
         }
       },
+      "IncidentContextMessage": {
+        "type": "object",
+        "description": "One masked preceding message captured from the same source room.",
+        "required": [
+          "messageId",
+          "at",
+          "authorKind",
+          "authorLabel",
+          "excerpt"
+        ],
+        "properties": {
+          "messageId": {
+            "$ref": "#/components/schemas/MessageId",
+            "description": "Preceding message id."
+          },
+          "at": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When the preceding message was created."
+          },
+          "authorKind": {
+            "type": "string",
+            "description": "Author kind (`\"owner\"`, `\"assistant\"`, `\"event\"`)."
+          },
+          "authorLabel": {
+            "type": "string",
+            "description": "Human-readable author label."
+          },
+          "authorAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Configured agent id when authored by an agent."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "excerpt": {
+            "type": "string",
+            "description": "Masked, truncated message text excerpt."
+          }
+        }
+      },
+      "IncidentLinkedWork": {
+        "type": "object",
+        "description": "Linked thread or task metadata attached to an incident report.",
+        "properties": {
+          "taskId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskId",
+                "description": "Linked task id, when the source room or run belongs to a task."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taskKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Linked task display key (e.g. `\"TASK-42\"`), when available."
+          },
+          "taskTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Linked task title, when available."
+          },
+          "taskStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Linked task status word, when available."
+          },
+          "threadRoomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Linked bounded thread room id (either the source room or an anchored child thread)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parentRoomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Parent room id when the source room is a bounded thread or child room."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parentRoomName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Parent room display name, when available."
+          }
+        }
+      },
+      "IncidentReportBlock": {
+        "type": "object",
+        "description": "Structured incident card attached to the message posted into `#ops`\n([`crate::chat::MessageBlock::IncidentReport`]).",
+        "required": [
+          "reportId",
+          "status",
+          "reportedAt",
+          "source",
+          "runtime"
+        ],
+        "properties": {
+          "reportId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Report identifier assigned by the Ops plugin."
+          },
+          "status": {
+            "$ref": "#/components/schemas/OpsReportStatus",
+            "description": "Current lifecycle status."
+          },
+          "reportedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Timestamp when the server received the report (authoritative ordering)."
+          },
+          "clientReportedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Optional client-captured timestamp when the user tapped Report (clamped `<= reportedAt`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previousReportId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Prior resolved report id when filed via \"Report again\"."
+          },
+          "pickedUpBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who picked up the incident for investigation, when known."
+          },
+          "pickedUpAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when investigation started, when known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolvedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when the incident was resolved, when known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolution": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional one-line resolution summary."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional masked owner note."
+          },
+          "source": {
+            "$ref": "#/components/schemas/IncidentSourceMeta",
+            "description": "Captured source message and Space/room provenance."
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/IncidentRuntimeMeta",
+            "description": "Captured turn runtime metadata (without account names/emails)."
+          },
+          "linked": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IncidentLinkedWork",
+                "description": "Linked thread or task metadata, when present."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "context": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IncidentContextMessage"
+            },
+            "description": "Up to 3 preceding messages from the same source room (empty unless opted in)."
+          },
+          "telemetry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpsClientTelemetry",
+                "description": "Optional sanitized client telemetry captured at report time."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "IncidentRuntimeMeta": {
+        "type": "object",
+        "description": "Runtime forensics captured server-side for the reported message's turn.\n\nOmits account identifiers so account names/emails are never echoed on incident cards.",
+        "properties": {
+          "runId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Run row id linked to the message, when available."
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Runtime session id (from `message_traces`, `room_turn_usage`, or `runs`)."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Active model identifier at that turn, when known."
+          },
+          "driver": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Active driver/runtime kind (e.g. `\"claude\"`, `\"acp\"`), when known."
+          },
+          "machine": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Machine or runner name that executed the turn, when known."
+          },
+          "traceSteps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Number of tool steps recorded in the message's trace, when present.",
+            "minimum": 0
+          }
+        }
+      },
+      "IncidentSourceMeta": {
+        "type": "object",
+        "description": "Source message metadata captured server-side for an incident report.",
+        "required": [
+          "spaceId",
+          "spaceName",
+          "roomId",
+          "roomName",
+          "roomKind",
+          "messageId",
+          "messageAt",
+          "authorKind",
+          "authorLabel",
+          "excerpt",
+          "deepLink"
+        ],
+        "properties": {
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Owning Space id."
+          },
+          "spaceName": {
+            "type": "string",
+            "description": "Owning Space display name."
+          },
+          "roomId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Source room or bounded thread room id."
+          },
+          "roomName": {
+            "type": "string",
+            "description": "Source room display name."
+          },
+          "roomKind": {
+            "type": "string",
+            "description": "Source room kind (`\"direct\"`, `\"ongoing\"`, `\"bounded\"`)."
+          },
+          "messageId": {
+            "$ref": "#/components/schemas/MessageId",
+            "description": "Reported message id."
+          },
+          "messageAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Timestamp when the reported message was created."
+          },
+          "authorKind": {
+            "type": "string",
+            "description": "Author kind (`\"owner\"`, `\"assistant\"`, `\"event\"`)."
+          },
+          "authorLabel": {
+            "type": "string",
+            "description": "Human-readable author label."
+          },
+          "authorAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Configured agent id when authored by an agent."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authorIsGuest": {
+            "type": "boolean",
+            "description": "Whether the reported message was authored by a guest participant."
+          },
+          "excerpt": {
+            "type": "string",
+            "description": "Masked, truncated message text excerpt (exact text previewed and sent)."
+          },
+          "deepLink": {
+            "type": "string",
+            "description": "Client deep link jumping back to the reported message."
+          }
+        }
+      },
       "InstallExternalPluginRequest": {
         "type": "object",
         "description": "Request body of `POST /api/plugins/external/install`.",
@@ -51449,6 +52391,42 @@
             ],
             "properties": {
               "kind": {
+                "type": "string",
+                "enum": [
+                  "incident_report"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/IncidentReportBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "ops_report_receipt"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/OpsReportReceiptBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
                 "type": "string"
               },
               "payload": {}
@@ -53347,6 +54325,415 @@
             "description": "Explanation of how tasks behave in OpenSecond."
           }
         }
+      },
+      "OpsClientTelemetry": {
+        "type": "object",
+        "description": "Optional client-side runtime telemetry attached at report time.",
+        "properties": {
+          "appVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Client app version (e.g. `\"0.1.0-alpha.21\"`)."
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Client platform (e.g. `\"ios\"`, `\"android\"`, `\"darwin\"`, `\"linux\"`, `\"win32\"`)."
+          },
+          "networkState": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Observed network state captured at tap time (`\"online\"`, `\"no_internet\"`, `\"offline\"`, `\"degraded\"`)."
+          },
+          "transport": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Active transport (`\"direct\"`, `\"relay\"`, `\"fallback\"`, etc.)."
+          }
+        }
+      },
+      "OpsConfigResponse": {
+        "type": "object",
+        "description": "`GET /api/plugins/ops/config` and `PUT /api/plugins/ops/config` response.",
+        "required": [
+          "configured"
+        ],
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "description": "Whether a target Ops channel is currently explicitly configured in plugin storage."
+          },
+          "targetRoomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Resolved target Ops channel id, if configured or auto-discovered."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetRoomName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display name of the resolved target Ops channel."
+          },
+          "targetSpaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Space id owning the resolved target Ops channel."
+          },
+          "targetSpaceName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display name of the Space owning the resolved target Ops channel."
+          },
+          "leadAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Designated lead agent id on the target Ops channel, when set."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "OpsConfigUpdateRequest": {
+        "type": "object",
+        "description": "`PUT /api/plugins/ops/config` request body.",
+        "properties": {
+          "targetRoomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Target owner Ops channel id, or `null` to clear the explicit override and use auto-discovery."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "OpsReportListItem": {
+        "type": "object",
+        "description": "Summary record returned by `GET /api/plugins/ops/reports`.",
+        "required": [
+          "reportId",
+          "sourceRoomId",
+          "sourceMessageId",
+          "targetRoomId",
+          "targetRoomName",
+          "reportMessageId",
+          "status",
+          "reportedAt",
+          "incident"
+        ],
+        "properties": {
+          "reportId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Report identifier."
+          },
+          "sourceRoomId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Source room id."
+          },
+          "sourceMessageId": {
+            "$ref": "#/components/schemas/MessageId",
+            "description": "Source message id."
+          },
+          "targetRoomId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Destination `#ops` room id."
+          },
+          "targetRoomName": {
+            "type": "string",
+            "description": "Destination `#ops` room display name."
+          },
+          "reportMessageId": {
+            "$ref": "#/components/schemas/MessageId",
+            "description": "Incident message id inside `#ops`."
+          },
+          "status": {
+            "$ref": "#/components/schemas/OpsReportStatus",
+            "description": "Current lifecycle status."
+          },
+          "reportedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Timestamp when reported (server-received)."
+          },
+          "clientReportedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Optional client-captured timestamp when the user tapped Report."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previousReportId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Prior resolved report id when filed via \"Report again\"."
+          },
+          "pickedUpBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who picked up the incident, when known."
+          },
+          "pickedUpAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when investigation started, when known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolvedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when resolved, when known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolution": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional one-line resolution summary."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional owner note."
+          },
+          "incident": {
+            "$ref": "#/components/schemas/IncidentReportBlock",
+            "description": "Full structured incident payload."
+          }
+        }
+      },
+      "OpsReportListResponse": {
+        "type": "object",
+        "description": "`GET /api/plugins/ops/reports` response body.",
+        "properties": {
+          "reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpsReportListItem"
+            },
+            "description": "Matching incident reports, newest first."
+          }
+        }
+      },
+      "OpsReportPreviewResponse": {
+        "type": "object",
+        "description": "`GET /api/plugins/ops/preview/{message_id}` response showing the exact redacted payload\nthat will be sent before confirmation.",
+        "required": [
+          "targetRoomId",
+          "targetRoomName",
+          "source",
+          "runtime",
+          "contextCount",
+          "previewDigest"
+        ],
+        "properties": {
+          "targetRoomId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Resolved target `#ops` room id."
+          },
+          "targetRoomName": {
+            "type": "string",
+            "description": "Resolved target `#ops` room display name."
+          },
+          "source": {
+            "$ref": "#/components/schemas/IncidentSourceMeta",
+            "description": "Captured source message metadata with server-redacted `excerpt`."
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/IncidentRuntimeMeta",
+            "description": "Captured runtime metadata (without account names/emails)."
+          },
+          "linked": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IncidentLinkedWork",
+                "description": "Linked task/thread metadata, when present."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "context": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IncidentContextMessage"
+            },
+            "description": "Exact server-redacted nearby messages attached only if `includeContext` is enabled."
+          },
+          "contextCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Count of preceding context messages available to attach (0..=3).",
+            "minimum": 0
+          },
+          "previewDigest": {
+            "type": "string",
+            "description": "Deterministic SHA-256 digest of the previewed redacted payload to verify on send."
+          },
+          "existingReport": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpsReportReceiptBlock",
+                "description": "Existing latest receipt (active or resolved) for this message in the target room."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "OpsReportReceiptBlock": {
+        "type": "object",
+        "description": "Quiet receipt pill attached to the original reported message\n([`crate::chat::MessageBlock::OpsReportReceipt`]).",
+        "required": [
+          "reportId",
+          "targetRoomId",
+          "targetRoomName",
+          "reportMessageId",
+          "reportedAt",
+          "status"
+        ],
+        "properties": {
+          "reportId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Report identifier assigned by the Ops plugin."
+          },
+          "targetRoomId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Destination `#ops` room id."
+          },
+          "targetRoomName": {
+            "type": "string",
+            "description": "Destination `#ops` room display name."
+          },
+          "reportMessageId": {
+            "$ref": "#/components/schemas/MessageId",
+            "description": "Message id of the incident card posted inside `#ops`."
+          },
+          "reportedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Timestamp when the server received the report."
+          },
+          "clientReportedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Optional client-captured timestamp when the user tapped Report (clamped `<= reportedAt`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previousReportId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Prior resolved report id when filed via \"Report again\"."
+          },
+          "status": {
+            "$ref": "#/components/schemas/OpsReportStatus",
+            "description": "Current lifecycle status."
+          },
+          "pickedUpBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who picked up the incident for investigation, when known."
+          },
+          "pickedUpAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when investigation started, when known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolvedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when the incident was resolved, when known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolution": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional one-line resolution summary."
+          }
+        }
+      },
+      "OpsReportStatus": {
+        "type": "string",
+        "description": "One of: open, investigating, resolved. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "open",
+          "investigating",
+          "resolved"
+        ]
       },
       "OptionKind": {
         "type": "string",
@@ -59857,6 +61244,10 @@
                 "type": "null"
               }
             ]
+          },
+          "canReport": {
+            "type": "boolean",
+            "description": "Whether the owner can report messages in this room to the configured `#ops` channel."
           }
         }
       },
@@ -68895,6 +70286,67 @@
           }
         }
       },
+      "UpdateOpsReportStatusRequest": {
+        "type": "object",
+        "description": "`PATCH /api/plugins/ops/reports/{report_id}` request body.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/OpsReportStatus",
+            "description": "Next forward-only lifecycle status (`open -> investigating -> resolved`)."
+          },
+          "pickedUpBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who picked up the incident (e.g. `\"ops\"`, `\"owner\"`, `\"architect\"`)."
+          },
+          "resolution": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional one-line resolution summary (max 280 chars)."
+          }
+        }
+      },
+      "UpdateOpsReportStatusResponse": {
+        "type": "object",
+        "description": "`PATCH /api/plugins/ops/reports/{report_id}` response body.",
+        "required": [
+          "ok",
+          "reportId",
+          "status",
+          "receipt",
+          "incident"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "Always `true` when the transition committed."
+          },
+          "reportId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Updated report identifier."
+          },
+          "status": {
+            "$ref": "#/components/schemas/OpsReportStatus",
+            "description": "New lifecycle status."
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/OpsReportReceiptBlock",
+            "description": "Updated receipt block on the source message."
+          },
+          "incident": {
+            "$ref": "#/components/schemas/IncidentReportBlock",
+            "description": "Updated incident block inside `#ops`."
+          }
+        }
+      },
       "UpdateThreadRequest": {
         "type": "object",
         "description": "Request body for `PATCH /api/threads/{id}`.",
@@ -72220,6 +73672,10 @@
     {
       "name": "onboarding",
       "description": "Onboarding First Steps checklist, guided chat turns, and setup cards"
+    },
+    {
+      "name": "ops",
+      "description": "Report to Ops incident capture, forensics preview, and target configuration"
     },
     {
       "name": "briefings",

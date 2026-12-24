@@ -54,6 +54,7 @@ import { canQuoteMessage } from "./quoteSelection";
 import { DelegationGroupCard } from "./DelegationGroupCard";
 import { replyingTo } from "./mentions";
 import { resolveMobileMessageAuthor } from "./messageAttribution";
+import { hasIncidentReportBlock } from "./opsBlocks";
 import { buildRows, type Row } from "./rows";
 import { canSwipeReplyMessage } from "./swipeReply";
 import { SwipeReplyRow } from "./SwipeReplyRow";
@@ -188,6 +189,9 @@ export interface MessageListProps {
   lastOutcome?: TurnOutcome | null;
   onRetryOutcome?: () => void;
   onDismissOutcome?: () => void;
+  canReport?: boolean;
+  onReportToOps?: (m: ChatMsg) => void;
+  onJumpToRoomMessage?: (roomId: number, messageId: number) => void;
 }
 
 /**
@@ -633,6 +637,9 @@ export function MessageList(props: MessageListProps) {
     lastOutcome: propsLastOutcome,
     onRetryOutcome: propsOnRetryOutcome,
     onDismissOutcome: propsOnDismissOutcome,
+    canReport: propsCanReport,
+    onReportToOps: propsOnReportToOps,
+    onJumpToRoomMessage: propsOnJumpToRoomMessage,
   } = props;
 
   const renderItem = useCallback(
@@ -693,6 +700,7 @@ export function MessageList(props: MessageListProps) {
               onQuote={jump}
               onReply={propsOnReply}
               onQuickReply={propsOnQuickReply}
+              onJumpToRoomMessage={propsOnJumpToRoomMessage}
               taskStatus={taskStatus}
             />
           );
@@ -735,6 +743,7 @@ export function MessageList(props: MessageListProps) {
       propsOnPickDecision,
       handleOpenMenu,
       propsOnReply,
+      propsOnJumpToRoomMessage,
       taskStatus,
     ],
   );
@@ -786,6 +795,9 @@ export function MessageList(props: MessageListProps) {
         ...(menu.mine
           ? []
           : [{ label: "Explain simply", icon: "chatbubble-ellipses-outline" as const, onPress: () => props.onExplain(menu) }]),
+        ...(propsCanReport && propsOnReportToOps && !menu.event && menu.id > 0 && !hasIncidentReportBlock(menu.blocks)
+          ? [{ label: "Report to Ops", icon: "flag" as const, onPress: () => propsOnReportToOps(menu) }]
+          : []),
       ]
     : [];
 
@@ -951,6 +963,7 @@ const MessageRow = memo(function MessageRow({
   onQuote,
   onReply,
   onQuickReply,
+  onJumpToRoomMessage,
   taskStatus,
 }: {
   msg: ChatMsg;
@@ -981,6 +994,7 @@ const MessageRow = memo(function MessageRow({
   onQuote: (id: number) => void;
   onReply: (m: ChatMsg) => void;
   onQuickReply?: (text: string) => void;
+  onJumpToRoomMessage?: (roomId: number, messageId: number) => void;
   taskStatus: (id: number) => TaskStatus | undefined;
 }) {
   const handleMenu = useCallback(() => onOpenMenu(msg), [onOpenMenu, msg]);
@@ -1021,6 +1035,8 @@ const MessageRow = memo(function MessageRow({
       highlighted={highlighted}
       mentions={mentions}
       onMentionPress={onMentionPress}
+      blocks={msg.blocks}
+      onJumpToRoomMessage={onJumpToRoomMessage}
     />
   ) : (
     <AssistantBubble
@@ -1054,6 +1070,7 @@ const MessageRow = memo(function MessageRow({
       highlighted={highlighted}
       mentions={mentions}
       onMentionPress={onMentionPress}
+      onJumpToRoomMessage={onJumpToRoomMessage}
     />
   );
   const baseEnter = isEntering ? makeUpwardSettle(msg.mine ? MOTION.base : MOTION.settle, reduced) : undefined;

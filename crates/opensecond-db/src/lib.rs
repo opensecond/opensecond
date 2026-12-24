@@ -192,7 +192,7 @@ pub use room_notifications::{RoomNotificationStore, StoredRoomNotificationPrefs}
 pub use rooms::{
     DeletedRoom, NewThreadRoom, RoomOwnerUpdate, RoomStore, RoomStoreError, ThreadStats,
 };
-pub use runs::RunStore;
+pub use runs::{RunForensics, RunStore};
 pub use scopes::{NewChannel, NewExternal, ScopeStore, ScopeStoreError};
 pub use secret_links::SecretLinkStore;
 pub use sessions::SessionStore;

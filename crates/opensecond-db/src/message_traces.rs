@@ -85,6 +85,26 @@ impl MessageTraceStore {
             }))
     }
 
+    /// Reads only `(session, summary)` for `message`, skipping the larger `steps` JSON blob.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn session_and_summary(
+        &self,
+        message: MessageId,
+    ) -> Result<Option<(Option<String>, String)>, DbError> {
+        let row: Option<(Option<String>, String)> = message_trace::Entity::find()
+            .select_only()
+            .column(message_trace::Column::Session)
+            .column(message_trace::Column::Summary)
+            .filter(message_trace::Column::MessageId.eq(message.get()))
+            .into_tuple()
+            .one(&self.read_conn)
+            .await?;
+        Ok(row)
+    }
+
     /// The trace summary JSON of each of `messages` that has a trace.
     ///
     /// Reads only `message_id` and `summary`, leaving the larger `steps` JSON untouched until the

@@ -111,6 +111,8 @@ pub enum Capability {
     GateWakes,
     /// Score context bloat before a turn and request a fresh session from a compiled checkpoint.
     CompactSessions,
+    /// Collect privacy-checked message forensics and post structured incidents into `#ops`.
+    ReportIncidents,
 }
 
 impl Capability {
@@ -135,6 +137,7 @@ impl Capability {
             Self::ResolveAsks => "resolve_asks",
             Self::GateWakes => "gate_wakes",
             Self::CompactSessions => "compact_sessions",
+            Self::ReportIncidents => "report_incidents",
         }
     }
 
@@ -159,6 +162,7 @@ impl Capability {
             "resolve_asks" => Some(Self::ResolveAsks),
             "gate_wakes" => Some(Self::GateWakes),
             "compact_sessions" => Some(Self::CompactSessions),
+            "report_incidents" => Some(Self::ReportIncidents),
             _ => None,
         }
     }

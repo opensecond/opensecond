@@ -69,6 +69,8 @@ export interface MessageListProps {
   lastOutcome?: TurnOutcome | null;
   onRetryOutcome?: () => void;
   onDismissOutcome?: () => void;
+  canReport?: boolean;
+  onReportToOps?: (message: ChatMsg) => void;
 }
 
 /** How close to the bottom a scroll back down must come to follow the conversation again. */
@@ -119,6 +121,8 @@ export function MessageList({
   lastOutcome = null,
   onRetryOutcome,
   onDismissOutcome,
+  canReport = false,
+  onReportToOps,
 }: MessageListProps) {
   const store = useWorkspaceStoreApi();
   const { reducedMotion } = useTheme();
@@ -421,6 +425,8 @@ export function MessageList({
         workedMs={workedById.get(msg.id) ?? null}
         roomId={roomId}
         onQuickReply={onQuickReply && msg.id === quickId ? (text) => onQuickReply(msg.id, text) : undefined}
+        canReport={canReport}
+        onReportToOps={onReportToOps}
       />
     );
     return isNew ? (

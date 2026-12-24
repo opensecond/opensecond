@@ -94,6 +94,7 @@ mod messaging_fakes;
 mod needs_you_digest;
 mod openapi;
 mod openapi_common;
+mod ops_report;
 mod plugins;
 mod probe;
 mod provisioning;

@@ -29,6 +29,7 @@ import { openRoomSidebarThread, useRoomSidebar, useRoomSidebarHosted } from "./s
 
 const LazyMultiAgentDock = lazy(() => import("./multiAgent/MultiAgentDock.tsx").then((m) => ({ default: m.MultiAgentDock })));
 const LazyRoomRightSidebarSplit = lazy(() => import("./sidebar/RoomRightSidebar.tsx").then((m) => ({ default: m.RoomRightSidebarSplit })));
+const LazyReportToOpsDialog = lazy(() => import("./ReportToOpsDialog.tsx").then((m) => ({ default: m.ReportToOpsDialog })));
 
 const EMPTY_MESSAGES: readonly ChatMsg[] = [];
 /** The browser preview's Home & Reno, where `?demo=1` shows the multi-teammate chat (W4.3). */
@@ -76,6 +77,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
 
   const [dragOver, setDragOver] = useState(false);
   const [branchingMessage, setBranchingMessage] = useState<ChatMsg | null>(null);
+  const [reportingMessage, setReportingMessage] = useState<ChatMsg | null>(null);
   const [focusCreateRequested, setFocusCreateRequested] = useState(false);
   // The Focus rail's state lives with the room's work strip: the header's Focus chip toggles it, and a docked task
   // tucks it away (a click on the chip then peeks it over the chat).
@@ -326,6 +328,8 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                       .catch(() => undefined);
                   }}
                   onBranchAsTask={(msg) => setBranchingMessage(msg)}
+                  canReport={Boolean(room?.canReport)}
+                  onReportToOps={setReportingMessage}
                   onExplainSimply={(prompt) => {
                     store
                       .getState()
@@ -392,6 +396,11 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
             <TraceDrawer />
 
             <BranchTaskDialog message={branchingMessage} onClose={() => setBranchingMessage(null)} />
+            {reportingMessage && (
+              <Suspense fallback={null}>
+                <LazyReportToOpsDialog message={reportingMessage} onClose={() => setReportingMessage(null)} />
+              </Suspense>
+            )}
           </div>
           {hasRightRailPlugin && focusShown && (
             <PluginSlot

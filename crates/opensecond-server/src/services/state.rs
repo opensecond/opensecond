@@ -158,6 +158,8 @@ pub struct Sections {
     pub cloud_vm: crate::services::cloud_vm::CloudVmService,
     /// `liveScreen`: additive summary of open live-screen sessions.
     pub live_screen: crate::services::live_screen::LiveScreenService,
+    /// Report to Ops host bridge used to populate `RoomRow::can_report`.
+    pub ops_host: Arc<crate::plugins::KernelOpsHost>,
 }
 
 /// Builds the state.
@@ -921,7 +923,7 @@ impl StateService {
             self.sections.traces.summaries_of(&assistant_ids),
             self.sections.proposals.of_messages(&non_mine_ids),
             self.sections.suggested_replies.of_messages(&assistant_ids),
-            self.sections.blocks.of_messages(&non_mine_ids),
+            self.sections.blocks.of_messages(&all_ids),
         )?;
         crate::services::refs::apply(&refs_map, &mut chat);
         crate::services::traces::apply(&traces_map, &mut chat);
@@ -1113,6 +1115,7 @@ impl StateService {
                 .lead_agent_id
                 .as_ref()
                 .map(|id| api::ids::ConfiguredAgentId::new(id.as_str())),
+            can_report: false,
         }
     }
 
@@ -1131,13 +1134,22 @@ impl StateService {
     > {
         let scopes = &self.sections.scopes;
         let row_ids: Vec<RoomId> = rows.iter().map(|row| RoomId::new(row.id.get())).collect();
-        let (metas_res, rosters_res, external_res, stars_res, snapshot_agents_res, space_names_res) = tokio::join!(
+        let (
+            metas_res,
+            rosters_res,
+            external_res,
+            stars_res,
+            snapshot_agents_res,
+            space_names_res,
+            has_ops_target,
+        ) = tokio::join!(
             scopes.store().metas_of(&row_ids),
             scopes.store().rosters_of(&row_ids),
             scopes.store().external(),
             scopes.store().stars(STAR_USER),
             scopes.agents_and_names(),
             scopes.space_names(),
+            self.sections.ops_host.has_target_room(),
         );
         let mut metas = metas_res?;
         let mut stored = rosters_res?;
@@ -1168,6 +1180,7 @@ impl StateService {
         };
         let starred_set: BTreeSet<RoomId> = stars.iter().map(|(id, _)| *id).collect();
         for row in &mut rows {
+            row.can_report = has_ops_target && row.status != ProjectStatus::Archived;
             let id = RoomId::new(row.id.get());
             let Some(meta) = snapshot.metas.get(&id) else {
                 continue;
@@ -1376,6 +1389,7 @@ mod tests {
             group_brief_version: 0,
             group_brief_updated_by: None,
             lead_agent_id: None,
+            can_report: false,
         }
     }
 

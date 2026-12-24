@@ -24,7 +24,10 @@ import { userBubbleSurface } from "./agentSurfaces";
 import { chatInk } from "./chatCard";
 import { assistantSurfaceStyle, bubbleRadii, warmAssistantSurface, warmUserBubble } from "./chatSurface";
 import { DelegationGroupCard } from "./DelegationGroupCard";
+import { IncidentReportCard } from "./IncidentReportCard";
 import { InlineDecisionCard } from "./InlineDecisionCard";
+import { OpsReportReceiptPill } from "./OpsReportReceiptPill";
+import { getIncidentReportBlock, getOpsReportReceiptBlock } from "./opsBlocks";
 import { QuoteView } from "./QuoteView";
 import { messageQuotesOf } from "./quoteSelection";
 import { RefChips } from "./RefChips";
@@ -53,6 +56,10 @@ export interface BubbleProps {
   /** Rich mention metadata for rendering warm accent-tinted inline mention chips. */
   mentions?: readonly MentionMeta[];
   onMentionPress?: (meta: MentionMeta) => void;
+  /** Structured blocks attached to the message (incident cards / report receipts). */
+  blocks?: readonly MessageBlock[] | null;
+  /** Navigates across rooms and scrolls to `messageId` (used by report receipts and incident cards). */
+  onJumpToRoomMessage?: (roomId: number, messageId: number) => void;
 }
 
 function PinBadge() {
@@ -157,23 +164,28 @@ export const UserBubble = memo(function UserBubble({
   highlighted,
   mentions,
   onMentionPress,
+  blocks,
+  onJumpToRoomMessage,
 }: BubbleProps) {
   const { colors, radius, spacing, warm } = useTheme();
   const warmLook = useWarmChat();
   const outer = radius.bubble;
   const words = text.trim() !== "";
+  const incidentBlock = useMemo(() => getIncidentReportBlock(blocks), [blocks]);
+  const opsReceipt = useMemo(() => getOpsReportReceiptBlock(blocks), [blocks]);
   const quoteItems = useMemo(() => messageQuotesOf({ reply, quotes }), [reply, quotes]);
   const hasQuotes = quoteItems.length > 0;
   const cacheKey = buildMarkdownCacheKey(messageId, updatedAt ?? at);
   const parsedBlocks = useMemo(() => (words ? getCachedBlocks(text, cacheKey, { breaks: true }) : EMPTY_BLOCKS), [words, text, cacheKey]);
   const rich = useMemo(() => parsedBlocks.some((block) => block.kind !== "para"), [parsedBlocks]);
-  const attachmentOnly = !words && !hasQuotes && files && files.length > 0;
+  const attachmentOnly = !words && !hasQuotes && !incidentBlock && files && files.length > 0;
   return (
     <View
       style={[
         styles.mine,
         warmLook && styles.mineWarm,
-        (rich || quoteItems.length > 1) && (warmLook ? styles.mineWideWarm : styles.mineWide),
+        incidentBlock && styles.mineIncident,
+        (rich || quoteItems.length > 1) && !incidentBlock && (warmLook ? styles.mineWideWarm : styles.mineWide),
         highlighted && { backgroundColor: colors.accentSoft, borderRadius: outer, padding: 4 },
         { gap: spacing.xs },
       ]}
@@ -188,7 +200,9 @@ export const UserBubble = memo(function UserBubble({
         ) : (
           <Attachments files={files} align="right" />
         ))}
-      {words || hasQuotes ? (
+      {incidentBlock ? (
+        <IncidentReportCard block={incidentBlock} onJumpToMessage={onJumpToRoomMessage} />
+      ) : words || hasQuotes ? (
         <Pressable
           onLongPress={onMenu}
           delayLongPress={350}
@@ -214,6 +228,7 @@ export const UserBubble = memo(function UserBubble({
           )}
         </Pressable>
       ) : null}
+      {opsReceipt && <OpsReportReceiptPill receipt={opsReceipt} align="right" onPress={onJumpToRoomMessage} />}
       {threads && threads.length > 0 && onOpenThread
         ? threads.map((t) => <AnchorThreadLine key={t.room} thread={t} align="right" onOpen={onOpenThread} />)
         : null}
@@ -291,6 +306,7 @@ export const AssistantBubble = memo(function AssistantBubble({
   agents,
   onCancelDelegation,
   onPickDecision,
+  onJumpToRoomMessage,
   replyingTo,
   justArrived = false,
 }: AssistantBubbleProps) {
@@ -315,6 +331,8 @@ export const AssistantBubble = memo(function AssistantBubble({
     () => (blocks ?? []).filter((b): b is Extract<MessageBlock, { kind: "decision" }> => b.kind === "decision"),
     [blocks],
   );
+  const incidentBlock = useMemo(() => getIncidentReportBlock(blocks), [blocks]);
+  const opsReceipt = useMemo(() => getOpsReportReceiptBlock(blocks), [blocks]);
   const rich = useMemo(
     () => parsedBlocks.some((block) => block.kind !== "para") || decisionBlocks.length > 0,
     [parsedBlocks, decisionBlocks.length],
@@ -422,6 +440,7 @@ export const AssistantBubble = memo(function AssistantBubble({
         </Pressable>
       )}
       {hasTrace ? <TraceRow messageId={messageId} summary={trace} workedMs={workedMs} /> : null}
+      {incidentBlock ? <IncidentReportCard block={incidentBlock} onJumpToMessage={onJumpToRoomMessage} /> : null}
       {blocks && blocks.length > 0
         ? blocks.map((block, idx) =>
             block.kind === "delegation_group" ? (
@@ -435,6 +454,7 @@ export const AssistantBubble = memo(function AssistantBubble({
             ) : null,
           )
         : null}
+      {opsReceipt ? <OpsReportReceiptPill receipt={opsReceipt} align="left" onPress={onJumpToRoomMessage} /> : null}
       {refs && refs.length > 0 && <RefChips refs={refs} taskStatus={taskStatus} />}
       {threads && threads.length > 0 && onOpenThread
         ? threads.map((t) => <AnchorThreadLine key={t.room} thread={t} align="left" onOpen={onOpenThread} />)
@@ -476,6 +496,7 @@ const styles = StyleSheet.create({
   mineWide: { width: "70%", alignItems: "stretch" },
   mineWarm: { maxWidth: "80%" },
   mineWideWarm: { width: "80%", alignItems: "stretch" },
+  mineIncident: { width: "100%", maxWidth: "100%", alignItems: "stretch" },
   rollupBadge: {
     alignSelf: "flex-start",
     borderRadius: 999,

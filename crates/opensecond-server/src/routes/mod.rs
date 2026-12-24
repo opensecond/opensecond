@@ -177,6 +177,7 @@ const BEARER: &str = "bearer";
         (name = "approvals", description = "Approval requests: what an agent's outward step waits on, decided once by its approver"),
         (name = "plugins", description = "Microkernel plugins, health, routes, and declarative UI slots"),
         (name = "onboarding", description = "Onboarding First Steps checklist, guided chat turns, and setup cards"),
+        (name = "ops", description = "Report to Ops incident capture, forensics preview, and target configuration"),
         (name = "briefings", description = "Briefings plugin: meeting prep, nightly memory review, and workspace digests"),
         (name = "focus", description = "Focus plugin: discourse focus stack, Sticky-CRP turn routing, and dual task-plan DAG"),
         (name = "memory-plugin", description = "Memory plugin: retrieval orchestration, profile synthesis, pinned cues, and learning observations"),
@@ -535,7 +536,8 @@ fn requires_acting_on_get(plugin_id: &str, path: &str) -> bool {
         }
         opensecond_plugin_workspace_transfer::WORKSPACE_TRANSFER_PLUGIN_ID
         | opensecond_plugin_provisioning::PROVISIONING_PLUGIN_ID
-        | opensecond_plugin_screen::SCREEN_PLUGIN_ID => true,
+        | opensecond_plugin_screen::SCREEN_PLUGIN_ID
+        | opensecond_plugin_ops::OPS_PLUGIN_ID => true,
         _ => false,
     }
 }
@@ -561,6 +563,17 @@ async fn plugin_route_auth(
         parts
             .extensions
             .insert(opensecond_plugin_workspace_transfer::ExportAuth { is_signed_in });
+        return next.run(Request::from_parts(parts, body)).await;
+    }
+    if plugin_id == opensecond_plugin_ops::OPS_PLUGIN_ID {
+        let (mut parts, body) = request.into_parts();
+        if let Err(resp) = crate::extract::reject_execution_token(&parts.headers, &parts.uri, &app)
+        {
+            return resp;
+        }
+        if let Err(err) = acting(SignedIn::from_request_parts(&mut parts, &app).await) {
+            return err.into_response();
+        }
         return next.run(Request::from_parts(parts, body)).await;
     }
     if is_hmac_signed_plugin_webhook(&plugin_id, method, path)
