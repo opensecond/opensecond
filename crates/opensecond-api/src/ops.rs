@@ -9,7 +9,7 @@ use crate::open_enum::open_enum;
 use crate::time::Timestamp;
 
 /// Maximum length of an optional report note on the wire.
-pub const OPS_NOTE_MAX_CHARS: usize = 1_000;
+pub const OPS_NOTE_MAX_CHARS: usize = 280;
 
 /// Maximum length of an optional resolution note on the wire.
 pub const OPS_RESOLUTION_MAX_CHARS: usize = 280;
@@ -234,10 +234,14 @@ pub struct IncidentReportBlock {
     /// Optional masked owner note.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Display name of the person who filed this report, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_by: Option<String>,
     /// Captured source message and Space/room provenance.
     pub source: IncidentSourceMeta,
-    /// Captured turn runtime metadata (without account names/emails).
-    pub runtime: IncidentRuntimeMeta,
+    /// Captured turn runtime metadata (without account names/emails); `null` for human messages.
+    #[serde(default)]
+    pub runtime: Option<IncidentRuntimeMeta>,
     /// Linked thread or task metadata, when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked: Option<IncidentLinkedWork>,
@@ -299,8 +303,9 @@ pub struct OpsReportPreviewResponse {
     pub target_room_name: String,
     /// Captured source message metadata with server-redacted `excerpt`.
     pub source: IncidentSourceMeta,
-    /// Captured runtime metadata (without account names/emails).
-    pub runtime: IncidentRuntimeMeta,
+    /// Captured runtime metadata (without account names/emails); `null` for human messages.
+    #[serde(default)]
+    pub runtime: Option<IncidentRuntimeMeta>,
     /// Linked task/thread metadata, when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked: Option<IncidentLinkedWork>,
@@ -309,11 +314,75 @@ pub struct OpsReportPreviewResponse {
     pub context: Vec<IncidentContextMessage>,
     /// Count of preceding context messages available to attach (0..=3).
     pub context_count: u32,
+    /// Fixed field-list / digest schema version used to compute `previewDigest`.
+    #[serde(default)]
+    pub digest_version: u32,
+    /// Fixed ordered field names hashed for this message's author kind.
+    #[serde(default)]
+    pub digest_fields: Vec<String>,
     /// Deterministic SHA-256 digest of the previewed redacted payload to verify on send.
     pub preview_digest: String,
     /// Existing latest receipt (active or resolved) for this message in the target room.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub existing_report: Option<OpsReportReceiptBlock>,
+}
+
+/// Machine-readable reason returned when `POST /api/plugins/ops/reports` rejects with `409`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum OpsPreviewMismatchReason {
+    /// The source message text changed since preview or capture.
+    MessageChanged,
+    /// A secret or key was masked in the user-supplied note.
+    NoteRedacted,
+    /// A secret or key was masked in the reported source message.
+    MessageRedacted,
+    /// Nearby context messages or attached metadata changed.
+    DetailsChanged,
+    /// Client digest schema/field-list version does not match the server.
+    VersionMismatch,
+}
+
+/// Exact server-redacted payload returned on `409` digest/version mismatch.
+///
+/// Never includes unredacted text from the source message, note, or context.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OpsPreviewMismatchPayload {
+    /// Specific reason the report was paused for review.
+    pub reason: OpsPreviewMismatchReason,
+    /// Server's current digest schema/field-list version.
+    pub digest_version: u32,
+    /// Server's computed SHA-256 digest over the redacted payload below.
+    pub digest: String,
+    /// Fixed ordered field-name list hashed by the server.
+    pub fields: Vec<String>,
+    /// Server-redacted reported message excerpt.
+    pub excerpt: String,
+    /// Server-redacted optional note (`null` when absent/blank).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Server-redacted nearby messages (empty when `includeContext` is `false`).
+    #[serde(default)]
+    pub context: Vec<IncidentContextMessage>,
+    /// Refreshed redacted preview snapshot so clients can update inline without another round-trip.
+    pub preview: OpsReportPreviewResponse,
+}
+
+/// Conflict response body returned on `409` from `POST /api/plugins/ops/reports`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OpsReportConflictBody {
+    /// Human-readable message describing the conflict.
+    pub error: String,
+    /// Machine-readable error code (`preview_mismatch`, `version_mismatch`, etc.).
+    pub code: String,
+    /// Present for `preview_mismatch` and `version_mismatch` with strictly redacted fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mismatch: Option<OpsPreviewMismatchPayload>,
 }
 
 /// `POST /api/plugins/ops/reports` request body.
@@ -329,18 +398,30 @@ pub struct CreateOpsReportRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(dive))]
     pub target_room_id: Option<RoomId>,
-    /// Optional owner note describing what went wrong (max 1000 chars).
+    /// Optional owner note describing what went wrong (max 280 Unicode scalar values).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "validate", garde(length(chars, max = 1000)))]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 280)))]
     pub note: Option<String>,
     /// Whether to attach the 2-3 preceding same-room context messages (opt-in, default `false`).
     #[serde(default)]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub include_context: bool,
-    /// Digest returned by `GET /api/plugins/ops/preview/{message_id}` ensuring exact payload match.
+    /// Digest schema/field-list version used to compute `previewDigest`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub digest_version: Option<u32>,
+    /// Shared SHA-256 digest computed over the previewed/submitted payload (required).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(length(chars, max = 128)))]
     pub preview_digest: Option<String>,
+    /// Optional SHA-256 digest of just the reported message excerpt to refine mismatch reasons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 128)))]
+    pub excerpt_digest: Option<String>,
+    /// Optional client-supplied reporter display name fallback when server owner name is unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 64)))]
+    pub reporter_name: Option<String>,
     /// Client-generated idempotency key for safe offline retries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(length(chars, max = 128)))]
@@ -481,6 +562,9 @@ pub struct OpsReportListItem {
     /// Optional owner note.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Display name of the person who filed this report, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_by: Option<String>,
     /// Full structured incident payload.
     pub incident: IncidentReportBlock,
 }
@@ -535,6 +619,7 @@ mod tests {
             resolved_at: None,
             resolution: None,
             note: Some("model stalled after switch".to_owned()),
+            reported_by: Some("Alex".to_owned()),
             source: IncidentSourceMeta {
                 space_id: 2,
                 space_name: "OpenSecond".to_owned(),
@@ -550,14 +635,14 @@ mod tests {
                 excerpt: "Reply cut off".to_owned(),
                 deep_link: "opensecond://room/14?message=900".to_owned(),
             },
-            runtime: IncidentRuntimeMeta {
+            runtime: Some(IncidentRuntimeMeta {
                 run_id: Some(8),
                 session_id: Some("sess-1".to_owned()),
                 model: Some("test-model".to_owned()),
                 driver: Some("acp".to_owned()),
                 machine: Some("runner".to_owned()),
                 trace_steps: Some(3),
-            },
+            }),
             linked: Some(IncidentLinkedWork {
                 task_id: Some(TaskId::new(42)),
                 task_key: Some("TASK-42".to_owned()),

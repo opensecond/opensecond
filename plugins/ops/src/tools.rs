@@ -80,11 +80,17 @@ impl PluginTool for UpdateOpsReportStatusTool {
                     "ops_report_update_status may only be called from the #ops channel.".to_owned(),
                 ));
             }
-            let picked_up_by = args.picked_up_by.or_else(|| {
-                ctx.actor_agent_id
-                    .as_ref()
-                    .map(|agent| agent.as_str().to_owned())
-            });
+            let picked_up_by = match args
+                .picked_up_by
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+            {
+                Some(explicit) => Some(explicit),
+                None => match ctx.actor_agent_id.as_ref() {
+                    Some(agent) => Some(service.resolve_agent_display_name(agent.as_str()).await),
+                    None => None,
+                },
+            };
             let updated = service
                 .update_status(
                     args.report_id,
@@ -99,7 +105,10 @@ impl PluginTool for UpdateOpsReportStatusTool {
                     OpsServiceError::BadRequest(msg)
                     | OpsServiceError::NotFound(msg)
                     | OpsServiceError::Forbidden(msg) => PluginError::ToolRefused(msg),
-                    OpsServiceError::Conflict { message, .. } => PluginError::ToolRefused(message),
+                    OpsServiceError::Conflict { message, .. }
+                    | OpsServiceError::ConflictWithMismatch { message, .. } => {
+                        PluginError::ToolRefused(message)
+                    }
                     OpsServiceError::Internal(msg) => PluginError::ToolFailed(msg),
                 })?;
             Ok(PluginToolOutput::text(format!(

@@ -625,12 +625,21 @@ export interface MessageBlocksProps {
   roomId: number;
   messageText?: string;
   onDecisionAnswered?: () => void;
+  onReportAgain?: (block: IncidentReportBlock) => void;
   onNavigate: (route: DesktopRoute) => void;
   onOpenExternal: (url: string) => void;
 }
 
 /** Renders structured interactive `MessageBlock` cards attached to an assistant turn. Unknown kinds are ignored cleanly. */
-export function MessageBlocks({ blocks, roomId, messageText, onDecisionAnswered, onNavigate, onOpenExternal }: MessageBlocksProps) {
+export function MessageBlocks({
+  blocks,
+  roomId,
+  messageText,
+  onDecisionAnswered,
+  onReportAgain,
+  onNavigate,
+  onOpenExternal,
+}: MessageBlocksProps) {
   return (
     <div data-testid="message-blocks" className="flex flex-col gap-2.5 pt-1">
       {blocks.map((block, idx) => {
@@ -684,6 +693,7 @@ export function MessageBlocks({ blocks, roomId, messageText, onDecisionAnswered,
               <IncidentReportCard
                 key={`${block.kind}-${(block.payload as IncidentReportBlock).reportId}`}
                 block={block.payload as IncidentReportBlock}
+                onReportAgain={onReportAgain}
               />
             );
           case "ops_report_receipt":

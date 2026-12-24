@@ -399,6 +399,10 @@ fn build_core_primitives(db: &Database, deps: &mut Dependencies) -> CorePrimitiv
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "wires foundation services, plugin hosts, and shared channels in one constructor"
+)]
 fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
     let core = build_core_primitives(db, deps);
     let clock = Arc::clone(&deps.clock);
@@ -479,7 +483,10 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
     );
     let readiness_reader = Arc::new(KernelWorkspaceReadinessReader::new(db.clone()));
     let onboarding_host = Arc::new(KernelOnboardingHost::new(db.clone()));
-    let ops_host = Arc::new(crate::plugins::KernelOpsHost::new(db.clone()));
+    let ops_host = Arc::new(
+        crate::plugins::KernelOpsHost::new(db.clone())
+            .with_owner_name(deps.messaging.owner_name.clone()),
+    );
     plugins.use_workspace_readiness_reader(Arc::clone(&readiness_reader) as _);
     plugins.use_onboarding_host(Arc::clone(&onboarding_host) as _);
     plugins.use_ops_host(Arc::clone(&ops_host) as _);

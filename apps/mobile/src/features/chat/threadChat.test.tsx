@@ -12,7 +12,11 @@ type Props = Record<string, unknown>;
 const shown = vi.hoisted(() => ({
   props: new Map<string, Record<string, unknown>>(),
   state: undefined as unknown,
-  mirror: { pendingByRoom: {} as Record<number, unknown>, pendingClientIdByRoom: {} as Record<number, string | undefined> },
+  mirror: {
+    pendingByRoom: {} as Record<number, unknown>,
+    pendingClientIdByRoom: {} as Record<number, string | undefined>,
+    opsReportsByMessage: {} as Record<number, unknown>,
+  },
   retryItem: vi.fn(),
   activeServerId: "machine:test" as string | null,
   chat: [] as unknown[],
@@ -47,6 +51,7 @@ vi.mock("react-native-svg", () => {
 vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
 vi.mock("@tanstack/react-query", () => ({
   useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+  useQuery: () => ({ data: undefined }),
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 vi.mock("@/config", () => ({ mainRoom: 1 }));
@@ -237,7 +242,7 @@ const UNDER_BAR = 59 + 4 + 44 + 4;
 describe("an open thread's conversation", () => {
   beforeEach(() => {
     shown.props.clear();
-    shown.mirror = { pendingByRoom: {}, pendingClientIdByRoom: {} };
+    shown.mirror = { pendingByRoom: {}, pendingClientIdByRoom: {}, opsReportsByMessage: {} };
     shown.retryItem.mockClear();
     navigate.mockClear();
     goBack.mockClear();
@@ -409,6 +414,7 @@ describe("an open thread's conversation", () => {
         },
       },
       pendingClientIdByRoom: { 40: "cid-40" },
+      opsReportsByMessage: {},
     };
     open({ threadValue: null });
     const list = drawn<{ pending?: { text: string; failed: boolean; note: string | null }; delivered: boolean; onRetry: () => void }>(

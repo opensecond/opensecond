@@ -6,6 +6,7 @@ import type {
   CloudVmSnapshot,
   DelegationGroupBlock,
   DelegationGroupSummary,
+  IncidentReportBlock,
   Issue,
   SessionStep,
   TaskPage,
@@ -49,9 +50,11 @@ import {
   type ThreadToolStepView,
 } from "./threadModel.ts";
 import { formatWaitingSince, hasOpenInlineDecision, isLegacyRecheckMessage } from "../decisionCards.ts";
-import { OpsReportReceiptPill } from "../OpsReportReceiptPill.tsx";
-import { getOpsReportReceiptBlock, hasIncidentReportBlock } from "../opsBlocks.ts";
+import { buildOpsMenuDescriptor, formatOpsTime, getOpsReportReceiptBlock, hasIncidentReportBlock } from "../opsBlocks.ts";
+import type { DesktopOpsOutboxEntry } from "../opsOutbox.ts";
 import { collectThreadOutputs, fallbackCloudVmSnapshot, resolveDesktopLiveScreen } from "./threadPaneHelpers.ts";
+
+const LazyOpsReportReceiptPill = lazy(() => import("../OpsReportReceiptPill.tsx").then((m) => ({ default: m.OpsReportReceiptPill })));
 
 const LazyThreadOutputsPanel = lazy(() => import("./ThreadOutputsPanel.tsx").then((m) => ({ default: m.ThreadOutputsPanel })));
 const LazyLiveScreenModal = lazy(() => import("@/features/cloudVm/LiveScreenModal.tsx").then((m) => ({ default: m.LiveScreenModal })));
@@ -353,7 +356,11 @@ function UserBubble({
   message,
   text,
   canReport,
+  localOpsReport,
+  serverUnreachable,
   onReport,
+  onRetryOpsReport,
+  onReportAgainFromCard,
   roomId,
   onNavigate,
   onOpenLink,
@@ -361,14 +368,21 @@ function UserBubble({
   message?: ThreadMessageView;
   text: string;
   canReport?: boolean;
-  onReport?: (msg: ThreadMessageView) => void;
+  localOpsReport?: DesktopOpsOutboxEntry | null;
+  serverUnreachable?: boolean;
+  onReport?: (msg: ThreadMessageView, opts?: { localEntry?: DesktopOpsOutboxEntry | null; previousReportId?: number | null }) => void;
+  onRetryOpsReport?: (messageId: number) => void;
+  onReportAgainFromCard?: (block: IncidentReportBlock) => void;
   roomId?: number;
   onNavigate?: (route: DesktopRoute) => void;
   onOpenLink: (url: string) => void;
 }) {
+  const store = useWorkspaceStoreApi();
+  const { pushToast } = useToast();
   const receipt = getOpsReportReceiptBlock(message?.blocks);
   const isIncident = hasIncidentReportBlock(message?.blocks);
   const reportable = Boolean(canReport && onReport && message?.messageId && message.messageId > 0 && !isIncident);
+  const opsDesc = reportable ? buildOpsMenuDescriptor(receipt, localOpsReport) : null;
   return (
     <div className="group flex flex-col items-end gap-1">
       {isIncident && message?.blocks?.length && roomId != null && onNavigate ? (
@@ -378,6 +392,7 @@ function UserBubble({
               blocks={message.blocks}
               roomId={roomId}
               messageText={text}
+              onReportAgain={onReportAgainFromCard}
               onNavigate={onNavigate}
               onOpenExternal={onOpenLink}
             />
@@ -388,17 +403,60 @@ function UserBubble({
           <Markdown source={text} onOpenLink={onOpenLink} />
         </div>
       )}
-      {receipt && <OpsReportReceiptPill receipt={receipt} align="end" />}
-      {reportable && (
+      {(localOpsReport || receipt) && (
+        <Suspense fallback={null}>
+          <LazyOpsReportReceiptPill
+            receipt={receipt}
+            localEntry={localOpsReport}
+            serverUnreachable={serverUnreachable}
+            align="end"
+            onOpenReview={() => message && onReport?.(message, { localEntry: localOpsReport })}
+            onRetryLocal={() => message?.messageId && onRetryOpsReport?.(message.messageId)}
+          />
+        </Suspense>
+      )}
+      {opsDesc && message && (
         <div className="flex h-6 items-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
-          <IconButton
-            size="sm"
-            variant="ghost"
-            data-testid={`thread-report-ops-btn-${message!.messageId}`}
-            aria-label="Report to Ops"
-            tooltip="Report to Ops"
-            icon={<Icon name="alert-circle" className="h-3.5 w-3.5" />}
-            onClick={() => onReport!(message!)}
+          <DropdownMenu
+            align="end"
+            aria-label="Message actions"
+            items={[
+              {
+                id: "report-ops",
+                label: opsDesc.label,
+                subtitle: opsDesc.subtitle,
+                disabled: opsDesc.disabled,
+                icon: <Icon name="bug" className="h-3.5 w-3.5" />,
+                onSelect: () => {
+                  if ((opsDesc.kind === "open" || opsDesc.kind === "investigating") && receipt) {
+                    store
+                      .getState()
+                      .jumpToMessage(receipt.targetRoomId, receipt.reportMessageId)
+                      .then((found) => {
+                        if (!found) pushToast({ title: "The message was deleted", tone: "info" });
+                      })
+                      .catch(() => undefined);
+                  } else if (opsDesc.kind === "report_again" && receipt) {
+                    onReport?.(message, { previousReportId: receipt.reportId });
+                  } else {
+                    onReport?.(message, { localEntry: localOpsReport });
+                  }
+                },
+              },
+            ]}
+            trigger={({ toggle, "aria-expanded": expanded, "aria-haspopup": haspopup }) => (
+              <IconButton
+                size="sm"
+                variant="ghost"
+                data-testid={`thread-more-btn-${message.messageId}`}
+                aria-label="More actions"
+                tooltip="More"
+                aria-expanded={expanded}
+                aria-haspopup={haspopup}
+                icon={<Icon name="more-horizontal" className="h-3.5 w-3.5" />}
+                onClick={toggle}
+              />
+            )}
           />
         </div>
       )}
@@ -413,7 +471,11 @@ function ThreadTurn({
   action,
   roomId,
   canReport,
+  localOpsReport,
+  serverUnreachable,
   onReport,
+  onRetryOpsReport,
+  onReportAgainFromCard,
   onNavigate,
   onOpenLink,
   onDecisionAnswered,
@@ -424,16 +486,23 @@ function ThreadTurn({
   action?: ReactNode;
   roomId?: number;
   canReport?: boolean;
-  onReport?: (msg: ThreadMessageView) => void;
+  localOpsReport?: DesktopOpsOutboxEntry | null;
+  serverUnreachable?: boolean;
+  onReport?: (msg: ThreadMessageView, opts?: { localEntry?: DesktopOpsOutboxEntry | null; previousReportId?: number | null }) => void;
+  onRetryOpsReport?: (messageId: number) => void;
+  onReportAgainFromCard?: (block: IncidentReportBlock) => void;
   onNavigate?: (route: DesktopRoute) => void;
   onOpenLink: (url: string) => void;
   onDecisionAnswered?: () => void;
   children?: ReactNode;
 }) {
+  const store = useWorkspaceStoreApi();
+  const { pushToast } = useToast();
   const meta = [message.role, message.place, message.time].filter((part) => Boolean(part && part.trim())).join(" · ");
   const receipt = getOpsReportReceiptBlock(message.blocks);
   const isIncident = hasIncidentReportBlock(message.blocks);
   const reportable = Boolean(canReport && onReport && message.messageId && message.messageId > 0 && !isIncident);
+  const opsDesc = reportable ? buildOpsMenuDescriptor(receipt, localOpsReport) : null;
   return (
     <div className="group flex gap-[13px]" data-author-agent-id={message.authorAgentId ?? undefined}>
       <TurnAvatar name={teammate ?? message.authorAgentId ?? message.author} isLead={message.role === "Lead"} />
@@ -480,23 +549,67 @@ function ThreadTurn({
                 roomId={roomId}
                 messageText={message.text}
                 onDecisionAnswered={onDecisionAnswered}
+                onReportAgain={onReportAgainFromCard}
                 onNavigate={onNavigate}
                 onOpenExternal={onOpenLink}
               />
             </Suspense>
           </div>
         )}
-        {receipt && <OpsReportReceiptPill receipt={receipt} align="start" />}
-        {reportable && (
+        {(localOpsReport || receipt) && (
+          <Suspense fallback={null}>
+            <LazyOpsReportReceiptPill
+              receipt={receipt}
+              localEntry={localOpsReport}
+              serverUnreachable={serverUnreachable}
+              align="start"
+              onOpenReview={() => onReport?.(message, { localEntry: localOpsReport })}
+              onRetryLocal={() => message.messageId && onRetryOpsReport?.(message.messageId)}
+            />
+          </Suspense>
+        )}
+        {opsDesc && (
           <div className="mt-0.5 flex h-6 items-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
-            <IconButton
-              size="sm"
-              variant="ghost"
-              data-testid={`thread-report-ops-btn-${message.messageId}`}
-              aria-label="Report to Ops"
-              tooltip="Report to Ops"
-              icon={<Icon name="alert-circle" className="h-3.5 w-3.5" />}
-              onClick={() => onReport!(message)}
+            <DropdownMenu
+              align="start"
+              aria-label="Message actions"
+              items={[
+                {
+                  id: "report-ops",
+                  label: opsDesc.label,
+                  subtitle: opsDesc.subtitle,
+                  disabled: opsDesc.disabled,
+                  icon: <Icon name="bug" className="h-3.5 w-3.5" />,
+                  onSelect: () => {
+                    if ((opsDesc.kind === "open" || opsDesc.kind === "investigating") && receipt) {
+                      store
+                        .getState()
+                        .jumpToMessage(receipt.targetRoomId, receipt.reportMessageId)
+                        .then((found) => {
+                          if (!found) pushToast({ title: "The message was deleted", tone: "info" });
+                        })
+                        .catch(() => undefined);
+                    } else if (opsDesc.kind === "report_again" && receipt) {
+                      onReport?.(message, { previousReportId: receipt.reportId });
+                    } else {
+                      onReport?.(message, { localEntry: localOpsReport });
+                    }
+                  },
+                },
+              ]}
+              trigger={({ toggle, "aria-expanded": expanded, "aria-haspopup": haspopup }) => (
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  data-testid={`thread-more-btn-${message.messageId}`}
+                  aria-label="More actions"
+                  tooltip="More"
+                  aria-expanded={expanded}
+                  aria-haspopup={haspopup}
+                  icon={<Icon name="more-horizontal" className="h-3.5 w-3.5" />}
+                  onClick={toggle}
+                />
+              )}
             />
           </div>
         )}
@@ -708,10 +821,12 @@ export function ThreadPane({
   const w1 = layout === "w1";
   const store = useWorkspaceStoreApi();
   const state = useWorkspace((s) => s.state);
+  const spaces = useWorkspace((s) => s.spaces);
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const activeUrl = useWorkspace((s) => s.activeUrl);
   const accessToken = useWorkspace((s) => s.session?.accessToken ?? null);
   const approvals = useWorkspace((s) => s.state?.approvals);
+  const opsOutboxByMessage = useWorkspace((s) => s.opsOutboxByMessage);
   const { pushToast } = useToast();
   const edits = useRoomPreviewEdits(roomId);
 
@@ -726,7 +841,11 @@ export function ThreadPane({
   const [planFocusTick, setPlanFocusTick] = useState(0);
   const [liveScreenVm, setLiveScreenVm] = useState<CloudVmSnapshot | null>(null);
   const [liveScreenOpen, setLiveScreenOpen] = useState(false);
-  const [reportingMessage, setReportingMessage] = useState<ChatMsg | null>(null);
+  const [reportingState, setReportingState] = useState<{
+    message: ChatMsg;
+    localEntry?: DesktopOpsOutboxEntry | null;
+    previousReportId?: number | null;
+  } | null>(null);
   const [draft, setDraft] = useState("");
   const [pendingFiles, setPendingFiles] = useState<ChatFile[]>([]);
   const [sending, setSending] = useState(false);
@@ -975,13 +1094,20 @@ export function ThreadPane({
   const threadSpaceId = fetchedDetail?.spaceId ?? state?.rooms?.find((r) => r.id === roomId)?.space ?? 1;
   const navigateRoute = (route: DesktopRoute) => store.getState().navigate(route);
   const canReportInThread = Boolean(
-    state?.rooms?.find((r) => r.id === (threadRoomId ?? roomId))?.canReport ?? state?.rooms?.find((r) => r.id === roomId)?.canReport,
+    fetchedDetail?.canReport ??
+    (threadRoomId != null
+      ? state?.rooms?.find((r) => r.id === threadRoomId)?.canReport
+      : state?.rooms?.find((r) => r.id === roomId)?.canReport),
   );
-  const openReportForThreadMessage = (view: ThreadMessageView) => {
+  const serverUnreachable = connectionMode === "offline";
+  const openReportForThreadMessage = (
+    view: ThreadMessageView,
+    opts?: { localEntry?: DesktopOpsOutboxEntry | null; previousReportId?: number | null },
+  ) => {
     if (!view.messageId || view.messageId <= 0) return;
     const match = fetchedMsgs?.find((m) => m.id === view.messageId);
-    setReportingMessage(
-      match ?? {
+    setReportingState({
+      message: match ?? {
         id: view.messageId,
         mine: view.mine,
         text: view.text,
@@ -989,7 +1115,24 @@ export function ThreadPane({
         at: new Date().toISOString(),
         blocks: view.blocks ? [...view.blocks] : undefined,
       },
-    );
+      localEntry: opts?.localEntry ?? null,
+      previousReportId: opts?.previousReportId ?? null,
+    });
+  };
+  const retryThreadOpsReport = (messageId: number) => {
+    store.getState().retryOpsReport(messageId);
+  };
+  const handleReportAgainFromCard = (block: IncidentReportBlock) => {
+    setReportingState({
+      message: {
+        id: block.source.messageId,
+        mine: block.source.authorKind === "owner",
+        text: block.source.excerpt,
+        time: formatOpsTime(block.source.messageAt),
+        at: block.source.messageAt,
+      },
+      previousReportId: block.reportId,
+    });
   };
 
   const inlineGroupIds = useMemo(() => {
@@ -1631,7 +1774,11 @@ export function ThreadPane({
                     message={openingDiscussionMsg}
                     text={openingDiscussionMsg.text}
                     canReport={canReportInThread}
+                    localOpsReport={openingDiscussionMsg.messageId ? (opsOutboxByMessage[openingDiscussionMsg.messageId] ?? null) : null}
+                    serverUnreachable={serverUnreachable}
                     onReport={openReportForThreadMessage}
+                    onRetryOpsReport={retryThreadOpsReport}
+                    onReportAgainFromCard={handleReportAgainFromCard}
                     roomId={threadRoomId ?? roomId}
                     onNavigate={navigateRoute}
                     onOpenLink={onOpenExternal}
@@ -1641,7 +1788,11 @@ export function ThreadPane({
                     message={openingDiscussionMsg}
                     roomId={threadRoomId ?? roomId}
                     canReport={canReportInThread}
+                    localOpsReport={openingDiscussionMsg.messageId ? (opsOutboxByMessage[openingDiscussionMsg.messageId] ?? null) : null}
+                    serverUnreachable={serverUnreachable}
                     onReport={openReportForThreadMessage}
+                    onRetryOpsReport={retryThreadOpsReport}
+                    onReportAgainFromCard={handleReportAgainFromCard}
                     onDecisionAnswered={() => {
                       refreshThreadDetail().catch(() => undefined);
                     }}
@@ -1663,7 +1814,11 @@ export function ThreadPane({
                     message={reply}
                     text={reply.text}
                     canReport={canReportInThread}
+                    localOpsReport={reply.messageId ? (opsOutboxByMessage[reply.messageId] ?? null) : null}
+                    serverUnreachable={serverUnreachable}
                     onReport={openReportForThreadMessage}
+                    onRetryOpsReport={retryThreadOpsReport}
+                    onReportAgainFromCard={handleReportAgainFromCard}
                     roomId={threadRoomId ?? roomId}
                     onNavigate={navigateRoute}
                     onOpenLink={onOpenExternal}
@@ -1674,7 +1829,11 @@ export function ThreadPane({
                     message={reply}
                     roomId={threadRoomId ?? roomId}
                     canReport={canReportInThread}
+                    localOpsReport={reply.messageId ? (opsOutboxByMessage[reply.messageId] ?? null) : null}
+                    serverUnreachable={serverUnreachable}
                     onReport={openReportForThreadMessage}
+                    onRetryOpsReport={retryThreadOpsReport}
+                    onReportAgainFromCard={handleReportAgainFromCard}
                     onDecisionAnswered={() => {
                       refreshThreadDetail().catch(() => undefined);
                     }}
@@ -1691,7 +1850,11 @@ export function ThreadPane({
                   message={firstUserMsg}
                   text={firstUserMsg.text}
                   canReport={canReportInThread}
+                  localOpsReport={firstUserMsg.messageId ? (opsOutboxByMessage[firstUserMsg.messageId] ?? null) : null}
+                  serverUnreachable={serverUnreachable}
                   onReport={openReportForThreadMessage}
+                  onRetryOpsReport={retryThreadOpsReport}
+                  onReportAgainFromCard={handleReportAgainFromCard}
                   roomId={threadRoomId ?? roomId}
                   onNavigate={navigateRoute}
                   onOpenLink={onOpenExternal}
@@ -1713,7 +1876,11 @@ export function ThreadPane({
                   teammate={thread.teammate ?? thread.workerName}
                   roomId={threadRoomId ?? roomId}
                   canReport={canReportInThread}
+                  localOpsReport={workerMsgs[0]?.messageId ? (opsOutboxByMessage[workerMsgs[0].messageId] ?? null) : null}
+                  serverUnreachable={serverUnreachable}
                   onReport={openReportForThreadMessage}
+                  onRetryOpsReport={retryThreadOpsReport}
+                  onReportAgainFromCard={handleReportAgainFromCard}
                   onDecisionAnswered={() => {
                     refreshThreadDetail().catch(() => undefined);
                   }}
@@ -1776,7 +1943,11 @@ export function ThreadPane({
                   teammate={msg.authorAgentId ?? thread.teammate ?? msg.author}
                   roomId={threadRoomId ?? roomId}
                   canReport={canReportInThread}
+                  localOpsReport={msg.messageId ? (opsOutboxByMessage[msg.messageId] ?? null) : null}
+                  serverUnreachable={serverUnreachable}
                   onReport={openReportForThreadMessage}
+                  onRetryOpsReport={retryThreadOpsReport}
+                  onReportAgainFromCard={handleReportAgainFromCard}
                   onDecisionAnswered={() => {
                     refreshThreadDetail().catch(() => undefined);
                   }}
@@ -1806,7 +1977,11 @@ export function ThreadPane({
                     message={msg}
                     text={msg.text}
                     canReport={canReportInThread}
+                    localOpsReport={msg.messageId ? (opsOutboxByMessage[msg.messageId] ?? null) : null}
+                    serverUnreachable={serverUnreachable}
                     onReport={openReportForThreadMessage}
+                    onRetryOpsReport={retryThreadOpsReport}
+                    onReportAgainFromCard={handleReportAgainFromCard}
                     roomId={threadRoomId ?? roomId}
                     onNavigate={navigateRoute}
                     onOpenLink={onOpenExternal}
@@ -2013,9 +2188,17 @@ export function ThreadPane({
           />
         </Suspense>
       )}
-      {reportingMessage && (
+      {reportingState && (
         <Suspense fallback={null}>
-          <LazyReportToOpsDialog message={reportingMessage} onClose={() => setReportingMessage(null)} />
+          <LazyReportToOpsDialog
+            message={reportingState.message}
+            roomId={threadRoomId ?? roomId}
+            roomName={thread.title || parentRoomName}
+            spaceName={spaces.find((s) => s.id === threadSpaceId)?.name}
+            localEntry={reportingState.localEntry ?? null}
+            previousReportId={reportingState.previousReportId ?? null}
+            onClose={() => setReportingState(null)}
+          />
         </Suspense>
       )}
     </div>

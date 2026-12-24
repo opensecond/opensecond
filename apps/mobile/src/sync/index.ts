@@ -9,6 +9,9 @@ export {
 export {
   createOutboxProcessor,
   generateClientId,
+  type LocalOpsReportEntry,
+  type OpsReportOutboxPayload,
+  type OpsReviewReason,
   type OutboxExecutionResult,
   type OutboxKind,
   type OutboxProcessor,

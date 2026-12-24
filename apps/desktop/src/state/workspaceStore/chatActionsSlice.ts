@@ -1,5 +1,11 @@
 import { isLoopbackUrl } from "@opensecond/connect/reachability";
 import type { BusySendMode, ChatMsg, PinnedMessage, TalkRequest } from "@/api/types.ts";
+import {
+  clearDesktopOpsOutbox,
+  saveDesktopOpsOutbox,
+  type DesktopOpsOutboxEntry,
+  type DesktopOpsReportPayload,
+} from "@/features/chat/opsOutbox.ts";
 import { hasQuoteComment, queuedPreviewOf, replyTargetsToChatQuotes, replyTargetsToQuoteInputs } from "@/features/chat/quoteTargets.ts";
 import { persistWorkspaceSnapshot } from "../offlineCache.ts";
 import { PREVIEW_LIVE_TURN } from "../previewFixtures.ts";
@@ -13,6 +19,12 @@ type ChatActionsSlice = Pick<
   | "dropQuickReplies"
   | "retryFailedSend"
   | "dismissFailedSend"
+  | "enqueueOpsReport"
+  | "updateAndResendOpsReport"
+  | "drainOpsOutbox"
+  | "retryOpsReport"
+  | "discardOpsReport"
+  | "clearOpsOutbox"
   | "interruptTurn"
   | "pinMessage"
   | "unpinMessage"
@@ -417,6 +429,61 @@ export function createChatActionsSlice(
         set((s) => ({ queuedByRoom: { ...s.queuedByRoom, [roomId]: prevQueued } }));
         throw err;
       }
+    },
+
+    enqueueOpsReport: (payload) => {
+      const next: Record<number, DesktopOpsOutboxEntry> = {
+        ...get().opsOutboxByMessage,
+        [payload.messageId]: { clientId: payload.clientReportId, status: "pending", lastError: null, payload },
+      };
+      saveDesktopOpsOutbox(get().primaryUrl, next);
+      set({ opsOutboxByMessage: next });
+      const mode = get().connectionMode;
+      if ((rt.client ?? get().getClient()) && (mode === "live" || mode === "fallback")) {
+        get()
+          .drainOpsOutbox()
+          .catch(() => undefined);
+      }
+    },
+
+    updateAndResendOpsReport: (messageId, payload: DesktopOpsReportPayload) => {
+      get().enqueueOpsReport(messageId === payload.messageId ? payload : { ...payload, messageId });
+    },
+
+    retryOpsReport: (messageId) => {
+      const existing = get().opsOutboxByMessage[messageId];
+      if (!existing) return;
+      const next: Record<number, DesktopOpsOutboxEntry> = {
+        ...get().opsOutboxByMessage,
+        [messageId]: { ...existing, status: "pending", lastError: null },
+      };
+      saveDesktopOpsOutbox(get().primaryUrl, next);
+      set({ opsOutboxByMessage: next });
+      get()
+        .drainOpsOutbox()
+        .catch(() => undefined);
+    },
+
+    discardOpsReport: (messageId) => {
+      const next = { ...get().opsOutboxByMessage };
+      delete next[messageId];
+      saveDesktopOpsOutbox(get().primaryUrl, next);
+      set({ opsOutboxByMessage: next });
+    },
+
+    clearOpsOutbox: () => {
+      clearDesktopOpsOutbox(get().primaryUrl);
+      set({ opsOutboxByMessage: {} });
+    },
+
+    drainOpsOutbox: async () => {
+      const client = rt.client ?? get().getClient();
+      const mode = get().connectionMode;
+      if (!client || mode === "preview" || mode === "signed_out" || mode === "no_internet" || mode === "offline") return;
+      const pendingEntries = Object.values(get().opsOutboxByMessage).filter((e) => e.status === "pending");
+      if (pendingEntries.length === 0) return;
+      const { drainOpsOutboxEntries } = await import("@/features/chat/opsOutboxDrain.ts");
+      await drainOpsOutboxEntries({ client, get, set });
     },
   };
 }

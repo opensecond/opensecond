@@ -1,5 +1,6 @@
 //! Kernel implementation of [`OpsReportHost`] backing `opensecond-plugin-ops`.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock, Weak};
 
 use futures_util::future::BoxFuture;
@@ -123,6 +124,7 @@ impl OpsReportHost for EmptyOpsReportHost {
 #[derive(Clone, Debug)]
 pub struct KernelOpsHost {
     db: Database,
+    owner_name: Option<String>,
     app: Arc<OnceLock<Weak<Inner>>>,
 }
 
@@ -132,8 +134,18 @@ impl KernelOpsHost {
     pub fn new(db: Database) -> Self {
         Self {
             db,
+            owner_name: None,
             app: Arc::default(),
         }
+    }
+
+    /// Configures a fallback owner display name (e.g. from `--owner-name` / `OPENSECOND_OWNER_NAME`).
+    #[must_use]
+    pub fn with_owner_name(mut self, owner_name: Option<String>) -> Self {
+        self.owner_name = owner_name
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        self
     }
 
     /// Binds this host bridge to the weak kernel state without forming an `Arc` cycle.
@@ -144,6 +156,58 @@ impl KernelOpsHost {
     /// Returns `true` when an unarchived, non-family `#ops` destination room is available.
     pub(crate) async fn has_target_room(&self) -> bool {
         has_ops_target_room(&self.db).await
+    }
+
+    /// Returns all family room ids so sync/state/threads can consistently hide `canReport`.
+    pub(crate) async fn family_room_ids(&self) -> BTreeSet<RoomId> {
+        self.db.family().all_room_ids().await.unwrap_or_default()
+    }
+
+    /// Returns whether `room` may advertise `canReport: true`.
+    pub(crate) async fn can_report_room(&self, room: &Room) -> bool {
+        if room.is_archived() && !room.is_main() {
+            return false;
+        }
+        let has_target = self.has_target_room().await;
+        if !has_target {
+            return false;
+        }
+        let family_rooms = self.family_room_ids().await;
+        !family_rooms.contains(&room.id) && !room.parent.is_some_and(|p| family_rooms.contains(&p))
+    }
+
+    async fn resolve_owner_display_name(&self) -> Option<String> {
+        if let Ok(Some(saved)) = self.db.settings().get(&opensecond_db::OWNER_NAME).await {
+            let trimmed = saved.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+        self.owner_name.clone()
+    }
+
+    async fn resolve_machine_display_name(&self, raw_machine: &str) -> String {
+        if let Ok(app) = self.upgrade_app() {
+            if app.runners().is_runner(raw_machine) {
+                let place = app.runners().place(raw_machine);
+                if !place.trim().is_empty() {
+                    return place;
+                }
+            }
+            if let Some(machine) = app.machine() {
+                let lower = raw_machine.to_ascii_lowercase();
+                if lower == "local" || lower == "home" || raw_machine == machine.id().to_string() {
+                    return machine.name().as_str().to_owned();
+                }
+            }
+        }
+        if let Ok(paired) = self.db.paired_runners().list().await
+            && let Some(hit) = paired.into_iter().find(|r| r.pairing.name == raw_machine)
+            && let Some(words) = hit.pairing.words.filter(|w| !w.trim().is_empty())
+        {
+            return words;
+        }
+        raw_machine.to_owned()
     }
 
     fn upgrade_app(&self) -> Result<AppState, OpsHostError> {
@@ -187,7 +251,13 @@ impl KernelOpsHost {
         msg: &Message,
     ) -> (String, String, Option<ConfiguredAgentId>) {
         match msg.author {
-            Author::User => ("owner".to_owned(), "Owner".to_owned(), None),
+            Author::User => {
+                let label = self
+                    .resolve_owner_display_name()
+                    .await
+                    .unwrap_or_else(|| "You".to_owned());
+                ("owner".to_owned(), label, None)
+            }
             Author::Event => ("event".to_owned(), "System".to_owned(), None),
             Author::Assistant => {
                 let agent_id = msg.author_agent_id.clone();
@@ -369,6 +439,19 @@ impl OpsReportHost for KernelOpsHost {
             else {
                 return Ok(None);
             };
+            if let Some(parent_id) = room.parent
+                && self
+                    .db
+                    .family()
+                    .person_of(parent_id)
+                    .await
+                    .map_err(|err| OpsHostError::Internal(err.to_string()))?
+                    .is_some()
+            {
+                return Err(OpsHostError::Forbidden(
+                    "Messages from a family room cannot be reported to Ops.".to_owned(),
+                ));
+            }
 
             let existing_blocks = self
                 .db
@@ -404,83 +487,104 @@ impl OpsReportHost for KernelOpsHost {
             let (author_kind, author_label, author_agent_id) =
                 self.resolve_author_label(&msg).await;
 
-            let trace_row = self
-                .db
-                .message_traces()
-                .session_and_summary(message_id)
-                .await
-                .ok()
-                .flatten();
-            let (trace_session, trace_steps) = match trace_row {
-                Some((session, summary_json)) => {
-                    let steps = serde_json::from_str::<Value>(&summary_json)
-                        .ok()
-                        .and_then(|v| v.get("steps").and_then(Value::as_u64))
-                        .and_then(|n| u32::try_from(n).ok());
-                    (session, steps)
-                }
-                None => (None, None),
-            };
-
-            let run_forensics = if let Some(rid) = msg.run_id {
-                self.db
-                    .runs()
-                    .get_forensics(RunId::new(rid))
+            let (runtime, run_forensics) = if msg.author == Author::Assistant {
+                let trace_row = self
+                    .db
+                    .message_traces()
+                    .session_and_summary(message_id)
                     .await
                     .ok()
-                    .flatten()
-            } else {
-                None
-            };
+                    .flatten();
+                let (trace_session, trace_steps) = match trace_row {
+                    Some((session, summary_json)) => {
+                        let steps = serde_json::from_str::<Value>(&summary_json)
+                            .ok()
+                            .and_then(|v| v.get("steps").and_then(Value::as_u64))
+                            .and_then(|n| u32::try_from(n).ok());
+                        (session, steps)
+                    }
+                    None => (None, None),
+                };
 
-            let mut session_id = trace_session.or_else(|| {
-                run_forensics
+                let run_forensics = if let Some(rid) = msg.run_id {
+                    self.db
+                        .runs()
+                        .get_forensics(RunId::new(rid))
+                        .await
+                        .ok()
+                        .flatten()
+                } else {
+                    None
+                };
+
+                let mut session_id = trace_session.or_else(|| {
+                    run_forensics
+                        .as_ref()
+                        .map(|r| r.thread.clone())
+                        .filter(|s| !s.is_empty())
+                });
+                let mut machine = run_forensics
                     .as_ref()
-                    .map(|r| r.thread.clone())
-                    .filter(|s| !s.is_empty())
-            });
-            let mut machine = run_forensics
-                .as_ref()
-                .map(|r| r.machine.clone())
-                .filter(|s| !s.is_empty());
-            let mut driver = run_forensics
-                .as_ref()
-                .map(|r| r.runtime_kind.clone())
-                .filter(|s| !s.is_empty());
-            let mut model: Option<String> = None;
+                    .map(|r| r.machine.clone())
+                    .filter(|s| !s.is_empty());
+                let mut driver = run_forensics
+                    .as_ref()
+                    .map(|r| r.runtime_kind.clone())
+                    .filter(|s| !s.is_empty());
+                let mut model: Option<String> = None;
 
-            if let Ok(Some(usage)) = self
-                .db
-                .turn_usage()
-                .nearest_for_room(room.id, session_id.as_deref(), msg.created_at, 60_000)
-                .await
-            {
-                if model.is_none() {
-                    model = usage.model;
+                if let Ok(Some(usage)) = self
+                    .db
+                    .turn_usage()
+                    .nearest_for_room(room.id, session_id.as_deref(), msg.created_at, 60_000)
+                    .await
+                {
+                    if model.is_none() {
+                        model = usage.model;
+                    }
+                    if session_id.is_none() {
+                        session_id = usage.session_id;
+                    }
                 }
-                if session_id.is_none() {
-                    session_id = usage.session_id;
-                }
-            }
 
-            let brain_agent_id: AgentId = msg
-                .author_agent_id
-                .clone()
-                .or_else(|| room.lead_agent_id.clone())
-                .unwrap_or(AgentId::MAIN);
-            if let Ok(Some(brain)) = self.db.compute().get_brain(brain_agent_id.as_str()).await
-                && let Some(primary) = brain.primary
-            {
-                if model.is_none() && !primary.model.is_empty() {
-                    model = Some(primary.model);
+                let brain_agent_id: AgentId = msg
+                    .author_agent_id
+                    .clone()
+                    .or_else(|| room.lead_agent_id.clone())
+                    .unwrap_or(AgentId::MAIN);
+                if let Ok(Some(brain)) = self.db.compute().get_brain(brain_agent_id.as_str()).await
+                    && let Some(primary) = brain.primary
+                {
+                    if model.is_none() && !primary.model.is_empty() {
+                        model = Some(primary.model);
+                    }
+                    if driver.is_none() {
+                        driver = Some(format!("{:?}", primary.driver).to_ascii_lowercase());
+                    }
+                    if machine.is_none() && !primary.device.is_empty() {
+                        machine = Some(primary.device);
+                    }
                 }
-                if driver.is_none() {
-                    driver = Some(format!("{:?}", primary.driver).to_ascii_lowercase());
-                }
-                if machine.is_none() && !primary.device.is_empty() {
-                    machine = Some(primary.device);
-                }
-            }
+
+                let display_machine = match machine {
+                    Some(raw) => Some(self.resolve_machine_display_name(&raw).await),
+                    None => None,
+                };
+
+                (
+                    Some(IncidentRuntimeMeta {
+                        run_id: msg.run_id,
+                        session_id,
+                        model,
+                        driver,
+                        machine: display_machine,
+                        trace_steps,
+                    }),
+                    run_forensics,
+                )
+            } else {
+                (None, None)
+            };
 
             let task_id = room
                 .task
@@ -543,8 +647,10 @@ impl OpsReportHost for KernelOpsHost {
                 Vec::new()
             };
             let mut context = Vec::with_capacity(preceding.len());
+            let mut raw_context_excerpts = Vec::with_capacity(preceding.len());
             for prev in &preceding {
                 let (prev_kind, prev_label, prev_agent) = self.resolve_author_label(prev).await;
+                raw_context_excerpts.push((prev.id.get(), prev.text.clone()));
                 context.push(IncidentContextMessage {
                     message_id: message_to_api(prev.id),
                     at: timestamp_to_api(prev.created_at),
@@ -574,20 +680,14 @@ impl OpsReportHost for KernelOpsHost {
                     msg.id.get()
                 ),
             };
-            let runtime = IncidentRuntimeMeta {
-                run_id: msg.run_id,
-                session_id,
-                model,
-                driver,
-                machine,
-                trace_steps,
-            };
 
             Ok(Some(CollectedMessageForensics {
                 source,
                 runtime,
                 linked,
                 context,
+                raw_excerpt: msg.text,
+                raw_context_excerpts,
             }))
         })
     }
@@ -669,6 +769,30 @@ impl OpsReportHost for KernelOpsHost {
                 tracing::warn!(%err, source_message = %req.source_message_id, "failed to publish updated report receipt");
             }
             Ok(())
+        })
+    }
+
+    fn owner_display_name(&self) -> BoxFuture<'_, Result<Option<String>, OpsHostError>> {
+        Box::pin(async move { Ok(self.resolve_owner_display_name().await) })
+    }
+
+    fn agent_display_name(
+        &self,
+        agent_id: &str,
+    ) -> BoxFuture<'_, Result<Option<String>, OpsHostError>> {
+        let Ok(id) = AgentId::parse(agent_id) else {
+            return Box::pin(async { Ok(None) });
+        };
+        Box::pin(async move {
+            Ok(self
+                .db
+                .agents()
+                .get(&id)
+                .await
+                .ok()
+                .flatten()
+                .map(|a| a.name)
+                .filter(|s| !s.trim().is_empty()))
         })
     }
 }

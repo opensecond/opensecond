@@ -275,4 +275,128 @@ describe("outbox processor (real node:sqlite)", () => {
     outbox.stop();
     adapter.closeSync();
   });
+
+  it("handles report_ops send, alreadyReported drop, 409 review, 404 deleted, update, discard, and offline pause", async () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const mirror = createMirrorDb(adapter);
+    const sid = "machine:ops-outbox";
+    const sentResponses: number[] = [];
+    const reviews: { messageId: number; reason: string; message: string }[] = [];
+    let offline = true;
+    let mode: "ok" | "already" | "mismatch" | "deleted" = "ok";
+
+    const outbox = createOutboxProcessor({
+      mirror,
+      isDeviceOffline: () => offline,
+      canSend: () => !offline,
+      onOpsReportSent: (_s, _r, _m, res) => sentResponses.push(res.reportId),
+      onOpsReportReview: (_s, messageId, reason, message) => reviews.push({ messageId, reason, message }),
+      execute: () => {
+        if (mode === "mismatch") {
+          return Promise.reject(
+            new ApiError(409, "A key was hidden in your note. Not sent yet. Check the note, then send.", {
+              code: "preview_mismatch",
+              error: "A key was hidden in your note. Not sent yet. Check the note, then send.",
+              mismatch: {
+                reason: "note_redacted",
+                note: "token [secret]",
+                digest: "new-digest",
+                digestVersion: 1,
+                fields: [],
+                excerpt: "hi",
+                context: [],
+                preview: null,
+              },
+            }),
+          );
+        }
+        if (mode === "deleted") {
+          return Promise.reject(new ApiError(404, "Message not found."));
+        }
+        return Promise.resolve({
+          opsReportResponse: {
+            ok: true,
+            alreadyReported: mode === "already",
+            reportId: mode === "already" ? 77 : 42,
+            targetRoomId: 20,
+            targetRoomName: "ops",
+            reportMessageId: 500,
+            sourceRoomId: 10,
+            sourceMessageId: 99,
+            receipt: {
+              reportId: mode === "already" ? 77 : 42,
+              targetRoomId: 20,
+              targetRoomName: "ops",
+              reportMessageId: 500,
+              reportedAt: "2026-12-24T12:00:00Z",
+              status: "open",
+            },
+            incident: {} as never,
+          },
+        });
+      },
+    });
+
+    // Offline enqueue stays pending without sending.
+    outbox.enqueueOpsReport(sid, {
+      roomId: 10,
+      messageId: 99,
+      targetRoomName: "ops",
+      note: "token raw",
+      includeContext: false,
+      digestVersion: 1,
+      previewDigest: "d1",
+      clientReportId: "cid-ops-1",
+      clientReportedAt: "2026-12-24T11:55:00Z",
+    });
+    await outbox.drain(sid);
+    expect(mirror.listOutbox(sid)[0]?.status).toBe("pending");
+
+    // Back online with 409 note_redacted -> moves to review and replaces note with redacted text.
+    offline = false;
+    mode = "mismatch";
+    await outbox.drain(sid);
+    const inReview = mirror.listOutbox(sid, ["review"])[0];
+    expect(inReview?.clientId).toBe("cid-ops-1");
+    expect(JSON.parse(inReview!.payloadJson)).toMatchObject({ note: "token [secret]", reviewReason: "note_redacted" });
+    expect(reviews).toHaveLength(1);
+
+    // Updating and resending with matching digest succeeds and clears outbox.
+    mode = "already";
+    outbox.updateOpsReport(sid, "cid-ops-1", {
+      roomId: 10,
+      messageId: 99,
+      targetRoomName: "ops",
+      note: "token [secret]",
+      includeContext: false,
+      digestVersion: 1,
+      previewDigest: "new-digest",
+      clientReportId: "cid-ops-1",
+      clientReportedAt: "2026-12-24T11:55:00Z",
+    });
+    await outbox.drain(sid);
+    expect(mirror.listOutbox(sid)).toEqual([]);
+    expect(sentResponses).toEqual([77]);
+
+    // 404 while queued moves to review with message_deleted and discard removes it.
+    mode = "deleted";
+    outbox.enqueueOpsReport(sid, {
+      roomId: 10,
+      messageId: 101,
+      targetRoomName: "ops",
+      includeContext: false,
+      digestVersion: 1,
+      previewDigest: "d2",
+      clientReportId: "cid-ops-2",
+      clientReportedAt: "2026-12-24T12:01:00Z",
+    });
+    await outbox.drain(sid);
+    const deletedRow = mirror.listOutbox(sid, ["review"])[0];
+    expect(JSON.parse(deletedRow!.payloadJson)).toMatchObject({ reviewReason: "message_deleted" });
+    outbox.discardItem(sid, "cid-ops-2");
+    expect(mirror.listOutbox(sid)).toEqual([]);
+
+    outbox.stop();
+    adapter.closeSync();
+  });
 });

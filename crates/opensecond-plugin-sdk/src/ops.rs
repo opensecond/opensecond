@@ -45,16 +45,33 @@ pub struct OpsTargetRoom {
 }
 
 /// Server-collected forensics snapshot for a single source message.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CollectedMessageForensics {
-    /// Source message and room/Space metadata.
+    /// Source message and room/Space metadata (with redacted excerpt).
     pub source: IncidentSourceMeta,
     /// Turn runtime metadata (`run_id`, `session_id`, `model`, `driver`, `machine`, `trace_steps`).
-    pub runtime: IncidentRuntimeMeta,
+    /// `None` for human-authored and event messages.
+    pub runtime: Option<IncidentRuntimeMeta>,
     /// Linked task or bounded thread metadata, when available.
     pub linked: Option<IncidentLinkedWork>,
     /// Up to 3 masked preceding messages from the same source room, oldest first.
     pub context: Vec<IncidentContextMessage>,
+    /// Internal-only raw source message text used strictly to classify redaction mismatches.
+    pub raw_excerpt: String,
+    /// Internal-only raw preceding message texts `(message_id, text)` for redaction classification.
+    pub raw_context_excerpts: Vec<(i64, String)>,
+}
+
+impl std::fmt::Debug for CollectedMessageForensics {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CollectedMessageForensics")
+            .field("source", &self.source)
+            .field("runtime", &self.runtime)
+            .field("linked", &self.linked)
+            .field("context", &self.context)
+            .field("raw_context_len", &self.raw_context_excerpts.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Command handed to [`OpsReportHost::post_incident_and_receipt`] once validation succeeds.
@@ -139,4 +156,17 @@ pub trait OpsReportHost: Send + Sync + std::fmt::Debug {
         &self,
         req: UpdateIncidentStatusRequest,
     ) -> BoxFuture<'_, Result<(), OpsHostError>>;
+
+    /// Resolves the workspace owner's real display name, if configured.
+    fn owner_display_name(&self) -> BoxFuture<'_, Result<Option<String>, OpsHostError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Resolves an agent's display name by configured agent id, if present.
+    fn agent_display_name(
+        &self,
+        _agent_id: &str,
+    ) -> BoxFuture<'_, Result<Option<String>, OpsHostError>> {
+        Box::pin(async { Ok(None) })
+    }
 }

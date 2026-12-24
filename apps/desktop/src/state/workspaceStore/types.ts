@@ -32,6 +32,7 @@ import type {
 } from "@/api/types.ts";
 import type { ThemeChange, ThemePage } from "@/design-system/theme/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
+import type { DesktopOpsOutboxEntry, DesktopOpsReportPayload } from "@/features/chat/opsOutbox.ts";
 import type { ReplyTarget } from "@/features/chat/quoteTargets.ts";
 import type { HutStatusSnapshot, SessionTokens } from "@/shared/ipc.ts";
 import type { LiveState } from "../liveStore.ts";
@@ -138,6 +139,7 @@ export interface WorkspaceState {
   attachments: Record<number, ComposerAttachment[]>;
   failedSends: Record<number, FailedOutgoing[]>;
   sendingRooms: Record<number, boolean>;
+  opsOutboxByMessage: Record<number, DesktopOpsOutboxEntry>;
   jumpRequest: { room: number; messageId: number; seq: number } | null;
 
   reportPane: OpenReportState | null;
@@ -246,6 +248,12 @@ export interface WorkspaceState {
   dropQuickReplies: (roomId: number, messageId: number) => void;
   retryFailedSend: (roomId: number, localId: string) => Promise<boolean>;
   dismissFailedSend: (roomId: number, localId: string) => void;
+  enqueueOpsReport: (payload: DesktopOpsReportPayload) => void;
+  updateAndResendOpsReport: (messageId: number, payload: DesktopOpsReportPayload) => void;
+  drainOpsOutbox: () => Promise<void>;
+  retryOpsReport: (messageId: number) => void;
+  discardOpsReport: (messageId: number) => void;
+  clearOpsOutbox: () => void;
   interruptTurn: (roomId: number) => Promise<void>;
 
   pinMessage: (roomId: number, messageId: number) => Promise<void>;

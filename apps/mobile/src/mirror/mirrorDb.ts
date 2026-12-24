@@ -1341,6 +1341,39 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
     return row ? rowToOutbox(row) : null;
   }
 
+  function markOutboxReview(serverId: string, clientId: string, update: { error: string; payload: unknown }): MirrorOutboxRecord | null {
+    const sid = assertServerId(serverId);
+    const ts = now();
+    const payloadJson = typeof update.payload === "string" ? update.payload : safeMirrorJson(update.payload);
+    adapter.runSync(
+      `UPDATE outbox
+       SET status = 'review', payload_json = ?, next_retry_at = NULL, last_error = ?, updated_at = ?
+       WHERE server_id = ? AND client_id = ?`,
+      [payloadJson, update.error, ts, sid, clientId],
+    );
+    const row = adapter.getFirstSync("SELECT * FROM outbox WHERE server_id = ? AND client_id = ?", [sid, clientId]);
+    return row ? rowToOutbox(row) : null;
+  }
+
+  function updateOutboxPayload(
+    serverId: string,
+    clientId: string,
+    update: { payload: unknown; status?: OutboxStatus; nextRetryAt?: string | null },
+  ): MirrorOutboxRecord | null {
+    const sid = assertServerId(serverId);
+    const ts = now();
+    const payloadJson = typeof update.payload === "string" ? update.payload : safeMirrorJson(update.payload);
+    const nextStatus: OutboxStatus = update.status ?? "pending";
+    adapter.runSync(
+      `UPDATE outbox
+       SET payload_json = ?, status = ?, attempts = 0, next_retry_at = ?, last_error = NULL, updated_at = ?
+       WHERE server_id = ? AND client_id = ?`,
+      [payloadJson, nextStatus, update.nextRetryAt ?? null, ts, sid, clientId],
+    );
+    const row = adapter.getFirstSync("SELECT * FROM outbox WHERE server_id = ? AND client_id = ?", [sid, clientId]);
+    return row ? rowToOutbox(row) : null;
+  }
+
   function removeOutbox(serverId: string, clientId: string): void {
     const sid = assertServerId(serverId);
     adapter.runSync("DELETE FROM outbox WHERE server_id = ? AND client_id = ?", [sid, clientId]);
@@ -1664,6 +1697,9 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
       resetSendingOutbox: () => resetSendingOutbox(sid),
       markOutboxSending: (clientId: string, nowIso?: string) => markOutboxSending(sid, clientId, nowIso),
       markOutboxRetry: (clientId: string, update: Parameters<typeof markOutboxRetry>[2]) => markOutboxRetry(sid, clientId, update),
+      markOutboxReview: (clientId: string, update: Parameters<typeof markOutboxReview>[2]) => markOutboxReview(sid, clientId, update),
+      updateOutboxPayload: (clientId: string, update: Parameters<typeof updateOutboxPayload>[2]) =>
+        updateOutboxPayload(sid, clientId, update),
       removeOutbox: (clientId: string) => removeOutbox(sid, clientId),
       getMediaEntry: (mediaKey: string) => getMediaEntry(sid, mediaKey),
       touchMediaEntry: (mediaKey: string, nowIso?: string) => touchMediaEntry(sid, mediaKey, nowIso),
@@ -1732,6 +1768,8 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
     resetSendingOutbox,
     markOutboxSending,
     markOutboxRetry,
+    markOutboxReview,
+    updateOutboxPayload,
     removeOutbox,
     getMediaEntry,
     touchMediaEntry,

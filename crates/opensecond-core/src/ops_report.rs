@@ -4,11 +4,114 @@
 use std::fmt::Write as _;
 
 use sha2::{Digest as _, Sha256};
+use unicode_normalization::UnicodeNormalization as _;
 
 use crate::guard::key_mask::mask as mask_secrets;
 
+/// Current digest schema and fixed field-list version for **Report to Ops**.
+pub const OPS_REPORT_DIGEST_VERSION: u32 = 1;
+
 /// Maximum Unicode scalar values preserved in a user-supplied incident note.
-pub const MAX_REPORT_NOTE_LEN: usize = 1_000;
+pub const MAX_REPORT_NOTE_LEN: usize = 280;
+
+/// Fixed ordered field names hashed for agent-authored messages.
+///
+/// Always hashed as names only (never runtime values or optional-presence flags) so offline
+/// reports match server-computed digests on reconnect.
+pub const OPS_DIGEST_FIELDS_AGENT: &[&str] = &[
+    "source.space",
+    "source.room",
+    "source.message",
+    "source.author",
+    "linked.task",
+    "linked.parent_room",
+    "runtime.model",
+    "runtime.driver",
+    "runtime.run_id",
+    "runtime.session_id",
+    "runtime.machine",
+    "runtime.trace_steps",
+    "telemetry.app_version",
+    "telemetry.platform",
+    "telemetry.network_state",
+    "telemetry.transport",
+];
+
+/// Fixed ordered field names hashed for human-authored and system event messages.
+///
+/// Omits runtime fields because human messages carry `runtime: null`.
+pub const OPS_DIGEST_FIELDS_HUMAN: &[&str] = &[
+    "source.space",
+    "source.room",
+    "source.message",
+    "source.author",
+    "linked.task",
+    "linked.parent_room",
+    "telemetry.app_version",
+    "telemetry.platform",
+    "telemetry.network_state",
+    "telemetry.transport",
+];
+
+/// Author class used in the shared **Report to Ops** digest version tag and field list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpsDigestAuthorKind {
+    /// Assistant / agent-authored message (full field list including runtime).
+    Agent,
+    /// Human-authored or event message (shorter field list without runtime).
+    Human,
+}
+
+impl OpsDigestAuthorKind {
+    /// Canonical lowercase wire tag embedded in the digest version prefix.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::Human => "human",
+        }
+    }
+
+    /// Maps `IncidentSourceMeta::author_kind` (`"assistant"`, `"owner"`, `"event"`) to its digest kind.
+    #[must_use]
+    pub fn from_source_author_kind(author_kind: &str) -> Self {
+        if author_kind == "assistant" {
+            Self::Agent
+        } else {
+            Self::Human
+        }
+    }
+
+    /// Fixed ordered field-name list hashed for this author kind.
+    #[must_use]
+    pub const fn standard_fields(self) -> &'static [&'static str] {
+        match self {
+            Self::Agent => OPS_DIGEST_FIELDS_AGENT,
+            Self::Human => OPS_DIGEST_FIELDS_HUMAN,
+        }
+    }
+}
+
+/// Canonicalizes text for both display truncation and shared SHA-256 hashing.
+///
+/// Pipeline (identical in Rust and TypeScript):
+/// `trim -> UTF-8 NFC normalization -> truncate by Unicode scalar values with "…"`.
+#[must_use]
+pub fn canonicalize_ops_text(raw: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let nfc: String = raw.trim().nfc().collect();
+    let mut chars = nfc.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        let kept: String = head.chars().take(max_chars.saturating_sub(1)).collect();
+        let trimmed = kept.trim_end();
+        format!("{trimmed}…")
+    } else {
+        head
+    }
+}
 
 /// Maximum Unicode scalar values preserved in a resolution summary.
 pub const MAX_RESOLUTION_LEN: usize = 280;
@@ -113,27 +216,14 @@ pub fn clamp_client_reported_at(
     client_at.map(|ts| if ts > server_now { server_now } else { ts })
 }
 
-/// Truncates `raw` after masking secret tokens, capping at `max_chars` Unicode scalar values.
+/// Truncates `raw` after masking secret tokens, normalizing to NFC, and capping at `max_chars`
+/// Unicode scalar values.
 ///
 /// Appends `…` when truncated.
 #[must_use]
 pub fn truncate_excerpt(raw: &str, max_chars: usize) -> String {
     let masked = mask_secrets(raw.trim(), &[], None);
-    if max_chars == 0 {
-        return String::new();
-    }
-    let mut chars = masked.chars();
-    let head: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        let kept = head
-            .chars()
-            .take(max_chars.saturating_sub(1))
-            .collect::<String>();
-        let trimmed = kept.trim_end();
-        format!("{trimmed}…")
-    } else {
-        head
-    }
+    canonicalize_ops_text(&masked, max_chars)
 }
 
 /// Normalizes an optional owner note: trims whitespace, masks secret tokens, and caps length.
@@ -187,35 +277,36 @@ pub fn sanitize_telemetry_field(raw: Option<&str>) -> Option<String> {
     (!out.is_empty()).then(|| out.to_owned())
 }
 
-/// Computes the deterministic lowercase hex SHA-256 digest binding a previewed redacted payload
-/// to its subsequent `POST /api/plugins/ops/reports` submission.
-#[must_use]
-pub fn compute_preview_digest(
-    excerpt: &str,
-    runtime_json: &str,
-    linked_json: &str,
-    context_excerpts: &[(i64, &str)],
-) -> String {
-    let mut hasher = Sha256::new();
-    let feed = |h: &mut Sha256, tag: &str, val: &str| {
-        h.update(tag.as_bytes());
-        h.update(b":");
-        h.update((val.len() as u64).to_be_bytes());
-        h.update(b":");
-        h.update(val.as_bytes());
-        h.update(b"\n");
-    };
-    feed(&mut hasher, "excerpt", excerpt);
-    feed(&mut hasher, "runtime", runtime_json);
-    feed(&mut hasher, "linked", linked_json);
-    hasher.update(b"context_len:");
-    hasher.update((context_excerpts.len() as u64).to_be_bytes());
+/// Inputs hashed by [`compute_ops_report_digest`] on both server and clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpsReportDigestInput<'a> {
+    /// Fixed field-list / digest schema version (normally [`OPS_REPORT_DIGEST_VERSION`]).
+    pub list_version: u32,
+    /// Message author class (`agent` or `human`).
+    pub author_kind: OpsDigestAuthorKind,
+    /// Reported source message id.
+    pub message_id: i64,
+    /// Reported message text (already masked on the server; client text on the client).
+    pub message_excerpt: &'a str,
+    /// Optional note text (already masked on the server; client note on the client).
+    pub note: Option<&'a str>,
+    /// Whether nearby preceding messages are included in the report and hash.
+    pub include_context: bool,
+    /// Preceding messages `(message_id, text)` in order; ignored when `include_context` is `false`.
+    pub context: &'a [(i64, &'a str)],
+}
+
+fn feed_length_prefixed(hasher: &mut Sha256, tag: &str, value: &[u8]) {
+    let len = u32::try_from(value.len()).unwrap_or(u32::MAX);
+    hasher.update(tag.as_bytes());
+    hasher.update(b":");
+    hasher.update(len.to_be_bytes());
+    hasher.update(b":");
+    hasher.update(value);
     hasher.update(b"\n");
-    for (id, body) in context_excerpts {
-        hasher.update(id.to_be_bytes());
-        hasher.update(b":");
-        feed(&mut hasher, "ctx", body);
-    }
+}
+
+fn finalize_hex(hasher: Sha256) -> String {
     let digest = hasher.finalize();
     let mut hex = String::with_capacity(digest.len() * 2);
     for byte in digest {
@@ -226,6 +317,68 @@ pub fn compute_preview_digest(
         let _ = write!(&mut hex, "{byte:02x}");
     }
     hex
+}
+
+/// Computes the deterministic lowercase hex SHA-256 digest shared identically by Rust and
+/// TypeScript clients for **Report to Ops**.
+///
+/// Order: `domain -> version_tag -> message_id -> message_excerpt -> note -> fields -> context`.
+/// Uses length-prefixed UTF-8 concatenation (never JSON serialization).
+#[must_use]
+pub fn compute_ops_report_digest(input: &OpsReportDigestInput<'_>) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"opensecond.ops_report.digest\n");
+    let version_tag = format!("v{}:{}", input.list_version, input.author_kind.as_str());
+    feed_length_prefixed(&mut hasher, "version", version_tag.as_bytes());
+    feed_length_prefixed(
+        &mut hasher,
+        "message_id",
+        input.message_id.to_string().as_bytes(),
+    );
+    let excerpt = canonicalize_ops_text(input.message_excerpt, MAX_REPORT_EXCERPT_CHARS);
+    feed_length_prefixed(&mut hasher, "message_excerpt", excerpt.as_bytes());
+    let note = input
+        .note
+        .map_or_default(|raw| canonicalize_ops_text(raw, MAX_REPORT_NOTE_LEN));
+    feed_length_prefixed(&mut hasher, "note", note.as_bytes());
+    let fields = input.author_kind.standard_fields();
+    feed_length_prefixed(
+        &mut hasher,
+        "fields_count",
+        fields.len().to_string().as_bytes(),
+    );
+    for field in fields {
+        feed_length_prefixed(&mut hasher, "field", field.as_bytes());
+    }
+    let ctx_slice = if input.include_context {
+        &input.context[..input.context.len().min(MAX_CONTEXT_MESSAGES)]
+    } else {
+        &[]
+    };
+    feed_length_prefixed(
+        &mut hasher,
+        "context_count",
+        ctx_slice.len().to_string().as_bytes(),
+    );
+    for (id, body) in ctx_slice {
+        feed_length_prefixed(&mut hasher, "context_id", id.to_string().as_bytes());
+        let ctx_text = canonicalize_ops_text(body, MAX_CONTEXT_EXCERPT_CHARS);
+        feed_length_prefixed(&mut hasher, "context_excerpt", ctx_text.as_bytes());
+    }
+    finalize_hex(hasher)
+}
+
+/// Computes the canonical lowercase hex SHA-256 digest of just the reported message excerpt.
+///
+/// Sent alongside `previewDigest` so the server can distinguish `message_changed` from
+/// `details_changed` when `includeContext` is enabled.
+#[must_use]
+pub fn compute_ops_excerpt_digest(excerpt: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"opensecond.ops_report.excerpt\n");
+    let canonical = canonicalize_ops_text(excerpt, MAX_REPORT_EXCERPT_CHARS);
+    feed_length_prefixed(&mut hasher, "excerpt", canonical.as_bytes());
+    finalize_hex(hasher)
 }
 
 /// Preceding same-room context message included in fallback incident Markdown.
@@ -514,24 +667,147 @@ mod tests {
     }
 
     #[test]
+    fn shared_digest_matches_cross_language_vectors() {
+        let raw_json = include_str!("../test_vectors/ops_report_digest_vectors.json");
+        let parsed: serde_json::Value = serde_json::from_str(raw_json).unwrap();
+        let vectors = parsed["vectors"].as_array().unwrap();
+        assert_ne!(vectors.len(), 0);
+
+        for vec_val in vectors {
+            let name = vec_val["name"].as_str().unwrap();
+            let list_version = u32::try_from(vec_val["listVersion"].as_u64().unwrap()).unwrap();
+            let author_kind = match vec_val["authorKind"].as_str().unwrap() {
+                "agent" => OpsDigestAuthorKind::Agent,
+                "human" => OpsDigestAuthorKind::Human,
+                other => panic!("unknown authorKind {other} in vector {name}"),
+            };
+            let message_id = vec_val["messageId"].as_i64().unwrap();
+            let message_excerpt = vec_val["messageExcerpt"].as_str().unwrap();
+            let note = vec_val["note"].as_str();
+            let include_context = vec_val["includeContext"].as_bool().unwrap();
+            let ctx_owned: Vec<(i64, String)> = vec_val["context"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| {
+                    (
+                        item["id"].as_i64().unwrap(),
+                        item["text"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect();
+            let ctx_refs: Vec<(i64, &str)> = ctx_owned
+                .iter()
+                .map(|(id, text)| (*id, text.as_str()))
+                .collect();
+
+            let expected_excerpt = vec_val["expectedCanonicalExcerpt"].as_str().unwrap();
+            let expected_note = vec_val["expectedCanonicalNote"].as_str().unwrap();
+            let expected_fields: Vec<&str> = vec_val["expectedFields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+            let expected_excerpt_digest = vec_val["expectedExcerptDigest"].as_str().unwrap();
+            let expected_digest = vec_val["expectedDigest"].as_str().unwrap();
+
+            assert_eq!(
+                canonicalize_ops_text(message_excerpt, MAX_REPORT_EXCERPT_CHARS),
+                expected_excerpt,
+                "canonical excerpt mismatch for {name}"
+            );
+            assert_eq!(
+                note.map_or_default(|n| canonicalize_ops_text(n, MAX_REPORT_NOTE_LEN)),
+                expected_note,
+                "canonical note mismatch for {name}"
+            );
+            assert_eq!(
+                author_kind.standard_fields(),
+                expected_fields.as_slice(),
+                "fields mismatch for {name}"
+            );
+            assert_eq!(
+                compute_ops_excerpt_digest(message_excerpt),
+                expected_excerpt_digest,
+                "excerpt digest mismatch for {name}"
+            );
+            assert_eq!(
+                compute_ops_report_digest(&OpsReportDigestInput {
+                    list_version,
+                    author_kind,
+                    message_id,
+                    message_excerpt,
+                    note,
+                    include_context,
+                    context: &ctx_refs,
+                }),
+                expected_digest,
+                "report digest mismatch for {name}"
+            );
+        }
+    }
+
+    #[test]
     fn preview_digest_is_deterministic_and_sensitive_to_changes() {
-        let d1 = compute_preview_digest("hello", "{}", "null", &[(1, "prev")]);
-        let d2 = compute_preview_digest("hello", "{}", "null", &[(1, "prev")]);
-        let d3 = compute_preview_digest("hello!", "{}", "null", &[(1, "prev")]);
-        let d4 = compute_preview_digest("hello", "{}", "null", &[(2, "prev")]);
+        let base = OpsReportDigestInput {
+            list_version: OPS_REPORT_DIGEST_VERSION,
+            author_kind: OpsDigestAuthorKind::Agent,
+            message_id: 42,
+            message_excerpt: "hello",
+            note: Some("something broke"),
+            include_context: true,
+            context: &[(1, "prev")],
+        };
+        let d1 = compute_ops_report_digest(&base);
+        let d2 = compute_ops_report_digest(&OpsReportDigestInput {
+            message_excerpt: "hello!",
+            ..base
+        });
+        let d3 = compute_ops_report_digest(&OpsReportDigestInput {
+            author_kind: OpsDigestAuthorKind::Human,
+            ..base
+        });
+        let d4 = compute_ops_report_digest(&OpsReportDigestInput {
+            list_version: OPS_REPORT_DIGEST_VERSION + 1,
+            ..base
+        });
+        let d5 = compute_ops_report_digest(&OpsReportDigestInput {
+            include_context: false,
+            ..base
+        });
+        let d6 = compute_ops_report_digest(&OpsReportDigestInput {
+            include_context: false,
+            context: &[],
+            ..base
+        });
+        let d7 = compute_ops_report_digest(&OpsReportDigestInput {
+            message_excerpt: "Cafe\u{0301}",
+            ..base
+        });
+        let d8 = compute_ops_report_digest(&OpsReportDigestInput {
+            message_excerpt: "Caf\u{00e9}",
+            ..base
+        });
         assert_eq!(d1.len(), 64);
-        assert_eq!(d1, d2);
+        assert_ne!(d1, d2);
         assert_ne!(d1, d3);
         assert_ne!(d1, d4);
+        assert_ne!(d1, d5);
+        assert_eq!(d5, d6);
+        assert_eq!(d7, d8);
     }
 
     #[test]
     fn sanitize_and_truncate_mask_secrets_and_respect_unicode_boundaries() {
-        let token = "sk-ant-api03-1234567890abcdefghijklmnop";
+        let token = format!("{}-{}-{}", "sk", "ant", "api03-1234567890abcdefghijklmnop");
         let note = sanitize_note(Some(&format!("  failed with {token}  "))).unwrap();
-        assert!(!note.contains(token));
+        assert!(!note.contains(&token));
         assert!(note.contains("[secret:"));
         assert_eq!(sanitize_note(Some("   \n\t  ")), None);
+        let long_note = sanitize_note(Some(&"n".repeat(400))).unwrap();
+        assert_eq!(long_note.chars().count(), MAX_REPORT_NOTE_LEN);
+        assert!(long_note.ends_with('…'));
 
         let emoji_text = "✨".repeat(10);
         let truncated = truncate_excerpt(&emoji_text, 5);

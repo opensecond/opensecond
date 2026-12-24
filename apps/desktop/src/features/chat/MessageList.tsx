@@ -1,6 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useMemo, useRef, useState, type WheelEvent } from "react";
-import type { AnchorThread, ChatMsg, Live } from "@/api/types.ts";
+import type { AnchorThread, ChatMsg, IncidentReportBlock, Live } from "@/api/types.ts";
+import type { DesktopOpsOutboxEntry } from "./opsOutbox.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
 import { Button, EmptyState, IconButton, Icon, useTheme, type TeammateRole } from "@/design-system/index.ts";
 import { EmberMark } from "@/ui/EmberMark.tsx";
@@ -70,7 +71,11 @@ export interface MessageListProps {
   onRetryOutcome?: () => void;
   onDismissOutcome?: () => void;
   canReport?: boolean;
-  onReportToOps?: (message: ChatMsg) => void;
+  opsOutboxByMessage?: Readonly<Record<number, DesktopOpsOutboxEntry>>;
+  serverUnreachable?: boolean;
+  onReportToOps?: (message: ChatMsg, opts?: { localEntry?: DesktopOpsOutboxEntry | null; previousReportId?: number | null }) => void;
+  onRetryOpsReport?: (messageId: number) => void;
+  onReportAgainFromCard?: (block: IncidentReportBlock) => void;
 }
 
 /** How close to the bottom a scroll back down must come to follow the conversation again. */
@@ -122,7 +127,11 @@ export function MessageList({
   onRetryOutcome,
   onDismissOutcome,
   canReport = false,
+  opsOutboxByMessage,
+  serverUnreachable = false,
   onReportToOps,
+  onRetryOpsReport,
+  onReportAgainFromCard,
 }: MessageListProps) {
   const store = useWorkspaceStoreApi();
   const { reducedMotion } = useTheme();
@@ -426,7 +435,11 @@ export function MessageList({
         roomId={roomId}
         onQuickReply={onQuickReply && msg.id === quickId ? (text) => onQuickReply(msg.id, text) : undefined}
         canReport={canReport}
+        localOpsReport={opsOutboxByMessage?.[msg.id] ?? null}
+        serverUnreachable={serverUnreachable}
         onReportToOps={onReportToOps}
+        onRetryOpsReport={onRetryOpsReport}
+        onReportAgainFromCard={onReportAgainFromCard}
       />
     );
     return isNew ? (

@@ -4,11 +4,12 @@ use axum::Json;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::ids::MessageId;
 use opensecond_api::ops::{
     CreateOpsReportRequest, CreateOpsReportResponse, OpsConfigResponse, OpsConfigUpdateRequest,
-    OpsReportListQuery, OpsReportListResponse, OpsReportPreviewResponse,
+    OpsReportConflictBody, OpsReportListQuery, OpsReportListResponse, OpsReportPreviewResponse,
     UpdateOpsReportStatusRequest, UpdateOpsReportStatusResponse,
 };
 use utoipa_axum::router::OpenApiRouter;
@@ -45,7 +46,8 @@ fn map_err(err: OpsServiceError) -> (StatusCode, Json<ErrorBody>) {
         OpsServiceError::Forbidden(msg) => (StatusCode::FORBIDDEN, Json(ErrorBody::new(msg))),
         OpsServiceError::BadRequest(msg) => (StatusCode::BAD_REQUEST, Json(ErrorBody::new(msg))),
         OpsServiceError::NotFound(msg) => (StatusCode::NOT_FOUND, Json(ErrorBody::new(msg))),
-        OpsServiceError::Conflict { code, message } => (
+        OpsServiceError::Conflict { code, message }
+        | OpsServiceError::ConflictWithMismatch { code, message, .. } => (
             StatusCode::CONFLICT,
             Json(ErrorBody::with_code(message, code)),
         ),
@@ -56,6 +58,34 @@ fn map_err(err: OpsServiceError) -> (StatusCode, Json<ErrorBody>) {
                 Json(ErrorBody::new("Something went wrong on the server.")),
             )
         }
+    }
+}
+
+fn map_create_err(err: OpsServiceError) -> Response {
+    match err {
+        OpsServiceError::ConflictWithMismatch {
+            code,
+            message,
+            mismatch,
+        } => (
+            StatusCode::CONFLICT,
+            Json(OpsReportConflictBody {
+                error: message,
+                code: code.to_owned(),
+                mismatch: Some(*mismatch),
+            }),
+        )
+            .into_response(),
+        OpsServiceError::Conflict { code, message } => (
+            StatusCode::CONFLICT,
+            Json(OpsReportConflictBody {
+                error: message,
+                code: code.to_owned(),
+                mismatch: None,
+            }),
+        )
+            .into_response(),
+        other => map_err(other).into_response(),
     }
 }
 
@@ -172,16 +202,24 @@ async fn preview_report(
         (status = 401, description = "Owner device session required", body = ErrorBody),
         (status = 403, description = "Family/dark rooms or execution tokens are forbidden", body = ErrorBody),
         (status = 404, description = "Message not found", body = ErrorBody),
-        (status = 409, description = "Preview digest mismatch, duplicate in progress, or unresolved previousReportId", body = ErrorBody),
+        (status = 409, description = "Preview digest/version mismatch (with redacted payload), duplicate in progress, or unresolved previousReportId", body = OpsReportConflictBody),
     )
 )]
 async fn create_report(
     State(state): State<OpsPluginState>,
     Json(body): Json<CreateOpsReportRequest>,
-) -> RouteResult<CreateOpsReportResponse> {
-    validate_dto(&body)?;
-    let service = require_service(&state)?;
-    service.create_report(body).await.map(Json).map_err(map_err)
+) -> Response {
+    if let Err(err) = validate_dto(&body) {
+        return err.into_response();
+    }
+    let service = match require_service(&state) {
+        Ok(service) => service,
+        Err(err) => return err.into_response(),
+    };
+    match service.create_report(body).await {
+        Ok(created) => (StatusCode::OK, Json(created)).into_response(),
+        Err(err) => map_create_err(err),
+    }
 }
 
 /// Transitions an incident report forward (`open -> investigating -> resolved`), atomically

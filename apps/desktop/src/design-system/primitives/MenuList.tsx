@@ -7,6 +7,7 @@ export type MenuEntry =
       kind?: "item";
       id: string;
       label: string;
+      subtitle?: string;
       icon?: ReactNode;
       shortcut?: string;
       danger?: boolean;
@@ -104,7 +105,12 @@ export function MenuList({ items, onClose, className, "aria-label": ariaLabel }:
           >
             <span className="flex min-w-0 items-center gap-2">
               {entry.icon && <span className="shrink-0 opacity-85">{entry.icon}</span>}
-              <span className="truncate">{entry.label}</span>
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate">{entry.label}</span>
+                {entry.subtitle && (
+                  <span className="truncate text-micro leading-tight font-normal text-[var(--eh-text-muted)]">{entry.subtitle}</span>
+                )}
+              </span>
             </span>
             {entry.shortcut && (
               <kbd className="inline-flex h-5 shrink-0 items-center rounded-[4px] border border-[var(--eh-border)] px-1.5 text-micro leading-none text-[var(--eh-text-faint)]">

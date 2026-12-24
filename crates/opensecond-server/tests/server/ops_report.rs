@@ -10,8 +10,9 @@
 use opensecond_api::chat::{ChatPage, MessageBlock};
 use opensecond_api::ids::{MessageId, RoomId as ApiRoomId};
 use opensecond_api::ops::{
-    CreateOpsReportResponse, OpsConfigResponse, OpsReportListResponse, OpsReportPreviewResponse,
-    OpsReportStatus, UpdateOpsReportStatusResponse,
+    CreateOpsReportResponse, OpsConfigResponse, OpsPreviewMismatchReason, OpsReportConflictBody,
+    OpsReportListResponse, OpsReportPreviewResponse, OpsReportStatus,
+    UpdateOpsReportStatusResponse,
 };
 use opensecond_api::paths;
 use opensecond_api::state::State;
@@ -19,11 +20,41 @@ use opensecond_api::sync::SyncResponse;
 use opensecond_core::RoomId;
 use opensecond_core::agents::AgentId;
 use opensecond_core::message::{Author, NewMessage};
-use opensecond_db::{Database, NewSpace};
+use opensecond_core::ops_report::{
+    OPS_REPORT_DIGEST_VERSION, OpsDigestAuthorKind, OpsReportDigestInput,
+    compute_ops_excerpt_digest, compute_ops_report_digest,
+};
+use opensecond_db::{Database, NewSpace, OWNER_NAME};
 use opensecond_server::config::AuthMode;
 use serde_json::json;
 
 use crate::common::{Call, TestApp, text};
+
+fn digest_for(
+    preview: &OpsReportPreviewResponse,
+    note: Option<&str>,
+    include_context: bool,
+) -> String {
+    let author_kind = OpsDigestAuthorKind::from_source_author_kind(&preview.source.author_kind);
+    let ctx: Vec<(i64, &str)> = if include_context {
+        preview
+            .context
+            .iter()
+            .map(|c| (c.message_id.get(), c.excerpt.as_str()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    compute_ops_report_digest(&OpsReportDigestInput {
+        list_version: OPS_REPORT_DIGEST_VERSION,
+        author_kind,
+        message_id: preview.source.message_id.get(),
+        message_excerpt: &preview.source.excerpt,
+        note,
+        include_context,
+        context: &ctx,
+    })
+}
 
 fn synthetic_secret() -> String {
     format!("{}{}", "sk-", "test0123456789abcdefghij")
@@ -308,6 +339,51 @@ pub(crate) async fn ops_auth_and_isolation_boundaries() {
             "archived room must advertise canReport=false"
         );
     }
+    if let Some(fam_row) = state_after
+        .rooms
+        .iter()
+        .find(|r| r.id.get() == fam_home.id.get())
+    {
+        assert!(
+            !fam_row.can_report,
+            "family room must advertise canReport=false on /api/state"
+        );
+    }
+
+    // Sync bootstrap must also return canReport=false for family rooms and true for regular rooms.
+    let sync_boot: SyncResponse = app
+        .call(Call::get(paths::SYNC).query("since=0").token(&session))
+        .await
+        .read_as();
+    let sync_main = sync_boot
+        .rooms
+        .iter()
+        .find(|r| r.id.get() == RoomId::MAIN.get())
+        .unwrap();
+    assert!(sync_main.can_report);
+    let sync_fam = sync_boot
+        .rooms
+        .iter()
+        .find(|r| r.id.get() == fam_home.id.get())
+        .expect("family room row present in sync");
+    assert!(
+        !sync_fam.can_report,
+        "family room must advertise canReport=false on /api/sync"
+    );
+
+    // Missing/empty previewDigest is rejected with 400 and clear upgrade guidance.
+    let missing_digest = app
+        .call(
+            Call::post(paths::OPS_REPORTS)
+                .token(&session)
+                .json(&json!({ "messageId": 1 })),
+        )
+        .await;
+    assert_eq!(missing_digest.status, 400);
+    assert_eq!(
+        missing_digest.json()["error"],
+        "Update OpenSecond to send reports"
+    );
 
     // Family room is forbidden both as target and as source.
     assert_eq!(
@@ -327,11 +403,10 @@ pub(crate) async fn ops_auth_and_isolation_boundaries() {
         403
     );
     assert_eq!(
-        app.call(
-            Call::post(paths::OPS_REPORTS)
-                .token(&session)
-                .json(&json!({ "messageId": fam_msg_id }))
-        )
+        app.call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
+            "messageId": fam_msg_id,
+            "previewDigest": "a".repeat(64)
+        })))
         .await
         .status,
         403
@@ -345,11 +420,10 @@ pub(crate) async fn ops_auth_and_isolation_boundaries() {
         404
     );
     assert_eq!(
-        app.call(
-            Call::post(paths::OPS_REPORTS)
-                .token(&session)
-                .json(&json!({ "messageId": 99999 }))
-        )
+        app.call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
+            "messageId": 99999,
+            "previewDigest": "a".repeat(64)
+        })))
         .await
         .status,
         404
@@ -375,14 +449,32 @@ pub(crate) async fn ops_auth_and_isolation_boundaries() {
         400
     );
 
-    // Reporting an incident card message itself returns 400 (anti-recursion guard).
+    // Note > 280 chars is rejected by API validation (400).
     let src_id = append_msg(&app, RoomId::MAIN, Author::Assistant, "something broke").await;
+    let src_preview: OpsReportPreviewResponse = app
+        .call(Call::get(&paths::ops_report_preview(MessageId::new(src_id))).token(&session))
+        .await
+        .read_as();
+    assert_eq!(
+        app.call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
+            "messageId": src_id,
+            "targetRoomId": ops_room.get(),
+            "note": "x".repeat(281),
+            "previewDigest": src_preview.preview_digest,
+        })))
+        .await
+        .status,
+        400
+    );
+
+    // Reporting an incident card message itself returns 400 (anti-recursion guard).
     let created: CreateOpsReportResponse = app
-        .call(
-            Call::post(paths::OPS_REPORTS)
-                .token(&session)
-                .json(&json!({ "messageId": src_id, "targetRoomId": ops_room.get() })),
-        )
+        .call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
+            "messageId": src_id,
+            "targetRoomId": ops_room.get(),
+            "previewDigest": src_preview.preview_digest,
+            "digestVersion": src_preview.digest_version,
+        })))
         .await
         .read_as();
     app.settle().await;
@@ -393,11 +485,10 @@ pub(crate) async fn ops_auth_and_isolation_boundaries() {
         400
     );
     assert_eq!(
-        app.call(
-            Call::post(paths::OPS_REPORTS)
-                .token(&session)
-                .json(&json!({ "messageId": created.report_message_id.get() }))
-        )
+        app.call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
+            "messageId": created.report_message_id.get(),
+            "previewDigest": "a".repeat(64)
+        })))
         .await
         .status,
         400
@@ -407,6 +498,13 @@ pub(crate) async fn ops_auth_and_isolation_boundaries() {
 #[tokio::test]
 pub(crate) async fn ops_preview_digest_opt_in_context_and_cross_space_report() {
     let app = TestApp::new().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    db.settings()
+        .set(&OWNER_NAME, &"Alex".to_owned())
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+
     let session = app.sign_in().await;
     let ops_room = setup_ops_room(&app).await;
 
@@ -460,12 +558,35 @@ pub(crate) async fn ops_preview_digest_opt_in_context_and_cross_space_report() {
     assert_eq!(preview.source.space_id, other_space_id);
     assert_eq!(preview.context.len(), 3);
     assert_eq!(preview.context_count, 3);
+    assert_eq!(preview.digest_version, OPS_REPORT_DIGEST_VERSION);
+    assert!(preview.runtime.is_some());
     assert!(!preview.source.excerpt.contains(&secret));
     assert!(preview.source.excerpt.contains("[secret:"));
     assert!(preview.context.iter().all(|c| !c.excerpt.contains(&secret)));
-    assert_ne!(preview.preview_digest, "");
+    assert_eq!(preview.preview_digest, digest_for(&preview, None, false));
 
-    // Mismatched previewDigest returns 409 Conflict (preview_mismatch).
+    // Version mismatch returns 409 version_mismatch with redacted payload.
+    let version_err = app
+        .call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
+            "messageId": assistant_msg_id,
+            "digestVersion": OPS_REPORT_DIGEST_VERSION + 1,
+            "previewDigest": preview.preview_digest,
+        })))
+        .await;
+    assert_eq!(version_err.status, 409);
+    let version_body: OpsReportConflictBody = version_err.read_as();
+    assert_eq!(version_body.code, "version_mismatch");
+    assert_eq!(
+        version_body.mismatch.as_ref().unwrap().reason,
+        OpsPreviewMismatchReason::VersionMismatch
+    );
+    assert!(
+        !serde_json::to_string(&version_body)
+            .unwrap()
+            .contains(&secret)
+    );
+
+    // Mismatched previewDigest returns 409 Conflict (message_changed) with redacted payload.
     let mismatch = app
         .call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
             "messageId": assistant_msg_id,
@@ -473,18 +594,101 @@ pub(crate) async fn ops_preview_digest_opt_in_context_and_cross_space_report() {
         })))
         .await;
     assert_eq!(mismatch.status, 409);
-    assert_eq!(mismatch.json()["code"], "preview_mismatch");
+    let mismatch_body: OpsReportConflictBody = mismatch.read_as();
+    assert_eq!(mismatch_body.code, "preview_mismatch");
+    assert_eq!(
+        mismatch_body.mismatch.as_ref().unwrap().reason,
+        OpsPreviewMismatchReason::MessageChanged
+    );
+    assert!(
+        !serde_json::to_string(&mismatch_body)
+            .unwrap()
+            .contains(&secret)
+    );
 
+    // Unredacted note secret returns 409 note_redacted with redacted note and ZERO raw secret echoed.
+    let raw_note = format!("saw {secret}");
+    let raw_note_digest = digest_for(&preview, Some(&raw_note), false);
+    let note_redacted = app
+        .call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
+            "messageId": assistant_msg_id,
+            "digestVersion": OPS_REPORT_DIGEST_VERSION,
+            "previewDigest": raw_note_digest,
+            "note": raw_note,
+        })))
+        .await;
+    assert_eq!(note_redacted.status, 409);
+    let note_body: OpsReportConflictBody = note_redacted.read_as();
+    assert_eq!(note_body.code, "preview_mismatch");
+    assert!(
+        !serde_json::to_string(&note_body).unwrap().contains(&secret),
+        "409 conflict must never echo unredacted note secret"
+    );
+    let note_mismatch = note_body.mismatch.unwrap();
+    assert_eq!(note_mismatch.reason, OpsPreviewMismatchReason::NoteRedacted);
+    let redacted_note = note_mismatch.note.clone().unwrap();
+    assert!(redacted_note.contains("[secret:"));
+
+    // Unredacted message secret (offline capture) returns 409 message_redacted with ZERO raw secret.
+    let raw_msg = format!("crash with token {secret}");
+    let raw_msg_digest = compute_ops_report_digest(&OpsReportDigestInput {
+        list_version: OPS_REPORT_DIGEST_VERSION,
+        author_kind: OpsDigestAuthorKind::Agent,
+        message_id: assistant_msg_id,
+        message_excerpt: &raw_msg,
+        note: None,
+        include_context: false,
+        context: &[],
+    });
+    let msg_redacted = app
+        .call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
+            "messageId": assistant_msg_id,
+            "digestVersion": OPS_REPORT_DIGEST_VERSION,
+            "previewDigest": raw_msg_digest,
+        })))
+        .await;
+    assert_eq!(msg_redacted.status, 409);
+    let msg_body: OpsReportConflictBody = msg_redacted.read_as();
+    assert!(!serde_json::to_string(&msg_body).unwrap().contains(&secret));
+    assert_eq!(
+        msg_body.mismatch.unwrap().reason,
+        OpsPreviewMismatchReason::MessageRedacted
+    );
+
+    // Matching excerptDigest with mismatched context digest returns 409 details_changed.
+    let details_err = app
+        .call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
+            "messageId": assistant_msg_id,
+            "digestVersion": OPS_REPORT_DIGEST_VERSION,
+            "previewDigest": "f".repeat(64),
+            "excerptDigest": compute_ops_excerpt_digest(&preview.source.excerpt),
+            "includeContext": true,
+        })))
+        .await;
+    assert_eq!(details_err.status, 409);
+    let details_body: OpsReportConflictBody = details_err.read_as();
+    assert!(
+        !serde_json::to_string(&details_body)
+            .unwrap()
+            .contains(&secret)
+    );
+    assert_eq!(
+        details_body.mismatch.unwrap().reason,
+        OpsPreviewMismatchReason::DetailsChanged
+    );
+
+    // Re-submit using the redacted note + digest returned by 409; succeeds with 200.
     // Default includeContext=false sends empty context; future clientReportedAt is clamped <= reportedAt.
     let future_at = "2099-01-01T00:00:00.000Z";
     let res_no_ctx: CreateOpsReportResponse = app
         .call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
             "messageId": assistant_msg_id,
-            "previewDigest": preview.preview_digest,
+            "digestVersion": note_mismatch.digest_version,
+            "previewDigest": note_mismatch.digest,
             "includeContext": false,
             "clientReportId": "offline-key-1",
             "clientReportedAt": future_at,
-            "note": format!("saw {secret}"),
+            "note": redacted_note,
             "telemetry": {
                 "appVersion": "0.1.0",
                 "platform": "linux",
@@ -497,6 +701,7 @@ pub(crate) async fn ops_preview_digest_opt_in_context_and_cross_space_report() {
     app.settle().await;
     assert!(res_no_ctx.ok);
     assert!(!res_no_ctx.already_reported);
+    assert_eq!(res_no_ctx.incident.reported_by.as_deref(), Some("Alex"));
     assert!(
         res_no_ctx.incident.context.is_empty(),
         "default includeContext must be false"
@@ -518,6 +723,17 @@ pub(crate) async fn ops_preview_digest_opt_in_context_and_cross_space_report() {
         "#ops lead should wake on posted incident"
     );
 
+    // Existing active report is checked BEFORE digest check: stale digest returns 200 alreadyReported=true.
+    let stale_dup: CreateOpsReportResponse = app
+        .call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
+            "messageId": assistant_msg_id,
+            "previewDigest": "9".repeat(64),
+        })))
+        .await
+        .read_as();
+    assert!(stale_dup.already_reported);
+    assert_eq!(stale_dup.report_id, res_no_ctx.report_id);
+
     // Offline retry with same clientReportId returns alreadyReported=true and identical reportId.
     let retry: CreateOpsReportResponse = app
         .call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
@@ -529,20 +745,27 @@ pub(crate) async fn ops_preview_digest_opt_in_context_and_cross_space_report() {
     assert!(retry.already_reported);
     assert_eq!(retry.report_id, res_no_ctx.report_id);
 
-    // Owner message reported with includeContext=true attaches up to 3 masked context items.
+    // Human-authored message MUST have runtime: null and real owner display name ("Alex", not "Owner").
     let owner_preview: OpsReportPreviewResponse = app
         .call(Call::get(&paths::ops_report_preview(MessageId::new(owner_msg_id))).token(&session))
         .await
         .read_as();
+    assert_eq!(owner_preview.runtime, None);
+    assert_eq!(owner_preview.source.author_label, "Alex");
+    let owner_ctx_digest = digest_for(&owner_preview, None, true);
     let res_owner: CreateOpsReportResponse = app
         .call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
             "messageId": owner_msg_id,
-            "previewDigest": owner_preview.preview_digest,
+            "digestVersion": owner_preview.digest_version,
+            "previewDigest": owner_ctx_digest,
             "includeContext": true,
         })))
         .await
         .read_as();
     app.settle().await;
+    assert_eq!(res_owner.incident.runtime, None);
+    assert_eq!(res_owner.incident.source.author_label, "Alex");
+    assert_eq!(res_owner.incident.reported_by.as_deref(), Some("Alex"));
     assert_eq!(res_owner.incident.context.len(), 3);
     assert!(
         res_owner
@@ -629,28 +852,39 @@ pub(crate) async fn ops_preview_digest_opt_in_context_and_cross_space_report() {
 #[tokio::test]
 pub(crate) async fn ops_status_transitions_reopen_and_mcp_tool() {
     let app = TestApp::new().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    db.settings()
+        .set(&OWNER_NAME, &"Alex".to_owned())
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+
     let session = app.sign_in().await;
     let ops_room = setup_ops_room(&app).await;
     let msg_id = append_msg(&app, RoomId::MAIN, Author::Assistant, "retry loop stalled").await;
+    let msg_preview: OpsReportPreviewResponse = app
+        .call(Call::get(&paths::ops_report_preview(MessageId::new(msg_id))).token(&session))
+        .await
+        .read_as();
 
     let created: CreateOpsReportResponse = app
-        .call(
-            Call::post(paths::OPS_REPORTS)
-                .token(&session)
-                .json(&json!({ "messageId": msg_id, "targetRoomId": ops_room.get() })),
-        )
+        .call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
+            "messageId": msg_id,
+            "targetRoomId": ops_room.get(),
+            "previewDigest": msg_preview.preview_digest,
+            "digestVersion": msg_preview.digest_version,
+        })))
         .await
         .read_as();
     app.settle().await;
     assert_eq!(created.incident.status, OpsReportStatus::Open);
 
-    // Active report deduplicates re-posting.
+    // Active report deduplicates re-posting even when digest is stale.
     let dup: CreateOpsReportResponse = app
-        .call(
-            Call::post(paths::OPS_REPORTS)
-                .token(&session)
-                .json(&json!({ "messageId": msg_id })),
-        )
+        .call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
+            "messageId": msg_id,
+            "previewDigest": "b".repeat(64),
+        })))
         .await
         .read_as();
     assert!(dup.already_reported);
@@ -759,11 +993,10 @@ pub(crate) async fn ops_status_transitions_reopen_and_mcp_tool() {
 
     // After resolved, POST without previousReportId returns the resolved report (alreadyReported=true).
     let still_resolved: CreateOpsReportResponse = app
-        .call(
-            Call::post(paths::OPS_REPORTS)
-                .token(&session)
-                .json(&json!({ "messageId": msg_id })),
-        )
+        .call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
+            "messageId": msg_id,
+            "previewDigest": "c".repeat(64),
+        })))
         .await
         .read_as();
     assert!(still_resolved.already_reported);
@@ -771,11 +1004,15 @@ pub(crate) async fn ops_status_transitions_reopen_and_mcp_tool() {
     assert_eq!(still_resolved.receipt.status, OpsReportStatus::Resolved);
 
     // POST with previousReportId creates a linked follow-up report and upserts the source receipt pill.
+    let reopen_note = "happened again after restart";
+    let reopen_digest = digest_for(&msg_preview, Some(reopen_note), false);
     let reopened: CreateOpsReportResponse = app
         .call(Call::post(paths::OPS_REPORTS).token(&session).json(&json!({
             "messageId": msg_id,
             "previousReportId": created.report_id,
-            "note": "happened again after restart",
+            "note": reopen_note,
+            "previewDigest": reopen_digest,
+            "digestVersion": msg_preview.digest_version,
         })))
         .await
         .read_as();
@@ -787,6 +1024,18 @@ pub(crate) async fn ops_status_transitions_reopen_and_mcp_tool() {
         Some(created.report_id)
     );
     assert_eq!(reopened.receipt.previous_report_id, Some(created.report_id));
+
+    // App user pickup without explicit pickedUpBy fills real owner display name ("Alex").
+    let app_pickup: UpdateOpsReportStatusResponse = app
+        .call(
+            Call::patch(&paths::ops_report_status(reopened.report_id))
+                .token(&session)
+                .json(&json!({ "status": "investigating" })),
+        )
+        .await
+        .read_as();
+    assert_eq!(app_pickup.incident.picked_up_by.as_deref(), Some("Alex"));
+    assert_eq!(app_pickup.receipt.picked_up_by.as_deref(), Some("Alex"));
 
     let src_hist_reopened: ChatPage = app
         .call(

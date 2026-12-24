@@ -10380,19 +10380,28 @@ export interface components {
             clientReportedAt?: components["schemas"]["Timestamp"] | null;
             /** @description Client-generated idempotency key for safe offline retries. */
             clientReportId?: string | null;
+            /**
+             * Format: int32
+             * @description Digest schema/field-list version used to compute `previewDigest`.
+             */
+            digestVersion?: number | null;
+            /** @description Optional SHA-256 digest of just the reported message excerpt to refine mismatch reasons. */
+            excerptDigest?: string | null;
             /** @description Whether to attach the 2-3 preceding same-room context messages (opt-in, default `false`). */
             includeContext?: boolean;
             /** @description Message id to report to Ops. */
             messageId: components["schemas"]["MessageId"];
-            /** @description Optional owner note describing what went wrong (max 1000 chars). */
+            /** @description Optional owner note describing what went wrong (max 280 Unicode scalar values). */
             note?: string | null;
-            /** @description Digest returned by `GET /api/plugins/ops/preview/{message_id}` ensuring exact payload match. */
+            /** @description Shared SHA-256 digest computed over the previewed/submitted payload (required). */
             previewDigest?: string | null;
             /**
              * Format: int64
              * @description Prior resolved report id when explicitly filing "Report again".
              */
             previousReportId?: number | null;
+            /** @description Optional client-supplied reporter display name fallback when server owner name is unset. */
+            reporterName?: string | null;
             targetRoomId?: components["schemas"]["RoomId"] | null;
             telemetry?: components["schemas"]["OpsClientTelemetry"] | null;
         };
@@ -13791,6 +13800,8 @@ export interface components {
             previousReportId?: number | null;
             /** @description Timestamp when the server received the report (authoritative ordering). */
             reportedAt: components["schemas"]["Timestamp"];
+            /** @description Display name of the person who filed this report, when known. */
+            reportedBy?: string | null;
             /**
              * Format: int64
              * @description Report identifier assigned by the Ops plugin.
@@ -13799,8 +13810,7 @@ export interface components {
             /** @description Optional one-line resolution summary. */
             resolution?: string | null;
             resolvedAt?: components["schemas"]["Timestamp"] | null;
-            /** @description Captured turn runtime metadata (without account names/emails). */
-            runtime: components["schemas"]["IncidentRuntimeMeta"];
+            runtime?: components["schemas"]["IncidentRuntimeMeta"] | null;
             /** @description Captured source message and Space/room provenance. */
             source: components["schemas"]["IncidentSourceMeta"];
             /** @description Current lifecycle status. */
@@ -17696,6 +17706,45 @@ export interface components {
         OpsConfigUpdateRequest: {
             targetRoomId?: components["schemas"]["RoomId"] | null;
         };
+        /**
+         * @description Exact server-redacted payload returned on `409` digest/version mismatch.
+         *
+         *     Never includes unredacted text from the source message, note, or context.
+         */
+        OpsPreviewMismatchPayload: {
+            /** @description Server-redacted nearby messages (empty when `includeContext` is `false`). */
+            context?: components["schemas"]["IncidentContextMessage"][];
+            /** @description Server's computed SHA-256 digest over the redacted payload below. */
+            digest: string;
+            /**
+             * Format: int32
+             * @description Server's current digest schema/field-list version.
+             */
+            digestVersion: number;
+            /** @description Server-redacted reported message excerpt. */
+            excerpt: string;
+            /** @description Fixed ordered field-name list hashed by the server. */
+            fields: string[];
+            /** @description Server-redacted optional note (`null` when absent/blank). */
+            note?: string | null;
+            /** @description Refreshed redacted preview snapshot so clients can update inline without another round-trip. */
+            preview: components["schemas"]["OpsReportPreviewResponse"];
+            /** @description Specific reason the report was paused for review. */
+            reason: components["schemas"]["OpsPreviewMismatchReason"];
+        };
+        /**
+         * @description Machine-readable reason returned when `POST /api/plugins/ops/reports` rejects with `409`.
+         * @enum {string}
+         */
+        OpsPreviewMismatchReason: "message_changed" | "note_redacted" | "message_redacted" | "details_changed" | "version_mismatch";
+        /** @description Conflict response body returned on `409` from `POST /api/plugins/ops/reports`. */
+        OpsReportConflictBody: {
+            /** @description Machine-readable error code (`preview_mismatch`, `version_mismatch`, etc.). */
+            code: string;
+            /** @description Human-readable message describing the conflict. */
+            error: string;
+            mismatch?: components["schemas"]["OpsPreviewMismatchPayload"] | null;
+        };
         /** @description Summary record returned by `GET /api/plugins/ops/reports`. */
         OpsReportListItem: {
             clientReportedAt?: components["schemas"]["Timestamp"] | null;
@@ -17713,6 +17762,8 @@ export interface components {
             previousReportId?: number | null;
             /** @description Timestamp when reported (server-received). */
             reportedAt: components["schemas"]["Timestamp"];
+            /** @description Display name of the person who filed this report, when known. */
+            reportedBy?: string | null;
             /**
              * Format: int64
              * @description Report identifier.
@@ -17751,12 +17802,18 @@ export interface components {
              * @description Count of preceding context messages available to attach (0..=3).
              */
             contextCount: number;
+            /** @description Fixed ordered field names hashed for this message's author kind. */
+            digestFields?: string[];
+            /**
+             * Format: int32
+             * @description Fixed field-list / digest schema version used to compute `previewDigest`.
+             */
+            digestVersion?: number;
             existingReport?: components["schemas"]["OpsReportReceiptBlock"] | null;
             linked?: components["schemas"]["IncidentLinkedWork"] | null;
             /** @description Deterministic SHA-256 digest of the previewed redacted payload to verify on send. */
             previewDigest: string;
-            /** @description Captured runtime metadata (without account names/emails). */
-            runtime: components["schemas"]["IncidentRuntimeMeta"];
+            runtime?: components["schemas"]["IncidentRuntimeMeta"] | null;
             /** @description Captured source message metadata with server-redacted `excerpt`. */
             source: components["schemas"]["IncidentSourceMeta"];
             /** @description Resolved target `#ops` room id. */
@@ -22868,6 +22925,8 @@ export interface components {
             approvals?: components["schemas"]["Approval"][];
             /** @description Artifacts produced by this thread's work. */
             artifacts?: components["schemas"]["Artifact"][];
+            /** @description Whether messages in this thread can be reported to `#ops`. */
+            canReport?: boolean;
             /** @description Whether earlier messages exist before `messages`. */
             earlier?: boolean;
             /** @description Legacy work event history retained during the transition window. */
@@ -35047,13 +35106,13 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Preview digest mismatch, duplicate in progress, or unresolved previousReportId */
+            /** @description Preview digest/version mismatch (with redacted payload), duplicate in progress, or unresolved previousReportId */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorBody"];
+                    "application/json": components["schemas"]["OpsReportConflictBody"];
                 };
             };
         };

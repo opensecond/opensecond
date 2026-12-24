@@ -1283,6 +1283,8 @@ impl CanonicalThreadService {
             })
             .collect();
 
+        let can_report = self.app.state().ops_host().can_report_room(&room).await;
+
         Ok(ThreadDetail {
             summary,
             messages,
@@ -1300,6 +1302,7 @@ impl CanonicalThreadService {
                 .unwrap_or_default(),
             sub_threads,
             history: task_page.map_or_default(|p| p.history),
+            can_report,
         })
     }
 

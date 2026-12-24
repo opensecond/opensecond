@@ -1119,6 +1119,12 @@ impl StateService {
         }
     }
 
+    /// Report to Ops host bridge backing `RoomRow::can_report` and thread `can_report`.
+    #[must_use]
+    pub(crate) fn ops_host(&self) -> &crate::plugins::KernelOpsHost {
+        &self.sections.ops_host
+    }
+
     /// The rooms' lines with what they are as Scopes (ADR 0045), the person's starred Scopes,
     /// and every standing external connection.
     async fn with_scopes(
@@ -1142,6 +1148,7 @@ impl StateService {
             snapshot_agents_res,
             space_names_res,
             has_ops_target,
+            family_rooms,
         ) = tokio::join!(
             scopes.store().metas_of(&row_ids),
             scopes.store().rosters_of(&row_ids),
@@ -1150,6 +1157,7 @@ impl StateService {
             scopes.agents_and_names(),
             scopes.space_names(),
             self.sections.ops_host.has_target_room(),
+            self.sections.ops_host.family_room_ids(),
         );
         let mut metas = metas_res?;
         let mut stored = rosters_res?;
@@ -1180,8 +1188,12 @@ impl StateService {
         };
         let starred_set: BTreeSet<RoomId> = stars.iter().map(|(id, _)| *id).collect();
         for row in &mut rows {
-            row.can_report = has_ops_target && row.status != ProjectStatus::Archived;
             let id = RoomId::new(row.id.get());
+            let is_family = family_rooms.contains(&id)
+                || row
+                    .parent
+                    .is_some_and(|p| family_rooms.contains(&RoomId::new(p.get())));
+            row.can_report = has_ops_target && row.status != ProjectStatus::Archived && !is_family;
             let Some(meta) = snapshot.metas.get(&id) else {
                 continue;
             };

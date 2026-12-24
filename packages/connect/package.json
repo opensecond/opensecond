@@ -10,6 +10,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./ops-digest": "./src/opsDigest.ts",
     "./reachability": "./src/reachability.ts"
   },
   "engines": {

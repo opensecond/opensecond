@@ -1,6 +1,25 @@
 import type { OpsClientTelemetry } from "@/api/types.ts";
 import type { ConnectionMode } from "@/state/workspaceStore.ts";
 
+export {
+  buildOpsMenuDescriptor,
+  formatOpsTime,
+  getIncidentReportBlock,
+  getOpsReportReceiptBlock,
+  hasIncidentReportBlock,
+  type OpsMenuDescriptor,
+} from "./opsBlocks.ts";
+export {
+  buildOpsDetailChips,
+  formatOpsNetworkState,
+  formatOpsPlatform,
+  formatOpsTransport,
+  opsMismatchBanner,
+  opsStatusLabel,
+  type OpsDetailChip,
+  type OpsDetailRow,
+} from "./opsFormatting.ts";
+
 /** Generates a client idempotency key for safe offline retries. */
 export function createClientReportId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
