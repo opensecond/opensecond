@@ -38,6 +38,7 @@ impl Tool for CardSet {
     }
 
     async fn call(&self, ctx: &ToolContext, args: CardSetArgs) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let Some(node) = editable_room(ctx).await? else {
             return Ok(ToolOutput::error(
                 "This task has no conversation thread node yet, so a node card cannot be written.",
@@ -110,6 +111,7 @@ impl Tool for LinkSet {
     }
 
     async fn call(&self, ctx: &ToolContext, args: LinkSetArgs) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let Some(from) = editable_room(ctx).await? else {
             return Ok(ToolOutput::error(
                 "This task has no conversation thread node yet, so sideways links cannot be set.",
@@ -170,6 +172,7 @@ impl Tool for LinkDrop {
     }
 
     async fn call(&self, ctx: &ToolContext, args: LinkDropArgs) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let Some(from) = editable_room(ctx).await? else {
             return Ok(ToolOutput::error(
                 "This task has no conversation thread node yet, so sideways links cannot be dropped.",
@@ -251,16 +254,23 @@ impl Tool for NodeRead {
     }
 
     async fn call(&self, ctx: &ToolContext, args: NodeReadArgs) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let target = match ctx.app.nodes().resolve_room_ref(&args.target).await {
             Ok(room) => room,
             Err(error) => return node_error(error),
         };
         let around = args.around.map(MessageId::new);
         let limit = args.limit.unwrap_or(20);
+        let actor = ctx
+            .identity
+            .as_ref()
+            .map_or(&opensecond_core::agents::AgentId::MAIN, |id| {
+                &id.actor_agent_id
+            });
         match ctx
             .app
             .nodes()
-            .node_read(ctx.room, target.id, around, limit)
+            .node_read_for_agent(ctx.room, actor, target.id, around, limit)
             .await
         {
             Ok(res) => {

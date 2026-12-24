@@ -13,6 +13,7 @@ use opensecond_api::rooms::{RoomsChangeKind, RoomsEvent};
 use opensecond_core::agents::turn_taking::speaker_label;
 use opensecond_core::agents::{Agent, AgentId};
 use opensecond_core::event::NewEvent;
+use opensecond_core::group_info::validate_group_brief;
 use opensecond_core::guard::key_mask::mask as mask_secrets;
 use opensecond_core::message::preview;
 use opensecond_core::rebac::SpaceAccess;
@@ -298,6 +299,18 @@ pub enum DescriptionUpdate {
     Set(String),
 }
 
+/// Partial designated group Lead update when updating a room.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum LeadAgentUpdate {
+    /// Leave the group's designated Lead unchanged.
+    #[default]
+    Keep,
+    /// Clear the group's designated Lead.
+    Clear,
+    /// Set or replace the group's designated Lead (must be an enabled member of the room roster).
+    Set(AgentId),
+}
+
 /// Field-level patch applied by [`RoomsService::update_by_id`] and [`RoomsService::update`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RoomPatch {
@@ -305,6 +318,10 @@ pub struct RoomPatch {
     pub name: Option<String>,
     /// Description card update.
     pub description: DescriptionUpdate,
+    /// Editable group brief update (persisted on `rooms.group_brief`).
+    pub group_brief: DescriptionUpdate,
+    /// Designated group Lead agent update (persisted on `rooms.lead_agent_id`).
+    pub lead_agent_id: LeadAgentUpdate,
     /// Legacy linked project update.
     pub project: ProjectUpdate,
     /// New owning Space id, if moving between Spaces.
@@ -340,6 +357,8 @@ pub struct RoomUpdate {
     pub name: Option<String>,
     /// Description card update.
     pub description: DescriptionUpdate,
+    /// Editable group brief update (persisted on `rooms.group_brief`).
+    pub group_brief: DescriptionUpdate,
     /// Linked project update.
     pub project: ProjectUpdate,
     /// New owning Space id, if moving between Spaces.
@@ -363,6 +382,14 @@ pub struct ManagedRoom {
     pub kind: String,
     /// Distilled room description card text, when set.
     pub description: Option<String>,
+    /// Editable group brief text, when set.
+    pub group_brief: Option<String>,
+    /// Monotonic revision counter for `group_brief`.
+    pub group_brief_version: i32,
+    /// Author of the most recent `group_brief` update, when set.
+    pub group_brief_updated_by: Option<String>,
+    /// Optional designated group Lead agent id, when set.
+    pub lead_agent_id: Option<AgentId>,
     /// Name of the linked project, when linked.
     pub project_name: Option<String>,
     /// Saved execution target, when available.
@@ -678,6 +705,8 @@ impl RoomsService {
             RoomPatch {
                 name: input.name,
                 description: input.description,
+                group_brief: input.group_brief,
+                lead_agent_id: LeadAgentUpdate::Keep,
                 project: input.project,
                 space_id: input.space_id,
                 target: input.target,
@@ -795,6 +824,9 @@ impl RoomsService {
 
         let next_name = patch.name.as_deref().map(validate_room_name).transpose()?;
         let next_description = self.resolve_description_patch(&patch.description)?;
+        let next_group_brief = resolve_group_brief_patch(&patch.group_brief)?;
+        self.validate_lead_agent_patch(&before, &patch.lead_agent_id)
+            .await?;
         let (project_patch, resolved_project) = match &patch.project {
             ProjectUpdate::Keep => (None, None),
             ProjectUpdate::Clear => (Some(None), None),
@@ -830,6 +862,9 @@ impl RoomsService {
         let description_changed = self
             .apply_description_patch(updated.id, next_description, now)
             .await?;
+        let (updated, group_meta_changed) = self
+            .apply_group_brief_and_lead_patches(updated, next_group_brief, &patch.lead_agent_id)
+            .await?;
         let target_applied = if let Some(target) = &next_target {
             let Some(targets) = self.targets.get() else {
                 return Err(RoomManageError::Refused(
@@ -854,7 +889,7 @@ impl RoomsService {
             &before,
             &updated,
             space_changed,
-            description_changed,
+            description_changed || group_meta_changed,
             target_applied,
         ) {
             self.emit_event(&updated, kind, now).await;
@@ -867,6 +902,65 @@ impl RoomsService {
         let saved_target = self.saved_target(updated.id).await?;
         self.build_managed(updated, project_name, saved_target, false)
             .await
+    }
+
+    async fn apply_group_brief_and_lead_patches(
+        &self,
+        updated: Room,
+        next_group_brief: DescriptionPatch,
+        lead_patch: &LeadAgentUpdate,
+    ) -> Result<(Room, bool), RoomManageError> {
+        let (updated, group_brief_changed) = match next_group_brief {
+            DescriptionPatch::Keep => (updated, false),
+            DescriptionPatch::Clear => {
+                let changed = updated.group_brief.is_some();
+                let saved = if changed {
+                    self.rooms
+                        .set_group_brief(updated.id, None, Some(opensecond_core::scope::OWNER_USER))
+                        .await?
+                } else {
+                    updated
+                };
+                (saved, changed)
+            }
+            DescriptionPatch::Set(brief) => {
+                let changed = updated.group_brief.as_deref() != Some(brief.as_str());
+                let saved = if changed {
+                    self.rooms
+                        .set_group_brief(
+                            updated.id,
+                            Some(&brief),
+                            Some(opensecond_core::scope::OWNER_USER),
+                        )
+                        .await?
+                } else {
+                    updated
+                };
+                (saved, changed)
+            }
+        };
+        let (updated, lead_changed) = match lead_patch {
+            LeadAgentUpdate::Keep => (updated, false),
+            LeadAgentUpdate::Clear => {
+                let changed = updated.lead_agent_id.is_some();
+                let saved = if changed {
+                    self.rooms.set_lead_agent(updated.id, None).await?
+                } else {
+                    updated
+                };
+                (saved, changed)
+            }
+            LeadAgentUpdate::Set(lead) => {
+                let changed = updated.lead_agent_id.as_ref() != Some(lead);
+                let saved = if changed {
+                    self.rooms.set_lead_agent(updated.id, Some(lead)).await?
+                } else {
+                    updated
+                };
+                (saved, changed)
+            }
+        };
+        Ok((updated, group_brief_changed || lead_changed))
     }
 
     fn resolve_description_patch(
@@ -1128,6 +1222,18 @@ impl RoomsService {
                     code: "main_room_protected",
                 });
             }
+            if !matches!(patch.group_brief, DescriptionUpdate::Keep) {
+                return Err(RoomManageError::Protected {
+                    message: "Main's group brief cannot be changed here.".to_owned(),
+                    code: "main_room_protected",
+                });
+            }
+            if !matches!(patch.lead_agent_id, LeadAgentUpdate::Keep) {
+                return Err(RoomManageError::Protected {
+                    message: "Main's group Lead cannot be changed here.".to_owned(),
+                    code: "main_room_protected",
+                });
+            }
             if !matches!(patch.project, ProjectUpdate::Keep) {
                 return Err(RoomManageError::Protected {
                     message: "Main cannot be linked to a project.".to_owned(),
@@ -1285,16 +1391,68 @@ impl RoomsService {
                 )
             },
         );
+        let group_brief = room.group_brief.clone();
+        let group_brief_version = room.group_brief_version;
+        let group_brief_updated_by = room.group_brief_updated_by.clone();
+        let lead_agent_id = room.lead_agent_id.clone();
         Ok(ManagedRoom {
             room,
             space_id,
             visibility,
             kind,
             description,
+            group_brief,
+            group_brief_version,
+            group_brief_updated_by,
+            lead_agent_id,
             project_name,
             target,
             already_archived,
         })
+    }
+
+    async fn validate_lead_agent_patch(
+        &self,
+        room: &Room,
+        lead_patch: &LeadAgentUpdate,
+    ) -> Result<(), RoomManageError> {
+        let LeadAgentUpdate::Set(agent_id) = lead_patch else {
+            return Ok(());
+        };
+        let Some(agents_store) = &self.agents else {
+            return Err(RoomManageError::Refused(
+                "Agent lookup is unavailable.".to_owned(),
+            ));
+        };
+        let enabled = if agent_id.is_main() {
+            true
+        } else {
+            match agents_store.get(agent_id).await? {
+                Some(agent) => agent.enabled,
+                None => {
+                    return Err(RoomManageError::Refused(format!(
+                        "There is no agent '{agent_id}'."
+                    )));
+                }
+            }
+        };
+        let Some(scopes_store) = &self.scopes else {
+            return Err(RoomManageError::Refused(
+                "Scope roster lookup is unavailable.".to_owned(),
+            ));
+        };
+        let roster_entry = scopes_store
+            .roster(room.id)
+            .await?
+            .into_iter()
+            .find(|entry| entry.agent == *agent_id);
+        let in_roster = roster_entry.is_some();
+        let is_guest = roster_entry.is_some_and(|entry| entry.role.is_guest());
+        opensecond_core::group_info::validate_lead_agent_eligibility(
+            true, enabled, in_roster, is_guest,
+        )
+        .map_err(|msg| RoomManageError::Refused(msg.to_owned()))?;
+        Ok(())
     }
 
     async fn resolve_project_ref(
@@ -1592,17 +1750,36 @@ enum DescriptionPatch {
     Set(String),
 }
 
+fn resolve_group_brief_patch(
+    brief: &DescriptionUpdate,
+) -> Result<DescriptionPatch, RoomManageError> {
+    match brief {
+        DescriptionUpdate::Keep => Ok(DescriptionPatch::Keep),
+        DescriptionUpdate::Clear => Ok(DescriptionPatch::Clear),
+        DescriptionUpdate::Set(raw) => {
+            let masked = mask_secrets(raw, &[], None);
+            match validate_group_brief(&masked) {
+                Ok(Some(valid)) => Ok(DescriptionPatch::Set(valid)),
+                Ok(None) => Ok(DescriptionPatch::Clear),
+                Err(msg) => Err(RoomManageError::Refused(msg.to_owned())),
+            }
+        }
+    }
+}
+
 fn validate_nonempty_patch(patch: &RoomPatch) -> Result<(), RoomManageError> {
     if patch.name.is_none()
         && matches!(patch.description, DescriptionUpdate::Keep)
+        && matches!(patch.group_brief, DescriptionUpdate::Keep)
+        && matches!(patch.lead_agent_id, LeadAgentUpdate::Keep)
         && matches!(patch.project, ProjectUpdate::Keep)
         && patch.space_id.is_none()
         && matches!(patch.target, RoomTargetPatch::Keep)
         && patch.archived.is_none()
     {
         return Err(RoomManageError::Refused(
-            "Specify at least one field to update (name, description, spaceId, project_id, \
-             project, machine, cwd, worktree, or archived)."
+            "Specify at least one field to update (name, description, groupBrief, spaceId, \
+             project_id, project, machine, cwd, worktree, or archived)."
                 .to_owned(),
         ));
     }

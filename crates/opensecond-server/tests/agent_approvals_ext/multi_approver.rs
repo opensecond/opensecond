@@ -60,6 +60,7 @@ async fn ask_deploy(desk: &Desk, summary: &str) -> Value {
                 files: Vec::new(),
                 amount_cents: None,
                 task: None,
+                in_guest_room: false,
             },
         )
         .await

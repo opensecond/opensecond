@@ -319,6 +319,7 @@ mod tests {
             runner: false,
             hut: None,
             inbound_space: None,
+            actor_agent_id: None,
         };
 
         let read = tool.call(&ctx, ThemeArgs::default()).await.unwrap();

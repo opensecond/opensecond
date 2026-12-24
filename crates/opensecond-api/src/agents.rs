@@ -352,6 +352,22 @@ pub struct AgentDmResponse {
     pub thread_id: Option<RoomId>,
 }
 
+/// Live availability status shown on Group Info and Agent Info views.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum AgentAvailabilityStatus {
+    /// Enabled and ready to respond.
+    #[default]
+    Active,
+    /// Currently running a live turn or bounded thread.
+    Busy,
+    /// Enabled but awaiting escalation resolution, pending approval, or budget headroom.
+    Idle,
+    /// Disabled or archived.
+    Offline,
+}
+
 /// An agent, as lists show it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -361,6 +377,9 @@ pub struct Agent {
     pub id: ConfiguredAgentId,
     /// Its name, as the apps show it.
     pub name: String,
+    /// Optional concise role subtitle (e.g. `"Architect"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
     /// Its system prompt; none for the default agent.
     #[serde(default)]
     pub persona: Option<String>,
@@ -437,6 +456,9 @@ pub struct Agent {
     /// Computed rolled-up budget summary for this agent and its descendants.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<AgentBudgetSummary>,
+    /// Default notification preference (`all`, `important`, or `muted`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notification_mode: Option<crate::room_notifications::NotificationMode>,
 }
 
 impl Agent {
@@ -491,6 +513,10 @@ pub struct NewAgent {
         garde(custom(crate::rules::not_blank), length(chars, max = 80))
     )]
     pub name: String,
+    /// Optional concise role subtitle (1 to 80 characters).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 80)))]
+    pub role: Option<String>,
     /// Its system prompt, up to 50,000 characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 50_000)))]
@@ -565,6 +591,10 @@ pub struct NewAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub escalation_policy: Option<AgentEscalationPolicy>,
+    /// Default notification preference (`all` when omitted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub notification_mode: Option<crate::room_notifications::NotificationMode>,
 }
 
 fn enabled() -> bool {
@@ -603,6 +633,11 @@ pub struct AgentChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 80)))]
     pub name: Option<String>,
+    /// Its new role subtitle, or `null` to clear it.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub role: Patch<String>,
     /// Its new persona, or `null` for none.
     #[serde(default, skip_serializing_if = "Patch::is_keep")]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
@@ -666,6 +701,10 @@ pub struct AgentChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(range(min = 1, max = 32)))]
     pub max_concurrent_threads: Option<u8>,
+    /// Updated notification preference (`all`, `important`, or `muted`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub notification_mode: Option<crate::room_notifications::NotificationMode>,
 }
 
 /// One conversation an agent is in.
@@ -1428,4 +1467,329 @@ mod tests {
         assert_eq!(action.action, AgentSupervisionAction::Escalate);
         assert_eq!(action.reason.as_deref(), Some("Blocked on credentials"));
     }
+
+    #[test]
+    fn agent_info_update_request_round_trips_and_patches() {
+        let req: AgentInfoUpdateRequest = serde_json::from_value(json!({
+            "role": "Staff Architect",
+            "instructions": null,
+            "notifications": "important",
+            "monthlyLimitCents": 2500,
+            "active": true
+        }))
+        .unwrap();
+        assert_eq!(req.role, Patch::Set("Staff Architect".to_owned()));
+        assert_eq!(req.instructions, Patch::Clear);
+        assert_eq!(
+            req.notifications,
+            Some(crate::room_notifications::NotificationMode::Important)
+        );
+        assert_eq!(req.monthly_limit_cents, Patch::Set(2_500));
+        assert_eq!(req.active, Some(true));
+        assert_eq!(req.model_compute, Patch::Keep);
+        assert_eq!(
+            serde_json::from_value::<AgentInfoUpdateRequest>(serde_json::to_value(&req).unwrap())
+                .unwrap(),
+            req
+        );
+    }
+}
+
+/// Summary counts displayed on the Agent Info overview rows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentInfoCounts {
+    /// Bounded Threads assigned to or rooted under this Agent.
+    pub threads: u32,
+    /// Shared media and files authored by or exchanged with this Agent.
+    pub media: u32,
+    /// Memory notes/facts scoped to this Agent (or owner facts for `main`).
+    pub memory: u32,
+    /// Pinned messages in the Agent's DM plus starred groups containing it.
+    pub starred: u32,
+}
+
+/// One connected app, MCP server, or channel entry summarized on Agent Info.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentAppToolSummary {
+    /// Entry kind (`tool`, `mcp`, `channel`, or `connection`).
+    pub kind: String,
+    /// Human-readable name.
+    pub name: String,
+    /// Optional secondary detail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    /// Whether this app/tool is currently connected or enabled.
+    pub connected: bool,
+}
+
+/// Summary of apps and tools available to an agent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentAppsToolsSummary {
+    /// Total count of connected apps/tools.
+    pub count: u32,
+    /// Individual app/tool items.
+    #[serde(default)]
+    pub items: Vec<AgentAppToolSummary>,
+}
+
+/// Summary of an agent's approval policy and operational limits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentApprovalsLimitsSummary {
+    /// Concise human-readable summary label (e.g. `"Ask outward"`).
+    pub summary: String,
+    /// Number of currently pending approval requests.
+    pub pending_approvals: u32,
+    /// Escalation routing policy.
+    pub escalation_policy: AgentEscalationPolicy,
+    /// Max concurrently running bounded Threads.
+    pub max_concurrent_threads: u8,
+    /// Whether tasks' workers may run shell commands.
+    pub worker_shell: bool,
+    /// Configured action approval policies.
+    #[serde(default)]
+    pub policies: Vec<Policy>,
+    /// Count of configured approval exemptions.
+    pub exemptions_count: u32,
+    /// Optional external spending cap with currency.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_cap: Option<SpendCap>,
+}
+
+/// Summary of an agent's model and compute configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentModelComputeSummary {
+    /// Concise human-readable label (e.g. `"Auto"` or provider/model label).
+    pub label: String,
+    /// Configured Brain override, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brain: Option<crate::compute::AgentBrainView>,
+    /// Default provider name when using Auto routing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_provider: Option<String>,
+    /// Default model name when using Auto routing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+}
+
+/// Monthly USD execution budget summary backed by the budget ledger.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentMonthlyLimitSummary {
+    /// Current billing month (`YYYY-MM`, UTC).
+    pub period_month: String,
+    /// Monthly cap in USD cents (`None` = uncapped).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_cents: Option<u64>,
+    /// Settled USD spend in the current period.
+    pub spent_cents: u64,
+    /// Actively reserved USD cents in the current period.
+    pub reserved_cents: u64,
+    /// Remaining USD headroom in cents (`None` = uncapped).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_cents: Option<u64>,
+    /// Integer utilization percentage (`0..=999`), when capped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utilization_pct: Option<u32>,
+    /// Budget brake status (`ok`, `soft_warn`, `hard_brake`).
+    pub brake: BudgetBrakeStatus,
+}
+
+/// One group channel this agent participates in (displayed in Agent Info `Groups in common`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentGroupMembership {
+    /// The group channel room id.
+    pub room: RoomId,
+    /// Group display name.
+    pub name: String,
+    /// Group's owning Space id.
+    pub space_id: i64,
+    /// Group's owning Space display name.
+    pub space_name: String,
+    /// Agent's canonical mode in this group (`active`, `listen` (Smart), or `mention`).
+    pub mode: crate::scopes::AgentMode,
+    /// Whether this agent is the designated Lead in this group.
+    #[serde(default)]
+    pub is_lead: bool,
+    /// Whether this agent sees messages sent before joining this group.
+    pub share_past_messages: bool,
+    /// Whether this agent participates as an isolated cross-Space Guest.
+    pub is_guest: bool,
+    /// Display names of other agents in the group.
+    #[serde(default)]
+    pub member_names: Vec<String>,
+    /// Total member count including the owner.
+    pub member_count: u32,
+    /// When the agent joined this group.
+    pub joined_at: crate::time::Timestamp,
+}
+
+/// Group channel the agent is not yet a member of (for `"Add to a group"`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AvailableGroupSummary {
+    /// The group channel room id.
+    pub room: RoomId,
+    /// Group display name.
+    pub name: String,
+    /// Group's owning Space id.
+    pub space_id: i64,
+    /// Group's owning Space display name.
+    pub space_name: String,
+    /// Whether adding this agent would join it as an isolated cross-Space Guest.
+    pub would_join_as_guest: bool,
+    /// Default past-history sharing setting when added.
+    pub default_share_past_messages: bool,
+    /// Total current member count including the owner.
+    pub member_count: u32,
+}
+
+/// `GET /api/agents/{id}/info`: complete Agent Info payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentInfoResponse {
+    /// The Agent's id.
+    pub id: ConfiguredAgentId,
+    /// Display name.
+    pub name: String,
+    /// Optional concise role subtitle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// System prompt / instructions (none for `main`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    /// Principal display name.
+    pub principal: String,
+    /// Owning Space id.
+    pub home_space_id: i64,
+    /// Owning Space display name.
+    pub home_space_name: String,
+    /// Principal classification.
+    pub principal_kind: AgentPrincipalKind,
+    /// Optional private 1:1 DM room id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_room_id: Option<RoomId>,
+    /// Live availability state (`active`, `busy`, `idle`, `offline`).
+    pub availability_status: AgentAvailabilityStatus,
+    /// Whether the agent is active/enabled.
+    pub active: bool,
+    /// Summary counts for threads, media, memory, and starred items.
+    pub counts: AgentInfoCounts,
+    /// Connected apps and tools summary.
+    pub apps_tools: AgentAppsToolsSummary,
+    /// Approval policy and operational limits.
+    pub approvals_limits: AgentApprovalsLimitsSummary,
+    /// Default notification preference (`all`, `important`, or `muted`).
+    pub notifications: crate::room_notifications::NotificationMode,
+    /// Model and compute configuration summary.
+    pub model_compute: AgentModelComputeSummary,
+    /// Monthly USD execution budget cap and ledger usage.
+    pub monthly_limit: AgentMonthlyLimitSummary,
+    /// Group channels this agent participates in.
+    #[serde(default)]
+    pub groups_in_common: Vec<AgentGroupMembership>,
+    /// Non-archived group channels the agent can be added to.
+    #[serde(default)]
+    pub available_groups: Vec<AvailableGroupSummary>,
+}
+
+/// `PATCH /api/agents/{id}/info`: partial update for Agent Info controls.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct AgentInfoUpdateRequest {
+    /// Updated display name (1 to 80 characters).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 80)))]
+    pub name: Option<String>,
+    /// Updated role subtitle, or `null` to clear.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub role: Patch<String>,
+    /// Updated instructions / persona, or `null` to clear.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub instructions: Patch<String>,
+    /// Updated notification preference (`all`, `important`, or `muted`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub notifications: Option<crate::room_notifications::NotificationMode>,
+    /// Updated model/compute Brain binding, or `null` to revert to Auto.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(value_type = Option<crate::compute::AgentBrainWrite>)
+    )]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub model_compute: Patch<crate::compute::AgentBrainWrite>,
+    /// Updated monthly USD budget limit in cents, or `null` for uncapped.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<u64>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub monthly_limit_cents: Patch<u64>,
+    /// Toggle agent active/enabled state (`false` pauses it across groups).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub active: Option<bool>,
+    /// Updated escalation routing policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub escalation_policy: Option<AgentEscalationPolicy>,
+    /// Updated concurrent thread cap (`1..=32`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(range(min = 1, max = 32)))]
+    pub max_concurrent_threads: Option<u8>,
+    /// Toggle shell execution permission for this agent's task workers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub worker_shell: Option<bool>,
+    /// Updated external spending cap, or `null` to clear.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<SpendCap>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub spend_cap: Patch<SpendCap>,
+    /// Full replacement list of approval policies when provided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(max = 20), dive))]
+    pub policies: Option<Vec<Policy>>,
+}
+
+/// `POST /api/agents/{id}/groups`: add an agent to a group channel from Agent Info.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct AddAgentToGroupRequest {
+    /// Target group channel room id.
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub room: RoomId,
+    /// Initial canonical mode (`listen` / Smart by default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub mode: Option<crate::scopes::AgentMode>,
+    /// Whether to designate this agent as the group Lead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub is_lead: Option<bool>,
+    /// Whether past messages are shared (`true` same-Space, `false` Guest when omitted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub share_past_messages: Option<bool>,
 }

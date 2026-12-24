@@ -547,6 +547,12 @@ async fn external_plugin_full_lifecycle_hooks_circuit_breaker_mcp_proxy_and_pers
         active_task_id: None,
         project: None,
         remaining_token_budget: 2000,
+        actor_agent_id: None,
+        readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+            space: opensecond_core::SpaceId::PERSONAL,
+            room_cutoff: None,
+        },
+        has_guests_in_room: false,
     };
     let frames = state
         .plugins()
@@ -571,6 +577,7 @@ async fn external_plugin_full_lifecycle_hooks_circuit_breaker_mcp_proxy_and_pers
         tool_count: 0,
         completed_at: Timestamp::now(),
         usage: None,
+        author_is_guest: false,
     });
     state.plugins().hooks().on_task_event(TaskLifecycleEvent {
         task_id: TaskId::new(1),
@@ -616,6 +623,7 @@ async fn external_plugin_full_lifecycle_hooks_circuit_breaker_mcp_proxy_and_pers
                 ),
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             opensecond_core::execution::EndpointKind::Room,
             None,

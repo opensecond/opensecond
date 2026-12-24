@@ -960,6 +960,7 @@ async fn mcp_allow_reentry_forbidden_external_denied_and_deterministic_worktree(
                 },
                 fence_token: parent_fence,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Room,
             Some(task_id),
@@ -1420,6 +1421,7 @@ async fn cascade_cancel_revokes_tokens_approvals_holds_and_notifies_revoker() {
                 approver: Approver::Owner,
                 amount_cents: None,
                 task: Some(leaf_task_id),
+                guest_routed: false,
             },
             h.clock.now(),
         )
@@ -1448,6 +1450,7 @@ async fn cascade_cancel_revokes_tokens_approvals_holds_and_notifies_revoker() {
                 },
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Worker,
             Some(leaf_task_id),

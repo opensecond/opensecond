@@ -240,6 +240,9 @@ impl Tool for ExternalMemoryRecall {
             room: None,
             space: Some(space),
             exclude_sensitive_facts: true,
+            after_chat_message_id: None,
+            at_or_after_chat_ts: None,
+            allowed_fact_category: None,
         };
         let recall = ctx
             .app
@@ -249,8 +252,12 @@ impl Tool for ExternalMemoryRecall {
             .app
             .facts()
             .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
+        let scope = opensecond_core::memory::recall::ReadableScope::Space {
+            space,
+            room_cutoff: None,
+        };
         let mut found = recall
-            .search(&args.q, args.limit, &filter)
+            .search(&args.q, args.limit, &filter, &scope)
             .await
             .map_err(ToolError::failed)?;
 

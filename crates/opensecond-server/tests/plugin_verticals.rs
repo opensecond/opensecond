@@ -614,6 +614,7 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
                     ),
                     fence_token: 1,
                     delegation: None,
+                    is_guest: false,
                 },
                 opensecond_core::execution::EndpointKind::Room,
                 None,
@@ -914,6 +915,12 @@ async fn health_plugin_e2e_separation_walks_hooks_mcp_and_sse() {
         active_task_id: None,
         project: None,
         remaining_token_budget: 256,
+        actor_agent_id: None,
+        readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+            space: opensecond_core::SpaceId::PERSONAL,
+            room_cutoff: None,
+        },
+        has_guests_in_room: false,
     };
     let t0 = Instant::now();
     let frames_off = h
@@ -966,6 +973,7 @@ async fn health_plugin_e2e_separation_walks_hooks_mcp_and_sse() {
                     ),
                     fence_token: 1,
                     delegation: None,
+                    is_guest: false,
                 },
                 opensecond_core::execution::EndpointKind::Room,
                 None,
@@ -1042,6 +1050,7 @@ async fn dark_plugin_e2e_privacy_isolation_routing_policy_and_zero_tools() {
                     ),
                     fence_token: 1,
                     delegation: None,
+                    is_guest: false,
                 },
                 opensecond_core::execution::EndpointKind::Room,
                 None,

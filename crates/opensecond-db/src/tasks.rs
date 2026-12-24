@@ -507,6 +507,8 @@ impl TaskStore {
                         .to_owned()),
                     added_by: Set(Some("owner".to_owned())),
                     added_at: Set(millis(now)),
+                    share_past_messages: Set(true),
+                    history_cutoff_message_id: Set(None),
                 }
                 .insert(&txn)
                 .await?;
@@ -2004,6 +2006,12 @@ async fn note_answering_row(
         Author::Assistant => Some(assignee_agent_id.unwrap_or_else(|| "main".to_owned())),
         Author::User | Author::Event => None,
     };
+    let author_is_guest = match author_agent_id.as_deref() {
+        Some(agent_id) => {
+            crate::messages::resolve_author_is_guest(conn, RoomId::new(room_id), agent_id).await?
+        }
+        None => false,
+    };
     let line = message::ActiveModel {
         room_id: Set(room_id),
         author: Set(author.into()),
@@ -2017,6 +2025,7 @@ async fn note_answering_row(
         event_round: Set(round),
         legacy_event_id: Set(None),
         author_agent_id: Set(author_agent_id),
+        author_is_guest: Set(author_is_guest),
         hop: Set(0),
         ..Default::default()
     }

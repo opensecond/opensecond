@@ -602,6 +602,12 @@ async fn before_turn_compact_panics_and_timeouts_fail_open_to_keep() {
         active_task_id: None,
         project: None,
         remaining_token_budget: 2_000,
+        actor_agent_id: None,
+        readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+            space: opensecond_core::SpaceId::PERSONAL,
+            room_cutoff: None,
+        },
+        has_guests_in_room: false,
     };
     let started = Instant::now();
     let action = h.state.plugins().hooks().before_turn_compact(&input).await;

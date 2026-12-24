@@ -179,6 +179,10 @@ pub(crate) fn agent(
         enabled: agent.enabled,
         worker_shell: agent.worker_shell,
         pending_approvals: pending,
+        role: agent.role.clone(),
+        notification_mode: Some(crate::services::room_notifications::mode_to_api(
+            agent.notification_mode,
+        )),
         reports_to: agent
             .reports_to
             .as_ref()
@@ -268,6 +272,11 @@ pub(crate) fn new_agent(
         max_concurrent_threads: new
             .max_concurrent_threads
             .unwrap_or(opensecond_core::agents::DEFAULT_MAX_CONCURRENT_THREADS),
+        role: new.role.clone(),
+        notification_mode: new.notification_mode.as_ref().map_or(
+            opensecond_core::room_notifications::NotificationMode::All,
+            crate::services::room_notifications::mode_from_api,
+        ),
     })
 }
 

@@ -266,4 +266,25 @@ impl opensecond_plugin_memory::MemoryToolHost for KernelMemoryToolHost {
             message: start.message,
         })
     }
+
+    fn readable_scope(
+        &self,
+        room: opensecond_core::RoomId,
+        agent: Option<&opensecond_core::agents::AgentId>,
+    ) -> futures_util::future::BoxFuture<'_, opensecond_core::memory::recall::ReadableScope> {
+        let agent = agent.cloned();
+        Box::pin(async move {
+            let Some(actor) = agent else {
+                return opensecond_core::memory::recall::ReadableScope::Denied;
+            };
+            let Some(app) = self.app() else {
+                return opensecond_core::memory::recall::ReadableScope::Denied;
+            };
+            app.agent_turns()
+                .scopes()
+                .readable_scope(room, &actor)
+                .await
+                .unwrap_or(opensecond_core::memory::recall::ReadableScope::Denied)
+        })
+    }
 }

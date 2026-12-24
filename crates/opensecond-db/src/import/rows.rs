@@ -734,6 +734,10 @@ impl ImportStore {
                     "ongoing"
                 }
                 .to_owned()),
+                group_brief: Set(None),
+                group_brief_version: Set(0),
+                group_brief_updated_by: Set(None),
+                lead_agent_id: Set(None),
             });
             room::Entity::insert_many(models)
                 .on_conflict(
@@ -822,6 +826,7 @@ impl ImportStore {
                 event_round: NotSet,
                 legacy_event_id: NotSet,
                 author_agent_id: NotSet,
+                author_is_guest: NotSet,
                 hop: NotSet,
                 run_id: NotSet,
             });

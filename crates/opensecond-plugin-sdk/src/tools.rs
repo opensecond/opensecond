@@ -73,6 +73,8 @@ pub struct PluginToolContext {
     pub hut: Option<String>,
     /// Space selected by an external `/mcp/external` caller, when applicable.
     pub inbound_space: Option<opensecond_core::SpaceId>,
+    /// Verified calling Agent principal (`ExecutionIdentity::actor_agent_id`), when known.
+    pub actor_agent_id: Option<opensecond_core::agents::AgentId>,
 }
 
 /// Result returned by a plugin MCP tool invocation.

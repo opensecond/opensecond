@@ -11,8 +11,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use opensecond_core::memory::recall::{
-    DEFAULT_VECTOR_ENCODING, Doc, NewDoc, VectorEncoding, Vectors, base_reference,
-    encode_vector_blob, piece_number, piece_reference, pieces, source,
+    DEFAULT_VECTOR_ENCODING, Doc, HistoryCutoff, NewDoc, ReadableScope, VectorEncoding,
+    VectorScope, Vectors, base_reference, encode_vector_blob, piece_number, piece_reference,
+    pieces, source,
 };
 use opensecond_core::task::Status;
 use sea_orm::sea_query::OnConflict;
@@ -27,10 +28,32 @@ use crate::time::{instant, millis};
 use crate::vectors::{self, VecDatabase, VecMigrationReport, VecsHandle};
 use crate::{DbError, begin_write};
 
-/// The word search: the pieces matching an FTS5 query, best first, titles weighing twice the
-/// text.
-const WORD_SEARCH: &str = "SELECT d.id, d.source, d.reference, d.at, d.title, d.text, d.place \
-     FROM docs_fts f JOIN docs d ON d.id = f.rowid WHERE docs_fts MATCH ? \
+/// The word search scoped to a [`ReadableScope::Space`] BEFORE `ORDER BY bm25 LIMIT ?`.
+const WORD_SEARCH_SPACE: &str = "SELECT d.id, d.source, d.reference, d.at, d.title, d.text, d.place \
+     FROM docs_fts f \
+     JOIN docs d ON d.id = f.rowid \
+     LEFT JOIN messages m ON d.source = 'chat' AND m.id = CAST(substr(d.reference, 6) AS INTEGER) \
+     LEFT JOIN rooms r ON d.source = 'chat' AND r.id = m.room_id \
+     WHERE docs_fts MATCH ? AND (d.source <> 'chat' OR r.space_id = ?) \
+     ORDER BY bm25(docs_fts, 2.0, 1.0) LIMIT ?";
+
+/// The word search strictly confined to a [`ReadableScope::GuestRoom`] BEFORE `ORDER BY bm25 LIMIT ?`.
+const WORD_SEARCH_GUEST: &str = "SELECT d.id, d.source, d.reference, d.at, d.title, d.text, d.place \
+     FROM docs_fts f \
+     JOIN docs d ON d.id = f.rowid \
+     LEFT JOIN messages m ON d.source = 'chat' AND m.id = CAST(substr(d.reference, 6) AS INTEGER) \
+     WHERE docs_fts MATCH ? \
+       AND ( \
+         (d.source = 'fact' AND substr(d.reference, 1, ?) = ?) \
+         OR ( \
+           d.source = 'chat' \
+           AND d.reference GLOB 'chat:[0-9]*' \
+           AND substr(d.reference, 6) NOT GLOB '*[^0-9#]*' \
+           AND m.room_id = ? \
+           AND (? IS NULL OR m.id > ?) \
+           AND (? IS NULL OR d.at >= ?) \
+         ) \
+       ) \
      ORDER BY bm25(docs_fts, 2.0, 1.0) LIMIT ?";
 
 /// How many pieces match one word: the full-text index's own count.
@@ -229,21 +252,56 @@ impl RecallStore {
         Ok(())
     }
 
-    /// The pieces matching the full-text query `query`, best first, at most `limit`.
+    /// The pieces matching the full-text query `query` permitted by `scope`, filtered BEFORE
+    /// `ORDER BY bm25 LIMIT ?` so out-of-scope docs never crowd out permitted matches.
     ///
     /// # Errors
     ///
     /// [`DbError::Query`] (a query FTS5 can't read among them), or
     /// [`DbError::InstantOutOfRange`] for a corrupt row.
-    pub async fn search_words(&self, query: &str, limit: u64) -> Result<Vec<Doc>, DbError> {
-        let statement = Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            WORD_SEARCH,
-            [
-                query.into(),
-                i64::try_from(limit).unwrap_or(i64::MAX).into(),
-            ],
-        );
+    pub async fn search_words(
+        &self,
+        query: &str,
+        limit: u64,
+        scope: &ReadableScope,
+    ) -> Result<Vec<Doc>, DbError> {
+        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+        let statement = match scope {
+            ReadableScope::Denied => return Ok(Vec::new()),
+            ReadableScope::Space { space, .. } => Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                WORD_SEARCH_SPACE,
+                [query.into(), space.get().into(), limit_i64.into()],
+            ),
+            ReadableScope::GuestRoom {
+                room,
+                agent_id,
+                cutoff,
+            } => {
+                let prefix = format!("{}/", agent_id.facts_category());
+                let prefix_len = i64::try_from(prefix.chars().count()).unwrap_or(i64::MAX);
+                let (after_id, min_ts) = match cutoff {
+                    None => (None, None),
+                    Some(HistoryCutoff::AfterMessage(id)) => (Some(id.get()), None),
+                    Some(HistoryCutoff::AtOrAfterTimestamp(ts)) => (None, Some(millis(*ts))),
+                };
+                Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    WORD_SEARCH_GUEST,
+                    [
+                        query.into(),
+                        prefix_len.into(),
+                        prefix.into(),
+                        room.get().into(),
+                        after_id.into(),
+                        after_id.into(),
+                        min_ts.into(),
+                        min_ts.into(),
+                        limit_i64.into(),
+                    ],
+                )
+            }
+        };
         doc::Entity::find()
             .from_raw_sql(statement)
             .all(&self.conn)
@@ -397,14 +455,27 @@ impl RecallStore {
             .collect())
     }
 
-    /// Stores these pieces' vectors using [`DEFAULT_VECTOR_ENCODING`], in place of any they had.
-    /// A piece gone since is skipped.
+    /// Stores these pieces' vectors with default unscoped [`VectorScope`] metadata.
     ///
     /// # Errors
     ///
     /// [`DbError::Query`].
     pub async fn store_vectors(&self, vectors: &[(i64, Vec<f32>)]) -> Result<(), DbError> {
         self.store_vectors_with_encoding(vectors, DEFAULT_VECTOR_ENCODING)
+            .await
+    }
+
+    /// Stores these pieces' vectors carrying `(space_id, room_id)` ownership tags for mandatory
+    /// pre-top-k filtering.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn store_scoped_vectors(
+        &self,
+        vectors: &[(i64, VectorScope, Vec<f32>)],
+    ) -> Result<(), DbError> {
+        self.store_scoped_vectors_with_encoding(vectors, DEFAULT_VECTOR_ENCODING)
             .await
     }
 
@@ -419,11 +490,29 @@ impl RecallStore {
         vectors: &[(i64, Vec<f32>)],
         encoding: VectorEncoding,
     ) -> Result<(), DbError> {
+        let scoped: Vec<(i64, VectorScope, Vec<f32>)> = vectors
+            .iter()
+            .map(|(id, vec)| (*id, VectorScope::default(), vec.clone()))
+            .collect();
+        self.store_scoped_vectors_with_encoding(&scoped, encoding)
+            .await
+    }
+
+    /// Stores scoped `(id, scope, vector)` entries encoded as `encoding` into sidecar `vecs.db`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn store_scoped_vectors_with_encoding(
+        &self,
+        vectors: &[(i64, VectorScope, Vec<f32>)],
+        encoding: VectorEncoding,
+    ) -> Result<(), DbError> {
         if vectors.is_empty() {
             return Ok(());
         }
         let mut live_ids = HashSet::with_capacity(vectors.len());
-        let ids: Vec<i64> = vectors.iter().map(|(id, _)| *id).collect();
+        let ids: Vec<i64> = vectors.iter().map(|(id, _, _)| *id).collect();
         for chunk in ids.chunks(500) {
             for id in doc::Entity::find()
                 .select_only()
@@ -436,15 +525,19 @@ impl RecallStore {
                 live_ids.insert(id);
             }
         }
-        let encoded: Vec<(i64, Vec<u8>)> = vectors
+        let encoded: Vec<(i64, VectorScope, Vec<u8>)> = vectors
             .iter()
-            .filter(|(id, _)| live_ids.contains(id))
-            .map(|(id, vector)| (*id, encode_vector_blob(vector, encoding)))
+            .filter(|(id, _, _)| live_ids.contains(id))
+            .map(|(id, scope, vector)| (*id, *scope, encode_vector_blob(vector, encoding)))
             .collect();
         if encoded.is_empty() {
             return Ok(());
         }
-        self.vecs.get_or_open().await?.upsert_blobs(&encoded).await
+        self.vecs
+            .get_or_open()
+            .await?
+            .upsert_scoped_blobs(&encoded)
+            .await
     }
 
     /// Every vector, by piece id (in id order), decoded to `f32`.

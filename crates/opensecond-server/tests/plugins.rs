@@ -921,6 +921,12 @@ async fn before_turn_context_enforces_timeouts_budget_ordering_and_injects_into_
             active_task_id: None,
             project: None,
             remaining_token_budget: 220,
+            actor_agent_id: None,
+            readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+            has_guests_in_room: false,
         })
         .await;
     let elapsed = started.elapsed();
@@ -1290,6 +1296,7 @@ async fn plugin_http_routes_discovery_mcp_tool_sse_and_shutdown() {
                 ),
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             opensecond_core::execution::EndpointKind::Room,
             None,

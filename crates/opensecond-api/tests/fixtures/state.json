@@ -6,7 +6,7 @@
       "unread": 0, "needs": 1, "ask": "Pick a name for the example report", "askId": 12, "busy": false, "doing": null,
       "last": "Done: the example report is in your files.", "lastAt": "2026-11-24T21:57:53.410Z", "lastMine": false, "lastId": 50,
       "space": 1, "visibility": "private", "kind": "ongoing", "starred": true,
-      "agents": [{ "agent": "main", "name": "Main", "mode": "active", "lanePolicy": "per_channel", "role": "member", "homeSpace": 1, "principalKind": "internal_specialist" }],
+      "agents": [{ "agent": "main", "name": "Main", "mode": "active", "isLead": false, "lanePolicy": "per_channel", "role": "member", "sharePastMessages": true, "isGuest": false, "homeSpace": 1, "homeSpaceName": "Personal", "joinedAt": "2026-11-24T21:57:53.410Z", "principalKind": "internal_specialist" }],
       "externalConnections": [{ "id": 1, "room": 1, "address": "guest@example.com", "name": "Guest", "role": "member", "createdAt": "2026-11-24T21:57:53.410Z" }]
     },
     {

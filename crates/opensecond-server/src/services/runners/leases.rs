@@ -68,6 +68,19 @@ impl RunnerService {
                 agent_id: actor_agent_id.clone(),
             },
         };
+        let is_guest = if actor_agent_id.is_main() {
+            false
+        } else {
+            match self.threads.get().map(|t| &t.scopes) {
+                Some(scopes) => scopes
+                    .roster(scope_id)
+                    .await
+                    .ok()
+                    .and_then(|r| r.into_iter().find(|e| e.agent == actor_agent_id))
+                    .is_some_and(|e| e.role.is_guest()),
+                None => false,
+            }
+        };
         let identity = opensecond_core::execution::ExecutionIdentity {
             actor_agent_id: actor_agent_id.clone(),
             space_id,
@@ -80,6 +93,7 @@ impl RunnerService {
             lane,
             fence_token,
             delegation: None,
+            is_guest,
         };
         match tokens
             .issue(

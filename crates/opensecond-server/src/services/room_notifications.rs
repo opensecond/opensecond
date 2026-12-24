@@ -230,6 +230,14 @@ pub(crate) fn mode_to_api(mode: NotificationMode) -> ApiNotificationMode {
     api::room_notifications::NotificationMode::from(mode.as_str())
 }
 
+pub(crate) fn mode_from_api(mode: &ApiNotificationMode) -> NotificationMode {
+    match mode {
+        ApiNotificationMode::Important => NotificationMode::Important,
+        ApiNotificationMode::Muted => NotificationMode::Muted,
+        ApiNotificationMode::All | _ => NotificationMode::All,
+    }
+}
+
 fn priority_to_api(priority: NotificationPriority) -> ApiNotificationPriority {
     api::room_notifications::NotificationPriority::from(priority.as_str())
 }

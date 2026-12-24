@@ -250,6 +250,8 @@ async fn bounded_thread_cross_space_and_external_guest_containment() {
                 mode: AgentMode::Mention,
                 lane_policy: LanePolicy::PerChannel,
                 role: ScopeRole::ThreadGuest,
+                share_past_messages: false,
+                history_cutoff_message_id: None,
                 added_by: Some("owner".to_owned()),
                 added_at: now,
             },

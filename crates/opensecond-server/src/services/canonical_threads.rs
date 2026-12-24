@@ -139,6 +139,10 @@ impl From<UploadError> for CanonicalThreadError {
     }
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Room gained two small brief metadata fields; boxing would churn all callers"
+)]
 enum ResolvedRef {
     Room(Room),
     StandaloneSession(SessionId),

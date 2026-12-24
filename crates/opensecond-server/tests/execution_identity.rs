@@ -237,7 +237,10 @@ async fn specialist_in_shared_channel_and_hut_and_approval_use_cannot_escalate_t
                 name: "engineering".to_owned(),
                 space: SpaceId::PERSONAL,
                 visibility: Visibility::Public,
-                agents: Vec::new(),
+                agents: vec![(
+                    specialist_id.clone(),
+                    opensecond_core::scope::AgentMode::Active,
+                )],
                 by: None,
             },
             now,
@@ -265,6 +268,7 @@ async fn specialist_in_shared_channel_and_hut_and_approval_use_cannot_escalate_t
                 },
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Room,
             None,
@@ -301,6 +305,7 @@ async fn specialist_in_shared_channel_and_hut_and_approval_use_cannot_escalate_t
                 },
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Hut,
             None,
@@ -331,6 +336,7 @@ async fn specialist_in_shared_channel_and_hut_and_approval_use_cannot_escalate_t
                 approver: Approver::Owner,
                 amount_cents: None,
                 task: None,
+                guest_routed: false,
             },
             now,
         )
@@ -352,6 +358,7 @@ async fn specialist_in_shared_channel_and_hut_and_approval_use_cannot_escalate_t
                 lane: direct_dm_lane(specialist_dm, specialist_id),
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Room,
             None,
@@ -392,6 +399,22 @@ async fn runner_header_binding_legacy_spoof_block_and_durable_lease_survive_rest
         .await
         .unwrap();
     let thread_room = db.rooms().of_task(task.id).await.unwrap().unwrap().id;
+    db.scopes()
+        .put_agent(
+            thread_room,
+            &opensecond_core::scope::RosterEntry {
+                agent: agent_id.clone(),
+                mode: opensecond_core::scope::AgentMode::Active,
+                lane_policy: opensecond_core::scope::LanePolicy::PerChannel,
+                role: ScopeRole::Member,
+                share_past_messages: true,
+                history_cutoff_message_id: None,
+                added_by: None,
+                added_at: now,
+            },
+        )
+        .await
+        .unwrap();
     let session_id = "r-abcdef0123456789";
 
     let runner_tok = h
@@ -413,6 +436,7 @@ async fn runner_header_binding_legacy_spoof_block_and_durable_lease_survive_rest
                 },
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Runner,
             Some(task.id),
@@ -500,6 +524,7 @@ async fn runner_header_binding_legacy_spoof_block_and_durable_lease_survive_rest
                 },
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Runner,
             None,
@@ -623,6 +648,7 @@ async fn stale_fence_rejected_without_header_on_worker_gate_and_runner() {
                 },
                 fence_token: old_fence,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Worker,
             Some(task.id),
@@ -648,6 +674,7 @@ async fn stale_fence_rejected_without_header_on_worker_gate_and_runner() {
                 },
                 fence_token: old_fence,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Runner,
             Some(task.id),
@@ -785,6 +812,7 @@ async fn thread_assign_bumps_fence_withdraws_approvals_revokes_tokens_and_blocks
                 },
                 fence_token: old_child_fence,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Worker,
             Some(child_task.id),
@@ -804,6 +832,7 @@ async fn thread_assign_bumps_fence_withdraws_approvals_revokes_tokens_and_blocks
                 approver: Approver::Owner,
                 amount_cents: None,
                 task: Some(child_task.id),
+                guest_routed: false,
             },
             now,
         )
@@ -892,6 +921,7 @@ async fn disabling_agent_revokes_tokens_and_triggers_lease_revoker() {
                 lane: direct_dm_lane(RoomId::MAIN, agent_id),
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Room,
             None,
@@ -955,6 +985,10 @@ async fn thread_guest_rejected_on_main_and_direct_dms_and_no_rel_public_in() {
                     lifetime: ScopeLifetime::Ongoing,
                     parent: None,
                     task: None,
+                    group_brief: None,
+                    group_brief_version: 0,
+                    group_brief_updated_by: None,
+                    lead_agent_id: None,
                 },
                 participants: vec![Participant::Agent(
                     guest_agent.id.clone(),
@@ -969,6 +1003,10 @@ async fn thread_guest_rejected_on_main_and_direct_dms_and_no_rel_public_in() {
                     lifetime: ScopeLifetime::Direct,
                     parent: None,
                     task: None,
+                    group_brief: None,
+                    group_brief_version: 0,
+                    group_brief_updated_by: None,
+                    lead_agent_id: None,
                 },
                 participants: vec![
                     Participant::Agent(bystander_agent.id.clone(), ScopeRole::Member),
@@ -1007,6 +1045,10 @@ async fn thread_guest_rejected_on_main_and_direct_dms_and_no_rel_public_in() {
                 lifetime: ScopeLifetime::Direct,
                 parent: None,
                 task: None,
+                group_brief: None,
+                group_brief_version: 0,
+                group_brief_updated_by: None,
+                lead_agent_id: None,
             },
             participants: vec![Participant::Agent(
                 bystander_agent.id.clone(),
@@ -1212,6 +1254,7 @@ async fn space_with_only_direct_dm_cannot_be_deleted_and_lazy_dm_and_agent_dm_fa
                 lane: direct_dm_lane(dm_room, ops_id),
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Room,
             None,

@@ -984,6 +984,7 @@ mod tests {
                     lane: crate::services::agent_turns::direct_dm_lane(room, AgentId::MAIN),
                     fence_token: 1,
                     delegation: None,
+                    is_guest: false,
                 },
                 opensecond_core::execution::EndpointKind::Hut,
                 None,
@@ -1056,6 +1057,8 @@ mod tests {
             escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
             escalation_note: None,
             max_concurrent_threads: opensecond_core::agents::DEFAULT_MAX_CONCURRENT_THREADS,
+            role: None,
+            notification_mode: opensecond_core::room_notifications::NotificationMode::All,
         };
         db.agents().create(&agent, now).await.unwrap();
         let agent_page = service.page(agent_room.id).await.unwrap();

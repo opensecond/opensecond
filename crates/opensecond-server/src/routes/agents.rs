@@ -13,11 +13,11 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use opensecond_api::agents::{
-    AccountsRequest, AgentChange, AgentDmRequest, AgentDmResponse, AgentPage,
-    AgentSupervisionActionRequest, AgentSupervisionActionResponse, AgentSupervisionChange,
-    AgentsPage, AgentsQuery, Approver, ApproverChange, ApproversPage, ChannelsRequest,
-    ExemptionsPage, ExemptionsRequest, NewAgent, PoliciesRequest, ToolsRequest,
-    TrustedRequestersPage,
+    AccountsRequest, AddAgentToGroupRequest, AgentChange, AgentDmRequest, AgentDmResponse,
+    AgentInfoResponse, AgentInfoUpdateRequest, AgentPage, AgentSupervisionActionRequest,
+    AgentSupervisionActionResponse, AgentSupervisionChange, AgentsPage, AgentsQuery, Approver,
+    ApproverChange, ApproversPage, ChannelsRequest, ExemptionsPage, ExemptionsRequest, NewAgent,
+    PoliciesRequest, ToolsRequest, TrustedRequestersPage,
 };
 use opensecond_api::error::ErrorBody;
 
@@ -742,4 +742,130 @@ pub(super) async fn replace_trusted_requesters(
 ) -> Result<Json<TrustedRequestersPage>, Failure> {
     let body = signed_in_with(device, body)?;
     Ok(Json(app.agents().replace_trusted_requesters(&body).await?))
+}
+
+/// Complete Agent Info payload: live availability, counts, role/instructions, apps/tools,
+/// approvals/limits, notifications, model/compute, monthly budget limit, and groups in common.
+#[utoipa::path(
+    get,
+    path = "/api/agents/{id}/info",
+    tag = "agents",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "The agent's id")),
+    responses(
+        (status = 200, description = "Agent Info payload", body = AgentInfoResponse),
+        (status = 400, description = "Invalid agent id", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 404, description = "No such agent", body = ErrorBody),
+    )
+)]
+pub(super) async fn get_info(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    agent_info_response(app.agent_info().get_info(&id).await)
+}
+
+/// Updates Agent Info fields including role, instructions, notifications, model/compute override,
+/// monthly limit, active toggle, policies, and operational limits. Mutating `monthlyLimitCents`,
+/// `spendCap`, or `modelCompute` requires verified owner authorization (`SignedIn`).
+#[utoipa::path(
+    patch,
+    path = "/api/agents/{id}/info",
+    tag = "agents",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "The agent's id")),
+    request_body = AgentInfoUpdateRequest,
+    responses(
+        (status = 200, description = "Updated Agent Info payload", body = AgentInfoResponse),
+        (status = 400, description = "Empty patch, invalid field, disabling main, or malformed body", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 403, description = "Selected model/compute target is not authorized for the agent's Space", body = ErrorBody),
+        (status = 404, description = "No such agent or compute policy", body = ErrorBody),
+    )
+)]
+pub(super) async fn update_info(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    Path(id): Path<String>,
+    body: Result<Valid<AgentInfoUpdateRequest>, Invalid>,
+) -> Response {
+    let body = match signed_in_with(device, body) {
+        Ok(body) => body,
+        Err(error) => return error.into_response(),
+    };
+    agent_info_response(
+        app.agent_info()
+            .update_info(
+                opensecond_core::group_info::AgentInfoActor::Owner,
+                &id,
+                body,
+            )
+            .await,
+    )
+}
+
+/// Adds an agent to a group channel from Agent Info and returns the refreshed Agent Info payload.
+#[utoipa::path(
+    post,
+    path = "/api/agents/{id}/groups",
+    tag = "agents",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "The agent's id")),
+    request_body = AddAgentToGroupRequest,
+    responses(
+        (status = 200, description = "Updated Agent Info payload", body = AgentInfoResponse),
+        (status = 400, description = "Direct DM, disabled/existing member, or malformed body", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 404, description = "No such agent or room", body = ErrorBody),
+    )
+)]
+pub(super) async fn add_to_group(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    Path(id): Path<String>,
+    body: Result<Valid<AddAgentToGroupRequest>, Invalid>,
+) -> Response {
+    let body = match signed_in_with(device, body) {
+        Ok(body) => body,
+        Err(error) => return error.into_response(),
+    };
+    agent_info_response(app.agent_info().add_to_group(&id, body).await)
+}
+
+fn agent_info_response(
+    result: Result<AgentInfoResponse, crate::services::agent_info::AgentInfoError>,
+) -> Response {
+    use crate::services::agent_info::AgentInfoError;
+    match result {
+        Ok(info) => Json(info).into_response(),
+        Err(AgentInfoError::NotFound(message)) => {
+            (StatusCode::NOT_FOUND, Json(ErrorBody::new(message))).into_response()
+        }
+        Err(AgentInfoError::Refused {
+            message,
+            code: Some(code),
+        }) => (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorBody::with_code(message, code)),
+        )
+            .into_response(),
+        Err(AgentInfoError::Refused {
+            message,
+            code: None,
+        }) => (StatusCode::BAD_REQUEST, Json(ErrorBody::new(message))).into_response(),
+        Err(AgentInfoError::Forbidden { message, code }) => (
+            StatusCode::FORBIDDEN,
+            Json(ErrorBody::with_code(message, code)),
+        )
+            .into_response(),
+        Err(AgentInfoError::Database(error)) => {
+            tracing::error!(%error, "an Agent Info request failed");
+            ApiError::Internal.into_response()
+        }
+    }
 }

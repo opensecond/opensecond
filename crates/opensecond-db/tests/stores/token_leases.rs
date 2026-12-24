@@ -27,6 +27,7 @@ fn lease(
         fence_token: 1,
         issued_at_ms,
         expires_at_ms,
+        is_guest: false,
     }
 }
 

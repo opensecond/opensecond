@@ -140,6 +140,7 @@ pub(crate) async fn agents_are_made_changed_and_deleted() {
                 files: Vec::new(),
                 amount_cents: None,
                 task: None,
+                in_guest_room: false,
             },
         )
         .await
@@ -234,6 +235,7 @@ pub(crate) async fn approvers_and_trusted_requesters_are_kept() {
                 files: Vec::new(),
                 amount_cents: None,
                 task: None,
+                in_guest_room: false,
             },
         )
         .await
@@ -974,4 +976,336 @@ pub(crate) async fn agent_dm_statuses() {
             .status,
         200
     );
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end test covers all statuses and live availability transitions for Agent Info"
+)]
+#[tokio::test]
+pub(crate) async fn agent_info_read_update_and_add_to_group() {
+    use opensecond_api::agents::{AgentAvailabilityStatus, AgentInfoResponse};
+    use opensecond_api::error::ErrorBody;
+    use opensecond_api::ids::ConfiguredAgentId;
+    use opensecond_api::paths;
+    use opensecond_api::room_notifications::{NotificationMode, RoomNotificationPage};
+    use opensecond_api::scopes::ScopeView;
+    use opensecond_core::RoomId;
+
+    let app = TestApp::new().await;
+    let info_url = paths::agent_info(&ConfiguredAgentId::new("info-bot"));
+    let groups_url = paths::agent_groups(&ConfiguredAgentId::new("info-bot"));
+    let bad_url = paths::agent_info(&ConfiguredAgentId::new("INVALID_ID"));
+    let missing_url = paths::agent_info(&ConfiguredAgentId::new("missing-bot"));
+    let missing_groups = paths::agent_groups(&ConfiguredAgentId::new("missing-bot"));
+
+    // 401 without session.
+    assert_eq!(app.call(Call::get(&info_url)).await.status, 401);
+    assert_eq!(
+        app.call(Call::patch(&info_url).json(&json!({ "role": "Lead" })))
+            .await
+            .status,
+        401
+    );
+    assert_eq!(
+        app.call(Call::post(&groups_url).json(&json!({ "room": 1 })))
+            .await
+            .status,
+        401
+    );
+
+    let session = app.sign_in().await;
+
+    // 400 on invalid agent id.
+    assert_eq!(
+        app.call(Call::get(&bad_url).token(&session)).await.status,
+        400
+    );
+    // 404 on unknown agent.
+    assert_eq!(
+        app.call(Call::get(&missing_url).token(&session))
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        app.call(
+            Call::patch(&missing_url)
+                .token(&session)
+                .json(&json!({ "role": "Lead" }))
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        app.call(
+            Call::post(&missing_groups)
+                .token(&session)
+                .json(&json!({ "room": 1 }))
+        )
+        .await
+        .status,
+        404
+    );
+
+    // Create agent and group channel.
+    let created: opensecond_api::agents::AgentPage = app
+        .call(Call::post(paths::AGENTS).token(&session).json(&json!({
+            "id": "info-bot",
+            "name": "Info Bot",
+            "principal": "owner",
+            "role": "Architect",
+            "persona": "Design reliable systems."
+        })))
+        .await
+        .read_as();
+    let dm_room = created.agent.dm_room_id.unwrap();
+    let group: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "Architecture",
+            "visibility": "private",
+            "agents": [{ "agent": "main", "mode": "active" }]
+        })))
+        .await
+        .read_as();
+
+    // 400 empty PATCH, 400 disabling main, 400 Direct DM on POST /groups.
+    assert_eq!(
+        app.call(Call::patch(&info_url).token(&session).json(&json!({})))
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        app.call(
+            Call::patch(&paths::agent_info(&ConfiguredAgentId::new("main")))
+                .token(&session)
+                .json(&json!({ "active": false }))
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        app.call(
+            Call::post(&groups_url)
+                .token(&session)
+                .json(&json!({ "room": dm_room.get() }))
+        )
+        .await
+        .status,
+        400
+    );
+
+    // Initial GET /api/agents/{id}/info -> active, group is in availableGroups.
+    let info: AgentInfoResponse = app
+        .call(Call::get(&info_url).token(&session))
+        .await
+        .read_as();
+    assert_eq!(info.id.as_str(), "info-bot");
+    assert_eq!(info.role.as_deref(), Some("Architect"));
+    assert_eq!(
+        info.instructions.as_deref(),
+        Some("Design reliable systems.")
+    );
+    assert_eq!(info.availability_status, AgentAvailabilityStatus::Active);
+    assert!(info.active);
+    assert_eq!(info.groups_in_common, []);
+    assert!(
+        info.available_groups
+            .iter()
+            .any(|g| g.room.get() == group.room.get())
+    );
+
+    // Live turn transitions availabilityStatus -> busy.
+    let live_agent =
+        opensecond_server::services::live::LiveAgent::new("info-bot", Some("Info Bot".to_owned()));
+    let turn = app.state.live().begin_lane_turn(
+        RoomId::new(group.room.get()),
+        &live_agent,
+        opensecond_api::time::Timestamp::from("2026-12-24T00:00:00.000Z".to_owned()),
+        Some("Reviewing".to_owned()),
+    );
+    let busy: AgentInfoResponse = app
+        .call(Call::get(&info_url).token(&session))
+        .await
+        .read_as();
+    assert_eq!(busy.availability_status, AgentAvailabilityStatus::Busy);
+    app.state.live().end_lane_turn(
+        RoomId::new(group.room.get()),
+        "info-bot",
+        turn,
+        opensecond_api::live::TurnEndReason::Replied,
+        None,
+    );
+
+    // 403 when modelCompute references an ungranted Space target.
+    let denied = app
+        .call(Call::patch(&info_url).token(&session).json(&json!({
+            "modelCompute": {
+                "primary": {
+                    "device": "build",
+                    "instanceId": "acp-ungranted",
+                    "driver": "acp",
+                    "continuationFamily": "acp:build",
+                    "model": "acp-default"
+                }
+            }
+        })))
+        .await;
+    assert_eq!(denied.status, 403, "{}", denied.text);
+    assert_eq!(
+        denied.read_as::<ErrorBody>().code.as_deref(),
+        Some("space_compute_denied")
+    );
+
+    // PATCH updates role, instructions, notifications (syncs DM room prefs), monthly limit, active.
+    let patched: AgentInfoResponse = app
+        .call(Call::patch(&info_url).token(&session).json(&json!({
+            "role": "Staff Architect",
+            "instructions": "Keep systems minimal.",
+            "notifications": "important",
+            "monthlyLimitCents": 2500,
+            "modelCompute": null,
+            "active": false
+        })))
+        .await
+        .read_as();
+    assert_eq!(patched.role.as_deref(), Some("Staff Architect"));
+    assert_eq!(
+        patched.instructions.as_deref(),
+        Some("Keep systems minimal.")
+    );
+    assert_eq!(patched.notifications, NotificationMode::Important);
+    assert_eq!(patched.monthly_limit.limit_cents, Some(2_500));
+    assert_eq!(
+        patched.availability_status,
+        AgentAvailabilityStatus::Offline
+    );
+    assert!(!patched.active);
+
+    let dm_notif: RoomNotificationPage = app
+        .call(Call::get(&format!("/api/rooms/{}/notifications", dm_room.get())).token(&session))
+        .await
+        .read_as();
+    assert_eq!(dm_notif.effective_mode, NotificationMode::Important);
+
+    // Re-enable and add to group via POST /api/agents/{id}/groups.
+    let reenabled: AgentInfoResponse = app
+        .call(
+            Call::patch(&info_url)
+                .token(&session)
+                .json(&json!({ "active": true })),
+        )
+        .await
+        .read_as();
+    assert_eq!(
+        reenabled.availability_status,
+        AgentAvailabilityStatus::Active
+    );
+
+    let with_group: AgentInfoResponse = app
+        .call(Call::post(&groups_url).token(&session).json(&json!({
+            "room": group.room.get(),
+            "mode": "active",
+            "isLead": true,
+            "sharePastMessages": true
+        })))
+        .await
+        .read_as();
+    assert!(
+        with_group
+            .groups_in_common
+            .iter()
+            .any(|g| g.room.get() == group.room.get()
+                && g.mode == opensecond_api::scopes::AgentMode::Active
+                && g.is_lead
+                && g.share_past_messages)
+    );
+    assert!(
+        !with_group
+            .available_groups
+            .iter()
+            .any(|g| g.room.get() == group.room.get())
+    );
+
+    // Owner-only spend/compute authorization: NonOwner caller is strictly rejected (403) and
+    // leaves monthlyLimitCents / modelCompute unchanged.
+    let non_owner_limit = app
+        .state
+        .agent_info()
+        .update_info(
+            opensecond_core::group_info::AgentInfoActor::NonOwner,
+            "architect",
+            opensecond_api::agents::AgentInfoUpdateRequest {
+                monthly_limit_cents: opensecond_api::patch::Patch::Set(9_999),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        non_owner_limit,
+        opensecond_server::services::agent_info::AgentInfoError::Forbidden {
+            code: "owner_authorization_required",
+            ..
+        }
+    ));
+    let non_owner_compute = app
+        .state
+        .agent_info()
+        .update_info(
+            opensecond_core::group_info::AgentInfoActor::NonOwner,
+            "architect",
+            opensecond_api::agents::AgentInfoUpdateRequest {
+                model_compute: opensecond_api::patch::Patch::Clear,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        non_owner_compute,
+        opensecond_server::services::agent_info::AgentInfoError::Forbidden {
+            code: "owner_authorization_required",
+            ..
+        }
+    ));
+    let unchanged: AgentInfoResponse = app
+        .call(Call::get(&info_url).token(&session))
+        .await
+        .read_as();
+    assert_eq!(unchanged.monthly_limit.limit_cents, Some(2_500));
+
+    // Agent execution token cannot mutate spend/compute over HTTP either (401).
+    let agent_tok = app
+        .state
+        .execution_tokens()
+        .issue_in_memory(
+            opensecond_server::mcp::execution_tokens::ExecutionTokenRegistry::chat_identity(
+                opensecond_core::agents::AgentId::parse("architect").unwrap(),
+                opensecond_core::SpaceId::new(2),
+                RoomId::new(group.room.get()),
+                None,
+                1,
+                opensecond_core::execution::ExecutionLaneKey::Channel {
+                    scope_id: RoomId::new(group.room.get()),
+                    agent_id: opensecond_core::agents::AgentId::parse("architect").unwrap(),
+                },
+            ),
+            opensecond_core::execution::EndpointKind::Room,
+            None,
+            None,
+        )
+        .unwrap();
+    let agent_bearer = format!("Bearer {}", agent_tok.as_str());
+    let agent_http = app
+        .call(
+            Call::patch(&info_url)
+                .header("authorization", &agent_bearer)
+                .json(&json!({ "monthlyLimitCents": 1 })),
+        )
+        .await;
+    assert_eq!(agent_http.status, 401);
 }

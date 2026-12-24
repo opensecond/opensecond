@@ -881,7 +881,12 @@ impl FocusService {
     ) -> Result<Vec<ContextFrame>, PluginError> {
         // Automated wake event batches expect their prompt to start with "Event:" for clean
         // batch framing; avoid prepending conversational Focus blocks onto wake-event turns.
-        if !self.enabled() || input.prompt_preview.trim_start().starts_with("Event:") {
+        if !self.enabled()
+            || input.has_guests_in_room
+            || input.readable_scope.is_denied()
+            || input.readable_scope.is_guest()
+            || input.prompt_preview.trim_start().starts_with("Event:")
+        {
             return Ok(Vec::new());
         }
 

@@ -97,6 +97,7 @@ async fn call_room_mcp_as(
                 },
                 fence_token,
                 delegation: None,
+                is_guest: false,
             },
             opensecond_core::execution::EndpointKind::Room,
             None,
@@ -362,6 +363,8 @@ async fn member_scoped_room_send_enforces_membership_external_block_guest_and_ra
                 mode: AgentMode::Mention,
                 lane_policy: LanePolicy::PerChannel,
                 role: ScopeRole::Member,
+                share_past_messages: true,
+                history_cutoff_message_id: None,
                 added_by: Some("owner".to_owned()),
                 added_at: now,
             },
@@ -422,6 +425,8 @@ async fn member_scoped_room_send_enforces_membership_external_block_guest_and_ra
                 mode: AgentMode::Mention,
                 lane_policy: LanePolicy::PerChannel,
                 role: ScopeRole::ThreadGuest,
+                share_past_messages: false,
+                history_cutoff_message_id: None,
                 added_by: Some("owner".to_owned()),
                 added_at: now,
             },
@@ -645,6 +650,22 @@ async fn delegation_posts_one_quiet_handoff_line_and_origin_room_plus_space_defa
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     let general = db.rooms().create("general", now).await.unwrap();
+    db.scopes()
+        .put_agent(
+            general.id,
+            &RosterEntry {
+                agent: spec_id.clone(),
+                mode: AgentMode::Active,
+                lane_policy: LanePolicy::PerChannel,
+                role: ScopeRole::Member,
+                share_past_messages: true,
+                history_cutoff_message_id: None,
+                added_by: None,
+                added_at: now,
+            },
+        )
+        .await
+        .unwrap();
     db.settings()
         .set(
             &opensecond_db::room_target_key(general.id),

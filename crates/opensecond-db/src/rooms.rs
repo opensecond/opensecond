@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use jiff::Timestamp;
+use opensecond_core::agents::AgentId;
 use opensecond_core::room::Room;
 use opensecond_core::scope::ScopeLifetime;
 use opensecond_core::task::{ProjectId, TaskId};
@@ -524,6 +525,64 @@ impl RoomStore {
         .await?;
         txn.commit().await?;
         Ok(from_row(inserted)?)
+    }
+
+    /// Sets or clears a room's editable `group_brief`, incrementing `group_brief_version` and
+    /// recording `updated_by`.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::NotFound`] or [`RoomStoreError::Db`].
+    pub async fn set_group_brief(
+        &self,
+        id: RoomId,
+        brief: Option<&str>,
+        updated_by: Option<&str>,
+    ) -> Result<Room, RoomStoreError> {
+        let Some(row) = room::Entity::find_by_id(id.get()).one(&self.conn).await? else {
+            return Err(RoomStoreError::NotFound(id));
+        };
+        let next_version = row.group_brief_version.saturating_add(1);
+        let mut active = row.into_active_model();
+        active.group_brief = Set(brief.map(str::to_owned));
+        active.group_brief_version = Set(next_version);
+        active.group_brief_updated_by = Set(updated_by.map(str::to_owned));
+        Ok(from_row(active.update(&self.conn).await?)?)
+    }
+
+    /// Sets or clears a room's designated `lead_agent_id` (separate from per-member mode).
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::NotFound`] or [`RoomStoreError::Db`].
+    pub async fn set_lead_agent(
+        &self,
+        id: RoomId,
+        lead: Option<&AgentId>,
+    ) -> Result<Room, RoomStoreError> {
+        let Some(row) = room::Entity::find_by_id(id.get()).one(&self.conn).await? else {
+            return Err(RoomStoreError::NotFound(id));
+        };
+        let mut active = row.into_active_model();
+        active.lead_agent_id = Set(lead.map(|id| id.as_str().to_owned()));
+        Ok(from_row(active.update(&self.conn).await?)?)
+    }
+
+    /// Counts non-archived bounded child Threads directly nested under `parent`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn count_bounded_children(&self, parent: RoomId) -> Result<u32, DbError> {
+        use sea_orm::PaginatorTrait as _;
+
+        let count = room::Entity::find()
+            .filter(room::Column::Parent.eq(parent.get()))
+            .filter(room::Column::Kind.eq(ScopeLifetime::Bounded.as_str()))
+            .filter(room::Column::ArchivedAt.is_null())
+            .count(&self.conn)
+            .await?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
 
     /// Returns the owning Space id for `id`, when that room exists.
@@ -1054,6 +1113,13 @@ pub(crate) fn from_row(row: room::Model) -> Result<Room, DbError> {
         task: row.task.map(TaskId::new),
         anchor: row.anchor.map(MessageId::new),
         archived_at: row.archived_at.map(instant).transpose()?,
+        group_brief: row.group_brief,
+        group_brief_version: row.group_brief_version,
+        group_brief_updated_by: row.group_brief_updated_by,
+        lead_agent_id: row
+            .lead_agent_id
+            .as_deref()
+            .and_then(|s| AgentId::parse(s).ok()),
     })
 }
 

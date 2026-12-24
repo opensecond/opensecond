@@ -118,9 +118,13 @@ pub(super) async fn mcp_room(
         Ok(body) => body,
         Err(rejection) => return too_big(&rejection),
     };
-    let identity = registered.grant.identity;
+    let mut identity = registered.grant.identity;
     let room = identity.scope_id;
-    let is_guest = identity.delegation.as_ref().is_some_and(|d| d.is_guest);
+    let is_guest = match verify_mcp_membership(&app, &identity).await {
+        Ok(guest) => guest,
+        Err(resp) => return *resp,
+    };
+    identity.is_guest |= is_guest;
     // A family member's room gets their short list; when it can't be told whose room it is,
     // the short list too.
     let family = match app.family() {
@@ -361,8 +365,12 @@ pub(super) async fn mcp_runner(
             {
                 return gate_error_response(&error);
             }
-            let id = registered.grant.identity;
-            let is_guest = id.delegation.as_ref().is_some_and(|d| d.is_guest);
+            let mut id = registered.grant.identity;
+            let is_guest = match verify_mcp_membership(&app, &id).await {
+                Ok(guest) => guest,
+                Err(resp) => return *resp,
+            };
+            id.is_guest |= is_guest;
             let thread = id.thread_id.or(req_thread);
             let session = id.session_id.clone().or(req_session);
             (id.scope_id, Some(id), thread, session, is_guest)
@@ -464,10 +472,14 @@ pub(super) async fn mcp_hut(
         Ok(body) => body,
         Err(rejection) => return too_big(&rejection),
     };
-    let identity = registered.grant.identity;
+    let mut identity = registered.grant.identity;
     let room = identity.scope_id;
     let machine = registered.machine.unwrap_or_default();
-    let is_guest = identity.delegation.as_ref().is_some_and(|d| d.is_guest);
+    let is_guest = match verify_mcp_membership(&app, &identity).await {
+        Ok(guest) => guest,
+        Err(resp) => return *resp,
+    };
+    identity.is_guest |= is_guest;
     let task = match registered.task_id {
         Some(t) => Some(t),
         None => match app.rooms().store().get(room).await {
@@ -523,6 +535,58 @@ pub(super) async fn mcp_hut(
         return reply_flat(&body, &tools, &ctx).await;
     }
     reply(&body, &tools, &ctx).await
+}
+
+/// Verifies live room membership and guest confinement on every MCP endpoint (`mcp_room`,
+/// `mcp_hut`, `mcp_runner`). Fails closed with `403 membership_revoked` whenever a removed or
+/// non-member actor presents a still-cached token, and treats `is_guest` monotonically.
+async fn verify_mcp_membership(
+    app: &AppState,
+    identity: &opensecond_core::execution::ExecutionIdentity,
+) -> Result<bool, Box<Response>> {
+    use opensecond_core::memory::recall::ActorRoomMembership;
+
+    let scopes = app.agent_turns().scopes();
+    let membership = match scopes
+        .actor_room_membership(identity.scope_id, &identity.actor_agent_id)
+        .await
+    {
+        Ok(m) => m,
+        Err(error) => {
+            tracing::error!(
+                room = %identity.scope_id,
+                agent = %identity.actor_agent_id,
+                %error,
+                "could not verify MCP room membership"
+            );
+            return Err(Box::new(
+                (
+                    StatusCode::FORBIDDEN,
+                    Json(ErrorBody::with_code(
+                        "membership verification failed",
+                        "membership_revoked",
+                    )),
+                )
+                    .into_response(),
+            ));
+        }
+    };
+    match membership {
+        ActorRoomMembership::Guest { .. } => Ok(true),
+        ActorRoomMembership::Member { .. } | ActorRoomMembership::OwnerSpace { .. } => {
+            Ok(identity.is_guest())
+        }
+        ActorRoomMembership::NotMember => Err(Box::new(
+            (
+                StatusCode::FORBIDDEN,
+                Json(ErrorBody::with_code(
+                    "membership revoked for this room",
+                    "membership_revoked",
+                )),
+            )
+                .into_response(),
+        )),
+    }
 }
 
 /// 401 `unknown caller`: no token, or not one the server issued.

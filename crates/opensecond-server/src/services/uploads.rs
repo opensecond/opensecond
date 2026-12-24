@@ -128,6 +128,12 @@ impl UploadService {
         }
     }
 
+    /// Underlying file metadata store.
+    #[must_use]
+    pub(crate) fn store(&self) -> &FileStore {
+        &self.inner.files
+    }
+
     /// The uploads folder beside the database file at `database`, as an absolute path (a
     /// file's `path` is compared against it).
     #[must_use]

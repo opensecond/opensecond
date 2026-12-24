@@ -29,6 +29,29 @@ impl ClaudeAssistant {
             .retain(|lane, _| lane.room() != Some(room));
     }
 
+    /// Closes any open in-memory CLI session belonging to `(room, agent)` and clears persisted
+    /// lane session keys when `agent` is removed from `room`.
+    pub fn reset_agent_lane_session(&self, room: RoomId, agent: &opensecond_core::agents::AgentId) {
+        self.state()
+            .open
+            .retain(|lane, _| !(lane.room() == Some(room) && lane.agent() == agent));
+        let channel_key = super::types::lane_kept_key(&ExecutionLaneKey::Channel {
+            scope_id: room,
+            agent_id: agent.clone(),
+        });
+        let thread_key = super::types::lane_kept_key(&ExecutionLaneKey::ThreadWork {
+            thread_id: room,
+            agent_id: agent.clone(),
+        });
+        let settings = self.settings.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                drop(settings.remove(&channel_key).await);
+                drop(settings.remove(&thread_key).await);
+            });
+        }
+    }
+
     pub(super) fn with_pool<R>(&self, f: impl FnOnce(&AccountPool) -> R) -> R {
         let cb = if let Some(pools) = self.pools.get() {
             match pools
@@ -109,11 +132,13 @@ impl ClaudeAssistant {
     pub(super) async fn lane_agent(
         &self,
         agent: &opensecond_core::agents::AgentId,
+        room: RoomId,
+        is_guest: bool,
     ) -> Result<agent_room::AgentLaunchSpec, DbError> {
         match &self.agents {
             Some(agents) => {
                 agents
-                    .for_agent(agent, opensecond_api::mcp::SERVER_NAME)
+                    .for_agent(agent, room, is_guest, opensecond_api::mcp::SERVER_NAME)
                     .await
             }
             None => Ok(agent_room::AgentLaunchSpec::Main),

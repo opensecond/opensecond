@@ -387,6 +387,12 @@ impl BriefingsService {
         &self,
         input: &TurnContextInput,
     ) -> Result<Vec<ContextFrame>, PluginError> {
+        if input.has_guests_in_room
+            || input.readable_scope.is_denied()
+            || input.readable_scope.is_guest()
+        {
+            return Ok(Vec::new());
+        }
         let Some(store) = self.inner.persistence.get() else {
             return Ok(Vec::new());
         };

@@ -335,7 +335,12 @@ impl AgentTurns {
         room_name: &str,
     ) -> Result<Option<String>, AgentTurnError> {
         let snapshot = self.inner.scopes.snapshot().await?;
-        let is_ongoing_channel = snapshot.metas.get(&room).is_some_and(ScopeMeta::is_ongoing);
+        let meta = snapshot.metas.get(&room);
+        let is_ongoing_channel = meta.is_some_and(ScopeMeta::is_ongoing);
+        let group_brief = meta.and_then(|m| m.group_brief.clone());
+        let group_brief_version = meta.map_or(0, |m| m.group_brief_version);
+        let group_brief_updated_by = meta.and_then(|m| m.group_brief_updated_by.clone());
+        let lead_agent_id = meta.and_then(|m| m.lead_agent_id.as_ref());
         let mut seen = BTreeSet::new();
         let mut members = Vec::new();
         for entry in snapshot.roster(room) {
@@ -348,10 +353,12 @@ impl AgentTurns {
                 None if entry.agent == AgentId::MAIN => DEFAULT_NAME.to_owned(),
                 None => continue,
             };
+            let is_lead = lead_agent_id == Some(&entry.agent);
             members.push(ChannelMember {
                 id: entry.agent,
                 name,
                 mode: entry.mode,
+                is_lead,
             });
         }
         Ok(turn_taking::format_channel_context(&ChannelContext {
@@ -359,6 +366,9 @@ impl AgentTurns {
             is_ongoing_channel,
             self_agent: self_agent.clone(),
             members,
+            group_brief,
+            group_brief_version,
+            group_brief_updated_by,
         }))
     }
 
@@ -572,6 +582,42 @@ impl AgentTurns {
         .await
     }
 
+    /// Sets `agent`'s read cursor in `room` to `cutoff` (when provided) so earlier messages are
+    /// treated as already passed.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentTurnError`].
+    pub async fn joined_at_cutoff(
+        &self,
+        room: RoomId,
+        agent: &AgentId,
+        cutoff: Option<MessageId>,
+    ) -> Result<(), AgentTurnError> {
+        let Some(cutoff_id) = cutoff else {
+            return Ok(());
+        };
+        let t_agent = agent_id(agent)?;
+        let t_msg = turns::MessageId::new(id_of(cutoff_id));
+        {
+            let mut state = self.restored().await?;
+            state.router.mark_seen(&scope_id(room)?, &t_agent, t_msg);
+        }
+        self.keep_cursor(room, &t_agent, t_msg).await
+    }
+
+    /// Clears `agent`'s persisted read cursor in `room` and invalidates cached router state so
+    /// newly shared past messages are visible on the next turn.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentTurnError`].
+    pub async fn reset_cursor(&self, room: RoomId, agent: &AgentId) -> Result<(), AgentTurnError> {
+        self.inner.scopes.store().clear_cursor(room, agent).await?;
+        self.forget_room(room).await;
+        Ok(())
+    }
+
     /// The hop a reply to `trigger` carries: one more than the trigger's.
     ///
     /// # Errors
@@ -670,12 +716,19 @@ impl AgentTurns {
                 ScopeRole::Member => {
                     roster.add_member(agent_id(&entry.agent)?, mode_of(entry.mode), policy);
                 }
+                ScopeRole::ChannelGuest => {
+                    roster.add_member(
+                        agent_id(&entry.agent)?,
+                        mode_of(entry.mode),
+                        turns::LanePolicy::PerChannel,
+                    );
+                }
                 ScopeRole::ThreadGuest => {
                     drop(roster.add_guest(agent_id(&entry.agent)?));
                 }
             }
         }
-        let has_guests = entries.iter().any(|e| e.role == ScopeRole::ThreadGuest)
+        let has_guests = entries.iter().any(|e| e.role.is_guest())
             || snapshot
                 .external_of(room)
                 .any(|c| c.role == ScopeRole::ThreadGuest);
@@ -714,7 +767,7 @@ impl AgentTurns {
     /// session across Channels runs `per_agent` wherever the router allows it, except bounded-Thread
     /// guests which are always confined `per_channel`.
     async fn lane_policy(&self, entry: &RosterEntry) -> Result<turns::LanePolicy, DbError> {
-        if entry.role == ScopeRole::ThreadGuest {
+        if entry.role.is_guest() {
             return Ok(turns::LanePolicy::PerChannel);
         }
         let scope = self
@@ -795,7 +848,7 @@ impl AgentTurns {
             let is_already_guest = request
                 .entries
                 .iter()
-                .any(|e| e.agent == agent && e.role == ScopeRole::ThreadGuest);
+                .any(|e| e.agent == agent && e.role.is_guest());
             let resolution = opensecond_core::room_post::resolve_mention_target(
                 &opensecond_core::room_post::MentionResolutionInput {
                     mentioned_agent_id: agent.clone(),
@@ -822,11 +875,24 @@ impl AgentTurns {
                     } else {
                         ScopeRole::Member
                     };
+                    let history_cutoff_message_id = if role.is_guest() {
+                        self.inner
+                            .messages
+                            .latest_id_in(room)
+                            .await
+                            .ok()
+                            .flatten()
+                            .or(Some(trigger.id))
+                    } else {
+                        None
+                    };
                     let entry = RosterEntry {
                         agent,
                         mode: AgentMode::Mention,
                         lane_policy: LanePolicy::PerChannel,
                         role,
+                        share_past_messages: !role.is_guest(),
+                        history_cutoff_message_id,
                         added_by: Some(OWNER_PERSON.to_owned()),
                         added_at: self.inner.clock.now(),
                     };
@@ -907,11 +973,13 @@ impl AgentTurns {
                 // The room's own pipeline runs it; the router's lane ends with it
                 // (`finish_own`).
                 turns::Decision::Start { agent, slice, .. } if *agent == own => {
-                    let messages: Vec<Message> = slice
+                    let raw_messages: Vec<Message> = slice
                         .messages
                         .iter()
                         .filter_map(|m| request.messages.get(&message_id(*m)).cloned())
                         .collect();
+                    let messages =
+                        filter_slice_for_entry(&raw_messages, &request.entries, &request.own);
                     routed.own_answers = true;
                     routed.own_slice = Some(OwnSlice {
                         slice: messages,
@@ -928,11 +996,12 @@ impl AgentTurns {
                     let Ok(id) = AgentId::parse(agent.as_str()) else {
                         continue;
                     };
-                    let messages: Vec<Message> = slice
+                    let raw_messages: Vec<Message> = slice
                         .messages
                         .iter()
                         .filter_map(|m| request.messages.get(&message_id(*m)).cloned())
                         .collect();
+                    let messages = filter_slice_for_entry(&raw_messages, &request.entries, &id);
                     routed.starts.push(LaneStart {
                         room,
                         lane: session_lane(lane, &id),
@@ -962,6 +1031,25 @@ impl AgentTurns {
         }
         Ok((routed, added_same_space))
     }
+}
+
+fn filter_slice_for_entry(
+    messages: &[Message],
+    entries: &[RosterEntry],
+    agent: &AgentId,
+) -> Vec<Message> {
+    let Some(entry) = entries.iter().find(|e| e.agent == *agent) else {
+        return messages.to_vec();
+    };
+    opensecond_core::group_info::filter_visible_history(
+        messages,
+        entry.share_past_messages,
+        entry.history_cutoff_message_id,
+        entry.added_at,
+    )
+    .into_iter()
+    .cloned()
+    .collect()
 }
 
 fn id_of(id: MessageId) -> u64 {
@@ -1183,6 +1271,8 @@ mod tests {
             escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
             escalation_note: None,
             max_concurrent_threads: opensecond_core::agents::DEFAULT_MAX_CONCURRENT_THREADS,
+            role: None,
+            notification_mode: opensecond_core::room_notifications::NotificationMode::All,
         }
     }
 
@@ -1752,6 +1842,10 @@ mod tests {
                 lifetime: ScopeLifetime::Ongoing,
                 parent: None,
                 task: None,
+                group_brief: None,
+                group_brief_version: 0,
+                group_brief_updated_by: None,
+                lead_agent_id: None,
             },
         };
 

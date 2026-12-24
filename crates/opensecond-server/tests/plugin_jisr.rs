@@ -438,6 +438,12 @@ async fn all_ten_builtin_plugins_register_and_jisr_defaults_fail_open() {
         active_task_id: None,
         project: None,
         remaining_token_budget: 500,
+        actor_agent_id: None,
+        readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+            space: opensecond_core::SpaceId::PERSONAL,
+            room_cutoff: None,
+        },
+        has_guests_in_room: false,
     };
     let t0 = Instant::now();
     let frames = h.state.plugins().hooks().before_turn_context(&input).await;
@@ -634,6 +640,12 @@ async fn jisr_github_webhook_hmac_verification_dedupe_and_sse() {
             active_task_id: None,
             project: None,
             remaining_token_budget: 400,
+            actor_agent_id: None,
+            readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+            has_guests_in_room: false,
         })
         .await;
     assert!(
@@ -852,6 +864,7 @@ async fn jisr_mcp_tools_status_recent_and_sync() {
                 ),
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             opensecond_core::execution::EndpointKind::Room,
             None,

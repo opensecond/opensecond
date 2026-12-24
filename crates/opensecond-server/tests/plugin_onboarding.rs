@@ -195,6 +195,7 @@ impl TestHarness {
                     ),
                     fence_token: 1,
                     delegation: None,
+                    is_guest: false,
                 },
                 opensecond_core::execution::EndpointKind::Room,
                 None,
@@ -651,6 +652,12 @@ async fn first_task_attaches_one_shot_how_tasks_work_and_hook_drops_to_zero_when
         active_task_id: None,
         project: None,
         remaining_token_budget: 256,
+        actor_agent_id: None,
+        readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+            space: opensecond_core::SpaceId::PERSONAL,
+            room_cutoff: None,
+        },
+        has_guests_in_room: false,
     };
     assert_eq!(
         h.state
@@ -932,6 +939,12 @@ async fn disabling_onboarding_plugin_omits_routes_hooks_and_tools() {
         active_task_id: None,
         project: None,
         remaining_token_budget: 256,
+        actor_agent_id: None,
+        readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+            space: opensecond_core::SpaceId::PERSONAL,
+            room_cutoff: None,
+        },
+        has_guests_in_room: false,
     };
     assert_eq!(
         h.state

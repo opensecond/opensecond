@@ -72,6 +72,7 @@ mod calendar_routes;
 mod calls_routes;
 mod compute;
 mod follow_wakes;
+mod guest_isolation;
 mod health_data_routes;
 mod jobs;
 mod mac_routes;

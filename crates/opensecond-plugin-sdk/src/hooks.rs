@@ -29,6 +29,13 @@ pub struct TurnContextInput {
     pub project: Option<ProjectId>,
     /// Remaining prompt token budget reserved for plugin context frames.
     pub remaining_token_budget: u32,
+    /// Agent principal executing this turn, when known.
+    pub actor_agent_id: Option<opensecond_core::agents::AgentId>,
+    /// Mandatory fail-closed readable scope computed by `compute_readable_scope`.
+    pub readable_scope: opensecond_core::memory::recall::ReadableScope,
+    /// `true` when the room currently contains any cross-Space or bounded-thread Guest (strips
+    /// private owner/host-Space context from host-agent turns inside that room too).
+    pub has_guests_in_room: bool,
 }
 
 /// Prompt context contribution returned by a `before_turn_context` hook.
@@ -81,6 +88,9 @@ pub struct TurnCompletedEvent {
     pub completed_at: Timestamp,
     /// What the turn cost in tokens, when the engine reported it.
     pub usage: Option<opensecond_core::room_context::TurnUsage>,
+    /// `true` when the turn was executed by a cross-Space or bounded-thread Guest (must never
+    /// ingest into host-Space memory or cognition).
+    pub author_is_guest: bool,
 }
 
 /// Task lifecycle mutation kind dispatched strictly after database commit.

@@ -120,6 +120,42 @@ impl Guard {
         )
     }
 
+    async fn task_in_guest_room(&self, task: TaskId, agent: &Agent) -> bool {
+        if agent.id.is_main() {
+            return false;
+        }
+        let Ok(Some(room)) = self.inner.rooms.of_task(task).await else {
+            return false;
+        };
+        let mut cursor = Some(room.id);
+        for _ in 0..16 {
+            let Some(rid) = cursor else {
+                break;
+            };
+            if let Ok(Some(meta)) = self.inner.scopes.meta(rid).await
+                && meta.space != agent.home_space
+            {
+                return true;
+            }
+            if let Ok(roster) = self.inner.scopes.roster(rid).await
+                && roster
+                    .iter()
+                    .any(|e| e.agent == agent.id && e.role.is_guest())
+            {
+                return true;
+            }
+            cursor = self
+                .inner
+                .rooms
+                .get(rid)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|r| r.parent);
+        }
+        false
+    }
+
     /// A final step of `task` about to be clicked (`what` on `page`, `composed` the words
     /// written for it), as its agent's policy decides it.
     ///
@@ -167,6 +203,7 @@ impl Guard {
                 )));
             }
         }
+        let in_guest_room = self.task_in_guest_room(task, &agent).await;
         let ask = StepAsk {
             kind,
             target: target.to_owned(),
@@ -175,6 +212,7 @@ impl Guard {
             files: Vec::new(),
             amount_cents: None,
             task: Some(task),
+            in_guest_room,
         };
         self.decide(task, &agent, hook, &ask).await
     }
@@ -293,6 +331,7 @@ impl Guard {
         }
         let (kind, target) = outward_target_from(&steps, cwd);
         let summary = plain_summary(kind, &target, cwd, description);
+        let in_guest_room = self.task_in_guest_room(task, &agent).await;
         let ask = StepAsk {
             kind,
             target,
@@ -301,6 +340,7 @@ impl Guard {
             files: Vec::new(),
             amount_cents: None,
             task: Some(task),
+            in_guest_room,
         };
         self.decide(task, &agent, hook, &ask).await
     }

@@ -550,6 +550,10 @@ impl AgentService {
             agent.principal_kind = wire::principal_kind_from_api(kind);
         }
         patch(&mut agent.persona, &change.persona, Clone::clone);
+        patch(&mut agent.role, &change.role, Clone::clone);
+        if let Some(mode) = &change.notification_mode {
+            agent.notification_mode = crate::services::room_notifications::mode_from_api(mode);
+        }
         patch(&mut agent.project, &change.project, |project| {
             ProjectId::new(project.get())
         });

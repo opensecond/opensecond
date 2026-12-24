@@ -7,7 +7,7 @@ use garde::Validate;
 use opensecond_core::RoomId;
 use opensecond_core::memory::facts::{CATEGORIES, origin};
 use opensecond_core::memory::learning::{TRIAL_DAYS, TrialJudge};
-use opensecond_core::memory::recall::{Filter, LIMITS, read_bound, render};
+use opensecond_core::memory::recall::{Filter, LIMITS, ReadableScope, read_bound, render};
 use opensecond_core::memory::{iso, wire};
 use opensecond_plugin_sdk::{
     NoPluginArgs, PluginError, PluginTool, PluginToolContext, PluginToolOutput,
@@ -94,27 +94,45 @@ pub(crate) fn register(
     registry.register(&[ToolScope::Room], LessonDropTool(Arc::clone(runtime)))?;
     registry.register(&[ToolScope::Room], TrialDropTool(Arc::clone(runtime)))?;
 
-    registry.register(MEMORY_TOOL_SCOPES, MemorySummaryTool(service.clone()))?;
     registry.register(
         MEMORY_TOOL_SCOPES,
-        MemoryProfilePreviewTool(service.clone()),
-    )?;
-    registry.register(MEMORY_TOOL_SCOPES, MemoryRecallSearchTool(service.clone()))?;
-    registry.register(
-        MEMORY_TOOL_SCOPES,
-        MemoryGroundingReceiptsTool(service.clone()),
+        MemorySummaryTool(service.clone(), Arc::clone(runtime)),
     )?;
     registry.register(
         MEMORY_TOOL_SCOPES,
-        MemoryRevisionHistoryTool(service.clone()),
+        MemoryProfilePreviewTool(service.clone(), Arc::clone(runtime)),
     )?;
-    registry.register(MEMORY_TOOL_SCOPES, MemoryConceptGraphTool(service.clone()))?;
-    registry.register(MEMORY_TOOL_SCOPES, MemoryDecayingTool(service.clone()))?;
-    registry.register(&[ToolScope::Room], MemoryCueActionTool(service.clone()))?;
-    registry.register(&[ToolScope::Room], MemoryConfigureTool(service.clone()))?;
+    registry.register(
+        MEMORY_TOOL_SCOPES,
+        MemoryRecallSearchTool(service.clone(), Arc::clone(runtime)),
+    )?;
+    registry.register(
+        MEMORY_TOOL_SCOPES,
+        MemoryGroundingReceiptsTool(service.clone(), Arc::clone(runtime)),
+    )?;
+    registry.register(
+        MEMORY_TOOL_SCOPES,
+        MemoryRevisionHistoryTool(service.clone(), Arc::clone(runtime)),
+    )?;
+    registry.register(
+        MEMORY_TOOL_SCOPES,
+        MemoryConceptGraphTool(service.clone(), Arc::clone(runtime)),
+    )?;
+    registry.register(
+        MEMORY_TOOL_SCOPES,
+        MemoryDecayingTool(service.clone(), Arc::clone(runtime)),
+    )?;
     registry.register(
         &[ToolScope::Room],
-        MemoryRetentionReviewTool(service.clone()),
+        MemoryCueActionTool(service.clone(), Arc::clone(runtime)),
+    )?;
+    registry.register(
+        &[ToolScope::Room],
+        MemoryConfigureTool(service.clone(), Arc::clone(runtime)),
+    )?;
+    registry.register(
+        &[ToolScope::Room],
+        MemoryRetentionReviewTool(service.clone(), Arc::clone(runtime)),
     )?;
     Ok(())
 }
@@ -123,6 +141,38 @@ fn require_runtime(runtime: &OnceLock<MemoryRuntime>) -> Result<&MemoryRuntime, 
     runtime
         .get()
         .ok_or_else(|| PluginError::ToolFailed("memory runtime not bound".to_owned()))
+}
+
+async fn readable_scope_for(
+    runtime: &OnceLock<MemoryRuntime>,
+    ctx: &PluginToolContext,
+) -> Result<ReadableScope, PluginError> {
+    let rt = require_runtime(runtime)?;
+    let scope = rt
+        .tool_host
+        .readable_scope(ctx.room, ctx.actor_agent_id.as_ref())
+        .await;
+    if scope.is_denied() {
+        return Err(PluginError::ToolRefused(
+            "membership revoked or access denied for this room".to_owned(),
+        ));
+    }
+    Ok(scope)
+}
+
+async fn require_non_guest_space(
+    runtime: &OnceLock<MemoryRuntime>,
+    ctx: &PluginToolContext,
+) -> Result<opensecond_core::SpaceId, PluginError> {
+    match readable_scope_for(runtime, ctx).await? {
+        ReadableScope::Space { space, .. } => Ok(space),
+        ReadableScope::GuestRoom { .. } => Err(PluginError::ToolRefused(
+            "cross-space guests cannot access or modify host-Space memory".to_owned(),
+        )),
+        ReadableScope::Denied => Err(PluginError::ToolRefused(
+            "membership revoked or access denied for this room".to_owned(),
+        )),
+    }
 }
 
 fn fact_error(error: FactError) -> PluginError {
@@ -186,17 +236,35 @@ impl PluginTool for FactsTool {
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let rt = require_runtime(&self.0)?;
-            let space = rt.tool_host.room_space(ctx.room).await;
-            let facts = rt
-                .facts
-                .facts_in_space(args.category.as_deref(), Some(space))
-                .await
-                .map_err(fact_error)?;
-            let facts: Vec<_> = facts
-                .into_iter()
-                .map(|fact| rt.facts.enrich_fact(fact))
-                .collect();
-            PluginToolOutput::json(&facts)
+            match readable_scope_for(&self.0, ctx).await? {
+                ReadableScope::GuestRoom { agent_id, .. } => {
+                    let facts = rt
+                        .facts
+                        .facts(Some(&agent_id.facts_category()))
+                        .await
+                        .map_err(fact_error)?;
+                    let facts: Vec<_> = facts
+                        .into_iter()
+                        .map(|fact| rt.facts.enrich_fact(fact))
+                        .collect();
+                    PluginToolOutput::json(&facts)
+                }
+                ReadableScope::Space { space, .. } => {
+                    let facts = rt
+                        .facts
+                        .facts_in_space(args.category.as_deref(), Some(space))
+                        .await
+                        .map_err(fact_error)?;
+                    let facts: Vec<_> = facts
+                        .into_iter()
+                        .map(|fact| rt.facts.enrich_fact(fact))
+                        .collect();
+                    PluginToolOutput::json(&facts)
+                }
+                ReadableScope::Denied => Err(PluginError::ToolRefused(
+                    "membership revoked or access denied for this room".to_owned(),
+                )),
+            }
         })
     }
 }
@@ -257,7 +325,7 @@ impl PluginTool for FactSetTool {
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let rt = require_runtime(&self.0)?;
-            let room_space = rt.tool_host.room_space(ctx.room).await;
+            let room_space = require_non_guest_space(&self.0, ctx).await?;
             if let Some(existing_id) = args.id.as_deref().filter(|id| !id.is_empty()) {
                 let visible = rt
                     .facts
@@ -366,6 +434,7 @@ impl PluginTool for FactConfirmTool {
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let rt = require_runtime(&self.0)?;
+            let space = require_non_guest_space(&self.0, ctx).await?;
             let by_owner = ctx.worker.is_none()
                 && rt
                     .tool_host
@@ -378,7 +447,6 @@ impl PluginTool for FactConfirmTool {
                         .to_owned(),
                 ));
             }
-            let space = rt.tool_host.room_space(ctx.room).await;
             let visible = rt
                 .facts
                 .facts_in_space(None, Some(space))
@@ -414,7 +482,7 @@ impl PluginTool for FactDropTool {
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let rt = require_runtime(&self.0)?;
-            let space = rt.tool_host.room_space(ctx.room).await;
+            let space = require_non_guest_space(&self.0, ctx).await?;
             let visible = rt
                 .facts
                 .facts_in_space(None, Some(space))
@@ -477,11 +545,12 @@ impl PluginTool for PersonSetTool {
 
     fn call<'a>(
         &'a self,
-        _ctx: &'a PluginToolContext,
+        ctx: &'a PluginToolContext,
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let rt = require_runtime(&self.0)?;
+            let _space = require_non_guest_space(&self.0, ctx).await?;
             let id = rt
                 .facts
                 .set_person(SetPerson {
@@ -554,19 +623,22 @@ impl PluginTool for RecallTool {
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let rt = require_runtime(&self.0)?;
-            let space = rt.tool_host.room_space(ctx.room).await;
-            let filter = Filter {
+            let scope = readable_scope_for(&self.0, ctx).await?;
+            let base = Filter {
                 source: args.source.map(|kind| kind.as_str().to_owned()),
                 since: args.since.as_deref().and_then(read_bound),
                 until: args.until.as_deref().and_then(read_bound),
                 without_notes: false,
                 room: args.room.map(RoomId::new),
-                space: Some(space),
+                space: None,
                 exclude_sensitive_facts: false,
+                after_chat_message_id: None,
+                at_or_after_chat_ts: None,
+                allowed_fact_category: None,
             };
             let found = rt
                 .recall
-                .search(&args.q, args.limit, &filter)
+                .search(&args.q, args.limit, &base, &scope)
                 .await
                 .map_err(|err| PluginError::ToolFailed(err.to_string()))?;
             Ok(PluginToolOutput::text(render(&found)))
@@ -616,11 +688,12 @@ impl PluginTool for CorrectionLogTool {
 
     fn call<'a>(
         &'a self,
-        _ctx: &'a PluginToolContext,
+        ctx: &'a PluginToolContext,
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let rt = require_runtime(&self.0)?;
+            let _space = require_non_guest_space(&self.0, ctx).await?;
             let with_lesson = args
                 .lesson
                 .as_deref()
@@ -687,11 +760,12 @@ impl PluginTool for CorrectionsTool {
 
     fn call<'a>(
         &'a self,
-        _ctx: &'a PluginToolContext,
+        ctx: &'a PluginToolContext,
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let rt = require_runtime(&self.0)?;
+            let _space = require_non_guest_space(&self.0, ctx).await?;
             let corrections = rt
                 .learning
                 .corrections(args.days)
@@ -771,6 +845,7 @@ impl PluginTool for LessonSetTool {
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let rt = require_runtime(&self.0)?;
+            let _space = require_non_guest_space(&self.0, ctx).await?;
             if rt
                 .tool_host
                 .turn_start(ctx.room)
@@ -825,11 +900,12 @@ impl PluginTool for CorrectionTriageTool {
 
     fn call<'a>(
         &'a self,
-        _ctx: &'a PluginToolContext,
+        ctx: &'a PluginToolContext,
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let rt = require_runtime(&self.0)?;
+            let _space = require_non_guest_space(&self.0, ctx).await?;
             let reviewed = rt
                 .learning
                 .triage(
@@ -873,11 +949,12 @@ impl PluginTool for LessonDropTool {
 
     fn call<'a>(
         &'a self,
-        _ctx: &'a PluginToolContext,
+        ctx: &'a PluginToolContext,
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let rt = require_runtime(&self.0)?;
+            let _space = require_non_guest_space(&self.0, ctx).await?;
             rt.learning
                 .drop_lesson(args.id)
                 .await
@@ -904,11 +981,12 @@ impl PluginTool for TrialDropTool {
 
     fn call<'a>(
         &'a self,
-        _ctx: &'a PluginToolContext,
+        ctx: &'a PluginToolContext,
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let rt = require_runtime(&self.0)?;
+            let _space = require_non_guest_space(&self.0, ctx).await?;
             let dropped = rt
                 .learning
                 .drop_trial(args.id, TrialJudge::Review)
@@ -960,11 +1038,12 @@ impl PluginTool for ChatLogTool {
 
     fn call<'a>(
         &'a self,
-        _ctx: &'a PluginToolContext,
+        ctx: &'a PluginToolContext,
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let rt = require_runtime(&self.0)?;
+            let _space = require_non_guest_space(&self.0, ctx).await?;
             let days = args.days;
             let page = rt
                 .learning
@@ -1010,7 +1089,7 @@ fn map_tool_err(err: MemoryOpError) -> PluginError {
 }
 
 #[derive(Debug)]
-struct MemorySummaryTool(MemoryService);
+struct MemorySummaryTool(MemoryService, Arc<OnceLock<MemoryRuntime>>);
 
 impl PluginTool for MemorySummaryTool {
     type Args = NoPluginArgs;
@@ -1026,10 +1105,11 @@ impl PluginTool for MemorySummaryTool {
 
     fn call<'a>(
         &'a self,
-        _ctx: &'a PluginToolContext,
+        ctx: &'a PluginToolContext,
         _args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
+            let _space = require_non_guest_space(&self.1, ctx).await?;
             let summary = self.0.summary().await.map_err(map_tool_err)?;
             PluginToolOutput::json(&summary)
         })
@@ -1051,7 +1131,7 @@ pub(crate) struct MemoryProfilePreviewArgs {
 }
 
 #[derive(Debug)]
-struct MemoryProfilePreviewTool(MemoryService);
+struct MemoryProfilePreviewTool(MemoryService, Arc<OnceLock<MemoryRuntime>>);
 
 impl PluginTool for MemoryProfilePreviewTool {
     type Args = MemoryProfilePreviewArgs;
@@ -1071,6 +1151,7 @@ impl PluginTool for MemoryProfilePreviewTool {
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
+            let _space = require_non_guest_space(&self.1, ctx).await?;
             let space_id = match args.space_id {
                 Some(id) => Some(id),
                 None => Some(self.0.room_space_of(ctx.room).await),
@@ -1116,7 +1197,7 @@ pub(crate) struct MemoryRecallSearchArgs {
 }
 
 #[derive(Debug)]
-struct MemoryRecallSearchTool(MemoryService);
+struct MemoryRecallSearchTool(MemoryService, Arc<OnceLock<MemoryRuntime>>);
 
 impl PluginTool for MemoryRecallSearchTool {
     type Args = MemoryRecallSearchArgs;
@@ -1135,25 +1216,67 @@ impl PluginTool for MemoryRecallSearchTool {
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
-            let space_id = match args.space_id {
-                Some(id) => Some(id),
-                None => Some(self.0.room_space_of(ctx.room).await),
-            };
-            let res = self
-                .0
-                .search_recall(MemoryRecallSearchRequest {
-                    query: args.query,
-                    limit: args.limit,
-                    source: args.source,
-                    since: args.since,
-                    until: args.until,
-                    without_notes: Some(ctx.worker.is_some()),
-                    room_id: args.room_id,
-                    space_id,
-                })
-                .await
-                .map_err(map_tool_err)?;
-            PluginToolOutput::json(&res)
+            let scope = readable_scope_for(&self.1, ctx).await?;
+            match &scope {
+                ReadableScope::GuestRoom { .. }
+                | ReadableScope::Space {
+                    room_cutoff: Some(_),
+                    ..
+                } => {
+                    let rt = require_runtime(&self.1)?;
+                    let base = Filter {
+                        source: args.source.map(|s| s.trim().to_owned()),
+                        since: args.since.as_deref().and_then(read_bound),
+                        until: args.until.as_deref().and_then(read_bound),
+                        without_notes: scope.is_guest() || ctx.worker.is_some(),
+                        room: args.room_id.map(RoomId::new),
+                        space: None,
+                        exclude_sensitive_facts: false,
+                        after_chat_message_id: None,
+                        at_or_after_chat_ts: None,
+                        allowed_fact_category: None,
+                    };
+                    let limit = args.limit.unwrap_or(8).clamp(1, 30);
+                    let started = std::time::Instant::now();
+                    let found = rt
+                        .recall
+                        .search(&args.query, limit, &base, &scope)
+                        .await
+                        .map_err(|err| PluginError::ToolFailed(err.to_string()))?;
+                    let latency_ms =
+                        u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    let resp =
+                        crate::recall::format_search_response(&args.query, found, latency_ms);
+                    PluginToolOutput::json(&resp)
+                }
+                ReadableScope::Space { space, .. } => {
+                    if let Some(requested) = args.space_id
+                        && requested != space.get()
+                    {
+                        return Err(PluginError::ToolRefused(
+                            "cannot query recall outside the calling room's Space".to_owned(),
+                        ));
+                    }
+                    let res = self
+                        .0
+                        .search_recall(MemoryRecallSearchRequest {
+                            query: args.query,
+                            limit: args.limit,
+                            source: args.source,
+                            since: args.since,
+                            until: args.until,
+                            without_notes: Some(ctx.worker.is_some()),
+                            room_id: args.room_id,
+                            space_id: Some(space.get()),
+                        })
+                        .await
+                        .map_err(map_tool_err)?;
+                    PluginToolOutput::json(&res)
+                }
+                ReadableScope::Denied => Err(PluginError::ToolRefused(
+                    "membership revoked or access denied for this room".to_owned(),
+                )),
+            }
         })
     }
 }
@@ -1194,7 +1317,7 @@ pub(crate) struct MemoryCueActionArgs {
 }
 
 #[derive(Debug)]
-struct MemoryCueActionTool(MemoryService);
+struct MemoryCueActionTool(MemoryService, Arc<OnceLock<MemoryRuntime>>);
 
 impl PluginTool for MemoryCueActionTool {
     type Args = MemoryCueActionArgs;
@@ -1213,6 +1336,7 @@ impl PluginTool for MemoryCueActionTool {
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
+            let _space = require_non_guest_space(&self.1, ctx).await?;
             let space_id = if args.shared == Some(true) {
                 None
             } else {
@@ -1266,7 +1390,7 @@ pub(crate) struct MemoryConfigureArgs {
 }
 
 #[derive(Debug)]
-struct MemoryConfigureTool(MemoryService);
+struct MemoryConfigureTool(MemoryService, Arc<OnceLock<MemoryRuntime>>);
 
 impl PluginTool for MemoryConfigureTool {
     type Args = MemoryConfigureArgs;
@@ -1282,10 +1406,11 @@ impl PluginTool for MemoryConfigureTool {
 
     fn call<'a>(
         &'a self,
-        _ctx: &'a PluginToolContext,
+        ctx: &'a PluginToolContext,
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
+            let _space = require_non_guest_space(&self.1, ctx).await?;
             let config = self
                 .0
                 .update_config(MemoryConfigUpdateRequest {
@@ -1318,7 +1443,7 @@ struct MemoryGroundingReceiptsArgs {
 }
 
 #[derive(Debug)]
-struct MemoryGroundingReceiptsTool(MemoryService);
+struct MemoryGroundingReceiptsTool(MemoryService, Arc<OnceLock<MemoryRuntime>>);
 
 impl PluginTool for MemoryGroundingReceiptsTool {
     type Args = MemoryGroundingReceiptsArgs;
@@ -1334,10 +1459,11 @@ impl PluginTool for MemoryGroundingReceiptsTool {
 
     fn call<'a>(
         &'a self,
-        _ctx: &'a PluginToolContext,
+        ctx: &'a PluginToolContext,
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
+            let _space = require_non_guest_space(&self.1, ctx).await?;
             let response = self
                 .0
                 .list_grounding(MemoryGroundingQuery {
@@ -1367,7 +1493,7 @@ struct MemoryRevisionHistoryArgs {
 }
 
 #[derive(Debug)]
-struct MemoryRevisionHistoryTool(MemoryService);
+struct MemoryRevisionHistoryTool(MemoryService, Arc<OnceLock<MemoryRuntime>>);
 
 impl PluginTool for MemoryRevisionHistoryTool {
     type Args = MemoryRevisionHistoryArgs;
@@ -1383,10 +1509,11 @@ impl PluginTool for MemoryRevisionHistoryTool {
 
     fn call<'a>(
         &'a self,
-        _ctx: &'a PluginToolContext,
+        ctx: &'a PluginToolContext,
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
+            let _space = require_non_guest_space(&self.1, ctx).await?;
             let response = self
                 .0
                 .list_revisions(MemoryRevisionsQuery {
@@ -1416,7 +1543,7 @@ struct MemoryConceptGraphArgs {
 }
 
 #[derive(Debug)]
-struct MemoryConceptGraphTool(MemoryService);
+struct MemoryConceptGraphTool(MemoryService, Arc<OnceLock<MemoryRuntime>>);
 
 impl PluginTool for MemoryConceptGraphTool {
     type Args = MemoryConceptGraphArgs;
@@ -1436,6 +1563,7 @@ impl PluginTool for MemoryConceptGraphTool {
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
+            let _space = require_non_guest_space(&self.1, ctx).await?;
             let space_id = Some(match args.space_id {
                 Some(id) => id,
                 None => self.0.room_space_of(ctx.room).await,
@@ -1472,7 +1600,7 @@ struct MemoryDecayingArgs {
 }
 
 #[derive(Debug)]
-struct MemoryDecayingTool(MemoryService);
+struct MemoryDecayingTool(MemoryService, Arc<OnceLock<MemoryRuntime>>);
 
 impl PluginTool for MemoryDecayingTool {
     type Args = MemoryDecayingArgs;
@@ -1492,6 +1620,7 @@ impl PluginTool for MemoryDecayingTool {
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
+            let _space = require_non_guest_space(&self.1, ctx).await?;
             let space_id = Some(match args.space_id {
                 Some(id) => id,
                 None => self.0.room_space_of(ctx.room).await,
@@ -1529,7 +1658,7 @@ struct MemoryRetentionReviewArgs {
 }
 
 #[derive(Debug)]
-struct MemoryRetentionReviewTool(MemoryService);
+struct MemoryRetentionReviewTool(MemoryService, Arc<OnceLock<MemoryRuntime>>);
 
 impl PluginTool for MemoryRetentionReviewTool {
     type Args = MemoryRetentionReviewArgs;
@@ -1549,6 +1678,7 @@ impl PluginTool for MemoryRetentionReviewTool {
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
+            let _space = require_non_guest_space(&self.1, ctx).await?;
             let space_id = Some(self.0.room_space_of(ctx.room).await);
             let response = self
                 .0

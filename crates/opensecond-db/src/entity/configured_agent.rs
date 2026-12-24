@@ -16,6 +16,8 @@ pub(crate) struct Model {
     pub(crate) id: String,
     /// Its name, as the apps show it.
     pub(crate) name: String,
+    /// Optional concise role subtitle (e.g. `"Architect"`).
+    pub(crate) role: Option<String>,
     /// Its system prompt; none for the default agent.
     pub(crate) persona: Option<String>,
     /// Who it works for, a display name.
@@ -56,6 +58,8 @@ pub(crate) struct Model {
     pub(crate) escalation_note: Option<String>,
     /// Maximum bounded Threads simultaneously `running` for this Agent (`1..=32`).
     pub(crate) max_concurrent_threads: i32,
+    /// Default notification preference (`all`, `important`, or `muted`).
+    pub(crate) notification_mode: String,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

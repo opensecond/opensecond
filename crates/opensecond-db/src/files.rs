@@ -93,6 +93,68 @@ impl FileStore {
     ) -> Result<BTreeMap<MessageId, Vec<StoredFile>>, DbError> {
         of_messages(&self.conn, messages).await
     }
+
+    /// Counts files attached to messages in `room`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn count_in_room(&self, room: opensecond_core::RoomId) -> Result<u32, DbError> {
+        let row = ConnectionTrait::query_one_raw(
+            &self.conn,
+            sea_orm::Statement::from_sql_and_values(
+                sea_orm::DatabaseBackend::Sqlite,
+                "SELECT COUNT(*) AS cnt \
+                 FROM message_files mf \
+                 JOIN messages m ON m.id = mf.message_id \
+                 WHERE m.room_id = ?",
+                [room.get().into()],
+            ),
+        )
+        .await?;
+        let count = row
+            .and_then(|r| r.try_get::<i64>("", "cnt").ok())
+            .unwrap_or(0);
+        Ok(u32::try_from(count.max(0)).unwrap_or(u32::MAX))
+    }
+
+    /// Counts distinct files exchanged in `dm_room` or attached to messages authored by `agent`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn count_for_agent(
+        &self,
+        agent: &opensecond_core::agents::AgentId,
+        dm_room: Option<opensecond_core::RoomId>,
+    ) -> Result<u32, DbError> {
+        let (sql, values) = if let Some(room) = dm_room {
+            (
+                "SELECT COUNT(DISTINCT mf.file_id) AS cnt \
+                 FROM message_files mf \
+                 JOIN messages m ON m.id = mf.message_id \
+                 WHERE m.author_agent_id = ? OR m.room_id = ?",
+                vec![agent.as_str().to_owned().into(), room.get().into()],
+            )
+        } else {
+            (
+                "SELECT COUNT(DISTINCT mf.file_id) AS cnt \
+                 FROM message_files mf \
+                 JOIN messages m ON m.id = mf.message_id \
+                 WHERE m.author_agent_id = ?",
+                vec![agent.as_str().to_owned().into()],
+            )
+        };
+        let row = ConnectionTrait::query_one_raw(
+            &self.conn,
+            sea_orm::Statement::from_sql_and_values(sea_orm::DatabaseBackend::Sqlite, sql, values),
+        )
+        .await?;
+        let count = row
+            .and_then(|r| r.try_get::<i64>("", "cnt").ok())
+            .unwrap_or(0);
+        Ok(u32::try_from(count.max(0)).unwrap_or(u32::MAX))
+    }
 }
 
 /// Attaches `files` to `message`, in order.

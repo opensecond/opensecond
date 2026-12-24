@@ -331,6 +331,7 @@ async fn every_major_mutation_immediately_invalidates_state_etag() {
                 files: Vec::new(),
                 amount_cents: None,
                 task: None,
+                in_guest_room: false,
             },
         )
         .await

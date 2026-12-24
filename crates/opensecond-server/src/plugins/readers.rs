@@ -16,7 +16,7 @@ use opensecond_api::onboarding::HostingMode;
 use opensecond_core::memory::facts::Fact;
 use opensecond_core::memory::forget::Tombstone;
 use opensecond_core::memory::learning::{Lesson, TRIAL_DAYS};
-use opensecond_core::memory::recall::{Filter, Found};
+use opensecond_core::memory::recall::{Filter, Found, ReadableScope};
 use opensecond_core::message::{Author, HistoryQuery};
 use opensecond_core::session::DeviceSummary;
 use opensecond_core::task::{ProjectId, TaskId};
@@ -617,13 +617,14 @@ impl MemoryReader for KernelMemoryReader {
         query: &'a str,
         limit: usize,
         filter: &'a Filter,
+        scope: &'a ReadableScope,
     ) -> BoxFuture<'a, Result<Found, PluginError>> {
         Box::pin(async move {
             let Some(recall) = &self.recall else {
                 return Ok(Found::default());
             };
             recall
-                .search(query, limit, filter)
+                .search(query, limit, filter, scope)
                 .await
                 .map_err(|err| PluginError::Storage(err.to_string()))
         })

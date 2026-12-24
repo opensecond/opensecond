@@ -34,6 +34,7 @@ fn post(text: &str, files: Vec<std::path::PathBuf>) -> StepAsk {
         files,
         amount_cents: None,
         task: None,
+        in_guest_room: false,
     }
 }
 
@@ -223,6 +224,7 @@ pub(crate) async fn the_owner_decides_once_on_the_hash_shown() {
             files: Vec::new(),
             amount_cents: None,
             task: None,
+            in_guest_room: false,
         },
     )
     .await;
@@ -857,6 +859,7 @@ pub(crate) async fn a_payment_over_the_cap_is_refused() {
         files: Vec::new(),
         amount_cents: Some(cents),
         task: None,
+        in_guest_room: false,
     };
     let approvals = desk.app.state.approvals();
     assert!(matches!(
@@ -933,6 +936,7 @@ pub(crate) async fn a_kind_nobody_approves_needs_no_request() {
         files: Vec::new(),
         amount_cents: None,
         task: None,
+        in_guest_room: false,
     };
     assert_eq!(
         desk.app

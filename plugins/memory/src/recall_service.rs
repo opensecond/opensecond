@@ -13,8 +13,8 @@ use jiff::tz::TimeZone;
 use opensecond_core::memory::facts::Fact;
 use opensecond_core::memory::forget::Tombstone;
 use opensecond_core::memory::recall::{
-    Doc, EACH, Filter, Found, NewDoc, Vectors, embed_query, embed_text, match_query, normalised,
-    query_words, source,
+    Doc, EACH, Filter, Found, NewDoc, ReadableScope, VectorScope, Vectors, embed_query, embed_text,
+    match_query, normalised, query_words, source,
 };
 use opensecond_core::task::TaskId;
 use opensecond_core::transcripts::{Role, may_say, place, said};
@@ -336,7 +336,12 @@ impl RecallService {
         reason = "filters room, Space partition, and sensitive facts in one pass"
     )]
     async fn in_room(&self, docs: Vec<Doc>, filter: &Filter) -> Result<Vec<Doc>, RecallError> {
-        if filter.room.is_none() && filter.space.is_none() && !filter.exclude_sensitive_facts {
+        if filter.room.is_none()
+            && filter.space.is_none()
+            && !filter.exclude_sensitive_facts
+            && filter.after_chat_message_id.is_none()
+            && filter.allowed_fact_category.is_none()
+        {
             return Ok(docs);
         }
         let needs_rooms = filter.room.is_some()
@@ -671,6 +676,7 @@ impl RecallService {
                     build_chat_doc(
                         message.id.get(),
                         message.mine,
+                        message.is_guest,
                         message.room,
                         &message.room_name,
                         message.at,
@@ -709,6 +715,14 @@ impl RecallService {
         self.read_tombstones().await?;
         for (path, folder, size) in files {
             let key = path.to_string_lossy().into_owned();
+            // Never index cross-Space Guest sandbox transcripts into host/home-Space recall.
+            if path
+                .components()
+                .any(|c| c.as_os_str() == "guest_sandboxes")
+                || key.contains("guest_sandboxes")
+            {
+                continue;
+            }
             if read.get(&key).is_some_and(|known| known.offset == size) {
                 continue;
             }
@@ -826,13 +840,14 @@ impl RecallService {
                 self.inner.model_checked.store(true, Ordering::Release);
             }
         }
-        let mut fresh: Vec<(i64, Vec<f32>)> = Vec::new();
+        let mut fresh: Vec<(i64, VectorScope, Vec<f32>)> = Vec::new();
         let mut batches = 0;
         let done = loop {
             let batch = self.store().unembedded(EMBED_BATCH).await?;
             if batch.is_empty() {
                 break true;
             }
+            let scopes = self.resolve_vector_scopes(&batch).await;
             let texts: Vec<String> = batch
                 .iter()
                 .map(|doc| embed_text(&doc.title, &doc.text))
@@ -840,11 +855,12 @@ impl RecallService {
             let Ok(vectors) = self.inner.parts.embedder.embed(&texts).await else {
                 break false;
             };
-            let vectors: Vec<(i64, Vec<f32>)> = batch
+            let vectors: Vec<(i64, VectorScope, Vec<f32>)> = batch
                 .iter()
+                .zip(scopes)
                 .zip(vectors)
-                .map(|(doc, vector)| (doc.id, normalised(vector)))
-                .filter(|(_, vector)| !vector.is_empty())
+                .map(|((doc, scope), vector)| (doc.id, scope, normalised(vector)))
+                .filter(|(_, _, vector)| !vector.is_empty())
                 .collect();
             self.store().store_vectors(&vectors).await?;
             fresh.extend(vectors);
@@ -855,6 +871,91 @@ impl RecallService {
         };
         self.add_vectors(&fresh);
         Ok(done)
+    }
+
+    async fn resolve_vector_scopes(&self, docs: &[Doc]) -> Vec<VectorScope> {
+        let rooms = self.rooms_of(docs).await.unwrap_or_default();
+        let room_spaces = if docs.iter().any(|d| d.source == source::CHAT) {
+            self.store().room_spaces().await.unwrap_or_default()
+        } else {
+            HashMap::new()
+        };
+        let fact_spaces: HashMap<String, Option<SpaceId>> =
+            if docs.iter().any(|d| d.source == source::FACT) {
+                self.inner
+                    .parts
+                    .facts
+                    .facts(None)
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|f| {
+                        let space = if f.shared {
+                            None
+                        } else {
+                            Some(f.space_id.map_or(SpaceId::PERSONAL, SpaceId::new))
+                        };
+                        (f.id, space)
+                    })
+                    .collect()
+            } else {
+                HashMap::new()
+            };
+        let mut out = Vec::with_capacity(docs.len());
+        for doc in docs {
+            let scope = match doc.source.as_str() {
+                source::CHAT => {
+                    let room = rooms.get(&doc.id).map(|(r, _)| *r);
+                    let space = room
+                        .and_then(|r| room_spaces.get(&r).copied())
+                        .unwrap_or(SpaceId::PERSONAL);
+                    VectorScope {
+                        space: Some(space),
+                        room,
+                    }
+                }
+                source::TASK => {
+                    let task_id = doc
+                        .reference
+                        .split('@')
+                        .next()
+                        .and_then(|k| k.split_once('-'))
+                        .and_then(|(_, n)| n.parse::<i64>().ok())
+                        .filter(|&id| id > 0)
+                        .map(TaskId::new);
+                    let space = match task_id {
+                        Some(id) => self
+                            .store()
+                            .task_space(id)
+                            .await
+                            .ok()
+                            .flatten()
+                            .unwrap_or(SpaceId::PERSONAL),
+                        None => SpaceId::PERSONAL,
+                    };
+                    VectorScope {
+                        space: Some(space),
+                        room: None,
+                    }
+                }
+                source::FACT => {
+                    let base = opensecond_core::memory::recall::base_reference(&doc.reference);
+                    VectorScope {
+                        space: fact_spaces
+                            .get(base)
+                            .copied()
+                            .unwrap_or(Some(SpaceId::PERSONAL)),
+                        room: None,
+                    }
+                }
+                _ => VectorScope {
+                    space: Some(SpaceId::PERSONAL),
+                    room: None,
+                },
+            };
+            out.push(scope);
+        }
+        out
     }
 
     async fn model_changed(&self, dimension: usize) -> Result<bool, RecallError> {
@@ -886,7 +987,7 @@ impl RecallService {
             .clone()
     }
 
-    fn add_vectors(&self, added: &[(i64, Vec<f32>)]) {
+    fn add_vectors(&self, added: &[(i64, VectorScope, Vec<f32>)]) {
         if added.is_empty() {
             return;
         }
@@ -896,7 +997,7 @@ impl RecallService {
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(vectors) = held.as_ref() {
-            *held = Some(Arc::new(vectors.with(added)));
+            *held = Some(Arc::new(vectors.with_scoped(added)));
         }
     }
 
@@ -970,7 +1071,8 @@ impl RecallService {
         }
     }
 
-    /// Hybrid search for `query`.
+    /// Hybrid search for `query`, strictly enforcing the mandatory non-optional `scope`
+    /// BEFORE FTS5 `LIMIT` and BEFORE vector top-k scoring/ranking.
     ///
     /// # Errors
     ///
@@ -980,7 +1082,11 @@ impl RecallService {
         query: &str,
         limit: usize,
         filter: &Filter,
+        scope: &ReadableScope,
     ) -> Result<Found, RecallError> {
+        let Some(effective) = scope.apply_to_filter(filter) else {
+            return Ok(Found::default());
+        };
         if let Err(error) = self.sync().await {
             tracing::warn!(error = %error, "recall: searching the index as it is");
         }
@@ -989,11 +1095,14 @@ impl RecallService {
         if !words.is_empty() {
             let found = self
                 .store()
-                .search_words(&match_query(&words), WORD_CANDIDATES)
+                .search_words(&match_query(&words), WORD_CANDIDATES, scope)
                 .await?;
-            let kept = found.into_iter().filter(|doc| filter.keeps(doc)).collect();
+            let kept = found
+                .into_iter()
+                .filter(|doc| effective.keeps(doc))
+                .collect();
             lists.push(
-                self.in_room(kept, filter)
+                self.in_room(kept, &effective)
                     .await?
                     .iter()
                     .take(EACH)
@@ -1019,19 +1128,10 @@ impl RecallService {
             .as_ref()
             .is_some_and(|query| vectors.is_empty() || query.len() == vectors.dimension());
         if let Some(query_vector) = query_vector.filter(|_| meaning) {
-            let narrow = filter.source.is_some()
-                || filter.since.is_some()
-                || filter.until.is_some()
-                || filter.room.is_some()
-                || filter.space.is_some()
-                || filter.exclude_sensitive_facts;
             let scored = Arc::clone(&vectors);
+            let scope_clone = scope.clone();
             let near = tokio::task::spawn_blocking(move || {
-                if narrow {
-                    scored.nearest(&query_vector, scored.len())
-                } else {
-                    scored.nearest(&query_vector, NEAR_CANDIDATES)
-                }
+                scored.nearest(&query_vector, NEAR_CANDIDATES, &scope_clone)
             })
             .await
             .unwrap_or_default();
@@ -1045,9 +1145,9 @@ impl RecallService {
                 let kept: Vec<Doc> = chunk
                     .iter()
                     .filter_map(|id| docs.remove(id))
-                    .filter(|doc| filter.keeps(doc))
+                    .filter(|doc| effective.keeps(doc))
                     .collect();
-                for doc in self.in_room(kept, filter).await? {
+                for doc in self.in_room(kept, &effective).await? {
                     if ids.len() >= EACH {
                         break;
                     }
@@ -1070,16 +1170,27 @@ impl RecallService {
         })
     }
 
-    /// Searches past episodes for a turn being prepared.
+    /// Searches past episodes for a turn being prepared, enforcing `query.scope` BEFORE FTS5
+    /// `LIMIT` and BEFORE vector top-k scoring/ranking.
     ///
     /// # Errors
     ///
     /// [`RecallError::Storage`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "orchestrates scoped FTS5 search, pre-filtered vector ranking, RRF fusion, and room enrichment"
+    )]
     pub async fn search_episodes(
         &self,
         query: &EpisodeQuery,
     ) -> Result<EpisodeSearch, RecallError> {
-        let wanted = |doc: &Doc| query.sources.is_empty() || query.sources.contains(&doc.source);
+        let Some(effective) = query.scope.apply_to_filter(&Filter::default()) else {
+            return Ok(EpisodeSearch::default());
+        };
+        let wanted = |doc: &Doc| {
+            (query.sources.is_empty() || query.sources.contains(&doc.source))
+                && effective.keeps(doc)
+        };
         let words = query_words(&query.query);
         let vectors = self.snapshot().filter(|vectors| !vectors.is_empty());
         let has_vectors = vectors.is_some();
@@ -1090,7 +1201,7 @@ impl RecallService {
                 return Ok(Vec::new());
             }
             self.store()
-                .search_words(&match_query(&words), word_limit)
+                .search_words(&match_query(&words), word_limit, &query.scope)
                 .await
         };
         let meaning_search = async {
@@ -1107,10 +1218,12 @@ impl RecallService {
             if asked_vec.len() != vectors.dimension() {
                 return None;
             }
-            let near =
-                tokio::task::spawn_blocking(move || vectors.nearest(&asked_vec, NEAR_CANDIDATES))
-                    .await
-                    .ok()?;
+            let scope_clone = query.scope.clone();
+            let near = tokio::task::spawn_blocking(move || {
+                vectors.nearest(&asked_vec, NEAR_CANDIDATES, &scope_clone)
+            })
+            .await
+            .ok()?;
             let ids: Vec<i64> = near.iter().map(|(id, _)| *id).collect();
             let near_docs = self.store().docs(&ids).await.ok()?;
             Some((near, near_docs))
@@ -1119,31 +1232,44 @@ impl RecallService {
 
         let mut docs: HashMap<i64, Doc> = HashMap::new();
         let mut word_list = Vec::new();
-        for doc in found_words? {
+        let candidate_word_docs: Vec<Doc> = found_words?.into_iter().filter(wanted).collect();
+        for doc in self.in_room(candidate_word_docs, &effective).await? {
             if word_list.len() >= EACH {
                 break;
             }
-            if wanted(&doc) {
-                word_list.push(doc.id);
-                docs.insert(doc.id, doc);
-            }
+            word_list.push(doc.id);
+            docs.insert(doc.id, doc);
         }
         let found_by_words: HashSet<i64> = word_list.iter().copied().collect();
         let mut lists = vec![word_list];
         let mut closeness: HashMap<i64, f32> = HashMap::new();
         let meaning = if let Some((near, mut near_docs)) = meaning_result {
             let mut near_list = Vec::new();
-            for (id, close) in near {
+            let ordered_docs: Vec<(i64, f32, Doc)> = near
+                .into_iter()
+                .filter_map(|(id, close)| {
+                    let doc = near_docs.remove(&id)?;
+                    wanted(&doc).then_some((id, close, doc))
+                })
+                .collect();
+            let close_map: HashMap<i64, f32> =
+                ordered_docs.iter().map(|(id, c, _)| (*id, *c)).collect();
+            let filtered = self
+                .in_room(
+                    ordered_docs.into_iter().map(|(_, _, d)| d).collect(),
+                    &effective,
+                )
+                .await?;
+            for doc in filtered {
                 if near_list.len() >= EACH {
                     break;
                 }
-                if let Some(doc) = near_docs.remove(&id)
-                    && wanted(&doc)
-                {
-                    near_list.push(id);
+                let id = doc.id;
+                near_list.push(id);
+                if let Some(&close) = close_map.get(&id) {
                     closeness.insert(id, close);
-                    docs.insert(id, doc);
                 }
+                docs.insert(id, doc);
             }
             lists.push(near_list);
             true
@@ -1200,7 +1326,8 @@ impl RecallService {
     pub async fn saying(&self, id: &str) -> Result<Vec<Doc>, RecallError> {
         let fact = self.fact(id).await?;
         let (words, keys) = self.words_of(&fact).await?;
-        self.pieces_saying(&words, &keys).await
+        let space = SpaceId::new(fact.effective_space_id().unwrap_or(SpaceId::PERSONAL.get()));
+        self.pieces_saying(&words, &keys, space).await
     }
 
     async fn fact(&self, id: &str) -> Result<Fact, RecallError> {
@@ -1218,13 +1345,18 @@ impl RecallService {
         &self,
         words: &[String],
         keys: &[String],
+        space: SpaceId,
     ) -> Result<Vec<Doc>, RecallError> {
         if words.is_empty() {
             return Ok(Vec::new());
         }
+        let scope = ReadableScope::Space {
+            space,
+            room_cutoff: None,
+        };
         let candidates = self
             .store()
-            .search_words(&match_query(words), WORD_CANDIDATES)
+            .search_words(&match_query(words), WORD_CANDIDATES, &scope)
             .await?;
         Ok(filter_saying_docs(candidates, words, keys))
     }
@@ -1241,10 +1373,11 @@ impl RecallService {
     ) -> Result<Forgotten, RecallError> {
         let fact = self.fact(id).await?;
         let (words, keys) = self.words_of(&fact).await?;
+        let space = SpaceId::new(fact.effective_space_id().unwrap_or(SpaceId::PERSONAL.get()));
         let pieces = match pieces {
             Some(pieces) => pieces,
             None => self
-                .pieces_saying(&words, &keys)
+                .pieces_saying(&words, &keys, space)
                 .await?
                 .into_iter()
                 .map(|doc| doc.id)

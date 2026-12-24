@@ -79,6 +79,9 @@ pub struct TalkService {
     pub(super) inner: Arc<Inner>,
 }
 
+type LaneCancelMap =
+    HashMap<(RoomId, opensecond_core::agents::AgentId), Vec<(u64, CancellationToken)>>;
+
 #[derive(Debug)]
 pub(super) struct Inner {
     pub(super) messages: MessageStore,
@@ -118,6 +121,8 @@ pub(super) struct Inner {
     pub(super) redelivered: Mutex<std::collections::HashSet<MessageId>>,
     pub(super) tracker: TaskTracker,
     pub(super) turns: Mutex<HashMap<RoomId, RoomTurns>>,
+    pub(super) lane_cancels: Mutex<LaneCancelMap>,
+    pub(super) next_cancel_id: std::sync::atomic::AtomicU64,
     pub(super) in_flight: watch::Sender<usize>,
     pub(super) pushing: watch::Sender<usize>,
 }
@@ -241,6 +246,33 @@ pub(super) struct Outgoing {
 impl Outgoing {
     pub(super) fn is_empty(&self) -> bool {
         self.sent.is_empty() && self.proposed.is_empty() && self.blocks.is_empty()
+    }
+}
+
+/// RAII guard unregistering a lane turn's [`CancellationToken`] on drop.
+#[derive(Debug)]
+pub struct LaneCancelGuard {
+    service: TalkService,
+    room: RoomId,
+    agent: opensecond_core::agents::AgentId,
+    id: u64,
+}
+
+impl Drop for LaneCancelGuard {
+    fn drop(&mut self) {
+        let mut map = self
+            .service
+            .inner
+            .lane_cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let key = (self.room, self.agent.clone());
+        if let Some(entries) = map.get_mut(&key) {
+            entries.retain(|(entry_id, _)| *entry_id != self.id);
+            if entries.is_empty() {
+                map.remove(&key);
+            }
+        }
     }
 }
 
@@ -390,10 +422,56 @@ impl TalkService {
                 redelivered: Mutex::default(),
                 tracker: TaskTracker::new(),
                 turns: Mutex::default(),
+                lane_cancels: Mutex::default(),
+                next_cancel_id: std::sync::atomic::AtomicU64::new(1),
                 in_flight: watch::Sender::new(0),
                 pushing: watch::Sender::new(0),
             }),
         }
+    }
+
+    /// Registers an active lane turn's cancellation token so removing `agent` from `room`
+    /// cancels it immediately.
+    pub fn register_lane_cancel(
+        &self,
+        room: RoomId,
+        agent: opensecond_core::agents::AgentId,
+        token: CancellationToken,
+    ) -> LaneCancelGuard {
+        let id = self
+            .inner
+            .next_cancel_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.inner
+            .lane_cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry((room, agent.clone()))
+            .or_default()
+            .push((id, token));
+        LaneCancelGuard {
+            service: self.clone(),
+            room,
+            agent,
+            id,
+        }
+    }
+
+    /// Cancels every in-flight lane turn for `(room, agent)` and drops any open cached session
+    /// for that lane.
+    pub fn cancel_agent_in_room(&self, room: RoomId, agent: &opensecond_core::agents::AgentId) {
+        let tokens = self
+            .inner
+            .lane_cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(room, agent.clone()));
+        if let Some(tokens) = tokens {
+            for (_, token) in tokens {
+                token.cancel();
+            }
+        }
+        self.inner.assistant.reset_agent_lane_session(room, agent);
     }
 
     /// Whether `room` has a turn running or waiting.
@@ -453,6 +531,12 @@ impl TalkService {
     #[must_use]
     pub fn assistant(&self) -> &dyn Assistant {
         self.inner.assistant.as_ref()
+    }
+
+    /// Underlying message block store.
+    #[must_use]
+    pub(crate) fn blocks(&self) -> &MessageBlockStore {
+        &self.inner.blocks
     }
 
     /// Weak reference to the underlying assistant.

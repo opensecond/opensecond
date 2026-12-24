@@ -108,6 +108,7 @@ impl Tool for ThreadDelegate {
         ctx: &ToolContext,
         a: ThreadDelegateArgs,
     ) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         // Hard guard before resolving parent: agents may NEVER self-reenter.
         if a.allow_reentry {
             return Err(ToolError::Forbidden {

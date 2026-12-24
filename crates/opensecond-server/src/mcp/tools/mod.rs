@@ -48,6 +48,48 @@ mod thread_ops;
 mod threads;
 mod wake;
 
+/// Refuses cross-Space / bounded-thread Guests and removed/revoked members before running a
+/// cross-room or host-mutating MCP tool (defense in depth alongside `GUEST_STRIPPED_TOOLS`).
+pub(super) async fn ensure_not_guest_or_revoked(
+    ctx: &ToolContext,
+    tool_name: &str,
+) -> Result<(), ToolError> {
+    let Some(identity) = ctx.identity.as_ref() else {
+        if ctx.inbound.is_some() {
+            return Ok(());
+        }
+        return Err(ToolError::refused(format!(
+            "missing execution identity for `{tool_name}`"
+        )));
+    };
+    if identity.is_guest() {
+        return Err(ToolError::refused(format!(
+            "cross-space guests cannot call `{tool_name}`"
+        )));
+    }
+    match ctx
+        .app
+        .agent_turns()
+        .scopes()
+        .readable_scope(ctx.room, &identity.actor_agent_id)
+        .await
+    {
+        Ok(opensecond_core::memory::recall::ReadableScope::Denied) => {
+            if identity.actor_agent_id.is_main() {
+                return Ok(());
+            }
+            Err(ToolError::refused("membership revoked for this room"))
+        }
+        Ok(opensecond_core::memory::recall::ReadableScope::GuestRoom { .. }) => Err(
+            ToolError::refused(format!("cross-space guests cannot call `{tool_name}`")),
+        ),
+        Ok(opensecond_core::memory::recall::ReadableScope::Space { .. }) => Ok(()),
+        Err(_) => Err(ToolError::refused(
+            "could not verify room membership; access denied",
+        )),
+    }
+}
+
 /// The tools a room's agent session gets: canonical tools eagerly in `tools/list`, plus legacy
 /// aliases and fail-closed stubs behind `more_tools` / `use_tool` so existing prompts and callers
 /// remain 100% compatible without inflating every turn's prompt schema.

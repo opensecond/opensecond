@@ -243,6 +243,7 @@ pub(super) fn build_runners_and_wires(
             settings: db.settings(),
             live: f.live.clone(),
             private: f.core.private.clone(),
+            scopes: db.scopes(),
         });
     let task_threads = TaskThreadService::new(TaskThreadParts {
         db: db.clone(),

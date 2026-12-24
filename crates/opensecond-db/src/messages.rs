@@ -218,11 +218,25 @@ impl MessageStore {
         hop: u32,
         run_id: Option<i64>,
     ) -> Result<(), DbError> {
+        let room_id = message::Entity::find_by_id(id.get())
+            .select_only()
+            .column(message::Column::RoomId)
+            .into_tuple::<i64>()
+            .one(&self.conn)
+            .await?;
+        let author_is_guest = match room_id {
+            Some(rid) => {
+                resolve_author_is_guest(&self.conn, RoomId::new(rid), author_agent_id.as_str())
+                    .await?
+            }
+            None => false,
+        };
         message::Entity::update_many()
             .col_expr(
                 message::Column::AuthorAgentId,
                 Expr::value(author_agent_id.as_str().to_owned()),
             )
+            .col_expr(message::Column::AuthorIsGuest, Expr::value(author_is_guest))
             .col_expr(
                 message::Column::Hop,
                 Expr::value(i32::try_from(hop).unwrap_or(i32::MAX)),
@@ -648,6 +662,23 @@ impl MessageStore {
         })
     }
 
+    /// Returns the newest message id in `room`, if any.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn latest_id_in(&self, room: RoomId) -> Result<Option<MessageId>, DbError> {
+        let id = message::Entity::find()
+            .select_only()
+            .column(message::Column::Id)
+            .filter(message::Column::RoomId.eq(room.get()))
+            .order_by_desc(message::Column::Id)
+            .into_tuple::<i64>()
+            .one(&self.conn)
+            .await?;
+        Ok(id.map(MessageId::new))
+    }
+
     /// Returns up to `limit` newest messages of `room`, oldest first.
     ///
     /// # Errors
@@ -859,6 +890,38 @@ pub(crate) async fn insert(
     .await
 }
 
+/// Whether `agent_id` is executing as a guest inside `room` at insert time (explicit
+/// `thread_guest`/`channel_guest` roster role, or non-`main` agent whose home Space differs from
+/// `room.space_id`).
+pub(crate) async fn resolve_author_is_guest(
+    conn: &impl ConnectionTrait,
+    room: RoomId,
+    agent_id: &str,
+) -> Result<bool, DbError> {
+    if let Some(sa) =
+        crate::entity::scope_agent::Entity::find_by_id((room.get(), agent_id.to_owned()))
+            .one(conn)
+            .await?
+        && matches!(sa.role.as_str(), "thread_guest" | "channel_guest")
+    {
+        return Ok(true);
+    }
+    if agent_id != "main"
+        && let (Some(room_row), Some(agent_row)) = (
+            crate::entity::room::Entity::find_by_id(room.get())
+                .one(conn)
+                .await?,
+            crate::entity::configured_agent::Entity::find_by_id(agent_id.to_owned())
+                .one(conn)
+                .await?,
+        )
+        && agent_row.home_space != room_row.space_id
+    {
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 /// Writes `new`, said at `now`, with `files`, `effective_quotes`, and explicit `attribution`
 /// on `conn`, enforcing that [`Author::Assistant`] carries `author_agent_id` while
 /// [`Author::User`] and [`Author::Event`] always store `None`.
@@ -870,18 +933,20 @@ async fn insert_with_attribution(
     attribution: MessageAttribution<'_>,
     now: Timestamp,
 ) -> Result<message::Model, DbError> {
-    let (author_agent_id, hop, run_id) = match new.author {
+    let (author_agent_id, author_is_guest, hop, run_id) = match new.author {
         Author::Assistant => {
             let id = attribution
                 .author_agent_id
                 .ok_or(DbError::MissingAssistantAttribution)?;
+            let is_guest = resolve_author_is_guest(conn, new.room, id.as_str()).await?;
             (
                 Some(id.as_str().to_owned()),
+                is_guest,
                 i32::try_from(attribution.hop).unwrap_or(i32::MAX),
                 attribution.run_id,
             )
         }
-        Author::User | Author::Event => (None, 0, None),
+        Author::User | Author::Event => (None, false, 0, None),
     };
     let reply_to_id = effective_quotes.first().map(|q| q.target.get());
     let row = message::ActiveModel {
@@ -891,6 +956,7 @@ async fn insert_with_attribution(
         created_at: Set(millis(now)),
         reply_to_id: Set(reply_to_id),
         author_agent_id: Set(author_agent_id),
+        author_is_guest: Set(author_is_guest),
         hop: Set(hop),
         run_id: Set(run_id),
         ..Default::default()

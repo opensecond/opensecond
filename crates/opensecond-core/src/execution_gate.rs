@@ -13,7 +13,8 @@ use crate::approvals::{ActionKind, Approver};
 use crate::execution::{ExecutionIdentity, ExecutionPolicy, RuntimeKind};
 use crate::supervise::{BrakeDecision, BrakeThresholds, BudgetLimits, WorkBudget};
 
-/// Owner/Space-global read tools stripped whenever an Agent executes as a `thread_guest`.
+/// Owner/Space-global read tools stripped whenever an Agent executes as a guest
+/// (`thread_guest` or cross-Space `channel_guest`).
 pub const GUEST_STRIPPED_TOOLS: &[&str] = &[
     "rooms",
     "room_send",
@@ -27,11 +28,51 @@ pub const GUEST_STRIPPED_TOOLS: &[&str] = &[
     "person_set",
     "context",
     "recall",
+    "memory_recall_search",
+    "memory_profile_preview",
+    "memory_summary",
+    "memory_concept_graph",
+    "memory_decaying",
+    "memory_grounding_receipts",
+    "memory_revision_history",
+    "memory_cue_action",
+    "memory_configure",
+    "memory_retention_review",
+    "chat_log",
+    "corrections",
+    "correction_log",
+    "correction_triage",
+    "lesson_set",
+    "lesson_drop",
+    "trial_drop",
     "tasks",
+    "task",
+    "task_create",
+    "task_send",
+    "task_stop",
+    "task_cancel",
+    "task_note",
+    "task_ask",
+    "task_done",
     "projects",
     "plan",
+    "plan_read",
+    "plan_set",
+    "plan_step",
     "tell_owner",
     "agent_dm",
+    "agent_reply",
+    "agent_thread",
+    "thread_delegate",
+    "thread_assign",
+    "thread_ask",
+    "thread_read",
+    "thread_reply",
+    "thread_update",
+    "node_read",
+    "card_set",
+    "link_set",
+    "link_drop",
 ];
 
 /// Baseline tools permitted by `(ExecutionPolicy, RuntimeKind)`.
@@ -506,6 +547,7 @@ mod tests {
             },
             fence_token: fence,
             delegation: None,
+            is_guest: false,
         }
     }
 
@@ -633,13 +675,13 @@ mod tests {
             RuntimeKind::CodingRunner,
             1,
         );
-        let agent_tools = tools(&["task_note", "facts"]);
+        let agent_tools = tools(&["approval_request", "task_note", "facts"]);
         let input = GateInput {
             identity: &id,
             agent_enabled: true,
             persisted_fence_token: Some(1),
             agent_tools: &agent_tools,
-            requested_tool: "task_note",
+            requested_tool: "approval_request",
             approval_kind: Some(ActionKind::Payment),
             configured_approver: Some(&Approver::Nobody),
             is_guest_thread: true,
@@ -662,6 +704,7 @@ mod tests {
             Some(GateEscalationTarget::ToManager)
         );
         assert!(!verdict.effective_tools.contains("facts"));
+        assert!(!verdict.effective_tools.contains("task_note"));
 
         let over = GateInput {
             estimated_max_cents: 51,

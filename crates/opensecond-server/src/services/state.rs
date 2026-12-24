@@ -1074,6 +1074,13 @@ impl StateService {
             starred: None,
             agents: None,
             external_connections: None,
+            group_brief: room.group_brief.clone(),
+            group_brief_version: u32::try_from(room.group_brief_version.max(0)).unwrap_or(0),
+            group_brief_updated_by: room.group_brief_updated_by.clone(),
+            lead_agent_id: room
+                .lead_agent_id
+                .as_ref()
+                .map(|id| api::ids::ConfiguredAgentId::new(id.as_str())),
         }
     }
 
@@ -1092,18 +1099,20 @@ impl StateService {
     > {
         let scopes = &self.sections.scopes;
         let row_ids: Vec<RoomId> = rows.iter().map(|row| RoomId::new(row.id.get())).collect();
-        let (metas_res, rosters_res, external_res, stars_res, snapshot_agents_res) = tokio::join!(
+        let (metas_res, rosters_res, external_res, stars_res, snapshot_agents_res, space_names_res) = tokio::join!(
             scopes.store().metas_of(&row_ids),
             scopes.store().rosters_of(&row_ids),
             scopes.store().external(),
             scopes.store().stars(STAR_USER),
             scopes.agents_and_names(),
+            scopes.space_names(),
         );
         let mut metas = metas_res?;
         let mut stored = rosters_res?;
         let external_all = external_res?;
         let stars = stars_res?;
         let (agents, names, dm_agents) = snapshot_agents_res?;
+        let space_names = space_names_res?;
         // Resolve any parent rooms needed for bounded rows not already in `row_ids`.
         let mut missing_parents: Vec<RoomId> = metas
             .values()
@@ -1135,7 +1144,13 @@ impl StateService {
             row.visibility = Some(meta.visibility.as_str().to_owned());
             row.kind = Some(meta.lifetime.as_str().to_owned());
             row.starred = Some(starred_set.contains(&id));
-            row.agents = Some(scope_agents(&snapshot.roster(id), &names, &snapshot.agents));
+            row.agents = Some(scope_agents(
+                &snapshot.roster(id),
+                &names,
+                &snapshot.agents,
+                &space_names,
+                meta.lead_agent_id.as_ref(),
+            ));
             let external: Vec<_> = snapshot.external_of(id).map(external_to_api).collect();
             row.external_connections = (!external.is_empty()).then_some(external);
         }
@@ -1237,11 +1252,21 @@ fn sort_rooms(rows: &mut [RoomRow]) {
 /// Whose stars the state shows: the owner's (one person per server for now).
 pub(crate) const STAR_USER: &str = opensecond_core::scope::OWNER_USER;
 
+pub(crate) fn agent_mode_to_api(mode: opensecond_core::scope::AgentMode) -> api::scopes::AgentMode {
+    match mode {
+        opensecond_core::scope::AgentMode::Active => api::scopes::AgentMode::Active,
+        opensecond_core::scope::AgentMode::Listen => api::scopes::AgentMode::Listen,
+        opensecond_core::scope::AgentMode::Mention => api::scopes::AgentMode::Mention,
+    }
+}
+
 /// A roster on the wire.
 pub(crate) fn scope_agents(
     roster: &[opensecond_core::scope::RosterEntry],
     names: &BTreeMap<opensecond_core::agents::AgentId, String>,
     agents: &BTreeMap<opensecond_core::agents::AgentId, opensecond_core::agents::Agent>,
+    space_names: &BTreeMap<opensecond_core::SpaceId, String>,
+    lead_agent_id: Option<&opensecond_core::agents::AgentId>,
 ) -> Vec<api::scopes::ScopeAgent> {
     roster
         .iter()
@@ -1251,12 +1276,17 @@ pub(crate) fn scope_agents(
                 agent: entry.agent.as_str().to_owned(),
                 name: names.get(&entry.agent).cloned(),
                 mode: entry.mode.as_str().to_owned(),
+                is_lead: lead_agent_id.map(|lead| lead == &entry.agent),
                 lane_policy: entry.lane_policy.as_str().to_owned(),
                 role: entry.role.as_str().to_owned(),
                 home_space: record.map(|a| a.home_space.get()),
                 principal_kind: record.map(|a| {
                     crate::services::agents::wire::principal_kind_to_api(a.principal_kind)
                 }),
+                share_past_messages: Some(entry.share_past_messages),
+                is_guest: Some(entry.role.is_guest()),
+                home_space_name: record.and_then(|a| space_names.get(&a.home_space).cloned()),
+                joined_at: Some(timestamp_to_api(entry.added_at)),
             }
         })
         .collect()
@@ -1310,6 +1340,10 @@ mod tests {
             starred: None,
             agents: None,
             external_connections: None,
+            group_brief: None,
+            group_brief_version: 0,
+            group_brief_updated_by: None,
+            lead_agent_id: None,
         }
     }
 

@@ -1544,6 +1544,7 @@ mod tests {
                 },
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             };
         }
 

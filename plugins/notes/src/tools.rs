@@ -230,6 +230,7 @@ mod tests {
             runner: false,
             hut: None,
             inbound_space: None,
+            actor_agent_id: None,
         };
 
         svc.save("note-0001", "Insomnia again", None).await.unwrap();

@@ -759,6 +759,8 @@ fn update_room_sends_patch_and_decodes_response() {
             &RoomUpdateRequest {
                 name: Some("Engineering".to_owned()),
                 description: Patch::Clear,
+                group_brief: Patch::Keep,
+                lead_agent_id: Patch::Keep,
                 project_id: Patch::Keep,
                 space_id: Some(2),
                 archived: Some(false),

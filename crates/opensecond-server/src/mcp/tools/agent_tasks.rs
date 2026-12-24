@@ -50,6 +50,7 @@ impl Tool for AgentTasks {
     }
 
     async fn call(&self, ctx: &ToolContext, args: AgentTasksArgs) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let agent = calling_agent(ctx).await?;
         if let Some(id) = args.id.map(TaskId::new) {
             own_task(ctx, &agent, id).await?;
@@ -128,6 +129,7 @@ impl Tool for AgentTaskCreate {
         ctx: &ToolContext,
         args: AgentTaskCreateArgs,
     ) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let agent = enabled(ctx).await?;
         let origin_room = ctx.room;
         let verified_requester = ctx.app.talk().verified_sender(origin_room).or_else(|| {
@@ -194,6 +196,7 @@ impl Tool for AgentTaskSend {
         ctx: &ToolContext,
         args: AgentTaskSendArgs,
     ) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let agent = enabled(ctx).await?;
         let id = TaskId::new(args.id);
         own_task(ctx, &agent, id).await?;
@@ -238,6 +241,7 @@ impl Tool for AgentTaskStop {
         ctx: &ToolContext,
         args: AgentTaskIdArgs,
     ) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let agent = enabled(ctx).await?;
         let id = TaskId::new(args.id);
         own_task(ctx, &agent, id).await?;
@@ -278,6 +282,7 @@ impl Tool for AgentTaskCancel {
         ctx: &ToolContext,
         args: AgentTaskCancelArgs,
     ) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let agent = enabled(ctx).await?;
         let id = TaskId::new(args.id);
         own_task(ctx, &agent, id).await?;

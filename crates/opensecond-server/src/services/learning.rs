@@ -173,6 +173,7 @@ impl LearningStorage for KernelLearningStorage {
                     room: said.room,
                     room_name: said.room_name,
                     mine: said.mine,
+                    is_guest: false,
                     text: said.text,
                     at: said.at,
                 })

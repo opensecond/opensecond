@@ -391,6 +391,12 @@ mod tests {
             active_task_id: Some(TaskId::new(42)),
             project: None,
             remaining_token_budget: 80,
+            actor_agent_id: None,
+            readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+            has_guests_in_room: false,
         };
         assert!(build_context_frame(&input, &[], &[], 400).is_none());
 

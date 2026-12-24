@@ -90,6 +90,14 @@ pub(crate) fn agent(row: configured_agent::Model) -> Result<Agent, DbError> {
             &row.escalation_policy,
         )
     })?;
+    let notification_mode =
+        opensecond_core::room_notifications::NotificationMode::parse(&row.notification_mode)
+            .map_err(|_| {
+                corrupt(
+                    "configured_agents.notification_mode",
+                    &row.notification_mode,
+                )
+            })?;
     let spend_cap = match (row.spend_cap_cents, row.spend_currency.as_deref()) {
         (Some(amount), Some(currency)) => Some(SpendCap {
             cents: cents(amount, "configured_agents.spend_cap_cents")?,
@@ -114,6 +122,7 @@ pub(crate) fn agent(row: configured_agent::Model) -> Result<Agent, DbError> {
     Ok(Agent {
         id: agent_id(&row.id)?,
         name: row.name,
+        role: row.role,
         persona: row.persona,
         principal: row.principal,
         dm_room_id: row.dm_room_id.map(RoomId::new),
@@ -130,6 +139,7 @@ pub(crate) fn agent(row: configured_agent::Model) -> Result<Agent, DbError> {
         escalation_policy,
         escalation_note: row.escalation_note,
         max_concurrent_threads,
+        notification_mode,
     })
 }
 
@@ -142,6 +152,7 @@ pub(crate) fn agent_row(
     configured_agent::ActiveModel {
         id: Set(agent.id.as_str().to_owned()),
         name: Set(agent.name.clone()),
+        role: Set(agent.role.clone()),
         persona: Set(agent.persona.clone()),
         principal: Set(agent.principal.clone()),
         dm_room_id: Set(agent.dm_room_id.map(RoomId::get)),
@@ -166,6 +177,7 @@ pub(crate) fn agent_row(
         escalation_policy: Set(agent.escalation_policy.as_str().to_owned()),
         escalation_note: Set(agent.escalation_note.clone()),
         max_concurrent_threads: Set(i32::from(agent.max_concurrent_threads)),
+        notification_mode: Set(agent.notification_mode.as_str().to_owned()),
     }
 }
 

@@ -289,6 +289,7 @@ impl Tool for TaskTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: TaskArgs) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         ToolOutput::json(&ctx.app.tasks().task_json(TaskId::new(args.id)).await?)
     }
 }
@@ -409,6 +410,7 @@ impl Tool for TaskCreate {
     }
 
     async fn call(&self, ctx: &ToolContext, a: TaskCreateArgs) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let tasks = ctx.app.tasks();
         if matches!(a.status, Some(StatusArg::Waiting))
             && a.action.as_deref().is_none_or(|x| x.trim().is_empty())

@@ -721,6 +721,10 @@ fn line(value: &Value) -> String {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end semantic recall and incremental transcript reading test"
+)]
 async fn meaning_finds_other_words_and_transcripts_are_read_a_line_at_a_time() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("transcripts").join("-srv-garden");
@@ -761,7 +765,15 @@ async fn meaning_finds_other_words_and_transcripts_are_read_a_line_at_a_time() {
 
     // "sleep" is in none of the pieces: only the meaning search finds the insomnia.
     let found = service
-        .search("sleep", 8, &Filter::default())
+        .search(
+            "sleep",
+            8,
+            &Filter::default(),
+            &opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+        )
         .await
         .unwrap();
     assert!(found.meaning);
@@ -802,7 +814,18 @@ async fn meaning_finds_other_words_and_transcripts_are_read_a_line_at_a_time() {
     );
 
     // Both searches find the leak: it comes first.
-    let found = service.search("roof", 8, &Filter::default()).await.unwrap();
+    let found = service
+        .search(
+            "roof",
+            8,
+            &Filter::default(),
+            &opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(found.hits[0].text, "The roof leaks again");
     assert_eq!(
         found.hits[1].source, "fact",
@@ -870,7 +893,15 @@ async fn a_transcript_line_longer_than_a_slice_is_skipped_to_its_end() {
     assert_eq!(read.offset, std::fs::metadata(&transcript).unwrap().len());
     assert_eq!(db.recall().count_of("session").await.unwrap(), 2);
     let found = service
-        .search("beans", 8, &Filter::default())
+        .search(
+            "beans",
+            8,
+            &Filter::default(),
+            &opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+        )
         .await
         .unwrap();
     let texts: Vec<&str> = found.hits.iter().map(|hit| hit.text.as_str()).collect();
@@ -900,14 +931,30 @@ async fn without_a_model_recall_searches_by_words() {
     say_plain(&db, "I had insomnia all week").await;
     service.index().await.unwrap();
     let words = service
-        .search("insomnia", 8, &Filter::default())
+        .search(
+            "insomnia",
+            8,
+            &Filter::default(),
+            &opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+        )
         .await
         .unwrap();
     assert!(!words.meaning);
     assert_eq!(words.hits.len(), 1);
     assert_eq!(words.hits[0].title, "User to assistant");
     let meaning = service
-        .search("sleep", 8, &Filter::default())
+        .search(
+            "sleep",
+            8,
+            &Filter::default(),
+            &opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -1000,7 +1047,18 @@ async fn another_embedding_model_embeds_every_piece_again() {
     let vectors = db.recall().vectors().await.unwrap();
     assert_eq!(vectors.len(), 2);
     assert!(vectors.iter().all(|(_, vector)| vector.len() == 6));
-    let found = second.search("kiln", 8, &Filter::default()).await.unwrap();
+    let found = second
+        .search(
+            "kiln",
+            8,
+            &Filter::default(),
+            &opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+        )
+        .await
+        .unwrap();
     assert!(found.meaning);
     assert_eq!(found.embedded, 2);
 }
@@ -1022,7 +1080,15 @@ async fn sub_agents_transcripts_are_not_indexed() {
     service.index().await.unwrap();
     assert_eq!(db.recall().count_of("session").await.unwrap(), 1);
     let found = service
-        .search("tulips", 8, &Filter::default())
+        .search(
+            "tulips",
+            8,
+            &Filter::default(),
+            &opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+        )
         .await
         .unwrap();
     assert_eq!(found.hits.len(), 1);
@@ -1108,6 +1174,10 @@ impl Embedder for SlowingEmbedder {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end budgeted episode search and slow-embedder fallback test"
+)]
 async fn a_turn_searches_episodes_within_its_budget_and_by_words_when_the_model_is_slow() {
     let dir = tempfile::tempdir().unwrap();
     let embedder = Arc::new(SlowingEmbedder::default());
@@ -1141,6 +1211,10 @@ async fn a_turn_searches_episodes_within_its_budget_and_by_words_when_the_model_
         sources: vec!["chat".to_owned()],
         budget: std::time::Duration::from_millis(150),
         embed_budget: std::time::Duration::from_millis(100),
+        scope: opensecond_core::memory::recall::ReadableScope::Space {
+            space: opensecond_core::SpaceId::PERSONAL,
+            room_cutoff: None,
+        },
     };
 
     // The model answers: "tired" finds the insomnia by meaning alone, with its closeness and
@@ -1186,14 +1260,36 @@ async fn a_turn_searches_episodes_within_its_budget_and_by_words_when_the_model_
         room: Some(RoomId::MAIN),
         ..Filter::default()
     };
-    let found = service.search("roofer tiles", 8, &main).await.unwrap();
+    let found = service
+        .search(
+            "roofer tiles",
+            8,
+            &main,
+            &opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(found.hits[0].text, "The roofer replaced the broken tiles");
     assert!(found.hits.iter().all(|hit| hit.source == "chat"));
     let elsewhere = Filter {
         room: Some(RoomId::new(9_999)),
         ..Filter::default()
     };
-    let found = service.search("roofer tiles", 8, &elsewhere).await.unwrap();
+    let found = service
+        .search(
+            "roofer tiles",
+            8,
+            &elsewhere,
+            &opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(found.hits.len(), 0, "{:?}", found.hits);
 }
 
@@ -1238,7 +1334,15 @@ async fn task_history_sync_skips_bookkeeping_lines_and_advances_mark() {
     assert_eq!(db.recall().count_of("task").await.unwrap(), 2);
     assert!(db.recall().mark("events").await.unwrap().is_some());
     let found = service
-        .search("Real finding recorded", 8, &Filter::default())
+        .search(
+            "Real finding recorded",
+            8,
+            &Filter::default(),
+            &opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+        )
         .await
         .unwrap();
     assert_eq!(found.hits.len(), 1);

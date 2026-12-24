@@ -274,6 +274,12 @@ mod tests {
             active_task_id: None,
             project: None,
             remaining_token_budget: 256,
+            actor_agent_id: None,
+            readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+            has_guests_in_room: false,
         };
         assert_eq!(
             plugin.service.before_turn_context_sync(&unrelated),

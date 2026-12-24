@@ -5,13 +5,21 @@ import {
   isProvisionEventClosing,
   isTerminalMigrationPhase,
   isTerminalProvisionStage,
+  type AgentAvailabilityStatus,
+  type AgentInfoResponse,
+  type AgentInfoUpdateRequest,
+  type AgentMode,
   type Approval,
   type AuthReply,
   type ChatMessage,
   type Choice,
   type DecisionChoice,
+  type GroupEventBlock,
+  type GroupInfoResponse,
+  type GroupMemberView,
   type LiveDeliveryMode,
   type LiveTypingEvent,
+  type MentionCandidatesResponse,
   type NeedsYouDigestBlock,
   type OpenSecondState,
   type ProviderField,
@@ -83,5 +91,23 @@ describe("@opensecond/api-types", () => {
     expectTypeOf<ThreadSummary["phase"]>().toEqualTypeOf<ThreadPhase | null | undefined>();
     expectTypeOf<TaskLiveEvent["phase"]>().toEqualTypeOf<ThreadPhase | null | undefined>();
     expectTypeOf<ThreadPhase["label"]>().toBeString();
+  });
+
+  it("exposes Group Info, Guest isolation, event pill, mention, and Agent Info types", () => {
+    expectTypeOf<AgentMode>().toEqualTypeOf<"active" | "listen" | "mention">();
+    expectTypeOf<AgentAvailabilityStatus>().toEqualTypeOf<"active" | "busy" | "idle" | "offline">();
+    expectTypeOf<GroupInfoResponse["spaceName"]>().toBeString();
+    expectTypeOf<GroupInfoResponse["leadAgentId"]>().toEqualTypeOf<string | null | undefined>();
+    expectTypeOf<GroupInfoResponse["members"]>().toEqualTypeOf<GroupMemberView[]>();
+    expectTypeOf<GroupMemberView["mode"]>().toEqualTypeOf<AgentMode>();
+    expectTypeOf<GroupMemberView["isLead"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<GroupMemberView["isGuest"]>().toBeBoolean();
+    expectTypeOf<GroupMemberView["sharePastMessages"]>().toBeBoolean();
+    expectTypeOf<GroupEventBlock["text"]>().toBeString();
+    expectTypeOf<MentionCandidatesResponse["inGroup"]>().toBeArray();
+    expectTypeOf<MentionCandidatesResponse["canAdd"]>().toBeArray();
+    expectTypeOf<AgentInfoResponse["availabilityStatus"]>().toEqualTypeOf<AgentAvailabilityStatus>();
+    expectTypeOf<NonNullable<AgentInfoResponse["groupsInCommon"]>>().toBeArray();
+    expectTypeOf<AgentInfoUpdateRequest["monthlyLimitCents"]>().toEqualTypeOf<number | null | undefined>();
   });
 });

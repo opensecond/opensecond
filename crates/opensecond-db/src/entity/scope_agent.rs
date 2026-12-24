@@ -21,12 +21,16 @@ pub(crate) struct Model {
     pub(crate) mode: String,
     /// `per_channel` or `per_agent`.
     pub(crate) lane_policy: String,
-    /// `member` or `thread_guest`.
+    /// `member`, `thread_guest`, or `channel_guest`.
     pub(crate) role: String,
     /// Who added it.
     pub(crate) added_by: Option<String>,
     /// When (epoch millis).
     pub(crate) added_at: i64,
+    /// Whether this member may read messages sent before joining.
+    pub(crate) share_past_messages: bool,
+    /// Message id cutoff captured on join when `share_past_messages` is false.
+    pub(crate) history_cutoff_message_id: Option<i64>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

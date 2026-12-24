@@ -356,6 +356,14 @@ impl AcpAssistant {
         state.invalid_argument_sessions.remove(&room);
     }
 
+    /// Drops any open in-memory ACP session belonging to `(room, agent)`.
+    pub fn reset_agent_lane_session(&self, room: RoomId, agent: &opensecond_core::agents::AgentId) {
+        let mut state = self.state();
+        state
+            .open
+            .retain(|lane, _| !(lane.room() == Some(room) && lane.agent() == agent));
+    }
+
     /// Overrides the directory scanned for local ACP subagent transcripts.
     #[must_use]
     pub fn with_transcripts_dir(mut self, dir: Option<PathBuf>) -> Self {
@@ -443,7 +451,9 @@ impl AcpAssistant {
             session.lost_kept = false;
             None
         };
-        let mut delivery = envelope.prepare(room, Some(&session.id), handover).await;
+        let mut delivery = envelope
+            .prepare_for_agent(room, turn.lane.agent(), Some(&session.id), handover)
+            .await;
         let mut prompt_text = envelope::wrap(
             &delivery.text,
             &self.without_cards(turn, handover.is_some()),
@@ -867,7 +877,12 @@ impl AcpAssistant {
     ) -> (Prepared, String) {
         use std::fmt::Write as _;
         let delivery = envelope
-            .prepare(turn.room, Some(&session.id), Some(preface))
+            .prepare_for_agent(
+                turn.room,
+                turn.lane.agent(),
+                Some(&session.id),
+                Some(preface),
+            )
             .await;
         let mut out = String::new();
         let clean_prior = prior_text.trim();

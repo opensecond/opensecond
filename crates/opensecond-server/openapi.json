@@ -3001,6 +3001,371 @@
         ]
       }
     },
+    "/api/rooms/{id}/info": {
+      "get": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Complete Group Info payload for a channel: Space name, editable group brief, members with\nparticipation modes and history sharing, notification state, and counts.",
+        "operationId": "get_info",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The room or channel's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Group Info payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupInfoResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/rooms/{id}/members": {
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Adds one or more agents (same-Space teammates or isolated cross-Space Guests) to a group\nchannel and emits centered system event pills.",
+        "operationId": "add_members",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group channel's room id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddGroupMembersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated Group Info and emitted event pills",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMemberMutationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Direct DM, empty/duplicate request, unknown/disabled/existing agent, or malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device: adding members needs one in either mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/rooms/{id}/members/{agent_id}": {
+      "delete": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Removes an agent member from a group channel and emits a centered system event pill.",
+        "operationId": "remove_member",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group channel's room id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "agent_id",
+            "in": "path",
+            "description": "The agent's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated Group Info and emitted event pill",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMemberMutationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Direct DM or invalid agent id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device: removing members needs one in either mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room or group member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Updates a group member's canonical mode, Lead flag, and/or past-history sharing setting.",
+        "operationId": "update_member",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group channel's room id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "agent_id",
+            "in": "path",
+            "description": "The agent's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateGroupMemberRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated Group Info and emitted event pills",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMemberMutationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Direct DM, empty patch, invalid agent id, or malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device: updating members needs one in either mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room or group member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/rooms/{id}/mention-candidates": {
+      "get": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Grouped `@mention` candidates for a group channel: current members vs agents available for\n1-tap add (including cross-Space Guest metadata).",
+        "operationId": "mention_candidates",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group channel's room id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Optional case-insensitive filter matching agent id, name, role, or home Space name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Grouped @mention candidates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MentionCandidatesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/rooms/{id}/scope": {
       "get": {
         "tags": [
@@ -12176,6 +12541,235 @@
           },
           "422": {
             "description": "An external-principal Agent cannot belong to the Personal Space (`external_principal_personal_space_forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/agents/{id}/info": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Complete Agent Info payload: live availability, counts, role/instructions, apps/tools,\napprovals/limits, notifications, model/compute, monthly budget limit, and groups in common.",
+        "operationId": "get_info",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The agent's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Agent Info payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentInfoResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid agent id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Updates Agent Info fields including role, instructions, notifications, model/compute override,\nmonthly limit, active toggle, policies, and operational limits. Mutating `monthlyLimitCents`,\n`spendCap`, or `modelCompute` requires verified owner authorization (`SignedIn`).",
+        "operationId": "update_info",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The agent's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentInfoUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated Agent Info payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentInfoResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Empty patch, invalid field, disabling main, or malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Selected model/compute target is not authorized for the agent's Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent or compute policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/agents/{id}/groups": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Adds an agent to a group channel from Agent Info and returns the refreshed Agent Info payload.",
+        "operationId": "add_to_group",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The agent's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddAgentToGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated Agent Info payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentInfoResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Direct DM, disabled/existing member, or malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent or room",
             "content": {
               "application/json": {
                 "schema": {
@@ -25298,6 +25892,131 @@
         ],
         "description": "Who is requesting compute."
       },
+      "AddAgentToGroupRequest": {
+        "type": "object",
+        "description": "`POST /api/agents/{id}/groups`: add an agent to a group channel from Agent Info.",
+        "required": [
+          "room"
+        ],
+        "properties": {
+          "room": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Target group channel room id."
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentMode",
+                "description": "Initial canonical mode (`listen` / Smart by default)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isLead": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to designate this agent as the group Lead."
+          },
+          "sharePastMessages": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether past messages are shared (`true` same-Space, `false` Guest when omitted)."
+          }
+        }
+      },
+      "AddGroupMemberItem": {
+        "type": "object",
+        "description": "One member entry in [`AddGroupMembersRequest`].",
+        "required": [
+          "agentId"
+        ],
+        "properties": {
+          "agentId": {
+            "$ref": "#/components/schemas/ConfiguredAgentId",
+            "description": "Agent id to add."
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentMode",
+                "description": "Initial canonical mode (`listen` / Smart by default)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isLead": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to designate this member as the group Lead."
+          },
+          "sharePastMessages": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether past messages are shared (`true` for same-Space agents, `false` for Guests when omitted)."
+          }
+        }
+      },
+      "AddGroupMembersRequest": {
+        "type": "object",
+        "description": "`POST /api/rooms/{id}/members`: add one or more agents (same-Space or cross-Space Guest).",
+        "properties": {
+          "agentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Convenience single agent id when adding one member."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentMode",
+                "description": "Initial canonical mode for `agentId` (`listen` / Smart by default)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isLead": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to designate `agentId` as the group Lead."
+          },
+          "sharePastMessages": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Past-history sharing setting for `agentId`."
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AddGroupMemberItem"
+            },
+            "description": "Batch of members to add in one call."
+          }
+        }
+      },
       "Agent": {
         "type": "object",
         "description": "An agent, as lists show it.",
@@ -25315,6 +26034,13 @@
           "name": {
             "type": "string",
             "description": "Its name, as the apps show it."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise role subtitle (e.g. `\"Architect\"`)."
           },
           "persona": {
             "type": [
@@ -25530,6 +26256,17 @@
                 "type": "null"
               }
             ]
+          },
+          "notificationMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotificationMode",
+                "description": "Default notification preference (`all`, `important`, or `muted`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -25550,6 +26287,130 @@
             "description": "The name of the secret file holding it."
           }
         }
+      },
+      "AgentAppToolSummary": {
+        "type": "object",
+        "description": "One connected app, MCP server, or channel entry summarized on Agent Info.",
+        "required": [
+          "kind",
+          "name",
+          "connected"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Entry kind (`tool`, `mcp`, `channel`, or `connection`)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Human-readable name."
+          },
+          "subtitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional secondary detail."
+          },
+          "connected": {
+            "type": "boolean",
+            "description": "Whether this app/tool is currently connected or enabled."
+          }
+        }
+      },
+      "AgentApprovalsLimitsSummary": {
+        "type": "object",
+        "description": "Summary of an agent's approval policy and operational limits.",
+        "required": [
+          "summary",
+          "pendingApprovals",
+          "escalationPolicy",
+          "maxConcurrentThreads",
+          "workerShell",
+          "exemptionsCount"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string",
+            "description": "Concise human-readable summary label (e.g. `\"Ask outward\"`)."
+          },
+          "pendingApprovals": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of currently pending approval requests.",
+            "minimum": 0
+          },
+          "escalationPolicy": {
+            "$ref": "#/components/schemas/AgentEscalationPolicy",
+            "description": "Escalation routing policy."
+          },
+          "maxConcurrentThreads": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Max concurrently running bounded Threads.",
+            "minimum": 0
+          },
+          "workerShell": {
+            "type": "boolean",
+            "description": "Whether tasks' workers may run shell commands."
+          },
+          "policies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Policy"
+            },
+            "description": "Configured action approval policies."
+          },
+          "exemptionsCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Count of configured approval exemptions.",
+            "minimum": 0
+          },
+          "spendCap": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpendCap",
+                "description": "Optional external spending cap with currency."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AgentAppsToolsSummary": {
+        "type": "object",
+        "description": "Summary of apps and tools available to an agent.",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total count of connected apps/tools.",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentAppToolSummary"
+            },
+            "description": "Individual app/tool items."
+          }
+        }
+      },
+      "AgentAvailabilityStatus": {
+        "type": "string",
+        "description": "Live availability status shown on Group Info and Agent Info views.",
+        "enum": [
+          "active",
+          "busy",
+          "idle",
+          "offline"
+        ]
       },
       "AgentBrainView": {
         "type": "object",
@@ -25781,6 +26642,13 @@
             ],
             "description": "Its new name, 1 to 80 characters."
           },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its new role subtitle, or `null` to clear it."
+          },
           "persona": {
             "type": [
               "string",
@@ -25901,6 +26769,17 @@
             "format": "int32",
             "description": "Optional updated concurrency cap (`1..=32`).",
             "minimum": 0
+          },
+          "notificationMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotificationMode",
+                "description": "Updated notification preference (`all`, `important`, or `muted`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -25976,10 +26855,344 @@
           "manager_only"
         ]
       },
+      "AgentGroupMembership": {
+        "type": "object",
+        "description": "One group channel this agent participates in (displayed in Agent Info `Groups in common`).",
+        "required": [
+          "room",
+          "name",
+          "spaceId",
+          "spaceName",
+          "mode",
+          "sharePastMessages",
+          "isGuest",
+          "memberCount",
+          "joinedAt"
+        ],
+        "properties": {
+          "room": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "The group channel room id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Group display name."
+          },
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Group's owning Space id."
+          },
+          "spaceName": {
+            "type": "string",
+            "description": "Group's owning Space display name."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AgentMode",
+            "description": "Agent's canonical mode in this group (`active`, `listen` (Smart), or `mention`)."
+          },
+          "isLead": {
+            "type": "boolean",
+            "description": "Whether this agent is the designated Lead in this group."
+          },
+          "sharePastMessages": {
+            "type": "boolean",
+            "description": "Whether this agent sees messages sent before joining this group."
+          },
+          "isGuest": {
+            "type": "boolean",
+            "description": "Whether this agent participates as an isolated cross-Space Guest."
+          },
+          "memberNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Display names of other agents in the group."
+          },
+          "memberCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total member count including the owner.",
+            "minimum": 0
+          },
+          "joinedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When the agent joined this group."
+          }
+        }
+      },
       "AgentId": {
         "type": "integer",
         "format": "int64",
         "description": "A sub-agent of a task's run."
+      },
+      "AgentInfoCounts": {
+        "type": "object",
+        "description": "Summary counts displayed on the Agent Info overview rows.",
+        "required": [
+          "threads",
+          "media",
+          "memory",
+          "starred"
+        ],
+        "properties": {
+          "threads": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Bounded Threads assigned to or rooted under this Agent.",
+            "minimum": 0
+          },
+          "media": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Shared media and files authored by or exchanged with this Agent.",
+            "minimum": 0
+          },
+          "memory": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Memory notes/facts scoped to this Agent (or owner facts for `main`).",
+            "minimum": 0
+          },
+          "starred": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Pinned messages in the Agent's DM plus starred groups containing it.",
+            "minimum": 0
+          }
+        }
+      },
+      "AgentInfoResponse": {
+        "type": "object",
+        "description": "`GET /api/agents/{id}/info`: complete Agent Info payload.",
+        "required": [
+          "id",
+          "name",
+          "principal",
+          "homeSpaceId",
+          "homeSpaceName",
+          "principalKind",
+          "availabilityStatus",
+          "active",
+          "counts",
+          "appsTools",
+          "approvalsLimits",
+          "notifications",
+          "modelCompute",
+          "monthlyLimit"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ConfiguredAgentId",
+            "description": "The Agent's id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise role subtitle."
+          },
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "System prompt / instructions (none for `main`)."
+          },
+          "principal": {
+            "type": "string",
+            "description": "Principal display name."
+          },
+          "homeSpaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Owning Space id."
+          },
+          "homeSpaceName": {
+            "type": "string",
+            "description": "Owning Space display name."
+          },
+          "principalKind": {
+            "$ref": "#/components/schemas/AgentPrincipalKind",
+            "description": "Principal classification."
+          },
+          "dmRoomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Optional private 1:1 DM room id."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "availabilityStatus": {
+            "$ref": "#/components/schemas/AgentAvailabilityStatus",
+            "description": "Live availability state (`active`, `busy`, `idle`, `offline`)."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Whether the agent is active/enabled."
+          },
+          "counts": {
+            "$ref": "#/components/schemas/AgentInfoCounts",
+            "description": "Summary counts for threads, media, memory, and starred items."
+          },
+          "appsTools": {
+            "$ref": "#/components/schemas/AgentAppsToolsSummary",
+            "description": "Connected apps and tools summary."
+          },
+          "approvalsLimits": {
+            "$ref": "#/components/schemas/AgentApprovalsLimitsSummary",
+            "description": "Approval policy and operational limits."
+          },
+          "notifications": {
+            "$ref": "#/components/schemas/NotificationMode",
+            "description": "Default notification preference (`all`, `important`, or `muted`)."
+          },
+          "modelCompute": {
+            "$ref": "#/components/schemas/AgentModelComputeSummary",
+            "description": "Model and compute configuration summary."
+          },
+          "monthlyLimit": {
+            "$ref": "#/components/schemas/AgentMonthlyLimitSummary",
+            "description": "Monthly USD execution budget cap and ledger usage."
+          },
+          "groupsInCommon": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentGroupMembership"
+            },
+            "description": "Group channels this agent participates in."
+          },
+          "availableGroups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AvailableGroupSummary"
+            },
+            "description": "Non-archived group channels the agent can be added to."
+          }
+        }
+      },
+      "AgentInfoUpdateRequest": {
+        "type": "object",
+        "description": "`PATCH /api/agents/{id}/info`: partial update for Agent Info controls.",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Updated display name (1 to 80 characters)."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Updated role subtitle, or `null` to clear."
+          },
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Updated instructions / persona, or `null` to clear."
+          },
+          "notifications": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotificationMode",
+                "description": "Updated notification preference (`all`, `important`, or `muted`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "modelCompute": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentBrainWrite",
+                "description": "Updated model/compute Brain binding, or `null` to revert to Auto."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "monthlyLimitCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Updated monthly USD budget limit in cents, or `null` for uncapped.",
+            "minimum": 0
+          },
+          "active": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Toggle agent active/enabled state (`false` pauses it across groups)."
+          },
+          "escalationPolicy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentEscalationPolicy",
+                "description": "Updated escalation routing policy."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxConcurrentThreads": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Updated concurrent thread cap (`1..=32`).",
+            "minimum": 0
+          },
+          "workerShell": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Toggle shell execution permission for this agent's task workers."
+          },
+          "spendCap": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpendCap",
+                "description": "Updated external spending cap, or `null` to clear."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "policies": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Policy"
+            },
+            "description": "Full replacement list of approval policies when provided."
+          }
+        }
       },
       "AgentKind": {
         "type": "string",
@@ -25989,6 +27202,112 @@
           "verify",
           "lane"
         ]
+      },
+      "AgentMode": {
+        "type": "string",
+        "description": "Canonical per-member turn-taking mode in a Scope (`active`, `listen` (Smart), or `mention`).",
+        "enum": [
+          "active",
+          "listen",
+          "mention"
+        ]
+      },
+      "AgentModelComputeSummary": {
+        "type": "object",
+        "description": "Summary of an agent's model and compute configuration.",
+        "required": [
+          "label"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Concise human-readable label (e.g. `\"Auto\"` or provider/model label)."
+          },
+          "brain": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentBrainView",
+                "description": "Configured Brain override, when set."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "defaultProvider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default provider name when using Auto routing."
+          },
+          "defaultModel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default model name when using Auto routing."
+          }
+        }
+      },
+      "AgentMonthlyLimitSummary": {
+        "type": "object",
+        "description": "Monthly USD execution budget summary backed by the budget ledger.",
+        "required": [
+          "periodMonth",
+          "spentCents",
+          "reservedCents",
+          "brake"
+        ],
+        "properties": {
+          "periodMonth": {
+            "type": "string",
+            "description": "Current billing month (`YYYY-MM`, UTC)."
+          },
+          "limitCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Monthly cap in USD cents (`None` = uncapped).",
+            "minimum": 0
+          },
+          "spentCents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Settled USD spend in the current period.",
+            "minimum": 0
+          },
+          "reservedCents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Actively reserved USD cents in the current period.",
+            "minimum": 0
+          },
+          "remainingCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Remaining USD headroom in cents (`None` = uncapped).",
+            "minimum": 0
+          },
+          "utilizationPct": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Integer utilization percentage (`0..=999`), when capped.",
+            "minimum": 0
+          },
+          "brake": {
+            "$ref": "#/components/schemas/BudgetBrakeStatus",
+            "description": "Budget brake status (`ok`, `soft_warn`, `hard_brake`)."
+          }
+        }
       },
       "AgentNow": {
         "type": "object",
@@ -27923,6 +29242,52 @@
           }
         ],
         "description": "`GET /api/auth/status`: the state's [`AuthInfo`], and whether this request's session is a\nsigned-in device's. Asked with or without a session, in either mode; the device list is\nsent only to a signed-in device, and is empty otherwise."
+      },
+      "AvailableGroupSummary": {
+        "type": "object",
+        "description": "Group channel the agent is not yet a member of (for `\"Add to a group\"`).",
+        "required": [
+          "room",
+          "name",
+          "spaceId",
+          "spaceName",
+          "wouldJoinAsGuest",
+          "defaultSharePastMessages",
+          "memberCount"
+        ],
+        "properties": {
+          "room": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "The group channel room id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Group display name."
+          },
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Group's owning Space id."
+          },
+          "spaceName": {
+            "type": "string",
+            "description": "Group's owning Space display name."
+          },
+          "wouldJoinAsGuest": {
+            "type": "boolean",
+            "description": "Whether adding this agent would join it as an isolated cross-Space Guest."
+          },
+          "defaultSharePastMessages": {
+            "type": "boolean",
+            "description": "Default past-history sharing setting when added."
+          },
+          "memberCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total current member count including the owner.",
+            "minimum": 0
+          }
+        }
       },
       "AwarenessSource": {
         "type": "object",
@@ -40677,6 +42042,390 @@
           }
         }
       },
+      "GroupEventBlock": {
+        "type": "object",
+        "description": "Structured payload for a centered in-chat group system event pill.",
+        "required": [
+          "kind",
+          "text"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/GroupEventKind",
+            "description": "Discriminator describing the group mutation."
+          },
+          "text": {
+            "type": "string",
+            "description": "Pre-formatted single-line display text for the centered pill."
+          },
+          "agentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Affected agent id, when applicable."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agentName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Affected agent display name, when applicable."
+          },
+          "isGuest": {
+            "type": "boolean",
+            "description": "Whether the affected agent is a cross-Space Guest."
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentMode",
+                "description": "New canonical mode, when applicable."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previousMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentMode",
+                "description": "Previous canonical mode, when applicable."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isLead": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Updated Lead flag, when applicable."
+          },
+          "sharePastMessages": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Updated past-history sharing setting, when applicable."
+          },
+          "briefVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "New group brief version, when `kind` is `brief_updated`.",
+            "minimum": 0
+          },
+          "updatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Author id of the change (e.g., `\"owner\"`), when applicable."
+          }
+        }
+      },
+      "GroupEventKind": {
+        "type": "string",
+        "description": "Kind of centered in-chat system event pill emitted on group channel changes.",
+        "enum": [
+          "member_added",
+          "member_removed",
+          "mode_changed",
+          "lead_changed",
+          "history_sharing_changed",
+          "brief_updated"
+        ]
+      },
+      "GroupInfoCounts": {
+        "type": "object",
+        "description": "Summary counts displayed in the Group Info quick-action row.",
+        "required": [
+          "threads",
+          "appsTools",
+          "media",
+          "pinned"
+        ],
+        "properties": {
+          "threads": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Bounded Threads nested under this group channel.",
+            "minimum": 0
+          },
+          "appsTools": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Unique apps and tools available across group members / Space connections.",
+            "minimum": 0
+          },
+          "media": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Shared media and files attached in this group channel.",
+            "minimum": 0
+          },
+          "pinned": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Pinned messages in this group channel.",
+            "minimum": 0
+          }
+        }
+      },
+      "GroupInfoResponse": {
+        "type": "object",
+        "description": "`GET /api/rooms/{id}/info`: complete Group Info payload.",
+        "required": [
+          "room",
+          "name",
+          "spaceId",
+          "spaceName",
+          "visibility",
+          "kind",
+          "archived",
+          "starred",
+          "memberCount",
+          "agentCount",
+          "guestCount",
+          "members",
+          "notifications",
+          "muted",
+          "counts"
+        ],
+        "properties": {
+          "room": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "The group channel room id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Group display name."
+          },
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Owning Space id (`1`: Personal Space)."
+          },
+          "spaceName": {
+            "type": "string",
+            "description": "Owning Space display name (never hard-coded)."
+          },
+          "visibility": {
+            "type": "string",
+            "description": "`public` (`#`) or `private` (`🔒`)."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`ongoing`, `direct`, or `bounded`."
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "Whether the room is archived."
+          },
+          "starred": {
+            "type": "boolean",
+            "description": "Whether the room is starred by the owner."
+          },
+          "groupBrief": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Editable group brief injected into every participating agent's context."
+          },
+          "groupBriefVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Monotonic version counter incremented on each group brief update.",
+            "minimum": 0
+          },
+          "groupBriefUpdatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Author id of the last group brief update, when known."
+          },
+          "leadAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Optional designated group Lead agent id (separate from per-member mode)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memberCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total member count including the owner (`1 + agentCount + external_connections.len()`).",
+            "minimum": 0
+          },
+          "agentCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Count of agent members in the group.",
+            "minimum": 0
+          },
+          "guestCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Count of Guest agent members in the group.",
+            "minimum": 0
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupMemberView"
+            },
+            "description": "Agent members with participation mode, history sharing, and home Space metadata."
+          },
+          "notifications": {
+            "$ref": "#/components/schemas/RoomNotificationPage",
+            "description": "Current room notification preferences and effective delivery mode."
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "Convenience boolean indicating whether notifications are currently muted."
+          },
+          "counts": {
+            "$ref": "#/components/schemas/GroupInfoCounts",
+            "description": "Counts for threads, apps/tools, media, and pinned items."
+          },
+          "externalConnections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExternalConnection"
+            },
+            "description": "External people invited into this Scope."
+          }
+        }
+      },
+      "GroupMemberMutationResponse": {
+        "type": "object",
+        "description": "Response returned after adding, updating, or removing group members.",
+        "required": [
+          "group"
+        ],
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/GroupInfoResponse",
+            "description": "Updated Group Info payload."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "description": "Structured centered system event pill messages appended to the group timeline."
+          }
+        }
+      },
+      "GroupMemberView": {
+        "type": "object",
+        "description": "One agent member entry in [`GroupInfoResponse`].",
+        "required": [
+          "agentId",
+          "name",
+          "mode",
+          "scopeRole",
+          "isGuest",
+          "sharePastMessages",
+          "homeSpaceId",
+          "homeSpaceName",
+          "principalKind",
+          "availabilityStatus",
+          "joinedAt"
+        ],
+        "properties": {
+          "agentId": {
+            "$ref": "#/components/schemas/ConfiguredAgentId",
+            "description": "The Agent's id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise role subtitle (e.g. `\"Architect\"`)."
+          },
+          "avatar": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional avatar identifier or URL."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AgentMode",
+            "description": "Canonical turn-taking mode (`active`, `listen` (Smart), or `mention`)."
+          },
+          "isLead": {
+            "type": "boolean",
+            "description": "Whether this member is the designated group Lead."
+          },
+          "scopeRole": {
+            "type": "string",
+            "description": "Scope roster role (`member`, `channel_guest`, or `thread_guest`)."
+          },
+          "isGuest": {
+            "type": "boolean",
+            "description": "Whether this member is an isolated cross-Space or bounded-thread Guest."
+          },
+          "sharePastMessages": {
+            "type": "boolean",
+            "description": "Whether this member may read messages sent before joining."
+          },
+          "historyCutoffMessageId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageId",
+                "description": "Captured join cutoff message id enforced when `sharePastMessages` is `false`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "homeSpaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Owning Space id of this Agent."
+          },
+          "homeSpaceName": {
+            "type": "string",
+            "description": "Owning Space display name of this Agent."
+          },
+          "principalKind": {
+            "$ref": "#/components/schemas/AgentPrincipalKind",
+            "description": "Principal classification (`internal_specialist` or `external_principal`)."
+          },
+          "availabilityStatus": {
+            "$ref": "#/components/schemas/AgentAvailabilityStatus",
+            "description": "Live availability status."
+          },
+          "joinedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When the member joined this group."
+          }
+        }
+      },
       "GroupPolicy": {
         "type": "string",
         "description": "One of: allow, ask, never. A newer server may send another word; clients keep it as it is.",
@@ -48751,6 +50500,118 @@
           }
         }
       },
+      "MentionCandidate": {
+        "type": "object",
+        "description": "One `@mention` candidate returned for a group channel.",
+        "required": [
+          "agentId",
+          "name",
+          "homeSpaceId",
+          "homeSpaceName",
+          "isCrossSpaceGuest",
+          "principalKind",
+          "mode",
+          "defaultSharePastMessages",
+          "availabilityStatus"
+        ],
+        "properties": {
+          "agentId": {
+            "$ref": "#/components/schemas/ConfiguredAgentId",
+            "description": "The Agent's id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise role subtitle."
+          },
+          "avatar": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional avatar identifier or URL."
+          },
+          "homeSpaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Owning Space id."
+          },
+          "homeSpaceName": {
+            "type": "string",
+            "description": "Owning Space display name."
+          },
+          "isCrossSpaceGuest": {
+            "type": "boolean",
+            "description": "Whether adding this agent would join it as an isolated cross-Space Guest."
+          },
+          "principalKind": {
+            "$ref": "#/components/schemas/AgentPrincipalKind",
+            "description": "Principal classification."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AgentMode",
+            "description": "Current canonical mode (for `inGroup`) or default mode on join (`listen` / Smart)."
+          },
+          "isLead": {
+            "type": "boolean",
+            "description": "Whether this candidate is the designated group Lead."
+          },
+          "defaultSharePastMessages": {
+            "type": "boolean",
+            "description": "Default past-history sharing toggle when adding this agent (`true` same-Space, `false` Guest)."
+          },
+          "availabilityStatus": {
+            "$ref": "#/components/schemas/AgentAvailabilityStatus",
+            "description": "Live availability status."
+          }
+        }
+      },
+      "MentionCandidatesResponse": {
+        "type": "object",
+        "description": "`GET /api/rooms/{id}/mention-candidates`: grouped `@mention` suggestions for 1-tap add.",
+        "required": [
+          "room",
+          "spaceId",
+          "spaceName",
+          "inGroup",
+          "canAdd"
+        ],
+        "properties": {
+          "room": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "The group channel room id."
+          },
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Owning Space id."
+          },
+          "spaceName": {
+            "type": "string",
+            "description": "Owning Space display name."
+          },
+          "inGroup": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MentionCandidate"
+            },
+            "description": "Agents already participating in this group."
+          },
+          "canAdd": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MentionCandidate"
+            },
+            "description": "Agents not yet in this group that may be added with 1 tap."
+          }
+        }
+      },
       "MessageBlock": {
         "anyOf": [
           {
@@ -48948,6 +50809,24 @@
               },
               "payload": {
                 "$ref": "#/components/schemas/NeedsYouDigestBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "group_event"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/GroupEventBlock"
               }
             }
           },
@@ -49499,6 +51378,13 @@
             "type": "string",
             "description": "Its name, 1 to 80 characters."
           },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise role subtitle (1 to 80 characters)."
+          },
           "persona": {
             "type": [
               "string",
@@ -49644,6 +51530,17 @@
               {
                 "$ref": "#/components/schemas/AgentEscalationPolicy",
                 "description": "Escalation routing policy (`one_hop` when omitted)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notificationMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotificationMode",
+                "description": "Default notification preference (`all` when omitted)."
               },
               {
                 "type": "null"
@@ -57295,6 +59192,37 @@
               "$ref": "#/components/schemas/ExternalConnection"
             },
             "description": "The people from outside its Space let into it."
+          },
+          "groupBrief": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Editable group brief, when set."
+          },
+          "groupBriefVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Monotonic version counter incremented on each group brief change (omitted while `0`).",
+            "minimum": 0
+          },
+          "groupBriefUpdatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Author id of the last group brief change, when known."
+          },
+          "leadAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Optional designated group Lead agent id, when set."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -57400,6 +59328,24 @@
             ],
             "description": "Keep (omitted), clear (`null`), or replace the room's description card."
           },
+          "groupBrief": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keep (omitted), clear (`null`), or replace the editable group brief injected into every\nparticipating agent's context."
+          },
+          "leadAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Keep (omitted), clear (`null`), or set the designated group Lead agent id (separate from\nper-member turn-taking mode)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "projectId": {
             "oneOf": [
               {
@@ -57467,6 +59413,37 @@
               "null"
             ],
             "description": "Its description card text, when set."
+          },
+          "groupBrief": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Editable group brief injected into every participating agent's context, when set."
+          },
+          "groupBriefVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Monotonic version counter incremented on each group brief change.",
+            "minimum": 0
+          },
+          "groupBriefUpdatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Author id of the last group brief change, when known."
+          },
+          "leadAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Optional designated group Lead agent id, when set."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "projectId": {
             "oneOf": [
@@ -58418,13 +60395,34 @@
             "type": "string",
             "description": "When it answers: `active`, `listen` or `mention`."
           },
+          "isLead": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether this Agent is the designated group Lead."
+          },
           "lanePolicy": {
             "type": "string",
             "description": "Its session: `per_channel`, or `per_agent` (one across the Space's public Channels)."
           },
           "role": {
             "type": "string",
-            "description": "`member`, or `thread_guest` (in this one Thread or Task only)."
+            "description": "`member`, `thread_guest`, or `channel_guest`."
+          },
+          "sharePastMessages": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether this member may read messages sent before joining."
+          },
+          "isGuest": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether this member is a cross-Space or bounded-thread Guest."
           },
           "homeSpace": {
             "type": [
@@ -58433,6 +60431,24 @@
             ],
             "format": "int64",
             "description": "The Agent's owning Space id when known."
+          },
+          "homeSpaceName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Agent's owning Space display name when known."
+          },
+          "joinedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "When this Agent joined the Scope."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "principalKind": {
             "oneOf": [
@@ -58473,6 +60489,44 @@
             "type": "integer",
             "format": "int64",
             "description": "Its Space (`1`: the Personal Space)."
+          },
+          "spaceName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its Space display name when known."
+          },
+          "groupBrief": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Editable group brief injected into every participating agent's context."
+          },
+          "groupBriefVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Monotonic version counter incremented on each group brief update.",
+            "minimum": 0
+          },
+          "groupBriefUpdatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Author id of the last group brief update, when known."
+          },
+          "leadAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Optional designated group Lead agent id (separate from per-member mode)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "visibility": {
             "type": "string",
@@ -65715,6 +67769,37 @@
           },
           "config": {
             "description": "Replacement JSON object configuration for the plugin."
+          }
+        }
+      },
+      "UpdateGroupMemberRequest": {
+        "type": "object",
+        "description": "`PATCH /api/rooms/{id}/members/{agent_id}`: update mode, lead flag, and/or history sharing.",
+        "properties": {
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentMode",
+                "description": "Updated canonical turn-taking mode (`active`, `listen` (Smart), or `mention`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isLead": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Set `true` to make this member the group Lead, or `false` to clear it when it is Lead."
+          },
+          "sharePastMessages": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Updated past-history sharing setting."
           }
         }
       },

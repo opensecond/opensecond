@@ -110,6 +110,7 @@ pub(crate) mod screentime_day;
 pub(crate) mod secret_link;
 pub(crate) mod session;
 pub(crate) mod setting;
+pub(crate) mod sidecar_vector;
 pub(crate) mod slack_message;
 pub(crate) mod space;
 pub(crate) mod space_binding;

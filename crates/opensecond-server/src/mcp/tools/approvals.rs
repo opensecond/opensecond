@@ -31,7 +31,8 @@ fn approval_error(error: ApprovalError) -> ToolError {
         ApprovalError::File(_)
         | ApprovalError::Invalid(_)
         | ApprovalError::OverCap(_)
-        | ApprovalError::Closed => ToolError::refused(error.to_string()),
+        | ApprovalError::Closed
+        | ApprovalError::GuestOwnerRequired => ToolError::refused(error.to_string()),
         other => ToolError::failed(other),
     }
 }
@@ -134,6 +135,17 @@ impl Tool for ApprovalRequest {
         if let Some(task) = task {
             own_task(ctx, &agent, task).await?;
         }
+        let in_guest_room = ctx
+            .identity
+            .as_ref()
+            .is_some_and(opensecond_core::execution::ExecutionIdentity::is_guest)
+            || ctx
+                .app
+                .agent_turns()
+                .scopes()
+                .agent_is_guest_in(ctx.room, &agent.id)
+                .await
+                .unwrap_or(true);
         let ask = StepAsk {
             kind,
             target: args.target,
@@ -142,6 +154,7 @@ impl Tool for ApprovalRequest {
             files: paths(args.files),
             amount_cents: args.amount_cents,
             task,
+            in_guest_room,
         };
         let asked = ctx
             .app

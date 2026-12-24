@@ -227,6 +227,7 @@ async fn resolve_plan_target(
     task: Option<&TaskArg>,
     writes: bool,
 ) -> Result<TaskId, ToolError> {
+    super::ensure_not_guest_or_revoked(ctx, "task_plan").await?;
     if let Some(thread_arg) = thread {
         let (_, task_id) = resolve_thread(ctx, Some(thread_arg), writes).await?;
         let current = scope(ctx).await?;
@@ -252,6 +253,7 @@ pub(super) async fn task_of(
     named: Option<&TaskArg>,
     writes: bool,
 ) -> Result<TaskId, ToolError> {
+    super::ensure_not_guest_or_revoked(ctx, "task_plan").await?;
     let scope = scope(ctx).await?;
     let named = match named {
         Some(arg) => Some(

@@ -313,6 +313,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/{id}/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Adds an agent to a group channel from Agent Info and returns the refreshed Agent Info payload. */
+        post: operations["add_to_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents/{id}/inbound": {
         parameters: {
             query?: never;
@@ -332,6 +349,31 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{id}/info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Complete Agent Info payload: live availability, counts, role/instructions, apps/tools,
+         *     approvals/limits, notifications, model/compute, monthly budget limit, and groups in common.
+         */
+        get: operations["get_info__get_api_agents_id_info"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Updates Agent Info fields including role, instructions, notifications, model/compute override,
+         *     monthly limit, active toggle, policies, and operational limits. Mutating `monthlyLimitCents`,
+         *     `spendCap`, or `modelCompute` requires verified owner authorization (`SignedIn`).
+         */
+        patch: operations["update_info"];
         trace?: never;
     };
     "/api/agents/{id}/notes": {
@@ -4110,6 +4152,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/rooms/{id}/info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Complete Group Info payload for a channel: Space name, editable group brief, members with
+         *     participation modes and history sharing, notification state, and counts.
+         */
+        get: operations["get_info"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/rooms/{id}/links": {
         parameters: {
             query?: never;
@@ -4140,6 +4202,64 @@ export interface paths {
         post?: never;
         /** Deletes sideways link `{link_id}` connected to room `{id}`. */
         delete: operations["drop_link"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rooms/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adds one or more agents (same-Space teammates or isolated cross-Space Guests) to a group
+         *     channel and emits centered system event pills.
+         */
+        post: operations["add_members"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rooms/{id}/members/{agent_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes an agent member from a group channel and emits a centered system event pill. */
+        delete: operations["remove_member"];
+        options?: never;
+        head?: never;
+        /** Updates a group member's canonical mode, Lead flag, and/or past-history sharing setting. */
+        patch: operations["update_member"];
+        trace?: never;
+    };
+    "/api/rooms/{id}/mention-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Grouped `@mention` candidates for a group channel: current members vs agents available for
+         *     1-tap add (including cross-Space Guest metadata).
+         */
+        get: operations["mention_candidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6399,6 +6519,37 @@ export interface components {
              */
             taskId: number;
         };
+        /** @description `POST /api/agents/{id}/groups`: add an agent to a group channel from Agent Info. */
+        AddAgentToGroupRequest: {
+            /** @description Whether to designate this agent as the group Lead. */
+            isLead?: boolean | null;
+            mode?: components["schemas"]["AgentMode"] | null;
+            /** @description Target group channel room id. */
+            room: components["schemas"]["RoomId"];
+            /** @description Whether past messages are shared (`true` same-Space, `false` Guest when omitted). */
+            sharePastMessages?: boolean | null;
+        };
+        /** @description One member entry in [`AddGroupMembersRequest`]. */
+        AddGroupMemberItem: {
+            /** @description Agent id to add. */
+            agentId: components["schemas"]["ConfiguredAgentId"];
+            /** @description Whether to designate this member as the group Lead. */
+            isLead?: boolean | null;
+            mode?: components["schemas"]["AgentMode"] | null;
+            /** @description Whether past messages are shared (`true` for same-Space agents, `false` for Guests when omitted). */
+            sharePastMessages?: boolean | null;
+        };
+        /** @description `POST /api/rooms/{id}/members`: add one or more agents (same-Space or cross-Space Guest). */
+        AddGroupMembersRequest: {
+            agentId?: components["schemas"]["ConfiguredAgentId"] | null;
+            /** @description Whether to designate `agentId` as the group Lead. */
+            isLead?: boolean | null;
+            /** @description Batch of members to add in one call. */
+            members?: components["schemas"]["AddGroupMemberItem"][];
+            mode?: components["schemas"]["AgentMode"] | null;
+            /** @description Past-history sharing setting for `agentId`. */
+            sharePastMessages?: boolean | null;
+        };
         /** @description An agent, as lists show it. */
         Agent: {
             brain?: components["schemas"]["AgentBrainView"] | null;
@@ -6440,6 +6591,7 @@ export interface components {
             maxConcurrentThreads?: number;
             /** @description Its name, as the apps show it. */
             name: string;
+            notificationMode?: components["schemas"]["NotificationMode"] | null;
             /**
              * Format: int32
              * @description How many of its requests wait on an answer.
@@ -6454,6 +6606,8 @@ export interface components {
             project?: components["schemas"]["ProjectId"] | null;
             relation?: components["schemas"]["AgentSpaceRelation"] | null;
             reportsTo?: components["schemas"]["ConfiguredAgentId"] | null;
+            /** @description Optional concise role subtitle (e.g. `"Architect"`). */
+            role?: string | null;
             roleTier?: components["schemas"]["AgentRoleTier"] | null;
             room?: components["schemas"]["RoomId"] | null;
             /**
@@ -6475,6 +6629,59 @@ export interface components {
             /** @description The name of the secret file holding it. */
             secret: string;
         };
+        /** @description Summary of an agent's approval policy and operational limits. */
+        AgentApprovalsLimitsSummary: {
+            /** @description Escalation routing policy. */
+            escalationPolicy: components["schemas"]["AgentEscalationPolicy"];
+            /**
+             * Format: int32
+             * @description Count of configured approval exemptions.
+             */
+            exemptionsCount: number;
+            /**
+             * Format: int32
+             * @description Max concurrently running bounded Threads.
+             */
+            maxConcurrentThreads: number;
+            /**
+             * Format: int32
+             * @description Number of currently pending approval requests.
+             */
+            pendingApprovals: number;
+            /** @description Configured action approval policies. */
+            policies?: components["schemas"]["Policy"][];
+            spendCap?: components["schemas"]["SpendCap"] | null;
+            /** @description Concise human-readable summary label (e.g. `"Ask outward"`). */
+            summary: string;
+            /** @description Whether tasks' workers may run shell commands. */
+            workerShell: boolean;
+        };
+        /** @description Summary of apps and tools available to an agent. */
+        AgentAppsToolsSummary: {
+            /**
+             * Format: int32
+             * @description Total count of connected apps/tools.
+             */
+            count: number;
+            /** @description Individual app/tool items. */
+            items?: components["schemas"]["AgentAppToolSummary"][];
+        };
+        /** @description One connected app, MCP server, or channel entry summarized on Agent Info. */
+        AgentAppToolSummary: {
+            /** @description Whether this app/tool is currently connected or enabled. */
+            connected: boolean;
+            /** @description Entry kind (`tool`, `mcp`, `channel`, or `connection`). */
+            kind: string;
+            /** @description Human-readable name. */
+            name: string;
+            /** @description Optional secondary detail. */
+            subtitle?: string | null;
+        };
+        /**
+         * @description Live availability status shown on Group Info and Agent Info views.
+         * @enum {string}
+         */
+        AgentAvailabilityStatus: "active" | "busy" | "idle" | "offline";
         /** @description `GET /api/agents/{id}/brain` and `PUT /api/agents/{id}/brain` response. */
         AgentBrainView: {
             /** @description Agent identifier (`"main"`, etc.). */
@@ -6570,6 +6777,7 @@ export interface components {
             maxConcurrentThreads?: number | null;
             /** @description Its new name, 1 to 80 characters. */
             name?: string | null;
+            notificationMode?: components["schemas"]["NotificationMode"] | null;
             /** @description Its new persona, or `null` for none. */
             persona?: string | null;
             /** @description Who it works for now, 1 to 120 characters. */
@@ -6582,6 +6790,8 @@ export interface components {
             project?: number | null;
             /** @description New manager agent id, or `null` to report directly to the owner / Home. */
             reportsTo?: string | null;
+            /** @description Its new role subtitle, or `null` to clear it. */
+            role?: string | null;
             spendCap?: components["schemas"]["SpendCap"] | null;
             visibilityMode?: components["schemas"]["AgentVisibilityMode"] | null;
             /** @description Lets its tasks' workers run shell commands, or stops that. */
@@ -6610,11 +6820,137 @@ export interface components {
          * @enum {string}
          */
         AgentEscalationPolicy: "one_hop" | "direct_owner" | "manager_only";
+        /** @description One group channel this agent participates in (displayed in Agent Info `Groups in common`). */
+        AgentGroupMembership: {
+            /** @description Whether this agent participates as an isolated cross-Space Guest. */
+            isGuest: boolean;
+            /** @description Whether this agent is the designated Lead in this group. */
+            isLead?: boolean;
+            /** @description When the agent joined this group. */
+            joinedAt: components["schemas"]["Timestamp"];
+            /**
+             * Format: int32
+             * @description Total member count including the owner.
+             */
+            memberCount: number;
+            /** @description Display names of other agents in the group. */
+            memberNames?: string[];
+            /** @description Agent's canonical mode in this group (`active`, `listen` (Smart), or `mention`). */
+            mode: components["schemas"]["AgentMode"];
+            /** @description Group display name. */
+            name: string;
+            /** @description The group channel room id. */
+            room: components["schemas"]["RoomId"];
+            /** @description Whether this agent sees messages sent before joining this group. */
+            sharePastMessages: boolean;
+            /**
+             * Format: int64
+             * @description Group's owning Space id.
+             */
+            spaceId: number;
+            /** @description Group's owning Space display name. */
+            spaceName: string;
+        };
         /**
          * Format: int64
          * @description A sub-agent of a task's run.
          */
         AgentId: number;
+        /** @description Summary counts displayed on the Agent Info overview rows. */
+        AgentInfoCounts: {
+            /**
+             * Format: int32
+             * @description Shared media and files authored by or exchanged with this Agent.
+             */
+            media: number;
+            /**
+             * Format: int32
+             * @description Memory notes/facts scoped to this Agent (or owner facts for `main`).
+             */
+            memory: number;
+            /**
+             * Format: int32
+             * @description Pinned messages in the Agent's DM plus starred groups containing it.
+             */
+            starred: number;
+            /**
+             * Format: int32
+             * @description Bounded Threads assigned to or rooted under this Agent.
+             */
+            threads: number;
+        };
+        /** @description `GET /api/agents/{id}/info`: complete Agent Info payload. */
+        AgentInfoResponse: {
+            /** @description Whether the agent is active/enabled. */
+            active: boolean;
+            /** @description Approval policy and operational limits. */
+            approvalsLimits: components["schemas"]["AgentApprovalsLimitsSummary"];
+            /** @description Connected apps and tools summary. */
+            appsTools: components["schemas"]["AgentAppsToolsSummary"];
+            /** @description Live availability state (`active`, `busy`, `idle`, `offline`). */
+            availabilityStatus: components["schemas"]["AgentAvailabilityStatus"];
+            /** @description Non-archived group channels the agent can be added to. */
+            availableGroups?: components["schemas"]["AvailableGroupSummary"][];
+            /** @description Summary counts for threads, media, memory, and starred items. */
+            counts: components["schemas"]["AgentInfoCounts"];
+            dmRoomId?: components["schemas"]["RoomId"] | null;
+            /** @description Group channels this agent participates in. */
+            groupsInCommon?: components["schemas"]["AgentGroupMembership"][];
+            /**
+             * Format: int64
+             * @description Owning Space id.
+             */
+            homeSpaceId: number;
+            /** @description Owning Space display name. */
+            homeSpaceName: string;
+            /** @description The Agent's id. */
+            id: components["schemas"]["ConfiguredAgentId"];
+            /** @description System prompt / instructions (none for `main`). */
+            instructions?: string | null;
+            /** @description Model and compute configuration summary. */
+            modelCompute: components["schemas"]["AgentModelComputeSummary"];
+            /** @description Monthly USD execution budget cap and ledger usage. */
+            monthlyLimit: components["schemas"]["AgentMonthlyLimitSummary"];
+            /** @description Display name. */
+            name: string;
+            /** @description Default notification preference (`all`, `important`, or `muted`). */
+            notifications: components["schemas"]["NotificationMode"];
+            /** @description Principal display name. */
+            principal: string;
+            /** @description Principal classification. */
+            principalKind: components["schemas"]["AgentPrincipalKind"];
+            /** @description Optional concise role subtitle. */
+            role?: string | null;
+        };
+        /** @description `PATCH /api/agents/{id}/info`: partial update for Agent Info controls. */
+        AgentInfoUpdateRequest: {
+            /** @description Toggle agent active/enabled state (`false` pauses it across groups). */
+            active?: boolean | null;
+            escalationPolicy?: components["schemas"]["AgentEscalationPolicy"] | null;
+            /** @description Updated instructions / persona, or `null` to clear. */
+            instructions?: string | null;
+            /**
+             * Format: int32
+             * @description Updated concurrent thread cap (`1..=32`).
+             */
+            maxConcurrentThreads?: number | null;
+            modelCompute?: components["schemas"]["AgentBrainWrite"] | null;
+            /**
+             * Format: int64
+             * @description Updated monthly USD budget limit in cents, or `null` for uncapped.
+             */
+            monthlyLimitCents?: number | null;
+            /** @description Updated display name (1 to 80 characters). */
+            name?: string | null;
+            notifications?: components["schemas"]["NotificationMode"] | null;
+            /** @description Full replacement list of approval policies when provided. */
+            policies?: components["schemas"]["Policy"][] | null;
+            /** @description Updated role subtitle, or `null` to clear. */
+            role?: string | null;
+            spendCap?: components["schemas"]["SpendCap"] | null;
+            /** @description Toggle shell execution permission for this agent's task workers. */
+            workerShell?: boolean | null;
+        };
         /**
          * @description One of: part, verify, lane. A newer server may send another word; clients keep it as it is.
          * @example part
@@ -6622,6 +6958,53 @@ export interface components {
          * @example lane
          */
         AgentKind: string;
+        /**
+         * @description Canonical per-member turn-taking mode in a Scope (`active`, `listen` (Smart), or `mention`).
+         * @enum {string}
+         */
+        AgentMode: "active" | "listen" | "mention";
+        /** @description Summary of an agent's model and compute configuration. */
+        AgentModelComputeSummary: {
+            brain?: components["schemas"]["AgentBrainView"] | null;
+            /** @description Default model name when using Auto routing. */
+            defaultModel?: string | null;
+            /** @description Default provider name when using Auto routing. */
+            defaultProvider?: string | null;
+            /** @description Concise human-readable label (e.g. `"Auto"` or provider/model label). */
+            label: string;
+        };
+        /** @description Monthly USD execution budget summary backed by the budget ledger. */
+        AgentMonthlyLimitSummary: {
+            /** @description Budget brake status (`ok`, `soft_warn`, `hard_brake`). */
+            brake: components["schemas"]["BudgetBrakeStatus"];
+            /**
+             * Format: int64
+             * @description Monthly cap in USD cents (`None` = uncapped).
+             */
+            limitCents?: number | null;
+            /** @description Current billing month (`YYYY-MM`, UTC). */
+            periodMonth: string;
+            /**
+             * Format: int64
+             * @description Remaining USD headroom in cents (`None` = uncapped).
+             */
+            remainingCents?: number | null;
+            /**
+             * Format: int64
+             * @description Actively reserved USD cents in the current period.
+             */
+            reservedCents: number;
+            /**
+             * Format: int64
+             * @description Settled USD spend in the current period.
+             */
+            spentCents: number;
+            /**
+             * Format: int32
+             * @description Integer utilization percentage (`0..=999`), when capped.
+             */
+            utilizationPct?: number | null;
+        };
         /** @description One agent working now. */
         AgentNow: {
             /** @description The account it runs on. */
@@ -7379,6 +7762,29 @@ export interface components {
              *     request, and from a server that doesn't say it.
              */
             version?: string | null;
+        };
+        /** @description Group channel the agent is not yet a member of (for `"Add to a group"`). */
+        AvailableGroupSummary: {
+            /** @description Default past-history sharing setting when added. */
+            defaultSharePastMessages: boolean;
+            /**
+             * Format: int32
+             * @description Total current member count including the owner.
+             */
+            memberCount: number;
+            /** @description Group display name. */
+            name: string;
+            /** @description The group channel room id. */
+            room: components["schemas"]["RoomId"];
+            /**
+             * Format: int64
+             * @description Group's owning Space id.
+             */
+            spaceId: number;
+            /** @description Group's owning Space display name. */
+            spaceName: string;
+            /** @description Whether adding this agent would join it as an isolated cross-Space Guest. */
+            wouldJoinAsGuest: boolean;
         };
         /** @description How fresh one source the assistant reads is. */
         AwarenessSource: {
@@ -12416,6 +12822,158 @@ export interface components {
             /** @description The user it runs as. */
             user?: string | null;
         };
+        /** @description Structured payload for a centered in-chat group system event pill. */
+        GroupEventBlock: {
+            agentId?: components["schemas"]["ConfiguredAgentId"] | null;
+            /** @description Affected agent display name, when applicable. */
+            agentName?: string | null;
+            /**
+             * Format: int32
+             * @description New group brief version, when `kind` is `brief_updated`.
+             */
+            briefVersion?: number | null;
+            /** @description Whether the affected agent is a cross-Space Guest. */
+            isGuest?: boolean;
+            /** @description Updated Lead flag, when applicable. */
+            isLead?: boolean | null;
+            /** @description Discriminator describing the group mutation. */
+            kind: components["schemas"]["GroupEventKind"];
+            mode?: components["schemas"]["AgentMode"] | null;
+            previousMode?: components["schemas"]["AgentMode"] | null;
+            /** @description Updated past-history sharing setting, when applicable. */
+            sharePastMessages?: boolean | null;
+            /** @description Pre-formatted single-line display text for the centered pill. */
+            text: string;
+            /** @description Author id of the change (e.g., `"owner"`), when applicable. */
+            updatedBy?: string | null;
+        };
+        /**
+         * @description Kind of centered in-chat system event pill emitted on group channel changes.
+         * @enum {string}
+         */
+        GroupEventKind: "member_added" | "member_removed" | "mode_changed" | "lead_changed" | "history_sharing_changed" | "brief_updated";
+        /** @description Summary counts displayed in the Group Info quick-action row. */
+        GroupInfoCounts: {
+            /**
+             * Format: int32
+             * @description Unique apps and tools available across group members / Space connections.
+             */
+            appsTools: number;
+            /**
+             * Format: int32
+             * @description Shared media and files attached in this group channel.
+             */
+            media: number;
+            /**
+             * Format: int32
+             * @description Pinned messages in this group channel.
+             */
+            pinned: number;
+            /**
+             * Format: int32
+             * @description Bounded Threads nested under this group channel.
+             */
+            threads: number;
+        };
+        /** @description `GET /api/rooms/{id}/info`: complete Group Info payload. */
+        GroupInfoResponse: {
+            /**
+             * Format: int32
+             * @description Count of agent members in the group.
+             */
+            agentCount: number;
+            /** @description Whether the room is archived. */
+            archived: boolean;
+            /** @description Counts for threads, apps/tools, media, and pinned items. */
+            counts: components["schemas"]["GroupInfoCounts"];
+            /** @description External people invited into this Scope. */
+            externalConnections?: components["schemas"]["ExternalConnection"][];
+            /** @description Editable group brief injected into every participating agent's context. */
+            groupBrief?: string | null;
+            /** @description Author id of the last group brief update, when known. */
+            groupBriefUpdatedBy?: string | null;
+            /**
+             * Format: int32
+             * @description Monotonic version counter incremented on each group brief update.
+             */
+            groupBriefVersion?: number;
+            /**
+             * Format: int32
+             * @description Count of Guest agent members in the group.
+             */
+            guestCount: number;
+            /** @description `ongoing`, `direct`, or `bounded`. */
+            kind: string;
+            leadAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
+            /**
+             * Format: int32
+             * @description Total member count including the owner (`1 + agentCount + external_connections.len()`).
+             */
+            memberCount: number;
+            /** @description Agent members with participation mode, history sharing, and home Space metadata. */
+            members: components["schemas"]["GroupMemberView"][];
+            /** @description Convenience boolean indicating whether notifications are currently muted. */
+            muted: boolean;
+            /** @description Group display name. */
+            name: string;
+            /** @description Current room notification preferences and effective delivery mode. */
+            notifications: components["schemas"]["RoomNotificationPage"];
+            /** @description The group channel room id. */
+            room: components["schemas"]["RoomId"];
+            /**
+             * Format: int64
+             * @description Owning Space id (`1`: Personal Space).
+             */
+            spaceId: number;
+            /** @description Owning Space display name (never hard-coded). */
+            spaceName: string;
+            /** @description Whether the room is starred by the owner. */
+            starred: boolean;
+            /** @description `public` (`#`) or `private` (`🔒`). */
+            visibility: string;
+        };
+        /** @description Response returned after adding, updating, or removing group members. */
+        GroupMemberMutationResponse: {
+            /** @description Structured centered system event pill messages appended to the group timeline. */
+            events?: components["schemas"]["ChatMessage"][];
+            /** @description Updated Group Info payload. */
+            group: components["schemas"]["GroupInfoResponse"];
+        };
+        /** @description One agent member entry in [`GroupInfoResponse`]. */
+        GroupMemberView: {
+            /** @description The Agent's id. */
+            agentId: components["schemas"]["ConfiguredAgentId"];
+            /** @description Live availability status. */
+            availabilityStatus: components["schemas"]["AgentAvailabilityStatus"];
+            /** @description Optional avatar identifier or URL. */
+            avatar?: string | null;
+            historyCutoffMessageId?: components["schemas"]["MessageId"] | null;
+            /**
+             * Format: int64
+             * @description Owning Space id of this Agent.
+             */
+            homeSpaceId: number;
+            /** @description Owning Space display name of this Agent. */
+            homeSpaceName: string;
+            /** @description Whether this member is an isolated cross-Space or bounded-thread Guest. */
+            isGuest: boolean;
+            /** @description Whether this member is the designated group Lead. */
+            isLead?: boolean;
+            /** @description When the member joined this group. */
+            joinedAt: components["schemas"]["Timestamp"];
+            /** @description Canonical turn-taking mode (`active`, `listen` (Smart), or `mention`). */
+            mode: components["schemas"]["AgentMode"];
+            /** @description Display name. */
+            name: string;
+            /** @description Principal classification (`internal_specialist` or `external_principal`). */
+            principalKind: components["schemas"]["AgentPrincipalKind"];
+            /** @description Optional concise role subtitle (e.g. `"Architect"`). */
+            role?: string | null;
+            /** @description Scope roster role (`member`, `channel_guest`, or `thread_guest`). */
+            scopeRole: string;
+            /** @description Whether this member may read messages sent before joining. */
+            sharePastMessages: boolean;
+        };
         /**
          * @description One of: allow, ask, never. A newer server may send another word; clients keep it as it is.
          * @example allow
@@ -15889,6 +16447,52 @@ export interface components {
              */
             turnsObserved: number;
         };
+        /** @description One `@mention` candidate returned for a group channel. */
+        MentionCandidate: {
+            /** @description The Agent's id. */
+            agentId: components["schemas"]["ConfiguredAgentId"];
+            /** @description Live availability status. */
+            availabilityStatus: components["schemas"]["AgentAvailabilityStatus"];
+            /** @description Optional avatar identifier or URL. */
+            avatar?: string | null;
+            /** @description Default past-history sharing toggle when adding this agent (`true` same-Space, `false` Guest). */
+            defaultSharePastMessages: boolean;
+            /**
+             * Format: int64
+             * @description Owning Space id.
+             */
+            homeSpaceId: number;
+            /** @description Owning Space display name. */
+            homeSpaceName: string;
+            /** @description Whether adding this agent would join it as an isolated cross-Space Guest. */
+            isCrossSpaceGuest: boolean;
+            /** @description Whether this candidate is the designated group Lead. */
+            isLead?: boolean;
+            /** @description Current canonical mode (for `inGroup`) or default mode on join (`listen` / Smart). */
+            mode: components["schemas"]["AgentMode"];
+            /** @description Display name. */
+            name: string;
+            /** @description Principal classification. */
+            principalKind: components["schemas"]["AgentPrincipalKind"];
+            /** @description Optional concise role subtitle. */
+            role?: string | null;
+        };
+        /** @description `GET /api/rooms/{id}/mention-candidates`: grouped `@mention` suggestions for 1-tap add. */
+        MentionCandidatesResponse: {
+            /** @description Agents not yet in this group that may be added with 1 tap. */
+            canAdd: components["schemas"]["MentionCandidate"][];
+            /** @description Agents already participating in this group. */
+            inGroup: components["schemas"]["MentionCandidate"][];
+            /** @description The group channel room id. */
+            room: components["schemas"]["RoomId"];
+            /**
+             * Format: int64
+             * @description Owning Space id.
+             */
+            spaceId: number;
+            /** @description Owning Space display name. */
+            spaceName: string;
+        };
         /** @description Typed interactive card attached to a chat message (plus unknown fallback) */
         MessageBlock: {
             /** @enum {string} */
@@ -15934,6 +16538,10 @@ export interface components {
             /** @enum {string} */
             kind: "needs_you_digest";
             payload: components["schemas"]["NeedsYouDigestBlock"];
+        } | {
+            /** @enum {string} */
+            kind: "group_event";
+            payload: components["schemas"]["GroupEventBlock"];
         } | {
             kind: string;
             payload: unknown;
@@ -16179,6 +16787,7 @@ export interface components {
             maxConcurrentThreads?: number | null;
             /** @description Its name, 1 to 80 characters. */
             name: string;
+            notificationMode?: components["schemas"]["NotificationMode"] | null;
             /** @description Its system prompt, up to 50,000 characters. */
             persona?: string | null;
             /** @description Who it works for, 1 to 120 characters. */
@@ -16186,6 +16795,8 @@ export interface components {
             principalKind?: components["schemas"]["AgentPrincipalKind"] | null;
             project?: components["schemas"]["ProjectId"] | null;
             reportsTo?: components["schemas"]["ConfiguredAgentId"] | null;
+            /** @description Optional concise role subtitle (1 to 80 characters). */
+            role?: string | null;
             room?: components["schemas"]["RoomId"] | null;
             spendCap?: components["schemas"]["SpendCap"] | null;
             visibilityMode?: components["schemas"]["AgentVisibilityMode"] | null;
@@ -19233,6 +19844,15 @@ export interface components {
             /** @description The people from outside its Space let into it. */
             externalConnections?: components["schemas"]["ExternalConnection"][] | null;
             goal?: components["schemas"]["GoalId"] | null;
+            /** @description Editable group brief, when set. */
+            groupBrief?: string | null;
+            /** @description Author id of the last group brief change, when known. */
+            groupBriefUpdatedBy?: string | null;
+            /**
+             * Format: int32
+             * @description Monotonic version counter incremented on each group brief change (omitted while `0`).
+             */
+            groupBriefVersion?: number;
             /** @description The room. */
             id: components["schemas"]["RoomId"];
             /** @description `ongoing` (a Channel) or `bounded` (a Thread or a Task). */
@@ -19243,6 +19863,7 @@ export interface components {
             lastId?: components["schemas"]["MessageId"] | null;
             /** @description The person said it (a sidebar shows "You: "). */
             lastMine?: boolean;
+            leadAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
             /** @description Its name (Main's, or its project's). */
             name: string;
             /**
@@ -19355,6 +19976,12 @@ export interface components {
             archived?: boolean | null;
             /** @description Keep (omitted), clear (`null`), or replace the room's description card. */
             description?: string | null;
+            /**
+             * @description Keep (omitted), clear (`null`), or replace the editable group brief injected into every
+             *     participating agent's context.
+             */
+            groupBrief?: string | null;
+            leadAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
             /** @description New display name (1 to 120 characters, unique case-insensitively across top-level rooms). */
             name?: string | null;
             projectId?: components["schemas"]["ProjectId"] | null;
@@ -19370,10 +19997,20 @@ export interface components {
             archived: boolean;
             /** @description Its description card text, when set. */
             description?: string | null;
+            /** @description Editable group brief injected into every participating agent's context, when set. */
+            groupBrief?: string | null;
+            /** @description Author id of the last group brief change, when known. */
+            groupBriefUpdatedBy?: string | null;
+            /**
+             * Format: int32
+             * @description Monotonic version counter incremented on each group brief change.
+             */
+            groupBriefVersion?: number;
             /** @description The updated room's id. */
             id: components["schemas"]["RoomId"];
             /** @description `ongoing` (a Channel), `direct` (a private 1:1 Agent DM), or `bounded` (a Thread or a Task). */
             kind: string;
+            leadAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
             /** @description Its current display name. */
             name: string;
             projectId?: components["schemas"]["ProjectId"] | null;
@@ -19743,6 +20380,13 @@ export interface components {
              * @description The Agent's owning Space id when known.
              */
             homeSpace?: number | null;
+            /** @description The Agent's owning Space display name when known. */
+            homeSpaceName?: string | null;
+            /** @description Whether this member is a cross-Space or bounded-thread Guest. */
+            isGuest?: boolean | null;
+            /** @description Whether this Agent is the designated group Lead. */
+            isLead?: boolean | null;
+            joinedAt?: components["schemas"]["Timestamp"] | null;
             /** @description Its session: `per_channel`, or `per_agent` (one across the Space's public Channels). */
             lanePolicy: string;
             /** @description When it answers: `active`, `listen` or `mention`. */
@@ -19750,8 +20394,10 @@ export interface components {
             /** @description Its name, as the apps show it. */
             name?: string | null;
             principalKind?: components["schemas"]["AgentPrincipalKind"] | null;
-            /** @description `member`, or `thread_guest` (in this one Thread or Task only). */
+            /** @description `member`, `thread_guest`, or `channel_guest`. */
             role: string;
+            /** @description Whether this member may read messages sent before joining. */
+            sharePastMessages?: boolean | null;
         };
         /** @description A room as a Scope (`GET /api/rooms/{id}/scope`). */
         ScopeView: {
@@ -19759,8 +20405,18 @@ export interface components {
             agents: components["schemas"]["ScopeAgent"][];
             /** @description The people from outside its Space let into it. */
             externalConnections: components["schemas"]["ExternalConnection"][];
+            /** @description Editable group brief injected into every participating agent's context. */
+            groupBrief?: string | null;
+            /** @description Author id of the last group brief update, when known. */
+            groupBriefUpdatedBy?: string | null;
+            /**
+             * Format: int32
+             * @description Monotonic version counter incremented on each group brief update.
+             */
+            groupBriefVersion?: number;
             /** @description `ongoing` (a Channel), `direct` (a private 1:1 Agent DM), or `bounded` (a Thread or a Task). */
             kind: string;
+            leadAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
             /** @description Its name. */
             name: string;
             parent?: components["schemas"]["RoomId"] | null;
@@ -19771,6 +20427,8 @@ export interface components {
              * @description Its Space (`1`: the Personal Space).
              */
             space: number;
+            /** @description Its Space display name when known. */
+            spaceName?: string | null;
             /** @description Whether the person starred it. */
             starred: boolean;
             task?: components["schemas"]["TaskId"] | null;
@@ -22383,6 +23041,14 @@ export interface components {
             /** @description Enable or disable the plugin (enabling fails with 403 until capabilities are approved). */
             enabled?: boolean | null;
         };
+        /** @description `PATCH /api/rooms/{id}/members/{agent_id}`: update mode, lead flag, and/or history sharing. */
+        UpdateGroupMemberRequest: {
+            /** @description Set `true` to make this member the group Lead, or `false` to clear it when it is Lead. */
+            isLead?: boolean | null;
+            mode?: components["schemas"]["AgentMode"] | null;
+            /** @description Updated past-history sharing setting. */
+            sharePastMessages?: boolean | null;
+        };
         /** @description Request body for `PATCH /api/threads/{id}`. */
         UpdateThreadRequest: {
             /** @description Keep, clear (`null`), or set the work brief. */
@@ -24927,6 +25593,60 @@ export interface operations {
             };
         };
     };
+    add_to_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddAgentToGroupRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated Agent Info payload */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentInfoResponse"];
+                };
+            };
+            /** @description Direct DM, disabled/existing member, or malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device (in either auth mode) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such agent or room */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     inbound: {
         parameters: {
             query?: never;
@@ -24980,6 +25700,119 @@ export interface operations {
                 };
             };
             /** @description No such configured agent (the default agent takes no bridge) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_info__get_api_agents_id_info: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Agent Info payload */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentInfoResponse"];
+                };
+            };
+            /** @description Invalid agent id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device (in either auth mode) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such agent */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_info: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentInfoUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated Agent Info payload */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentInfoResponse"];
+                };
+            };
+            /** @description Empty patch, invalid field, disabling main, or malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device (in either auth mode) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Selected model/compute target is not authorized for the agent's Space */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such agent or compute policy */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -35480,6 +36313,47 @@ export interface operations {
             };
         };
     };
+    get_info: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The room or channel's id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Group Info payload */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupInfoResponse"];
+                };
+            };
+            /** @description Sign-in is enforced and there is no session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such room */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     links: {
         parameters: {
             query?: never;
@@ -35626,6 +36500,212 @@ export interface operations {
                 };
             };
             /** @description No such room or link on this room */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group channel's room id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddGroupMembersRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated Group Info and emitted event pills */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupMemberMutationResponse"];
+                };
+            };
+            /** @description Direct DM, empty/duplicate request, unknown/disabled/existing agent, or malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device: adding members needs one in either mode */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such room */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id */
+                agent_id: string;
+                /** @description The group channel's room id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated Group Info and emitted event pill */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupMemberMutationResponse"];
+                };
+            };
+            /** @description Direct DM or invalid agent id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device: removing members needs one in either mode */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such room or group member */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id */
+                agent_id: string;
+                /** @description The group channel's room id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateGroupMemberRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated Group Info and emitted event pills */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupMemberMutationResponse"];
+                };
+            };
+            /** @description Direct DM, empty patch, invalid agent id, or malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device: updating members needs one in either mode */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such room or group member */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    mention_candidates: {
+        parameters: {
+            query?: {
+                /** @description Optional case-insensitive filter matching agent id, name, role, or home Space name. */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The group channel's room id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Grouped @mention candidates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MentionCandidatesResponse"];
+                };
+            };
+            /** @description Sign-in is enforced and there is no session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such room */
             404: {
                 headers: {
                     [name: string]: unknown;

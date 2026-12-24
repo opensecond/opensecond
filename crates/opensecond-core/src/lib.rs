@@ -30,6 +30,7 @@ pub mod execution;
 pub mod execution_gate;
 pub mod failover;
 pub mod fleet;
+pub mod group_info;
 pub mod guard;
 pub mod health_data;
 mod ids;

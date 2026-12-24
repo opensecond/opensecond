@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use opensecond_core::event::NewEvent;
 use opensecond_core::memory::learning::{Correction, NewCorrection, TrialJudge};
 use opensecond_core::memory::notes::Note;
-use opensecond_core::memory::recall::{Doc, NewDoc, Vectors};
+use opensecond_core::memory::recall::{Doc, NewDoc, ReadableScope, VectorScope, Vectors};
 use opensecond_core::messaging::voice::VoiceNote;
 use opensecond_core::task::{ProjectId, TaskId};
 use opensecond_core::{MessageId, RoomId, SpaceId};
@@ -57,6 +57,8 @@ pub struct SaidRecord {
     pub room_name: String,
     /// `true` when spoken by the owner.
     pub mine: bool,
+    /// `true` when spoken by a cross-Space or bounded-thread Guest (tagged `"guest"` in recall).
+    pub is_guest: bool,
     /// Message text.
     pub text: String,
     /// Timestamp.
@@ -241,11 +243,12 @@ pub trait RecallStorage: fmt::Debug + Send + Sync {
         path: &'a str,
     ) -> BoxFuture<'a, Result<(), MemoryStorageError>>;
 
-    /// Full-text search returning up to `limit` docs.
+    /// Full-text search returning up to `limit` docs filtered by `scope` before `LIMIT`.
     fn search_words<'a>(
         &'a self,
         query: &'a str,
         limit: u64,
+        scope: &'a ReadableScope,
     ) -> BoxFuture<'a, Result<Vec<Doc>, MemoryStorageError>>;
 
     /// Document frequency of `word`.
@@ -269,10 +272,10 @@ pub trait RecallStorage: fmt::Debug + Send + Sync {
     /// Returns up to `limit` docs lacking vectors.
     fn unembedded(&self, limit: u64) -> BoxFuture<'_, Result<Vec<Doc>, MemoryStorageError>>;
 
-    /// Persists normalized embedding vectors.
+    /// Persists normalized embedding vectors carrying `(space_id, room_id)` ownership tags.
     fn store_vectors<'a>(
         &'a self,
-        vectors: &'a [(i64, Vec<f32>)],
+        vectors: &'a [(i64, VectorScope, Vec<f32>)],
     ) -> BoxFuture<'a, Result<(), MemoryStorageError>>;
 
     /// Loads the complete vector snapshot block.
@@ -356,6 +359,16 @@ pub trait MemoryToolHost: fmt::Debug + Send + Sync {
 
     /// Returns the active turn provenance for `room`, if known.
     fn turn_start(&self, room: RoomId) -> Option<MemoryTurnStart>;
+
+    /// Returns the mandatory fail-closed [`ReadableScope`] for `(room, agent)`.
+    /// Trait default fails closed to [`ReadableScope::Denied`].
+    fn readable_scope(
+        &self,
+        _room: RoomId,
+        _agent: Option<&opensecond_core::agents::AgentId>,
+    ) -> BoxFuture<'_, ReadableScope> {
+        Box::pin(async { ReadableScope::Denied })
+    }
 }
 
 /// Default no-op tool host returning `SpaceId::PERSONAL` and `None` turn provenance.
@@ -369,5 +382,18 @@ impl MemoryToolHost for DefaultMemoryToolHost {
 
     fn turn_start(&self, _room: RoomId) -> Option<MemoryTurnStart> {
         None
+    }
+
+    fn readable_scope(
+        &self,
+        _room: RoomId,
+        _agent: Option<&opensecond_core::agents::AgentId>,
+    ) -> BoxFuture<'_, ReadableScope> {
+        Box::pin(async {
+            ReadableScope::Space {
+                space: SpaceId::PERSONAL,
+                room_cutoff: None,
+            }
+        })
     }
 }

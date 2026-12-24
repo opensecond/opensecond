@@ -70,6 +70,22 @@ pub struct RoomUpdateRequest {
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub description: Patch<String>,
+    /// Keep (omitted), clear (`null`), or replace the editable group brief injected into every
+    /// participating agent's context.
+    #[serde(default, alias = "group_brief", skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub group_brief: Patch<String>,
+    /// Keep (omitted), clear (`null`), or set the designated group Lead agent id (separate from
+    /// per-member turn-taking mode).
+    #[serde(
+        default,
+        alias = "lead_agent_id",
+        skip_serializing_if = "Patch::is_keep"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<crate::ids::ConfiguredAgentId>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub lead_agent_id: Patch<crate::ids::ConfiguredAgentId>,
     /// Keep (omitted), clear (`null`), or link a legacy project id.
     #[serde(default, alias = "project_id", skip_serializing_if = "Patch::is_keep")]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<ProjectId>))]
@@ -103,6 +119,18 @@ pub struct RoomUpdateResponse {
     /// Its description card text, when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Editable group brief injected into every participating agent's context, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_brief: Option<String>,
+    /// Monotonic version counter incremented on each group brief change.
+    #[serde(default)]
+    pub group_brief_version: u32,
+    /// Author id of the last group brief change, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_brief_updated_by: Option<String>,
+    /// Optional designated group Lead agent id, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_agent_id: Option<crate::ids::ConfiguredAgentId>,
     /// Legacy linked project id, when linked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<ProjectId>,
@@ -196,6 +224,26 @@ pub struct RoomRow {
     /// The people from outside its Space let into it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_connections: Option<Vec<crate::scopes::ExternalConnection>>,
+    /// Editable group brief, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_brief: Option<String>,
+    /// Monotonic version counter incremented on each group brief change (omitted while `0`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub group_brief_version: u32,
+    /// Author id of the last group brief change, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_brief_updated_by: Option<String>,
+    /// Optional designated group Lead agent id, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_agent_id: Option<crate::ids::ConfiguredAgentId>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if requires &T"
+)]
+const fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 impl RoomRow {
@@ -297,6 +345,10 @@ mod tests {
             starred: None,
             agents: None,
             external_connections: None,
+            group_brief: None,
+            group_brief_version: 0,
+            group_brief_updated_by: None,
+            lead_agent_id: None,
         }
     }
 
@@ -446,6 +498,10 @@ mod tests {
             visibility: "public".to_owned(),
             kind: "ongoing".to_owned(),
             description: Some("Core platform channel".to_owned()),
+            group_brief: None,
+            group_brief_version: 0,
+            group_brief_updated_by: None,
+            lead_agent_id: None,
             project_id: None,
             project_name: None,
             archived: false,
@@ -460,6 +516,7 @@ mod tests {
                 "visibility": "public",
                 "kind": "ongoing",
                 "description": "Core platform channel",
+                "groupBriefVersion": 0,
                 "archived": false,
             })
         );

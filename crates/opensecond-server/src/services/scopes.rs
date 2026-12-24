@@ -96,6 +96,8 @@ impl ScopeSnapshot {
                 mode: AgentMode::Active,
                 lane_policy: LanePolicy::PerChannel,
                 role: ScopeRole::Member,
+                share_past_messages: true,
+                history_cutoff_message_id: None,
                 added_by: None,
                 added_at: at,
             }];
@@ -106,6 +108,8 @@ impl ScopeSnapshot {
                 mode: AgentMode::Active,
                 lane_policy: LanePolicy::PerChannel,
                 role: ScopeRole::Member,
+                share_past_messages: true,
+                history_cutoff_message_id: None,
                 added_by: None,
                 added_at: at,
             }];
@@ -194,6 +198,164 @@ impl ScopeService {
     #[must_use]
     pub fn store(&self) -> &ScopeStore {
         &self.scopes
+    }
+
+    /// The Space store.
+    #[must_use]
+    pub fn spaces(&self) -> &SpaceStore {
+        &self.spaces
+    }
+
+    /// Every Space's display name keyed by [`SpaceId`].
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn space_names(&self) -> Result<BTreeMap<SpaceId, String>, DbError> {
+        Ok(self
+            .spaces
+            .list()
+            .await?
+            .into_iter()
+            .map(|s| (s.id, s.name))
+            .collect())
+    }
+
+    /// Returns the fail-closed [`ActorRoomMembership`](opensecond_core::memory::recall::ActorRoomMembership)
+    /// for `actor` in `room`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn actor_room_membership(
+        &self,
+        room: RoomId,
+        actor: &AgentId,
+    ) -> Result<opensecond_core::memory::recall::ActorRoomMembership, DbError> {
+        use opensecond_core::memory::recall::ActorRoomMembership;
+
+        let snapshot = self.snapshot().await?;
+        let Some(meta) = snapshot.metas.get(&room) else {
+            return Ok(ActorRoomMembership::NotMember);
+        };
+        let roster = snapshot.roster(room);
+        if let Some(entry) = roster.into_iter().find(|e| e.agent == *actor) {
+            return Ok(if entry.role.is_guest() {
+                ActorRoomMembership::Guest {
+                    agent_id: actor.clone(),
+                    room,
+                    share_past_messages: entry.share_past_messages,
+                    history_cutoff_message_id: entry.history_cutoff_message_id,
+                    joined_at: entry.added_at,
+                }
+            } else {
+                ActorRoomMembership::Member {
+                    agent_id: actor.clone(),
+                    room,
+                    room_space: meta.space,
+                    share_past_messages: entry.share_past_messages,
+                    history_cutoff_message_id: entry.history_cutoff_message_id,
+                    joined_at: entry.added_at,
+                }
+            });
+        }
+        if actor.is_main()
+            && snapshot.stored.get(&room).is_none_or(Vec::is_empty)
+            && snapshot.dm_agent(room).is_none()
+        {
+            return Ok(ActorRoomMembership::OwnerSpace { space: meta.space });
+        }
+        Ok(ActorRoomMembership::NotMember)
+    }
+
+    /// Computes the mandatory fail-closed [`ReadableScope`](opensecond_core::memory::recall::ReadableScope)
+    /// for `actor` in `room`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn readable_scope(
+        &self,
+        room: RoomId,
+        actor: &AgentId,
+    ) -> Result<opensecond_core::memory::recall::ReadableScope, DbError> {
+        Ok(opensecond_core::memory::recall::compute_readable_scope(
+            &self.actor_room_membership(room, actor).await?,
+        ))
+    }
+
+    /// Whether `room`'s effective roster currently includes any cross-Space or bounded-thread
+    /// Guest.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn room_has_guests(&self, room: RoomId) -> Result<bool, DbError> {
+        Ok(self
+            .snapshot()
+            .await?
+            .roster(room)
+            .iter()
+            .any(|e| e.role.is_guest()))
+    }
+
+    /// Whether `agent` participates in `room` strictly as a guest (`thread_guest` or
+    /// `channel_guest`).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn agent_is_guest_in(&self, room: RoomId, agent: &AgentId) -> Result<bool, DbError> {
+        let Some(meta) = self.scopes.meta(room).await? else {
+            return Ok(false);
+        };
+        let stored = self.scopes.roster(room).await?;
+        if stored.is_empty() && meta.lifetime == ScopeLifetime::Bounded {
+            return Ok(self
+                .snapshot()
+                .await?
+                .roster(room)
+                .into_iter()
+                .any(|e| e.agent == *agent && e.role.is_guest()));
+        }
+        Ok(stored
+            .into_iter()
+            .any(|e| e.agent == *agent && e.role.is_guest()))
+    }
+
+    /// Whether `agent` in `room` may access host-Space memory (fail-closed if audience cannot be
+    /// built).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn agent_space_memory_allowed(
+        &self,
+        room: RoomId,
+        agent: &AgentId,
+    ) -> Result<bool, DbError> {
+        Ok(self
+            .snapshot()
+            .await?
+            .audience()
+            .is_some_and(|audience| audience.agent_can_access_space_memory(room, agent)))
+    }
+
+    /// History-sharing policy for `agent` in `room`: `(share_past_messages, cutoff_message_id)`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn member_history_policy(
+        &self,
+        room: RoomId,
+        agent: &AgentId,
+    ) -> Result<Option<(bool, Option<opensecond_core::MessageId>)>, DbError> {
+        let roster = self.roster(room).await?;
+        Ok(roster
+            .into_iter()
+            .find(|e| e.agent == *agent)
+            .map(|e| (e.share_past_messages, e.history_cutoff_message_id)))
     }
 
     /// Every Scope, its roster and its external connections, now.
@@ -410,6 +572,10 @@ mod tests {
             lifetime,
             parent: parent.map(RoomId::new),
             task: (lifetime == ScopeLifetime::Bounded).then(|| TaskId::new(id)),
+            group_brief: None,
+            group_brief_version: 0,
+            group_brief_updated_by: None,
+            lead_agent_id: None,
         }
     }
 
@@ -578,6 +744,9 @@ pub struct ScopeRoutes {
     turns: crate::services::agent_turns::AgentTurns,
     rooms: opensecond_db::RoomStore,
     clock: std::sync::Arc<dyn Clock>,
+    messages: Option<opensecond_db::MessageStore>,
+    execution_gate: Option<crate::services::execution_gate::ExecutionGateService>,
+    talk: Option<crate::services::talk::TalkService>,
 }
 
 impl ScopeRoutes {
@@ -592,7 +761,24 @@ impl ScopeRoutes {
             turns,
             rooms,
             clock,
+            messages: None,
+            execution_gate: None,
+            talk: None,
         }
+    }
+
+    /// Attaches message lookup (for capturing join cutoffs) and removal fencing hooks.
+    #[must_use]
+    pub fn with_fencing(
+        mut self,
+        messages: opensecond_db::MessageStore,
+        execution_gate: crate::services::execution_gate::ExecutionGateService,
+        talk: crate::services::talk::TalkService,
+    ) -> Self {
+        self.messages = Some(messages);
+        self.execution_gate = Some(execution_gate);
+        self.talk = Some(talk);
+        self
     }
 
     fn scopes(&self) -> &ScopeService {
@@ -616,6 +802,7 @@ impl ScopeRoutes {
             return Err(ScopeError::NotFound);
         };
         let names = self.scopes().agent_names().await?;
+        let space_names = self.scopes().space_names().await?;
         let starred = self
             .scopes()
             .store()
@@ -627,6 +814,14 @@ impl ScopeRoutes {
             room: crate::convert::room_to_api(room),
             name: row.name,
             space: meta.space.get(),
+            space_name: space_names.get(&meta.space).cloned(),
+            group_brief: row.group_brief,
+            group_brief_version: u32::try_from(row.group_brief_version.max(0)).unwrap_or(0),
+            group_brief_updated_by: row.group_brief_updated_by,
+            lead_agent_id: row
+                .lead_agent_id
+                .as_ref()
+                .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str())),
             visibility: meta.visibility.as_str().to_owned(),
             kind: meta.lifetime.as_str().to_owned(),
             task: meta.task.map(crate::convert::task_to_api),
@@ -636,6 +831,8 @@ impl ScopeRoutes {
                 &snapshot.roster(room),
                 &names,
                 &snapshot.agents,
+                &space_names,
+                meta.lead_agent_id.as_ref(),
             ),
             external_connections: snapshot
                 .external_of(room)
@@ -682,6 +879,10 @@ impl ScopeRoutes {
             lifetime: ScopeLifetime::Ongoing,
             parent: Some(RoomId::MAIN),
             task: None,
+            group_brief: None,
+            group_brief_version: 0,
+            group_brief_updated_by: None,
+            lead_agent_id: None,
         };
         let entries = self
             .validated_entries(&new.agents, &channel_meta, space_kind, visibility)
@@ -744,14 +945,43 @@ impl ScopeRoutes {
                 .await?;
         }
         let before = self.scopes().materialize(room).await?;
+        let before_by_agent: BTreeMap<AgentId, RosterEntry> = before
+            .iter()
+            .cloned()
+            .map(|entry| (entry.agent.clone(), entry))
+            .collect();
+        let latest_id = match &self.messages {
+            Some(messages) => messages.latest_id_in(room).await?,
+            None => None,
+        };
         for old in &before {
             if !wanted.iter().any(|w| w.agent == old.agent) {
                 self.scopes().store().remove_agent(room, &old.agent).await?;
+                drop(self.turns.reset_cursor(room, &old.agent).await);
+                if meta.lead_agent_id.as_ref() == Some(&old.agent) {
+                    drop(self.rooms.set_lead_agent(room, None).await);
+                }
+                if let Some(gate) = &self.execution_gate {
+                    gate.on_member_removed(room, &old.agent).await;
+                }
+                if let Some(talk) = &self.talk {
+                    talk.cancel_agent_in_room(room, &old.agent);
+                }
             }
         }
-        for entry in &wanted {
-            let joined = !before.iter().any(|old| old.agent == entry.agent);
-            self.scopes().store().put_agent(room, entry).await?;
+        for mut entry in wanted {
+            let joined = if let Some(prev) = before_by_agent.get(&entry.agent) {
+                entry.share_past_messages = prev.share_past_messages;
+                entry.history_cutoff_message_id = prev.history_cutoff_message_id;
+                entry.added_at = prev.added_at;
+                false
+            } else {
+                if !entry.share_past_messages {
+                    entry.history_cutoff_message_id = latest_id;
+                }
+                true
+            };
+            self.scopes().store().put_agent(room, &entry).await?;
             if joined {
                 self.turns.joined(room, &entry.agent).await?;
             }
@@ -789,14 +1019,31 @@ impl ScopeRoutes {
             })?,
         };
         let before = self.scopes().materialize(room).await?;
-        let joined = !before.iter().any(|old| old.agent == agent);
+        let existing = before.into_iter().find(|old| old.agent == agent);
+        let joined = existing.is_none();
+        let (share_past_messages, history_cutoff_message_id, added_at) =
+            if let Some(prev) = existing {
+                (
+                    prev.share_past_messages,
+                    prev.history_cutoff_message_id,
+                    prev.added_at,
+                )
+            } else {
+                let cutoff = match &self.messages {
+                    Some(messages) => messages.latest_id_in(room).await?,
+                    None => None,
+                };
+                (false, cutoff, self.clock.now())
+            };
         let entry = RosterEntry {
             agent: agent.clone(),
             mode,
             lane_policy: LanePolicy::PerChannel,
             role: ScopeRole::ThreadGuest,
+            share_past_messages,
+            history_cutoff_message_id,
             added_by: Some(opensecond_core::scope::OWNER_USER.to_owned()),
-            added_at: self.clock.now(),
+            added_at,
         };
         self.scopes().store().put_agent(room, &entry).await?;
         if joined {
@@ -908,13 +1155,13 @@ impl ScopeRoutes {
             if entry.lane_policy == LanePolicy::PerAgent
                 && (!meta.is_ongoing()
                     || visibility == Visibility::Private
-                    || entry.role == ScopeRole::ThreadGuest)
+                    || entry.role.is_guest())
             {
                 return Err(ScopeError::refused(
                     "one session across Channels is only for public Channels with members",
                 ));
             }
-            if !meta.is_ongoing() || entry.role == ScopeRole::ThreadGuest {
+            if !meta.is_ongoing() || entry.role.is_guest() {
                 entry.lane_policy = LanePolicy::PerChannel;
             }
             entries.push(entry);
@@ -962,6 +1209,8 @@ fn parse_roster_entry(
         mode,
         lane_policy,
         role,
+        share_past_messages: !role.is_guest(),
+        history_cutoff_message_id: None,
         added_by: Some(opensecond_core::scope::OWNER_USER.to_owned()),
         added_at: now,
     })

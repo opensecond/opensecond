@@ -293,6 +293,12 @@ impl HookBus {
     /// per-plugin (`150 ms`) and total (`250 ms`) caps, panic containment, deterministic
     /// `(priority DESC, source_plugin ASC, id ASC)` ordering, and `remaining_token_budget`.
     pub async fn before_turn_context(&self, input: &TurnContextInput) -> Vec<ContextFrame> {
+        if input.has_guests_in_room
+            || input.readable_scope.is_denied()
+            || input.readable_scope.is_guest()
+        {
+            return Vec::new();
+        }
         let entries = {
             let slots = self
                 .slots
@@ -376,6 +382,9 @@ impl HookBus {
     /// Dispatches `after_turn` asynchronously off the critical reply path inside tracked,
     /// panic-contained Tokio tasks.
     pub fn after_turn(&self, event: TurnCompletedEvent) {
+        if event.author_is_guest {
+            return;
+        }
         self.events
             .publish_kernel(KernelEvent::TurnCompleted(event.clone()));
         let entries = {
@@ -562,6 +571,12 @@ impl HookBus {
     ///
     /// Fails open to [`SessionCompactAction::Keep`] on any error, panic, or timeout.
     pub async fn before_turn_compact(&self, input: &TurnContextInput) -> SessionCompactAction {
+        if input.has_guests_in_room
+            || input.readable_scope.is_denied()
+            || input.readable_scope.is_guest()
+        {
+            return SessionCompactAction::Keep;
+        }
         let entries = {
             let slots = self
                 .slots
