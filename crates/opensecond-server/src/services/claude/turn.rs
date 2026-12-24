@@ -27,6 +27,7 @@ struct TurnContext {
     delivery: Prepared,
     prompt: String,
     provider: Option<ProviderEnv>,
+    model: Option<String>,
     permissions: Option<crate::services::agent_permissions::EffectivePermissions>,
     effort: Option<String>,
     kept_open: bool,
@@ -87,6 +88,7 @@ impl ClaudeAssistant {
                         agent,
                         account,
                         ctx.provider.clone(),
+                        ctx.model.as_deref(),
                         ctx.permissions.clone(),
                         ctx.effort.as_deref(),
                         &mut ctx.kept,
@@ -118,11 +120,12 @@ impl ClaudeAssistant {
         let handover = self
             .prepare_kept_session(room, lane, turn.fresh_session, &envelope, &mut kept)
             .await?;
-        let chosen = self.chosen(room);
-        let (compute_effort, compute_mode, pinned) = self
-            .room_compute(room, Some(turn.lane.agent()), turn.is_event, &chosen)
+        let chosen = self.chosen_for_lane(lane);
+        let compute = self
+            .room_compute(room, turn.lane.agent(), turn.is_event, &chosen)
             .await;
-        let target_account = match pinned {
+        let model = compute.model.or_else(|| self.config.model.clone());
+        let target_account = match compute.account {
             Some(account) => Some(account),
             None => self.best_auto_account(&[], kept.account.as_deref()).await,
         };
@@ -130,9 +133,9 @@ impl ClaudeAssistant {
         let permissions = self
             .session_permissions(agent)
             .await?
-            .map(|effective| with_mode(effective, compute_mode));
-        let effort = permissions.is_some().then_some(compute_effort).flatten();
-        let taken = self.take_open(lane, &chosen);
+            .map(|effective| with_mode(effective, compute.mode));
+        let effort = compute.effort;
+        let taken = self.take_open(lane, model.as_deref());
         let name = self.ember_name(agent).await?;
         let taken = reusable(
             room,
@@ -157,6 +160,7 @@ impl ClaudeAssistant {
                 agent,
                 account,
                 provider.clone(),
+                model.as_deref(),
                 permissions.clone(),
                 effort.as_deref(),
                 &mut kept,
@@ -188,6 +192,7 @@ impl ClaudeAssistant {
             delivery,
             prompt,
             provider,
+            model,
             permissions,
             effort,
             kept_open,
@@ -400,6 +405,7 @@ impl ClaudeAssistant {
                 agent,
                 Some(next),
                 ctx.provider.clone(),
+                ctx.model.as_deref(),
                 ctx.permissions.clone(),
                 ctx.effort.as_deref(),
                 &mut ctx.kept,
@@ -508,6 +514,7 @@ impl ClaudeAssistant {
                 agent,
                 account,
                 ctx.provider.clone(),
+                ctx.model.as_deref(),
                 ctx.permissions.clone(),
                 ctx.effort.as_deref(),
                 &mut ctx.kept,

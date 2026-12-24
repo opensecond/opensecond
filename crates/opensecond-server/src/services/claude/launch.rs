@@ -39,7 +39,7 @@ impl ClaudeAssistant {
     /// conversation when it has one.
     #[expect(
         clippy::too_many_arguments,
-        reason = "room start state: agent, account, provider, resolved permissions, effort, and kept session"
+        reason = "room start state: agent, account, provider, resolved model, permissions, effort, and kept session"
     )]
     pub(super) async fn start(
         &self,
@@ -48,6 +48,7 @@ impl ClaudeAssistant {
         agent: &agent_room::AgentLaunchSpec,
         account: Option<String>,
         provider: Option<ProviderEnv>,
+        model: Option<&str>,
         permissions: Option<crate::services::agent_permissions::EffectivePermissions>,
         effort: Option<&str>,
         kept: &mut KeptSession,
@@ -64,6 +65,7 @@ impl ClaudeAssistant {
             setup,
             account.as_deref(),
             provider.as_ref(),
+            model,
             permissions.as_ref(),
             effort,
             kept.id.as_deref(),
@@ -79,7 +81,8 @@ impl ClaudeAssistant {
         let pipes = self.spawner.spawn(&launch)?;
         let mut session = Session {
             pipes,
-            model: self.chosen(room).model,
+            model: model.map(str::to_owned),
+            reported_model: None,
             agent: agent.fingerprint().map(str::to_owned),
             name,
             account: account.clone(),
@@ -90,7 +93,7 @@ impl ClaudeAssistant {
             prefix,
             compacted: false,
             context_window: None,
-            effort: permissions.as_ref().and(effort).map(str::to_owned),
+            effort: effort.map(str::to_owned),
             permissions,
         };
         let id = session.request_id("init");
@@ -101,6 +104,7 @@ impl ClaudeAssistant {
             return Err(ClaudeError::SessionEnded);
         }
         if room == RoomId::MAIN
+            && matches!(turn.lane, ExecutionLaneKey::DirectDm { .. })
             && let Some(compute) = self.compute.get()
         {
             compute.set_active_assistant_instance(account.as_deref().map(|id| {
@@ -121,7 +125,7 @@ impl ClaudeAssistant {
 
     fn base_launch_args(
         &self,
-        room: RoomId,
+        model: Option<&str>,
         agent: Option<&agent_room::AgentSetup>,
         owner_permissions: Option<&crate::services::agent_permissions::EffectivePermissions>,
         effort: Option<&str>,
@@ -139,18 +143,10 @@ impl ClaudeAssistant {
         ]
         .map(str::to_owned)
         .to_vec();
-        if let Some(model) = self
-            .chosen(room)
-            .model
-            .as_ref()
-            .or(self.config.model.as_ref())
-        {
+        if let Some(model) = model.or(self.config.model.as_deref()) {
             args.push(format!("--model={model}"));
         }
-        if agent.is_none()
-            && owner_permissions.is_some()
-            && let Some(effort) = effort
-        {
+        if let Some(effort) = effort {
             args.push(format!("--effort={effort}"));
         }
         if let Some(effective) = owner_permissions {
@@ -235,6 +231,7 @@ impl ClaudeAssistant {
         agent: Option<&agent_room::AgentSetup>,
         account: Option<&str>,
         provider: Option<&ProviderEnv>,
+        model: Option<&str>,
         permissions: Option<&crate::services::agent_permissions::EffectivePermissions>,
         effort: Option<&str>,
         resume: Option<&str>,
@@ -250,13 +247,7 @@ impl ClaudeAssistant {
         } else {
             None
         };
-        let args = self.base_launch_args(
-            turn.room,
-            agent,
-            owner_permissions.as_ref(),
-            permissions.and(effort),
-            resume,
-        );
+        let args = self.base_launch_args(model, agent, owner_permissions.as_ref(), effort, resume);
         let mut launch = Launch {
             program: config.command.clone(),
             args,

@@ -20,6 +20,20 @@ use crate::convert::timestamp_to_api;
 use crate::services::agent_provider::ProviderEnv;
 use opensecond_api as api;
 
+/// Effective compute settings resolved for one Claude CLI turn.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ResolvedTurnCompute {
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) mode: Option<opensecond_core::providers::RuntimeMode>,
+    pub(super) account: Option<String>,
+}
+
+fn non_empty(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
 impl ClaudeAssistant {
     /// Closes any open in-memory CLI session belonging to `room` (its own lane and any other
     /// agent lane scoped to it) so its next turn starts fresh.
@@ -145,62 +159,116 @@ impl ClaudeAssistant {
         }
     }
 
-    /// Reads `room`'s Team Lead compute resolution (preferred account, reasoning effort, and
-    /// clamped access mode) from [`ComputeService`](crate::services::compute::ComputeService),
-    /// honoring any explicit room override on `chosen`.
+    /// Reads `room` and `agent`'s Team Lead compute resolution (model, preferred account,
+    /// reasoning effort, and clamped access mode) from
+    /// [`ComputeService`](crate::services::compute::ComputeService), honoring any explicit
+    /// override on `chosen` and falling back to persisted `agent_brains` directly when full
+    /// Space compute routing yields no decision.
     pub(super) async fn room_compute(
         &self,
         room: RoomId,
-        agent: Option<&opensecond_core::agents::AgentId>,
+        agent: &opensecond_core::agents::AgentId,
         is_event: bool,
         chosen: &RoomChoice,
-    ) -> (
-        Option<String>,
-        Option<opensecond_core::providers::RuntimeMode>,
-        Option<String>,
-    ) {
-        let mut preferred = chosen
-            .account
-            .as_deref()
-            .filter(|id| self.can_take(id))
-            .map(str::to_owned);
+    ) -> ResolvedTurnCompute {
+        let mut out = ResolvedTurnCompute {
+            model: chosen.model.as_deref().and_then(non_empty),
+            effort: None,
+            mode: None,
+            account: chosen
+                .account
+                .as_deref()
+                .filter(|id| self.can_take(id))
+                .map(str::to_owned),
+        };
         let Some(compute) = self.compute.get() else {
-            return (None, None, preferred);
+            return out;
         };
         let resolved = match compute
             .resolve_chat(crate::services::compute::roles::ChatAsk {
                 room,
-                agent,
+                agent: Some(agent),
                 event: is_event,
             })
             .await
         {
-            Ok(Some(resolved)) => resolved,
-            Ok(None) => return (None, None, preferred),
+            Ok(Some(resolved)) => Some(resolved),
+            Ok(None) => None,
             Err(error) => {
-                tracing::debug!(%room, %error, "room compute resolution fell back to defaults");
-                return (None, None, preferred);
+                tracing::debug!(%room, %agent, %error, "room compute resolution fell back to agent brain / defaults");
+                None
             }
         };
-        if preferred.is_none() {
+        if let Some(resolved) = resolved {
             let candidate = &resolved.decision.selected;
-            if matches!(
+            let is_claude_driver = matches!(
                 candidate.driver,
                 ComputeDriverKind::Claude | ComputeDriverKind::Http
-            ) && self.can_take(&candidate.instance_id)
-            {
-                preferred = Some(candidate.instance_id.clone());
+            );
+            if is_claude_driver {
+                if out.account.is_none() && self.can_take(&candidate.instance_id) {
+                    out.account = Some(candidate.instance_id.clone());
+                }
+                if resolved.has_brain_target {
+                    if !resolved.has_explicit_brain_policy
+                        && resolved.policy_id.as_deref()
+                            == Some(crate::services::compute::PERSONAL_CHAT_POLICY_ID)
+                        && let Some(brain_model) =
+                            resolved.brain_claude_model.as_deref().and_then(non_empty)
+                    {
+                        out.model = Some(brain_model);
+                    } else if let Some(model) = non_empty(&candidate.model) {
+                        out.model = Some(model);
+                    }
+                } else if out.model.is_none()
+                    && resolved
+                        .policy_id
+                        .as_deref()
+                        .is_some_and(|id| id != crate::services::compute::PERSONAL_CHAT_POLICY_ID)
+                    && let Some(model) = non_empty(&candidate.model)
+                {
+                    out.model = Some(model);
+                }
+                out.effort = resolved.options.get(models::REASONING).cloned();
+            } else {
+                tracing::warn!(
+                    %room,
+                    %agent,
+                    driver = ?candidate.driver,
+                    model = %candidate.model,
+                    "agent brain resolved to a non-Claude driver while running on server-side ClaudeAssistant; keeping Claude CLI fallback model"
+                );
+            }
+            out.mode = self.clamp_room_mode(resolved.mode).await;
+            return out;
+        }
+        match compute.resolve_brain_claude_fallback(agent, is_event).await {
+            Ok(Some(fallback)) => {
+                if fallback.model.is_some() {
+                    out.model = fallback.model;
+                }
+                if fallback.effort.is_some() {
+                    out.effort = fallback.effort;
+                }
+                out.mode = self.clamp_room_mode(fallback.mode).await;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                tracing::debug!(%room, %agent, error = %err, "agent brain fallback could not be read");
             }
         }
-        let effort = resolved.options.get(models::REASONING).cloned();
-        let mut mode = resolved.mode;
-        if let Some(asked) = mode {
-            let ceiling = crate::services::providers::mode_policy(&self.settings)
-                .await
-                .rooms;
-            mode = Some(asked.min(ceiling));
-        }
-        (effort, mode, preferred)
+        out
+    }
+
+    async fn clamp_room_mode(
+        &self,
+        mode: Option<opensecond_core::providers::RuntimeMode>,
+    ) -> Option<opensecond_core::providers::RuntimeMode> {
+        let asked = mode?;
+        let ceiling = crate::services::providers::mode_policy(&self.settings)
+            .await
+            .rooms;
+        Some(asked.min(ceiling))
     }
 
     /// What `room`'s session said of its background tasks.
@@ -272,6 +340,16 @@ impl ClaudeAssistant {
         }
     }
 
+    /// Runs `lane`'s next turns on `choice` (isolated from other agents sharing the room).
+    pub fn choose_for_lane(&self, lane: ExecutionLaneKey, choice: RoomChoice) {
+        let mut state = self.state();
+        if choice == RoomChoice::default() {
+            state.chosen_lanes.remove(&lane);
+        } else {
+            state.chosen_lanes.insert(lane, choice);
+        }
+    }
+
     /// Best automatic Claude account based on `UsageStore` headroom, keeping `keep` sticky while
     /// it still has >= 10% headroom so live sessions do not churn unnecessarily.
     pub(super) async fn best_auto_account(
@@ -339,24 +417,39 @@ impl ClaudeAssistant {
             .map(|best| best.id)
     }
 
-    /// `room`'s open session, when it runs on the model chosen for the room (one on another
-    /// is closed, so the turn starts it again on the new one, the conversation going on).
+    /// `lane`'s open session, when it runs on `model` (one on another is closed so the turn
+    /// starts it again on the new one, the conversation going on).
     pub(super) fn take_open(
         &self,
         lane: &ExecutionLaneKey,
-        chosen: &RoomChoice,
+        model: Option<&str>,
     ) -> Option<Session> {
         let open = self.state().open.remove(lane)?;
-        if open.model == chosen.model {
+        if open.model.as_deref() == model {
             return Some(open);
         }
-        tracing::info!(%lane, "the room's model changed: restarting its session on it");
+        tracing::info!(
+            %lane,
+            from = open.model.as_deref().unwrap_or("default"),
+            to = model.unwrap_or("default"),
+            "the room's model changed: restarting its session on it"
+        );
         None
     }
 
-    /// What `room`'s turns run on, as chosen for it.
-    pub(super) fn chosen(&self, room: RoomId) -> RoomChoice {
-        self.state().chosen.get(&room).cloned().unwrap_or_default()
+    /// What `lane`'s turns run on, consulting per-lane choices first and falling back to the
+    /// room-level choice only for `DirectDm` lanes.
+    pub(super) fn chosen_for_lane(&self, lane: &ExecutionLaneKey) -> RoomChoice {
+        let state = self.state();
+        if let Some(choice) = state.chosen_lanes.get(lane) {
+            return choice.clone();
+        }
+        match lane {
+            ExecutionLaneKey::DirectDm { room_id, .. } => {
+                state.chosen.get(room_id).cloned().unwrap_or_default()
+            }
+            _ => RoomChoice::default(),
+        }
     }
 
     /// Whether account `id` is one of the runtime's and can take work now.
