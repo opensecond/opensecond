@@ -17,6 +17,7 @@ import {
   type ProviderField,
   type RoomStreamEvent,
   type State,
+  type TaskLiveEvent,
   type ThreadPhase,
   type ThreadSummary,
   type UrgencyTier,
@@ -80,6 +81,7 @@ describe("@opensecond/api-types", () => {
     expectTypeOf<Approval["urgency"]>().toEqualTypeOf<UrgencyTier | null | undefined>();
     expectTypeOf<NonNullable<NeedsYouDigestBlock["items"]>[number]["waitingLabel"]>().toBeString();
     expectTypeOf<ThreadSummary["phase"]>().toEqualTypeOf<ThreadPhase | null | undefined>();
+    expectTypeOf<TaskLiveEvent["phase"]>().toEqualTypeOf<ThreadPhase | null | undefined>();
     expectTypeOf<ThreadPhase["label"]>().toBeString();
   });
 });

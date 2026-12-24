@@ -62728,6 +62728,17 @@
               "null"
             ],
             "description": "Canonical single-line status summary. Left out by older servers."
+          },
+          "phase": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadPhase",
+                "description": "Extended quiet thread phase metadata (`Running`, `Waiting for you`, `In CI · n/m`, `Merging…`, `Blocked`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

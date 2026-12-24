@@ -21210,6 +21210,7 @@ export interface components {
             /** @description Branch lead whose team drawer hosts this task when tucked. Left out by older servers. */
             drawerLead?: string | null;
             idle?: components["schemas"]["TaskIdle"] | null;
+            phase?: components["schemas"]["ThreadPhase"] | null;
             /** @description Title of the active plan step, when available. */
             planStep?: string | null;
             /** @description The task's derived live state (`running`, `queued`, `todo`, `waiting`, etc.). */

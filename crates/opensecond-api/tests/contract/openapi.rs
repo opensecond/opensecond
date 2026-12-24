@@ -1142,4 +1142,5 @@ fn typing_urgency_and_thread_phase_schemas_use_camel_case() {
     assert!(properties(&document, "ThreadSummary").contains_key("phase"));
     assert!(properties(&document, "Execution").contains_key("phase"));
     assert!(properties(&document, "TaskLive").contains_key("phase"));
+    assert!(properties(&document, "TaskLiveEvent").contains_key("phase"));
 }

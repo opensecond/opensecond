@@ -702,6 +702,7 @@ impl TaskService {
             drawer_lead: None,
             status_label: None,
             status_summary: None,
+            phase: None,
         }));
     }
 
@@ -744,6 +745,7 @@ impl TaskService {
             drawer_lead: live_ref.and_then(|live| live.drawer_lead.clone()),
             status_label: live_ref.and_then(|live| live.status_label.clone()),
             status_summary: live_ref.and_then(|live| live.status_summary.clone()),
+            phase: live_ref.and_then(|live| live.phase.clone()),
         }));
     }
 

@@ -117,28 +117,26 @@ impl NeedsYouDigestService {
 
         for item in &items {
             let sent = nudged.get(&item.key).copied().unwrap_or(0);
-            if should_send_nudge(item.urgency, item.waiting_since, sent, now) {
-                let kind_hint = if item.approval_id.is_some() {
-                    Some("approve")
-                } else {
-                    None
-                };
-                if let NotificationPlan::UrgentPush {
+            if should_send_nudge(item.urgency, item.waiting_since, sent, now)
+                && let NotificationPlan::UrgentPush {
                     priority,
                     sound,
                     summary,
                     ..
-                } = initial_notification_plan(item.urgency, &item.agent_name, kind_hint)
-                {
-                    let room = item.room_id.unwrap_or(RoomId::MAIN);
-                    let reminder_body = format!("Reminder: {}", item.title);
-                    self.push
-                        .notify_needs_you(room, &summary, &reminder_body, priority, sound)
-                        .await;
-                    nudged.insert(item.key.clone(), sent.saturating_add(1));
-                    report.nudges_sent += 1;
-                    dirty = true;
-                }
+                } = initial_notification_plan(
+                    item.urgency,
+                    &item.agent_name,
+                    item.ask_kind.as_deref(),
+                )
+            {
+                let room = item.room_id.unwrap_or(RoomId::MAIN);
+                let reminder_body = format!("Reminder: {}", item.title);
+                self.push
+                    .notify_needs_you(room, &summary, &reminder_body, priority, sound)
+                    .await;
+                nudged.insert(item.key.clone(), sent.saturating_add(1));
+                report.nudges_sent += 1;
+                dirty = true;
             }
         }
         if dirty {
@@ -288,6 +286,7 @@ impl NeedsYouDigestService {
                     approval_id: Some(opensecond_core::ApprovalId::new(approval.id.get())),
                     room_id,
                     action_label: "Review".to_owned(),
+                    ask_kind: Some("approve".to_owned()),
                 });
             }
         }
@@ -361,6 +360,11 @@ impl NeedsYouDigestService {
                     approval_id: None,
                     room_id,
                     action_label: "Open".to_owned(),
+                    ask_kind: issue
+                        .decision
+                        .as_ref()
+                        .and_then(|d| d.kind.as_ref())
+                        .map(|k| k.as_str().to_owned()),
                 });
             }
         }

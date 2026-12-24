@@ -247,6 +247,8 @@ pub struct DigestItem {
     pub room_id: Option<RoomId>,
     /// Action label (`"Review"` or `"Open"`).
     pub action_label: String,
+    /// Optional ask kind hint (`"choose"`, `"approve"`, `"do"`) used for Lock Screen nudge copy.
+    pub ask_kind: Option<String>,
 }
 
 /// One formatted row inside a [`DigestRollup`].
@@ -558,6 +560,7 @@ mod tests {
                 approval_id: None,
                 room_id: Some(RoomId::MAIN),
                 action_label: "Open".to_owned(),
+                ask_kind: Some("do".to_owned()),
             },
             DigestItem {
                 key: "approval:1".to_owned(),
@@ -569,6 +572,7 @@ mod tests {
                 approval_id: Some(ApprovalId::new(1)),
                 room_id: Some(RoomId::MAIN),
                 action_label: "Review".to_owned(),
+                ask_kind: Some("approve".to_owned()),
             },
             DigestItem {
                 key: "task:2".to_owned(),
@@ -580,6 +584,7 @@ mod tests {
                 approval_id: None,
                 room_id: Some(RoomId::MAIN),
                 action_label: "Open".to_owned(),
+                ask_kind: Some("choose".to_owned()),
             },
         ];
 

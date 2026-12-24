@@ -225,6 +225,10 @@ async fn urgency_tiers_route_push_nudge_once_at_30m_and_post_hourly_general_roll
         apns.sent()[2].1.priority(),
         NotificationPriority::TimeSensitive
     );
+    assert_eq!(
+        apns.sent()[2].1.title(),
+        "Assistant needs an approval · 1 tap"
+    );
 
     // Advance another 55 minutes (90m total): 0 extra nudges, 1 hourly digest posted.
     app.clock.advance(SignedDuration::from_mins(55));

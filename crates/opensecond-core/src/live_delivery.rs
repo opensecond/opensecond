@@ -388,14 +388,30 @@ impl BufferedRelayTracker {
 
     /// Replaces the tracked active turn set from a fresh snapshot and returns an immediate
     /// [`TypingFrame`] for every active turn.
-    pub fn sync_snapshot(&mut self, seeds: &[SeedTurn<'_>], now_ms: u64) -> Vec<TypingFrame> {
+    pub fn sync_snapshot(
+        &mut self,
+        seeds: &[SeedTurn<'_>],
+        fallback_started_at: &str,
+        now_ms: u64,
+    ) -> Vec<TypingFrame> {
         let mut next = BTreeMap::new();
         let mut frames = Vec::with_capacity(seeds.len());
         for seed in seeds {
             let (agent_id, agent_name) = self.resolve_agent(seed.agent_id, seed.agent_name);
             let state = derive_typing_state(seed.has_text, seed.has_running_tool, seed.doing);
             let hint = sanitize_typing_hint(seed.doing);
-            let started_at = seed.started_at.unwrap_or_default().to_owned();
+            let started_at = seed
+                .started_at
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    self.turns
+                        .get(&seed.turn)
+                        .map(|prev| prev.started_at.clone())
+                        .filter(|s| !s.is_empty())
+                })
+                .unwrap_or_else(|| fallback_started_at.to_owned());
             let entry = BufferedTurnState {
                 agent_id,
                 agent_name,
@@ -517,7 +533,7 @@ impl BufferedRelayTracker {
         if let Some(hint) = sanitize_typing_hint(doing) {
             entry.hint = Some(hint);
         }
-        let next_state = if entry.state == TypingState::Composing {
+        let next_state = if entry.state == TypingState::Composing && !has_running_tool {
             TypingState::Composing
         } else {
             derive_typing_state(false, has_running_tool, doing)
@@ -555,8 +571,8 @@ impl BufferedRelayTracker {
         entry.plan = plan;
     }
 
-    /// Records a subagent telemetry update; promotes non-composing turns to
-    /// [`TypingState::Tooling`] when any subagent is running.
+    /// Records a subagent telemetry update; promotes turns to [`TypingState::Tooling`] when any
+    /// subagent is running.
     #[expect(
         clippy::too_many_arguments,
         reason = "pure event input matching subagent event wire attributes and monotonic clock"
@@ -573,7 +589,7 @@ impl BufferedRelayTracker {
     ) -> Option<TypingFrame> {
         let (entry, is_new) =
             self.ensure_turn(turn, seq, agent_id, agent_name, fallback_started_at, now_ms);
-        let next_state = if any_running && entry.state != TypingState::Composing {
+        let next_state = if any_running {
             TypingState::Tooling
         } else {
             entry.state
@@ -768,6 +784,7 @@ mod tests {
                 has_running_tool: false,
                 plan: None,
             }],
+            "2026-12-23T12:00:00Z",
             100,
         );
         assert_eq!(initial.len(), 1);
@@ -878,5 +895,96 @@ mod tests {
         assert_eq!(ended.state, TypingState::Idle);
         assert_eq!(ended.agent_id, "designer");
         assert_eq!(tracker.active_count(), 1);
+    }
+
+    #[test]
+    fn composing_transitions_back_to_tooling_on_running_tool_or_subagent() {
+        let mut tracker = BufferedRelayTracker::new("main", "Lead");
+        let start = tracker
+            .on_delta(1, 1, None, None, "2026-12-23T12:00:00Z", 100)
+            .expect("first delta enters composing");
+        assert_eq!(start.state, TypingState::Composing);
+
+        // Finished tool step while composing keeps Composing.
+        assert!(
+            tracker
+                .on_step(
+                    1,
+                    2,
+                    None,
+                    None,
+                    Some("Read file"),
+                    false,
+                    "2026-12-23T12:00:00Z",
+                    200,
+                )
+                .is_none()
+        );
+
+        // Running tool step after narration delta immediately transitions to Tooling with hint.
+        let tooling = tracker
+            .on_step(
+                1,
+                3,
+                None,
+                None,
+                Some("Searching codebase"),
+                true,
+                "2026-12-23T12:00:00Z",
+                300,
+            )
+            .expect("running tool transitions composing to tooling");
+        assert_eq!(tooling.state, TypingState::Tooling);
+        assert_eq!(tooling.hint.as_deref(), Some("Searching codebase"));
+
+        // Final reply delta transitions Tooling -> Composing immediately.
+        let composing = tracker
+            .on_delta(1, 4, None, None, "2026-12-23T12:00:00Z", 400)
+            .expect("reply delta transitions tooling to composing");
+        assert_eq!(composing.state, TypingState::Composing);
+
+        // Running subagent while composing also transitions to Tooling immediately.
+        let sub_tooling = tracker
+            .on_subagent(1, 5, None, None, true, "2026-12-23T12:00:00Z", 500)
+            .expect("running subagent transitions composing to tooling");
+        assert_eq!(sub_tooling.state, TypingState::Tooling);
+    }
+
+    #[test]
+    fn sync_snapshot_preserves_prior_started_at_or_uses_fallback() {
+        let mut tracker = BufferedRelayTracker::new("main", "Lead");
+        let first = tracker.sync_snapshot(
+            &[SeedTurn {
+                turn: 1,
+                seq: 1,
+                agent_id: None,
+                agent_name: None,
+                started_at: None,
+                doing: Some("Thinking…"),
+                has_text: false,
+                has_running_tool: false,
+                plan: None,
+            }],
+            "2026-12-23T12:00:05Z",
+            0,
+        );
+        assert_eq!(first[0].started_at, "2026-12-23T12:00:05Z");
+
+        let refreshed = tracker.sync_snapshot(
+            &[SeedTurn {
+                turn: 1,
+                seq: 2,
+                agent_id: None,
+                agent_name: None,
+                started_at: None,
+                doing: Some("Reading"),
+                has_text: false,
+                has_running_tool: true,
+                plan: None,
+            }],
+            "2026-12-23T12:05:00Z",
+            1_000,
+        );
+        assert_eq!(refreshed[0].started_at, "2026-12-23T12:00:05Z");
     }
 }

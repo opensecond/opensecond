@@ -513,6 +513,7 @@ fn scrub_snapshot_and_seed(
     mut snap: LiveSnapshot,
     version: StreamVersion,
     tracker: &mut BufferedRelayTracker,
+    fallback_started_at: &str,
     now_ms: u64,
 ) -> (LiveSnapshot, Vec<TypingFrame>) {
     if !version.lanes() {
@@ -572,7 +573,7 @@ fn scrub_snapshot_and_seed(
             });
         }
     }
-    let frames = tracker.sync_snapshot(&seeds, now_ms);
+    let frames = tracker.sync_snapshot(&seeds, fallback_started_at, now_ms);
     if let Some(live) = snap.live.as_mut() {
         scrub_live_for_buffered(live);
     }
@@ -606,7 +607,9 @@ async fn relay_buffered(
     let origin = tokio::time::Instant::now();
     let mut tracker = BufferedRelayTracker::new("main", default_agent_name);
     let mut pending_steps = std::collections::BTreeMap::<u64, LiveStepEvent>::new();
-    let (snap, typing_frames) = scrub_snapshot_and_seed(initial, version, &mut tracker, 0);
+    let initial_started_at = opensecond_core::SystemClock.now().to_string();
+    let (snap, typing_frames) =
+        scrub_snapshot_and_seed(initial, version, &mut tracker, &initial_started_at, 0);
     if tx
         .send(stream_event(&RoomStreamEvent::Snapshot(Box::new(snap))))
         .await
@@ -696,7 +699,8 @@ async fn handle_buffered_recv(
             pending_steps.clear();
             let (snap, fresh) = hub.subscribe_v2(room);
             *bcast = fresh;
-            let (scrubbed, frames) = scrub_snapshot_and_seed(snap, version, tracker, now_ms);
+            let (scrubbed, frames) =
+                scrub_snapshot_and_seed(snap, version, tracker, &fallback_started_at, now_ms);
             if tx
                 .send(stream_event(&RoomStreamEvent::Snapshot(Box::new(scrubbed))))
                 .await
@@ -721,7 +725,8 @@ async fn handle_buffered_recv(
     match event {
         RoomStreamEvent::Snapshot(snap) => {
             pending_steps.clear();
-            let (scrubbed, frames) = scrub_snapshot_and_seed(*snap, version, tracker, now_ms);
+            let (scrubbed, frames) =
+                scrub_snapshot_and_seed(*snap, version, tracker, &fallback_started_at, now_ms);
             if tx
                 .send(stream_event(&RoomStreamEvent::Snapshot(Box::new(scrubbed))))
                 .await
