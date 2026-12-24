@@ -294,18 +294,10 @@ impl TaskService {
         }
         let family = self.tasks.family().await?;
         let lives = self.lives(&candidates, &family).await?;
+        let slots_busy = self.workers.slots_busy().await;
         let mut acted = 0;
         for task in &candidates {
-            let dispatched_at = self.workers.dispatched_at(task.id);
-            if !is_start_deadline_eligible(StartDeadlineEligibility {
-                is_closed: task.status.is_closed(),
-                created_at: task.created,
-                dispatched_at,
-                sweeper_baseline: Some(baseline),
-            }) {
-                continue;
-            }
-            let Some((live, _)) = lives.get(&task.id) else {
+            let Some((live, last_run)) = lives.get(&task.id) else {
                 continue;
             };
             if matches!(
@@ -315,11 +307,26 @@ impl TaskService {
             {
                 continue;
             }
+            let dispatched_at = self.workers.dispatched_at(task.id);
+            let last_run_at = last_run
+                .as_ref()
+                .and_then(|run| run.started.or(run.requested).or(run.ended));
+            let failure = self.workers.failure_of(task.id);
+            if !is_start_deadline_eligible(StartDeadlineEligibility {
+                is_closed: task.status.is_closed(),
+                created_at: task.created,
+                dispatched_at,
+                sweeper_baseline: Some(baseline),
+                last_run_at,
+                slots_busy,
+                has_hard_failure: failure.is_some(),
+            }) {
+                continue;
+            }
             let main_key = format!("start_deadline_main:{}", task.id.get());
             if self.events.exists(&main_key).await? {
                 continue;
             }
-            let failure = self.workers.failure_of(task.id);
             let placement = failure.clone().map(PlacementDecision::Fail);
             let state = derive_unfinished_state(
                 &TaskLifecycleInput {
@@ -409,6 +416,9 @@ impl TaskService {
             tokio::select! {
                 () = stop.cancelled() => return,
                 _ = ticks.tick() => {}
+            }
+            if let Err(error) = self.workers.drain_queued().await {
+                tracing::warn!(%error, "queued runner task drain failed");
             }
             if let Err(error) = self.sweep_start_deadlines().await {
                 tracing::warn!(%error, "start-deadline sweep failed");

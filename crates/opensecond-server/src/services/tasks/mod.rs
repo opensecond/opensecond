@@ -244,6 +244,14 @@ pub trait TaskWorkers: fmt::Debug + Send + Sync {
     fn dispatched_at(&self, _task: TaskId) -> Option<Timestamp> {
         None
     }
+    /// Whether all configured runner concurrency slots are currently occupied.
+    fn slots_busy(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async { false })
+    }
+    /// Drains queued open assistant tasks into any free runner slots, respecting `max_working`.
+    fn drain_queued(&self) -> BoxFuture<'_, Result<usize, String>> {
+        Box::pin(async { Ok(0) })
+    }
 }
 
 /// A worker running now, as tasks see it.
