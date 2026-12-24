@@ -458,7 +458,7 @@ pub struct SyncService {
 }
 
 impl SyncService {
-    /// Creates an unbound [`SyncService`]; call [`Self::bind`] once `AppState`'s `Inner` exists.
+    /// Creates an unbound [`SyncService`]; call `Self::bind` once `AppState`'s `Inner` exists.
     #[must_use]
     pub fn new(db: Database, clock: Arc<dyn Clock>) -> Self {
         let (events, _) = broadcast::channel(SYNC_EVENTS_CAPACITY);
