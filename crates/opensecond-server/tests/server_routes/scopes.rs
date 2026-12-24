@@ -3182,6 +3182,7 @@ pub(crate) async fn cross_space_guest_isolation_and_history_cutoff_e2e() {
         "facts",
         "fact_set",
         "rooms",
+        "agent_send",
         "room_send",
     ] {
         assert!(

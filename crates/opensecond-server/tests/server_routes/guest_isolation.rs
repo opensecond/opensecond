@@ -1798,6 +1798,8 @@ pub(crate) async fn runner_and_hut_task_and_plan_tools_refuse_guests_without_lea
             "task_done",
             "thread_reply",
             "thread_update",
+            "agent_send",
+            "room_send",
         ] {
             assert!(
                 !names.contains(&forbidden),

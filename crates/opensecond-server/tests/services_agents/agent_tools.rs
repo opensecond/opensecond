@@ -71,6 +71,7 @@ async fn an_agent_room_is_served_its_own_tools_and_never_the_owners() {
         "tasks",
         "task_create",
         "wake_me_at",
+        "agent_send",
         "room_send",
         "thread_ask",
     ] {
@@ -106,6 +107,7 @@ async fn an_agent_room_is_served_its_own_tools_and_never_the_owners() {
         "slack_send",
         "recall",
         "agents",
+        "agent_send",
         "approval_request",
         "agent_reply",
         "agent_thread",
@@ -734,6 +736,7 @@ async fn an_agents_task_session_gets_its_approvals_and_none_of_the_owners_reads(
         "thread_ask",
         "thread_update",
         "thread_reply",
+        "agent_send",
         "approval_request",
         "approval_use",
         "facts",

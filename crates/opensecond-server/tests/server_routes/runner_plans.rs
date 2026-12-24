@@ -259,6 +259,7 @@ pub(crate) async fn the_runner_sessions_token_reaches_only_its_task_s_tools() {
             "thread_update",
             "thread_read",
             "task",
+            "agent_send",
             "plan_set",
             "plan_step",
             "plan_read",

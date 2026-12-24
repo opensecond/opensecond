@@ -14,12 +14,12 @@ use opensecond_core::agents::{Agent, AgentTool, acts_as_owner};
 use opensecond_core::task::TaskId;
 
 use super::{
-    AnyTool, ToolContext, ToolError, ToolSet, agent_memory, agent_tasks, agents, approvals,
-    delegation, room_tools, rooms, task_plan, thread_ops, tool,
+    AnyTool, ToolContext, ToolError, ToolSet, agent_memory, agent_send, agent_tasks, agents,
+    approvals, delegation, room_tools, rooms, task_plan, thread_ops, tool,
 };
 
 /// Every configured agent's own tools, whatever it lists.
-pub(crate) const AGENT_TOOLS: [&str; 14] = [
+pub(crate) const AGENT_TOOLS: [&str; 15] = [
     "approval_request",
     "approval_status",
     "approval_withdraw",
@@ -30,6 +30,7 @@ pub(crate) const AGENT_TOOLS: [&str; 14] = [
     "fact_set",
     "fact_drop",
     "agent_dm",
+    "agent_send",
     "room_send",
     "thread_ask",
     "thread_assign",
@@ -121,6 +122,7 @@ fn own() -> Vec<Box<dyn AnyTool>> {
         tool(agent_memory::AgentFactSet),
         tool(agent_memory::AgentFactDrop),
         tool(agents::AgentDm),
+        tool(agent_send::AgentSend),
         tool(rooms::RoomSend),
         tool(thread_ops::ThreadAsk),
         tool(thread_ops::ThreadAssign),
@@ -167,13 +169,15 @@ pub(crate) fn agent_tools(agent: &Agent, listed: &[AgentTool]) -> ToolSet {
 }
 
 /// The tools a bounded task session for a configured agent gets: its own thread/plan tools,
-/// its approvals, and read-only access to its own memory. Never owner tools or direct room posts.
+/// member-scoped `agent_send`, its approvals, and read-only access to its own memory. Never owner
+/// tools or `room_send`.
 pub(crate) fn agent_task_tools() -> ToolSet {
     ToolSet::new(vec![
         tool(thread_ops::ThreadRead),
         tool(thread_ops::ThreadReply),
         tool(thread_ops::ThreadAsk),
         tool(thread_ops::ThreadUpdate),
+        tool(agent_send::AgentSend),
         tool(task_plan::PlanSet),
         tool(task_plan::PlanStepTool),
         tool(task_plan::PlanRead),
@@ -274,6 +278,7 @@ mod tests {
             assert!(set.get(name).is_none(), "{name}");
         }
         assert!(set.get("approval_request").is_some());
+        assert!(set.get("agent_send").is_some());
         assert!(set.get("thread_ask").is_some());
         assert!(set.get("thread_update").is_some());
         assert!(

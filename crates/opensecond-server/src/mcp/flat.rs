@@ -56,7 +56,7 @@ pub const BUDGET: usize = 40_000;
 /// The tools a flat list gives in full first, in this order, while they fit [`BUDGET`]: the
 /// Thread-native primitives first, with legacy `task_*` / `session_*` aliases demoted to
 /// `more_tools` / `use_tool` for backward compatibility.
-const FIRST: [&str; 32] = [
+const FIRST: [&str; 33] = [
     "thread_open",
     "thread_reply",
     "thread_ask",
@@ -79,6 +79,7 @@ const FIRST: [&str; 32] = [
     "list_watches",
     "stop_watch",
     "rooms",
+    "agent_send",
     "room_send",
     "room_create",
     "room_update",

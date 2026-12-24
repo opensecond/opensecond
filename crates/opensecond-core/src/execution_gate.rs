@@ -18,6 +18,7 @@ use crate::supervise::{BrakeDecision, BrakeThresholds, BudgetLimits, WorkBudget}
 pub const GUEST_STRIPPED_TOOLS: &[&str] = &[
     "rooms",
     "room_send",
+    "agent_send",
     "room_create",
     "room_update",
     "room_archive",
@@ -77,10 +78,6 @@ pub const GUEST_STRIPPED_TOOLS: &[&str] = &[
 
 /// Baseline tools permitted by `(ExecutionPolicy, RuntimeKind)`.
 #[must_use]
-#[expect(
-    clippy::too_many_lines,
-    reason = "declarative tool allowlist table per policy and runtime kind"
-)]
 pub fn policy_tools(policy: ExecutionPolicy, runtime_kind: RuntimeKind) -> BTreeSet<String> {
     let list: &[&str] = match (policy, runtime_kind) {
         (ExecutionPolicy::Guarded, _) => &[
@@ -99,6 +96,7 @@ pub fn policy_tools(policy: ExecutionPolicy, runtime_kind: RuntimeKind) -> BTree
             "thread_read",
             "thread_assign",
             "thread_delegate",
+            "agent_send",
             "approval_request",
             "approval_status",
             "approval_withdraw",
@@ -123,6 +121,7 @@ pub fn policy_tools(policy: ExecutionPolicy, runtime_kind: RuntimeKind) -> BTree
             "thread_read",
             "thread_assign",
             "thread_delegate",
+            "agent_send",
             "approval_request",
             "approval_status",
             "approval_withdraw",
@@ -131,43 +130,6 @@ pub fn policy_tools(policy: ExecutionPolicy, runtime_kind: RuntimeKind) -> BTree
             "facts",
         ],
         (ExecutionPolicy::Direct, _) => &[],
-        (ExecutionPolicy::Interactive, RuntimeKind::ChatTurn) => &[
-            "approval_request",
-            "approval_status",
-            "approval_withdraw",
-            "approval_use",
-            "agent_reply",
-            "agent_thread",
-            "facts",
-            "fact_set",
-            "fact_drop",
-            "wake_me_at",
-            "list_checkins",
-            "cancel_checkin",
-            "watch",
-            "watch_note",
-            "list_watches",
-            "stop_watch",
-            "send_file",
-            "room_send",
-            "tasks",
-            "task_create",
-            "task_send",
-            "task_stop",
-            "task_cancel",
-            "thread_open",
-            "thread_reply",
-            "thread_ask",
-            "thread_update",
-            "thread_read",
-            "thread_list",
-            "thread_propose",
-            "thread_assign",
-            "thread_delegate",
-            "plan_set",
-            "plan_step",
-            "plan_read",
-        ],
         (ExecutionPolicy::Interactive | ExecutionPolicy::Coding, _) => &[
             "approval_request",
             "approval_status",
@@ -186,6 +148,8 @@ pub fn policy_tools(policy: ExecutionPolicy, runtime_kind: RuntimeKind) -> BTree
             "list_watches",
             "stop_watch",
             "send_file",
+            "room_send",
+            "agent_send",
             "tasks",
             "task_create",
             "task_send",
@@ -618,6 +582,7 @@ mod tests {
             "fact_set",
             "rooms",
             "room_send",
+            "agent_send",
             "agent_dm",
             "tell_owner",
             "recall",
@@ -647,6 +612,7 @@ mod tests {
                 assert!(full_non_guest.is_subset(&p_tools));
                 assert!(full_guest.is_subset(&full_non_guest));
                 assert!(full_guest.is_disjoint(&stripped));
+                assert!(!full_guest.contains("agent_send"));
 
                 for mask in 0_u32..32 {
                     let mut subset = BTreeSet::new();

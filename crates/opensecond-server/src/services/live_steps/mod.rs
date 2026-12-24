@@ -280,7 +280,7 @@ fn server_tool(tool: &str, input: &Value) -> Option<String> {
         "machines" => "Checking huts".to_owned(),
         "projects" => "Checking projects".to_owned(),
         "rooms" => "Checking rooms".to_owned(),
-        "room_send" => "Posting in a room".to_owned(),
+        "room_send" | "agent_send" => "Posting in a room".to_owned(),
         "room_create" => "Creating a room".to_owned(),
         "room_update" => "Updating a room".to_owned(),
         "room_archive" => "Archiving a room".to_owned(),

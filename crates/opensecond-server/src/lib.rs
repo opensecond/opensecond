@@ -647,6 +647,10 @@ async fn dependencies(
         guard: guard_deps(config, db, bridge.as_ref()),
         agent_configured: config.agent.command.is_some(),
         max_working: config.workers.worker_max,
+        agent_max_posts_per_hour: config
+            .agent
+            .max_posts_per_hour
+            .unwrap_or(opensecond_core::room_post::MAX_UNPROMPTED_POSTS_PER_HOUR),
         browser: browser_engine(&config.browser, http.clone()),
         browser_view: config.browser.view.clone(),
         browser_home: config.browser.home.clone(),

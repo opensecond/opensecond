@@ -25,6 +25,7 @@ pub(crate) use runners::SESSION_MOVE;
 pub(crate) use task_plan::PLAN_TOOLS;
 
 mod agent_memory;
+mod agent_send;
 mod agent_set;
 mod agent_tasks;
 mod agents;
@@ -132,6 +133,7 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(files::SendFile),
         tool(suggested_replies::SuggestReplies),
         tool(alerts::TellOwner),
+        tool(agent_send::AgentSend),
         tool(rooms::RoomSend),
         tool(rooms::Rooms),
         tool(rooms::RoomCreate),
@@ -199,14 +201,15 @@ pub(crate) fn family_tools() -> ToolSet {
     )
 }
 
-/// The room tools the runners' sessions get with the runner sessions' token: the task in full
-/// and its plan.
-const RUNNER_ROOM_TOOLS: [&str; 12] = [
+/// The room tools the runners' sessions get with the runner sessions' token: the task in full,
+/// member-scoped `agent_send`, and its plan.
+const RUNNER_ROOM_TOOLS: [&str; 13] = [
     "thread_reply",
     "thread_ask",
     "thread_update",
     "thread_read",
     "task",
+    "agent_send",
     "plan_set",
     "plan_step",
     "plan_read",
@@ -752,9 +755,9 @@ mod tests {
         let tools = room_tools();
         let eager: Vec<&str> = tools.iter_eager().map(AnyTool::name).collect();
         let lazy: Vec<&str> = tools.iter_lazy().map(AnyTool::name).collect();
-        assert_eq!(eager.len(), 57, "unexpected eager count: {eager:?}");
+        assert_eq!(eager.len(), 58, "unexpected eager count: {eager:?}");
         assert_eq!(lazy.len(), 18, "unexpected lazy count: {lazy:?}");
-        assert_eq!(tools.iter().count(), 75);
+        assert_eq!(tools.iter().count(), 76);
 
         let mut sorted_lazy = lazy.clone();
         sorted_lazy.sort_unstable();
@@ -805,6 +808,7 @@ mod tests {
             "project_set",
             "area_set",
             "goal_set",
+            "agent_send",
             "room_send",
             "rooms",
             "threads",

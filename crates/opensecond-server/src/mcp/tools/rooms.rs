@@ -23,7 +23,7 @@ use crate::services::rooms::{
 const LOGGED: usize = 80;
 
 /// Accepts either a string (`"Atlas"`, `"2"`) or a JSON integer (`2`) as a room selector string.
-fn string_or_id<'de, D>(deserializer: D) -> Result<String, D::Error>
+pub(super) fn string_or_id<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: Deserializer<'de>,
 {
@@ -94,7 +94,10 @@ impl Tool for RoomSend {
     async fn call(&self, ctx: &ToolContext, args: RoomSendArgs) -> Result<ToolOutput, ToolError> {
         let caller = super::agent_set::calling_agent(ctx).await?;
         if !caller.id.is_main() {
-            return send_as_agent(ctx, &caller, &args).await;
+            return super::agent_send::execute_agent_send(
+                ctx, &caller, &args.room, &args.text, None,
+            )
+            .await;
         }
 
         match ctx.app.rooms().send(ctx.room, &args.room, &args.text).await {
@@ -117,132 +120,6 @@ impl Tool for RoomSend {
             }
             Err(error) => Err(ToolError::failed(error)),
         }
-    }
-}
-
-async fn send_as_agent(
-    ctx: &ToolContext,
-    caller: &opensecond_core::agents::Agent,
-    args: &RoomSendArgs,
-) -> Result<ToolOutput, ToolError> {
-    let Some(target) = ctx
-        .app
-        .rooms()
-        .find_for_agent(caller, &args.room)
-        .await
-        .map_err(ToolError::failed)?
-    else {
-        return Ok(ToolOutput::error(format!(
-            "Not sent: no room matching '{}'.",
-            args.room.trim()
-        )));
-    };
-    if let Some(blocked) = check_agent_post_policy(ctx, caller, target.id).await? {
-        return Ok(blocked);
-    }
-    if let Err(limit_err) = ctx.app.rooms().check_and_record_agent_post(&caller.id) {
-        return Ok(ToolOutput::error(limit_err));
-    }
-    let now = ctx.app.clock().now();
-    let stored = ctx
-        .app
-        .messages()
-        .append_attributed(
-            opensecond_core::message::NewMessage {
-                room: target.id,
-                author: opensecond_core::message::Author::Assistant,
-                text: args.text.clone(),
-                reply_to: None,
-            },
-            Some(&caller.id),
-            1,
-            None,
-            now,
-        )
-        .await
-        .map_err(ToolError::failed)?;
-    let shown = opensecond_core::message::preview(&args.text, LOGGED);
-    ctx.app
-        .activity()
-        .note(format!(
-            "{} posted in {}: {shown}",
-            caller.name, target.name
-        ))
-        .await
-        .map_err(ToolError::failed)?;
-    let own_answers = ctx.app.talk().dispatch_agent_post(target.id, &stored).await;
-    if own_answers
-        && target.id != ctx.room
-        && let Err(err) = ctx.app.wake().nudge(target.id).await
-    {
-        tracing::warn!(%err, room = %target.id, "failed waking room after agent post");
-    }
-    Ok(ToolOutput::text(format!(
-        "Posted in {} (message {}).",
-        target.name, stored.id
-    )))
-}
-
-async fn check_agent_post_policy(
-    ctx: &ToolContext,
-    caller: &opensecond_core::agents::Agent,
-    target_room_id: RoomId,
-) -> Result<Option<ToolOutput>, ToolError> {
-    let meta = ctx
-        .app
-        .agent_turns()
-        .scopes()
-        .store()
-        .meta(target_room_id)
-        .await
-        .map_err(ToolError::failed)?;
-    let target_space = meta.as_ref().map_or(SpaceId::PERSONAL, |m| m.space);
-    let target_lifetime = meta.map_or(opensecond_core::scope::ScopeLifetime::Ongoing, |m| {
-        m.lifetime
-    });
-    let membership = ctx
-        .app
-        .agent_turns()
-        .scopes()
-        .store()
-        .roster(target_room_id)
-        .await
-        .map_err(ToolError::failed)?
-        .into_iter()
-        .find(|entry| entry.agent == caller.id)
-        .map(|entry| entry.role);
-    let is_family = match ctx.app.family() {
-        Some(family) => family
-            .store()
-            .person_of(target_room_id)
-            .await
-            .map_err(ToolError::failed)?
-            .is_some(),
-        None => false,
-    };
-    let decision = opensecond_core::room_post::evaluate_room_post_access(
-        &opensecond_core::room_post::RoomPostAccessInput {
-            actor_agent_id: caller.id.clone(),
-            actor_home_space: caller.home_space,
-            actor_principal_kind: caller.principal_kind,
-            actor_enabled: caller.enabled,
-            target_room_id,
-            target_room_space: target_space,
-            target_room_lifetime: target_lifetime,
-            target_is_family_room: is_family,
-            target_is_external_bridge: false,
-            send_as_owner: false,
-            membership,
-        },
-    );
-    match decision {
-        opensecond_core::room_post::RoomPostDecision::Deny { code, reason } => {
-            Ok(Some(ToolOutput::error(format!("{code}: {reason}"))))
-        }
-        opensecond_core::room_post::RoomPostDecision::RequireApproval { reason } => Ok(Some(
-            ToolOutput::error(format!("approval_required: {reason}")),
-        )),
-        opensecond_core::room_post::RoomPostDecision::AllowDirect => Ok(None),
     }
 }
 

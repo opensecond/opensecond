@@ -112,6 +112,9 @@ pub struct Dependencies {
     pub server_accounts: Vec<crate::services::claude::AgentAccount>,
     /// Maximum concurrent active runner task sessions; `None` means uncapped.
     pub max_working: Option<usize>,
+    /// Maximum unprompted posts per hour each agent may send via `agent_send` / `room_send`
+    /// (defaults to [`opensecond_core::room_post::MAX_UNPROMPTED_POSTS_PER_HOUR`]).
+    pub agent_max_posts_per_hour: u32,
     /// The browser the assistant drives (none set up by default).
     pub browser: Arc<dyn BrowserEngine>,
     /// The browser's live view address, for the app.
@@ -243,6 +246,7 @@ impl Default for Dependencies {
             agent_configured: false,
             server_accounts: Vec::new(),
             max_working: None,
+            agent_max_posts_per_hour: opensecond_core::room_post::MAX_UNPROMPTED_POSTS_PER_HOUR,
             browser: Arc::new(NoBrowser),
             browser_view: None,
             desk: None,

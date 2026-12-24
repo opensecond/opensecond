@@ -704,6 +704,14 @@ pub struct AgentSettings {
         default_value_t = 4
     )]
     pub max_sessions: usize,
+    /// Maximum unprompted posts per hour each agent may send via `agent_send` / `room_send`
+    /// (defaults to 6; 0 disables unprompted posting).
+    #[arg(
+        long = "agent-max-posts-per-hour",
+        env = "OPENSECOND_AGENT_MAX_POSTS_PER_HOUR",
+        value_name = "COUNT"
+    )]
+    pub max_posts_per_hour: Option<u32>,
     /// An agent that speaks the Agent Client Protocol on its standard input and output, which
     /// a room's assistant can run on in place of the agent CLI (`opensecond-server engine`).
     #[arg(

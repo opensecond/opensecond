@@ -498,7 +498,7 @@ async fn slimmed_room_tools_demotes_legacy_aliases_and_keeps_direct_and_use_tool
         "task_work",
         "tasks",
     ];
-    const KEPT_EAGER: [&str; 28] = [
+    const KEPT_EAGER: [&str; 29] = [
         "thread_open",
         "thread_reply",
         "thread_ask",
@@ -512,6 +512,7 @@ async fn slimmed_room_tools_demotes_legacy_aliases_and_keeps_direct_and_use_tool
         "project_set",
         "area_set",
         "goal_set",
+        "agent_send",
         "room_send",
         "rooms",
         "threads",

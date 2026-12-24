@@ -1487,6 +1487,7 @@ mod tests {
             "fact_set",
             "rooms",
             "room_send",
+            "agent_send",
             "recall",
             "agent_dm",
             "approval_request",

@@ -76,6 +76,7 @@ mod fake_runner;
 mod fake_workers;
 
 mod agent_guard;
+mod agent_send;
 mod agent_session;
 mod agent_tools;
 mod ask_guard;

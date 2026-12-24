@@ -447,6 +447,7 @@ pub struct RoomsService {
     agent_turns: Arc<OnceLock<crate::services::agent_turns::AgentTurns>>,
     sync: Arc<OnceLock<crate::services::sync::SyncService>>,
     post_rate: Arc<std::sync::Mutex<std::collections::HashMap<AgentId, Vec<Timestamp>>>>,
+    max_agent_posts_per_hour: u32,
     live_events: RoomsEvents,
 }
 
@@ -474,6 +475,7 @@ impl RoomsService {
             agent_turns: Arc::new(OnceLock::new()),
             sync: Arc::new(OnceLock::new()),
             post_rate: Arc::default(),
+            max_agent_posts_per_hour: opensecond_core::room_post::MAX_UNPROMPTED_POSTS_PER_HOUR,
             live_events: RoomsEvents::default(),
         }
     }
@@ -519,6 +521,19 @@ impl RoomsService {
     pub fn with_family(mut self, family: FamilyStore) -> Self {
         self.family = Some(family);
         self
+    }
+
+    /// Configures the per-agent hourly cap on unprompted posts via `agent_send` / `room_send`.
+    #[must_use]
+    pub fn with_max_agent_posts_per_hour(mut self, cap: u32) -> Self {
+        self.max_agent_posts_per_hour = cap;
+        self
+    }
+
+    /// Configured per-agent hourly cap on unprompted posts.
+    #[must_use]
+    pub fn max_agent_posts_per_hour(&self) -> u32 {
+        self.max_agent_posts_per_hour
     }
 
     /// Binds [`RoomTargetService`] after construction so room create/update can configure hut
@@ -583,25 +598,26 @@ impl RoomsService {
         Ok(pick_room(&rooms, &raw_key, &key).cloned())
     }
 
-    /// Finds a room by id or name for a configured agent across rooms it can see (including
-    /// bounded threads and non-owner Spaces where it holds membership or a guest grant).
+    /// Finds a room by id or name for a configured agent across rooms it can see (same home Space
+    /// or rooms where it holds membership or a guest grant).
     ///
     /// # Errors
     ///
     /// [`DbError`].
     pub async fn find_for_agent(&self, agent: &Agent, name: &str) -> Result<Option<Room>, DbError> {
         let trimmed = name.trim();
-        let trimmed = trimmed
+        let trimmed_id = trimmed
             .strip_prefix("thread-")
             .or_else(|| trimmed.strip_prefix("THREAD-"))
             .unwrap_or(trimmed);
-        if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit()) {
-            return match trimmed.parse::<i64>() {
+        if !trimmed_id.is_empty() && trimmed_id.chars().all(|c| c.is_ascii_digit()) {
+            return match trimmed_id.parse::<i64>() {
                 Ok(id) => self.rooms.get(RoomId::new(id)).await,
                 Err(_) => Ok(None),
             };
         }
-        let raw_key = trimmed.to_lowercase();
+        let no_hash = trimmed.strip_prefix('#').unwrap_or(trimmed).trim();
+        let raw_key = no_hash.to_lowercase();
         let mut key = raw_key.clone();
         for ending in ["'s room", " room"] {
             if let Some(cut) = key.strip_suffix(ending) {
@@ -615,22 +631,42 @@ impl RoomsService {
             return self.rooms.get(RoomId::MAIN).await;
         }
         let all = self.rooms.list().await?;
-        let mut visible = Vec::new();
-        for room in all {
-            let member = if let Some(scopes) = &self.scopes {
-                scopes
-                    .roster(room.id)
-                    .await?
-                    .iter()
-                    .any(|e| e.agent == agent.id)
-            } else {
-                false
-            };
-            if member || agent.dm_room_id == Some(room.id) {
-                visible.push(room);
+        let (metas, rosters) = match &self.scopes {
+            Some(scopes) => {
+                let ids: Vec<RoomId> = all.iter().map(|room| room.id).collect();
+                let metas = scopes.metas_of(&ids).await?;
+                let rosters = scopes.rosters_of(&ids).await?;
+                (metas, rosters)
             }
+            None => (BTreeMap::new(), BTreeMap::new()),
+        };
+        let visible: Vec<Room> = all
+            .into_iter()
+            .filter(|room| {
+                let same_space = metas
+                    .get(&room.id)
+                    .is_some_and(|meta| meta.space == agent.home_space);
+                let on_roster = rosters
+                    .get(&room.id)
+                    .is_some_and(|entries| entries.iter().any(|entry| entry.agent == agent.id));
+                same_space || on_roster || agent.dm_room_id == Some(room.id)
+            })
+            .collect();
+        if let Some(found) = pick_room_normalized(&visible, &raw_key, &key) {
+            return Ok(Some(found.clone()));
         }
-        Ok(pick_room(&visible, &raw_key, &key).cloned())
+        if let Some(agents) = &self.agents
+            && let Some(target_agent) = agents
+                .list()
+                .await?
+                .into_iter()
+                .find(|candidate| candidate.id.as_str().eq_ignore_ascii_case(&key))
+            && let Some(dm_id) = target_agent.dm_room_id
+            && let Some(dm_room) = visible.into_iter().find(|room| room.id == dm_id)
+        {
+            return Ok(Some(dm_room));
+        }
+        Ok(None)
     }
 
     /// Checks and records an unprompted post for `agent` against the rolling hourly cap.
@@ -640,22 +676,17 @@ impl RoomsService {
     /// Returns a human-readable rate-limit message if the cap is exceeded.
     pub fn check_and_record_agent_post(&self, agent: &AgentId) -> Result<(), String> {
         use opensecond_core::room_post::{
-            MAX_UNPROMPTED_POSTS_PER_HOUR, RateLimitDecision, UNPROMPTED_POST_WINDOW,
-            check_unprompted_post_rate,
+            RateLimitDecision, UNPROMPTED_POST_WINDOW, check_unprompted_post_rate,
         };
         let now = self.clock.now();
+        let cap = self.max_agent_posts_per_hour;
         let mut map = self
             .post_rate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let history = map.entry(agent.clone()).or_default();
         history.retain(|&at| at <= now && now.duration_since(at) < UNPROMPTED_POST_WINDOW);
-        match check_unprompted_post_rate(
-            history,
-            now,
-            UNPROMPTED_POST_WINDOW,
-            MAX_UNPROMPTED_POSTS_PER_HOUR,
-        ) {
+        match check_unprompted_post_rate(history, now, UNPROMPTED_POST_WINDOW, cap) {
             RateLimitDecision::Allowed { .. } => {
                 history.push(now);
                 Ok(())
@@ -1862,6 +1893,42 @@ async fn resolve_runner_machine(
             )))
         }
     }
+}
+
+fn pick_room_normalized<'a>(rooms: &'a [Room], raw_key: &str, key: &str) -> Option<&'a Room> {
+    let matches_exact = |name: &str, target: &str| {
+        let lower = name.to_lowercase();
+        let stripped = lower.strip_prefix('#').unwrap_or(&lower);
+        lower == target || stripped == target
+    };
+    let matches_prefix = |name: &str, target: &str| {
+        let lower = name.to_lowercase();
+        let stripped = lower.strip_prefix('#').unwrap_or(&lower);
+        lower.starts_with(target) || stripped.starts_with(target)
+    };
+    for want_archived in [false, true] {
+        if let Some(found) = rooms
+            .iter()
+            .find(|room| room.is_archived() == want_archived && matches_exact(&room.name, raw_key))
+        {
+            return Some(found);
+        }
+        if !key.is_empty()
+            && let Some(found) = rooms
+                .iter()
+                .find(|room| room.is_archived() == want_archived && matches_exact(&room.name, key))
+        {
+            return Some(found);
+        }
+        if !key.is_empty()
+            && let Some(found) = rooms
+                .iter()
+                .find(|room| room.is_archived() == want_archived && matches_prefix(&room.name, key))
+        {
+            return Some(found);
+        }
+    }
+    None
 }
 
 fn pick_room<'a>(rooms: &'a [Room], raw_key: &str, key: &str) -> Option<&'a Room> {
