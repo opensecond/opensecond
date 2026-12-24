@@ -96,11 +96,12 @@ impl Runner {
         let config = Arc::new(config);
         create_private_dir(&config.home)
             .map_err(|e| StartError::Home(config.home.display().to_string(), e))?;
+        let prompts_dir = config.home.join("prompts");
+        ClaudeCode::sweep_stale_prompt_files(&prompts_dir);
         let store = Store::open(&config.home).await?;
-        let engine: Arc<dyn Engine> = o
-            .engine
-            .clone()
-            .unwrap_or_else(|| Arc::new(ClaudeCode::new(config.agent_command.clone())));
+        let engine: Arc<dyn Engine> = o.engine.clone().unwrap_or_else(|| {
+            Arc::new(ClaudeCode::new(config.agent_command.clone()).with_prompts_dir(prompts_dir))
+        });
         let acp: Option<Arc<dyn Engine>> = o.acp_engine.clone().or_else(|| {
             config.acp.as_ref().map(|a| {
                 let agent: Arc<dyn Engine> =

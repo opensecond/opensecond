@@ -52,6 +52,10 @@ pub struct Launch {
     pub session: SessionStart,
     /// Text appended to the agent's own system prompt.
     pub append_system_prompt: Option<String>,
+    /// Path to a file whose contents are appended to the agent's own system prompt
+    /// (`--append-system-prompt-file`). When set, Claude Code reads the prompt from disk instead
+    /// of taking it inline in `argv`.
+    pub append_system_prompt_file: Option<PathBuf>,
     /// Settings on top of the account's own, as JSON.
     pub settings: Option<Value>,
     /// MCP servers it gets, as an `mcpServers` object.

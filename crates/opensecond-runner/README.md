@@ -148,7 +148,7 @@ with its context.
 Each open session is one Claude Code process (`claude -p --input-format stream-json --output-format stream-json`),
 started with the account's `CLAUDE_CONFIG_DIR`, `--session-id` (or `--resume` once it has a transcript), the
 session's `--model` and `--effort`, the MCP servers the server hands out (`--mcp-config`) and the runner's
-instructions (`--append-system-prompt`). Turns queue one behind the other. An interrupt is Claude Code's own
+instructions (`--append-system-prompt-file`). Turns queue one behind the other. An interrupt is Claude Code's own
 `interrupt` control request; a stop also cancels what is queued. A session with nothing to do closes its process after
 10 minutes, and its next turn resumes it. A runner restart, or a process that dies mid-turn, resumes the turn where it
 was. A running turn whose agent says nothing for 30 minutes (and waits on no background job or sub-agent) is carried

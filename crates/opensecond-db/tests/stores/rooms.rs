@@ -1168,3 +1168,65 @@ async fn room_card_clear_and_update_owner_fields_space_cascade() {
         SpaceId::PERSONAL
     );
 }
+
+#[tokio::test]
+async fn active_thread_ids_filters_by_status_and_archive_newest_first() {
+    use opensecond_core::task::{Status, TaskChange, Who};
+    use opensecond_db::NewTask;
+
+    let (_dir, db) = database().await;
+    let rooms = db.rooms();
+    let tasks = db.tasks();
+
+    let make = |title: &str, status: Status, ts: i64| {
+        let tasks = tasks.clone();
+        let title = title.to_owned();
+        async move {
+            let (task, room) = tasks
+                .create_with_thread(
+                    NewTask {
+                        title,
+                        room: Some(RoomId::MAIN),
+                        ..NewTask::default()
+                    },
+                    Who::Person,
+                    at(ts),
+                )
+                .await
+                .unwrap();
+            if status != Status::Todo {
+                tasks
+                    .update(
+                        task.id,
+                        TaskChange {
+                            status: Some(status),
+                            action: (status == Status::Waiting)
+                                .then(|| Some("Review update".to_owned())),
+                            ..TaskChange::default()
+                        },
+                        Who::Person,
+                        None,
+                        at(ts),
+                    )
+                    .await
+                    .unwrap();
+            }
+            room.unwrap().id
+        }
+    };
+
+    let _todo = make("Todo task", Status::Todo, 10).await;
+    let _done = make("Done task", Status::Done, 20).await;
+    let _canceled = make("Canceled task", Status::Canceled, 30).await;
+    let working_old = make("Working old", Status::Working, 40).await;
+    let waiting_mid = make("Waiting mid", Status::Waiting, 50).await;
+    let archived_active = make("Archived working", Status::Working, 60).await;
+    rooms
+        .set_archived(archived_active, Some(at(65)))
+        .await
+        .unwrap();
+    let working_new = make("Working new", Status::Working, 70).await;
+
+    let active = rooms.active_thread_ids().await.unwrap();
+    assert_eq!(active, vec![working_new, waiting_mid, working_old]);
+}

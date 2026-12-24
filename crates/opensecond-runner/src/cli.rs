@@ -228,7 +228,7 @@ async fn accounts_of(c: &Config) -> Result<Accounts, CliError> {
     let a = Accounts::open(
         c,
         logins,
-        Arc::new(ClaudeCode::new(c.agent_command.clone())),
+        Arc::new(ClaudeCode::new(c.agent_command.clone()).with_prompts_dir(c.home.join("prompts"))),
     )
     .await
     .map_err(CliError::of)?;

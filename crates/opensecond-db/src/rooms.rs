@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use opensecond_core::agents::AgentId;
 use opensecond_core::room::Room;
 use opensecond_core::scope::ScopeLifetime;
-use opensecond_core::task::{ProjectId, TaskId};
+use opensecond_core::task::{ProjectId, Status, TaskId};
 use opensecond_core::tree::{RoomTree, TreeNode, TreeRefusal};
 use opensecond_core::{MessageId, RoomId, SpaceId};
 use sea_orm::sea_query::Expr;
@@ -216,6 +216,40 @@ impl RoomStore {
             .into_iter()
             .map(from_row)
             .collect()
+    }
+
+    /// Room ids of unarchived task threads that are actively running or waiting
+    /// (`working` or `waiting`), or have no `thread_work` row, newest activity first.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`] when the query fails.
+    pub async fn active_thread_ids(&self) -> Result<Vec<RoomId>, DbError> {
+        let sql = "SELECT r.id \
+                   FROM rooms r \
+                   LEFT JOIN thread_work tw ON tw.room_id = r.id \
+                   WHERE r.task IS NOT NULL \
+                     AND r.archived_at IS NULL \
+                     AND (tw.status IS NULL OR tw.status IN (?, ?)) \
+                   ORDER BY COALESCE(tw.updated, r.created_at) DESC, r.id DESC";
+        let values: Vec<sea_orm::Value> = vec![
+            Status::Working.as_str().into(),
+            Status::Waiting.as_str().into(),
+        ];
+        let rows = self
+            .read_conn
+            .query_all_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Sqlite,
+                sql,
+                values,
+            ))
+            .await?;
+        let mut ids = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id: i64 = row.try_get("", "id")?;
+            ids.push(RoomId::new(id));
+        }
+        Ok(ids)
     }
 
     /// The task thread room belonging to `task`, if it has one.
