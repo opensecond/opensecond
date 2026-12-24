@@ -145,6 +145,7 @@ impl TaskService {
                 .unwrap_or_else(|| timestamp_to_api(task.updated)),
             _ => timestamp_to_api(now),
         };
+        let asked_ts = asked.as_str().parse::<jiff::Timestamp>().unwrap_or(now);
         let mut cards: Option<Vec<api::choices::Choice>> = choices
             .cards
             .as_ref()
@@ -185,6 +186,7 @@ impl TaskService {
                 decide_by_days,
                 blocks_active_work: task.owner == Owner::Assistant,
                 paused: false,
+                waiting_age: Some(now.duration_since(asked_ts)),
             },
         );
         let decision = api::tasks::Decision {

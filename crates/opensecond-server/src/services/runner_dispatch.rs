@@ -83,6 +83,7 @@ struct Inner {
     tasks: OnceLock<TaskService>,
     starting: Mutex<HashSet<TaskId>>,
     last_failures: Mutex<HashMap<TaskId, TaskFailureCause>>,
+    last_dispatched: Mutex<HashMap<TaskId, jiff::Timestamp>>,
 }
 
 impl RunnerTaskDispatcher {
@@ -108,6 +109,7 @@ impl RunnerTaskDispatcher {
                 tasks: OnceLock::new(),
                 starting: Mutex::default(),
                 last_failures: Mutex::default(),
+                last_dispatched: Mutex::default(),
             }),
         }
     }
@@ -143,6 +145,23 @@ impl RunnerTaskDispatcher {
 
     fn clear_failure(&self, task: TaskId) {
         self.lock_failures().remove(&task);
+    }
+
+    fn lock_dispatched(&self) -> std::sync::MutexGuard<'_, HashMap<TaskId, jiff::Timestamp>> {
+        self.inner
+            .last_dispatched
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn record_dispatch(&self, task: TaskId) {
+        self.lock_dispatched().insert(task, self.inner.clock.now());
+    }
+
+    /// Timestamp of the most recent explicit dispatch/kickoff attempt for `task`, if any.
+    #[must_use]
+    pub fn dispatched_at(&self, task: TaskId) -> Option<jiff::Timestamp> {
+        self.lock_dispatched().get(&task).copied()
     }
 
     /// Latest recorded dispatch/placement failure for `task`, if any.
@@ -487,6 +506,13 @@ impl RunnerTaskDispatcher {
         else {
             return Err(format!("no task {}", id.key()));
         };
+        if task.status.is_closed() {
+            return Err(format!(
+                "{} is already {}",
+                task.key(),
+                task.status.as_str()
+            ));
+        }
         if task.tracked {
             return Err(format!(
                 "{} is tracked work (done elsewhere), not a runner task",
@@ -504,6 +530,7 @@ impl RunnerTaskDispatcher {
         {
             return Ok(());
         }
+        self.record_dispatch(id);
         if respect_cap {
             self.check_capacity().await?;
         }
@@ -926,6 +953,10 @@ impl TaskWorkers for RunnerTaskDispatcher {
     fn record_failure(&self, task: TaskId, cause: TaskFailureCause) {
         Self::record_failure(self, task, cause);
     }
+
+    fn dispatched_at(&self, task: TaskId) -> Option<jiff::Timestamp> {
+        Self::dispatched_at(self, task)
+    }
 }
 
 impl WorkerSessions for RunnerTaskDispatcher {
@@ -1148,5 +1179,11 @@ impl TaskWorkers for LateRunnerDispatch {
         if let Some(d) = self.0.get() {
             TaskWorkers::record_failure(d, task, cause);
         }
+    }
+
+    fn dispatched_at(&self, task: TaskId) -> Option<jiff::Timestamp> {
+        self.0
+            .get()
+            .and_then(|d| TaskWorkers::dispatched_at(d, task))
     }
 }

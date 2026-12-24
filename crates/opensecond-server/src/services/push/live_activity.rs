@@ -551,28 +551,8 @@ impl LiveActivityService {
             .as_ref()
             .filter(|plan| plan.total > 0)
             .map(|plan| (plan.done, plan.total));
-        let urgency = issue
-            .decision
-            .as_ref()
-            .and_then(|d| d.urgency.as_ref())
-            .and_then(|u| opensecond_core::needs_you::UrgencyTier::parse(u.as_str()))
-            .unwrap_or_else(|| {
-                opensecond_core::needs_you::classify_ask_urgency(
-                    opensecond_core::needs_you::AskUrgencyInput {
-                        kind: issue
-                            .decision
-                            .as_ref()
-                            .and_then(|d| d.kind.as_ref())
-                            .map(opensecond_api::tasks::AskKind::as_str),
-                        priority: issue.priority,
-                        hard_deadline: issue.hard_deadline,
-                        decide_by_days: None,
-                        blocks_active_work: issue.owner
-                            == opensecond_core::task::Owner::Assistant.as_str(),
-                        paused: false,
-                    },
-                )
-            });
+        let urgency =
+            effective_ask_urgency(&issue, self.inner.clock.now(), self.inner.tasks.zone());
         let step = status.and_then(|status| {
             step_of(&issue, status).or_else(|| {
                 (status == LiveActivityStatus::Waiting).then(|| {
@@ -804,6 +784,57 @@ fn log(key: ActivityKey, done: Result<(), SyncError>) {
     if let Err(error) = done {
         tracing::error!(activity = %key, %error, "a live activity could not be updated");
     }
+}
+
+fn effective_ask_urgency(
+    issue: &Issue,
+    now: Timestamp,
+    zone: &jiff::tz::TimeZone,
+) -> opensecond_core::needs_you::UrgencyTier {
+    let today = now.to_zoned_datetime(zone.clone()).date();
+    let waiting_since = issue
+        .decision
+        .as_ref()
+        .and_then(|d| d.asked.as_ref())
+        .or(Some(&issue.updated))
+        .and_then(|t| t.as_str().parse::<Timestamp>().ok());
+    let waiting_age = waiting_since.map(|at| now.duration_since(at));
+    let decide_by_days = issue
+        .decide_by
+        .as_ref()
+        .or(issue.deadline.as_ref())
+        .and_then(|d| d.as_str().get(..10)?.parse::<jiff::civil::Date>().ok())
+        .map(|d| i64::from((d - today).get_days()));
+    let hard_deadline = issue.hard_deadline || issue.hard;
+    let base_urgency = issue
+        .decision
+        .as_ref()
+        .and_then(|d| d.urgency.as_ref())
+        .and_then(|u| opensecond_core::needs_you::UrgencyTier::parse(u.as_str()))
+        .unwrap_or_else(|| {
+            opensecond_core::needs_you::classify_ask_urgency(
+                opensecond_core::needs_you::AskUrgencyInput {
+                    kind: issue
+                        .decision
+                        .as_ref()
+                        .and_then(|d| d.kind.as_ref())
+                        .map(opensecond_api::tasks::AskKind::as_str),
+                    priority: issue.priority,
+                    hard_deadline,
+                    decide_by_days,
+                    blocks_active_work: issue.owner
+                        == opensecond_core::task::Owner::Assistant.as_str(),
+                    paused: false,
+                    waiting_age,
+                },
+            )
+        });
+    opensecond_core::needs_you::apply_stale_age_downgrade(
+        base_urgency,
+        waiting_age,
+        hard_deadline,
+        decide_by_days,
+    )
 }
 
 #[cfg(test)]

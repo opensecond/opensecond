@@ -753,7 +753,7 @@ async fn start_deadline_sweeper_and_specialist_thread_ask_surface_in_needs_you()
     let session = app.sign_in().await;
     let db = Database::connect(&app.url).await.unwrap();
 
-    // 1. 2-minute start-deadline sweeper: escalate to Main first, then surface Needs You.
+    // 1. 2-minute start-deadline sweeper: escalate to Main only, never create owner Needs You ask.
     let task = app
         .state
         .tasks()
@@ -779,11 +779,11 @@ async fn start_deadline_sweeper_and_specialist_thread_ask_surface_in_needs_you()
     );
     assert_eq!(
         app.state.tasks().sweep_start_deadlines().await.unwrap(),
-        1,
-        "second sweep surfaces owner-actionable Needs You card"
+        0,
+        "second sweep must not escalate start failure into owner Needs You"
     );
     assert!(
-        db.events()
+        !db.events()
             .exists(&format!("start_deadline_needs_you:{}", task.id.get()))
             .await
             .unwrap()
@@ -792,8 +792,17 @@ async fn start_deadline_sweeper_and_specialist_thread_ask_surface_in_needs_you()
         .call(Call::get(paths::STATE).token(&session))
         .await
         .read_as();
-    assert!(
-        state_after.needs.as_ref().is_some_and(|n| n.tasks >= 1),
+    let swept = state_after
+        .issues
+        .iter()
+        .find(|i| i.id.get() == task.id.get())
+        .unwrap();
+    assert_ne!(swept.status, opensecond_api::tasks::TaskStatus::Waiting);
+    assert!(swept.action.is_none());
+    assert!(swept.decision.is_none());
+    assert_eq!(
+        state_after.needs.as_ref().map(|n| (n.tasks, n.total)),
+        Some((0, 0)),
         "{:?}",
         state_after.needs
     );

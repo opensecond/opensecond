@@ -569,7 +569,11 @@ impl StateService {
                 now,
             );
         }
-        let working = crate::services::tasks::working::working(&plan.issues, &threads);
+        let today = now
+            .to_zoned_datetime(self.sections.tasks.zone().clone())
+            .date();
+        let working =
+            crate::services::tasks::working::working_at(&plan.issues, &threads, now, today);
         let (needs_res, scopes_res) = tokio::join!(
             self.needs_and_views(now, &working, &plan.issues),
             self.with_scopes(rows),

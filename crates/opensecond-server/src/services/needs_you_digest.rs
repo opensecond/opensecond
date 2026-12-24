@@ -11,17 +11,21 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use opensecond_api::approvals::ApprovalState;
 use opensecond_api::chat::MessageBlock;
 use opensecond_api::needs_you::{
     NeedsYouDigestBlock, NeedsYouDigestItem, UrgencyTier as ApiUrgencyTier,
 };
+use opensecond_api::tasks::{Issue, TaskStatus};
 use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::needs_you::{
-    AskUrgencyInput, DigestItem, NotificationPlan, UrgencyTier, build_digest_rollup,
-    classify_approval_urgency, classify_ask_urgency, initial_notification_plan, should_post_digest,
+    AskUrgencyInput, DigestItem, EXPIRING_SOON_WINDOW, NotificationPlan, UrgencyTier,
+    apply_stale_age_downgrade, build_digest_rollup, classify_ask_urgency,
+    effective_approval_urgency, has_live_imminent_hard_deadline, initial_notification_plan,
+    is_system_start_failure_ask, named_task_key, prepare_digest_items, should_post_digest,
     should_send_nudge,
 };
-use opensecond_core::task::Owner;
+use opensecond_core::task::{Owner, Status, TaskId};
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{
     DbError, MessageBlockStore, MessageStore, RoomStore, SettingKey, SettingStore,
@@ -106,7 +110,7 @@ impl NeedsYouDigestService {
     )]
     pub async fn tick(&self) -> Result<DigestTickReport, DbError> {
         let now = self.clock.now();
-        let items = self.collect_items(now).await;
+        let items = prepare_digest_items(&self.collect_items(now).await, now);
         let mut nudged: BTreeMap<String, u8> =
             self.settings.get(&NUDGED_KEY).await?.unwrap_or_default();
         let active_keys: BTreeSet<&str> = items.iter().map(|i| i.key.as_str()).collect();
@@ -246,30 +250,58 @@ impl NeedsYouDigestService {
     )]
     async fn collect_items(&self, now: Timestamp) -> Vec<DigestItem> {
         let mut items = Vec::new();
+        let zone = self.tasks.zone().clone();
+        let today = now.to_zoned_datetime(zone.clone()).date();
+        let plan_issues: Vec<Issue> = self
+            .tasks
+            .plan_state_for(true)
+            .await
+            .map_or_default(|plan| plan.issues);
+        let issue_status_by_id: BTreeMap<i64, TaskStatus> = plan_issues
+            .iter()
+            .map(|issue| (issue.id.get(), issue.status.clone()))
+            .collect();
         if let Ok(approvals) = self.approvals.pending().await {
             for approval in approvals {
-                if !approval.waits_on_owner {
+                if approval.state != ApprovalState::Pending || !approval.waits_on_owner {
                     continue;
                 }
                 let expires_at = approval
                     .expires_at
                     .as_ref()
                     .and_then(|t| t.as_str().parse::<Timestamp>().ok());
+                if expires_at.is_some_and(|exp| exp <= now) {
+                    continue;
+                }
+                if let Some(tid) = approval.task {
+                    let core_tid = TaskId::new(tid.get());
+                    let closed = match issue_status_by_id.get(&tid.get()) {
+                        Some(status) => matches!(status, TaskStatus::Done | TaskStatus::Canceled),
+                        None => matches!(
+                            self.tasks.status_of(core_tid).await.ok().flatten(),
+                            Some(Status::Done | Status::Canceled)
+                        ),
+                    };
+                    if closed {
+                        continue;
+                    }
+                }
                 let kind = opensecond_core::approvals::ActionKind::parse(approval.kind.as_str())
                     .unwrap_or(opensecond_core::approvals::ActionKind::Other);
-                let urgency =
-                    classify_approval_urgency(kind, expires_at, approval.amount_cents, now);
                 let waiting_since = approval
                     .created_at
                     .as_str()
                     .parse::<Timestamp>()
                     .unwrap_or(now);
+                let urgency = effective_approval_urgency(
+                    kind,
+                    waiting_since,
+                    expires_at,
+                    approval.amount_cents,
+                    now,
+                );
                 let room_id = match approval.task {
-                    Some(tid) => self
-                        .tasks
-                        .alert_room(opensecond_core::task::TaskId::new(tid.get()))
-                        .await
-                        .ok(),
+                    Some(tid) => self.tasks.alert_room(TaskId::new(tid.get())).await.ok(),
                     None => Some(RoomId::MAIN),
                 };
                 items.push(DigestItem {
@@ -280,13 +312,15 @@ impl NeedsYouDigestService {
                         .unwrap_or_else(|| approval.agent.as_str().to_owned()),
                     title: approval.summary,
                     waiting_since,
-                    task_id: approval
-                        .task
-                        .map(|t| opensecond_core::task::TaskId::new(t.get())),
+                    task_id: approval.task.map(|t| TaskId::new(t.get())),
                     approval_id: Some(opensecond_core::ApprovalId::new(approval.id.get())),
                     room_id,
                     action_label: "Review".to_owned(),
                     ask_kind: Some("approve".to_owned()),
+                    deadline: expires_at,
+                    has_live_imminent_hard_deadline: expires_at.is_some_and(|exp| {
+                        exp > now && exp.duration_since(now) <= EXPIRING_SOON_WINDOW
+                    }),
                 });
             }
         }
@@ -295,78 +329,117 @@ impl NeedsYouDigestService {
             .ok()
             .flatten()
             .unwrap_or_else(|| "Assistant".to_owned());
-        let today = now.to_zoned_datetime(self.tasks.zone().clone()).date();
-        if let Ok(plan) = self.tasks.plan_state_for(true).await {
-            for issue in plan.issues {
-                if issue.status != opensecond_api::tasks::TaskStatus::Waiting
-                    || issue.agent.is_some()
-                    || issue.kind.as_deref() == Some("finding")
-                {
-                    continue;
-                }
-                let paused = issue
-                    .live
-                    .as_ref()
-                    .is_some_and(|l| l.state == opensecond_api::task_live::LiveState::Parked);
-                let decide_by_days = issue
-                    .decide_by
-                    .as_ref()
-                    .or(issue.deadline.as_ref())
-                    .and_then(|d| d.as_str().get(..10)?.parse::<jiff::civil::Date>().ok())
-                    .map(|d| i64::from((d - today).get_days()));
-                let urgency = issue
-                    .decision
-                    .as_ref()
-                    .and_then(|d| d.urgency.as_ref())
-                    .and_then(|u| UrgencyTier::parse(u.as_str()))
-                    .unwrap_or_else(|| {
-                        classify_ask_urgency(AskUrgencyInput {
-                            kind: issue
-                                .decision
-                                .as_ref()
-                                .and_then(|d| d.kind.as_ref())
-                                .map(opensecond_api::tasks::AskKind::as_str),
-                            priority: issue.priority,
-                            hard_deadline: issue.hard_deadline,
-                            decide_by_days,
-                            blocks_active_work: issue.owner == Owner::Assistant.as_str(),
-                            paused,
-                        })
-                    });
-                let waiting_since = issue
-                    .decision
-                    .as_ref()
-                    .and_then(|d| d.asked.as_ref())
-                    .or(Some(&issue.updated))
-                    .and_then(|t| t.as_str().parse::<Timestamp>().ok())
-                    .unwrap_or(now);
-                let title = issue
-                    .action
-                    .clone()
-                    .or_else(|| issue.decision.as_ref().map(|d| d.question.clone()))
-                    .unwrap_or(issue.title);
-                let room_id = issue
-                    .thread_room
-                    .or(issue.channel_id)
-                    .map(|r| RoomId::new(r.get()))
-                    .or(Some(RoomId::MAIN));
-                items.push(DigestItem {
-                    key: format!("task:{}", issue.id.get()),
-                    urgency,
-                    agent_name: issue.agent.unwrap_or_else(|| default_agent_name.clone()),
-                    title,
-                    waiting_since,
-                    task_id: Some(opensecond_core::task::TaskId::new(issue.id.get())),
-                    approval_id: None,
-                    room_id,
-                    action_label: "Open".to_owned(),
-                    ask_kind: issue
-                        .decision
-                        .as_ref()
-                        .and_then(|d| d.kind.as_ref())
-                        .map(|k| k.as_str().to_owned()),
-                });
+        for issue in &plan_issues {
+            if issue.status != TaskStatus::Waiting
+                || issue.kind.as_deref() == Some("finding")
+                || (issue.agent.is_some() && issue.decision.is_none())
+                || is_system_start_failure_ask(
+                    issue.action.as_deref(),
+                    issue.decision.as_ref().and_then(|d| d.context.as_deref()),
+                )
+            {
+                continue;
             }
+            match crate::services::tasks::ask_of(issue, &plan_issues) {
+                None => continue,
+                Some(target) if target.id != issue.id => continue,
+                Some(_) => {}
+            }
+            if issue.decision.is_none()
+                && let Some(named_id) = issue.action.as_deref().and_then(named_task_key)
+                && named_id != issue.id.get()
+                && !issue_status_by_id.contains_key(&named_id)
+                && self
+                    .tasks
+                    .status_of(TaskId::new(named_id))
+                    .await
+                    .ok()
+                    .flatten()
+                    != Some(Status::Waiting)
+            {
+                continue;
+            }
+            let paused = issue
+                .live
+                .as_ref()
+                .is_some_and(|l| l.state == opensecond_api::task_live::LiveState::Parked);
+            let decide_by_days = issue
+                .decide_by
+                .as_ref()
+                .or(issue.deadline.as_ref())
+                .and_then(|d| d.as_str().get(..10)?.parse::<jiff::civil::Date>().ok())
+                .map(|d| i64::from((d - today).get_days()));
+            let waiting_since = issue
+                .decision
+                .as_ref()
+                .and_then(|d| d.asked.as_ref())
+                .or(Some(&issue.updated))
+                .and_then(|t| t.as_str().parse::<Timestamp>().ok())
+                .unwrap_or(now);
+            let waiting_age = Some(now.duration_since(waiting_since));
+            let hard_deadline = issue.hard_deadline || issue.hard;
+            let base_urgency = issue
+                .decision
+                .as_ref()
+                .and_then(|d| d.urgency.as_ref())
+                .and_then(|u| UrgencyTier::parse(u.as_str()))
+                .unwrap_or_else(|| {
+                    classify_ask_urgency(AskUrgencyInput {
+                        kind: issue
+                            .decision
+                            .as_ref()
+                            .and_then(|d| d.kind.as_ref())
+                            .map(opensecond_api::tasks::AskKind::as_str),
+                        priority: issue.priority,
+                        hard_deadline,
+                        decide_by_days,
+                        blocks_active_work: issue.owner == Owner::Assistant.as_str(),
+                        paused,
+                        waiting_age,
+                    })
+                });
+            let urgency =
+                apply_stale_age_downgrade(base_urgency, waiting_age, hard_deadline, decide_by_days);
+            let explicit_deadline = issue
+                .deadline
+                .as_ref()
+                .or_else(|| hard_deadline.then_some(issue.decide_by.as_ref()).flatten())
+                .and_then(|d| d.as_str().get(..10)?.parse::<jiff::civil::Date>().ok())
+                .and_then(|d| zone.to_timestamp(d.at(23, 59, 59, 0)).ok());
+            let title = issue
+                .action
+                .clone()
+                .or_else(|| issue.decision.as_ref().map(|d| d.question.clone()))
+                .unwrap_or_else(|| issue.title.clone());
+            let room_id = issue
+                .thread_room
+                .or(issue.channel_id)
+                .map(|r| RoomId::new(r.get()))
+                .or(Some(RoomId::MAIN));
+            items.push(DigestItem {
+                key: format!("task:{}", issue.id.get()),
+                urgency,
+                agent_name: issue
+                    .agent
+                    .clone()
+                    .unwrap_or_else(|| default_agent_name.clone()),
+                title,
+                waiting_since,
+                task_id: Some(TaskId::new(issue.id.get())),
+                approval_id: None,
+                room_id,
+                action_label: "Open".to_owned(),
+                ask_kind: issue
+                    .decision
+                    .as_ref()
+                    .and_then(|d| d.kind.as_ref())
+                    .map(|k| k.as_str().to_owned()),
+                deadline: explicit_deadline,
+                has_live_imminent_hard_deadline: has_live_imminent_hard_deadline(
+                    hard_deadline,
+                    decide_by_days,
+                ),
+            });
         }
         items
     }

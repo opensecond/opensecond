@@ -106,6 +106,10 @@ pub(crate) fn state_of(task: &Issue) -> TaskState {
     match task.status {
         TaskStatus::Canceled => return TaskState::Archived,
         TaskStatus::Done => return TaskState::Done,
+        // Legacy system start-failure escalations belong with Main, not the owner.
+        TaskStatus::Waiting if super::working::is_system_start_failure_issue(task) => {
+            return TaskState::WaitingOthers;
+        }
         // A configured agent's task without an explicit owner decision card waits on its agent.
         TaskStatus::Waiting if task.agent.is_some() && task.decision.is_none() => {
             return TaskState::WaitingOthers;
@@ -131,6 +135,9 @@ pub(crate) fn state_of(task: &Issue) -> TaskState {
         return TaskState::Blocked;
     }
     match live.map(|l| &l.state) {
+        Some(LiveState::Waiting) if super::working::is_system_start_failure_issue(task) => {
+            TaskState::WaitingOthers
+        }
         Some(LiveState::Waiting) if task.agent.is_some() && task.decision.is_none() => {
             TaskState::WaitingOthers
         }

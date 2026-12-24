@@ -87,8 +87,9 @@ pub(crate) fn approval(request: &ApprovalRequest, names: &Names, now: Timestamp)
         used_by: request.used.as_ref().map(|u| u.by.clone()),
         imported: request.source_ref.is_some(),
         urgency: Some(crate::services::needs_you_digest::urgency_to_api(
-            opensecond_core::needs_you::classify_approval_urgency(
+            opensecond_core::needs_you::effective_approval_urgency(
                 request.kind,
+                request.created_at,
                 request.expires_at(),
                 request.amount_cents,
                 now,

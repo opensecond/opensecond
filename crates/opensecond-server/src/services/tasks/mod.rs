@@ -59,14 +59,14 @@ pub mod working;
 pub use asks::{AskInput, MessageFile};
 pub use changes::{FindingsItem, ProgressItem, QuickAdd, reply_posts};
 pub use files::{ArtifactFiles, Ffmpeg, Thumbnailer};
-pub(crate) use needs::needs_count;
+pub(crate) use needs::{ask_of, needs_count};
 pub(crate) use places::ChannelMove;
 pub use plan::{ASSISTANT_RULE, WORKER_RULE, lane_rule, session_rule};
 pub use rooms::RoomTask;
 pub use session_tasks::{SessionMove, SessionMoveError, SessionTask};
 pub use sessions::SessionTurn;
 pub use stale::{StaleReport, StaleRun, StaleRuns, Workers};
-pub use stalls::START_DEADLINE_SWEEP_EVERY;
+pub use stalls::{START_DEADLINE_BASELINE_KEY, START_DEADLINE_SWEEP_EVERY};
 
 /// `GET /api/tasks`'s query, read leniently: every value is
 /// text, and one that isn't what it should be narrows nothing.
@@ -240,6 +240,10 @@ pub trait TaskWorkers: fmt::Debug + Send + Sync {
         _cause: opensecond_core::task::lifecycle::TaskFailureCause,
     ) {
     }
+    /// Timestamp of the most recent explicit dispatch/kickoff attempt for `task`, if any.
+    fn dispatched_at(&self, _task: TaskId) -> Option<Timestamp> {
+        None
+    }
 }
 
 /// A worker running now, as tasks see it.
@@ -403,6 +407,8 @@ pub struct TaskService {
     activity: ActivityLog,
     plan: PlanService,
     clock: Arc<dyn Clock>,
+    /// When this service started (default baseline for start-deadline sweeping if none is stored).
+    started_at: Timestamp,
     zone: TimeZone,
     files: ArtifactFiles,
     workers: Arc<dyn TaskWorkers>,
@@ -618,6 +624,8 @@ impl TaskService {
             stale: StaleRuns::new(&db),
             activity,
             plan,
+            started_at: Timestamp::from_millisecond(clock.now().as_millisecond())
+                .unwrap_or_else(|_| clock.now()),
             clock,
             zone,
             files,
@@ -1273,6 +1281,7 @@ impl TaskService {
             .map(|agent| (agent.name.clone(), agent.id.as_str().to_owned()))
             .collect();
         let now = self.now();
+        let today = now.to_zoned_datetime(self.zone.clone()).date();
         let mut issues = Vec::with_capacity(tasks.len());
         for t in tasks {
             let (requested, requested_by) = inputs.asked.get(&t.id).cloned().unwrap_or_default();
@@ -1318,6 +1327,8 @@ impl TaskService {
                                 .cloned()
                         }),
                 },
+                now,
+                today,
             );
             self.enrich_issue_live(t, &mut issue, &inputs.active_watches)
                 .await;
