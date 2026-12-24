@@ -31,6 +31,8 @@ hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["http1", "server", "server-graceful", "tokio"] }
 jsonwebtoken = { workspace = true, features = ["rust_crypto"] }
 log = { workspace = true }
+# HTTP/3 QUIC / WebTransport over rustls + ring.
+quinn = { workspace = true, features = ["runtime-tokio", "rustls-ring"] }
 reqwest = { workspace = true, features = ["json", "rustls-no-provider"] }
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 sea-orm = { workspace = true, features = ["macros", "runtime-tokio", "sqlx-sqlite"] }

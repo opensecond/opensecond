@@ -2,8 +2,8 @@
 # gets and renews by itself, and every path passed to the relay, upgrades included.
 {
 	servers {
-		# relay.md: HTTP/1.1 only. WebSockets are plain HTTP/1.1 upgrades.
-		protocols h1
+		# Serve HTTP/3 (QUIC) alongside HTTP/1.1 WebSockets and HTTP/2.
+		protocols h1 h2 h3
 	}
 }
 

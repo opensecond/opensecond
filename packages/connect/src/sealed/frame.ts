@@ -2,6 +2,8 @@ import { concatBytes, readU16be, u16be } from "../bytes";
 
 export const HANDSHAKE_FRAME_MIN = 32;
 export const HANDSHAKE_FRAME_MAX = 4096;
+export const IK_HANDSHAKE_FRAME_MIN = 96;
+export const IK_HANDSHAKE_FRAME_MAX = 12_288;
 export const RECORD_FRAME_MIN = 19;
 export const RECORD_FRAME_MAX = 16_400;
 

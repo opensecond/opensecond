@@ -509,3 +509,357 @@ impl Pipe<'_> {
         (end, kind)
     }
 }
+
+async fn close_wt(send: &mut quinn::SendStream, close: DeviceClose) {
+    use crate::quic::{WT_FRAME_CONTROL, encode_wt_frame};
+    let payload = serde_json::json!({
+        "type": "close",
+        "code": close.code(),
+        "reason": close.reason(),
+    })
+    .to_string();
+    if let Ok(frame) = encode_wt_frame(WT_FRAME_CONTROL, payload.as_bytes()) {
+        drop(send.write_all(&frame).await);
+    }
+    drop(send.finish());
+}
+
+/// Runs one WebTransport bidirectional stream for `id` with framed control/data/ping/pong
+/// messages, sharing the same admission, ticket verification, unmarked byte limit, buffer
+/// budgets, marks, drains, and metrics as WebSocket device connections.
+#[expect(
+    clippy::too_many_lines,
+    reason = "mirrors the WebSocket device pipe loop with one arm per lifecycle signal"
+)]
+pub(super) async fn run_webtransport(
+    gateway: Arc<Gateway>,
+    mut send: quinn::SendStream,
+    mut recv: quinn::RecvStream,
+    id: MachineId,
+    client: ClientAddr,
+) {
+    use crate::quic::{
+        WT_FRAME_CONTROL, WT_FRAME_DATA, WT_FRAME_PING, WT_FRAME_PONG, encode_wt_frame,
+        read_wt_frame,
+    };
+
+    let timings = gateway.config.timings;
+    let metrics = Arc::clone(&gateway.metrics);
+
+    let first = tokio::time::timeout(timings.handshake, read_wt_frame(&mut recv))
+        .await
+        .unwrap_or(Ok(None));
+    let (ticket, early) = match first {
+        Ok(Some((WT_FRAME_CONTROL, text))) => {
+            match serde_json::from_slice::<DeviceControl>(&text) {
+                Ok(DeviceControl::Ticket(ticket)) => (Some(ticket), None),
+                Ok(DeviceControl::Unknown) => (None, Some(Bytes::new())),
+                Ok(DeviceControl::Drain(_)) | Err(_) => {
+                    metrics.device_refused(DeviceClose::BadRequest.label());
+                    close_wt(&mut send, DeviceClose::BadRequest).await;
+                    return;
+                }
+            }
+        }
+        Ok(Some((WT_FRAME_DATA, data))) => (None, Some(Bytes::from(data))),
+        Ok(Some((WT_FRAME_PING, ping))) => {
+            if let Ok(pong) = encode_wt_frame(WT_FRAME_PONG, &ping) {
+                drop(send.write_all(&pong).await);
+            }
+            (None, None)
+        }
+        Ok(Some(_)) => {
+            metrics.device_refused(DeviceClose::BadRequest.label());
+            close_wt(&mut send, DeviceClose::BadRequest).await;
+            return;
+        }
+        Ok(None) | Err(_) => {
+            gateway.failed_handshake(client);
+            metrics.device_refused("dropped");
+            drop(send.finish());
+            return;
+        }
+    };
+
+    if *gateway.moving.borrow() {
+        metrics.device_refused(DeviceClose::Moving.label());
+        close_wt(&mut send, DeviceClose::Moving).await;
+        return;
+    }
+    let Some(machine) = gateway.machine(&id).await else {
+        metrics.device_refused(DeviceClose::Offline.label());
+        close_wt(&mut send, DeviceClose::Offline).await;
+        return;
+    };
+    let now = now_millis();
+    let ticket = ticket.filter(|ticket| {
+        ticket.expires > now
+            && !machine.budget.is_retired(ticket.id, now)
+            && ticket
+                .verify(&machine.key, gateway.config.relay_domain.clone())
+                .is_ok()
+    });
+    let shown = ticket.as_ref().map(|ticket| (ticket.id, ticket.expires));
+    let mut slot = match machine.budget.admit(client, shown.map(|(id, _)| id)) {
+        Ok(slot) => slot,
+        Err(refused) => {
+            metrics.limit_hit(refused.limit);
+            let close = DeviceClose::Limit(refused.retry);
+            metrics.device_refused(close.label());
+            close_wt(&mut send, close).await;
+            return;
+        }
+    };
+    let (reply, opened) = oneshot::channel();
+    let opened = if machine.commands.send(Command::Open(reply)).await.is_ok() {
+        opened.await.ok().flatten()
+    } else {
+        None
+    };
+    let Some(opened) = opened else {
+        metrics.device_refused(DeviceClose::Offline.label());
+        close_wt(&mut send, DeviceClose::Offline).await;
+        return;
+    };
+    metrics.device_opened();
+    let pipe = Pipe {
+        gateway: &gateway,
+        machine: &machine,
+        stream: opened.stream,
+        mark: opened.mark.clone(),
+        unmarked: AtomicBool::new(true),
+        up: AtomicUsize::new(0),
+        down: AtomicUsize::new(0),
+        device_frame: LastFrame::new(),
+        session_byte: LastFrame::new(),
+    };
+    pipe.device_frame.touch();
+    pipe.session_byte.touch();
+    let send = Arc::new(Mutex::new(send));
+    let opened_at = Instant::now();
+    let mut mark = opened.mark;
+    let mut kind = Kind::Unmarked;
+    let mut pairing_until: Option<Instant> = None;
+    let mut drain = gateway.drain.subscribe();
+    let mut moving = gateway.moving.subscribe();
+    let mut marks_open = true;
+    let mut drains_open = true;
+    let mut moves_open = true;
+
+    let up_fut = async {
+        let mut writer = pipe.stream.clone();
+        let mut pending_early = early;
+        loop {
+            let frame = if let Some(bytes) = pending_early.take() {
+                Ok(Some((WT_FRAME_DATA, bytes.to_vec())))
+            } else {
+                read_wt_frame(&mut recv).await
+            };
+            match frame {
+                Ok(Some((WT_FRAME_DATA, bytes))) => {
+                    pipe.device_frame.touch();
+                    if bytes.is_empty() {
+                        continue;
+                    }
+                    if !pipe.count(&pipe.up, bytes.len()) {
+                        return End::Close(DeviceClose::Unmarked);
+                    }
+                    let room = match pipe.room(bytes.len()).await {
+                        Ok(room) => room,
+                        Err(close) => return End::Close(close),
+                    };
+                    if writer.write_all(&bytes).await.is_err() {
+                        return End::Close(DeviceClose::Offline);
+                    }
+                    drop(room);
+                    gateway.metrics.to_machine(bytes.len());
+                    machine
+                        .bytes
+                        .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+                    pipe.session_byte.touch();
+                }
+                Ok(Some((WT_FRAME_PING, payload))) => {
+                    pipe.device_frame.touch();
+                    if let Ok(pong) = encode_wt_frame(WT_FRAME_PONG, &payload) {
+                        drop(send.lock().await.write_all(&pong).await);
+                    }
+                }
+                Ok(Some((WT_FRAME_PONG, _))) => {
+                    pipe.device_frame.touch();
+                }
+                Ok(Some(_)) => {
+                    return End::Close(DeviceClose::BadRequest);
+                }
+                Ok(None) => {
+                    drop(writer.close().await);
+                    return End::DeviceClosed;
+                }
+                Err(_) => return End::Dropped,
+            }
+        }
+    };
+
+    let down_fut = async {
+        let mut reader = pipe.stream.clone();
+        let mut buffer = vec![0; MAX_WRITE];
+        loop {
+            let n = match reader.read(&mut buffer).await {
+                Ok(0) => {
+                    return End::Close(if pipe.stream.was_reset() {
+                        DeviceClose::Reset
+                    } else {
+                        DeviceClose::Ended
+                    });
+                }
+                Ok(n) => n,
+                Err(_) => return End::Close(DeviceClose::Offline),
+            };
+            if !pipe.count(&pipe.down, n) {
+                return End::Close(DeviceClose::Unmarked);
+            }
+            let room = match pipe.room(n).await {
+                Ok(room) => room,
+                Err(close) => return End::Close(close),
+            };
+            let Ok(frame) = encode_wt_frame(WT_FRAME_DATA, &buffer[..n]) else {
+                return End::Close(DeviceClose::TooLarge);
+            };
+            if send.lock().await.write_all(&frame).await.is_err() {
+                return End::Dropped;
+            }
+            drop(room);
+            gateway.metrics.to_device(n);
+            machine.bytes.fetch_add(n as u64, Ordering::Relaxed);
+            pipe.session_byte.touch();
+        }
+    };
+
+    let end = {
+        let mut up_fut = pin!(up_fut);
+        let mut down_fut = pin!(down_fut);
+        let mut tick = tokio::time::interval(TICK);
+        let mut ping = tokio::time::interval(timings.ping);
+        ping.tick().await;
+        loop {
+            tokio::select! {
+                end = &mut up_fut => break end,
+                end = &mut down_fut => break end,
+                changed = mark.changed(), if marks_open => {
+                    if changed.is_err() {
+                        marks_open = false;
+                        continue;
+                    }
+                    let Some(marked) = *mark.borrow_and_update() else { continue };
+                    if kind == Kind::Device {
+                        continue;
+                    }
+                    let to = match marked {
+                        MarkKind::Device => {
+                            slot.mark_device();
+                            Kind::Device
+                        }
+                        MarkKind::Pairing => {
+                            if let Err(refused) = slot.mark_pairing() {
+                                metrics.limit_hit(refused.limit);
+                                break End::Close(DeviceClose::Limit(refused.retry));
+                            }
+                            pairing_until.get_or_insert(Instant::now() + timings.pairing);
+                            Kind::Pairing
+                        }
+                        MarkKind::Declined => Kind::Declined,
+                    };
+                    if kind == Kind::Unmarked {
+                        metrics.mark_time(opened_at.elapsed());
+                    }
+                    if to != kind {
+                        metrics.device_marked(kind, to);
+                        kind = to;
+                    }
+                    if to == Kind::Device {
+                        pairing_until = None;
+                    }
+                    pipe.unmarked.store(false, Ordering::Relaxed);
+                }
+                changed = drain.changed(), if drains_open => {
+                    if changed.is_err() {
+                        drains_open = false;
+                        continue;
+                    }
+                    let within = *drain.borrow_and_update();
+                    if let Some(within) = within
+                        && let Ok(text) = serde_json::to_string(&DeviceControl::Drain(Drain { within }))
+                        && let Ok(frame) = encode_wt_frame(WT_FRAME_CONTROL, text.as_bytes())
+                        && let Ok(mut guard) = send.try_lock()
+                    {
+                        drop(
+                            tokio::time::timeout(Duration::from_secs(1), guard.write_all(&frame))
+                                .await,
+                        );
+                    }
+                }
+                changed = moving.changed(), if moves_open => {
+                    if changed.is_err() {
+                        moves_open = false;
+                        continue;
+                    }
+                    if *moving.borrow_and_update() {
+                        break End::Close(DeviceClose::Moving);
+                    }
+                }
+                _ = ping.tick() => {
+                    if let Ok(frame) = encode_wt_frame(WT_FRAME_PING, &[])
+                        && let Ok(mut guard) = send.try_lock()
+                    {
+                        drop(
+                            tokio::time::timeout(Duration::from_secs(1), guard.write_all(&frame))
+                                .await,
+                        );
+                    }
+                }
+                _ = tick.tick() => {
+                    if kind == Kind::Unmarked && opened_at.elapsed() >= timings.mark {
+                        break End::Close(DeviceClose::Timeout);
+                    }
+                    if pairing_until.is_some_and(|until| Instant::now() >= until) {
+                        break End::Close(DeviceClose::Timeout);
+                    }
+                    if pipe.device_frame.since() >= timings.silence {
+                        break End::Dropped;
+                    }
+                    if pipe.session_byte.since() >= timings.idle {
+                        break End::Close(DeviceClose::Idle);
+                    }
+                }
+            }
+        }
+    };
+
+    let unmarked_end = kind == Kind::Unmarked
+        || matches!(
+            end,
+            End::Close(DeviceClose::Timeout | DeviceClose::Unmarked)
+        );
+    if unmarked_end && kind != Kind::Declined {
+        gateway.failed_handshake(client);
+        if let Some((ticket, expires)) = shown {
+            machine.budget.retire([ticket], expires);
+        }
+    }
+    drop(slot);
+    if let End::Close(close) = end {
+        let mut guard = send.lock().await;
+        close_wt(&mut guard, close).await;
+    } else if end == End::DeviceClosed {
+        drop(send.lock().await.finish());
+    }
+    metrics.device_closed(kind, end.label());
+    tracing::debug!(
+        machine = %id_prefix(&id),
+        kind = ?kind,
+        code = end.label(),
+        up = pipe.up.load(Ordering::Relaxed),
+        down = pipe.down.load(Ordering::Relaxed),
+        seconds = opened_at.elapsed().as_secs(),
+        "webtransport device stream ended"
+    );
+}

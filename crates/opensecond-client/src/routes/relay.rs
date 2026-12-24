@@ -33,6 +33,7 @@ pub struct RelayDialer {
     trust: RelayTrust,
     floor: Option<u8>,
     statics: Mutex<Option<StaticKey>>,
+    machine_static: Mutex<Option<([u8; 32], UnixMillis)>>,
 }
 
 impl std::fmt::Debug for RelayDialer {
@@ -62,6 +63,7 @@ impl RelayDialer {
             trust,
             floor: None,
             statics: Mutex::new(None),
+            machine_static: Mutex::new(None),
         }
     }
 
@@ -103,6 +105,15 @@ impl RouteDialer for RelayDialer {
     ) -> Result<Arc<dyn Transport>, RouteFailure> {
         let dial = self.dial(&route.url)?;
         let mut config = SealedConfig::device(self.static_key()?).with_pinned(self.pinned);
+        let now = UnixMillis::try_from(SystemTime::now()).unwrap_or(UnixMillis::MAX);
+        if let Some((key, expires)) = *self
+            .machine_static
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            && expires > now
+        {
+            config = config.with_pinned_static(key);
+        }
         if let Some(listed) = &route.sealed {
             config = config.with_listed(listed);
         }
@@ -112,7 +123,15 @@ impl RouteDialer for RelayDialer {
         let session = Sealed::open(dial, config, Arc::clone(&self.tickets))?;
         let left = deadline.saturating_duration_since(Instant::now());
         match session.wait_open(left)? {
-            AcceptKind::Device => Ok(Arc::new(session)),
+            AcceptKind::Device => {
+                if let Some(static_pin) = session.machine_static_key() {
+                    *self
+                        .machine_static
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = Some(static_pin);
+                }
+                Ok(Arc::new(session))
+            }
             // The machine has forgotten this device: the relay route is unavailable until it
             // pairs again (the session itself has already closed with `normal`).
             AcceptKind::Pairing => Err(RouteFailure::Transport(

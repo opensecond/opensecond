@@ -3,8 +3,13 @@ import { concatBytes, constantTimeEqual, utf8Encode } from "../bytes";
 /** Four-byte magic prefix of every sealed session preamble: `embh`. */
 export const PREAMBLE_MAGIC = utf8Encode("embh");
 
+/** Version 1: `Noise_XX_25519_ChaChaPoly_SHA256`. */
+export const SEALED_VERSION_XX = 1;
+/** Version 2: `Noise_IK_25519_ChaChaPoly_SHA256` with 0-RTT early data. */
+export const SEALED_VERSION_IK = 2;
+
 /** Sealed protocol versions this build speaks, ascending. */
-export const SEALED_SPEAKS: readonly number[] = [1];
+export const SEALED_SPEAKS: readonly number[] = [SEALED_VERSION_XX, SEALED_VERSION_IK];
 
 export type MachinePreamble = { kind: "speaks"; version: number } | { kind: "refused"; versions: number[] };
 
@@ -28,6 +33,21 @@ export function offerSealedVersion(speaks: readonly number[], listed?: readonly 
     if (best === null || version > best) best = version;
   }
   return best;
+}
+
+/** Selects the highest mutually supported version, excluding `Noise_IK` unless `allowIk` is true. */
+export function offerSealedVersionForMode(
+  speaks: readonly number[],
+  listed: readonly number[] | null | undefined,
+  floor: number | null | undefined,
+  allowIk: boolean,
+): number | null {
+  if (allowIk) return offerSealedVersion(speaks, listed, floor);
+  return offerSealedVersion(
+    speaks.filter((v) => v !== SEALED_VERSION_IK),
+    listed,
+    floor,
+  );
 }
 
 /** Selects a retry version after a machine refusal without going below `floor`. */

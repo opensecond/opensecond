@@ -3,8 +3,13 @@
 /// The four bytes every preamble starts with: `embh`.
 pub const MAGIC: [u8; 4] = *b"embh";
 
+/// Version 1: `Noise_XX_25519_ChaChaPoly_SHA256`.
+pub const VERSION_XX: u8 = 1;
+/// Version 2: `Noise_IK_25519_ChaChaPoly_SHA256` with 0-RTT early data.
+pub const VERSION_IK: u8 = 2;
+
 /// The versions this build speaks, ascending.
-pub const SPEAKS: &[u8] = &[1];
+pub const SPEAKS: &[u8] = &[VERSION_XX, VERSION_IK];
 
 /// The device's preamble, offering `version`.
 #[must_use]
@@ -44,6 +49,29 @@ pub fn offer(speaks: &[u8], listed: Option<&[u8]>, floor: Option<u8>) -> Result<
         .filter(|version| floor.is_none_or(|floor| *version >= floor))
         .max()
         .ok_or(VersionError)
+}
+
+/// The version a device offers, restricting `Noise_IK` to sessions where the device pins the
+/// machine's X25519 static key (`allow_ik`).
+///
+/// # Errors
+///
+/// [`VersionError`] when there is none.
+pub fn offer_for_mode(
+    speaks: &[u8],
+    listed: Option<&[u8]>,
+    floor: Option<u8>,
+    allow_ik: bool,
+) -> Result<u8, VersionError> {
+    if allow_ik {
+        return offer(speaks, listed, floor);
+    }
+    let filtered: Vec<u8> = speaks
+        .iter()
+        .copied()
+        .filter(|version| *version != VERSION_IK)
+        .collect();
+    offer(&filtered, listed, floor)
 }
 
 /// The version a device tries once more after a refusal that named `machine_speaks`: the

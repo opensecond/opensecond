@@ -3,8 +3,11 @@
 
 use std::ops::RangeInclusive;
 
-/// A handshake message's frame length.
+/// A handshake message's frame length for `Noise_XX` (version 1).
 pub const HANDSHAKE_FRAME: RangeInclusive<usize> = 32..=4096;
+/// A `Noise_IK` (version 2) flight-1 frame length: carries Noise overhead, timestamp, hello,
+/// and up to 8,192 bytes of early data.
+pub const IK_HANDSHAKE_FRAME: RangeInclusive<usize> = 96..=12_288;
 /// A record's frame length: a plaintext of 3 to 16,384 bytes, and the 16-byte tag.
 pub const RECORD_FRAME: RangeInclusive<usize> = 19..=16_400;
 

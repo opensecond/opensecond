@@ -87,6 +87,10 @@ pub struct ServeArgs {
     /// The certificate's private key (PEM).
     #[arg(long, env = "OPENSECOND_RELAY_KEY", requires = "cert")]
     pub key: Option<PathBuf>,
+    /// Optional UDP address and port for HTTP/3 QUIC / WebTransport with QUIC connection
+    /// migration enabled. Requires `--cert` and `--key`.
+    #[arg(long, env = "OPENSECOND_RELAY_QUIC_LISTEN")]
+    pub quic_listen: Option<SocketAddr>,
     /// The gateway's settings.
     #[command(flatten)]
     pub gateway: GatewayArgs,
@@ -565,6 +569,16 @@ mod tests {
     #[test]
     fn the_role_defaults_to_all_and_bad_values_are_refused() {
         assert_eq!(serve(&["--domain", "relay.example"]).role, Role::All);
+        let with_quic = serve(&[
+            "--domain",
+            "relay.example",
+            "--quic-listen",
+            "127.0.0.1:4443",
+        ]);
+        assert_eq!(
+            with_quic.quic_listen,
+            Some("127.0.0.1:4443".parse().unwrap())
+        );
         for bad in [
             ["--domain", "relay.example:443"].as_slice(),
             &["--domain", "relay.example", "--account-cap", "0"],

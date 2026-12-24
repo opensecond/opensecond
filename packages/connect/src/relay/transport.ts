@@ -1,15 +1,26 @@
 import { concatBytes, type RandomBytes, defaultRandomBytes } from "../bytes";
 import { decodeBase64Url, encodeBase64Url } from "../encoding";
 import { parseRelayUrl } from "../hosts";
-import { acceptingGzip, executeHttp1OverStream, type HeaderInit, type Http1RequestOptions, SealedHeaders, SealedResponse } from "../http1";
+import {
+  acceptingGzip,
+  encodeHttp1Request,
+  executeHttp1OverStream,
+  type HeaderInit,
+  type Http1RequestOptions,
+  readHttp1ResponseFromStream,
+  SealedHeaders,
+  SealedResponse,
+} from "../http1";
 import { checkMachine } from "../machineId";
 import { type StaticKeyHandle } from "../signature";
 import { DevicePairing, WrongCodeError } from "../sealed/pairing";
-import { afterRefusal, offerSealedVersion, SEALED_SPEAKS } from "../sealed/preamble";
-import { DeviceSession, DeviceSessionError } from "../sealed/device";
+import { afterRefusal, offerSealedVersionForMode, SEALED_SPEAKS, SEALED_VERSION_IK, SEALED_VERSION_XX } from "../sealed/preamble";
+import { DeviceSession, DeviceSessionError, EARLY_DATA_MAX } from "../sealed/device";
 import { CloseCode, type RelayTicket, verifyRelayTicket } from "../sealed/record";
+import { isSafe0RttRequest } from "../sealed/replay";
 import { YamuxSession, YamuxStream } from "../yamux";
 import { classifyCloseForReconnect, encodeTicketControl, parseDeviceControl, RELAY_MAX_WRITE } from "./protocol";
+import { isWebTransportAvailable, toWebTransportUrl, type WebTransportFactory, WebTransportRelaySession } from "./webtransport";
 
 export const DEFAULT_KEEPALIVE_MS = 25_000;
 export const DEFAULT_PONG_TIMEOUT_MS = 5_000;
@@ -90,12 +101,20 @@ export interface SealedClientConfig {
   getStaticKey: () => Promise<StaticKeyHandle> | StaticKeyHandle;
   /** Pinned machine Ed25519 public key once paired (`null` during unpinned first pairing). */
   pinnedKey?: Uint8Array | null;
+  /** Pinned machine X25519 static public key from a verified session, enabling `Noise_IK` 0-RTT. */
+  pinnedStaticKey?: Uint8Array | null;
   /** Versions listed in `RouteList.sealed` if learned from `/api/connect`. */
   listedVersions?: number[] | null;
   /** Ticket store for zero-auth relay admission on subsequent connects. */
   ticketStore?: TicketStore;
   /** Optional WebSocket factory for custom runtimes/tests. */
   webSocketFactory?: WebSocketFactory;
+  /** Optional WebTransport factory (`null` disables WebTransport; omit to use `globalThis.WebTransport`). */
+  webTransportFactory?: WebTransportFactory | null;
+  /** Prefer HTTP/3 WebTransport when available, automatically degrading to WebSocket (default `true`). */
+  preferWebTransport?: boolean;
+  /** Cooldown after a WebTransport connection failure before trying WebTransport again. */
+  webTransportCooldownMs?: number;
   /** Optional clock in ms (defaults to `Date.now`). */
   now?: () => number;
   /** Optional CSPRNG for ephemeral keys and pings. */
@@ -106,6 +125,8 @@ export interface SealedClientConfig {
   pongTimeoutMs?: number;
   lifetimeMs?: number;
   onPinnedKey?: (publicKey: Uint8Array) => void;
+  onMachineStaticKey?: (staticKey: Uint8Array, expiresMs: number) => void;
+  onTransportKind?: (kind: "webtransport" | "websocket") => void;
   onTicket?: (ticket: RelayTicket) => void;
   onSignedOut?: () => void;
   onStatusChange?: (connected: boolean) => void;
@@ -167,6 +188,7 @@ class ActiveRelayLink {
   draining = false;
   closed = false;
   acceptedKind: "device" | "pairing" | null = null;
+  early0RttStream: YamuxStream | null = null;
   keepalivePongTimer: ReturnType<typeof setTimeout> | null = null;
   readonly livenessWaiters = new Set<(alive: boolean) => void>();
   private earlyReadyResolvers: {
@@ -248,6 +270,7 @@ export class SealedSessionClient {
   readonly machineId: string;
   readonly relayDomain: string;
   readonly wsUrl: string;
+  readonly wtUrl: string | null;
   private readonly config: SealedClientConfig;
   private readonly now: () => number;
   private readonly random: RandomBytes;
@@ -255,9 +278,14 @@ export class SealedSessionClient {
   private readonly wsFactory: WebSocketFactory;
   private readonly ticketStore: TicketStore;
   private pinnedKey: Uint8Array | null;
+  private pinnedStaticKey: Uint8Array | null;
   private listedVersions: number[] | null;
   private floorVersion: number | null = null;
   private current: ActiveRelayLink | null = null;
+  private sseLink: ActiveRelayLink | null = null;
+  private wtSession: WebTransportRelaySession | null = null;
+  private transportKind: "webtransport" | "websocket" | null = null;
+  private wtBackoffUntilMs = 0;
   private connectingPromise: Promise<ActiveRelayLink> | null = null;
   private warmingPromise: Promise<ActiveRelayLink> | null = null;
   private drainTimer: ReturnType<typeof setTimeout> | null = null;
@@ -274,6 +302,7 @@ export class SealedSessionClient {
     this.machineId = parsed.machineId;
     this.relayDomain = parsed.relayDomain;
     this.wsUrl = parsed.scheme === "https" ? `wss://${parsed.host}/v1/sealed/${parsed.machineId}` : parsed.url;
+    this.wtUrl = toWebTransportUrl(config.relayUrl);
     this.config = config;
     this.now = config.now ?? (() => Date.now());
     this.random = config.random ?? defaultRandomBytes;
@@ -281,6 +310,7 @@ export class SealedSessionClient {
     this.wsFactory = config.webSocketFactory ?? defaultWebSocketFactory;
     this.ticketStore = config.ticketStore ?? new MemoryTicketStore();
     this.pinnedKey = config.pinnedKey ? new Uint8Array(config.pinnedKey) : null;
+    this.pinnedStaticKey = config.pinnedStaticKey ? new Uint8Array(config.pinnedStaticKey) : null;
     this.listedVersions = config.listedVersions ? [...config.listedVersions] : null;
   }
 
@@ -290,6 +320,18 @@ export class SealedSessionClient {
 
   setPinnedKey(key: Uint8Array | null): void {
     this.pinnedKey = key ? new Uint8Array(key) : null;
+  }
+
+  getPinnedStaticKey(): Uint8Array | null {
+    return this.pinnedStaticKey ? new Uint8Array(this.pinnedStaticKey) : null;
+  }
+
+  setPinnedStaticKey(key: Uint8Array | null): void {
+    this.pinnedStaticKey = key ? new Uint8Array(key) : null;
+  }
+
+  getTransportKind(): "webtransport" | "websocket" | null {
+    return this.transportKind;
   }
 
   setListedVersions(versions: number[] | null): void {
@@ -306,35 +348,62 @@ export class SealedSessionClient {
 
   /** Ensures an active encrypted device session is open; waits for full accept unless `waitForAccept` is false. */
   async connect(options?: { waitForAccept?: boolean }): Promise<void> {
-    const link = await this.ensureActiveLink();
+    const { link } = await this.ensureActiveLink();
     if (options?.waitForAccept !== false) {
       await link.acceptPromise;
     }
   }
 
-  private async ensureActiveLink(): Promise<ActiveRelayLink> {
+  private async ensureActiveLink(initial0RttBytes?: Uint8Array): Promise<{ link: ActiveRelayLink; sentIn0Rtt: boolean }> {
     if (this.disposed) throw new Error("SealedSessionClient is closed");
     if (this.current && !this.current.closed && !this.current.draining) {
       await this.current.earlyReadyPromise;
-      return this.current;
+      return { link: this.current, sentIn0Rtt: false };
     }
     if (this.warmingPromise) {
-      return this.warmingPromise;
+      return { link: await this.warmingPromise, sentIn0Rtt: false };
     }
     if (this.connectingPromise) {
-      return this.connectingPromise;
+      return { link: await this.connectingPromise, sentIn0Rtt: false };
     }
-    this.connectingPromise = this.openWithRefusalRetry(true, undefined, "device", false)
-      .then((link) => {
-        this.current = link;
+    let carried0Rtt = false;
+    this.connectingPromise = this.openWithRefusalRetry(true, undefined, "device", false, initial0RttBytes)
+      .then((res) => {
+        carried0Rtt = res.carried0Rtt;
+        this.current = res.link;
         this.ensureMaintenanceTimer();
         this.config.onStatusChange?.(true);
-        return link;
+        return res.link;
       })
       .finally(() => {
         this.connectingPromise = null;
       });
-    return this.connectingPromise;
+    const link = await this.connectingPromise;
+    return { link, sentIn0Rtt: carried0Rtt };
+  }
+
+  private canTryWebTransport(): boolean {
+    return (
+      this.config.preferWebTransport !== false &&
+      this.wtUrl !== null &&
+      isWebTransportAvailable(this.config.webTransportFactory) &&
+      this.now() >= this.wtBackoffUntilMs
+    );
+  }
+
+  private async tryOpenWebTransport(): Promise<WebSocketLike | null> {
+    if (!this.canTryWebTransport() || this.wtUrl === null) return null;
+    try {
+      if (!this.wtSession || this.wtSession.isClosed()) {
+        this.wtSession = await WebTransportRelaySession.connect(this.wtUrl, this.config.webTransportFactory ?? undefined);
+      }
+      return await this.wtSession.openStreamSocket();
+    } catch {
+      this.wtSession?.close();
+      this.wtSession = null;
+      this.wtBackoffUntilMs = this.now() + (this.config.webTransportCooldownMs ?? 30_000);
+      return null;
+    }
   }
 
   private async openWithRefusalRetry(
@@ -342,21 +411,48 @@ export class SealedSessionClient {
     floorOverride?: number | null,
     expectedKind: "device" | "pairing" = "device",
     waitForAccept: boolean = expectedKind === "pairing",
-  ): Promise<ActiveRelayLink> {
+    initial0RttBytes?: Uint8Array,
+  ): Promise<{ link: ActiveRelayLink; carried0Rtt: boolean }> {
     const floor = floorOverride !== undefined ? floorOverride : this.floorVersion;
-    const firstVersion = offerSealedVersion(SEALED_SPEAKS, this.listedVersions, floor);
+    const allowIk = expectedKind === "device" && this.pinnedStaticKey !== null;
+    const firstVersion = offerSealedVersionForMode(SEALED_SPEAKS, this.listedVersions, floor, allowIk);
     if (firstVersion === null) {
       throw new DeviceSessionError("version", "no sealed version both sides speak");
     }
+    const use0Rtt = firstVersion === SEALED_VERSION_IK && initial0RttBytes !== undefined && initial0RttBytes.length <= EARLY_DATA_MAX;
     try {
-      return await this.openSingleAttempt(firstVersion, allowTicket, expectedKind, waitForAccept);
+      const link = await this.openSingleAttempt(
+        firstVersion,
+        allowTicket,
+        expectedKind,
+        waitForAccept,
+        use0Rtt ? initial0RttBytes : undefined,
+      );
+      return { link, carried0Rtt: use0Rtt };
     } catch (err) {
       if (err instanceof VersionRefusedError) {
         const retryVersion = afterRefusal(SEALED_SPEAKS, err.versions, floor);
         if (retryVersion === null || retryVersion === firstVersion) {
           throw new DeviceSessionError("version", "no mutually supported sealed version");
         }
-        return await this.openSingleAttempt(retryVersion, allowTicket, expectedKind, waitForAccept);
+        const link = await this.openSingleAttempt(retryVersion, allowTicket, expectedKind, waitForAccept);
+        return { link, carried0Rtt: false };
+      }
+      if (firstVersion === SEALED_VERSION_IK && (floor === null || SEALED_VERSION_XX >= floor)) {
+        // Only fall back on handshake/relay reset before accept (e.g. rotated server static key),
+        // never on a peer that already refused or after a version mismatch.
+        const shouldFallback =
+          err instanceof RelayCloseError ||
+          (err instanceof DeviceSessionError && (err.kind === "handshake" || err.kind === "refused")) ||
+          (err instanceof Error && /closed|reset|handshake/i.test(err.message));
+        if (!shouldFallback) {
+          throw err;
+        }
+        // Server static key may have rotated or peer rejected Noise_IK before accept: clear stale
+        // pin and fall back cleanly to Noise_XX once.
+        this.pinnedStaticKey = null;
+        const link = await this.openSingleAttempt(SEALED_VERSION_XX, allowTicket, expectedKind, waitForAccept);
+        return { link, carried0Rtt: false };
       }
       throw err;
     }
@@ -367,18 +463,33 @@ export class SealedSessionClient {
     allowTicket: boolean,
     expectedKind: "device" | "pairing",
     waitForAccept: boolean,
+    early0Rtt?: Uint8Array,
+    existingSocket?: { ws: WebSocketLike; kind: "webtransport" | "websocket" },
   ): Promise<ActiveRelayLink> {
     const nowMs = this.now();
     const staticKey = await this.config.getStaticKey();
     const ticket = allowTicket ? await this.ticketStore.get(this.machineId, this.relayDomain, nowMs) : null;
-    const device = new DeviceSession({
-      staticKey,
-      machineId: this.machineId,
-      relayHost: this.relayDomain,
-      pinned: this.pinnedKey,
-      version,
-      random: this.random,
-    });
+    const device =
+      version === SEALED_VERSION_IK && this.pinnedStaticKey !== null
+        ? await DeviceSession.createIk({
+            staticKey,
+            machineId: this.machineId,
+            relayHost: this.relayDomain,
+            pinned: this.pinnedKey,
+            pinnedStaticKey: this.pinnedStaticKey,
+            clientTimeMs: nowMs,
+            earlyData: early0Rtt,
+            version,
+            random: this.random,
+          })
+        : new DeviceSession({
+            staticKey,
+            machineId: this.machineId,
+            relayHost: this.relayDomain,
+            pinned: this.pinnedKey,
+            version,
+            random: this.random,
+          });
 
     const flushDeviceOutput = (ws: WebSocketLike): void => {
       if (ws.readyState !== 1) return;
@@ -389,7 +500,18 @@ export class SealedSessionClient {
       if (bytes.length > 0) this.lastActivityMs = this.now();
     };
 
-    const ws = this.wsFactory(this.wsUrl);
+    let opened: { ws: WebSocketLike; kind: "webtransport" | "websocket" };
+    if (existingSocket) {
+      opened = existingSocket;
+    } else {
+      // Keep wsFactory synchronous right before attaching handlers so sockets that fail in a
+      // queued microtask never drop their close event across an extra await boundary.
+      const wtSocket = this.canTryWebTransport() ? await this.tryOpenWebTransport() : null;
+      opened = wtSocket ? { ws: wtSocket, kind: "webtransport" } : { ws: this.wsFactory(this.wsUrl), kind: "websocket" };
+    }
+    const ws = opened.ws;
+    this.transportKind = opened.kind;
+    this.config.onTransportKind?.(opened.kind);
     ws.binaryType = "arraybuffer";
 
     let activeLink: ActiveRelayLink | null = null;
@@ -405,6 +527,10 @@ export class SealedSessionClient {
     });
 
     const link = new ActiveRelayLink({ ws, device, yamux, version, openedAtMs: nowMs });
+    if (version === SEALED_VERSION_IK && early0Rtt !== undefined && early0Rtt.length > 0) {
+      // Adopt stream 1 before sending Flight 1 so an immediate 0-RTT reply never races stream registration.
+      link.early0RttStream = yamux.adoptPreSentStream(1);
+    }
     activeLink = link;
     let closedByRefusal = false;
 
@@ -420,11 +546,14 @@ export class SealedSessionClient {
         this.current = null;
         this.config.onStatusChange?.(false);
       }
+      if (this.sseLink === link) {
+        this.sseLink = null;
+      }
     };
 
     let serializeReceive = Promise.resolve();
 
-    ws.onopen = () => {
+    const startInitialSend = (): void => {
       if (link.closed) {
         ws.close();
         return;
@@ -434,6 +563,13 @@ export class SealedSessionClient {
       }
       flushDeviceOutput(ws);
     };
+
+    ws.onopen = startInitialSend;
+    // In synchronous mock sockets or already-open sockets, `onopen` may have fired while awaiting
+    // `getStaticKey()` / `ticketStore.get()` before `ws.onopen` was attached.
+    if (ws.readyState === 1) {
+      startInitialSend();
+    }
 
     ws.onmessage = (ev) => {
       const normalized = normalizeBinaryMessage(ev.data);
@@ -464,6 +600,8 @@ export class SealedSessionClient {
             if (event.type === "accepted") {
               this.floorVersion = Math.max(this.floorVersion ?? 0, link.version);
               const mKey = device.machineKey();
+              const mStatic = device.machineStaticKey();
+              const mStaticExp = device.machineStaticExpiresMs();
               if (event.kind !== expectedKind) {
                 device.close(CloseCode.Normal, "unexpected accept kind");
                 flushDeviceOutput(ws);
@@ -475,6 +613,13 @@ export class SealedSessionClient {
               if (mKey && !this.pinnedKey) {
                 this.pinnedKey = mKey;
                 this.config.onPinnedKey?.(mKey);
+              }
+              if (mStatic && mStaticExp !== null && this.listedVersions?.includes(SEALED_VERSION_IK)) {
+                this.pinnedStaticKey = mStatic;
+                this.config.onMachineStaticKey?.(mStatic, mStaticExp);
+              } else if (mStatic && mStaticExp !== null && link.version === SEALED_VERSION_IK) {
+                this.pinnedStaticKey = mStatic;
+                this.config.onMachineStaticKey?.(mStatic, mStaticExp);
               }
               if (event.ticket && mKey) {
                 const ok = verifyRelayTicket(event.ticket, mKey, this.machineId, this.relayDomain, this.now());
@@ -515,9 +660,19 @@ export class SealedSessionClient {
 
           if (!link.closed && expectedKind === "device" && !link.earlyReady && device.canSendEarlyData()) {
             const mKey = device.machineKey();
+            const mStatic = device.machineStaticKey();
+            const mStaticExp = device.machineStaticExpiresMs();
             if (mKey && !this.pinnedKey) {
               this.pinnedKey = mKey;
               this.config.onPinnedKey?.(mKey);
+            }
+            if (
+              mStatic &&
+              mStaticExp !== null &&
+              (this.listedVersions?.includes(SEALED_VERSION_IK) || link.version === SEALED_VERSION_IK)
+            ) {
+              this.pinnedStaticKey = mStatic;
+              this.config.onMachineStaticKey?.(mStatic, mStaticExp);
             }
             link.resolveEarlyReady();
           }
@@ -543,9 +698,6 @@ export class SealedSessionClient {
       const reasonText = ev.reason ?? "";
       const policy = classifyCloseForReconnect(ev.code, reasonText);
       const err = new RelayCloseError(ev.code, reasonText, policy.kind);
-      if (ev.code === 4429 || ev.code === 4503 || ev.code === 4499) {
-        // Relay offline/limit/reset before accept.
-      }
       closeLink(err.message, err);
     };
 
@@ -682,7 +834,7 @@ export class SealedSessionClient {
   private async warmReplacement(oldLink: ActiveRelayLink): Promise<void> {
     if (this.disposed || this.warmingPromise) return;
     this.warmingPromise = this.openWithRefusalRetry(true, undefined, "device", true)
-      .then((nextLink) => {
+      .then(({ link: nextLink }) => {
         if (this.disposed) {
           nextLink.ws.close(1000);
           return nextLink;
@@ -758,7 +910,35 @@ export class SealedSessionClient {
     }, interval);
   }
 
-  /** Executes an HTTP/1.1 request over the active sealed yamux session; a big answer comes gzipped and is unzipped here. */
+  private isSseRequest(path: string, headers: HeaderInit | SealedHeaders | readonly [string, string][] | undefined): boolean {
+    if (path.startsWith("/api/live")) return true;
+    const h = new SealedHeaders(headers);
+    const accept = h.get("accept");
+    return accept !== null && accept.toLowerCase().includes("text/event-stream");
+  }
+
+  private async ensureSseLink(): Promise<ActiveRelayLink> {
+    if (this.sseLink && !this.sseLink.closed && !this.sseLink.draining) {
+      await this.sseLink.acceptPromise;
+      return this.sseLink;
+    }
+    if (this.wtSession && !this.wtSession.isClosed()) {
+      try {
+        const socket = await this.wtSession.openStreamSocket();
+        const allowIk = this.pinnedStaticKey !== null;
+        const version = offerSealedVersionForMode(SEALED_SPEAKS, this.listedVersions, this.floorVersion, allowIk) ?? SEALED_VERSION_XX;
+        const link = await this.openSingleAttempt(version, true, "device", true, undefined, { ws: socket, kind: "webtransport" });
+        this.sseLink = link;
+        return link;
+      } catch {
+        // Fall through to primary link if secondary WebTransport stream fails.
+      }
+    }
+    const { link } = await this.ensureActiveLink();
+    return link;
+  }
+
+  /** Executes an HTTP/1.1 request over the active sealed session, using 0-RTT only for allowlisted GETs and retrying 425 once at 1-RTT. */
   async fetch(
     path: string,
     init: {
@@ -771,37 +951,134 @@ export class SealedSessionClient {
     if (init.signal?.aborted) {
       throw new Error("Request aborted");
     }
-    const link = await this.ensureActiveLink();
+    const method = (init.method ?? "GET").toUpperCase();
+    const safe0Rtt = isSafe0RttRequest(method, path);
+    const reqHeaders = acceptingGzip(init.headers);
+    const opts: Http1RequestOptions & { url?: string } = {
+      method,
+      target: path,
+      host: this.machineId,
+      headers: reqHeaders,
+      body: init.body,
+      url: `${this.wsUrl}${path}`,
+    };
+
+    // Use a dedicated secondary WebTransport bidirectional stream for SSE so it never blocks RPCs.
+    const isSse =
+      this.transportKind === "webtransport" &&
+      this.wtSession !== null &&
+      !this.wtSession.isClosed() &&
+      this.isSseRequest(path, init.headers);
+    if (isSse) {
+      const sseLink = await this.ensureSseLink();
+      return await this.executeOnLink(sseLink, opts, init.signal);
+    }
+
+    // Attempt Noise_IK 0-RTT strictly when cold, pinned, and the request is in the idempotent read allowlist.
+    const canTry0Rtt =
+      safe0Rtt &&
+      this.pinnedStaticKey !== null &&
+      (!this.current || this.current.closed) &&
+      this.connectingPromise === null &&
+      this.warmingPromise === null;
+
+    if (canTry0Rtt) {
+      const encodedReq = encodeHttp1Request(opts);
+      const rawYamuxBytes = this.buildYamuxDataFrame(1, encodedReq);
+      if (rawYamuxBytes.length <= EARLY_DATA_MAX) {
+        // Frame the allowlisted GET directly inside Noise_IK Flight 1 early data.
+        const { link, sentIn0Rtt } = await this.ensureActiveLink(rawYamuxBytes);
+        if (sentIn0Rtt && link.early0RttStream !== null) {
+          const stream = link.early0RttStream;
+          link.early0RttStream = null;
+          let aborted = false;
+          const onAbort = () => {
+            aborted = true;
+            stream.reset();
+          };
+          init.signal?.addEventListener("abort", onAbort, { once: true });
+          let res: SealedResponse;
+          try {
+            res = await readHttp1ResponseFromStream(stream, opts);
+            if (aborted) throw new Error("Request aborted");
+          } catch (err) {
+            init.signal?.removeEventListener("abort", onAbort);
+            throw err;
+          }
+          if (res.status === 425) {
+            init.signal?.removeEventListener("abort", onAbort);
+            await res.arrayBuffer().catch(() => {});
+            await link.acceptPromise.catch(() => {});
+            const retryLink = link.closed ? (await this.ensureActiveLink()).link : link;
+            await retryLink.acceptPromise;
+            return await this.executeOnLink(retryLink, opts, init.signal);
+          }
+          return res;
+        }
+      }
+    }
+
+    const { link } = await this.ensureActiveLink();
+    // Keep Noise_XX post-msg3 EARLY_DATA for idempotent GETs before accept (Phase 1A), while
+    // blocking mutating / non-allowlisted requests until accept completes (1-RTT).
+    const allowPreAccept = safe0Rtt || (method === "GET" && link.version === SEALED_VERSION_XX);
+    if (!allowPreAccept && link.acceptedKind === null) {
+      await link.acceptPromise;
+    }
+    const sentBeforeAccept = link.acceptedKind === null;
+    const res = await this.executeOnLink(link, opts, init.signal);
+    if (res.status === 425 && sentBeforeAccept) {
+      await res.arrayBuffer().catch(() => {});
+      const retryLink = link.closed ? (await this.ensureActiveLink()).link : link;
+      await retryLink.acceptPromise;
+      return await this.executeOnLink(retryLink, opts, init.signal);
+    }
+    return res;
+  }
+
+  private buildYamuxDataFrame(streamId: number, payload: Uint8Array): Uint8Array {
+    const frame = new Uint8Array(12 + payload.length);
+    frame[0] = 0; // version 0
+    frame[1] = 0; // Data
+    frame[2] = 0;
+    frame[3] = 5; // SYN (0x01) | FIN (0x04) so the server sees a complete GET request in 0-RTT.
+    frame[4] = (streamId >>> 24) & 0xff;
+    frame[5] = (streamId >>> 16) & 0xff;
+    frame[6] = (streamId >>> 8) & 0xff;
+    frame[7] = streamId & 0xff;
+    frame[8] = (payload.length >>> 24) & 0xff;
+    frame[9] = (payload.length >>> 16) & 0xff;
+    frame[10] = (payload.length >>> 8) & 0xff;
+    frame[11] = payload.length & 0xff;
+    frame.set(payload, 12);
+    return frame;
+  }
+
+  private async executeOnLink(
+    link: ActiveRelayLink,
+    opts: Http1RequestOptions & { url?: string },
+    signal?: AbortSignal,
+  ): Promise<SealedResponse> {
     const stream: YamuxStream = link.yamux.openStream();
     let aborted = false;
     const onAbort = () => {
       aborted = true;
       stream.reset();
     };
-    // The listener outlives the head: aborting while the body streams (an event stream the caller stops) resets the
-    // stream, so the machine stops sending and the stream is freed.
-    init.signal?.addEventListener("abort", onAbort, { once: true });
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
-      const opts: Http1RequestOptions & { url?: string } = {
-        method: init.method ?? "GET",
-        target: path,
-        host: this.machineId,
-        headers: acceptingGzip(init.headers),
-        body: init.body,
-        url: `${this.wsUrl}${path}`,
-      };
       const res = await executeHttp1OverStream(stream, opts);
       if (aborted) throw new Error("Request aborted");
       return res;
     } catch (err) {
-      init.signal?.removeEventListener("abort", onAbort);
+      signal?.removeEventListener("abort", onAbort);
       throw err;
     }
   }
 
   /** Runs a 4-slot CPace pairing flow over a fresh un-ticketed `/v1/sealed/<machine-id>` session. */
   async pair(options: SealedPairOptions): Promise<SealedPairResult> {
-    const link = await this.openWithRefusalRetry(false, undefined, "pairing");
+    const { link } = await this.openWithRefusalRetry(false, undefined, "pairing");
     try {
       if (link.acceptedKind !== "pairing") {
         throw new Error(`Expected pairing session, server accepted ${link.acceptedKind}`);
@@ -889,7 +1166,7 @@ export class SealedSessionClient {
    * @throws {AccountPairError} when the Home refuses, with its status and sentence.
    */
   async pairWithAccount(options: SealedAccountPairOptions): Promise<SealedPairResult> {
-    const link = await this.openWithRefusalRetry(false, undefined, "pairing");
+    const { link } = await this.openWithRefusalRetry(false, undefined, "pairing");
     try {
       if (link.acceptedKind !== "pairing") {
         throw new Error(`Expected pairing session, server accepted ${link.acceptedKind}`);
@@ -1010,6 +1287,17 @@ export class SealedSessionClient {
     if (this.tickTimer !== null) {
       clearInterval(this.tickTimer);
       this.tickTimer = null;
+    }
+    if (this.sseLink && !this.sseLink.closed) {
+      this.sseLink.closed = true;
+      this.sseLink.clearTimers();
+      this.sseLink.yamux.closeAll("client closed");
+      this.sseLink.ws.close(1000, "client closed");
+      this.sseLink = null;
+    }
+    if (this.wtSession) {
+      this.wtSession.close(0, "client closed");
+      this.wtSession = null;
     }
     if (this.current && !this.current.closed) {
       this.current.device.close(CloseCode.Normal, "client closed");

@@ -36,7 +36,7 @@ pub use budget::{DeviceLimits, MachineBudget, Refused};
 pub use limit::{ClientAddr, FailedHandshakes, Rate};
 pub use metrics::Metrics;
 pub use upgrade::RELAY_ERROR;
-pub(crate) use upgrade::{refusal, route};
+pub(crate) use upgrade::{GatewayRoute, refusal, route};
 
 use budget::Slot;
 use wire::{MarkKind, UplinkClose};
@@ -271,6 +271,19 @@ impl Gateway {
     /// Counts a failed handshake for `addr`.
     pub(crate) fn failed_handshake(&self, addr: ClientAddr) {
         self.failed.count(addr);
+    }
+
+    /// Serves one HTTP/3 WebTransport bidirectional stream for `id` using the same admission,
+    /// ticket verification, unmarked-byte cap, buffer budgets, marks, drains, and metrics as
+    /// WebSocket device connections.
+    pub(crate) async fn run_webtransport_stream(
+        self: &Arc<Self>,
+        id: MachineId,
+        send: quinn::SendStream,
+        recv: quinn::RecvStream,
+        client: ClientAddr,
+    ) {
+        device::run_webtransport(Arc::clone(self), send, recv, id, client).await;
     }
 
     /// Holds device connections for machines that haven't arrived, for `window` from now: the

@@ -9,12 +9,14 @@ use opensecond_identity::{Host, PublicKey, RelayDomain};
 use opensecond_sealed::pairing::MachinePairing;
 use tokio::sync::mpsc;
 
+use super::early_data::EarlyDataMeta;
 use super::registry::Control;
 
 /// The session a request came in: a paired device's, or a pairing session's.
 #[derive(Clone, Debug)]
 pub struct SealedPeer {
     shared: Arc<Shared>,
+    early_data: Option<EarlyDataMeta>,
 }
 
 #[derive(Debug)]
@@ -61,7 +63,23 @@ impl SealedPeer {
                 pairing: Mutex::new(Pairing::Waiting),
                 control,
             }),
+            early_data: None,
         }
+    }
+
+    /// Returns a clone of this peer tagged as arriving on a `Noise_IK` 0-RTT early-data stream.
+    #[must_use]
+    pub(crate) fn with_early_data(&self, meta: EarlyDataMeta) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+            early_data: Some(meta),
+        }
+    }
+
+    /// Returns the 0-RTT early-data metadata for this stream, if it originated in flight 1.
+    #[must_use]
+    pub(crate) const fn early_data(&self) -> Option<EarlyDataMeta> {
+        self.early_data
     }
 
     /// A pairing session's peer with no session behind it (what it is told goes nowhere): for

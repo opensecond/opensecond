@@ -62,11 +62,13 @@ mod device;
 mod extensions;
 mod frame;
 mod hello;
+mod ik;
 mod machine;
 mod noise;
 pub mod pairing;
 pub mod preamble;
 mod record;
+mod replay;
 mod static_key;
 
 #[cfg(test)]
@@ -75,14 +77,21 @@ mod tests;
 mod vectors;
 
 pub use cipher::{REKEY_EVERY, REKEY_RECORDS};
-pub use device::{Device, DeviceConfig, DeviceError, DeviceEvent, DeviceFailure, EARLY_DATA};
+pub use device::{
+    Device, DeviceConfig, DeviceError, DeviceEvent, DeviceFailure, EARLY_DATA, IkDeviceConfig,
+};
 pub use extensions::{Extension, Extensions, MalformedExtensions};
-pub use frame::{FrameError, HANDSHAKE_FRAME, RECORD_FRAME};
+pub use frame::{FrameError, HANDSHAKE_FRAME, IK_HANDSHAKE_FRAME, RECORD_FRAME};
 pub use hello::{HELLO_LEN, Hello, HelloError, StatementError};
+pub use ik::{IkClientPayload, IkPayloadError};
 pub use machine::{Decision, Machine, MachineConfig, MachineError, MachineEvent};
-pub use noise::PROTOCOL;
+pub use noise::{PROTOCOL, PROTOCOL_IK};
 pub use record::{
     Accept, AcceptKind, Close, CloseCode, MAX_DATA, MAX_PLAINTEXT, MAX_REASON, Record, RecordError,
     TICKET_EXTENSION, Ticket,
+};
+pub use replay::{
+    DEFAULT_MAX_FUTURE_MS, DEFAULT_MAX_PAST_MS, DEFAULT_REPLAY_CAPACITY, ReplayCache, ReplayConfig,
+    ReplayKey, ReplayRejection, SharedReplayCache,
 };
 pub use static_key::{RENEW_AFTER, RandomError, StaticKey};
