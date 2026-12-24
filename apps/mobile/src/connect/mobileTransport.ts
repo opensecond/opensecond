@@ -1,4 +1,5 @@
 import {
+  isRelayRoute,
   decodeBase64Url,
   defaultRandomBytes,
   machineIdOf,
@@ -14,7 +15,7 @@ import {
   type SealedResponse,
   type WebSocketFactory,
 } from "@opensecond/connect";
-import type { Fetch, UploadFile } from "@/api/fetch";
+import { isTimeoutAbort, type Fetch, type UploadFile } from "@/api/fetch";
 import type { ServerAddress } from "@/api/server";
 import type { DeviceKeyStore } from "./deviceKey";
 import type { RelayStore } from "./relayStore";
@@ -77,9 +78,32 @@ export interface MobileTransport {
   pairSealed(options: SealedPairFlowOptions): Promise<SealedPairFlowResult>;
   pairAccount(options: AccountPairFlowOptions): Promise<SealedPairFlowResult>;
   foreground(active: boolean): void;
+  onForeground(): Promise<boolean>;
+  probeLiveness(timeoutMs?: number): Promise<boolean>;
   networkChanged(): Promise<boolean>;
   getRouteKind(): ActiveRouteKind | null;
+  isRelayPrimary(): boolean;
   reset(): Promise<void>;
+}
+
+function isRelayHostUrl(url: string, routes: readonly CandidateRoute[]): boolean {
+  let host: string;
+  let hostname: string;
+  try {
+    const parsed = new URL(url);
+    host = parsed.host.toLowerCase();
+    hostname = parsed.hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  for (const route of routes) {
+    const relay = parseRelayUrl(route.url);
+    if (!relay) continue;
+    if (relay.host.toLowerCase() === host || relay.relayDomain.toLowerCase() === hostname) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function originOf(url: string): string | null {
@@ -189,10 +213,13 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     }
     manager?.close();
 
-    const initialRoutes: CandidateRoute[] = [...state.routes];
-    for (const explicitRoute of routeEntriesFromUrls([primaryUrl], true)) {
-      if (!initialRoutes.some((r) => r.url === explicitRoute.url)) {
-        initialRoutes.push(explicitRoute);
+    const primaryIsRelayHost = isRelayHostUrl(primaryUrl, state.routes);
+    const initialRoutes: CandidateRoute[] = state.routes.filter((r) => isRelayRoute(r) || !isRelayHostUrl(r.url, state.routes));
+    if (!primaryIsRelayHost) {
+      for (const explicitRoute of routeEntriesFromUrls([primaryUrl], true)) {
+        if (!initialRoutes.some((r) => r.url === explicitRoute.url)) {
+          initialRoutes.push(explicitRoute);
+        }
       }
     }
 
@@ -200,7 +227,7 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
       machineId: state.machineId,
       pinnedKey: options.relayStore.getPinnedKeyBytes(),
       initialRoutes,
-      explicitDirectUrls: [primaryUrl],
+      explicitDirectUrls: primaryIsRelayHost ? [] : [primaryUrl],
       probeFetch,
       getStaticKey: () => options.deviceKeyStore.getStaticKey(),
       ticketStore: options.relayStore.getTicketStore(),
@@ -290,10 +317,14 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     try {
       return await executeOverRelay(route.session, url, init);
     } catch (relayErr) {
-      // A request the app gave up on (a room left, a newer poll) says nothing about the route: it stays in use.
-      if (!init.signal?.aborted) {
+      const timedOut = isTimeoutAbort(init.signal);
+      // An explicit user/caller cancellation says nothing about the route; timeout aborts may mean a zombie socket.
+      const userAborted = Boolean(init.signal?.aborted) && !timedOut;
+      if (!userAborted) {
         mgr.reportRelayFailure(route.route.url);
-        if (await maybeRefreshRelayUrl(mgr)) {
+        if (timedOut) {
+          void route.session.probeLiveness().catch(() => {});
+        } else if (await maybeRefreshRelayUrl(mgr)) {
           const retried = await mgr.resolveRoute();
           if (retried?.type === "relay") {
             return await executeOverRelay(retried.session, url, init);
@@ -331,7 +362,12 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
       try {
         return await options.nativeFetch(rewriteOrigin(url, route.route.url), init);
       } catch (err) {
-        if (init.signal?.aborted) throw err;
+        if (init.signal?.aborted) {
+          if (isTimeoutAbort(init.signal)) {
+            void mgr.reportDirectFailure(route.route.url).catch(() => {});
+          }
+          throw err;
+        }
         const fallback = await mgr.reportDirectFailure(route.route.url);
         if (fallback?.type === "relay") {
           return await executeOverRelayWithRedirect(mgr, fallback, url, init);
@@ -492,6 +528,16 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     manager?.foreground(active);
   }
 
+  async function probeLiveness(timeoutMs?: number): Promise<boolean> {
+    if (manager === null) return true;
+    return manager.probeLiveness(timeoutMs);
+  }
+
+  async function onForeground(): Promise<boolean> {
+    foreground(true);
+    return probeLiveness();
+  }
+
   async function networkChanged(): Promise<boolean> {
     await options.relayStore.load();
     const mgr = ensureManager();
@@ -501,6 +547,12 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
 
   function getRouteKind(): ActiveRouteKind | null {
     return manager?.getRouteKind() ?? null;
+  }
+
+  function isRelayPrimary(): boolean {
+    const primaryUrl = options.serverAddress.url;
+    if (primaryUrl === null) return false;
+    return isRelayHostUrl(primaryUrl, options.relayStore.getState().routes);
   }
 
   async function reset(): Promise<void> {
@@ -519,8 +571,11 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     pairSealed,
     pairAccount,
     foreground,
+    onForeground,
+    probeLiveness,
     networkChanged,
     getRouteKind,
+    isRelayPrimary,
     reset,
   };
 }

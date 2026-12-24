@@ -43,6 +43,7 @@ interface KeptRoom {
   /** When the server last answered with it. */
   at: number;
   part: RoomPart;
+  etag?: string | null;
 }
 
 interface Snapshot {
@@ -79,11 +80,19 @@ export interface StateSnapshotDeps {
   timers?: Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
 }
 
+export interface RestoredRoomState {
+  room: number;
+  etag: string;
+  state: OpenSecondState;
+}
+
 export interface RestoredState {
   state: OpenSecondState;
   etag: string | null;
   /** Each kept room's chat. */
   chats: [number, ChatMsg[]][];
+  /** Every kept room that had a saved ETag so cold launch avoids refetching unchanged rooms. */
+  roomStates: RestoredRoomState[];
 }
 
 /**
@@ -100,6 +109,7 @@ export function createStateSnapshot({ storage, now = Date.now, timers = globalTh
   let dirty = false;
   // One write or removal at a time, in order: a removal never loses to a write begun before it.
   let disk: Promise<void> = Promise.resolve();
+  let preloaded: Promise<string | null> | null = null;
   const onDisk = (work: () => Promise<void>): Promise<void> => {
     disk = disk.then(work).catch(() => undefined);
     return disk;
@@ -109,6 +119,7 @@ export function createStateSnapshot({ storage, now = Date.now, timers = globalTh
     if (timer !== undefined) timers.clearTimeout(timer);
     timer = undefined;
     dirty = false;
+    preloaded = null;
     server = null;
     latest = null;
     rooms.clear();
@@ -140,10 +151,18 @@ export function createStateSnapshot({ storage, now = Date.now, timers = globalTh
     /** Read from disk, or found to have nothing: until then the app doesn't know what it can open on. */
     ready,
 
+    /** Starts reading the snapshot file early so disk I/O runs in parallel with Keychain hydration. */
+    preload(): void {
+      if (preloaded !== null || latest !== null) return;
+      preloaded = storage.read().catch(() => null);
+    },
+
     /** Reads what is on disk for `asked` (null: signed in nowhere). Another server's, or an unreadable one, is removed. */
     async restore(asked: string | null): Promise<RestoredState | null> {
       try {
-        const kept = await storage.read();
+        const readPromise = preloaded ?? storage.read();
+        preloaded = null;
+        const kept = await readPromise;
         if (kept === null || latest !== null) return null;
         const snapshot = JSON.parse(kept) as Snapshot;
         if (snapshot.version !== version || snapshot.server !== asked) {
@@ -152,15 +171,20 @@ export function createStateSnapshot({ storage, now = Date.now, timers = globalTh
         }
         server = asked;
         latest = { state: atRest(snapshot.state), raw: snapshot.state, etag: snapshot.etag, at: snapshot.at };
-        for (const [room, part] of snapshot.rooms) {
-          rooms.set(room, part);
-          // Restored snapshots render instantly on cold start, then always revalidate on the network.
-          staleRooms.add(room);
+        const roomStates: RestoredRoomState[] = [];
+        for (const [room, entry] of snapshot.rooms) {
+          rooms.set(room, entry);
+          const etag = entry.etag ?? (room === snapshot.state.room ? snapshot.etag : null);
+          if (etag) {
+            const roomState = room === snapshot.state.room ? snapshot.state : { ...snapshot.state, ...entry.part };
+            roomStates.push({ room, etag, state: roomState });
+          }
         }
         return {
           state: snapshot.state,
           etag: snapshot.etag,
           chats: snapshot.rooms.map(([room, { part }]) => [room, part.chat]),
+          roomStates,
         };
       } catch {
         forget();
@@ -183,7 +207,7 @@ export function createStateSnapshot({ storage, now = Date.now, timers = globalTh
       const at = now();
       latest = { state, raw: state, etag, at };
       rooms.delete(room);
-      rooms.set(room, { at, part: partOf(state) });
+      rooms.set(room, { at, part: partOf(state), etag });
       staleRooms.delete(room);
       for (const oldest of rooms.keys()) {
         if (rooms.size <= keptRooms) break;

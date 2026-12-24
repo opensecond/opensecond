@@ -38,18 +38,40 @@ export function buildUrl(baseUrl: string, path: string, query?: Query): string {
 
 export type Query = Record<string, string | number | boolean | null | undefined>;
 
+const timedOutSignals = new WeakSet<AbortSignal>();
+
+/** Error reason used when a request or stream aborts because its own timeout elapsed. */
+export class TimeoutAbortError extends Error {
+  constructor(message = "Request timed out") {
+    super(message);
+    this.name = "TimeoutAbortError";
+  }
+}
+
+/** Aborts `controller` and marks its signal as a timeout abort (distinct from explicit caller cancellation). */
+export function markTimeoutAbort(controller: AbortController, message = "Request timed out"): void {
+  timedOutSignals.add(controller.signal);
+  controller.abort(new TimeoutAbortError(message));
+}
+
+/** Returns true when `signal` was aborted due to a timeout rather than explicit caller cancellation. */
+export function isTimeoutAbort(signal: AbortSignal | null | undefined): boolean {
+  if (!signal?.aborted) return false;
+  return timedOutSignals.has(signal) || signal.reason instanceof TimeoutAbortError;
+}
+
 /** A signal that aborts after `ms`, or when `outer` does. `done` clears the timer. */
 export function timeoutSignal(ms: number, outer?: AbortSignal): { signal: AbortSignal; done: () => void } {
   const controller = new AbortController();
-  const abort = () => controller.abort();
-  const timer = setTimeout(abort, ms);
-  if (outer?.aborted) controller.abort();
-  outer?.addEventListener("abort", abort);
+  const onOuterAbort = () => controller.abort(outer?.reason);
+  const timer = setTimeout(() => markTimeoutAbort(controller), ms);
+  if (outer?.aborted) controller.abort(outer.reason);
+  outer?.addEventListener("abort", onOuterAbort);
   return {
     signal: controller.signal,
     done: () => {
       clearTimeout(timer);
-      outer?.removeEventListener("abort", abort);
+      outer?.removeEventListener("abort", onOuterAbort);
     },
   };
 }

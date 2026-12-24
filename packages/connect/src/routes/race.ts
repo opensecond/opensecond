@@ -4,7 +4,8 @@ import { verifyProbeAnswer } from "../probe";
 import { type CandidateRoute, rankRouteKind } from "./known";
 
 export const RACE_TIMINGS = {
-  DIRECT_HEAD_START_MS: 500,
+  DIRECT_HEAD_START_MS: 0,
+  DIRECT_RECENT_HEALTHY_HEAD_START_MS: 50,
   PROBE_TIMEOUT_MS: 2_500,
   MOVE_BACK_POLL_MS: 60_000,
   MAX_DIRECT_PROBES: 6,
@@ -83,8 +84,8 @@ export interface RaceRoutesOptions<TRelay> {
 }
 
 /**
- * Races eligible direct routes against fallback encrypted relay routes according to ADR 0007:
- * direct candidates start at t = 0 with a 500 ms head start before the relay dials (unless there are no direct candidates).
+ * Races eligible direct routes against fallback encrypted relay routes.
+ * Relays dial in parallel at t = 0 unless a caller supplies a positive `directHeadStartMs`.
  */
 export async function raceRoutes<TRelay>(options: RaceRoutesOptions<TRelay>): Promise<RaceWinner<TRelay>> {
   const maxDirect = options.maxDirectProbes ?? RACE_TIMINGS.MAX_DIRECT_PROBES;
@@ -153,7 +154,11 @@ export async function raceRoutes<TRelay>(options: RaceRoutesOptions<TRelay>): Pr
     }
 
     if (relays.length > 0) {
-      headStartTimer = setTimeout(startRelays, headStartMs);
+      if (headStartMs <= 0) {
+        startRelays();
+      } else {
+        headStartTimer = setTimeout(startRelays, headStartMs);
+      }
     }
 
     for (const direct of directs) {

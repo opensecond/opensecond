@@ -71,7 +71,7 @@ describe("a message with the sign-in token", () => {
     const { server, http } = fakeApi();
     server.on("POST", "/api/talk", () => json(200, { ok: true, started: true }));
     let token: string | null = "jwt-2";
-    const api = createApi(http, { liteToken: async () => token });
+    const api = createApi(http, { liteToken: () => token });
     await api.chat.talk({ text: "hi", files: [], room: 1 });
     token = null;
     await api.chat.talk({ text: "again", files: [], room: 1 });
@@ -83,7 +83,11 @@ describe("a message with the sign-in token", () => {
   it("still goes when the token can't be read", async () => {
     const { server, http } = fakeApi();
     server.on("POST", "/api/talk", () => json(200, { ok: true, started: true }));
-    const api = createApi(http, { liteToken: () => Promise.reject(new Error("no account")) });
+    const api = createApi(http, {
+      liteToken: () => {
+        throw new Error("no account");
+      },
+    });
     expect(await api.chat.talk({ text: "hi", files: [], room: 1 })).toEqual({ ok: true, started: true });
   });
 });

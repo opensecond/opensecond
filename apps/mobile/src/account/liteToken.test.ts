@@ -78,4 +78,40 @@ describe("the sign-in token for Ember Lite", () => {
     await settle();
     expect(sent).toEqual(["jwt-1", "jwt-4"]);
   });
+
+  it("peekToken returns cached token synchronously and refreshes stale tokens in the background", async () => {
+    let nowMs = 1_000;
+    let fetches = 0;
+    let token: string | null = "jwt-cached";
+    const forwarder = createLiteTokenForwarder({
+      getToken: async () => {
+        fetches += 1;
+        return token;
+      },
+      put: async () => undefined,
+      log: () => undefined,
+      now: () => nowMs,
+      staleMs: 50_000,
+      setInterval: () => ({}),
+      clearInterval: () => undefined,
+    });
+    expect(forwarder.peekToken()).toBeNull();
+    forwarder.update({ connected: true, signedIn: true });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetches).toBe(1);
+    expect(forwarder.peekToken()).toBe("jwt-cached");
+    expect(fetches).toBe(1);
+
+    // Past staleMs: returns existing token immediately and kicks off background refresh.
+    nowMs += 60_000;
+    token = "jwt-fresh";
+    expect(forwarder.peekToken()).toBe("jwt-cached");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetches).toBe(2);
+    expect(forwarder.peekToken()).toBe("jwt-fresh");
+
+    // Signing out clears the cached token immediately.
+    forwarder.update({ connected: true, signedIn: false });
+    expect(forwarder.peekToken()).toBeNull();
+  });
 });

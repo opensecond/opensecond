@@ -12,6 +12,8 @@ import { Text } from "./Text";
 
 export interface MarkdownProps {
   text: string;
+  /** Optional pre-parsed blocks so callers checking block structure avoid parsing twice. */
+  blocks?: readonly Block[];
   variant?: TypeVariant;
   /** The words' color (your own bubble's text); the theme's text by default. */
   color?: string;
@@ -37,6 +39,7 @@ export interface MarkdownProps {
 /** Markdown as the chat shows it: blocks with air between them, quotes with their own Copy, tables as small cards. */
 export const Markdown = memo(function Markdown({
   text,
+  blocks: preParsedBlocks,
   variant = "body",
   color,
   split = false,
@@ -50,7 +53,7 @@ export const Markdown = memo(function Markdown({
   selectable = false,
 }: MarkdownProps) {
   const theme = useTheme();
-  const blocks = useMemo(() => parseBlocks(text, { split, breaks }), [text, split, breaks]);
+  const blocks = useMemo(() => preParsedBlocks ?? parseBlocks(text, { split, breaks }), [preParsedBlocks, text, split, breaks]);
   const ink = color ?? theme.colors.text;
   // On your own bubble links keep the bubble's ink, underlined; elsewhere the accent.
   const linkColor = color ?? theme.colors.accent;

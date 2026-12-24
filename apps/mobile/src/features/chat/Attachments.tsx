@@ -47,7 +47,7 @@ function Picture({ file, single }: { file: ShownFile; single: boolean }) {
   const size = single ? 220 : 120;
   return (
     <Pressable onPress={open} accessibilityRole="imagebutton" accessibilityLabel={`Picture ${file.name}`}>
-      <ServerImage path={file.url} style={{ width: size, height: size, borderRadius: radius.md }} />
+      <ServerImage path={file.url} thumbWidth={Math.round(size * 2)} style={{ width: size, height: size, borderRadius: radius.md }} />
     </Pressable>
   );
 }

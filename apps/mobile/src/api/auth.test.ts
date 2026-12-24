@@ -217,4 +217,36 @@ describe("AuthSession", () => {
     await auth.load();
     expect(auth.signedIn).toBe(true);
   });
+
+  it("persists access token and expiry to skip blocking refresh on cold launch, and refreshes proactively near expiry", async () => {
+    const { server, storage, clock, auth } = fakeApi({ storage: signedIn() });
+    let n = 0;
+    server.on("POST", "/api/auth/refresh", () => json(200, tokens(++n, clock.now)));
+    expect(await auth.accessToken()).toBe("access-1");
+    expect(storage.items.has("opensecond.access")).toBe(true);
+
+    // Cold launch with persisted valid access token performs zero refresh RTTs.
+    const cold = fakeApi({ storage });
+    cold.clock.now = clock.now + 30 * 60_000;
+    cold.server.on("POST", "/api/auth/refresh", () => json(200, tokens(++n, cold.clock.now)));
+    expect(await cold.auth.accessToken()).toBe("access-1");
+    expect(cold.server.to("/api/auth/refresh")).toHaveLength(0);
+
+    // Within the 5-minute proactive window, returns cached token immediately and triggers background refresh.
+    cold.clock.now = clock.now + 57 * 60_000;
+    expect(await cold.auth.accessToken()).toBe("access-1");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(cold.server.to("/api/auth/refresh")).toHaveLength(1);
+    expect(await cold.auth.accessToken()).toBe("access-2");
+
+    // 401 signIn clears persisted access token; signOut removes it too.
+    cold.auth.noteResponse(401, { signIn: true });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(storage.items.has("opensecond.access")).toBe(false);
+
+    await cold.auth.accessToken();
+    expect(storage.items.has("opensecond.access")).toBe(true);
+    await cold.auth.signOut();
+    expect([...storage.items.keys()]).toEqual(["opensecond.install"]);
+  });
 });

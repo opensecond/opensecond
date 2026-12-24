@@ -13,7 +13,8 @@ import { openChat } from "@/navigation/openChat";
 import type { RootScreenProps } from "@/navigation/types";
 import { api, prefsStore } from "@/services";
 import { needsRows, needsSummary } from "@/features/needsYou/model";
-import { useActions, usePrefs, useRoomNotificationsStore } from "@/state/hooks";
+import { formatDraftPreview, selectServerDrafts } from "@/state/drafts";
+import { useActions, useDraftStore, usePrefs, useRoomNotificationsStore, useServerKey } from "@/state/hooks";
 import { useOpenSecondState, useDeleteRoom } from "@/state/queries";
 import { queryKeys } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
@@ -96,6 +97,8 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
   const deleteRoom = useDeleteRoom();
 
   const gone = useActions((s) => s.gone);
+  const activeServerKey = useServerKey();
+  const serverDrafts = useDraftStore(useMemo(() => selectServerDrafts(activeServerKey), [activeServerKey]));
   const notifState = useRoomNotificationsStore((s) => s);
   const all = useMemo(() => state.data?.rooms ?? [], [state.data?.rooms]);
   // Every Agent taking a turn anywhere, its own Channel or another's: the Agents section marks them working.
@@ -200,6 +203,7 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
                   current={item.room.id === room}
                   muted={isRoomMuted(prefs)}
                   customIcon={prefs.icon}
+                  draftPreview={formatDraftPreview(serverDrafts[item.room.id]?.text ?? "")}
                   onPress={() => open(item.room.id)}
                   onMenu={() => setMenu(item.room)}
                 />
@@ -485,6 +489,7 @@ function ChannelLine({
   current,
   muted,
   customIcon,
+  draftPreview,
   onPress,
   onMenu,
 }: {
@@ -497,6 +502,7 @@ function ChannelLine({
   current: boolean;
   muted: boolean;
   customIcon: RoomRow["notifications"] extends infer T ? (T extends { icon?: infer I } ? I : never) : never;
+  draftPreview?: string | null;
   onPress: () => void;
   onMenu: () => void;
 }) {
@@ -567,14 +573,19 @@ function ChannelLine({
           />
         )}
       </View>
-      <Text
-        weight={unread ? "700" : "400"}
-        tone={unread ? "primary" : off || quiet ? "tertiary" : "secondary"}
-        numberOfLines={1}
-        style={styles.fill}
-      >
-        {room.name}
-      </Text>
+      <View style={styles.fill}>
+        <Text weight={unread ? "700" : "400"} tone={unread ? "primary" : off || quiet ? "tertiary" : "secondary"} numberOfLines={1}>
+          {room.name}
+        </Text>
+        {draftPreview ? (
+          <Text variant="caption" tone="tertiary" numberOfLines={1}>
+            <Text variant="caption" weight="600" tone="secondary">
+              {"Draft: "}
+            </Text>
+            {draftPreview}
+          </Text>
+        ) : null}
+      </View>
       {muted && <Icon name="notifications-off-outline" size={14} color={colors.textTertiary} />}
       {room.busy && !(main || agent) && <View style={[styles.small, { backgroundColor: colors.working }]} />}
       {isPaused(room) && (

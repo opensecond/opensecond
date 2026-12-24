@@ -12,6 +12,8 @@ import { YamuxSession, YamuxStream } from "../yamux";
 import { classifyCloseForReconnect, encodeTicketControl, parseDeviceControl, RELAY_MAX_WRITE } from "./protocol";
 
 export const DEFAULT_KEEPALIVE_MS = 25_000;
+export const DEFAULT_PONG_TIMEOUT_MS = 5_000;
+export const DEFAULT_LIVENESS_PROBE_TIMEOUT_MS = 1_500;
 export const DEFAULT_REKEY_TICK_MS = 60_000;
 export const DEFAULT_SESSION_LIFETIME_MS = 23 * 3_600_000;
 
@@ -101,6 +103,7 @@ export interface SealedClientConfig {
   /** Optional float `[0, 1)` RNG for drain jitter scheduling. */
   randomFloat?: () => number;
   keepaliveMs?: number;
+  pongTimeoutMs?: number;
   lifetimeMs?: number;
   onPinnedKey?: (publicKey: Uint8Array) => void;
   onTicket?: (ticket: RelayTicket) => void;
@@ -159,9 +162,18 @@ class ActiveRelayLink {
   readonly yamux: YamuxSession;
   readonly version: number;
   readonly openedAtMs: number;
+  lastPongAtMs: number;
+  earlyReady = false;
   draining = false;
   closed = false;
   acceptedKind: "device" | "pairing" | null = null;
+  keepalivePongTimer: ReturnType<typeof setTimeout> | null = null;
+  readonly livenessWaiters = new Set<(alive: boolean) => void>();
+  private earlyReadyResolvers: {
+    resolve: () => void;
+    reject: (err: Error) => void;
+  } | null = null;
+  readonly earlyReadyPromise: Promise<void>;
   private acceptPromiseResolvers: {
     resolve: (kind: "device" | "pairing") => void;
     reject: (err: Error) => void;
@@ -174,13 +186,32 @@ class ActiveRelayLink {
     this.yamux = options.yamux;
     this.version = options.version;
     this.openedAtMs = options.openedAtMs;
+    this.lastPongAtMs = options.openedAtMs;
+    this.earlyReadyPromise = new Promise<void>((resolve, reject) => {
+      this.earlyReadyResolvers = { resolve, reject };
+    });
     this.acceptPromise = new Promise<"device" | "pairing">((resolve, reject) => {
       this.acceptPromiseResolvers = { resolve, reject };
     });
+    // Early-data callers may not await acceptPromise directly; prevent unhandled rejections on late closes.
+    this.earlyReadyPromise.catch(() => {});
+    this.acceptPromise.catch(() => {});
+  }
+
+  resolveEarlyReady(): void {
+    this.earlyReady = true;
+    this.earlyReadyResolvers?.resolve();
+    this.earlyReadyResolvers = null;
+  }
+
+  rejectEarlyReady(err: Error): void {
+    this.earlyReadyResolvers?.reject(err);
+    this.earlyReadyResolvers = null;
   }
 
   resolveAccepted(kind: "device" | "pairing"): void {
     this.acceptedKind = kind;
+    this.resolveEarlyReady();
     this.acceptPromiseResolvers?.resolve(kind);
     this.acceptPromiseResolvers = null;
   }
@@ -188,6 +219,18 @@ class ActiveRelayLink {
   rejectAccepted(err: Error): void {
     this.acceptPromiseResolvers?.reject(err);
     this.acceptPromiseResolvers = null;
+  }
+
+  clearTimers(): void {
+    if (this.keepalivePongTimer !== null) {
+      clearTimeout(this.keepalivePongTimer);
+      this.keepalivePongTimer = null;
+    }
+    if (this.livenessWaiters.size > 0) {
+      const waiters = [...this.livenessWaiters];
+      this.livenessWaiters.clear();
+      for (const resolve of waiters) resolve(false);
+    }
   }
 }
 
@@ -219,6 +262,7 @@ export class SealedSessionClient {
   private warmingPromise: Promise<ActiveRelayLink> | null = null;
   private drainTimer: ReturnType<typeof setTimeout> | null = null;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private livenessProbePromise: Promise<boolean> | null = null;
   private disposed = false;
   private lastActivityMs = 0;
 
@@ -253,18 +297,25 @@ export class SealedSessionClient {
   }
 
   isConnected(): boolean {
-    return this.current !== null && !this.current.closed && this.current.acceptedKind !== null;
+    return this.current !== null && !this.current.closed && (this.current.earlyReady || this.current.acceptedKind !== null);
   }
 
-  /** Ensures an active encrypted device session is open and accepted. */
-  async connect(): Promise<void> {
-    await this.ensureActiveLink();
+  getLastPongAt(): number {
+    return this.current?.lastPongAtMs ?? 0;
+  }
+
+  /** Ensures an active encrypted device session is open; waits for full accept unless `waitForAccept` is false. */
+  async connect(options?: { waitForAccept?: boolean }): Promise<void> {
+    const link = await this.ensureActiveLink();
+    if (options?.waitForAccept !== false) {
+      await link.acceptPromise;
+    }
   }
 
   private async ensureActiveLink(): Promise<ActiveRelayLink> {
     if (this.disposed) throw new Error("SealedSessionClient is closed");
     if (this.current && !this.current.closed && !this.current.draining) {
-      await this.current.acceptPromise;
+      await this.current.earlyReadyPromise;
       return this.current;
     }
     if (this.warmingPromise) {
@@ -273,7 +324,7 @@ export class SealedSessionClient {
     if (this.connectingPromise) {
       return this.connectingPromise;
     }
-    this.connectingPromise = this.openWithRefusalRetry(true, undefined, "device")
+    this.connectingPromise = this.openWithRefusalRetry(true, undefined, "device", false)
       .then((link) => {
         this.current = link;
         this.ensureMaintenanceTimer();
@@ -290,6 +341,7 @@ export class SealedSessionClient {
     allowTicket: boolean,
     floorOverride?: number | null,
     expectedKind: "device" | "pairing" = "device",
+    waitForAccept: boolean = expectedKind === "pairing",
   ): Promise<ActiveRelayLink> {
     const floor = floorOverride !== undefined ? floorOverride : this.floorVersion;
     const firstVersion = offerSealedVersion(SEALED_SPEAKS, this.listedVersions, floor);
@@ -297,20 +349,25 @@ export class SealedSessionClient {
       throw new DeviceSessionError("version", "no sealed version both sides speak");
     }
     try {
-      return await this.openSingleAttempt(firstVersion, allowTicket, expectedKind);
+      return await this.openSingleAttempt(firstVersion, allowTicket, expectedKind, waitForAccept);
     } catch (err) {
       if (err instanceof VersionRefusedError) {
         const retryVersion = afterRefusal(SEALED_SPEAKS, err.versions, floor);
         if (retryVersion === null || retryVersion === firstVersion) {
           throw new DeviceSessionError("version", "no mutually supported sealed version");
         }
-        return await this.openSingleAttempt(retryVersion, allowTicket, expectedKind);
+        return await this.openSingleAttempt(retryVersion, allowTicket, expectedKind, waitForAccept);
       }
       throw err;
     }
   }
 
-  private async openSingleAttempt(version: number, allowTicket: boolean, expectedKind: "device" | "pairing"): Promise<ActiveRelayLink> {
+  private async openSingleAttempt(
+    version: number,
+    allowTicket: boolean,
+    expectedKind: "device" | "pairing",
+    waitForAccept: boolean,
+  ): Promise<ActiveRelayLink> {
     const nowMs = this.now();
     const staticKey = await this.config.getStaticKey();
     const ticket = allowTicket ? await this.ticketStore.get(this.machineId, this.relayDomain, nowMs) : null;
@@ -354,8 +411,11 @@ export class SealedSessionClient {
     const closeLink = (reason: string, rejectErr?: Error): void => {
       if (link.closed) return;
       link.closed = true;
+      link.clearTimers();
       yamux.closeAll(reason);
-      if (rejectErr) link.rejectAccepted(rejectErr);
+      const err = rejectErr ?? new Error(reason);
+      link.rejectEarlyReady(err);
+      link.rejectAccepted(err);
       if (this.current === link) {
         this.current = null;
         this.config.onStatusChange?.(false);
@@ -423,7 +483,21 @@ export class SealedSessionClient {
                   this.config.onTicket?.(event.ticket);
                 }
               }
+              link.lastPongAtMs = this.now();
               link.resolveAccepted(event.kind);
+            } else if (event.type === "pong") {
+              const pongAt = this.now();
+              link.lastPongAtMs = pongAt;
+              this.lastActivityMs = pongAt;
+              if (link.keepalivePongTimer !== null) {
+                clearTimeout(link.keepalivePongTimer);
+                link.keepalivePongTimer = null;
+              }
+              if (link.livenessWaiters.size > 0) {
+                const waiters = [...link.livenessWaiters];
+                link.livenessWaiters.clear();
+                for (const resolve of waiters) resolve(true);
+              }
             } else if (event.type === "data") {
               yamux.receive(event.data);
               flushDeviceOutput(ws);
@@ -437,6 +511,15 @@ export class SealedSessionClient {
               ws.close(1000, event.reason);
               return;
             }
+          }
+
+          if (!link.closed && expectedKind === "device" && !link.earlyReady && device.canSendEarlyData()) {
+            const mKey = device.machineKey();
+            if (mKey && !this.pinnedKey) {
+              this.pinnedKey = mKey;
+              this.config.onPinnedKey?.(mKey);
+            }
+            link.resolveEarlyReady();
           }
         })
         .catch((err) => {
@@ -466,8 +549,121 @@ export class SealedSessionClient {
       closeLink(err.message, err);
     };
 
-    await link.acceptPromise;
+    if (waitForAccept) {
+      await link.acceptPromise;
+    } else {
+      await link.earlyReadyPromise;
+    }
     return link;
+  }
+
+  private tearDownLink(link: ActiveRelayLink, reason: string): void {
+    if (link.closed) return;
+    link.closed = true;
+    link.clearTimers();
+    link.yamux.closeAll(reason);
+    const err = new Error(reason);
+    link.rejectEarlyReady(err);
+    link.rejectAccepted(err);
+    if (this.current === link) {
+      this.current = null;
+      this.config.onStatusChange?.(false);
+    }
+    try {
+      link.ws.close(1000, reason.slice(0, 120));
+    } catch {
+      // Ignore close failure on broken socket.
+    }
+  }
+
+  /**
+   * Sends a sealed ping and tears down + reconnects immediately if no pong arrives within `timeoutMs`.
+   * Used on app foreground resume and timeout aborts to recover dead mobile sockets without waiting for TCP timeouts.
+   */
+  async probeLiveness(timeoutMs: number = DEFAULT_LIVENESS_PROBE_TIMEOUT_MS): Promise<boolean> {
+    if (this.disposed) return false;
+    if (this.livenessProbePromise) return this.livenessProbePromise;
+
+    const run = async (): Promise<boolean> => {
+      const link = this.current;
+      if (!link || link.closed) return false;
+      if (link.ws.readyState !== 1) {
+        this.tearDownLink(link, "liveness probe closed socket");
+        void this.ensureActiveLink().catch(() => {});
+        return false;
+      }
+
+      if (link.acceptedKind === null) {
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const alive = await new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => {
+            timer = null;
+            resolve(false);
+          }, timeoutMs);
+          link.acceptPromise.then(
+            () => {
+              if (timer !== null) {
+                clearTimeout(timer);
+                timer = null;
+              }
+              resolve(!link.closed);
+            },
+            () => {
+              if (timer !== null) {
+                clearTimeout(timer);
+                timer = null;
+              }
+              resolve(false);
+            },
+          );
+        });
+        if (!alive) {
+          this.tearDownLink(link, "liveness probe accept timeout");
+          void this.ensureActiveLink().catch(() => {});
+        }
+        return alive;
+      }
+
+      try {
+        link.device.ping(this.random(8));
+        const out = link.device.takeOutput();
+        if (out.length > 0) {
+          for (let off = 0; off < out.length; off += RELAY_MAX_WRITE) {
+            link.ws.send(out.subarray(off, Math.min(off + RELAY_MAX_WRITE, out.length)));
+          }
+          this.lastActivityMs = this.now();
+        }
+      } catch {
+        this.tearDownLink(link, "liveness probe send failed");
+        void this.ensureActiveLink().catch(() => {});
+        return false;
+      }
+
+      const alive = await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          link.livenessWaiters.delete(waiter);
+          resolve(ok);
+        };
+        const waiter = (ok: boolean) => finish(ok);
+        const timer = setTimeout(() => finish(false), timeoutMs);
+        link.livenessWaiters.add(waiter);
+      });
+
+      if (!alive) {
+        this.tearDownLink(link, "liveness probe timeout");
+        void this.ensureActiveLink().catch(() => {});
+      }
+      return alive;
+    };
+
+    this.livenessProbePromise = run().finally(() => {
+      this.livenessProbePromise = null;
+    });
+    return this.livenessProbePromise;
   }
 
   private handleDrain(link: ActiveRelayLink, withinSeconds: number): void {
@@ -485,7 +681,7 @@ export class SealedSessionClient {
 
   private async warmReplacement(oldLink: ActiveRelayLink): Promise<void> {
     if (this.disposed || this.warmingPromise) return;
-    this.warmingPromise = this.openWithRefusalRetry(true)
+    this.warmingPromise = this.openWithRefusalRetry(true, undefined, "device", true)
       .then((nextLink) => {
         if (this.disposed) {
           nextLink.ws.close(1000);
@@ -517,6 +713,7 @@ export class SealedSessionClient {
         oldLink.ws.send(out);
       }
       oldLink.closed = true;
+      oldLink.clearTimers();
       oldLink.yamux.closeAll("drained");
       oldLink.ws.close(1000, "drained");
       return;
@@ -527,6 +724,7 @@ export class SealedSessionClient {
   private ensureMaintenanceTimer(): void {
     if (this.tickTimer !== null || this.disposed) return;
     const keepaliveMs = this.config.keepaliveMs ?? DEFAULT_KEEPALIVE_MS;
+    const pongTimeoutMs = this.config.pongTimeoutMs ?? DEFAULT_PONG_TIMEOUT_MS;
     const lifetimeMs = this.config.lifetimeMs ?? DEFAULT_SESSION_LIFETIME_MS;
     const interval = Math.min(keepaliveMs, DEFAULT_REKEY_TICK_MS);
     this.tickTimer = setInterval(() => {
@@ -535,9 +733,15 @@ export class SealedSessionClient {
       const nowMs = this.now();
       try {
         link.device.tick(nowMs);
-        if (nowMs - this.lastActivityMs >= keepaliveMs) {
+        if (link.acceptedKind !== null && nowMs - this.lastActivityMs >= keepaliveMs) {
           link.device.ping(this.random(8));
           this.lastActivityMs = nowMs;
+          if (link.keepalivePongTimer === null) {
+            link.keepalivePongTimer = setTimeout(() => {
+              link.keepalivePongTimer = null;
+              this.tearDownLink(link, "pong timeout");
+            }, pongTimeoutMs);
+          }
         }
         const out = link.device.takeOutput();
         if (out.length > 0 && link.ws.readyState === 1) {
@@ -814,7 +1018,11 @@ export class SealedSessionClient {
         this.current.ws.send(out);
       }
       this.current.closed = true;
+      this.current.clearTimers();
       this.current.yamux.closeAll("client closed");
+      const err = new Error("client closed");
+      this.current.rejectEarlyReady(err);
+      this.current.rejectAccepted(err);
       this.current.ws.close(1000, "client closed");
       this.current = null;
       this.config.onStatusChange?.(false);

@@ -84,7 +84,51 @@ import { normalizeAcpRegistryQuery, normalizeFailoverHistoryQuery, queryClient, 
 import { isRoomChatStale, staleRoomIdsFromState, type RoomPreviewLike } from "./roomSync";
 import { coalesced, statePollMs } from "./statePolling";
 import { applyRoomNotificationsToState } from "./roomNotifications";
+import { METADATA_GC_TIME_MS, METADATA_STALE_TIME_MS } from "./metadataCache";
 import { spaceKeys } from "./spaces";
+
+/** Patches a committed SSE `chat_message` into cached `/api/state` snapshots so we skip full state refetches. */
+export function patchStateWithChatMessage(prev: OpenSecondState | undefined, room: number, message: ChatMsg): OpenSecondState | undefined {
+  if (!prev) return prev;
+  let nextChat = prev.chat;
+  let chatChanged = false;
+  if (prev.room === room) {
+    const existing = prev.chat ?? [];
+    const idx = existing.findIndex((m) => m.id === message.id);
+    if (idx >= 0) {
+      if (existing[idx] !== message) {
+        nextChat = [...existing];
+        nextChat[idx] = message;
+        chatChanged = true;
+      }
+    } else {
+      nextChat = [...existing, message].sort((a, b) => a.id - b.id);
+      chatChanged = true;
+    }
+  }
+  let roomsChanged = false;
+  const preview = message.text.replace(/\s+/g, " ").trim().slice(0, 160);
+  const nextRooms = prev.rooms?.map((row) => {
+    if (row.id !== room) return row;
+    if (row.lastId != null && message.id < row.lastId) return row;
+    roomsChanged = true;
+    return {
+      ...row,
+      ...(preview ? { last: preview } : {}),
+      ...(message.at ? { lastAt: message.at } : {}),
+      lastMine: Boolean(message.mine),
+      lastId: message.id,
+      ...(message.mine ? {} : { busy: false }),
+    };
+  });
+  if (!chatChanged && !roomsChanged) return prev;
+  return {
+    ...prev,
+    ...(chatChanged ? { chat: nextChat } : {}),
+    ...(roomsChanged && nextRooms !== undefined ? { rooms: nextRooms } : {}),
+    ...(prev.room === room && !message.mine ? { busy: false, live: null } : {}),
+  };
+}
 
 /** When the server last answered with each room's state. */
 const answeredAt = new Map<number, number>();
@@ -193,13 +237,17 @@ export function useRoomOpenRefresh(
     const openKey = String(room);
     if (lastOpenKey.current === openKey) return;
     lastOpenKey.current = openKey;
-    stateSnapshot.markStale(room);
     const queryState = client.getQueryState<OpenSecondState>(queryKeys.state(room));
     const cachedRow = client.getQueryData<OpenSecondState>(queryKeys.state(room))?.rooms?.find((r) => r.id === room) ?? currentRow;
     const held = chatStore.getState().chats[room];
+    const hasChat = held !== undefined;
     const previewAhead = isRoomChatStale(cachedRow, held);
-    if (previewAhead || queryState?.fetchStatus !== "fetching") {
-      inBackground(client.invalidateQueries({ queryKey: queryKeys.state(room) }), "queries: roomOpenRefresh");
+    const seedStale = stateSnapshot.seed(room)?.stale === true;
+    if (!hasChat || previewAhead || seedStale) {
+      stateSnapshot.markStale(room);
+      if (previewAhead || queryState?.fetchStatus !== "fetching") {
+        inBackground(client.invalidateQueries({ queryKey: queryKeys.state(room) }), "queries: roomOpenRefresh");
+      }
     }
   }, [client, ready, focused, room, currentRow]);
 
@@ -406,7 +454,13 @@ export const useHasServer = () => useSession((s) => s.status !== "starting" && s
 
 export function useFacts() {
   const hasServer = useHasServer();
-  return useQuery({ queryKey: queryKeys.facts, queryFn: () => api.settings.facts(), enabled: hasServer });
+  return useQuery({
+    queryKey: queryKeys.facts,
+    queryFn: () => api.settings.facts(),
+    enabled: hasServer,
+    staleTime: METADATA_STALE_TIME_MS,
+    gcTime: METADATA_GC_TIME_MS,
+  });
 }
 
 /**
@@ -1295,6 +1349,7 @@ export function useAgents(enabled = true) {
     queryKey: queryKeys.agents,
     queryFn: ({ signal }) => api.agents.list(signal),
     staleTime: 60_000,
+    gcTime: METADATA_GC_TIME_MS,
     enabled,
     retry: (failures, error) => !notThere(error) && failures < 2,
   });
@@ -1671,18 +1726,27 @@ export function useRoomLive(room: number) {
               case "subagent":
                 state.applySubagent(room, event.payload);
                 break;
+              case "typing":
+                state.applyTyping(room, event.payload);
+                break;
               case "chat_message": {
-                chatStore.getState().hold(room, [event.payload.message]);
+                const msg = event.payload.message;
+                chatStore.getState().hold(room, [msg]);
+                client.setQueriesData<OpenSecondState>({ queryKey: queryKeys.allStates }, (prev) =>
+                  patchStateWithChatMessage(prev, room, msg),
+                );
                 const pending = talkStore.getState().pending[room];
                 if (pending && delivered(pending, chatStore.getState().chats[room] ?? [])) {
                   talkStore.getState().forget(room);
                 }
-                const handedOff = state.handOff(room, event.payload.turn, event.payload.message.id, event.payload.agentId);
-                const busyUserQueued = event.payload.message.mine && (liveStore.getState().byRoom[room] ?? null) !== null;
+                const handedOff = state.handOff(room, event.payload.turn, msg.id, event.payload.agentId);
+                const busyUserQueued = msg.mine && (liveStore.getState().byRoom[room] ?? null) !== null;
                 if (handedOff) {
                   clearCachedLive();
                 }
-                if (handedOff || busyUserQueued) {
+                const needsFullRefresh =
+                  busyUserQueued || Boolean(msg.event) || Boolean(msg.proposals?.length) || Boolean(msg.blocks?.length);
+                if (needsFullRefresh) {
                   refresh();
                 }
                 break;
@@ -1693,11 +1757,16 @@ export function useRoomLive(room: number) {
                 client.setQueryData<OpenSecondState>(queryKeys.state(room), (prev) => (prev ? { ...prev, queued } : prev));
                 break;
               }
-              case "turn_end":
+              case "turn_end": {
                 state.endTurn(room, event.payload.turn, event.payload.agentId, event.payload.reason);
                 if ((liveStore.getState().byRoom[room] ?? null) === null) clearCachedLive();
-                refresh();
+                const expectedId = event.payload.messageId;
+                const missingMessage = expectedId != null && !(chatStore.getState().chats[room] ?? []).some((m) => m.id === expectedId);
+                if (missingMessage) {
+                  refresh();
+                }
                 break;
+              }
             }
           },
           // A request changed: the states carry the pending ones and the counts, the approvals pages the rest.

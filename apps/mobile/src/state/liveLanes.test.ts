@@ -104,4 +104,57 @@ describe("live lanes", () => {
     expect(s.lanes[ROOM]).toEqual({});
     expect(liveTurns(s, ROOM, { text: "", doing: "Thinking", turn: 9 }).map(liveAgentKey)).toEqual([OWN_LIVE_KEY]);
   });
+
+  it("handles v5 typing heartbeats without needless state updates and supports multi-agent lanes", () => {
+    const store = createLiveStore();
+    store.getState().setFollowing(ROOM, true);
+    store.getState().applyTyping(ROOM, {
+      turn: 10,
+      seq: 1,
+      agentId: "main",
+      agentName: "Main",
+      state: "thinking",
+      hint: null,
+      startedAt: "2026-12-24T10:00:00Z",
+    });
+    expect(store.getState().byRoom[ROOM]).toMatchObject({ turn: 10, agentId: "main", doing: "Thinking" });
+
+    // Repeating identical heartbeat keeps referential equality (zero needless rerender).
+    const before = store.getState();
+    store.getState().applyTyping(ROOM, {
+      turn: 10,
+      seq: 2,
+      agentId: "main",
+      agentName: "Main",
+      state: "thinking",
+      hint: null,
+      startedAt: "2026-12-24T10:00:00Z",
+    });
+    expect(store.getState()).toBe(before);
+
+    // Concurrent agent typing opens its own lane without overwriting the own turn.
+    store.getState().applyTyping(ROOM, {
+      turn: 11,
+      seq: 3,
+      agentId: "designer",
+      agentName: "Designer",
+      state: "tooling",
+      hint: "Checking layout",
+      startedAt: "2026-12-24T10:00:02Z",
+    });
+    expect(store.getState().byRoom[ROOM]?.agentId).toBe("main");
+    expect(store.getState().lanes[ROOM]?.designer).toMatchObject({ turn: 11, doing: "Checking layout" });
+
+    // Idle typing clears only the matching agent.
+    store.getState().applyTyping(ROOM, {
+      turn: 11,
+      seq: 4,
+      agentId: "designer",
+      agentName: "Designer",
+      state: "idle",
+      startedAt: "2026-12-24T10:00:02Z",
+    });
+    expect(store.getState().lanes[ROOM]?.designer).toBeUndefined();
+    expect(store.getState().byRoom[ROOM]?.agentId).toBe("main");
+  });
 });

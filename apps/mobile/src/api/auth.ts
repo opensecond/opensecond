@@ -66,12 +66,15 @@ export interface AuthSessionOptions {
 
 const sessionKeys = (prefix = "opensecond.") => ({
   refresh: `${prefix}refresh`,
+  access: `${prefix}access`,
   install: "opensecond.install",
   device: `${prefix}device`,
   machine: `${prefix}machine`,
 });
-/** Renew this long before the access token runs out. */
+/** Renew synchronously when within this window of expiry. */
 const margin = 60_000;
+/** Kick off a non-blocking background renewal when within this window of expiry. */
+const proactiveMargin = 5 * 60_000;
 /** When the server gives no expiry: a bit under its one hour. */
 const fallbackLife = 3_000_000;
 /** A renewal waits this long for the server: past a slow loop, short of a connection that died. */
@@ -126,8 +129,9 @@ export class AuthSession {
   private async read(): Promise<void> {
     const { storage } = this.options;
     try {
-      const [refresh, install, device, machine] = await Promise.all([
+      const [refresh, accessRaw, install, device, machine] = await Promise.all([
         storage.getItem(this.keys.refresh),
+        storage.getItem(this.keys.access),
         storage.getItem(this.keys.install),
         storage.getItem(this.keys.device),
         storage.getItem(this.keys.machine),
@@ -136,6 +140,14 @@ export class AuthSession {
       this.install = install;
       this.device = device === null ? null : Number(device);
       this.machine = keptMachineFrom(machine);
+      const keptAccess = refresh !== null ? keptAccessFrom(accessRaw) : null;
+      if (keptAccess !== null && keptAccess.until > this.now()) {
+        this.access = keptAccess.token;
+        this.accessUntil = keptAccess.until;
+      } else {
+        this.access = null;
+        this.accessUntil = 0;
+      }
     } catch (cause) {
       throw new StorageError("Couldn't read this phone's saved sign-in", { cause });
     }
@@ -158,13 +170,23 @@ export class AuthSession {
   /** A valid access token, renewed first when it is (nearly) out; null without a session or when renewal failed. */
   async accessToken(): Promise<string | null> {
     await this.load();
-    if (this.access !== null && this.now() + margin < this.accessUntil) return this.access;
+    const now = this.now();
+    if (this.access !== null && now + margin < this.accessUntil) {
+      if (this.refresh !== null && now + proactiveMargin >= this.accessUntil) {
+        this.startRenewal().catch(() => {});
+      }
+      return this.access;
+    }
     if (this.refresh === null) return null;
+    await this.startRenewal();
+    return this.access !== null && this.now() < this.accessUntil ? this.access : null;
+  }
+
+  private startRenewal(): Promise<void> {
     this.renewing ??= this.renew().finally(() => {
       this.renewing = null;
     });
-    await this.renewing;
-    return this.access !== null && this.now() < this.accessUntil ? this.access : null;
+    return this.renewing;
   }
 
   /** The install id the server keeps one device row for: made once, kept across launches. */
@@ -293,6 +315,7 @@ export class AuthSession {
     this.refresh = session.refresh;
     this.device = session.device;
     this.machine = session.machine;
+    await storage.deleteItem(this.keys.access).catch(() => undefined);
   }
 
   /** Forgets the session and the machine's pinned key, with no event: a fallback server that was removed. */
@@ -322,6 +345,7 @@ export class AuthSession {
       if (this.refresh !== null) {
         this.access = null;
         this.accessUntil = 0;
+        void this.options.storage.deleteItem(this.keys.access).catch(() => undefined);
         return;
       }
       this.emit({ kind: "signedOut", reason: "required" });
@@ -371,8 +395,15 @@ export class AuthSession {
     if (tokens.refresh) this.refresh = tokens.refresh;
     if (tokens.device !== undefined) this.device = tokens.device;
     try {
-      if (tokens.refresh) await storage.setItem(this.keys.refresh, tokens.refresh);
-      if (tokens.device !== undefined) await storage.setItem(this.keys.device, String(tokens.device));
+      const writes: Promise<void>[] = [];
+      if (tokens.refresh) writes.push(storage.setItem(this.keys.refresh, tokens.refresh));
+      if (tokens.device !== undefined) writes.push(storage.setItem(this.keys.device, String(tokens.device)));
+      if (this.access !== null) {
+        writes.push(
+          storage.setItem(this.keys.access, JSON.stringify({ token: this.access, until: this.accessUntil })).catch(() => undefined),
+        );
+      }
+      await Promise.all(writes);
     } catch (cause) {
       throw new StorageError("Couldn't save the sign-in on this phone", { cause });
     }
@@ -398,7 +429,11 @@ export class AuthSession {
 
   private async forget(): Promise<void> {
     this.dropTokens();
-    await Promise.all([this.options.storage.deleteItem(this.keys.refresh), this.options.storage.deleteItem(this.keys.device)]);
+    await Promise.all([
+      this.options.storage.deleteItem(this.keys.refresh),
+      this.options.storage.deleteItem(this.keys.access),
+      this.options.storage.deleteItem(this.keys.device),
+    ]);
   }
 
   private async post(
@@ -423,6 +458,19 @@ export class AuthSession {
 
   private emit(event: AuthEvent): void {
     for (const listener of this.listeners) listener(event);
+  }
+}
+
+/** The kept access token and its expiry timestamp, or null when missing or unreadable. */
+function keptAccessFrom(text: string | null): { token: string; until: number } | null {
+  if (text === null) return null;
+  try {
+    const value = JSON.parse(text) as { token?: unknown; until?: unknown } | null;
+    return typeof value?.token === "string" && value.token !== "" && typeof value.until === "number" && Number.isFinite(value.until)
+      ? { token: value.token, until: value.until }
+      : null;
+  } catch {
+    return null;
   }
 }
 

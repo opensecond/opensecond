@@ -52,11 +52,15 @@ describe("the state snapshot", () => {
     const kept = await next.restore(home);
     expect(next.ready.getState().ready).toBe(true);
     expect(kept).toMatchObject({ etag: 'W/"one"', state: { room: 1 } });
+    expect(kept!.roomStates.map((entry) => [entry.room, entry.etag])).toEqual([
+      [2, 'W/"two"'],
+      [1, 'W/"one"'],
+    ]);
     expect(kept!.chats.map(([room, chat]) => [room, chat[0]!.text])).toEqual([
       [2, "Hello from 2"],
       [1, "Hello from 1"],
     ]);
-    expect(next.seed(2)).toMatchObject({ at: 1_000, stale: true, state: { room: 2, chat: [{ text: "Hello from 2" }] } });
+    expect(next.seed(2)).toMatchObject({ at: 1_000, stale: false, state: { room: 2, chat: [{ text: "Hello from 2" }] } });
     expect(next.seed(3)).toBeUndefined();
   });
 
@@ -104,9 +108,11 @@ describe("the state snapshot", () => {
 
     await snapshot.flush();
     const restored = createStateSnapshot({ storage });
+    restored.preload();
     await restored.restore(home);
-    expect(restored.seed(1)?.stale).toBe(true);
-    expect(restored.seed(2)?.stale).toBe(true);
+    // Restored rooms retain fresh status when previews match so launch skips refetching all cached rooms.
+    expect(restored.seed(1)?.stale).toBe(false);
+    expect(restored.seed(2)?.stale).toBe(false);
   });
 
   it("switches to a room shown before with its own chat and everyone's newest lists", () => {

@@ -123,6 +123,10 @@ export class DeviceSession {
     return this.openKindValue;
   }
 
+  canSendEarlyData(): boolean {
+    return this.state === "accept" || this.state === "open";
+  }
+
   isClosed(): boolean {
     return this.state === "closed";
   }

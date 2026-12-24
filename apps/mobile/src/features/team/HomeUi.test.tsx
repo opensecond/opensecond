@@ -113,6 +113,18 @@ describe("Home", () => {
     const quiet = renderToStaticMarkup(<HomeRowView row={row()} onPress={() => undefined} />);
     expect(quiet).not.toContain("home-row-dot-1");
     expect(quiet).toContain("Done with the draft");
+
+    const drafted = renderToStaticMarkup(
+      <HomeRowView
+        row={row({ waiting: 1, waitingPreview: "Approve the invoice", state: "waiting" })}
+        draftPreview="Half typed"
+        onPress={() => undefined}
+      />,
+    );
+    expect(drafted).toContain('data-testid="home-row-draft-1"');
+    expect(drafted).toContain("Draft: ");
+    expect(drafted).toContain("Half typed");
+    expect(drafted).toContain('data-testid="home-row-dot-1"');
   });
 
   it("draws a channel with its own icon, never a bot's face", () => {

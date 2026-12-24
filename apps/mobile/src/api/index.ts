@@ -28,8 +28,8 @@ import { threadEndpoints } from "./endpoints/threads";
 import type { OpenSecondHttp } from "./http";
 
 export interface ApiOptions {
-  /** The account's sign-in token for Ember Lite, sent with each message; null when signed out. Kept in memory only. */
-  liteToken?: () => Promise<string | null>;
+  /** Synchronous peek of the account's sign-in token for Ember Lite, sent with each message; null when signed out. */
+  liteToken?: () => string | null;
 }
 
 /** Every endpoint the app uses, grouped as the server's routes are. */
@@ -101,7 +101,7 @@ export { ApiError, StorageError, errorCodeOf } from "./errors";
 export { SCOPES_UNSUPPORTED } from "./endpoints/scopes";
 export { IMPORT_UNSUPPORTED, isMissingRoute } from "./endpoints/spaces";
 export { isUnsupportedThreadRoute } from "./endpoints/threads";
-export { isServerPath, type Fetch, type UploadFile } from "./fetch";
+export { isServerPath, isTimeoutAbort, markTimeoutAbort, TimeoutAbortError, type Fetch, type UploadFile } from "./fetch";
 export { OpenSecondHttp, type RequestAuth } from "./http";
 export { createServerHttp, type ServerHttpOptions, type ServerPlace } from "./places";
 export { createReach, firstReachable, type Reach, type RouteAnswer } from "./reach";
@@ -129,6 +129,7 @@ export {
 export {
   APPROVALS_EVENT,
   DELTA_EVENT,
+  LIVE_DELIVERY_BUFFERED,
   LIVE_STREAM_V2,
   LIVE_STREAM_V3,
   LIVE_STREAM_V4,
@@ -143,6 +144,7 @@ export {
   TASK_LIVE_EVENT,
   THINK_EVENT,
   TURN_END_EVENT,
+  TYPING_EVENT,
   decodeRoomStreamEvent,
   followRoomLive,
   followSession,

@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import * as Device from "expo-device";
-import { File, Paths, UploadType } from "expo-file-system";
+import { File, Directory as FsDirectory, Paths, UploadType } from "expo-file-system";
 import { fetch } from "expo/fetch";
 import * as SecureStore from "expo-secure-store";
 import { AppState, Platform } from "react-native";
@@ -37,12 +37,15 @@ import { createPushStore } from "@/push/registration";
 import { createDeviceKeyStore } from "@/connect/deviceKey";
 import { createMobileTransport } from "@/connect/mobileTransport";
 import { createRelayStore } from "@/connect/relayStore";
+import { createServerImageLoader } from "@/features/files/serverImageLoader";
 import { createActionsStore } from "@/state/actions";
 import { createChatStore } from "@/state/chat";
 import { createConnectionStore, offlineReason } from "@/state/connection";
+import { createDraftStore } from "@/state/drafts";
 import { createFallbackStore } from "@/state/fallback";
 import { createLiteStore } from "@/state/lite";
 import { createLiveStore } from "@/state/live";
+import { createMetadataCache } from "@/state/metadataCache";
 import { createPrefsStore } from "@/state/prefs";
 import { queryClient, queryKeys } from "@/state/query";
 import { createRoomNotificationsStore } from "@/state/roomNotifications";
@@ -139,11 +142,40 @@ export const liteTokenForwarder = createLiteTokenForwarder({
   put: (token) => api.focus.putLiteToken(token),
   log: logError,
 });
-export const api = createApi(http.inUse, { liteToken: () => liteTokenForwarder.token() });
+export const api = createApi(http.inUse, { liteToken: () => liteTokenForwarder.peekToken() });
 
-export function refreshConnectRoutes(): Promise<boolean> {
-  return auth.accessToken().then((token) => mobileTransport.refreshRoutes(token));
+function imageCacheFile(key: string, contentType?: string | null): File {
+  const dir = new FsDirectory(Paths.cache, "opensecond-images");
+  if (!dir.exists) dir.create({ intermediates: true });
+  const ext = contentType?.includes("webp")
+    ? ".webp"
+    : contentType?.includes("png")
+      ? ".png"
+      : contentType?.includes("gif")
+        ? ".gif"
+        : ".img";
+  const safe = key.replace(/[^A-Za-z0-9]/g, "_").slice(-120);
+  return new File(dir, `${safe}${ext}`);
 }
+
+export const serverImageLoader = createServerImageLoader({
+  fetchResponse: (path, signal) => api.http.send(path, { timeoutMs: 30_000, signal }),
+  diskCache: {
+    get: async (key) => {
+      for (const mime of [null, "image/webp", "image/png", "image/gif"]) {
+        const candidate = imageCacheFile(key, mime);
+        if (candidate.exists && candidate.size > 0) return candidate.uri;
+      }
+      return null;
+    },
+    put: async (key, bytes, contentType) => {
+      const file = imageCacheFile(key, contentType);
+      file.create({ overwrite: true });
+      await file.write(bytes);
+      return file.uri;
+    },
+  },
+});
 
 export const sessionStore = createSessionStore({
   auth,
@@ -158,12 +190,14 @@ export const sessionStore = createSessionStore({
   onSignOut: () => mobileTransport.reset(),
 });
 export const prefsStore = createPrefsStore(AsyncStorage);
+export const draftStore = createDraftStore(AsyncStorage);
 export const themeStore = createThemeStore(api, prefsStore);
 export const chatStore = createChatStore(api);
 export const liveStore = createLiveStore();
 export const roomNotificationsStore = createRoomNotificationsStore();
 export const roomSyncStore = createRoomSyncStore();
 export const needsUiStore = createNeedsUiStore();
+export const metadataCache = createMetadataCache({ storage: AsyncStorage });
 
 // The last state the server answered, to open on (src/state/stateSnapshot.ts). In the cache folder: it is only a copy, is
 // kept out of the phone's backups, and is past what AsyncStorage holds in one entry on Android.
@@ -186,16 +220,27 @@ export const stateSnapshot = createStateSnapshot({
   },
 });
 
+// Preload snapshot, metadata cache, and relay routes in parallel with Keychain hydration so launch skips serial waits.
+stateSnapshot.preload();
+metadataCache.preload();
+inBackground(relayStore.load(), "services: preload relayStore");
+
 /** The server in use and this phone's sign-in on it: whose a kept state is. Null when signed in nowhere. */
 export function serverKey({ status, serverUrl, device, fallback } = sessionStore.getState()): string | null {
   if (fallbackStore.getState().using === "fallback") return fallback?.signedIn ? `fallback ${fallback.url}` : null;
   return status === "signedIn" && serverUrl !== null ? `server ${serverUrl} ${device ?? ""}` : null;
 }
 
-/** Opens the app on the last state kept for this server; called once, as the kept sign-in is read. */
+metadataCache.attach(queryClient, () => serverKey());
+
+/** Opens the app on the last state and metadata kept for this server; called once, as the kept sign-in is read. */
 async function restoreState(): Promise<void> {
-  const kept = await stateSnapshot.restore(serverKey());
+  const key = serverKey();
+  const [kept] = await Promise.all([stateSnapshot.restore(key), metadataCache.hydrate(key, queryClient)]);
   if (kept === null) return;
+  for (const entry of kept.roomStates) {
+    api.state.keep(entry.room, entry.etag, entry.state);
+  }
   if (kept.etag !== null) api.state.keep(kept.state.room, kept.etag, kept.state);
   for (const [room, chat] of kept.chats) chatStore.getState().hold(room, chat);
 }
@@ -219,7 +264,9 @@ export function forceRefreshRoom(room?: number, options: RefreshRoomOptions = {}
 /** What was fetched from one server says nothing about the other's: dropped, and fetched again from the one in use. */
 function serverChanged(): void {
   api.state.reset();
+  serverImageLoader.clearMemoryCache();
   inBackground(stateSnapshot.clear(), "services: clear state snapshot");
+  inBackground(metadataCache.clear(), "services: clear metadata cache");
   chatStore.setState({ chats: {}, complete: {} });
   liveStore.setState({ byRoom: {}, following: {}, doingSeq: {}, thinkingHeading: {}, handedOffId: {}, lastEndedTurn: {} });
   roomNotificationsStore.getState().reset();
@@ -239,7 +286,9 @@ export const fallbackStore = createFallbackStore({
 // Another server, or another sign-in on the same one, before the first answer: nothing of the last one is shown for it.
 sessionStore.subscribe((now, before) => {
   if (before.status === "signedIn" && serverKey(now) !== serverKey(before)) {
+    serverImageLoader.clearMemoryCache();
     inBackground(stateSnapshot.clear(), "services: clear state snapshot");
+    inBackground(metadataCache.clear(), "services: clear metadata cache");
   }
 });
 const stopWaiting = sessionStore.subscribe((now) => {
@@ -293,7 +342,12 @@ export const healthStore = createHealthStore({
 export const talkStore = createTalkStore({
   api,
   chat: (room) => chatStore.getState().chats[room] ?? [],
-  onSent: (room) => inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.state(room) }), "services: invalidateQueries"),
+  onSent: (room) => {
+    // When the room's live stream is connected, SSE delivers the committed message without an extra /api/state refetch.
+    if (!liveStore.getState().following[room]) {
+      inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.state(room) }), "services: invalidateQueries");
+    }
+  },
 });
 export const actionsStore = createActionsStore(api, {
   onApplied: () => inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allStates }), "services: invalidateQueries"),
@@ -366,11 +420,14 @@ sessionStore.subscribe((now, before) => {
     }
     sendWaitingNotes();
     flushWaitingCaptures();
-    inBackground(refreshConnectRoutes(), "services: refreshConnectRoutes");
   }
 });
 AppState.addEventListener("change", (state) => {
-  if (state === "background") inBackground(stateSnapshot.flush(), "services: write state snapshot");
+  if (state === "background") {
+    inBackground(stateSnapshot.flush(), "services: write state snapshot");
+    inBackground(draftStore.flush(), "services: flush drafts");
+    inBackground(metadataCache.flush(), "services: flush metadata cache");
+  }
   if (state !== "active") return;
   sendWaitingNotes();
   flushWaitingCaptures();
@@ -384,6 +441,9 @@ sessionStore.subscribe((now, before) => {
     roomSyncStore.getState().reset();
     needsUiStore.getState().reset();
     chatStore.setState({ chats: {}, complete: {} });
+    draftStore.getState().clearServerDrafts(serverKey(before));
+    serverImageLoader.clearMemoryCache();
+    inBackground(metadataCache.clear(), "services: clear metadata cache");
     queryClient.clear();
     diaryStore.getState().forgetServer();
   }

@@ -10,6 +10,7 @@ import {
   chatStore,
   connectionStore,
   diaryStore,
+  draftStore,
   fallbackStore,
   healthStore,
   liteStore,
@@ -19,6 +20,7 @@ import {
   pushStore,
   roomNotificationsStore,
   roomSyncStore,
+  serverKey,
   sessionStore,
   syncQueueStore,
   talkStore,
@@ -27,6 +29,7 @@ import {
 import type { ActionsState } from "./actions";
 import type { ChatState } from "./chat";
 import type { ConnectionState } from "./connection";
+import type { DraftState } from "./drafts";
 import type { FallbackState } from "./fallback";
 import type { LiteState } from "./lite";
 import { liveAgentKey, liveLine, type LiveState } from "./live";
@@ -75,6 +78,13 @@ export const useRoomSync = <T>(select: (s: RoomSyncState) => T): T => useStore(r
 export const useTalk = <T>(select: (s: TalkState) => T): T => useStore(talkStore, select);
 export const useThemeStore = <T>(select: (s: ThemeState) => T): T => useStore(themeStore, select);
 export const useDiary = <T>(select: (s: DiaryState) => T): T => useStore(diaryStore, select);
+export const useDraftStore = <T>(select: (s: DraftState) => T): T => useStore(draftStore, select);
+export function useServerKey(): string | null {
+  const session = useSession((s) => s);
+  const using = useFallback((s) => s.using);
+  if (using === "fallback") return session.fallback?.signedIn ? `fallback ${session.fallback.url}` : null;
+  return serverKey(session);
+}
 export const useNeedsUi = <T>(select: (s: NeedsUiState) => T): T => useStore(needsUiStore, select);
 export const useLite = <T>(select: (s: LiteState) => T): T => useStore(liteStore, select);
 export const useSyncQueue = <T>(select: (s: SyncQueueState) => T): T => useStore(syncQueueStore, select);

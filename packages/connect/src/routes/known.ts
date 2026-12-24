@@ -46,6 +46,7 @@ interface HoldState {
 export class KnownRoutes {
   private readonly routes = new Map<string, CandidateRoute>();
   private readonly holdDowns = new Map<string, HoldState>();
+  private readonly lastSucceededAt = new Map<string, number>();
   private sealedVersions: number[] | null = null;
 
   constructor(initial: readonly CandidateRoute[] = []) {
@@ -91,14 +92,24 @@ export class KnownRoutes {
   }
 
   markFailed(url: string, nowMs: number): void {
+    this.lastSucceededAt.delete(url);
     const prev = this.holdDowns.get(url);
     const failures = (prev?.failures ?? 0) + 1;
     const duration = Math.min(ROUTE_HOLD_DOWN_MS * 2 ** (failures - 1), MAX_HOLD_DOWN_MS);
     this.holdDowns.set(url, { failures, untilMs: nowMs + duration });
   }
 
-  markSucceeded(url: string): void {
+  markSucceeded(url: string, nowMs?: number): void {
     this.holdDowns.delete(url);
+    this.lastSucceededAt.set(url, nowMs ?? Date.now());
+  }
+
+  hasRecentlyHealthyDirect(urls: readonly string[], nowMs: number, windowMs = 5 * 60_000): boolean {
+    return urls.some((url) => {
+      if (this.isHeldDown(url, nowMs)) return false;
+      const last = this.lastSucceededAt.get(url);
+      return last !== undefined && nowMs - last <= windowMs;
+    });
   }
 
   clearAllHoldDowns(): void {

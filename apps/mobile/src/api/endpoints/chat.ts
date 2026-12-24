@@ -22,15 +22,22 @@ import type {
 } from "../types";
 import { LITE_TOKEN_HEADER } from "../wire";
 
-export function chatEndpoints(http: OpenSecondHttp, liteToken?: () => Promise<string | null>) {
+export function chatEndpoints(http: OpenSecondHttp, liteToken?: () => string | null) {
   return {
     /** The 60 messages before `before`, or the newest 60 after `after` (0: the newest page). */
     history(room: number, page: { before: number } | { after: number }): Promise<ChatPage> {
       return http.get<ChatPage>("/api/history", { room, ...page });
     },
     /** The whole file objects go back: the server only accepts files from its uploads folder. */
-    async talk(request: TalkRequest): Promise<TalkResult> {
-      const token = liteToken ? await liteToken().catch(() => null) : null;
+    talk(request: TalkRequest): Promise<TalkResult> {
+      let token: string | null = null;
+      if (liteToken) {
+        try {
+          token = liteToken();
+        } catch {
+          token = null;
+        }
+      }
       const headers = token ? { [LITE_TOKEN_HEADER]: token } : undefined;
       return http.post<TalkResult>(
         "/api/talk",
