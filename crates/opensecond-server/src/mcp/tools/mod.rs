@@ -151,6 +151,7 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(approvals::ApprovalUse),
         tool(agents::AgentReply),
         tool(agents::AgentThread),
+        tool(agents::AgentSend),
         tool(agents::Agents),
     ];
     let lazy = vec![
@@ -752,9 +753,9 @@ mod tests {
         let tools = room_tools();
         let eager: Vec<&str> = tools.iter_eager().map(AnyTool::name).collect();
         let lazy: Vec<&str> = tools.iter_lazy().map(AnyTool::name).collect();
-        assert_eq!(eager.len(), 57, "unexpected eager count: {eager:?}");
+        assert_eq!(eager.len(), 58, "unexpected eager count: {eager:?}");
         assert_eq!(lazy.len(), 18, "unexpected lazy count: {lazy:?}");
-        assert_eq!(tools.iter().count(), 75);
+        assert_eq!(tools.iter().count(), 76);
 
         let mut sorted_lazy = lazy.clone();
         sorted_lazy.sort_unstable();
@@ -806,6 +807,7 @@ mod tests {
             "area_set",
             "goal_set",
             "room_send",
+            "agent_send",
             "rooms",
             "threads",
             "thread_start",

@@ -398,6 +398,16 @@ these too):
 - `approval_use` `{ id, text?, files? }`: uses an approval for a step the agent's own MCP server
   does next (a publish in a client's system), answering a receipt line, or why not;
 - `agent_reply` `{ channel, thread?, text, files? }`, `agent_thread` `{ channel, thread, limit? }`;
+- `agent_send` `{ agent, text }`: direct agent-to-agent handoff cleanly separated from room
+  membership. Agents are not rooms: any internal specialist may message `main`, `reports_to`, or
+  another internal specialist across Spaces by agent id or exact display name, delivering an
+  urgent `"agent"` wake event without joining the recipient's private DM room or reading its DM
+  history (and without returning the recipient's `dm_room_id`). External-principal agents remain
+  isolated: they may only message external peers in the same non-Personal Space (never internal
+  agents or `main`), and non-main internal agents cannot directly message external-principal
+  agents. Bounded guests and disabled agents are refused. `room_send` stays strictly for rooms
+  where the sender is a member (or `main` across owner rooms), `agent_dm` remains human-only, and
+  `thread_delegate` handles bounded delegated work;
 - for an agent's memory, `facts`, `fact_set` and `fact_drop` scoped as above;
 - for an agent that lists them, its task tools scoped to the tasks made in its room: `tasks`
   `{ id? }`, `task_create` `{ title, brief, requested_by }`, `task_send` `{ id, text }` (to the

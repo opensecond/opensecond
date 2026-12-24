@@ -9,6 +9,7 @@
 
 pub mod conversations;
 mod inbound;
+mod messaging;
 pub mod scope;
 pub mod slack;
 pub(crate) mod wire;
@@ -39,6 +40,7 @@ use opensecond_db::{
 
 pub use self::conversations::{AgentConversations, ConversationError, ConversationParts, Reply};
 pub use self::inbound::InboundError;
+pub use self::messaging::{AgentSendError, AgentSendReceipt};
 
 /// Why an agent, or something configured around one, was not read or written.
 #[derive(Debug, thiserror::Error)]

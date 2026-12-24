@@ -43,6 +43,7 @@ pub const URGENT_KINDS: &[&str] = &[
     "important",
     "limits",
     "room",
+    "agent",
     "link",
     "rollup",
 ];
@@ -178,6 +179,7 @@ fn kind_words(kind: &str) -> Option<&'static str> {
         "stalled" => "A task stalled",
         "browser" => "Browser",
         "room" => "From another room",
+        "agent" => "From another agent",
         "link" => "Linked node update",
         "rollup" => "Thread update",
         "messages" => "New messages",
@@ -307,9 +309,14 @@ mod tests {
             "- [room] From Main: hi"
         );
         assert_eq!(about("- [link] API: ready"), "Linked node update");
+        assert_eq!(
+            about("- [agent] From Architect (agent_id=architect):\n  hi"),
+            "From another agent"
+        );
         assert_eq!(about("- [rollup] T-4 done"), "Thread update");
         let first = at("2026-11-26T10:00:00Z");
         assert!(wakes_now(&["link"], first, first));
+        assert!(wakes_now(&["agent"], first, first));
         assert!(wakes_now(&["rollup"], first, first));
     }
 

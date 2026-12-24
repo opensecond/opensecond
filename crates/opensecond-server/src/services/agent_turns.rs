@@ -860,7 +860,7 @@ impl AgentTurns {
             .await
             .ok()
             .and_then(|map| map.get(&trigger.id).map(|(_, hop)| *hop))
-            .unwrap_or(0);
+            .unwrap_or(trigger.hop);
         let mut added_same_space = false;
         for invitation in invitations {
             let Ok(agent) = AgentId::parse(invitation.agent.as_str()) else {

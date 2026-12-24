@@ -8,6 +8,7 @@
 //! rules to requests.
 
 pub mod account;
+pub mod agent_message;
 pub mod agents;
 pub mod approvals;
 pub mod briefs;

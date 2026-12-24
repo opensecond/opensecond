@@ -19,7 +19,7 @@ use super::{
 };
 
 /// Every configured agent's own tools, whatever it lists.
-pub(crate) const AGENT_TOOLS: [&str; 14] = [
+pub(crate) const AGENT_TOOLS: [&str; 15] = [
     "approval_request",
     "approval_status",
     "approval_withdraw",
@@ -30,6 +30,7 @@ pub(crate) const AGENT_TOOLS: [&str; 14] = [
     "fact_set",
     "fact_drop",
     "agent_dm",
+    "agent_send",
     "room_send",
     "thread_ask",
     "thread_assign",
@@ -121,6 +122,7 @@ fn own() -> Vec<Box<dyn AnyTool>> {
         tool(agent_memory::AgentFactSet),
         tool(agent_memory::AgentFactDrop),
         tool(agents::AgentDm),
+        tool(agents::AgentSend),
         tool(rooms::RoomSend),
         tool(thread_ops::ThreadAsk),
         tool(thread_ops::ThreadAssign),
