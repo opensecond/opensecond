@@ -204,11 +204,14 @@ function createDraftActions(
       }));
     },
     clearDraft(serverKey: string | null, roomId: number) {
+      const scope = normalizeDraftServerKey(serverKey);
       updateRoom(serverKey, roomId, () => ({
         text: "",
         quotes: EMPTY_DRAFT_QUOTES,
         attachments: EMPTY_DRAFT_ATTACHMENTS,
       }));
+      // Always notify clear so any pending debounced write timer is cancelled even if already cleared in memory.
+      onRoomChange?.(scope, roomId, null);
     },
     clearServerDrafts(serverKey: string | null) {
       const scope = normalizeDraftServerKey(serverKey);
@@ -442,6 +445,14 @@ export function createSqliteDraftStore(options: SqliteDraftStoreOptions) {
         attachments: row.attachments,
         updatedAt: Number.isFinite(parsedTime) ? parsedTime : now(),
       };
+    }
+    for (const entry of pendingWrites.values()) {
+      if (entry.serverId !== scope) continue;
+      if (entry.draft !== null) {
+        nextScope[entry.roomId] = entry.draft;
+      } else {
+        delete nextScope[entry.roomId];
+      }
     }
     store.setState((s) => {
       const nextByServer = { ...s.byServer };

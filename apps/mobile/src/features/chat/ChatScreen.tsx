@@ -43,6 +43,7 @@ import {
   useFallback,
   useLite,
   useLive,
+  useMirror,
   usePrefs,
   useRoomNotificationsStore,
   useRoomSync,
@@ -184,8 +185,11 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   );
   const queued = useMemo(() => (here ? (data?.queued ?? []) : []), [here, data?.queued]);
   const busySendMode = data?.busySendMode ?? "queue";
-  const pending = useTalk((s) => s.pending[room]);
-  const sent = pending !== undefined && chat !== undefined && delivered(pending, chat);
+  const outboxPending = useMirror((s) => s.pendingByRoom[room]);
+  const outboxPendingClientId = useMirror((s) => s.pendingClientIdByRoom[room]);
+  const talkPending = useTalk((s) => s.pending[room]);
+  const pending = outboxPending ?? talkPending;
+  const sent = outboxPending !== undefined ? false : talkPending !== undefined && chat !== undefined && delivered(talkPending, chat);
   const latest = useMemo(() => chat?.findLast((m) => !m.mine && !m.event)?.id, [chat]);
   useSeen(room, here && data?.unread === true, latest);
 
@@ -861,7 +865,14 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
 
   const listInsets = useMemo(() => ({ top: topInset, bottom: bottomInset }), [topInset, bottomInset]);
   const handleLoadEarlier = useCallback(() => chatStore.getState().loadEarlier(room), [room]);
-  const handleRetrySend = useCallback(() => inBackground(talkStore.getState().retry(room), "ChatScreen: retry"), [room]);
+  const handleRetrySend = useCallback(() => {
+    const sid = syncEngine?.getActiveServerId?.();
+    if (sid && outboxPendingClientId && syncEngine?.outbox) {
+      syncEngine.outbox.retryItem(sid, outboxPendingClientId);
+      return;
+    }
+    inBackground(talkStore.getState().retry(room), "ChatScreen: retry");
+  }, [outboxPendingClientId, room]);
   const handlePin = useCallback((m: ChatMsg) => pin.mutate(m), [pin]);
   const handleUnpin = useCallback((m: ChatMsg) => unpin.mutate(m.id), [unpin]);
   const handleQuickReply = useCallback((words: string) => send(words, []), [send]);

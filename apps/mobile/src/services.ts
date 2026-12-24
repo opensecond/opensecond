@@ -210,12 +210,14 @@ export const syncEngine = createSyncEngine({
   chatStore,
   draftStore: {
     hydrateServer: (sid) => draftStore.hydrateServer(sid),
+    clearDraft: (sid, roomId) => draftStore.getState().clearDraft(sid, roomId),
     clearServerDrafts: (sid) => draftStore.getState().clearServerDrafts(sid),
   },
   imageLoader: serverImageLoader,
   legacySnapshot: legacySnapshotStorage,
   canNetwork: () => sessionStore.getState().status === "signedIn" && offlineReason(connectionStore.getState()) === null,
   isForeground: () => AppState.currentState === "active",
+  isRoomLiveFollowing: (roomId) => liveStore.getState().following[roomId] === true,
   randomBytes: (size) => Crypto.getRandomBytes(size),
 });
 

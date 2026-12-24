@@ -34,6 +34,7 @@ import {
 } from "@/mirror";
 import type { ChatState } from "@/state/chat";
 import { queryKeys } from "@/state/query";
+import type { Pending } from "@/state/talk";
 import { followHomeLive } from "./homeLive";
 import { createIdlePrefetcher, type PrefetchImageLoader } from "./idlePrefetch";
 import {
@@ -66,6 +67,8 @@ export interface MirrorStoreState {
   agents: MirrorAgentRecord[];
   roomMembersByRoom: Record<number, MirrorRoomMemberRecord[]>;
   threads: MirrorThreadRecord[];
+  pendingByRoom: Record<number, Pending | undefined>;
+  pendingClientIdByRoom: Record<number, string | undefined>;
   groupBriefConflict: GroupBriefConflict | null;
   revision: number;
 }
@@ -77,6 +80,7 @@ export interface LegacySnapshotAdapter {
 
 export interface SyncEngineDraftTarget {
   hydrateServer: (serverId: string) => void;
+  clearDraft?: (serverId: string | null, roomId: number) => void;
   clearServerDrafts: (serverId: string | null) => void;
 }
 
@@ -90,6 +94,7 @@ export interface SyncEngineDeps {
   legacySnapshot?: LegacySnapshotAdapter;
   canNetwork?: () => boolean;
   isForeground?: () => boolean;
+  isRoomLiveFollowing?: (roomId: number) => boolean;
   gapGraceMs?: number;
   idleDelayMs?: number;
   outboxBaseBackoffMs?: number;
@@ -124,7 +129,51 @@ function pickTopRoomIds(mirror: MirrorDb, serverId: string, activeRoomId?: numbe
 }
 
 function sameMessageAtRest(msgs: readonly MirrorChatMsg[]): ChatMsg[] {
-  return msgs.map((m) => m);
+  return msgs.filter((m) => m.id > 0);
+}
+
+function samePending(a: Pending | undefined, b: Pending): boolean {
+  if (!a) return false;
+  if (
+    a.text !== b.text ||
+    a.after !== b.after ||
+    a.note !== b.note ||
+    a.failed !== b.failed ||
+    Boolean(a.isThread) !== Boolean(b.isThread)
+  ) {
+    return false;
+  }
+  if ((a.reply?.id ?? null) !== (b.reply?.id ?? null) || (a.reply?.text ?? null) !== (b.reply?.text ?? null)) {
+    return false;
+  }
+  if (a.files.length !== b.files.length) return false;
+  for (let i = 0; i < a.files.length; i += 1) {
+    const fa = a.files[i]!;
+    const fb = b.files[i]!;
+    if (fa.url !== fb.url || fa.name !== fb.name || fa.kind !== fb.kind || (fa.path ?? "") !== (fb.path ?? "")) {
+      return false;
+    }
+  }
+  if (a.quotes.length !== b.quotes.length) return false;
+  for (let i = 0; i < a.quotes.length; i += 1) {
+    const qa = a.quotes[i]!;
+    const qb = b.quotes[i]!;
+    if (qa.id !== qb.id || qa.text !== qb.text || Boolean(qa.quoted) !== Boolean(qb.quoted) || (qa.comment ?? "") !== (qb.comment ?? "")) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameRecordValues<T>(a: Record<number, T>, b: Record<number, T>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    const k = Number(key);
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
 }
 
 /**
@@ -146,6 +195,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     legacySnapshot,
     canNetwork = () => true,
     isForeground = () => true,
+    isRoomLiveFollowing = () => false,
     gapGraceMs = DEFAULT_GAP_GRACE_MS,
     idleDelayMs = 400,
     outboxBaseBackoffMs = 1_000,
@@ -170,6 +220,8 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     agents: [],
     roomMembersByRoom: {},
     threads: [],
+    pendingByRoom: {},
+    pendingClientIdByRoom: {},
     groupBriefConflict: null,
     revision: 0,
   }));
@@ -181,25 +233,132 @@ export function createSyncEngine(deps: SyncEngineDeps) {
   let legacyMigrated = false;
   const syncInFlight = new Map<string, Promise<void>>();
   const syncQueued = new Set<string>();
+  const pendingAfterByClientId = new Map<string, number>();
+
+  function computePendingProjection(
+    serverId: string,
+    prevPending: Record<number, Pending | undefined>,
+    prevClientIds: Record<number, string | undefined>,
+  ): { pendingByRoom: Record<number, Pending | undefined>; pendingClientIdByRoom: Record<number, string | undefined> } {
+    const optimistic = mirror.listOptimisticMessages(serverId);
+    const liveKeys = new Set<string>();
+    const latestByRoom = new Map<number, MirrorChatMsg & { roomId: number }>();
+    for (const msg of optimistic) {
+      const key = msg.clientId ?? `${msg.roomId}:${msg.id}`;
+      liveKeys.add(key);
+      latestByRoom.set(msg.roomId, msg);
+    }
+    for (const key of [...pendingAfterByClientId.keys()]) {
+      if (!liveKeys.has(key)) pendingAfterByClientId.delete(key);
+    }
+
+    if (latestByRoom.size === 0) {
+      return {
+        pendingByRoom: Object.keys(prevPending).length === 0 ? prevPending : {},
+        pendingClientIdByRoom: Object.keys(prevClientIds).length === 0 ? prevClientIds : {},
+      };
+    }
+
+    const outboxByClientId = new Map<string, ReturnType<MirrorDb["listOutbox"]>[number]>();
+    for (const item of mirror.listOutbox(serverId)) {
+      if (item.kind === "send_message") {
+        outboxByClientId.set(item.clientId, item);
+      }
+    }
+
+    const nextPending: Record<number, Pending | undefined> = {};
+    const nextClientIds: Record<number, string | undefined> = {};
+    for (const [roomId, msg] of latestByRoom.entries()) {
+      const clientId = msg.clientId ?? undefined;
+      const cacheKey = msg.clientId ?? `${roomId}:${msg.id}`;
+      const outboxItem = clientId ? outboxByClientId.get(clientId) : undefined;
+      let isThread: boolean | undefined;
+      if (outboxItem) {
+        try {
+          const parsed = JSON.parse(outboxItem.payloadJson) as { isThread?: unknown };
+          if (typeof parsed.isThread === "boolean") isThread = parsed.isThread;
+        } catch {
+          isThread = undefined;
+        }
+      }
+
+      let failed = false;
+      let note: string | null = null;
+      if (outboxItem?.status === "failed") {
+        failed = true;
+        note = outboxItem.lastError ? `Not sent: ${outboxItem.lastError}` : "Not sent · tap to send again";
+      } else if (outboxItem?.status === "pending" && outboxItem.attempts > 0) {
+        failed = false;
+        note = outboxItem.lastError ? `Retrying… (${outboxItem.lastError})` : "Retrying…";
+      }
+
+      let after = pendingAfterByClientId.get(cacheKey);
+      if (after === undefined) {
+        after = Math.max(mirror.getRoom(serverId, roomId)?.newestLoadedMsgId ?? 0, chatStore.getState().chats[roomId]?.at(-1)?.id ?? 0);
+        pendingAfterByClientId.set(cacheKey, after);
+      }
+
+      const quotes = msg.quotes ? [...msg.quotes] : msg.reply ? [msg.reply] : [];
+      const candidate: Pending = {
+        text: msg.text,
+        files: msg.files ? [...msg.files] : [],
+        reply: msg.reply ?? quotes[0] ?? null,
+        quotes,
+        after,
+        note,
+        failed,
+        ...(isThread !== undefined ? { isThread } : {}),
+      };
+      nextPending[roomId] =
+        prevClientIds[roomId] === clientId && samePending(prevPending[roomId], candidate) ? prevPending[roomId] : candidate;
+      nextClientIds[roomId] = clientId;
+    }
+
+    return {
+      pendingByRoom: sameRecordValues(prevPending, nextPending) ? prevPending : nextPending,
+      pendingClientIdByRoom: sameRecordValues(prevClientIds, nextClientIds) ? prevClientIds : nextClientIds,
+    };
+  }
+
+  function refreshPendingFromMirror(serverId: string, opts?: { bumpRevision?: boolean }): void {
+    if (serverId !== activeServerId) return;
+    mirrorStore.setState((prev) => {
+      const projected = computePendingProjection(serverId, prev.pendingByRoom, prev.pendingClientIdByRoom);
+      if (projected.pendingByRoom === prev.pendingByRoom && projected.pendingClientIdByRoom === prev.pendingClientIdByRoom) {
+        return opts?.bumpRevision ? { revision: prev.revision + 1 } : prev;
+      }
+      return {
+        pendingByRoom: projected.pendingByRoom,
+        pendingClientIdByRoom: projected.pendingClientIdByRoom,
+        revision: prev.revision + 1,
+      };
+    });
+  }
 
   function publishFromMirror(serverId: string, opts?: { refreshQueryCache?: boolean; targetRoomId?: number }): void {
     const targetRoom = opts?.targetRoomId ?? activeRoomId;
     const hydrated = mirror.hydrateColdState(serverId, targetRoom, ACTIVE_ROOM_MESSAGE_LIMIT);
-    mirrorStore.setState((prev) => ({
-      serverId,
-      hydrated: true,
-      lastSeq: hydrated.syncMeta?.lastSeq ?? 0,
-      syncSupported: syncClient.isSupported(serverId),
-      spaces: hydrated.spaces,
-      rooms: hydrated.rooms,
-      agents: hydrated.agents,
-      roomMembersByRoom: hydrated.roomMembersByRoom,
-      threads: hydrated.threads,
-      revision: prev.revision + 1,
-    }));
+    mirrorStore.setState((prev) => {
+      const projected = computePendingProjection(serverId, prev.pendingByRoom, prev.pendingClientIdByRoom);
+      return {
+        serverId,
+        hydrated: true,
+        lastSeq: hydrated.syncMeta?.lastSeq ?? 0,
+        syncSupported: syncClient.isSupported(serverId),
+        spaces: hydrated.spaces,
+        rooms: hydrated.rooms,
+        agents: hydrated.agents,
+        roomMembersByRoom: hydrated.roomMembersByRoom,
+        threads: hydrated.threads,
+        pendingByRoom: projected.pendingByRoom,
+        pendingClientIdByRoom: projected.pendingClientIdByRoom,
+        revision: prev.revision + 1,
+      };
+    });
 
-    if (hydrated.activeMessages.length > 0) {
-      chatStore.getState().hold(targetRoom, sameMessageAtRest(hydrated.activeMessages));
+    const committedMessages = sameMessageAtRest(hydrated.activeMessages);
+    if (committedMessages.length > 0) {
+      chatStore.getState().hold(targetRoom, committedMessages);
     }
 
     if (opts?.refreshQueryCache !== false) {
@@ -237,7 +396,9 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     switch (event.kind) {
       case "chat_message": {
         mirror.upsertMessages(serverId, event.roomId, [event.message]);
-        chatStore.getState().hold(event.roomId, [event.message]);
+        if (event.message.id > 0) {
+          chatStore.getState().hold(event.roomId, [event.message]);
+        }
         break;
       }
       case "agent_updated": {
@@ -385,12 +546,22 @@ export function createSyncEngine(deps: SyncEngineDeps) {
       mirrorStore.setState({ groupBriefConflict: conflict });
     },
     onReconciled: (serverId, roomId, _clientId, serverMsg) => {
-      chatStore.getState().hold(roomId, [serverMsg]);
+      if (serverMsg.id > 0) {
+        chatStore.getState().hold(roomId, [serverMsg]);
+      }
       publishFromMirror(serverId, { targetRoomId: roomId });
+    },
+    onSendEnqueued: (serverId, roomId) => {
+      draftStore?.clearDraft?.(serverId, roomId);
+    },
+    onSendSettled: (_serverId, roomId, _clientId, outcome) => {
+      if (outcome !== "reconciled" && !isRoomLiveFollowing(roomId)) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.state(roomId) }).catch(() => undefined);
+      }
     },
     onChanged: (serverId) => {
       if (serverId === activeServerId) {
-        mirrorStore.setState((prev) => ({ revision: prev.revision + 1 }));
+        refreshPendingFromMirror(serverId, { bumpRevision: true });
       }
     },
     refreshRoomOnConflict: async (serverId, roomId) => {
@@ -415,6 +586,9 @@ export function createSyncEngine(deps: SyncEngineDeps) {
                 files: payload.files,
                 ...quoteWire,
               });
+              if (reply.queued === true || (!reply.started && typeof reply.messageId !== "number")) {
+                return { discardOptimistic: true };
+              }
               const ts = new Date(now()).toISOString();
               if (typeof reply.messageId === "number") {
                 return {
@@ -425,6 +599,8 @@ export function createSyncEngine(deps: SyncEngineDeps) {
                     at: ts,
                     time: "now",
                     files: payload.files,
+                    quotes: payload.quotes?.length ? payload.quotes : undefined,
+                    reply: payload.reply ?? payload.quotes?.[0] ?? null,
                     clientId: payload.clientId ?? item.clientId,
                   },
                 };
@@ -442,6 +618,9 @@ export function createSyncEngine(deps: SyncEngineDeps) {
             clientId: payload.clientId ?? item.clientId,
           } as Parameters<typeof api.chat.talk>[0];
           const talk = await api.chat.talk(talkRequest);
+          if (talk.queued != null || (!talk.started && typeof talk.id !== "number")) {
+            return { discardOptimistic: true };
+          }
           if (typeof talk.id === "number") {
             const ts = new Date(now()).toISOString();
             return {
@@ -452,6 +631,8 @@ export function createSyncEngine(deps: SyncEngineDeps) {
                 at: ts,
                 time: "now",
                 files: payload.files,
+                quotes: payload.quotes?.length ? payload.quotes : undefined,
+                reply: payload.reply ?? payload.quotes?.[0] ?? null,
                 clientId: payload.clientId ?? item.clientId,
               },
             };
@@ -915,11 +1096,18 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     gapTracker.receive(event.seq, event);
   }
 
+  const unsubscribeMessages = mirror.subscribeMessages((sid) => {
+    if (sid === activeServerId) {
+      refreshPendingFromMirror(sid);
+    }
+  });
+
   async function wipeServer(serverId: string): Promise<void> {
     if (activeServerId === serverId) {
       stopHomeStream();
       idlePrefetch.cancel();
       gapTracker.reset(0);
+      pendingAfterByClientId.clear();
       activeServerId = null;
       mirrorStore.setState({
         serverId: null,
@@ -932,6 +1120,8 @@ export function createSyncEngine(deps: SyncEngineDeps) {
         agents: [],
         roomMembersByRoom: {},
         threads: [],
+        pendingByRoom: {},
+        pendingClientIdByRoom: {},
         groupBriefConflict: null,
         revision: 0,
       });
@@ -1015,6 +1205,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
   }
 
   function dispose(): void {
+    unsubscribeMessages();
     stopHomeStream();
     idlePrefetch.cancel();
     gapTracker.dispose();

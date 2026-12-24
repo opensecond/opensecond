@@ -334,6 +334,53 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
   const targetVersion = options.targetVersion ?? MIRROR_SCHEMA_VERSION;
   const now = options.now ?? (() => new Date().toISOString());
   const migration: MigrationResult = initializeMirrorSchema(adapter, { targetVersion, now });
+  const messageListeners = new Set<(serverId: string) => void>();
+  let notifyDepth = 0;
+  const pendingNotifyServers = new Set<string>();
+
+  function notifyMessagesChanged(sid: string): void {
+    pendingNotifyServers.add(sid);
+    if (notifyDepth > 0) return;
+    const servers = [...pendingNotifyServers];
+    pendingNotifyServers.clear();
+    for (const changedSid of servers) {
+      for (const listener of messageListeners) {
+        listener(changedSid);
+      }
+    }
+  }
+
+  function runBatch<T>(fn: () => T): T {
+    notifyDepth += 1;
+    let succeeded = false;
+    try {
+      const result = fn();
+      succeeded = true;
+      return result;
+    } finally {
+      notifyDepth -= 1;
+      if (notifyDepth === 0) {
+        if (succeeded && pendingNotifyServers.size > 0) {
+          const servers = [...pendingNotifyServers];
+          pendingNotifyServers.clear();
+          for (const changedSid of servers) {
+            for (const listener of messageListeners) {
+              listener(changedSid);
+            }
+          }
+        } else if (!succeeded) {
+          pendingNotifyServers.clear();
+        }
+      }
+    }
+  }
+
+  function subscribeMessages(listener: (serverId: string) => void): () => void {
+    messageListeners.add(listener);
+    return () => {
+      messageListeners.delete(listener);
+    };
+  }
 
   function getSyncMeta(serverId: string): MirrorSyncMeta | null {
     const sid = assertServerId(serverId);
@@ -540,12 +587,15 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
 
   function deleteRoom(serverId: string, roomId: number): void {
     const sid = assertServerId(serverId);
-    adapter.withTransactionSync(() => {
-      adapter.runSync("DELETE FROM messages WHERE server_id = ? AND room_id = ?", [sid, roomId]);
-      adapter.runSync("DELETE FROM room_members WHERE server_id = ? AND room_id = ?", [sid, roomId]);
-      adapter.runSync("DELETE FROM entities_cache WHERE server_id = ? AND room_id = ?", [sid, roomId]);
-      adapter.runSync("DELETE FROM rooms WHERE server_id = ? AND id = ?", [sid, roomId]);
-    });
+    runBatch(() =>
+      adapter.withTransactionSync(() => {
+        adapter.runSync("DELETE FROM messages WHERE server_id = ? AND room_id = ?", [sid, roomId]);
+        adapter.runSync("DELETE FROM room_members WHERE server_id = ? AND room_id = ?", [sid, roomId]);
+        adapter.runSync("DELETE FROM entities_cache WHERE server_id = ? AND room_id = ?", [sid, roomId]);
+        adapter.runSync("DELETE FROM rooms WHERE server_id = ? AND id = ?", [sid, roomId]);
+        notifyMessagesChanged(sid);
+      }),
+    );
   }
 
   function listAgents(serverId: string): MirrorAgentRecord[] {
@@ -745,6 +795,18 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
     return rows.reverse().map(deserializeMessage);
   }
 
+  function listOptimisticMessages(serverId: string): (MirrorChatMsg & { roomId: number })[] {
+    const sid = assertServerId(serverId);
+    return adapter
+      .getAllSync(
+        `SELECT * FROM messages
+         WHERE server_id = ? AND id < 0 AND deleted_at IS NULL
+         ORDER BY room_id ASC, id DESC`,
+        [sid],
+      )
+      .map((row) => ({ ...deserializeMessage(row), roomId: Number(row.room_id) }));
+  }
+
   function getMessageByClientId(serverId: string, clientId: string): (MirrorChatMsg & { roomId: number }) | null {
     const sid = assertServerId(serverId);
     const row = adapter.getFirstSync("SELECT * FROM messages WHERE server_id = ? AND client_id = ? AND deleted_at IS NULL", [
@@ -799,77 +861,91 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
   ): void {
     const sid = assertServerId(serverId);
     const ts = now();
-    adapter.withTransactionSync(() => {
-      if (opts?.replaceAllForRoom) {
-        adapter.runSync("DELETE FROM messages WHERE server_id = ? AND room_id = ? AND id > 0", [sid, roomId]);
-      }
-      for (const msg of messages) {
-        const serialized = serializeMessage(roomId, msg, ts);
-        if (serialized.client_id) {
-          // Swap out any temporary/optimistic row sharing this (server_id, client_id) atomically.
-          adapter.runSync("DELETE FROM messages WHERE server_id = ? AND client_id = ? AND (room_id != ? OR id != ?)", [
-            sid,
-            serialized.client_id,
-            roomId,
-            serialized.id,
-          ]);
-          if (serialized.id > 0) {
-            adapter.runSync("DELETE FROM outbox WHERE server_id = ? AND client_id = ?", [sid, serialized.client_id]);
+    runBatch(() =>
+      adapter.withTransactionSync(() => {
+        if (opts?.replaceAllForRoom) {
+          adapter.runSync("DELETE FROM messages WHERE server_id = ? AND room_id = ? AND id > 0", [sid, roomId]);
+        }
+        for (const msg of messages) {
+          const serialized = serializeMessage(roomId, msg, ts);
+          if (serialized.client_id) {
+            // Swap out any temporary/optimistic row sharing this (server_id, client_id) atomically.
+            adapter.runSync("DELETE FROM messages WHERE server_id = ? AND client_id = ? AND (room_id != ? OR id != ?)", [
+              sid,
+              serialized.client_id,
+              roomId,
+              serialized.id,
+            ]);
+            if (serialized.id > 0) {
+              adapter.runSync("DELETE FROM outbox WHERE server_id = ? AND client_id = ?", [sid, serialized.client_id]);
+            }
+          } else if (serialized.id > 0 && serialized.sender_kind === "owner") {
+            // Pre-delta servers omit client_id in echoes; match at most one pending optimistic row by body text,
+            // and only when this server message id is genuinely new so stale polls never drop in-flight sends.
+            const alreadyExists =
+              adapter.getFirstSync("SELECT 1 AS ok FROM messages WHERE server_id = ? AND room_id = ? AND id = ? AND deleted_at IS NULL", [
+                sid,
+                roomId,
+                serialized.id,
+              ]) !== null;
+            if (!alreadyExists) {
+              adapter.runSync(
+                `DELETE FROM messages
+                 WHERE server_id = ? AND room_id = ? AND id = (
+                   SELECT id FROM messages
+                   WHERE server_id = ? AND room_id = ? AND id < 0 AND sender_kind = 'owner' AND body_text = ?
+                   ORDER BY id DESC LIMIT 1
+                 )`,
+                [sid, roomId, sid, roomId, serialized.body_text],
+              );
+            }
           }
-        } else if (serialized.id > 0 && serialized.sender_kind === "owner") {
-          // Pre-delta servers omit client_id in echoes; match at most one pending optimistic row by body text.
           adapter.runSync(
-            `DELETE FROM messages
-             WHERE server_id = ? AND room_id = ? AND id = (
-               SELECT id FROM messages
-               WHERE server_id = ? AND room_id = ? AND id < 0 AND sender_kind = 'owner' AND body_text = ?
-               ORDER BY id DESC LIMIT 1
-             )`,
-            [sid, roomId, sid, roomId, serialized.body_text],
+            `INSERT INTO messages (
+               server_id, room_id, id, client_id, sender_kind, sender_id, agent_id,
+               author_name, body_text, blocks_json, reply_to_id, is_guest_authored,
+               created_at, updated_at, deleted_at
+             )
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(server_id, room_id, id) DO UPDATE SET
+               client_id = COALESCE(excluded.client_id, messages.client_id),
+               sender_kind = excluded.sender_kind,
+               sender_id = excluded.sender_id,
+               agent_id = excluded.agent_id,
+               author_name = excluded.author_name,
+               body_text = excluded.body_text,
+               blocks_json = excluded.blocks_json,
+               reply_to_id = excluded.reply_to_id,
+               is_guest_authored = excluded.is_guest_authored,
+               created_at = excluded.created_at,
+               updated_at = excluded.updated_at,
+               deleted_at = NULL`,
+            [
+              sid,
+              serialized.room_id,
+              serialized.id,
+              serialized.client_id,
+              serialized.sender_kind,
+              serialized.sender_id,
+              serialized.agent_id,
+              serialized.author_name,
+              serialized.body_text,
+              serialized.blocks_json,
+              serialized.reply_to_id,
+              serialized.is_guest_authored,
+              serialized.created_at,
+              serialized.updated_at,
+            ],
           );
         }
-        adapter.runSync(
-          `INSERT INTO messages (
-             server_id, room_id, id, client_id, sender_kind, sender_id, agent_id,
-             author_name, body_text, blocks_json, reply_to_id, is_guest_authored,
-             created_at, updated_at, deleted_at
-           )
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
-           ON CONFLICT(server_id, room_id, id) DO UPDATE SET
-             client_id = COALESCE(excluded.client_id, messages.client_id),
-             sender_kind = excluded.sender_kind,
-             sender_id = excluded.sender_id,
-             agent_id = excluded.agent_id,
-             author_name = excluded.author_name,
-             body_text = excluded.body_text,
-             blocks_json = excluded.blocks_json,
-             reply_to_id = excluded.reply_to_id,
-             is_guest_authored = excluded.is_guest_authored,
-             created_at = excluded.created_at,
-             updated_at = excluded.updated_at,
-             deleted_at = NULL`,
-          [
-            sid,
-            serialized.room_id,
-            serialized.id,
-            serialized.client_id,
-            serialized.sender_kind,
-            serialized.sender_id,
-            serialized.agent_id,
-            serialized.author_name,
-            serialized.body_text,
-            serialized.blocks_json,
-            serialized.reply_to_id,
-            serialized.is_guest_authored,
-            serialized.created_at,
-            serialized.updated_at,
-          ],
-        );
-      }
-      if (messages.length > 0 || opts?.hasEarlier !== undefined) {
-        refreshRoomMessageBounds(sid, roomId, opts?.hasEarlier);
-      }
-    });
+        if (messages.length > 0 || opts?.hasEarlier !== undefined) {
+          refreshRoomMessageBounds(sid, roomId, opts?.hasEarlier);
+        }
+        if (messages.length > 0 || opts?.replaceAllForRoom) {
+          notifyMessagesChanged(sid);
+        }
+      }),
+    );
   }
 
   function nextOptimisticMessageId(sid: string, roomId: number): number {
@@ -889,34 +965,54 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
   ): MirrorChatMsg {
     const sid = assertServerId(serverId);
     let inserted!: MirrorChatMsg;
-    adapter.withTransactionSync(() => {
-      const existing = getMessageByClientId(sid, clientId);
-      if (existing) {
-        inserted = existing;
-        return;
-      }
-      const tempId = nextOptimisticMessageId(sid, roomId);
-      inserted = { ...msg, id: tempId, clientId };
-      upsertMessages(sid, roomId, [inserted]);
-    });
+    runBatch(() =>
+      adapter.withTransactionSync(() => {
+        const existing = getMessageByClientId(sid, clientId);
+        if (existing) {
+          inserted = existing;
+          return;
+        }
+        const tempId = nextOptimisticMessageId(sid, roomId);
+        inserted = { ...msg, id: tempId, clientId };
+        upsertMessages(sid, roomId, [inserted]);
+      }),
+    );
     return inserted;
   }
 
   function reconcileOptimisticMessage(serverId: string, roomId: number, clientId: string, serverMsg: MirrorChatMsg): void {
     const sid = assertServerId(serverId);
-    adapter.withTransactionSync(() => {
-      adapter.runSync("DELETE FROM messages WHERE server_id = ? AND client_id = ? AND id != ?", [sid, clientId, serverMsg.id]);
-      upsertMessages(sid, roomId, [{ ...serverMsg, clientId }]);
-      adapter.runSync("DELETE FROM outbox WHERE server_id = ? AND client_id = ?", [sid, clientId]);
-    });
+    runBatch(() =>
+      adapter.withTransactionSync(() => {
+        adapter.runSync("DELETE FROM messages WHERE server_id = ? AND client_id = ? AND id != ?", [sid, clientId, serverMsg.id]);
+        upsertMessages(sid, roomId, [{ ...serverMsg, clientId }]);
+        adapter.runSync("DELETE FROM outbox WHERE server_id = ? AND client_id = ?", [sid, clientId]);
+        notifyMessagesChanged(sid);
+      }),
+    );
+  }
+
+  function discardOptimisticSend(serverId: string, roomId: number, clientId: string): void {
+    const sid = assertServerId(serverId);
+    runBatch(() =>
+      adapter.withTransactionSync(() => {
+        adapter.runSync("DELETE FROM messages WHERE server_id = ? AND room_id = ? AND client_id = ? AND id < 0", [sid, roomId, clientId]);
+        adapter.runSync("DELETE FROM outbox WHERE server_id = ? AND client_id = ?", [sid, clientId]);
+        refreshRoomMessageBounds(sid, roomId);
+        notifyMessagesChanged(sid);
+      }),
+    );
   }
 
   function deleteMessage(serverId: string, roomId: number, messageId: number): void {
     const sid = assertServerId(serverId);
-    adapter.withTransactionSync(() => {
-      adapter.runSync("DELETE FROM messages WHERE server_id = ? AND room_id = ? AND id = ?", [sid, roomId, messageId]);
-      refreshRoomMessageBounds(sid, roomId);
-    });
+    runBatch(() =>
+      adapter.withTransactionSync(() => {
+        adapter.runSync("DELETE FROM messages WHERE server_id = ? AND room_id = ? AND id = ?", [sid, roomId, messageId]);
+        refreshRoomMessageBounds(sid, roomId);
+        notifyMessagesChanged(sid);
+      }),
+    );
   }
 
   function listThreads(serverId: string): MirrorThreadRecord[] {
@@ -1143,6 +1239,7 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
          target_id = excluded.target_id,
          payload_json = excluded.payload_json,
          status = 'pending',
+         attempts = 0,
          next_retry_at = excluded.next_retry_at,
          last_error = NULL,
          updated_at = excluded.updated_at`,
@@ -1174,18 +1271,21 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
   ): { optimisticMessage: MirrorChatMsg; outboxItem: MirrorOutboxRecord } {
     const sid = assertServerId(serverId);
     const ts = input.nowIso ?? now();
-    return adapter.withTransactionSync(() => {
-      const optimisticMessage = insertOptimisticMessage(sid, input.roomId, input.clientId, input.optimisticMsg);
-      const outboxItem = enqueueOutbox(sid, {
-        clientId: input.clientId,
-        kind: "send_message",
-        roomId: input.roomId,
-        payload: input.payload,
-        createdAt: ts,
-      });
-      deleteDraft(sid, input.roomId);
-      return { optimisticMessage, outboxItem };
-    });
+    return runBatch(() =>
+      adapter.withTransactionSync(() => {
+        const optimisticMessage = insertOptimisticMessage(sid, input.roomId, input.clientId, input.optimisticMsg);
+        const outboxItem = enqueueOutbox(sid, {
+          clientId: input.clientId,
+          kind: "send_message",
+          roomId: input.roomId,
+          payload: input.payload,
+          createdAt: ts,
+        });
+        deleteDraft(sid, input.roomId);
+        notifyMessagesChanged(sid);
+        return { optimisticMessage, outboxItem };
+      }),
+    );
   }
 
   function listOutbox(serverId: string, statuses?: readonly OutboxStatus[]): MirrorOutboxRecord[] {
@@ -1399,74 +1499,77 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
   function applySyncEnvelope(serverId: string, envelope: SyncEnvelopeInput, etag?: string | null): MirrorSyncMeta {
     const sid = assertServerId(serverId);
     const ts = envelope.serverTime ?? now();
-    return adapter.withTransactionSync(() => {
-      const existing = getSyncMeta(sid);
-      if (envelope.reset === true) {
-        // Transactional replacement of server-synced tables only: drafts, pending outbox, and media_cache survive!
-        for (const table of SERVER_SYNCED_TABLES) {
-          adapter.runSync(`DELETE FROM ${table} WHERE server_id = ?`, [sid]);
+    return runBatch(() =>
+      adapter.withTransactionSync(() => {
+        const existing = getSyncMeta(sid);
+        if (envelope.reset === true) {
+          // Transactional replacement of server-synced tables only: drafts, pending outbox, and media_cache survive!
+          for (const table of SERVER_SYNCED_TABLES) {
+            adapter.runSync(`DELETE FROM ${table} WHERE server_id = ?`, [sid]);
+          }
+          notifyMessagesChanged(sid);
         }
-      }
 
-      if (envelope.spaces && envelope.spaces.length > 0) {
-        upsertSpaces(sid, envelope.spaces);
-      }
-      if (envelope.rooms && envelope.rooms.length > 0) {
-        upsertRooms(sid, envelope.rooms);
-      }
-      if (envelope.agents && envelope.agents.length > 0) {
-        upsertAgents(sid, envelope.agents);
-      }
-      if (envelope.roomMembers && envelope.roomMembers.length > 0) {
-        for (const item of envelope.roomMembers) {
-          upsertRoomMember(sid, item.roomId, item.member);
+        if (envelope.spaces && envelope.spaces.length > 0) {
+          upsertSpaces(sid, envelope.spaces);
         }
-      }
-      if (envelope.messagesByRoom) {
-        for (const [roomKey, msgs] of Object.entries(envelope.messagesByRoom)) {
-          const roomId = Number(roomKey);
-          if (!Number.isFinite(roomId)) continue;
-          if (msgs.length > 0) {
-            upsertMessages(sid, roomId, msgs);
+        if (envelope.rooms && envelope.rooms.length > 0) {
+          upsertRooms(sid, envelope.rooms);
+        }
+        if (envelope.agents && envelope.agents.length > 0) {
+          upsertAgents(sid, envelope.agents);
+        }
+        if (envelope.roomMembers && envelope.roomMembers.length > 0) {
+          for (const item of envelope.roomMembers) {
+            upsertRoomMember(sid, item.roomId, item.member);
           }
         }
-      }
-      if (envelope.threads && envelope.threads.length > 0) {
-        upsertThreads(sid, envelope.threads);
-      }
-      if (envelope.approvals && envelope.approvals.length > 0) {
-        for (const approval of envelope.approvals) {
-          upsertEntity(sid, {
-            kind: ENTITY_KINDS.APPROVALS,
-            entityKey: String(approval.id),
-            roomId: null,
-            payload: approval,
-            syncSeq: envelope.seq,
-          });
+        if (envelope.messagesByRoom) {
+          for (const [roomKey, msgs] of Object.entries(envelope.messagesByRoom)) {
+            const roomId = Number(roomKey);
+            if (!Number.isFinite(roomId)) continue;
+            if (msgs.length > 0) {
+              upsertMessages(sid, roomId, msgs);
+            }
+          }
         }
-      }
-      if (envelope.entities && envelope.entities.length > 0) {
-        for (const entity of envelope.entities) {
-          upsertEntity(sid, { ...entity, syncSeq: entity.syncSeq ?? envelope.seq });
+        if (envelope.threads && envelope.threads.length > 0) {
+          upsertThreads(sid, envelope.threads);
         }
-      }
-      if (envelope.tombstones && envelope.tombstones.length > 0) {
-        for (const tombstone of envelope.tombstones) {
-          applyTombstone(sid, tombstone);
+        if (envelope.approvals && envelope.approvals.length > 0) {
+          for (const approval of envelope.approvals) {
+            upsertEntity(sid, {
+              kind: ENTITY_KINDS.APPROVALS,
+              entityKey: String(approval.id),
+              roomId: null,
+              payload: approval,
+              syncSeq: envelope.seq,
+            });
+          }
         }
-      }
+        if (envelope.entities && envelope.entities.length > 0) {
+          for (const entity of envelope.entities) {
+            upsertEntity(sid, { ...entity, syncSeq: entity.syncSeq ?? envelope.seq });
+          }
+        }
+        if (envelope.tombstones && envelope.tombstones.length > 0) {
+          for (const tombstone of envelope.tombstones) {
+            applyTombstone(sid, tombstone);
+          }
+        }
 
-      const bootstrapAt = envelope.reset === true || existing === null || existing.bootstrapAt === null ? ts : existing.bootstrapAt;
-      const nextSeq = envelope.reset === true ? envelope.seq : Math.max(existing?.lastSeq ?? 0, envelope.seq);
-      return upsertSyncMeta(sid, {
-        lastSeq: nextSeq,
-        bootstrapAt,
-        schemaVersion: targetVersion,
-        serverSchemaEpoch: envelope.serverSchemaEpoch !== undefined ? envelope.serverSchemaEpoch : (existing?.serverSchemaEpoch ?? null),
-        etag: etag !== undefined ? etag : (existing?.etag ?? null),
-        updatedAt: ts,
-      });
-    });
+        const bootstrapAt = envelope.reset === true || existing === null || existing.bootstrapAt === null ? ts : existing.bootstrapAt;
+        const nextSeq = envelope.reset === true ? envelope.seq : Math.max(existing?.lastSeq ?? 0, envelope.seq);
+        return upsertSyncMeta(sid, {
+          lastSeq: nextSeq,
+          bootstrapAt,
+          schemaVersion: targetVersion,
+          serverSchemaEpoch: envelope.serverSchemaEpoch !== undefined ? envelope.serverSchemaEpoch : (existing?.serverSchemaEpoch ?? null),
+          etag: etag !== undefined ? etag : (existing?.etag ?? null),
+          updatedAt: ts,
+        });
+      }),
+    );
   }
 
   function hydrateColdState(serverId: string, activeRoomId: number, messageLimit = 50): HydratedMirrorState {
@@ -1488,11 +1591,14 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
   function wipeServer(serverId: string): Promise<void> {
     const sid = assertServerId(serverId);
     const hash = serverIdHash(sid);
-    adapter.withTransactionSync(() => {
-      for (const table of MIRROR_TABLES) {
-        adapter.runSync(`DELETE FROM ${table} WHERE server_id = ?`, [sid]);
-      }
-    });
+    runBatch(() =>
+      adapter.withTransactionSync(() => {
+        for (const table of MIRROR_TABLES) {
+          adapter.runSync(`DELETE FROM ${table} WHERE server_id = ?`, [sid]);
+        }
+        notifyMessagesChanged(sid);
+      }),
+    );
     const removed = options.onRemoveMediaDir?.(hash);
     return Promise.resolve(removed).then(
       () => undefined,
@@ -1527,6 +1633,7 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
       replaceRoomMembers: (roomId: number, members: readonly GroupMemberView[]) => replaceRoomMembers(sid, roomId, members),
       deleteRoomMember: (roomId: number, agentId: string) => deleteRoomMember(sid, roomId, agentId),
       listMessages: (roomId: number, limit?: number, beforeId?: number) => listMessages(sid, roomId, limit, beforeId),
+      listOptimisticMessages: () => listOptimisticMessages(sid),
       getMessageByClientId: (clientId: string) => getMessageByClientId(sid, clientId),
       upsertMessages: (roomId: number, messages: readonly MirrorChatMsg[], opts?: { hasEarlier?: boolean; replaceAllForRoom?: boolean }) =>
         upsertMessages(sid, roomId, messages, opts),
@@ -1534,6 +1641,7 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
         insertOptimisticMessage(sid, roomId, clientId, msg),
       reconcileOptimisticMessage: (roomId: number, clientId: string, serverMsg: MirrorChatMsg) =>
         reconcileOptimisticMessage(sid, roomId, clientId, serverMsg),
+      discardOptimisticSend: (roomId: number, clientId: string) => discardOptimisticSend(sid, roomId, clientId),
       deleteMessage: (roomId: number, messageId: number) => deleteMessage(sid, roomId, messageId),
       listThreads: () => listThreads(sid),
       getThread: (id: number) => getThread(sid, id),
@@ -1596,11 +1704,14 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
     replaceRoomMembers,
     deleteRoomMember,
     listMessages,
+    listOptimisticMessages,
     getMessageByClientId,
     upsertMessages,
     insertOptimisticMessage,
     reconcileOptimisticMessage,
+    discardOptimisticSend,
     deleteMessage,
+    subscribeMessages,
     listThreads,
     getThread,
     upsertThreads,

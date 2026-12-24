@@ -36,6 +36,8 @@ export interface SeenOutboxPayload {
 
 export interface OutboxExecutionResult {
   serverMessage?: MirrorChatMsg | null;
+  /** Server queued or did not immediately create a message bubble; remove both outbox row and temp `id < 0` row. */
+  discardOptimistic?: boolean;
 }
 
 /** Generates a sortable UUIDv7 identifier suitable for idempotent optimistic message `client_id`s. */
@@ -71,6 +73,8 @@ export interface OutboxProcessorOptions {
   canSend?: () => boolean;
   onConflict?: (conflict: GroupBriefConflict) => void;
   onReconciled?: (serverId: string, roomId: number, clientId: string, serverMessage: MirrorChatMsg) => void;
+  onSendEnqueued?: (serverId: string, roomId: number, clientId: string) => void;
+  onSendSettled?: (serverId: string, roomId: number, clientId: string, outcome: "reconciled" | "discarded" | "awaiting_echo") => void;
   onChanged?: (serverId: string) => void;
   baseBackoffMs?: number;
   maxBackoffMs?: number;
@@ -92,6 +96,8 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
     canSend = () => true,
     onConflict,
     onReconciled,
+    onSendEnqueued,
+    onSendSettled,
     onChanged,
     baseBackoffMs = 1_000,
     maxBackoffMs = 60_000,
@@ -153,6 +159,7 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
         clientId,
       },
     });
+    onSendEnqueued?.(serverId, input.roomId, clientId);
     onChanged?.(serverId);
     if (!stopped && canSend()) {
       drain(serverId).catch(() => undefined);
@@ -224,13 +231,25 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
 
       try {
         const result = await execute(serverId, item);
-        if (item.kind === "send_message" && item.roomId !== null && result?.serverMessage) {
-          mirror.reconcileOptimisticMessage(serverId, item.roomId, item.clientId, result.serverMessage);
-          onReconciled?.(serverId, item.roomId, item.clientId, result.serverMessage);
+        if (item.kind === "send_message" && item.roomId !== null) {
+          if (result?.serverMessage) {
+            mirror.reconcileOptimisticMessage(serverId, item.roomId, item.clientId, result.serverMessage);
+            onReconciled?.(serverId, item.roomId, item.clientId, result.serverMessage);
+            onChanged?.(serverId);
+            onSendSettled?.(serverId, item.roomId, item.clientId, "reconciled");
+          } else if (result?.discardOptimistic) {
+            mirror.discardOptimisticSend(serverId, item.roomId, item.clientId);
+            onChanged?.(serverId);
+            onSendSettled?.(serverId, item.roomId, item.clientId, "discarded");
+          } else {
+            mirror.removeOutbox(serverId, item.clientId);
+            onChanged?.(serverId);
+            onSendSettled?.(serverId, item.roomId, item.clientId, "awaiting_echo");
+          }
         } else {
           mirror.removeOutbox(serverId, item.clientId);
+          onChanged?.(serverId);
         }
-        onChanged?.(serverId);
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
           // Pause queue until auth recovers without discarding or failing the item.
@@ -323,10 +342,9 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
   function discardItem(serverId: string, clientId: string): void {
     const existing = mirror.listOutbox(serverId).find((item) => item.clientId === clientId);
     if (existing?.kind === "send_message" && existing.roomId !== null) {
-      const temp = mirror.getMessageByClientId(serverId, clientId);
-      if (temp && temp.id < 0) {
-        mirror.deleteMessage(serverId, existing.roomId, temp.id);
-      }
+      mirror.discardOptimisticSend(serverId, existing.roomId, clientId);
+      onChanged?.(serverId);
+      return;
     }
     mirror.removeOutbox(serverId, clientId);
     onChanged?.(serverId);

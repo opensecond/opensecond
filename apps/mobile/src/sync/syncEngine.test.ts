@@ -1,10 +1,11 @@
 import { QueryClient } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApi, OpenSecondHttp, type Fetch, type GroupInfoResponse, type AgentInfoResponse } from "@/api";
 import { createMirrorDb } from "@/mirror";
 import { createNodeSqliteAdapter } from "@/mirror/nodeSqliteAdapter";
 import { createChatStore } from "@/state/chat";
-import { createSqliteDraftStore } from "@/state/drafts";
+import { createSqliteDraftStore, selectDraftText } from "@/state/drafts";
+import { queryKeys } from "@/state/query";
 import { createSyncEngine } from "./syncEngine";
 
 function jsonRes(status: number, body: unknown, headers: Record<string, string> = {}): Response {
@@ -14,7 +15,15 @@ function jsonRes(status: number, body: unknown, headers: Record<string, string> 
   });
 }
 
-function buildHarness(fetchImpl: Fetch, options?: { legacySnapshot?: { raw: string | null } }) {
+function buildHarness(
+  fetchImpl: Fetch,
+  options?: {
+    legacySnapshot?: { raw: string | null };
+    debounceMs?: number;
+    canNetwork?: () => boolean;
+    isRoomLiveFollowing?: (roomId: number) => boolean;
+  },
+) {
   const adapter = createNodeSqliteAdapter(":memory:");
   const mirror = createMirrorDb(adapter);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -29,7 +38,7 @@ function buildHarness(fetchImpl: Fetch, options?: { legacySnapshot?: { raw: stri
   });
   const api = createApi(http);
   const chatStore = createChatStore(api);
-  const draftStore = createSqliteDraftStore({ mirror, debounceMs: 0 });
+  const draftStore = createSqliteDraftStore({ mirror, debounceMs: options?.debounceMs ?? 0 });
   const imageLoads: { path: string; thumbWidth?: number; thumbFormat?: string | null }[] = [];
   const imageLoader = {
     load: vi.fn((path: string, opts?: { thumbWidth?: number; thumbFormat?: "webp" | "jpeg" | null }) => {
@@ -56,12 +65,14 @@ function buildHarness(fetchImpl: Fetch, options?: { legacySnapshot?: { raw: stri
     chatStore,
     draftStore: {
       hydrateServer: (sid) => draftStore.hydrateServer(sid),
+      clearDraft: (sid, roomId) => draftStore.getState().clearDraft(sid, roomId),
       clearServerDrafts: (sid) => draftStore.getState().clearServerDrafts(sid),
     },
     imageLoader,
     legacySnapshot,
     isForeground: () => true,
-    canNetwork: () => true,
+    canNetwork: options?.canNetwork ?? (() => true),
+    isRoomLiveFollowing: options?.isRoomLiveFollowing,
   });
 
   return {
@@ -79,6 +90,9 @@ function buildHarness(fetchImpl: Fetch, options?: { legacySnapshot?: { raw: stri
 }
 
 describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   it("bootstraps since=0, drains hasMore sequentially, applies tombstones, honors 304, and resets while preserving drafts/outbox", async () => {
     const calls: { url: string; ifNoneMatch: string | null }[] = [];
     let phase: "bootstrap" | "not_modified" | "delta" | "reset" = "bootstrap";
@@ -393,6 +407,198 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
     expect(secondEngine.seedAgentInfo("main", sid)?.instructions).toBe("Help out");
 
     secondEngine.dispose();
+    h.adapter.closeSync();
+  });
+
+  it("keeps optimistic id < 0 out of chatStore and seedState while projecting pendingByRoom, failure, retry, and client_id reconciliation", async () => {
+    let talkCalls = 0;
+    let mode: "fail" | "succeed_with_id" = "fail";
+    let canSend = false;
+
+    const h = buildHarness(
+      (url) => {
+        if (new URL(url).pathname === "/api/talk") {
+          talkCalls += 1;
+          if (mode === "fail") {
+            return Promise.resolve(jsonRes(400, { error: "bad payload" }));
+          }
+          return Promise.resolve(jsonRes(200, { ok: true, started: true, id: 600 }));
+        }
+        return Promise.resolve(jsonRes(404, {}));
+      },
+      { canNetwork: () => canSend },
+    );
+
+    const sid = "machine:opt";
+    h.mirror.upsertRooms(sid, [{ id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1 }]);
+    h.mirror.upsertMessages(sid, 1, [
+      { id: 500, text: "Earlier", mine: false, at: "2026-12-24T10:00:00Z", time: "1m" },
+      { id: 501, text: "Latest", mine: true, at: "2026-12-24T10:01:00Z", time: "now" },
+    ]);
+    h.engine.hydrateSync(sid, 1);
+
+    const sent = h.engine.outbox.enqueueSendMessage(sid, { roomId: 1, text: "In flight", files: [], quotes: [] });
+    expect(sent.optimisticMessage.id).toBeLessThan(0);
+
+    // publishFromMirror and projectOpenSecondState never leak negative ids or duplicate committed history.
+    h.engine.hydrateSync(sid, 1);
+    expect(h.chatStore.getState().chats[1]?.map((m) => m.id)).toEqual([500, 501]);
+    expect(h.engine.seedState(1, sid)?.state.chat.map((m) => m.id)).toEqual([500, 501]);
+    expect(h.engine.mirrorStore.getState().pendingByRoom[1]).toMatchObject({
+      text: "In flight",
+      after: 501,
+      failed: false,
+      note: null,
+    });
+    expect(h.engine.mirrorStore.getState().pendingClientIdByRoom[1]).toBe(sent.clientId);
+
+    // Non-retryable failure marks pending failed with a user-visible note.
+    canSend = true;
+    await h.engine.outbox.drain(sid);
+    expect(talkCalls).toBe(1);
+    expect(h.engine.mirrorStore.getState().pendingByRoom[1]).toMatchObject({
+      text: "In flight",
+      failed: true,
+    });
+    expect(h.engine.mirrorStore.getState().pendingByRoom[1]?.note).toContain("bad payload");
+
+    // retryItem clears failed and reconciles atomically by client_id on ACK with id.
+    mode = "succeed_with_id";
+    h.engine.outbox.retryItem(sid, sent.clientId);
+    await vi.waitFor(() => {
+      expect(talkCalls).toBe(2);
+      expect(h.engine.mirrorStore.getState().pendingByRoom[1]).toBeUndefined();
+    });
+    expect(h.engine.mirrorStore.getState().pendingClientIdByRoom[1]).toBeUndefined();
+    expect(h.chatStore.getState().chats[1]?.map((m) => m.id)).toEqual([500, 501, 600]);
+    expect(h.mirror.listOutbox(sid)).toEqual([]);
+
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
+
+  it("handles pre-Wave-2A /api/talk responses without id, ignores stale duplicate text, and clears on new echo", async () => {
+    let liveFollowing = false;
+    let talkCalls = 0;
+
+    const h = buildHarness(
+      (url) => {
+        if (new URL(url).pathname === "/api/talk") {
+          talkCalls += 1;
+          return Promise.resolve(jsonRes(200, { ok: true, started: true }));
+        }
+        return Promise.resolve(jsonRes(404, {}));
+      },
+      { isRoomLiveFollowing: () => liveFollowing },
+    );
+
+    const invalidateSpy = vi.spyOn(h.queryClient, "invalidateQueries");
+    const sid = "machine:pre2a";
+    h.mirror.upsertRooms(sid, [{ id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1 }]);
+    h.mirror.upsertMessages(sid, 1, [{ id: 400, text: "Ping", mine: true, at: "2026-12-24T10:00:00Z", time: "1m" }]);
+    h.engine.hydrateSync(sid, 1);
+
+    h.engine.outbox.enqueueSendMessage(sid, { roomId: 1, text: "Ping", files: [], quotes: [] });
+    await h.engine.outbox.drain(sid);
+    await vi.waitFor(() => {
+      expect(h.mirror.listOutbox(sid)).toEqual([]);
+    });
+    expect(talkCalls).toBe(1);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.state(1) });
+    // Optimistic row remains visible awaiting echo.
+    expect(h.engine.mirrorStore.getState().pendingByRoom[1]).toMatchObject({ text: "Ping", failed: false, note: null });
+
+    // Re-upserting the already-known message id 400 with identical text must NOT clear the in-flight send.
+    h.mirror.upsertMessages(sid, 1, [{ id: 400, text: "Ping", mine: true, at: "2026-12-24T10:00:00Z", time: "1m" }]);
+    expect(h.engine.mirrorStore.getState().pendingByRoom[1]?.text).toBe("Ping");
+
+    // A genuinely new server echo without clientId removes the temp row and clears pendingByRoom.
+    h.mirror.upsertMessages(sid, 1, [{ id: 401, text: "Ping", mine: true, at: "2026-12-24T10:01:00Z", time: "now" }]);
+    expect(h.engine.mirrorStore.getState().pendingByRoom[1]).toBeUndefined();
+    expect(h.engine.mirrorStore.getState().pendingClientIdByRoom[1]).toBeUndefined();
+    expect(h.mirror.listMessages(sid, 1).map((m) => m.id)).toEqual([400, 401]);
+
+    // When room live stream is connected, pre-Wave-2A send does not trigger an extra state invalidation.
+    invalidateSpy.mockClear();
+    liveFollowing = true;
+    h.engine.outbox.enqueueSendMessage(sid, { roomId: 1, text: "Live ping", files: [], quotes: [] });
+    await h.engine.outbox.drain(sid);
+    await vi.waitFor(() => {
+      expect(h.mirror.listOutbox(sid)).toEqual([]);
+    });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
+
+  it("discards both outbox and temp id < 0 rows on queued or !started /api/talk replies and invalidates when not live", async () => {
+    let responseBody: Record<string, unknown> = { ok: true, started: false, queued: 17 };
+    const h = buildHarness(
+      (url) => {
+        if (new URL(url).pathname === "/api/talk") {
+          return Promise.resolve(jsonRes(200, responseBody));
+        }
+        return Promise.resolve(jsonRes(404, {}));
+      },
+      { isRoomLiveFollowing: () => false },
+    );
+    const invalidateSpy = vi.spyOn(h.queryClient, "invalidateQueries");
+    const sid = "machine:queued";
+    h.mirror.upsertRooms(sid, [{ id: 3, name: "Busy", active: true, busy: true, needs: 0, project: null, unread: 0, space: 1 }]);
+    h.engine.hydrateSync(sid, 3);
+
+    h.engine.outbox.enqueueSendMessage(sid, { roomId: 3, text: "Queue me", files: [], quotes: [] });
+    await h.engine.outbox.drain(sid);
+    await vi.waitFor(() => {
+      expect(h.engine.mirrorStore.getState().pendingByRoom[3]).toBeUndefined();
+    });
+    expect(h.mirror.listOutbox(sid)).toEqual([]);
+    expect(h.mirror.listMessages(sid, 3)).toEqual([]);
+    expect(h.engine.mirrorStore.getState().pendingClientIdByRoom[3]).toBeUndefined();
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.state(3) });
+
+    // Also discards when !started and no id/queued field.
+    invalidateSpy.mockClear();
+    responseBody = { ok: true, started: false };
+    h.engine.outbox.enqueueSendMessage(sid, { roomId: 3, text: "Not started", files: [], quotes: [] });
+    await h.engine.outbox.drain(sid);
+    await vi.waitFor(() => {
+      expect(h.engine.mirrorStore.getState().pendingByRoom[3]).toBeUndefined();
+    });
+    expect(h.mirror.listOutbox(sid)).toEqual([]);
+    expect(h.mirror.listMessages(sid, 3)).toEqual([]);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.state(3) });
+
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
+
+  it("prevents a debounced draft write from resurrecting after enqueueSendMessage and clearDraft", async () => {
+    vi.useFakeTimers();
+    const h = buildHarness(() => Promise.resolve(jsonRes(200, { ok: true, started: true, id: 900 })), {
+      debounceMs: 150,
+      canNetwork: () => false,
+    });
+    const sid = "machine:draft-race";
+    h.mirror.upsertRooms(sid, [{ id: 2, name: "Notes", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1 }]);
+    h.engine.hydrateSync(sid, 2);
+
+    // Debounced write is armed but not yet committed to SQLite.
+    h.draftStore.getState().setDraftText(sid, 2, "Pending text");
+    expect(h.mirror.getDraft(sid, 2)).toBeNull();
+
+    // Send enqueues atomically and clears draft (even before debounce fires).
+    h.engine.outbox.enqueueSendMessage(sid, { roomId: 2, text: "Pending text", files: [], quotes: [] });
+    h.draftStore.getState().clearDraft(sid, 2);
+
+    // Advance well past debounce and flush: draft must stay deleted.
+    await vi.advanceTimersByTimeAsync(500);
+    await h.draftStore.flush();
+    expect(h.mirror.getDraft(sid, 2)).toBeNull();
+    expect(selectDraftText(sid, 2)(h.draftStore.getState())).toBe("");
+
+    h.engine.dispose();
     h.adapter.closeSync();
   });
 });

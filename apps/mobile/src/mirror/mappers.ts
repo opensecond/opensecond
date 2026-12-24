@@ -677,6 +677,7 @@ export function projectOpenSecondState(hydrated: HydratedMirrorState, roomId: nu
   const activeRoom = hydrated.rooms.find((r) => r.id === roomId);
   const agents: AgentRow[] = hydrated.agents.map(toAgentRow);
   const starred = hydrated.rooms.filter((r) => r.starred).map((r) => r.id);
+  const committedMessages = hydrated.activeMessages.filter((m) => m.id > 0);
 
   return {
     ...(baseEnvelope ?? {}),
@@ -686,7 +687,7 @@ export function projectOpenSecondState(hydrated: HydratedMirrorState, roomId: nu
     live: null,
     unread: activeRoom ? activeRoom.unreadCount > 0 : false,
     earlier: activeRoom ? activeRoom.hasEarlier : false,
-    chat: hydrated.activeMessages,
+    chat: committedMessages,
     rooms: roomRows,
     agents,
     agentsNow: [],
