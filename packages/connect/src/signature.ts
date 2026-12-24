@@ -2,6 +2,7 @@ import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { bytesToNumberLE, concatBytes, equalBytes } from "@noble/curves/utils.js";
 import { sha512 } from "@noble/hashes/sha2.js";
 import { defaultRandomBytes, isAllZeros, type RandomBytes } from "./bytes";
+import { resolveConnectCryptoProvider, type ConnectCryptoProvider } from "./cryptoProvider";
 import { sealedStaticStatement } from "./statements";
 
 // Ed25519 by the contract's one verification rule (docs/api.md, "Statements"), so whether a signature verifies never
@@ -61,17 +62,19 @@ export function generateEd25519Key(random: RandomBytes = defaultRandomBytes): { 
 }
 
 /** Derives the 32-byte X25519 public key from a 32-byte scalar. */
-export function x25519PublicKey(secret: Uint8Array): Uint8Array {
+export function x25519PublicKey(secret: Uint8Array, cryptoProvider?: ConnectCryptoProvider | null): Uint8Array {
   if (secret.length !== 32) throw new Error(`X25519 secret must be 32 bytes, got ${secret.length}`);
-  return x25519.getPublicKey(secret);
+  const provider = resolveConnectCryptoProvider(cryptoProvider);
+  return provider ? provider.x25519PublicKey(secret) : x25519.getPublicKey(secret);
 }
 
 /** Computes X25519(secret, peerPublic), returning null if the point is low-order / shared secret is 32 zero bytes. */
-export function x25519Dh(secret: Uint8Array, peerPublic: Uint8Array): Uint8Array | null {
+export function x25519Dh(secret: Uint8Array, peerPublic: Uint8Array, cryptoProvider?: ConnectCryptoProvider | null): Uint8Array | null {
   if (secret.length !== 32 || peerPublic.length !== 32) return null;
+  const provider = resolveConnectCryptoProvider(cryptoProvider);
   try {
-    const shared = x25519.getSharedSecret(secret, peerPublic);
-    if (shared.length !== 32 || isAllZeros(shared)) return null;
+    const shared = provider ? provider.x25519Dh(secret, peerPublic) : x25519.getSharedSecret(secret, peerPublic);
+    if (!shared || shared.length !== 32 || isAllZeros(shared)) return null;
     return shared;
   } catch {
     return null;
@@ -109,6 +112,7 @@ export class InMemoryStaticKey implements StaticKeyHandle {
   readonly expires: number;
   readonly signature: Uint8Array;
   private readonly secret: Uint8Array;
+  private readonly cryptoProvider?: ConnectCryptoProvider | null;
 
   constructor(options: {
     role: SealedRole;
@@ -117,6 +121,7 @@ export class InMemoryStaticKey implements StaticKeyHandle {
     publicKey: Uint8Array;
     expires: number;
     signature: Uint8Array;
+    cryptoProvider?: ConnectCryptoProvider | null;
   }) {
     this.role = options.role;
     this.identity = options.identity;
@@ -124,10 +129,11 @@ export class InMemoryStaticKey implements StaticKeyHandle {
     this.publicKey = options.publicKey;
     this.expires = options.expires;
     this.signature = options.signature;
+    this.cryptoProvider = options.cryptoProvider;
   }
 
   dh(peerPublic: Uint8Array): Promise<Uint8Array | null> {
-    return Promise.resolve(x25519Dh(this.secret, peerPublic));
+    return Promise.resolve(x25519Dh(this.secret, peerPublic, this.cryptoProvider));
   }
 
   isDue(nowMs: number): boolean {
@@ -137,12 +143,26 @@ export class InMemoryStaticKey implements StaticKeyHandle {
 }
 
 /** Creates a static key from a fixed 32-byte X25519 secret, signed by `identitySeed` for `role` expiring at `expiresMs`. */
-export function staticKeyFromSecret(identitySeed: Uint8Array, role: SealedRole, secret: Uint8Array, expiresMs: number): InMemoryStaticKey {
+export function staticKeyFromSecret(
+  identitySeed: Uint8Array,
+  role: SealedRole,
+  secret: Uint8Array,
+  expiresMs: number,
+  cryptoProvider?: ConnectCryptoProvider | null,
+): InMemoryStaticKey {
   const identity = ed25519PublicKey(identitySeed);
-  const publicKey = x25519PublicKey(secret);
+  const publicKey = x25519PublicKey(secret, cryptoProvider);
   const statementBytes = sealedStaticStatement(role, publicKey, expiresMs);
   const signature = signEd25519(identitySeed, statementBytes);
-  return new InMemoryStaticKey({ role, identity, secret: new Uint8Array(secret), publicKey, expires: expiresMs, signature });
+  return new InMemoryStaticKey({
+    role,
+    identity,
+    secret: new Uint8Array(secret),
+    publicKey,
+    expires: expiresMs,
+    signature,
+    cryptoProvider,
+  });
 }
 
 /** Generates a fresh X25519 static key for `role`, expiring 48 hours after `nowMs`, signed by `identitySeed`. */
@@ -151,8 +171,9 @@ export function generateStaticKey(
   role: SealedRole,
   nowMs: number,
   random: RandomBytes = defaultRandomBytes,
+  cryptoProvider?: ConnectCryptoProvider | null,
 ): InMemoryStaticKey {
   const secret = random(32);
   const expires = nowMs + STATIC_KEY_LIFETIME_MS;
-  return staticKeyFromSecret(identitySeed, role, secret, expires);
+  return staticKeyFromSecret(identitySeed, role, secret, expires, cryptoProvider);
 }

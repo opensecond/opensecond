@@ -2,7 +2,7 @@ import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { defaultRandomBytes, isAllZeros, verifyStrict, type RandomBytes } from "@opensecond/connect";
+import { defaultRandomBytes, isAllZeros, verifyStrict, type ConnectCryptoProvider, type RandomBytes } from "@opensecond/connect";
 import { gunzipSync } from "fflate";
 import { decompress as zstdDecompress } from "fzstd";
 
@@ -412,6 +412,23 @@ export function getNativeCryptoBackend(): NativeCryptoBackend {
     activeBackend = createJsCryptoBackend();
   }
   return activeBackend;
+}
+
+/** Adapts a `NativeCryptoBackend` into `@opensecond/connect`'s `ConnectCryptoProvider` seam. */
+export function toConnectCryptoProvider(backend: NativeCryptoBackend): ConnectCryptoProvider {
+  const provider: ConnectCryptoProvider = {
+    chacha20Poly1305Encrypt: (key, nonce, aad, plaintext) => backend.chacha20Poly1305Encrypt(key, nonce, aad, plaintext),
+    chacha20Poly1305Decrypt: (key, nonce, aad, ciphertext) => backend.chacha20Poly1305Decrypt(key, nonce, aad, ciphertext),
+    x25519Dh: (secret, peerPublic) => backend.x25519SharedSecret(secret, peerPublic),
+    x25519PublicKey: (secret) => backend.x25519PublicKey(secret),
+    sha256: (data) => backend.sha256(data),
+    hmacSha256: (key, data) => backend.hmacSha256(key, data),
+    decompressZstd: (data) => backend.decompressZstd(data),
+  };
+  if (backend.implementation === "native") {
+    provider.decompressGzip = (data) => backend.decompressGzip(data);
+  }
+  return provider;
 }
 
 /** Clears the cached backend instance so tests or runtime initialization can re-register cleanly. */

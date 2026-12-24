@@ -1,4 +1,5 @@
 import { concatBytes, type RandomBytes } from "../bytes";
+import type { ConnectCryptoProvider } from "../cryptoProvider";
 import type { StaticKeyHandle } from "../signature";
 import { sealedPrologue } from "../statements";
 import { RecordCipher } from "./cipher";
@@ -40,6 +41,7 @@ export interface MachineConfig {
   replayCache?: ReplayCache;
   fixedEphemeral?: Uint8Array;
   random?: RandomBytes;
+  cryptoProvider?: ConnectCryptoProvider | null;
 }
 
 export type MachineDecision =
@@ -77,6 +79,7 @@ export class MachineSession {
     replayCache?: ReplayCache;
     fixedEphemeral?: Uint8Array;
     random?: RandomBytes;
+    cryptoProvider?: ConnectCryptoProvider | null;
   };
   private state: State = "preamble";
   private offeredVersion = 0;
@@ -101,6 +104,7 @@ export class MachineSession {
       replayCache: config.replayCache,
       fixedEphemeral: config.fixedEphemeral,
       random: config.random,
+      cryptoProvider: config.cryptoProvider,
     };
     this.helloBytes = Hello.fromStaticKey(config.staticKey, new Extensions()).encode();
   }
@@ -224,6 +228,7 @@ export class MachineSession {
       staticKey: this.config.staticKey,
       ephemeralSecret: this.config.fixedEphemeral,
       random: this.config.random,
+      cryptoProvider: this.config.cryptoProvider,
     });
     try {
       responder.readMessage1(frame);
@@ -248,6 +253,7 @@ export class MachineSession {
       staticKey: this.config.staticKey,
       ephemeralSecret: this.config.fixedEphemeral,
       random: this.config.random,
+      cryptoProvider: this.config.cryptoProvider,
     });
     let flight1: Awaited<ReturnType<NoiseIkResponder["readMessage1"]>>;
     try {

@@ -1,5 +1,6 @@
 import { Gunzip } from "fflate/browser";
 import { concatBytes, utf8Decode, utf8DecodeStrict, utf8Encode } from "./bytes";
+import { resolveDecompressionProvider, type ConnectDecompressionProvider } from "./cryptoProvider";
 import type { YamuxStream } from "./yamux";
 
 const MAX_HEADER_BYTES = 64 * 1024;
@@ -113,13 +114,31 @@ function encodeRequestBody(body: Uint8Array | string | null | undefined): Uint8A
   return typeof body === "string" ? utf8Encode(body) : body;
 }
 
+export type Http1ExecuteOptions = Http1RequestOptions & {
+  url?: string;
+  cryptoProvider?: ConnectDecompressionProvider | null;
+};
+
+export interface Http1ReadResponseOptions {
+  method: string;
+  target: string;
+  url?: string;
+  cryptoProvider?: ConnectDecompressionProvider | null;
+}
+
 /**
- * `init` asking for a gzipped answer, as a browser's or a phone's own HTTP stack does: the answer is unzipped as it is
- * read. Left as it is when the caller names an encoding itself, or asks for a byte range (which counts the plain bytes).
+ * `init` asking for a compressed answer (`zstd, gzip` when a zstd decompressor is registered, otherwise `gzip`).
+ * Left as it is when the caller names an encoding itself, or asks for a byte range (which counts the plain bytes).
  */
-export function acceptingGzip(init?: HeaderInit | SealedHeaders | readonly [string, string][]): SealedHeaders {
+export function acceptingGzip(
+  init?: HeaderInit | SealedHeaders | readonly [string, string][],
+  cryptoProvider?: ConnectDecompressionProvider | null,
+): SealedHeaders {
   const headers = new SealedHeaders(init);
-  if (!headers.has("accept-encoding") && !headers.has("range")) headers.set("Accept-Encoding", "gzip");
+  if (!headers.has("accept-encoding") && !headers.has("range")) {
+    const provider = resolveDecompressionProvider(cryptoProvider);
+    headers.set("Accept-Encoding", provider?.decompressZstd ? "zstd, gzip" : "gzip");
+  }
   return headers;
 }
 
@@ -331,12 +350,52 @@ export class SealedResponse {
   }
 }
 
-function createDecompressingSink(isGzip: boolean, queue: AsyncByteQueue): { push(chunk: Uint8Array): void; end(): void } {
-  if (!isGzip) {
+type DecompressionMode = "none" | "gzip" | "zstd";
+
+function createBufferedDecompressingSink(
+  decompress: (data: Uint8Array) => Uint8Array,
+  label: string,
+  queue: AsyncByteQueue,
+): { push(chunk: Uint8Array): void; end(): void } {
+  const parts: Uint8Array[] = [];
+  return {
+    push: (chunk) => {
+      if (chunk.length > 0) parts.push(new Uint8Array(chunk));
+    },
+    end: () => {
+      try {
+        const input = parts.length === 0 ? new Uint8Array(0) : parts.length === 1 ? parts[0]! : concatBytes(...parts);
+        const plain = decompress(input);
+        if (plain.length > 0) queue.push(new Uint8Array(plain));
+        queue.finish();
+      } catch (err) {
+        queue.fail(err instanceof Http1Error ? err : new Http1Error(err instanceof Error ? `Failed to ${label}: ${err.message}` : label));
+      }
+    },
+  };
+}
+
+function createDecompressingSink(
+  mode: DecompressionMode,
+  isEventStream: boolean,
+  provider: ConnectDecompressionProvider | null,
+  queue: AsyncByteQueue,
+): { push(chunk: Uint8Array): void; end(): void } {
+  if (mode === "none") {
     return {
       push: (chunk) => queue.push(chunk),
       end: () => queue.finish(),
     };
+  }
+  if (mode === "zstd") {
+    const decompressZstd = provider?.decompressZstd;
+    if (!decompressZstd) {
+      throw new Http1Error("Received Content-Encoding: zstd without a zstd decompressor");
+    }
+    return createBufferedDecompressingSink(decompressZstd, "decompress zstd HTTP response", queue);
+  }
+  if (!isEventStream && provider?.decompressGzip) {
+    return createBufferedDecompressingSink(provider.decompressGzip, "gunzip HTTP response", queue);
   }
   const gunzip = new Gunzip((chunk, final) => {
     if (chunk.length > 0) queue.push(new Uint8Array(chunk));
@@ -362,10 +421,7 @@ function createDecompressingSink(isGzip: boolean, queue: AsyncByteQueue): { push
 }
 
 /** Sends one HTTP/1.1 request over a newly opened `YamuxStream` and returns a `SealedResponse`. */
-export async function executeHttp1OverStream(
-  stream: YamuxStream,
-  options: Http1RequestOptions & { url?: string },
-): Promise<SealedResponse> {
+export async function executeHttp1OverStream(stream: YamuxStream, options: Http1ExecuteOptions): Promise<SealedResponse> {
   const reqBytes = encodeHttp1Request(options);
   await stream.write(reqBytes);
   stream.closeWrite();
@@ -373,10 +429,7 @@ export async function executeHttp1OverStream(
 }
 
 /** Reads an HTTP/1.1 response from an already-written yamux stream (e.g. a pre-sent 0-RTT stream). */
-export async function readHttp1ResponseFromStream(
-  stream: YamuxStream,
-  options: { method: string; target: string; url?: string },
-): Promise<SealedResponse> {
+export async function readHttp1ResponseFromStream(stream: YamuxStream, options: Http1ReadResponseOptions): Promise<SealedResponse> {
   let buffer: Uint8Array = new Uint8Array(0);
   let status = 0;
   let statusText = "";
@@ -413,11 +466,20 @@ export async function readHttp1ResponseFromStream(
   const isChunked = te.split(",").some((part) => part.trim() === "chunked");
   const encoding = headers.get("content-encoding")?.toLowerCase().trim() ?? "";
   const isGzip = encoding === "gzip" || encoding === "x-gzip";
+  const isZstd = encoding === "zstd";
+  const mode: DecompressionMode = isZstd ? "zstd" : isGzip ? "gzip" : "none";
+  const contentType = headers.get("content-type")?.toLowerCase() ?? "";
+  const isEventStream = contentType.includes("text/event-stream");
+  const provider = resolveDecompressionProvider(options.cryptoProvider);
+
+  if (isZstd && !noBody && !provider?.decompressZstd) {
+    throw new Http1Error("Received Content-Encoding: zstd without a zstd decompressor");
+  }
 
   if (noBody) {
     queue.finish();
   } else if (isChunked) {
-    const sink = createDecompressingSink(isGzip, queue);
+    const sink = createDecompressingSink(mode, isEventStream, provider, queue);
     pumpChunkedBody(stream, buffer, sink, queue).catch((err) => {
       queue.fail(err instanceof Error ? err : new Http1Error("Chunked body error"));
     });
@@ -429,19 +491,19 @@ export async function readHttp1ResponseFromStream(
         throw new Http1Error("Invalid or conflicting Content-Length header");
       }
       const totalLen = Number(first);
-      const sink = createDecompressingSink(isGzip, queue);
+      const sink = createDecompressingSink(mode, isEventStream, provider, queue);
       pumpFixedLengthBody(stream, buffer, totalLen, sink, queue).catch((err) => {
         queue.fail(err instanceof Error ? err : new Http1Error("Fixed body error"));
       });
     } else {
-      const sink = createDecompressingSink(isGzip, queue);
+      const sink = createDecompressingSink(mode, isEventStream, provider, queue);
       pumpCloseDelimitedBody(stream, buffer, sink, queue).catch((err) => {
         queue.fail(err instanceof Error ? err : new Http1Error("Stream body error"));
       });
     }
   }
 
-  if (isGzip && !noBody) {
+  if ((isGzip || isZstd) && !noBody) {
     // They describe the bytes on the wire, not the ones the caller reads (as fetch has it).
     headers.delete("content-encoding");
     headers.delete("content-length");

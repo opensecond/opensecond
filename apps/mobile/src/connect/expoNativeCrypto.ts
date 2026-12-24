@@ -1,5 +1,6 @@
+import { setConnectCryptoProvider } from "@opensecond/connect";
 import { nativeCryptoModule, tryCreateNitroCryptoHybrid, type NativeCryptoHybrid } from "../../modules/native-crypto";
-import { registerNativeCryptoBridge, type NativeCryptoBackend, type NativeCryptoBridge } from "./nativeCrypto";
+import { registerNativeCryptoBridge, toConnectCryptoProvider, type NativeCryptoBackend, type NativeCryptoBridge } from "./nativeCrypto";
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer) {
@@ -46,8 +47,7 @@ function adaptNitroHybrid(hybrid: NativeCryptoHybrid): NativeCryptoBridge {
  */
 export function initExpoNativeCrypto(): NativeCryptoBackend {
   const nitro = tryCreateNitroCryptoHybrid();
-  if (nitro !== null) {
-    return registerNativeCryptoBridge(adaptNitroHybrid(nitro));
-  }
-  return registerNativeCryptoBridge(nativeCryptoModule);
+  const backend = nitro !== null ? registerNativeCryptoBridge(adaptNitroHybrid(nitro)) : registerNativeCryptoBridge(nativeCryptoModule);
+  setConnectCryptoProvider(toConnectCryptoProvider(backend));
+  return backend;
 }

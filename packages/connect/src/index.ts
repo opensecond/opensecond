@@ -1,4 +1,5 @@
 export * from "./bytes";
+export * from "./cryptoProvider";
 export * from "./encoding";
 export * from "./form";
 export * from "./hosts";
