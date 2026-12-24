@@ -64,6 +64,9 @@ export function RoomIsland({ roomId, roomName }: { roomId: number; roomName: str
   if (!visible) return null;
   const lead = threads[0]!;
   const more = threads.length - 1;
+  const waitingCount = threads.filter((t) => t.waiting).length;
+  const liveCount = threads.length - waitingCount;
+  const summaryCopy = waitingCount > 0 ? `${liveCount} live · ${waitingCount} needs you` : `${threads.length}`;
   const openThread = (thread: RoomAgentThread) => {
     setOpen(false);
     if (thread.taskId != null) openThreadInPane(store, { kind: "task", taskId: thread.taskId, roomId });
@@ -103,12 +106,14 @@ export function RoomIsland({ roomId, roomName }: { roomId: number; roomName: str
         {open ? (
           <section
             aria-label={`Live in ${roomName}`}
-            className={`eh-palette-enter w-full overflow-hidden shadow-[var(--eh-shadow-lg)] ${shell}`}
+            className={`eh-island-panel w-full overflow-hidden shadow-[var(--eh-shadow-lg)] ${shell}`}
             style={{ maxWidth: 468, borderRadius: 20 }}
           >
             <header className="flex items-center gap-2 py-2 pr-2 pl-4">
               <span className="truncate text-caption font-semibold text-[var(--eh-text)]">Live in {roomName}</span>
-              <span className="text-caption text-[var(--eh-text-faint)]">{threads.length}</span>
+              <span data-testid="room-island-summary" className="text-caption tabular-nums text-[var(--eh-text-faint)]">
+                {summaryCopy}
+              </span>
               <Button
                 size="sm"
                 variant="ghost"
@@ -188,12 +193,20 @@ export function RoomIsland({ roomId, roomName }: { roomId: number; roomName: str
                   data-testid="room-island-more"
                   className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--eh-control-fill)] px-1.5 text-micro font-semibold tabular-nums text-[var(--eh-text-muted)]"
                 >
-                  {/* Another thread waits on you: an amber dot by the count. */}
+                  {/* Another thread waits on you: a sun amber dot by the count. */}
                   {threads.slice(1).some((t) => t.waiting) && (
-                    <span aria-hidden="true" data-tone="waiting" className="block h-2 w-2 rounded-full bg-[var(--eh-text)]" />
+                    <span aria-hidden="true" data-tone="waiting" className="block h-2 w-2 rounded-full bg-[var(--eh-sun)]" />
                   )}
                   +{more}
                 </span>
+              )}
+              {waitingCount > 0 && more === 0 && (
+                <span
+                  data-testid="room-island-waiting-dot"
+                  aria-hidden="true"
+                  data-tone="waiting"
+                  className="block h-2 w-2 shrink-0 rounded-full bg-[var(--eh-sun)]"
+                />
               )}
               <Icon name="chevron-down" aria-hidden="true" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" />
             </button>

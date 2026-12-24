@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Button, CastTile, Icon, IconButton, Input, Textarea, cn, useToast } from "@/design-system/index.ts";
+import { resolveThreadPhase, type ThreadPhase } from "@/features/tasks/threadState.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { roleForWho } from "./castWho.ts";
 import { patchRoomPreviewEdits, setRoomSidebarFilter, setRoomSidebarSearch, type ThreadFilterMode } from "./roomSidebarStore.ts";
@@ -37,32 +38,75 @@ const FILTER_OPTIONS: readonly { value: ThreadFilterMode; label: string }[] = [
   { value: "resolved", label: "Resolved" },
 ];
 
+function ThreadStatusPill({ phase }: { phase: ThreadPhase }) {
+  const palette =
+    phase.kind === "waiting"
+      ? { bg: "var(--eh-pill-waiting-bg)", ink: "var(--eh-pill-waiting-ink)", dot: "var(--eh-pill-waiting-dot)" }
+      : phase.kind === "blocked"
+        ? { bg: "var(--eh-pill-blocked-bg)", ink: "var(--eh-pill-blocked-ink)", dot: "var(--eh-pill-blocked-dot)" }
+        : phase.kind === "ci"
+          ? { bg: "var(--eh-pill-ci-bg)", ink: "var(--eh-pill-ci-ink)", dot: "var(--eh-pill-ci-dot)" }
+          : phase.kind === "merging"
+            ? { bg: "var(--eh-pill-merging-bg)", ink: "var(--eh-pill-merging-ink)", dot: "var(--eh-pill-merging-dot)" }
+            : { bg: "var(--eh-pill-running-bg)", ink: "var(--eh-pill-running-ink)", dot: "var(--eh-pill-running-dot)" };
+
+  const progress = phase.progress ?? 0.5;
+  const r = 4.5;
+  const circ = 2 * Math.PI * r;
+
+  return (
+    <span
+      data-testid="thread-status-pill"
+      data-phase={phase.kind}
+      style={{ backgroundColor: palette.bg, color: palette.ink }}
+      className="inline-flex h-[22px] shrink-0 items-center gap-[5px] rounded-full px-2 text-micro font-semibold leading-none whitespace-nowrap"
+    >
+      {phase.kind === "running" && (
+        <span aria-hidden="true" style={{ backgroundColor: palette.dot }} className="eh-breathe-dot h-[6px] w-[6px] rounded-full" />
+      )}
+      {phase.kind === "waiting" && (
+        <span aria-hidden="true" style={{ backgroundColor: palette.dot }} className="h-[6px] w-[6px] rounded-full" />
+      )}
+      {phase.kind === "ci" && (
+        <svg viewBox="0 0 12 12" width={12} height={12} aria-hidden="true" className="-rotate-90 shrink-0">
+          <circle cx="6" cy="6" r={r} fill="none" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1.6" />
+          <circle
+            cx="6"
+            cy="6"
+            r={r}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeDasharray={circ.toFixed(2)}
+            strokeDashoffset={(circ * (1 - progress)).toFixed(2)}
+          />
+        </svg>
+      )}
+      {phase.kind === "merging" && (
+        <span aria-hidden="true" className="inline-flex items-center gap-[2px]">
+          <span style={{ backgroundColor: palette.dot }} className="eh-merging-dot h-[4.5px] w-[4.5px] rounded-full" />
+          <span style={{ backgroundColor: palette.dot }} className="eh-merging-dot h-[4.5px] w-[4.5px] rounded-full" />
+        </span>
+      )}
+      {phase.kind === "blocked" && (
+        <svg viewBox="0 0 10 10" width={10} height={10} aria-hidden="true" className="shrink-0">
+          <circle cx="5" cy="5" r="4" fill="none" stroke="currentColor" strokeWidth="1.25" />
+          <path d="M2.6 7.4L7.4 2.6" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+        </svg>
+      )}
+      <span>{phase.label}</span>
+    </span>
+  );
+}
+
 function ThreadStatusGlyph({ group }: { group: ThreadGroupKey }) {
   const box = "mt-[3px] h-[18px] w-[18px] shrink-0";
-  if (group === "waiting") {
-    return (
-      <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className={cn(box, "text-[var(--eh-sun)]")}>
-        <circle cx="9" cy="9" r="7" stroke="currentColor" strokeWidth="1.6" />
-        <path d="M9 2A7 7 0 0 1 9 16V2Z" fill="currentColor" />
-      </svg>
-    );
-  }
-  if (group === "working") {
-    return (
-      <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className={cn(box, "text-[var(--eh-text)]")}>
-        <circle cx="9" cy="9" r="7" stroke="currentColor" strokeOpacity="0.18" strokeWidth="2" />
-        <path
-          d="M9 2a7 7 0 1 1-6.6 4.7"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          className="origin-center animate-[spin_2.4s_linear_infinite] motion-reduce:animate-none"
-        />
-      </svg>
-    );
-  }
   if (group === "resolved") {
     return <Icon name="check-circle" className={cn(box, "text-[var(--eh-text-faint)]")} aria-hidden="true" />;
+  }
+  if (group === "waiting") {
+    return <span aria-hidden="true" className="mt-[8px] h-[8px] w-[8px] shrink-0 rounded-full bg-[var(--eh-sun)]" />;
   }
   return (
     <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className={cn(box, "text-[var(--eh-text-faint)]")}>
@@ -295,6 +339,17 @@ export function ThreadsListView({
                       {section.items.map((thread) => {
                         const selected = thread.id === activeThreadId;
                         const showPrLine = thread.prNumber != null && !thread.title.includes(`#${thread.prNumber}`);
+                        const phase = resolveThreadPhase({
+                          group: thread.group,
+                          subtitle: thread.subtitle,
+                          progressFraction: thread.progressFraction,
+                        });
+                        const showPhasePill =
+                          phase.kind === "waiting" ||
+                          phase.kind === "running" ||
+                          phase.kind === "ci" ||
+                          phase.kind === "merging" ||
+                          phase.kind === "blocked";
                         return (
                           <div
                             key={thread.id}
@@ -310,13 +365,14 @@ export function ThreadsListView({
                               onClick={() => onOpenThread(thread.id)}
                               className="flex w-full items-start gap-[13px] px-3 py-[11px] text-left"
                             >
-                              <ThreadStatusGlyph group={thread.group} />
+                              {!showPhasePill && <ThreadStatusGlyph group={thread.group} />}
 
                               <div className="min-w-0 flex-1">
                                 <span className="flex min-w-0 items-center gap-1.5">
                                   <span className="truncate text-chat leading-[1.45] font-semibold tracking-[-0.012em] text-[var(--eh-text)]">
                                     {thread.title}
                                   </span>
+                                  {showPhasePill && <ThreadStatusPill phase={phase} />}
                                   {thread.externalUrl && (
                                     <span
                                       role="link"

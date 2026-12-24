@@ -90,8 +90,7 @@ export function ActivityRing({ size, reduced }: { size: number; reduced: boolean
     return () => cancelAnimation(breath);
   }, [reduced, breath]);
   const style = useAnimatedStyle(() => ({
-    opacity: 0.28 + breath.value * 0.5,
-    transform: [{ scale: 1 + breath.value * 0.1 }],
+    opacity: 0.45 + breath.value * 0.45,
   }));
   const ring = size + 6;
   return (
@@ -188,18 +187,20 @@ export function OverflowFace({ count, size = 24 }: { count: number; size?: numbe
   );
 }
 
+const STATIC_TYPING_OPACITIES = [0.4, 0.7, 1] as const;
+
 function TypingDot({ index, reduced }: { index: number; reduced: boolean }) {
   const { colors } = useTheme();
   const wave = useSharedValue(0);
   useEffect(() => {
     if (reduced) {
       cancelAnimation(wave);
-      wave.value = 0.5;
+      wave.value = 0;
       return;
     }
-    // A 1.2s wave: each dot lifts and brightens in turn, 150ms behind the one before.
+    // A 1.2s wave: each dot lifts -2.5px and brightens in turn, 140ms behind the one before.
     wave.value = withDelay(
-      index * 150,
+      index * 140,
       withRepeat(
         withSequence(
           withTiming(1, { duration: 300, easing: Easing.inOut(Easing.sin) }),
@@ -212,7 +213,11 @@ function TypingDot({ index, reduced }: { index: number; reduced: boolean }) {
     );
     return () => cancelAnimation(wave);
   }, [index, reduced, wave]);
-  const style = useAnimatedStyle(() => ({ opacity: 0.35 + wave.value * 0.55, transform: [{ translateY: -wave.value * 2 }] }));
+  const style = useAnimatedStyle(() =>
+    reduced
+      ? { opacity: STATIC_TYPING_OPACITIES[index] ?? 0.7 }
+      : { opacity: 0.35 + wave.value * 0.6, transform: [{ translateY: -wave.value * 2.5 }] },
+  );
   return <Animated.View style={[styles.typingDot, { backgroundColor: colors.textSecondary }, style]} />;
 }
 
@@ -228,24 +233,8 @@ export function TypingDots() {
   );
 }
 
-/** One phase word with a 2.2s linear breath beside the live mark, or beside the working Agent's emblem and name. */
+/** Plain muted phase word beside the live mark, or beside the working Agent's emblem and name (no opacity breath). */
 export function PhaseWord({ label, agent }: { label: string; agent?: { id: string; name: string } | null }) {
-  const reduced = useReducedMotion();
-  const glow = useSharedValue(1);
-  useEffect(() => {
-    if (reduced) {
-      cancelAnimation(glow);
-      glow.value = 1;
-      return;
-    }
-    glow.value = withRepeat(
-      withSequence(withTiming(0.55, { duration: 1100, easing: Easing.linear }), withTiming(1, { duration: 1100, easing: Easing.linear })),
-      -1,
-      false,
-    );
-    return () => cancelAnimation(glow);
-  }, [reduced, glow]);
-  const style = useAnimatedStyle(() => ({ opacity: glow.value }));
   if (agent) {
     return (
       <View
@@ -263,11 +252,11 @@ export function PhaseWord({ label, agent }: { label: string; agent?: { id: strin
           <Text variant="chat" tone="tertiary">
             {" · "}
           </Text>
-          <Animated.View style={[styles.shrink, style]}>
+          <View style={styles.shrink}>
             <Text variant="chat" tone="secondary" numberOfLines={1}>
               {label}
             </Text>
-          </Animated.View>
+          </View>
         </View>
       </View>
     );
@@ -281,11 +270,11 @@ export function PhaseWord({ label, agent }: { label: string; agent?: { id: strin
       accessibilityLiveRegion="polite"
     >
       <LiveMark />
-      <Animated.View style={[styles.shrink, style]}>
+      <View style={styles.shrink}>
         <Text variant="chat" tone="secondary" numberOfLines={1}>
           {label}
         </Text>
-      </Animated.View>
+      </View>
     </View>
   );
 }
@@ -331,7 +320,7 @@ const styles = StyleSheet.create({
   emblem: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
   ring: { position: "absolute", borderWidth: 1.25 },
   face: { borderWidth: CUTOUT, alignItems: "center", justifyContent: "center", overflow: "hidden" },
-  typing: { flexDirection: "row", alignItems: "center", gap: 3, height: 10 },
-  typingDot: { width: 5, height: 5, borderRadius: 2.5 },
+  typing: { flexDirection: "row", alignItems: "center", gap: 4, height: 12 },
+  typingDot: { width: 6, height: 6, borderRadius: 3 },
   name: { flexShrink: 0, maxWidth: "60%" },
 });

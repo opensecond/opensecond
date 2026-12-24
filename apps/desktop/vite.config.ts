@@ -205,9 +205,9 @@ export default defineConfig({
     assetsInlineLimit: (filePath) => (filePath.endsWith(".woff2") ? false : undefined),
     rollupOptions: {
       output: {
-        // Fewer tiny chunks and no hoisted imports of a lazy chunk's dependencies into the entry: both cost
-        // bundle size (every file is compressed on its own) and buy nothing when chunks load from disk.
-        experimentalMinChunkSize: 20_000,
+        // Fold tiny chunks for gzip efficiency without folding lazy dialogs and secondary views back into the entry
+        // chunk, and skip hoisting a lazy chunk's transitive imports into the entry.
+        experimentalMinChunkSize: 16_000,
         hoistTransitiveImports: false,
         manualChunks(id) {
           if (id.includes("node_modules/@phosphor-icons/") || id.includes("virtual:phosphor-path")) return "vendor-icons";

@@ -8,17 +8,30 @@ import { LiveGroupIcon } from "./agent/LiveGroupIcon.tsx";
 import type { LiveAgentLabel } from "./agent/liveAgents.ts";
 import { HelperChip, PhaseWord } from "./agent/ThreadMarks.tsx";
 import { TextPacer } from "./pacer.ts";
+import { WorkingGroupRow } from "./WorkingGroupRow.tsx";
 
 export interface LiveTurnViewProps {
   live: Live;
-  /** Whose turn it is: its emblem and name lead the phase word (`Research Analyst · Reading files`). */
+  /** Whose turn it is: its emblem and name lead the typing bubble. */
   agent?: LiveAgentLabel | null;
   onOpenLink: (href: string) => void;
   resolveTaskTitle?: (taskId: number) => string | undefined;
+  /** Opt-in raw streaming mode for terminal/code-inspection logs only; room chats buffer client-side. */
+  streamRaw?: boolean;
 }
 
-/** The working turn: one phase word, helper chips, an optional step trail, and the frame-paced reply stream. */
-export function LiveTurnView({ live, agent, onOpenLink, resolveTaskTitle }: LiveTurnViewProps) {
+/**
+ * Room-chat live turn renderer: delegates to the calm WhatsApp-style client-buffered `WorkingGroupRow` typing bubble
+ * by default. Raw char-by-char `TextPacer` streaming only runs when `streamRaw={true}` is explicitly requested.
+ */
+export function LiveTurnView({ live, agent, onOpenLink, resolveTaskTitle, streamRaw = false }: LiveTurnViewProps) {
+  if (!streamRaw) {
+    return <WorkingGroupRow turns={[{ live, agent: agent ?? { id: "main", name: "Assistant" } }]} />;
+  }
+  return <RawStreamTurnView live={live} agent={agent} onOpenLink={onOpenLink} resolveTaskTitle={resolveTaskTitle} />;
+}
+
+function RawStreamTurnView({ live, agent, onOpenLink, resolveTaskTitle }: Omit<LiveTurnViewProps, "streamRaw">) {
   const { reducedMotion } = useTheme();
   const [trailOpen, setTrailOpen] = useState(false);
   const pacerRef = useRef<TextPacer | null>(null);
@@ -56,7 +69,6 @@ export function LiveTurnView({ live, agent, onOpenLink, resolveTaskTitle }: Live
 
   return (
     <div data-testid="live-turn-spine" data-agent={agent?.id} className="flex w-full flex-col gap-3">
-      {/* One shimmering phase word beside the quiet live mark (or whose turn it is); no timer while working. */}
       <div className="flex items-center gap-2">
         <PhaseWord
           label={label}
@@ -88,7 +100,6 @@ export function LiveTurnView({ live, agent, onOpenLink, resolveTaskTitle }: Live
         )}
       </div>
 
-      {/* Helpers: hue disc + glyph identity, a plain status word. */}
       {subagents.length > 0 && (
         <div data-testid="live-turn-helpers" className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {subagents.map((sub) => {

@@ -45,6 +45,7 @@ vi.mock("react-native-reanimated", () => {
     useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
     useReducedMotion: () => state.reduced,
     useSharedValue: (v: number) => ({ value: v }),
+    withDelay: (_d: number, v: unknown) => v,
     withRepeat: (v: unknown) => v,
     withSequence: (...args: unknown[]) => args[0],
     withTiming: (v: number) => v,
@@ -66,6 +67,7 @@ vi.mock("react-native-svg", () => {
 
 vi.mock("@/theme", () => ({
   monoFont: "monospace",
+  MOTION: { ambientTyping: 1200 },
   useTheme: () => ({
     scheme: "dark" as const,
     colors: {
@@ -128,7 +130,6 @@ describe("Session LiveParts activity indicators", () => {
     expect(html).toContain('data-testid="live-bar-activity-loader"');
     expect(html).toContain("Reading files…");
     expect(html).toContain("src/ui/ActivityLoader.tsx");
-    expect(html).toContain("<svg");
     expect(html).not.toContain('data-native-spinner="true"');
   });
 
@@ -167,7 +168,6 @@ describe("Session LiveParts activity indicators", () => {
     );
 
     expect(html).toContain("Contrast Auditor");
-    expect(html).toContain("<svg");
     expect(html).not.toContain('data-native-spinner="true"');
   });
 });

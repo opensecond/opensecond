@@ -40,6 +40,7 @@ export {
   type TypeToken,
   type TypeVariant,
 } from "./tokens";
+export { EASE_IN, EASE_IN_OUT, EASE_OUT, MOTION, SPRING_PRESS, SPRING_SETTLE, SPRING_SHEET, makeUpwardSettle } from "./motion";
 export {
   CAST_COLORS,
   CAST_ROLES,

@@ -48,8 +48,23 @@ vi.mock("react-native", () => ({
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
 
+vi.mock("react-native-reanimated", () => {
+  function MockAnimatedView({ children, testID }: { children?: ReactNode; testID?: string }) {
+    return <div data-testid={testID}>{children}</div>;
+  }
+  return {
+    default: { View: MockAnimatedView },
+    View: MockAnimatedView,
+    FadeIn: { duration: () => undefined },
+    FadeOut: { duration: () => undefined },
+    LinearTransition: { duration: () => undefined },
+    useReducedMotion: () => false,
+  };
+});
+
 vi.mock("@/theme", () => ({
   monoFont: "monospace",
+  MOTION: { fast: 140, base: 180 },
   useTheme: () => ({
     scheme: "dark" as const,
     chatStyle: "open" as const,

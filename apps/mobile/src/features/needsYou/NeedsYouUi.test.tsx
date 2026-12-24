@@ -183,7 +183,12 @@ vi.mock("@/theme", () => ({
       sun: "#FFB84D",
       sunPressed: "#FFA92B",
       sunInk: "#1B1712",
+      sunFill: "#FFF6E4",
       sunLine: "rgba(224, 148, 30, 0.42)",
+      waitingInk: "#1B1712",
+      mintBg: "#E9F7F0",
+      mintLine: "rgba(31, 122, 77, 0.18)",
+      mintInk: "#17603C",
       glassShadow: "#3C280A",
       track: "rgba(40, 28, 12, 0.10)",
       cardRadius: 24,
@@ -194,6 +199,7 @@ vi.mock("@/theme", () => ({
 
 vi.mock("@/ui", () => ({
   ActionSheet: () => null,
+  AgentMentionChip: ({ name, testID }: { name: string; testID?: string }) => <span data-testid={testID}>@{name}</span>,
   Button: ({ label }: { label: string }) => <button type="button">{label}</button>,
   Chip: ({ label }: { label: string }) => <span data-chip={label}>{label}</span>,
   EmptyState: ({ title }: { title: string }) => <div data-empty={title}>{title}</div>,
@@ -415,9 +421,11 @@ describe("NeedsCard 4 typed gates, 3 risk tiers, horizontal Choose carousel & Pi
     expect(html).toContain("Copy");
     expect(html).toContain('aria-label="Edit draft in full task"');
     expect(html).toContain('data-testid="evidence-toggle-task:t41"');
-    // Nova is the lead: its face is the lead's, and the meta line names it and the project.
+    // Nova is the lead: its face is the lead's, and the unified header shows the @Nova mention chip and project context.
     expect(html).toContain('data-face="lead"');
-    expect(html).toContain("Nova · Launch");
+    expect(html).toContain('data-testid="needs-you-card-header"');
+    expect(html).toContain("@Nova");
+    expect(html).toContain("Launch");
   });
 
   it("renders horizontal Choose carousel with Recommended badge, Take Over handoff, and Verify audit gates in Deck mode", () => {

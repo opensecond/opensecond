@@ -46,12 +46,16 @@ vi.mock("react-native-keyboard-controller", () => ({
 
 vi.mock("react-native-reanimated", () => ({
   default: { View: ({ children }: { children?: ReactNode }) => <div>{children}</div> },
+  FadeIn: { duration: () => undefined },
   FadeInDown: { duration: () => undefined },
   useReducedMotion: () => true,
 }));
 
 vi.mock("@/log", () => ({ inBackground: vi.fn() }));
 vi.mock("@/theme", () => ({
+  MOTION: { instant: 90, fast: 140, base: 180, settle: 210, sheet: 260, ambientTyping: 1200, ambientBreathe: 2400, reducedFade: 120 },
+  EASE_OUT: undefined,
+  makeUpwardSettle: () => undefined,
   useTheme: () => ({
     colors: { surface: "#111111", border: "#222222", accent: "#3366FF" },
     spacing: { xs: 4, sm: 8, md: 12, lg: 16 },
@@ -82,7 +86,10 @@ vi.mock("./QuickReplies", () => ({
 vi.mock("./SwipeReplyRow", () => ({ SwipeReplyRow: ({ children }: { children?: ReactNode }) => <div>{children}</div> }));
 vi.mock("./warmChat", () => ({ useWarmChat: () => false }));
 vi.mock("./Welcome", () => ({ Welcome: () => <div data-testid="welcome" /> }));
-vi.mock("./WorkingGroup", () => ({ LiveTurns: () => <div data-testid="live-turns" /> }));
+vi.mock("./WorkingGroup", () => ({
+  LiveTurns: () => <div data-testid="live-turns" />,
+  TurnOutcomeRow: () => <div data-testid="turn-outcome" />,
+}));
 
 const { MessageList } = await import("./MessageList");
 

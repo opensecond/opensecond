@@ -11,12 +11,13 @@ import {
   type ScrollViewProps,
 } from "react-native";
 import { KeyboardChatScrollView, KeyboardEvents } from "react-native-keyboard-controller";
-import Animated, { FadeInDown, useReducedMotion } from "react-native-reanimated";
+import Animated, { useReducedMotion } from "react-native-reanimated";
 import type { AgentRow, ChatMsg, DelegationGroupBlock, Live, LiveActivityGroup, LiveStep, LiveSubagent, RoomRow, TaskStatus } from "@/api";
 import { inBackground } from "@/log";
+import type { TurnOutcome } from "@/state/live";
 import type { Pending } from "@/state/talk";
-import { useTheme } from "@/theme";
-import { ActionSheet, Button, Icon, Loading, Text, type SheetAction } from "@/ui";
+import { MOTION, makeUpwardSettle, useTheme } from "@/theme";
+import { ActionSheet, Button, Icon, Loading, Text, type MentionMeta, type SheetAction } from "@/ui";
 import { copyText } from "@/ui/markdownParse";
 import { USER_TURN_GAP, workedDurationMs } from "./agentSurfaces";
 import { AssistantBubble, Stamp, UserBubble } from "./Bubbles";
@@ -45,10 +46,10 @@ import { SwipeReplyRow } from "./SwipeReplyRow";
 import { useWarmChat } from "./warmChat";
 import { Welcome } from "./Welcome";
 import { MAIN_AGENT_ID } from "./liveAgents";
-import { LiveTurns } from "./WorkingGroup";
+import { LiveTurns, TurnOutcomeRow } from "./WorkingGroup";
 import { splitLiveTurns, type WorkingTurn } from "./workingTurns";
 
-type Item = Row | { kind: "pending"; key: "pending" } | { kind: "working"; key: "working" };
+type Item = Row | { kind: "pending"; key: "pending" } | { kind: "working"; key: "working" } | { kind: "outcome"; key: "outcome" };
 
 const NO_LANES: readonly Live[] = [];
 const NO_STEPS: readonly LiveStep[] = [];
@@ -125,6 +126,9 @@ export interface MessageListProps {
   waiting?: ReactNode;
   /** The handles that `@mention` the room's Agents: a reply to a message that names one says `replying to @you`. */
   mentionHandles?: readonly string[];
+  /** Rich metadata for rendering inline mention chips with avatars, tint, and presence. */
+  mentions?: readonly MentionMeta[];
+  onMentionPress?: (meta: MentionMeta) => void;
   /** Configured agents for per-message `authorAgentId` attribution and delegation rollup cards. */
   agents?: readonly AgentRow[];
   /** Current room metadata to distinguish multi-agent Channels from calm 1:1 DMs. */
@@ -133,6 +137,10 @@ export interface MessageListProps {
   onCancelDelegation?: (parentThreadId: number) => void | Promise<void>;
   /** Active delegation groups shown at the newest end of a Thread before their rollup message lands. */
   liveDelegations?: readonly DelegationGroupBlock[];
+  /** Stopped or failed turn outcome shown in-place with optional Retry / partial draft. */
+  lastOutcome?: TurnOutcome | null;
+  onRetryOutcome?: () => void;
+  onDismissOutcome?: () => void;
 }
 
 /**
@@ -404,11 +412,12 @@ export function MessageList(props: MessageListProps) {
   ]);
   const { items, ephemeralHeadCount } = useMemo<{ items: Item[]; ephemeralHeadCount: number }>(() => {
     const top: Item[] = [];
-    if (working || hasStreamText || lanes.length > 0 || (pending && !delivered && pending.note === null && !pending.failed))
-      top.push({ kind: "working", key: "working" });
+    const active = working || hasStreamText || lanes.length > 0 || (pending && !delivered && pending.note === null && !pending.failed);
+    if (active) top.push({ kind: "working", key: "working" });
+    else if (props.lastOutcome) top.push({ kind: "outcome", key: "outcome" });
     if (pending && !delivered) top.push({ kind: "pending", key: "pending" });
     return { items: [...top, ...[...rows].reverse()], ephemeralHeadCount: top.length };
-  }, [rows, pending, delivered, working, hasStreamText, lanes.length]);
+  }, [rows, pending, delivered, working, hasStreamText, lanes.length, props.lastOutcome]);
 
   // The list is there from the first frame, empty while the chat is on its way: react-native-screens applies the chat
   // screen's scroll-edge settings to the scroll view it finds when the screen attaches, and finds none if a loading
@@ -529,6 +538,10 @@ export function MessageList(props: MessageListProps) {
     switch (item.kind) {
       case "working":
         return <LiveTurns turns={liveSplit} onLink={onLink} />;
+      case "outcome":
+        return props.lastOutcome ? (
+          <TurnOutcomeRow outcome={props.lastOutcome} onRetry={props.onRetryOutcome} onDismiss={props.onDismissOutcome} />
+        ) : null;
       case "pending":
         return pending ? <PendingRow pending={pending} onRetry={props.onRetry} onLink={onLink} onQuote={jump} /> : null;
       case "events":
@@ -540,7 +553,6 @@ export function MessageList(props: MessageListProps) {
         );
       case "message": {
         const m = item.msg;
-        const animateEnter = !reduced && seenChat.room === room && seenChat.skipIds !== null && !seenChat.skipIds.has(m.id);
         const replyLine = replyingById.get(m.id) ?? null;
         const resolvedAuthor = m.mine
           ? null
@@ -566,6 +578,8 @@ export function MessageList(props: MessageListProps) {
             onQuote={jump}
             pinned={isMessagePinned(m, pinnedIds)}
             highlighted={highlightedId === m.id}
+            mentions={props.mentions}
+            onMentionPress={props.onMentionPress}
           />
         ) : (
           <AssistantBubble
@@ -595,6 +609,8 @@ export function MessageList(props: MessageListProps) {
             taskStatus={taskStatus}
             pinned={isMessagePinned(m, pinnedIds)}
             highlighted={highlightedId === m.id}
+            mentions={props.mentions}
+            onMentionPress={props.onMentionPress}
           />
         );
         // A generous 40pt after your turns (the list's own gap counts toward it); the warm frames keep one even rhythm.
@@ -612,7 +628,9 @@ export function MessageList(props: MessageListProps) {
             ) : null}
           </View>
         );
-        return <Animated.View entering={animateEnter ? FadeInDown.duration(200) : undefined}>{content}</Animated.View>;
+        const isEntering = seenChat.room === room && seenChat.skipIds !== null && !seenChat.skipIds.has(m.id);
+        const baseEnter = isEntering ? makeUpwardSettle(m.mine ? MOTION.base : MOTION.settle, reduced) : undefined;
+        return <Animated.View entering={baseEnter}>{content}</Animated.View>;
       }
     }
   };

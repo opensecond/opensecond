@@ -2,6 +2,7 @@ import "katex/dist/katex.min.css";
 import { type Token, type Tokens } from "marked";
 import { Fragment, useMemo, type ReactNode } from "react";
 import { cn } from "../utils/cn.ts";
+import { AgentMentionChip } from "./AgentMentionChip.tsx";
 import { CodeBlock } from "./CodeBlock.tsx";
 import { markdownLexer, renderMathToSafeHtml, type MathBlockToken, type MathInlineToken } from "./markdownMath.ts";
 
@@ -13,6 +14,10 @@ export interface MarkdownProps {
   resolveTaskTitle?: (taskId: number) => string | undefined;
   /** Names that `@name` turns into a mention chip (the Agents and people in the conversation). */
   mentions?: readonly string[];
+  /** Custom renderer for matched `@name` mentions (used by chat bubbles to bind cast role, presence, and quick popover). */
+  renderMention?: (name: string, raw: string, key: string) => ReactNode;
+  /** Bumps chip tint mix by +4% so inline chips remain crisp inside warm user-sent bubbles. */
+  onUserBubble?: boolean;
   className?: string;
 }
 
@@ -22,6 +27,8 @@ interface InlineRenderContext {
   taskRefs: boolean;
   resolveTaskTitle?: (taskId: number) => string | undefined;
   mentionMatcher?: RegExp | null;
+  renderMention?: (name: string, raw: string, key: string) => ReactNode;
+  onUserBubble: boolean;
 }
 
 const ALLOWED_URL_RE = /^(https?:\/\/|mailto:|opensecond:\/\/|\/|#)/i;
@@ -56,17 +63,21 @@ function renderTextWithTaskRefs(text: string, keyPrefix: string, ctx: InlineRend
       nodes.push(
         <Fragment key={`${keyPrefix}-t-${cursor}`}>{renderTaskRefs(text.slice(cursor, idx), `${keyPrefix}-${cursor}`, ctx)}</Fragment>,
       );
+    const mentionKey = `${keyPrefix}-mention-${idx}`;
+    const mentionName = match[1] ?? match[0].replace(/^@/, "");
     nodes.push(
-      <span
-        key={`${keyPrefix}-mention-${idx}`}
-        data-testid="mention-chip"
-        className={cn(
-          "inline-flex items-baseline rounded-[5px] px-1 py-[0.5px] text-[0.95em] font-medium",
-          ctx.inverted ? "bg-white/15 text-current" : "bg-[var(--eh-selected-bg)] text-[var(--eh-text)]",
-        )}
-      >
-        {match[0]}
-      </span>,
+      ctx.renderMention ? (
+        <Fragment key={mentionKey}>{ctx.renderMention(mentionName, match[0], mentionKey)}</Fragment>
+      ) : (
+        <AgentMentionChip
+          key={mentionKey}
+          name={mentionName}
+          role="lead"
+          size="inline"
+          onUserBubble={ctx.onUserBubble}
+          data-testid="mention-chip"
+        />
+      ),
     );
     cursor = idx + match[0].length;
   }
@@ -458,12 +469,30 @@ function renderBlocks(tokens: readonly Token[], keyPrefix: string, ctx: InlineRe
 }
 
 /** AST-rendered GFM Markdown with sanitized KaTeX math, native DOM text selection, and zero raw HTML injection. */
-export function Markdown({ source, onOpenLink, inverted = false, taskRefs = false, resolveTaskTitle, mentions, className }: MarkdownProps) {
+export function Markdown({
+  source,
+  onOpenLink,
+  inverted = false,
+  taskRefs = false,
+  resolveTaskTitle,
+  mentions,
+  renderMention,
+  onUserBubble = false,
+  className,
+}: MarkdownProps) {
   const tokens = useMemo(() => markdownLexer.lexer(source), [source]);
   const mentionKey = mentions?.join("\u0000") ?? "";
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the names, not the array's identity
   const matcher = useMemo(() => mentionMatcher(mentions), [mentionKey]);
-  const ctx: InlineRenderContext = { onOpenLink, inverted, taskRefs, resolveTaskTitle, mentionMatcher: matcher };
+  const ctx: InlineRenderContext = {
+    onOpenLink,
+    inverted,
+    taskRefs,
+    resolveTaskTitle,
+    mentionMatcher: matcher,
+    renderMention,
+    onUserBubble,
+  };
 
   return <div className={cn("select-text break-words text-body leading-[1.68]", className)}>{renderBlocks(tokens, "md", ctx)}</div>;
 }

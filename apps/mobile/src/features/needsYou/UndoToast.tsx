@@ -70,7 +70,8 @@ export function UndoToast() {
   if (!toast) return null;
   // A pinned bar already has the bottom inset in its height.
   const bottom = computeUndoToastBottom({ pinnedBarHeight: bar, safeAreaBottom: insets.bottom, spacingSm: spacing.sm });
-  const tone = toast.failed ? colors.danger : toast.warn ? colors.warning : colors.done;
+  const tone = toast.failed ? colors.danger : toast.warn ? colors.warning : warm.mintInk;
+  const isMint = !toast.failed && !toast.warn;
   const showDrain = !toast.sending && !toast.failed && toast.durationMs > 0;
   const barWidth = drain.interpolate({ inputRange: [0, 1], outputRange: ["0%", "100%"] });
 
@@ -86,8 +87,8 @@ export function UndoToast() {
           styles.toastOuter,
           {
             borderRadius: 22,
-            backgroundColor: colors.surfaceL2,
-            borderColor: toast.failed ? `${colors.danger}66` : colors.borderDefault,
+            backgroundColor: isMint ? warm.mintBg : colors.surfaceL2,
+            borderColor: toast.failed ? `${colors.danger}66` : isMint ? warm.mintLine : colors.borderDefault,
           },
         ]}
       >

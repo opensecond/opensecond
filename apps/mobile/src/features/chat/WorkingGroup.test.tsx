@@ -108,6 +108,9 @@ vi.mock("react-native-svg", () => {
 
 vi.mock("@/theme", () => ({
   monoFont: "monospace",
+  MOTION: { instant: 90, fast: 140, base: 180, settle: 210, sheet: 260, ambientTyping: 1200, ambientBreathe: 2400 },
+  EASE_OUT: undefined,
+  SPRING_PRESS: { damping: 24, stiffness: 420, mass: 0.7 },
   useTheme: () => ({
     scheme: "dark" as const,
     chatStyle: "open" as const,
@@ -203,36 +206,34 @@ const ops = turn("ops", "Release Ops", {
 const faceCount = (html: string) => (html.match(/data-testid="stacked-face-(?!overflow)/g) ?? []).length;
 
 describe("Mobile grouped working pill", () => {
-  it("shows one Agent working alone as a single face beside the typing pill", () => {
+  it("shows one Agent typing as a WhatsApp-style bubble beside its avatar", () => {
     const html = renderToStaticMarkup(<WorkingGroup turns={[turn("main", "Your assistant")]} />);
-    expect(html).toContain('data-testid="working-group-pill"');
+    expect(html).toContain('data-testid="working-group"');
     expect(faceCount(html)).toBe(1);
     expect(html).toContain('data-testid="typing-dots"');
-    expect(html).toContain("Your assistant");
-    expect(html).toContain("Thinking");
+    expect(html).toContain("Your assistant is typing…");
     expect(html).not.toMatch(/· \d/);
-    expect(html).toContain('aria-label="Your assistant working, show steps"');
     expect(html).not.toContain('data-testid="working-group-drawer"');
   });
 
-  it("merges two Agents into one pill with overlapping faces, no rings, and their steps counted", () => {
+  it("merges two Agents into one typing bubble with overlapping faces, no rings, and their steps counted", () => {
     const html = renderToStaticMarkup(<WorkingGroup turns={[analyst, ops]} />);
     expect(faceCount(html)).toBe(2);
-    expect(html).toContain("Research Analyst &amp; Release Ops");
+    expect(html).toContain("Research Analyst and Release Ops are typing…");
     expect(html).toContain("M-20 -35 C-7 -48");
     expect(html).toContain("M-34 -30a11 11");
     expect(html).toContain("· 3");
-    expect(html).toContain('aria-label="Research Analyst and Release Ops working, show steps"');
+    expect(html).toContain('aria-label="Research Analyst and Release Ops typing, show steps"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("agent-activity-ring");
   });
 
-  it("folds a fourth Agent into a +N face and names two and a count", () => {
+  it("folds a fourth Agent into a +N face with WhatsApp multi-agent typing copy", () => {
     const html = renderToStaticMarkup(<WorkingGroup turns={[analyst, ops, turn("scribe", "Scribe"), turn("critic", "Critic")]} />);
     expect(faceCount(html)).toBe(3);
     expect(html).toContain('data-testid="stacked-face-overflow"');
     expect(html).toContain("+1");
-    expect(html).toContain("Research Analyst, Release Ops +2");
+    expect(html).toContain("Research Analyst, Release Ops, and 2 others are typing…");
   });
 
   it("opens to each Agent's phase, notes, steps and helpers", () => {
@@ -245,20 +246,19 @@ describe("Mobile grouped working pill", () => {
     expect(html).toContain("Verifying build");
     expect(html).toContain("Comparing the launch notes");
     expect(html).toContain("Build Checker");
-    expect(html).toContain('aria-label="Research Analyst and Release Ops working, hide steps"');
+    expect(html).toContain('aria-label="Research Analyst and Release Ops typing, hide steps"');
   });
 
-  it("keeps a streaming reply in its own row while the others stay grouped under it", () => {
+  it("buffers text deltas inside the shared typing bubble until complete (no mid-word streaming)", () => {
     const writer = turn("writer", "Launch Writer", { text: "Here is the draft announcement." });
     const html = renderToStaticMarkup(<LiveTurns turns={splitLiveTurns([writer, analyst, ops])} onLink={vi.fn()} />);
-    expect((html.match(/data-testid="live-streaming-turn"/g) ?? []).length).toBe(1);
-    expect(html).toContain("Here is the draft announcement.");
-    expect(html).toContain("Research Analyst &amp; Release Ops");
-    expect(html.indexOf("live-streaming-turn")).toBeLessThan(html.indexOf("working-group-pill"));
-    expect(faceCount(html)).toBe(2);
+    expect(html).not.toContain("live-streaming-turn");
+    expect(html).not.toContain("Here is the draft announcement.");
+    expect(html).toContain("Launch Writer, Research Analyst, and 1 other are typing…");
+    expect(faceCount(html)).toBe(3);
   });
 
-  it("renders nothing when every Agent is streaming", () => {
+  it("renders nothing when no Agents are active", () => {
     expect(renderToStaticMarkup(<WorkingGroup turns={[]} />)).toBe("");
   });
 

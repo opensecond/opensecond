@@ -75,13 +75,55 @@
   --eh-card-pad: 14px;
   --eh-msg-gap: 8px;
   --eh-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Motion tokens (shared with mobile Reanimated constants in apps/mobile/src/theme/motion.ts) */
+  --motion-instant: 90ms;
+  --motion-fast: 140ms;
+  --motion-base: 180ms;
+  --motion-settle: 210ms;
+  --motion-sheet: 260ms;
+  --motion-ambient-typing: 1200ms;
+  --motion-ambient-breathe: 2400ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   /* Borderless tonal steps (soft surfaces, tiles, hover rows): a whisper of ink, so they read in every theme. */
   --eh-soft-1: color-mix(in srgb, var(--eh-text) 3.5%, transparent);
   --eh-soft-2: color-mix(in srgb, var(--eh-text) 8%, transparent);
+  /* Quiet thread status pill tokens */
+  --eh-pill-waiting-bg: #fff6e4;
+  --eh-pill-waiting-ink: #8a5200;
+  --eh-pill-waiting-dot: #ffb84d;
+  --eh-pill-blocked-bg: #fff1ee;
+  --eh-pill-blocked-ink: #8f2f24;
+  --eh-pill-blocked-dot: #c4382a;
+  --eh-pill-ci-bg: #f4efe6;
+  --eh-pill-ci-ink: #3f3a34;
+  --eh-pill-ci-dot: #645b50;
+  --eh-pill-merging-bg: #ecfbf3;
+  --eh-pill-merging-ink: #145e3e;
+  --eh-pill-merging-dot: #1f7a4d;
+  --eh-pill-running-bg: #edf7fe;
+  --eh-pill-running-ink: #15528a;
+  --eh-pill-running-dot: #2f7fcb;
   color-scheme: light dark;
 }
 
 :root[data-scheme="dark"] {
+  --eh-pill-waiting-bg: rgba(255, 184, 77, 0.12);
+  --eh-pill-waiting-ink: #ffd085;
+  --eh-pill-waiting-dot: #ffb84d;
+  --eh-pill-blocked-bg: rgba(245, 142, 126, 0.13);
+  --eh-pill-blocked-ink: #f8b4a8;
+  --eh-pill-blocked-dot: #f58e7e;
+  --eh-pill-ci-bg: #262420;
+  --eh-pill-ci-ink: #e5e0d8;
+  --eh-pill-ci-dot: #e5e0d8;
+  --eh-pill-merging-bg: rgba(127, 211, 163, 0.12);
+  --eh-pill-merging-ink: #9fe0bb;
+  --eh-pill-merging-dot: #7fd3a3;
+  --eh-pill-running-bg: rgba(124, 196, 248, 0.13);
+  --eh-pill-running-ink: #9dd4fc;
+  --eh-pill-running-dot: #7cc4f8;
   color-scheme: dark;
 }
 
@@ -230,71 +272,15 @@
 }
 
 /*
- * The cast (TeammateAvatar): it breathes and blinks; at work its eyes scan, waiting it leans in. Movement is transform
- * only, and the reduced-motion rules below (and data-still) hold every face still.
+ * The cast (TeammateAvatar): idle faces hold still so ambient chrome stays calm.
+ * Waiting leans gently as a static pose (no continuous breathe/blink/scan loops).
  */
-.eh-teammate .eh-tm-body {
-  transform-origin: 0 35px;
-  animation: eh-tm-breathe 3.6s ease-in-out infinite;
-}
-.eh-teammate .eh-tm-lid {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: eh-tm-blink 4.6s infinite;
-}
-.eh-teammate[data-state="working"] .eh-tm-gaze {
-  animation: eh-tm-scan 2.6s steps(1) infinite;
-}
 .eh-teammate[data-state="waiting"] .eh-tm-body {
-  animation: eh-tm-lean 3.2s ease-in-out infinite;
+  transform-origin: 0 35px;
+  transform: rotate(5deg);
 }
 .eh-teammate[data-still="true"] * {
   animation: none !important;
-}
-.eh-teammate[data-still="true"][data-state="waiting"] .eh-tm-body {
-  transform: rotate(5deg);
-}
-
-@keyframes eh-tm-breathe {
-  50% {
-    transform: scale(0.991, 1.018);
-  }
-}
-
-@keyframes eh-tm-blink {
-  0%,
-  93%,
-  100% {
-    transform: scaleY(1);
-  }
-  96.5% {
-    transform: scaleY(0.08);
-  }
-}
-
-@keyframes eh-tm-scan {
-  0% {
-    transform: translate(-5px, 6px);
-  }
-  28% {
-    transform: translate(4px, 7px);
-  }
-  52% {
-    transform: translate(0, 5px);
-  }
-  76% {
-    transform: translate(6px, 6px);
-  }
-}
-
-@keyframes eh-tm-lean {
-  0%,
-  100% {
-    transform: rotate(5deg);
-  }
-  50% {
-    transform: rotate(7deg) scale(0.992, 1.016);
-  }
 }
 
 @keyframes eh-skeleton-pulse {
@@ -336,163 +322,6 @@
   animation: eh-progress-indeterminate 1.4s var(--eh-ease) infinite;
 }
 
-/* Kinetic ActivityLoader animations (GPU-composited transforms/opacity + text luminance wave) */
-@keyframes eh-activity-halo {
-  0%,
-  100% {
-    opacity: 0.42;
-    transform: scale(0.84);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.14);
-  }
-}
-
-@keyframes eh-activity-orbit-cw {
-  0% {
-    transform: rotate(0deg);
-  }
-  100% {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes eh-activity-orbit-ccw {
-  0% {
-    transform: rotate(45deg);
-  }
-  100% {
-    transform: rotate(-315deg);
-  }
-}
-
-@keyframes eh-activity-breathe {
-  0%,
-  100% {
-    transform: scale(0.91);
-  }
-  50% {
-    transform: scale(1.05);
-  }
-}
-
-@keyframes eh-activity-facet-breathe {
-  0%,
-  100% {
-    opacity: 0.44;
-    transform: scale(0.84);
-  }
-  50% {
-    opacity: 0.74;
-    transform: scale(0.96);
-  }
-}
-
-@keyframes eh-activity-core {
-  0%,
-  100% {
-    opacity: 0.76;
-    transform: scale(0.86);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.12);
-  }
-}
-
-@keyframes eh-activity-shimmer {
-  0% {
-    background-position: 120% 0;
-  }
-  100% {
-    background-position: -120% 0;
-  }
-}
-
-.eh-activity-halo,
-.eh-activity-star-orbit,
-.eh-activity-star-breathe,
-.eh-activity-facet-orbit,
-.eh-activity-facet-breathe,
-.eh-activity-core,
-.eh-activity-facet-static {
-  transform-box: view-box;
-  transform-origin: 12px 12px;
-}
-
-.eh-activity-halo {
-  animation: eh-activity-halo 2.2s ease-in-out infinite;
-}
-
-.eh-activity-star-orbit {
-  animation: eh-activity-orbit-cw 14s linear infinite;
-}
-
-.eh-activity-star-breathe {
-  animation: eh-activity-breathe 2.2s ease-in-out infinite;
-}
-
-.eh-activity-facet-orbit {
-  animation: eh-activity-orbit-ccw 10s linear infinite;
-}
-
-.eh-activity-facet-breathe {
-  animation: eh-activity-facet-breathe 2.6s ease-in-out infinite;
-}
-
-.eh-activity-core {
-  animation: eh-activity-core 2.2s ease-in-out infinite;
-}
-
-.eh-activity-facet-static {
-  transform: rotate(45deg) scale(0.86);
-  opacity: 0.56;
-}
-
-.eh-activity-shimmer {
-  color: var(--eh-text-muted);
-  background-image: linear-gradient(
-    105deg,
-    var(--eh-text-muted) 0%,
-    var(--eh-text-muted) 35%,
-    var(--eh-text) 50%,
-    var(--eh-text-muted) 65%,
-    var(--eh-text-muted) 100%
-  );
-  background-size: 240% 100%;
-  background-position: 120% 0;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: eh-activity-shimmer 2.1s cubic-bezier(0.37, 0, 0.63, 1) infinite;
-  will-change: background-position;
-}
-
-:root[data-scheme="light"] .eh-activity-shimmer,
-[data-scheme="light"] .eh-activity-shimmer {
-  background-image: linear-gradient(
-    105deg,
-    var(--eh-text-muted) 0%,
-    var(--eh-text-muted) 34%,
-    color-mix(in srgb, var(--eh-text-muted) 42%, var(--eh-bg)) 46%,
-    var(--eh-text) 52%,
-    var(--eh-text-muted) 66%,
-    var(--eh-text-muted) 100%
-  );
-}
-
-[data-scheme="dark"] .eh-activity-shimmer {
-  background-image: linear-gradient(
-    105deg,
-    var(--eh-text-muted) 0%,
-    var(--eh-text-muted) 35%,
-    var(--eh-text) 50%,
-    var(--eh-text-muted) 65%,
-    var(--eh-text-muted) 100%
-  );
-}
-
 /* Respect both OS reduced motion and in-app reduced-motion override */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -500,12 +329,6 @@
   *::after {
     transition-duration: 0.01ms !important;
     animation: none !important;
-  }
-
-  .eh-activity-shimmer {
-    background-image: none !important;
-    -webkit-text-fill-color: currentColor !important;
-    color: var(--eh-text-muted) !important;
   }
 }
 
@@ -518,12 +341,6 @@
 
 :root[data-reduced-motion="true"] .eh-teammate[data-state="waiting"] .eh-tm-body {
   transform: rotate(5deg);
-}
-
-:root[data-reduced-motion="true"] .eh-activity-shimmer {
-  background-image: none !important;
-  -webkit-text-fill-color: currentColor !important;
-  color: var(--eh-text-muted) !important;
 }
 
 /* Chat framing styles (open canvas vs contained bubbles) and radius coupling */
@@ -597,44 +414,17 @@
 }
 
 /*
- * Agent surfaces. While a turn runs the thread shows one phase word with a 2.2s linear shimmer
- * beside a quiet dotted live mark (a 2s opacity wave, never a timer). Ask Home suggestions rise
- * in with a 0.45s ease and a 0.06s stagger; helper chips enter from x -8, y 4 at 92% scale. The theme sets
- * data-reduced-motion from the system setting too, so one selector stills them all.
+ * Agent surfaces. While a turn runs the thread shows a plain muted phase word beside a quiet
+ * dotted live mark (no shimmer, no timer). Ask Home suggestions rise in with a 0.45s ease;
+ * helper chips enter from x -8, y 4 at 92% scale.
  */
-@keyframes eh-phase-shimmer {
-  from {
-    background-position: 120% center;
-  }
-  to {
-    background-position: -20% center;
-  }
-}
-
-.eh-phase-shimmer {
-  background-image: linear-gradient(
-    90deg,
-    var(--eh-text-faint) 0%,
-    var(--eh-text-faint) 40%,
-    var(--eh-text) 50%,
-    var(--eh-text-faint) 60%,
-    var(--eh-text-faint) 100%
-  );
-  background-size: 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  color: transparent;
-  animation: eh-phase-shimmer 2.2s linear infinite;
-}
-
 @keyframes eh-live-wave {
   0%,
   100% {
-    opacity: 0.22;
+    opacity: 0.35;
   }
-  35% {
-    opacity: 0.92;
+  50% {
+    opacity: 0.85;
   }
 }
 
@@ -644,26 +434,91 @@
 
 .eh-live-mark[data-working="true"] circle {
   fill: var(--eh-text);
-  animation: eh-live-wave 2s ease-in-out infinite;
+  animation: eh-live-wave var(--motion-ambient-breathe) ease-in-out infinite;
 }
 
-/* An Agent at work: a thin neutral ring that breathes around its emblem. Reduced motion leaves it still and visible. */
+/* An Agent at work: opacity-only 2.4s breathing ring (no scale jitter). Reduced motion leaves it still. */
 @keyframes eh-agent-breathe {
   0%,
   100% {
-    opacity: 0.35;
-    transform: scale(1);
+    opacity: 0.45;
   }
   50% {
     opacity: 0.9;
-    transform: scale(1.08);
   }
 }
 
 .eh-agent-ring {
   border: 1.5px solid var(--eh-text-muted);
   opacity: 0.6;
-  animation: eh-agent-breathe 2.4s ease-in-out infinite;
+  animation: eh-agent-breathe var(--motion-ambient-breathe) ease-in-out infinite;
+}
+
+@keyframes eh-mention-chip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes eh-typeahead-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes eh-mention-presence-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.eh-mention-chip {
+  background-color: var(--chip-bg);
+  border-color: var(--chip-border);
+  color: var(--chip-ink);
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
+}
+
+.eh-mention-chip:hover {
+  background-color: var(--chip-bg-hover);
+  border-color: var(--chip-border-hover);
+  transform: translateY(-1px);
+  box-shadow: var(--eh-shadow-xs);
+}
+
+.eh-mention-chip:active {
+  transform: scale(0.97);
+  transition-duration: var(--motion-instant);
+}
+
+.eh-mention-chip-enter {
+  animation: eh-mention-chip-in var(--motion-fast) var(--ease-out) both;
+}
+
+.eh-typeahead-enter {
+  animation: eh-typeahead-in var(--motion-fast) var(--ease-out) both;
+}
+
+.eh-mention-presence-busy {
+  animation: eh-mention-presence-pulse var(--motion-ambient-breathe) ease-in-out infinite;
 }
 
 /* Agents working: three quiet typing dots in a wave, and one status dot that breathes. Both hold still under reduced motion. */
@@ -676,44 +531,194 @@
   }
   30% {
     opacity: 0.95;
-    transform: translateY(-2px);
+    transform: translateY(-2.5px);
   }
 }
 
 .eh-typing-dot {
-  animation: eh-typing-wave 1.2s ease-in-out infinite;
+  animation: eh-typing-wave var(--motion-ambient-typing) ease-in-out infinite;
 }
 
 .eh-typing-dot:nth-child(2) {
-  animation-delay: 0.15s;
+  animation-delay: 140ms;
 }
 
 .eh-typing-dot:nth-child(3) {
-  animation-delay: 0.3s;
+  animation-delay: 280ms;
 }
 
 @keyframes eh-working-dot {
   0%,
   100% {
-    opacity: 0.45;
+    opacity: 0.5;
   }
   50% {
     opacity: 1;
   }
 }
 
-.eh-working-dot {
-  animation: eh-working-dot 2.4s ease-in-out infinite;
+.eh-working-dot,
+.eh-breathe-dot {
+  animation: eh-working-dot var(--motion-ambient-breathe) ease-in-out infinite;
 }
 
+@keyframes eh-merging-pulse {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.eh-merging-dot {
+  animation: eh-merging-pulse 1600ms ease-in-out infinite;
+}
+
+.eh-merging-dot:nth-child(2) {
+  animation-delay: 280ms;
+}
+
+@keyframes eh-msg-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.eh-msg-settle {
+  animation: eh-msg-rise var(--motion-settle) var(--ease-out) both;
+}
+
+.eh-msg-send {
+  animation: eh-msg-rise var(--motion-base) var(--ease-out) both;
+}
+
+@keyframes eh-fade-only {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eh-mention-chip:hover,
+  .eh-mention-chip:active {
+    transform: none;
+  }
+
+  .eh-mention-presence-busy {
+    animation: none !important;
+    opacity: 1 !important;
+  }
+
+  .eh-typing-dot:nth-child(1) {
+    opacity: 0.4 !important;
+  }
+
+  .eh-typing-dot:nth-child(2) {
+    opacity: 0.7 !important;
+  }
+
+  .eh-typing-dot:nth-child(3) {
+    opacity: 1 !important;
+  }
+
+  .eh-msg-settle,
+  .eh-msg-send {
+    animation: eh-fade-only 120ms linear both !important;
+  }
+}
+
+:root[data-reduced-motion="true"] .eh-mention-chip:hover,
+:root[data-reduced-motion="true"] .eh-mention-chip:active {
+  transform: none;
+}
+
+:root[data-reduced-motion="true"] .eh-mention-presence-busy,
 :root[data-reduced-motion="true"] .eh-typing-dot,
 :root[data-reduced-motion="true"] .eh-working-dot,
+:root[data-reduced-motion="true"] .eh-breathe-dot,
+:root[data-reduced-motion="true"] .eh-merging-dot,
 :root[data-reduced-motion="true"] .eh-agent-ring {
-  animation: none;
+  animation: none !important;
 }
 
-:root[data-reduced-motion="true"] .eh-typing-dot {
-  opacity: 0.6;
+:root[data-reduced-motion="true"] .eh-mention-presence-busy {
+  opacity: 1;
+}
+
+:root[data-reduced-motion="true"] .eh-typing-dot:nth-child(1) {
+  opacity: 0.4;
+}
+
+:root[data-reduced-motion="true"] .eh-typing-dot:nth-child(2) {
+  opacity: 0.7;
+}
+
+:root[data-reduced-motion="true"] .eh-typing-dot:nth-child(3) {
+  opacity: 1;
+}
+
+:root[data-reduced-motion="true"] .eh-msg-settle,
+:root[data-reduced-motion="true"] .eh-msg-send {
+  animation: eh-fade-only 120ms linear both !important;
+}
+
+.eh-tray-grid {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--motion-base) var(--ease-out),
+    opacity var(--motion-base) var(--ease-out);
+}
+
+.eh-tray-grid[data-open="false"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.eh-island-panel {
+  animation: eh-island-expand var(--motion-sheet) var(--ease-in-out) both;
+}
+
+@keyframes eh-island-expand {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.eh-island-collapse {
+  animation: eh-island-collapse var(--motion-fast) var(--ease-in) both;
+}
+
+@keyframes eh-island-collapse {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+}
+
+:root[data-reduced-motion="true"] .eh-island-panel,
+:root[data-reduced-motion="true"] .eh-island-collapse {
+  animation: eh-fade-only 120ms linear both !important;
 }
 
 @keyframes eh-rise-in {
@@ -744,12 +749,6 @@
 
 .eh-chip-in {
   animation: eh-chip-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-:root[data-reduced-motion="true"] .eh-phase-shimmer {
-  -webkit-text-fill-color: currentColor;
-  color: var(--eh-text-muted);
-  background-image: none;
 }
 
 /*

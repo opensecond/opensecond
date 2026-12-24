@@ -1,13 +1,16 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AccountPickerBlock, Approval, ApprovalDecision } from "@/api/types.ts";
 import { useToast } from "@/design-system/index.ts";
+import { UNDO_WINDOW_MS, UndoStrip } from "@/features/needsYou/UndoStrip.tsx";
 import { usePhase3Client } from "@/features/phase3Data.ts";
+import { castRoleFor } from "@/features/shell/castRole.ts";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { approvalNeedsFullReview, roomApprovals, roomQuestions, type RoomQuestion } from "./agentSurfaces.ts";
 import { NeedsYouCard, QuestionCard, ResolvedRow } from "./HumanLoopCards.tsx";
 
 type Resolution = { key: string; outcome: "approved" | "rejected" | "answered"; label: string };
+type PendingUndo = { key: string; label: string; remainingSec: number; commit: () => void };
 
 export interface RoomAsksProps {
   roomId: number;
@@ -16,14 +19,13 @@ export interface RoomAsksProps {
 }
 
 function approvalContext(approval: Approval): string | null {
-  const who = approval.agentName ?? approval.agent;
   const parts = [approval.target, approval.text?.replace(/\s+/g, " ").trim()].filter((p): p is string => Boolean(p));
-  return parts.length > 0 ? `${who} · ${parts.join(" · ")}` : who;
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 /**
  * Human-in-the-loop asks for this room, one at a time above the composer: a pending approval first
- * ("Needs you"), then a task question with choices. Answered asks collapse to a resolved row.
+ * ("Needs you"), then a task question with choices. Tier 1/2 approvals show a 5s mint Undo strip before committing.
  */
 export function RoomAsks({ roomId, onPrefill }: RoomAsksProps) {
   const store = useWorkspaceStoreApi();
@@ -45,6 +47,17 @@ export function RoomAsks({ roomId, onPrefill }: RoomAsksProps) {
   const [done, setDone] = useState<Record<string, true>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [resolved, setResolved] = useState<Resolution | null>(null);
+  const [pendingUndo, setPendingUndo] = useState<PendingUndo | null>(null);
+  const undoTimerRef = useRef<{ timeout: number; interval: number } | null>(null);
+
+  const clearUndoTimers = useCallback(() => {
+    if (!undoTimerRef.current) return;
+    window.clearTimeout(undoTimerRef.current.timeout);
+    window.clearInterval(undoTimerRef.current.interval);
+    undoTimerRef.current = null;
+  }, []);
+
+  useEffect(() => () => clearUndoTimers(), [clearUndoTimers]);
 
   const mainRoomId = useMemo(() => (rooms && rooms.length > 0 ? (listSidebarRooms(rooms, agents).mainRoom?.id ?? 1) : 1), [rooms, agents]);
   const pendingApprovals = useMemo(
@@ -56,30 +69,73 @@ export function RoomAsks({ roomId, onPrefill }: RoomAsksProps) {
     [working, rooms, roomId, mainRoomId, done],
   );
 
-  const settle = (key: string, outcome: Resolution["outcome"], label: string) => {
+  const settle = useCallback((key: string, outcome: Resolution["outcome"], label: string) => {
     setDone((prev) => ({ ...prev, [key]: true }));
     setResolved({ key, outcome, label });
-  };
+  }, []);
 
-  const decide = async (approval: Approval, decision: ApprovalDecision) => {
-    const key = `a${approval.id}`;
-    setBusyKey(key);
-    try {
-      if (client) {
-        await client.decideApproval(approval.id, decision, approval.payloadHash);
-        await store.getState().refreshRoomState();
+  const decide = useCallback(
+    async (approval: Approval, decision: ApprovalDecision) => {
+      const key = `a${approval.id}`;
+      setBusyKey(key);
+      try {
+        if (client) {
+          await client.decideApproval(approval.id, decision, approval.payloadHash);
+          await store.getState().refreshRoomState();
+        }
+        settle(key, decision === "approve" ? "approved" : "rejected", `${decision === "approve" ? "Approved" : "Rejected"} · just now`);
+      } catch (err) {
+        setDone((prev) => {
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+        pushToast({
+          tone: "danger",
+          title: "Could not record the decision",
+          description: err instanceof Error ? err.message : "Request failed",
+        });
+      } finally {
+        setBusyKey(null);
       }
-      settle(key, decision === "approve" ? "approved" : "rejected", `${decision === "approve" ? "Approved" : "Rejected"} · just now`);
-    } catch (err) {
-      pushToast({
-        tone: "danger",
-        title: "Could not record the decision",
-        description: err instanceof Error ? err.message : "Request failed",
-      });
-    } finally {
-      setBusyKey(null);
-    }
-  };
+    },
+    [client, pushToast, settle, store],
+  );
+
+  const queueApproveWithUndo = useCallback(
+    (approval: Approval) => {
+      const key = `a${approval.id}`;
+      clearUndoTimers();
+      setDone((prev) => ({ ...prev, [key]: true }));
+      const startedAt = Date.now();
+      const summary = approval.summary || approval.target || "action";
+      const commit = () => {
+        clearUndoTimers();
+        setPendingUndo(null);
+        decide(approval, "approve").catch(() => undefined);
+      };
+      setPendingUndo({ key, label: `Approved · ${summary}`, remainingSec: UNDO_WINDOW_MS / 1000, commit });
+      const interval = window.setInterval(() => {
+        const left = Math.max(0, (UNDO_WINDOW_MS - (Date.now() - startedAt)) / 1000);
+        setPendingUndo((cur) => (cur && cur.key === key ? { ...cur, remainingSec: left } : cur));
+      }, 250);
+      const timeout = window.setTimeout(commit, UNDO_WINDOW_MS);
+      undoTimerRef.current = { timeout, interval };
+    },
+    [clearUndoTimers, decide],
+  );
+
+  const cancelUndo = useCallback(() => {
+    if (!pendingUndo) return;
+    const { key } = pendingUndo;
+    clearUndoTimers();
+    setPendingUndo(null);
+    setDone((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, [clearUndoTimers, pendingUndo]);
 
   const answer = async (q: RoomQuestion, choice: string) => {
     const key = `q${q.id}`;
@@ -101,20 +157,38 @@ export function RoomAsks({ roomId, onPrefill }: RoomAsksProps) {
   const question = approval ? undefined : questions[0];
   // One ask at a time: while the latest reply asks inline (which account to use), the room's other asks wait behind it.
   if (asksInline) return null;
-  if (!approval && !question && !resolved) return null;
+  if (!approval && !question && !resolved && !pendingUndo) return null;
 
   return (
     <div data-testid="room-asks" className="flex shrink-0 flex-col gap-2 px-4 pb-2">
-      {resolved && <ResolvedRow outcome={resolved.outcome} label={resolved.label} />}
+      {pendingUndo ? (
+        <UndoStrip
+          label={pendingUndo.label}
+          remainingSec={pendingUndo.remainingSec}
+          onUndo={cancelUndo}
+          testId="hitl-resolved"
+          outcome="approved"
+          className="mx-auto w-full max-w-column"
+        />
+      ) : (
+        resolved && <ResolvedRow outcome={resolved.outcome} label={resolved.label} />
+      )}
       {approval && (
         <NeedsYouCard
           key={approval.id}
           headline={approval.summary || approval.target || "Approve this action"}
           context={approvalContext(approval)}
+          agentName={approval.agentName ?? approval.agent}
+          agentRole={castRoleFor({ id: approval.agent, name: approval.agentName })}
+          askedAt={approval.createdAt}
           needsFullReview={approvalNeedsFullReview(approval)}
           busy={busyKey === `a${approval.id}`}
           onApprove={() => {
-            decide(approval, "approve").catch(() => undefined);
+            if (approvalNeedsFullReview(approval)) {
+              store.getState().navigate({ kind: "approval", approvalId: approval.id });
+              return;
+            }
+            queueApproveWithUndo(approval);
           }}
           onReject={() => {
             decide(approval, "reject").catch(() => undefined);

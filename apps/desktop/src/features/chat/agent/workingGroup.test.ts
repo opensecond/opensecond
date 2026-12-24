@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentInitials } from "./liveAgents.ts";
-import { liveDetails, splitLiveTurns, stackFaces, workingNames } from "./workingGroup.ts";
+import { liveDetails, splitLiveTurns, stackFaces, toolHintFor, typingCaption, workingNames } from "./workingGroup.ts";
 
 describe("agentInitials", () => {
   it("takes two initials from a multi-word name and one from a single word", () => {
@@ -27,16 +27,25 @@ describe("grouped working row helpers", () => {
     expect(stackFaces(["a", "b", "c", "d", "e"])).toEqual({ shown: ["a", "b", "c"], more: 2 });
   });
 
-  it("moves an Agent out of the group once its reply starts streaming", () => {
-    const a = { id: "analyst", name: "Research Analyst" };
-    const b = { id: "release-ops", name: "Release Ops" };
+  it("keeps attributed turns buffered in the typing group even after text deltas arrive", () => {
+    const a = { id: "analyst", name: "Maya" };
+    const b = { id: "release-ops", name: "Designer" };
     const { streaming, working } = splitLiveTurns([
       { live: { turn: 1, doing: null, text: "Three risks" }, agent: a },
       { live: { turn: 2, doing: null, text: "  " }, agent: b },
       { live: { turn: 3, doing: null, text: "" }, agent: null },
     ]);
-    expect(streaming.map((t) => t.agent?.id ?? null)).toEqual(["analyst", null]);
-    expect(working.map((t) => t.agent.id)).toEqual(["release-ops"]);
+    expect(streaming.map((t) => t.agent?.id ?? null)).toEqual([null]);
+    expect(working.map((t) => t.agent.id)).toEqual(["analyst", "release-ops"]);
+  });
+
+  it("formats WhatsApp-style typing captions and plain tool hints", () => {
+    expect(typingCaption(["Maya"])).toBe("Maya is typing…");
+    expect(typingCaption(["Maya", "Designer"])).toBe("Maya and Designer are typing…");
+    expect(typingCaption(["Maya", "Designer", "Coder"])).toBe("Maya, Designer, and 1 other are typing…");
+    expect(typingCaption(["Maya", "Designer", "Coder", "Guard"])).toBe("Maya, Designer, and 2 others are typing…");
+    expect(toolHintFor({ doing: "Checking calendar", text: "" })).toBe("checking calendar…");
+    expect(toolHintFor({ doing: "Thinking", text: "" })).toBeNull();
   });
 
   it("counts activity groups first, else steps, and never thinking steps", () => {

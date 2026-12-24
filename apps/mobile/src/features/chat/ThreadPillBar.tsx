@@ -1,8 +1,10 @@
 import { useEffect } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import Animated, { LinearTransition, useReducedMotion } from "react-native-reanimated";
+import Svg, { Circle } from "react-native-svg";
 import { CircularProgressRing } from "@/features/tasks/CircularProgressRing";
-import { ringState } from "@/features/tasks/threadState";
-import { useTheme } from "@/theme";
+import { resolveThreadPhase, ringState, type ThreadPhase } from "@/features/tasks/threadState";
+import { MOTION, useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
 import type { ThreadPillSummary } from "./threadSecondScreen";
 
@@ -15,9 +17,28 @@ export interface ThreadPillBarProps {
   onHeightChange?: (height: number) => void;
 }
 
+function phasePalette(phase: ThreadPhase, dark: boolean) {
+  if (phase.kind === "waiting") {
+    return { bg: dark ? "rgba(255,184,77,0.12)" : "#FFF6E4", ink: dark ? "#FFD085" : "#8A5200", dot: "#FFB84D" };
+  }
+  if (phase.kind === "blocked") {
+    return { bg: dark ? "rgba(245,142,126,0.13)" : "#FFF1EE", ink: dark ? "#F8B4A8" : "#8F2F24", dot: dark ? "#F58E7E" : "#C4382A" };
+  }
+  if (phase.kind === "ci") {
+    return { bg: dark ? "#262420" : "#F4EFE6", ink: dark ? "#E5E0D8" : "#3F3A34", dot: dark ? "#E5E0D8" : "#645B50" };
+  }
+  if (phase.kind === "merging") {
+    return { bg: dark ? "rgba(127,211,163,0.12)" : "#ECFBF3", ink: dark ? "#9FE0BB" : "#145E3E", dot: dark ? "#7FD3A3" : "#1F7A4D" };
+  }
+  if (phase.kind === "running") {
+    return { bg: dark ? "rgba(124,196,248,0.13)" : "#EDF7FE", ink: dark ? "#9DD4FC" : "#15528A", dot: dark ? "#7CC4F8" : "#2F7FCB" };
+  }
+  return null;
+}
+
 /**
  * Compact floating pill strip under the header inside a Thread second-screen:
- * status badge, inline Assignee chip, optional budget pill (only when capped),
+ * quiet phase pill, inline Assignee chip, optional budget pill (only when capped),
  * Plan ring pill, Outputs & Details pill, and Live Screen pill when active.
  */
 export function ThreadPillBar({
@@ -28,22 +49,25 @@ export function ThreadPillBar({
   onOpenAssignee,
   onHeightChange,
 }: ThreadPillBarProps) {
-  const { colors, radius, spacing } = useTheme();
+  const { colors, radius, spacing, scheme } = useTheme();
+  const reduced = useReducedMotion();
 
   useEffect(() => {
     return () => onHeightChange?.(0);
   }, [onHeightChange]);
 
+  const phase = resolveThreadPhase({
+    state: summary.state,
+    statusLabel: summary.label,
+    progressFraction: summary.planTotal > 0 ? summary.planDone / summary.planTotal : undefined,
+  });
+  const tone = phasePalette(phase, scheme === "dark");
   const statusColor =
-    summary.state === "waiting"
-      ? colors.statusWarning
-      : summary.state === "running"
-        ? colors.working
-        : summary.state === "done"
-          ? colors.done
-          : summary.state === "failed"
-            ? colors.danger
-            : colors.textTertiary;
+    tone?.dot ?? (summary.state === "done" ? colors.done : summary.state === "failed" ? colors.danger : colors.textTertiary);
+  const pillLabel = tone ? phase.label : summary.label;
+  const r = 4.5;
+  const circ = 2 * Math.PI * r;
+  const progress = phase.progress ?? 0.5;
 
   const pillBase = [
     styles.pill,
@@ -67,17 +91,40 @@ export function ThreadPillBar({
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={[styles.scroll, { paddingHorizontal: spacing.md, gap: spacing.xs + 2 }]}
       >
-        <View
+        <Animated.View
           testID="thread-status-pill"
           accessible
-          accessibilityLabel={`Status: ${summary.label}`}
-          style={[...pillBase, summary.state === "waiting" && { borderColor: colors.statusWarning }]}
+          accessibilityLabel={`Status: ${pillLabel}`}
+          layout={reduced ? undefined : LinearTransition.duration(MOTION.base)}
+          style={[...pillBase, tone && { backgroundColor: tone.bg, borderColor: "transparent", height: 26 }]}
         >
-          <View style={[styles.dot, { backgroundColor: statusColor }]} />
-          <Text variant="caption" weight="600" style={{ color: summary.state === "waiting" ? colors.needsYou : colors.text }}>
-            {summary.label}
+          {phase.kind === "ci" ? (
+            <Svg width={12} height={12} viewBox="0 0 12 12">
+              <Circle cx={6} cy={6} r={r} fill="none" stroke={statusColor} strokeOpacity={0.25} strokeWidth={1.6} />
+              <Circle
+                cx={6}
+                cy={6}
+                r={r}
+                fill="none"
+                stroke={statusColor}
+                strokeWidth={1.6}
+                strokeLinecap="round"
+                strokeDasharray={`${circ.toFixed(2)} ${circ.toFixed(2)}`}
+                strokeDashoffset={(circ * (1 - progress)).toFixed(2)}
+              />
+            </Svg>
+          ) : phase.kind === "merging" ? (
+            <View style={styles.mergingDots}>
+              <View style={[styles.smallDot, { backgroundColor: statusColor }]} />
+              <View style={[styles.smallDot, { backgroundColor: statusColor, opacity: 0.6 }]} />
+            </View>
+          ) : (
+            <View style={[styles.dot, { backgroundColor: statusColor }]} />
+          )}
+          <Text variant="caption" weight="600" style={{ color: tone?.ink ?? colors.text }}>
+            {pillLabel}
           </Text>
-        </View>
+        </Animated.View>
 
         {onOpenAssignee ? (
           <Pressable
@@ -170,6 +217,16 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
+  },
+  mergingDots: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+  },
+  smallDot: {
+    width: 4.5,
+    height: 4.5,
+    borderRadius: 2.25,
   },
   tabular: {
     fontVariant: ["tabular-nums"],

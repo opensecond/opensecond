@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Pressable, StyleSheet, TextInput, View } from "react-native";
+import Animated, { FadeIn, FadeOut, LinearTransition, useReducedMotion } from "react-native-reanimated";
 import type { QueuedMessage } from "@/api";
-import { useTheme } from "@/theme";
+import { MOTION, useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
 
 export interface QueuedTrayProps {
@@ -30,6 +31,7 @@ export function editChanges(item: QueuedMessage, draft: string): boolean {
  */
 export function QueuedTray({ items, onRunNow, onCancel, onEdit, busy = false }: QueuedTrayProps) {
   const { colors, radius, spacing } = useTheme();
+  const reduced = useReducedMotion();
   const [editing, setEditing] = useState<{ id: number; draft: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +54,12 @@ export function QueuedTray({ items, onRunNow, onCancel, onEdit, busy = false }: 
   };
 
   return (
-    <View style={{ gap: spacing.xs }}>
+    <Animated.View
+      layout={reduced ? undefined : LinearTransition.duration(MOTION.base)}
+      entering={reduced ? undefined : FadeIn.duration(MOTION.fast)}
+      exiting={reduced ? undefined : FadeOut.duration(MOTION.fast)}
+      style={{ gap: spacing.xs }}
+    >
       {items.map((item) => {
         const snippet = item.text.trim() === "" ? "Attachment" : item.text;
         const isEditing = editing?.id === item.id;
@@ -173,7 +180,7 @@ export function QueuedTray({ items, onRunNow, onCancel, onEdit, busy = false }: 
           </View>
         );
       })}
-    </View>
+    </Animated.View>
   );
 }
 

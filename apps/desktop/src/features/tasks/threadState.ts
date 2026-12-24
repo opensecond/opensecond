@@ -3,6 +3,56 @@ import type { Issue, PlanStep, TaskArtifact, TaskMoment } from "@/api/types.ts";
 /** The one state a Task Thread shows, everywhere on its page. */
 export type ThreadState = "running" | "waiting" | "ready" | "done" | "failed";
 
+/** Quiet pill phases shared across Desktop ThreadsListView and Mobile ThreadPillBar. */
+export type ThreadPhaseKind = "running" | "waiting" | "ci" | "merging" | "blocked" | "ready" | "done";
+
+export interface ThreadPhase {
+  kind: ThreadPhaseKind;
+  label: string;
+  /** Optional progress fraction (0..1) for `In CI · 5/7`. */
+  progress?: number;
+}
+
+/**
+ * Classifies a thread into one quiet phase pill:
+ * Waiting for you, Blocked, In CI · X/Y, Merging…, Running, Ready, or Done.
+ */
+export function resolveThreadPhase(input: {
+  group?: "waiting" | "working" | "idle" | "resolved";
+  state?: ThreadState;
+  subtitle?: string | null;
+  statusLabel?: string | null;
+  progressFraction?: number | null;
+}): ThreadPhase {
+  const text = [input.statusLabel, input.subtitle].filter(Boolean).join(" ").trim();
+  if (input.group === "resolved" || input.state === "done") {
+    return { kind: "done", label: "Done" };
+  }
+  if (input.group === "waiting" || input.state === "waiting") {
+    return { kind: "waiting", label: "Waiting for you" };
+  }
+  if (input.state === "failed" || /\b(blocked|blocker|failed|failing|error|crashed)\b/i.test(text)) {
+    return { kind: "blocked", label: "Blocked" };
+  }
+  if (/\bmerg(e|ing)\b/i.test(text)) {
+    return { kind: "merging", label: "Merging…" };
+  }
+  if (/\bci\b|\bchecks?\b/i.test(text)) {
+    const m = /(\d+)\s*\/\s*(\d+)/.exec(text);
+    if (m) {
+      const done = Number(m[1]);
+      const total = Number(m[2]);
+      const progress = total > 0 ? Math.max(0, Math.min(1, done / total)) : undefined;
+      return { kind: "ci", label: `In CI · ${done}/${total}`, progress };
+    }
+    return { kind: "ci", label: "In CI", progress: input.progressFraction ?? undefined };
+  }
+  if (input.group === "working" || input.state === "running") {
+    return { kind: "running", label: "Running" };
+  }
+  return { kind: "ready", label: input.statusLabel?.trim() || "Idle" };
+}
+
 export interface ThreadStatus {
   state: ThreadState;
   /** The badge's words. */

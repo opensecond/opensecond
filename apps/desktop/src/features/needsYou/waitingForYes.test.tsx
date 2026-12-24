@@ -98,9 +98,23 @@ describe("Waiting for your yes as calm cards", () => {
     expect(within(compare).getByRole("radio", { name: /Northstar Build/ })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("waiting-lead-peek")).toBeInTheDocument();
 
-    // Picking the other quote changes the yes.
+    // Picking the other quote changes the yes; 1-tap shows a 5s mint Undo strip before committing.
     fireEvent.click(within(compare).getByRole("radio", { name: /Maple Ridge/ }));
     fireEvent.click(within(compare).getByRole("button", { name: "Yes, go with Maple Ridge" }));
+    expect(await screen.findByTestId("needs-you-undo-strip")).toHaveTextContent("Approved · Maple Ridge");
+    expect(calls.some((c) => c.path === "/api/settings")).toBe(false);
+
+    // Undo cancels without committing.
+    fireEvent.click(screen.getByTestId("needs-you-undo"));
+    expect(screen.queryByTestId("needs-you-undo-strip")).not.toBeInTheDocument();
+    expect(calls.some((c) => c.path === "/api/settings")).toBe(false);
+
+    // Confirm again and let the 5s undo window elapse to commit.
+    fireEvent.click(within(screen.getByTestId("waiting-card-compare")).getByRole("button", { name: "Yes, go with Maple Ridge" }));
+    expect(await screen.findByTestId("needs-you-undo-strip")).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(5_100);
+    });
     await waitFor(() =>
       expect(
         calls.some((c) => c.path === "/api/settings" && (c.body as { taskDecide?: number; choice?: string }).choice === "Maple Ridge"),
@@ -108,7 +122,7 @@ describe("Waiting for your yes as calm cards", () => {
     );
     expect(await screen.findByTestId("waiting-heading", {}, { timeout: 4000 })).toHaveTextContent("Two quick answers");
 
-    // The fare pays only after a full hold.
+    // The fare pays only after a full hold (Tier 3 skips Undo).
     const hold = screen.getByTestId("waiting-hold-pay");
     expect(hold).toHaveTextContent("Hold to pay $248");
     fireEvent.click(hold);
@@ -123,8 +137,13 @@ describe("Waiting for your yes as calm cards", () => {
       ),
     );
 
-    // The note to Maya goes out on one yes.
+    // The note to Maya shows the 5s mint Undo strip and sends after 5s.
     fireEvent.click(await screen.findByTestId("waiting-send"));
+    expect(await screen.findByTestId("needs-you-undo-strip")).toBeInTheDocument();
+    expect(calls.some((c) => c.path === "/api/approvals/9503/decision")).toBe(false);
+    act(() => {
+      vi.advanceTimersByTime(5_100);
+    });
     await waitFor(() => expect(calls.some((c) => c.path === "/api/approvals/9503/decision")).toBe(true));
   });
 

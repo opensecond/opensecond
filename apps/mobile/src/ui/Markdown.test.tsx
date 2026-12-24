@@ -17,7 +17,10 @@ vi.mock("@/log", () => ({
 
 vi.mock("@/theme", () => ({
   monoFont: "monospace",
+  MOTION: { instant: 90, fast: 140, base: 180, settle: 210, sheet: 260, ambientTyping: 1200, ambientBreathe: 2400 },
+  SPRING_PRESS: { damping: 24, stiffness: 420, mass: 0.7 },
   useTheme: () => ({
+    scheme: "light",
     colors: {
       text: "#111111",
       textSecondary: "#666666",
@@ -37,6 +40,21 @@ vi.mock("@/theme", () => ({
       caption: { fontSize: 12, lineHeight: 16, fontWeight: "400" },
     },
   }),
+}));
+
+vi.mock("react-native-reanimated", () => ({
+  default: {
+    View: ({ children, testID }: { children?: ReactNode; testID?: string }) => <div data-testid={testID}>{children}</div>,
+  },
+  Easing: { bezier: () => undefined, inOut: () => undefined, sin: undefined },
+  cancelAnimation: () => undefined,
+  useAnimatedStyle: () => ({}),
+  useReducedMotion: () => true,
+  useSharedValue: (v: number) => ({ value: v }),
+  withRepeat: () => 0,
+  withSequence: () => 0,
+  withSpring: (v: number) => v,
+  withTiming: (v: number) => v,
 }));
 
 vi.mock("react-native", () => ({
@@ -77,7 +95,26 @@ vi.mock("react-native-svg", () => {
   const Text = ({ children, ...props }: { children?: ReactNode } & Record<string, string | number | undefined>) => (
     <text {...props}>{children}</text>
   );
-  return { default: Svg, Svg, Line, Path, Text };
+  const passthrough = (tag: string) => {
+    function MockSvgEl({ children, ...props }: { children?: ReactNode } & Record<string, unknown>) {
+      return React.createElement(tag, props, children);
+    }
+    return MockSvgEl;
+  };
+  return {
+    default: Svg,
+    Svg,
+    Line,
+    Path,
+    Text,
+    Circle: passthrough("circle"),
+    Defs: passthrough("defs"),
+    Ellipse: passthrough("ellipse"),
+    G: passthrough("g"),
+    LinearGradient: passthrough("linearGradient"),
+    RadialGradient: passthrough("radialGradient"),
+    Stop: passthrough("stop"),
+  };
 });
 
 describe("Mobile Markdown LaTeX component rendering", () => {

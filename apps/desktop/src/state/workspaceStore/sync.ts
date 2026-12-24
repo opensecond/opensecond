@@ -367,7 +367,7 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
               break;
             }
             case "turn_end":
-              ls.endTurn(room, evt.payload.turn, evt.payload.agentId);
+              ls.endTurn(room, evt.payload.turn, evt.payload.agentId, evt.payload.reason);
               get()
                 .refreshRoomState(room)
                 .catch(() => undefined);

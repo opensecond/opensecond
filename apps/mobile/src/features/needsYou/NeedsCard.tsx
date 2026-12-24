@@ -9,7 +9,6 @@ import { amountText, decisionFailure, fileLine, kindName, shortHash } from "@/fe
 import { ServerImage } from "@/features/files/ServerImage";
 import { copyDraftFor } from "@/features/tasks/copyDraft";
 import { DeadlineChip } from "@/features/tasks/DeadlineChip";
-import { parseInstant, relative } from "@/format/time";
 import { inBackground } from "@/log";
 import { openTask, resolveThreadRoom } from "@/navigation/openTask";
 import { actionsStore, api, prefsStore } from "@/services";
@@ -17,6 +16,7 @@ import { queryKeys } from "@/state/query";
 import { minTap, monoFont, useTheme } from "@/theme";
 import { ActionSheet, Button, Chip, Icon, TeammateAvatar, Text, type SheetAction } from "@/ui";
 import { HoldToConfirmButton } from "./HoldToConfirmButton";
+import { NeedsYouHeader } from "./NeedsYouHeader";
 import {
   answerLabel,
   askText,
@@ -28,7 +28,7 @@ import {
   type TaskNeedsItem,
 } from "./model";
 import type { ResolvedDecisionEntry } from "./store";
-import { askerOf, cardMeta, holdHint, holdingNote } from "./waiting";
+import { askerOf, holdHint, holdingNote } from "./waiting";
 import { PEEK_FACE, PEEK_RISE, PillButton, TextAction } from "./WaitingParts";
 
 /** The front card's corner and the radius of the boxes inside a card (the detail box, a draft, the evidence). */
@@ -104,7 +104,6 @@ export function NeedsCard({
   const isDeck = layout === "deck";
   const gateInfo = gateMeta(item.gate);
   const isTier3 = item.tier === 3;
-  const asked = parseInstant(item.askedAt);
   const evidence = evidenceDetails(item);
   const consequence = consequencePreview(item, selectedChoice, agentName);
 
@@ -228,8 +227,8 @@ export function NeedsCard({
       : [];
 
   const asker = askerOf(item, agentName);
-  const meta = cardMeta(item, asker.name, showProject);
   const showGateChip = item.gate !== "approve";
+  const headerContext = [showProject ? item.projectName : null, item.stale ? "may be outdated" : null].filter(Boolean).join(" · ") || null;
 
   const headerSection = (
     <Pressable
@@ -240,16 +239,17 @@ export function NeedsCard({
       accessibilityHint="Opens full details"
       style={({ pressed }) => [{ gap: isDeck ? 7 : spacing.xs + 2, opacity: pressed ? 0.9 : 1 }]}
     >
-      <View style={[styles.metaRow, { gap: spacing.sm }]}>
-        <Text numberOfLines={1} style={[styles.meta, styles.flex, { color: colors.textTertiary }]}>
-          {meta}
-        </Text>
-        {item.kind === "task" && item.decideBy ? (
-          <DeadlineChip day={item.decideBy} hard={item.row.hardBy === true} decide tier={tierDeadline} />
-        ) : asked ? (
-          <Text style={[styles.meta, styles.tnums, { color: colors.textTertiary }]}>{relative(asked)}</Text>
-        ) : null}
-      </View>
+      <NeedsYouHeader
+        agentName={asker.name}
+        role={asker.role}
+        context={headerContext}
+        askedAt={item.askedAt}
+        trailing={
+          item.kind === "task" && item.decideBy ? (
+            <DeadlineChip day={item.decideBy} hard={item.row.hardBy === true} decide tier={tierDeadline} />
+          ) : undefined
+        }
+      />
 
       {item.blocking || showGateChip ? (
         <View style={[styles.metaChips, { gap: spacing.xs }]}>

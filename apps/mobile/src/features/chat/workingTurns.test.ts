@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { LiveStep } from "@/api";
-import { groupLabel, groupNames, groupSpoken, groupStepCount, splitLiveTurns, stackedFaces, turnStepCount } from "./workingTurns";
+import {
+  groupLabel,
+  groupNames,
+  groupSpoken,
+  groupStepCount,
+  splitLiveTurns,
+  stackedFaces,
+  toolHintFor,
+  turnStepCount,
+  typingCaption,
+} from "./workingTurns";
 
 const step = (id: string, label: string, status: LiveStep["status"] = "done"): LiveStep => ({ id, kind: "tool", label, status });
 const turn = (name: string, doing: string | null = null, steps: LiveStep[] = []) => ({
@@ -12,10 +22,19 @@ const turn = (name: string, doing: string | null = null, steps: LiveStep[] = [])
 });
 
 describe("the grouped working pill", () => {
-  it("keeps streaming turns apart from those still working before a word", () => {
+  it("keeps all turns buffered in waiting until complete (no mid-word streaming)", () => {
     const { streaming, waiting } = splitLiveTurns([{ text: "Here is" }, { text: "" }, { text: "   " }, { text: "Done." }]);
-    expect(streaming.map((t) => t.text)).toEqual(["Here is", "Done."]);
-    expect(waiting).toHaveLength(2);
+    expect(streaming).toEqual([]);
+    expect(waiting).toHaveLength(4);
+  });
+
+  it("formats WhatsApp-style typing captions and plain tool hints", () => {
+    expect(typingCaption(["Maya"])).toBe("Maya is typing…");
+    expect(typingCaption(["Maya", "Designer"])).toBe("Maya and Designer are typing…");
+    expect(typingCaption(["Maya", "Designer", "Coder"])).toBe("Maya, Designer, and 1 other are typing…");
+    expect(typingCaption(["Maya", "Designer", "Coder", "Guard"])).toBe("Maya, Designer, and 2 others are typing…");
+    expect(toolHintFor(turn("Maya", "Checking calendar"))).toBe("checking calendar…");
+    expect(toolHintFor(turn("Maya", "Thinking"))).toBeNull();
   });
 
   it("stacks up to three faces and folds the rest into +N", () => {
@@ -47,9 +66,9 @@ describe("the grouped working pill", () => {
     expect(groupStepCount([a, b])).toBe(3);
   });
 
-  it("tells a screen reader who works and what a tap does", () => {
-    expect(groupSpoken(["Research Analyst", "Release Ops"], false)).toBe("Research Analyst and Release Ops working, show steps");
-    expect(groupSpoken(["Your assistant"], true)).toBe("Your assistant working, hide steps");
-    expect(groupSpoken(["A", "B", "C"], false)).toBe("A, B +1 working, show steps");
+  it("tells a screen reader who is typing and what a tap does", () => {
+    expect(groupSpoken(["Research Analyst", "Release Ops"], false)).toBe("Research Analyst and Release Ops typing, show steps");
+    expect(groupSpoken(["Your assistant"], true)).toBe("Your assistant typing, hide steps");
+    expect(groupSpoken(["A", "B", "C"], false)).toBe("A, B +1 typing, show steps");
   });
 });

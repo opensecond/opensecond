@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Icon, cn } from "@/design-system/index.ts";
+import { Icon, cn, type TeammateRole } from "@/design-system/index.ts";
+import { HoldToConfirmButton } from "@/features/needsYou/HoldToConfirmButton.tsx";
+import { NeedsYouHeader } from "@/features/needsYou/NeedsYouHeader.tsx";
 import { isTypingTarget } from "./agentSurfaces.ts";
 
 const CARD_SHELL =
@@ -23,8 +25,13 @@ function ownsShortcut(e: KeyboardEvent, card: HTMLElement | null): boolean {
 export interface NeedsYouCardProps {
   headline: string;
   context?: string | null;
+  agentName?: string;
+  agentRole?: TeammateRole;
+  askedAt?: string | null;
   /** Money, credentials and secrets: Approve opens the full review instead, and Enter does nothing. */
   needsFullReview?: boolean;
+  /** Irreversible Tier 3 confirmation: swaps Approve for a 1.2s sun hold button. */
+  isTier3?: boolean;
   busy?: boolean;
   onApprove: () => void;
   onReject: () => void;
@@ -35,15 +42,19 @@ export interface NeedsYouCardProps {
 export function NeedsYouCard({
   headline,
   context,
+  agentName,
+  agentRole = "lead",
+  askedAt,
   needsFullReview = false,
+  isTier3 = false,
   busy = false,
   onApprove,
   onReject,
   onReview,
 }: NeedsYouCardProps) {
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const handlers = useRef({ onApprove, onReject, needsFullReview, busy });
-  handlers.current = { onApprove, onReject, needsFullReview, busy };
+  const handlers = useRef({ onApprove, onReject, needsFullReview: needsFullReview || isTier3, busy });
+  handlers.current = { onApprove, onReject, needsFullReview: needsFullReview || isTier3, busy };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -63,12 +74,16 @@ export function NeedsYouCard({
 
   return (
     <div ref={cardRef} data-testid="needs-you-card" role="group" aria-label="Needs you" className={cn(CARD_SHELL, "px-[18px] py-[14px]")}>
-      <div className="flex items-center gap-1.5 text-micro font-semibold tracking-[0.05em] text-[var(--eh-text-faint)] uppercase">
-        <span aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-[var(--eh-text)]" />
-        Needs you
-      </div>
+      {agentName || askedAt ? (
+        <NeedsYouHeader agentName={agentName ?? "Ember"} role={agentRole} context={context} askedAt={askedAt} className="mb-1.5" />
+      ) : (
+        <div className="flex items-center gap-1.5 text-micro font-semibold tracking-[0.05em] text-[var(--eh-text-faint)] uppercase">
+          <span aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-[var(--eh-sun)]" />
+          Needs you
+        </div>
+      )}
       <div className="mt-1.5 text-chat font-medium text-[var(--eh-text)]">{headline}</div>
-      {context && <div className="mt-0.5 line-clamp-2 text-body text-[var(--eh-text-muted)]">{context}</div>}
+      {!(agentName || askedAt) && context && <div className="mt-0.5 line-clamp-2 text-body text-[var(--eh-text-muted)]">{context}</div>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <span className="mr-auto text-caption text-[var(--eh-text-faint)]">or reply to change anything</span>
         <button
@@ -80,13 +95,15 @@ export function NeedsYouCard({
         >
           Reject <kbd className={KBD}>Esc</kbd>
         </button>
-        {needsFullReview ? (
+        {isTier3 ? (
+          <HoldToConfirmButton tone="sun" label="Hold to approve" loading={busy} onConfirm={onApprove} />
+        ) : needsFullReview ? (
           <button
             type="button"
             data-testid="needs-you-review"
             disabled={busy}
             onClick={onReview}
-            className="inline-flex h-[var(--eh-control-h-md)] items-center gap-2 rounded-[var(--eh-radius-md)] bg-[var(--eh-cta)] px-3.5 text-list font-semibold text-[var(--eh-cta-fg)] transition-colors duration-150 hover:bg-[var(--eh-cta-hover)] disabled:opacity-50"
+            className="inline-flex h-[var(--eh-control-h-md)] items-center gap-2 rounded-[var(--eh-radius-md)] bg-[var(--eh-sun)] px-3.5 text-list font-semibold text-[var(--eh-sun-ink)] transition-colors duration-150 hover:bg-[var(--eh-sun-hover)] disabled:opacity-50"
           >
             Review
             <Icon name="arrow-right" className="h-3.5 w-3.5" />
@@ -97,7 +114,7 @@ export function NeedsYouCard({
             data-testid="needs-you-approve"
             disabled={busy}
             onClick={onApprove}
-            className="inline-flex h-[var(--eh-control-h-md)] items-center gap-2 rounded-[var(--eh-radius-md)] bg-[var(--eh-cta)] px-3.5 text-list font-semibold text-[var(--eh-cta-fg)] transition-colors duration-150 hover:bg-[var(--eh-cta-hover)] disabled:opacity-50"
+            className="inline-flex h-[var(--eh-control-h-md)] items-center gap-2 rounded-[var(--eh-radius-md)] bg-[var(--eh-sun)] px-3.5 text-list font-semibold text-[var(--eh-sun-ink)] transition-colors duration-150 hover:bg-[var(--eh-sun-hover)] disabled:opacity-50"
           >
             Approve <kbd className={KBD}>↵</kbd>
           </button>

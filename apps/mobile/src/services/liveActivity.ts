@@ -90,7 +90,13 @@ const TEXT_LIMIT = 160;
 /** Work that hasn't moved for as long as iOS keeps an activity going isn't live: it starts none. */
 const FRESH_MS = 8 * 60 * 60 * 1000;
 /** A turn in a room with no task gets an activity once it has run this long: most are over before you leave the app. */
-const LONG_TURN_MS = 20 * 1000;
+export const LONG_TURN_MS = 20 * 1000;
+
+/** Compact Lock Screen / Dynamic Island copy for a waiting decision or choice. */
+export function waitingActivityCopy(agentName: string, hasChoices: boolean): string {
+  const who = short(agentName) || "Assistant";
+  return hasChoices ? `${who} needs a choice · 1 tap` : `${who} needs your yes · 1 tap`;
+}
 
 const MAIN_ROOM = 1;
 /** The start token's place among the tokens, which are otherwise by activity. */
@@ -137,8 +143,9 @@ function statusOf(issue: Issue): LiveActivityStatus | null {
 /** The line under the title: what you are asked, what blocks the work, or the step it is on. */
 function stepOf(issue: Issue, status: LiveActivityStatus): string | null {
   const current = issue.plan?.current?.title;
+  const waitingFallback = (issue.decision?.options?.length ?? 0) > 0 ? waitingActivityCopy(issue.agent ?? "Assistant", true) : null;
   const line = {
-    waiting: issue.action ?? issue.decision?.question,
+    waiting: issue.action ?? issue.decision?.question ?? waitingFallback,
     blocked: issue.plan?.blocker ?? issue.live?.waitingOn ?? current,
     working: current ?? issue.live?.doing,
     done: null,

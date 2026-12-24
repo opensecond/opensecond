@@ -2,6 +2,10 @@ import type { LiveActivityGroup, LiveStep, LiveSubagent } from "@/api";
 import { phaseWord } from "./agentSurfaces";
 import { resolveActivityGroups, visibleTrailSteps } from "./liveSteps";
 
+export const TYPING_DEBOUNCE_MS = 150;
+export const TOOL_HINT_DELAY_MS = 3_000;
+export const LONG_TURN_MS = 20_000;
+
 /** How many Agents' faces the working pill stacks before it folds the rest into a `+N` disc. */
 export const MAX_STACKED_FACES = 3;
 
@@ -19,22 +23,33 @@ export interface WorkingTurn {
   thinkingHeading: string | null;
   startedAt: string | null;
   turnId: number | null;
-  /** The reply streamed so far. */
+  /** The reply buffered so far (not rendered char-by-char in room chats). */
   text: string;
 }
 
-/** The turns already streaming reply prose (each keeps its own row), and those still working before a word (one pill). */
+/**
+ * Splits a Channel's live turns for Phase 1 WhatsApp-style client-buffered delivery:
+ * every turn stays in `waiting` (the typing bubble) until its full message lands, eliminating
+ * char-by-char reflow in room chats.
+ */
 export function splitLiveTurns<T extends { text: string }>(turns: readonly T[]): { streaming: T[]; waiting: T[] } {
-  const streaming: T[] = [];
-  const waiting: T[] = [];
-  for (const turn of turns) (turn.text.trim() !== "" ? streaming : waiting).push(turn);
-  return { streaming, waiting };
+  return { streaming: [], waiting: [...turns] };
 }
 
 /** The faces a stack shows, and how many more the `+N` disc stands for. */
 export function stackedFaces<T>(items: readonly T[], max = MAX_STACKED_FACES): { shown: T[]; overflow: number } {
   if (items.length <= max) return { shown: [...items], overflow: 0 };
   return { shown: items.slice(0, max), overflow: items.length - max };
+}
+
+/** WhatsApp-style typing caption: `"Maya is typing…"`, `"Maya and Designer are typing…"`, `"Maya, Designer, and 2 others are typing…"`. */
+export function typingCaption(names: readonly string[]): string {
+  const clean = names.map((n) => n.trim()).filter(Boolean);
+  if (clean.length === 0) return "Typing…";
+  if (clean.length === 1) return `${clean[0]} is typing…`;
+  if (clean.length === 2) return `${clean[0]} and ${clean[1]} are typing…`;
+  const rest = clean.length - 2;
+  return `${clean[0]}, ${clean[1]}, and ${rest} ${rest === 1 ? "other" : "others"} are typing…`;
 }
 
 /** Who is working, said short: `A`, `A & B`, or `A, B +1`. */
@@ -47,6 +62,14 @@ export function groupNames(names: readonly string[]): string {
 /** What a turn's own row says it is doing. */
 export function turnPhase(turn: Pick<WorkingTurn, "doing" | "thinkingHeading" | "steps" | "groups">): string {
   return phaseWord(turn.doing, turn.thinkingHeading, turn.steps, turn.groups);
+}
+
+/** Plain muted tool hint line shown after >3s, or null for generic `"Thinking"`/`"Working"`. */
+export function toolHintFor(turn: Pick<WorkingTurn, "doing" | "thinkingHeading" | "steps" | "groups">): string | null {
+  const word = turnPhase(turn);
+  if (!word || word.toLowerCase() === "thinking" || word.toLowerCase() === "working") return null;
+  const clean = word.trim().replace(/(?:…|\.\.\.)$/, "");
+  return clean ? `${clean.charAt(0).toLowerCase()}${clean.slice(1)}…` : null;
 }
 
 /** The pill's words: one Agent says what it does (`Your assistant · Thinking`); several say who (`A & B`). */
@@ -72,5 +95,5 @@ export function groupStepCount(turns: readonly Pick<WorkingTurn, "steps" | "grou
 /** What a screen reader says for the pill. */
 export function groupSpoken(names: readonly string[], expanded: boolean): string {
   const who = names.length <= 1 ? (names[0] ?? "Your assistant") : names.length === 2 ? `${names[0]} and ${names[1]}` : groupNames(names);
-  return `${who} working, ${expanded ? "hide steps" : "show steps"}`;
+  return `${who} typing, ${expanded ? "hide steps" : "show steps"}`;
 }

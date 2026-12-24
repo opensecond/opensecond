@@ -6,6 +6,8 @@ import { monoFont, useTheme, type TypeVariant } from "@/theme";
 import { formatInlineMathText } from "./latexAst";
 import { parseBlocks, parseInline, isRightToLeft, type Block, type Span } from "./markdownParse";
 import { InlineMath, MathBlock } from "./MathView";
+import { AgentMentionChip, type MentionMeta } from "./AgentMentionChip";
+import { castRoleFor } from "./cast";
 import { Text } from "./Text";
 
 export interface MarkdownProps {
@@ -19,6 +21,12 @@ export interface MarkdownProps {
   breaks?: boolean;
   /** A task key (`taskKey(123)`) is a link to its task. */
   taskRefs?: boolean;
+  /** Rich mention metadata (cast role, presence, DM target) keyed by handle/name. */
+  mentions?: readonly MentionMeta[];
+  /** Called when a user taps an inline rendered mention chip. */
+  onMentionPress?: (meta: MentionMeta) => void;
+  /** Bumps mention chip tint mix by +4% so chips stay crisp on warm user-sent bubbles. */
+  onUserBubble?: boolean;
   /** A tapped link; the system opens it by default. */
   onLink?: (url: string) => void;
   /** A picture on its own line (![alt](url)); left out when not given. */
@@ -34,6 +42,9 @@ export const Markdown = memo(function Markdown({
   split = false,
   breaks = false,
   taskRefs = false,
+  mentions,
+  onMentionPress,
+  onUserBubble = false,
   onLink = (url) => inBackground(Linking.openURL(url), "Markdown: openURL"),
   image,
   selectable = false,
@@ -47,6 +58,9 @@ export const Markdown = memo(function Markdown({
     <Inline
       text={s}
       taskRefs={taskRefs}
+      mentions={mentions}
+      onMentionPress={onMentionPress}
+      onUserBubble={onUserBubble}
       color={ink}
       linkColor={linkColor}
       variant={variant}
@@ -185,6 +199,9 @@ function Table({ rows, inline }: { rows: string[][]; inline: (text: string, styl
 export interface InlineProps {
   text: string;
   taskRefs: boolean;
+  mentions?: readonly MentionMeta[];
+  onMentionPress?: (meta: MentionMeta) => void;
+  onUserBubble?: boolean;
   color: string;
   linkColor: string;
   variant: TypeVariant;
@@ -193,10 +210,34 @@ export interface InlineProps {
   style?: TextStyle;
 }
 
-export function Inline({ text, taskRefs, color, linkColor, variant, onLink, selectable, style }: InlineProps) {
+export function Inline({
+  text,
+  taskRefs,
+  mentions,
+  onMentionPress,
+  onUserBubble = false,
+  color,
+  linkColor,
+  variant,
+  onLink,
+  selectable,
+  style,
+}: InlineProps) {
   const theme = useTheme();
   const spans = useMemo(() => parseInline(text, { taskRefs }), [text, taskRefs]);
   const hasDisplayMath = spans.some((s) => s.math && s.display);
+  const renderSpan = (span: Span, i: number) => (
+    <SpanText
+      key={i}
+      span={span}
+      codeFill={theme.colors.surfaceRaised}
+      linkColor={linkColor}
+      onLink={onLink}
+      mentions={mentions}
+      onMentionPress={onMentionPress}
+      onUserBubble={onUserBubble}
+    />
+  );
   if (hasDisplayMath) {
     const parts: ReactNode[] = [];
     let inlineBuf: Span[] = [];
@@ -208,9 +249,7 @@ export function Inline({ text, taskRefs, color, linkColor, variant, onLink, sele
       if (buf.every((s) => !s.math && s.text.trim() === "")) return;
       parts.push(
         <Text key={`in-${partIdx}`} variant={variant} selectable={selectable} style={[{ color }, style]}>
-          {buf.map((span, i) => (
-            <SpanText key={i} span={span} codeFill={theme.colors.surfaceRaised} linkColor={linkColor} onLink={onLink} />
-          ))}
+          {buf.map(renderSpan)}
         </Text>,
       );
       partIdx += 1;
@@ -231,11 +270,21 @@ export function Inline({ text, taskRefs, color, linkColor, variant, onLink, sele
 
   return (
     <Text variant={variant} selectable={selectable} style={[{ color }, style]}>
-      {spans.map((span, i) => (
-        <SpanText key={i} span={span} codeFill={theme.colors.surfaceRaised} linkColor={linkColor} onLink={onLink} />
-      ))}
+      {spans.map(renderSpan)}
     </Text>
   );
+}
+
+function resolveMentionMeta(raw: string, mentions: readonly MentionMeta[] | undefined): MentionMeta {
+  const handle = raw.trim().replace(/^@/, "");
+  const lower = handle.toLowerCase();
+  const match = mentions?.find((m) => m.handle.toLowerCase() === lower || m.name.toLowerCase() === lower);
+  if (match) return match;
+  return {
+    handle,
+    name: handle.replace(/-/g, " "),
+    role: castRoleFor({ id: handle, name: handle }),
+  };
 }
 
 // Nested in the paragraph's Text, so it inherits its size and color and only adds its own marks.
@@ -244,18 +293,37 @@ function SpanText({
   codeFill,
   linkColor,
   onLink,
+  mentions,
+  onMentionPress,
+  onUserBubble,
 }: {
   span: Span;
   codeFill: string;
   linkColor: string;
   onLink: (url: string) => void;
+  mentions?: readonly MentionMeta[];
+  onMentionPress?: (meta: MentionMeta) => void;
+  onUserBubble?: boolean;
 }) {
+  if (span.mention) {
+    const meta = resolveMentionMeta(span.text, mentions);
+    return (
+      <AgentMentionChip
+        name={meta.name}
+        role={meta.role}
+        size="inline"
+        presence={meta.presence}
+        onUserBubble={onUserBubble}
+        onPress={onMentionPress ? () => onMentionPress(meta) : undefined}
+        testID="mention-chip"
+      />
+    );
+  }
   const style: TextStyle = {
     ...(span.bold ? { fontWeight: "700" } : {}),
     ...(span.italic ? { fontStyle: "italic" } : {}),
     ...(span.code ? { fontFamily: monoFont, backgroundColor: codeFill } : {}),
     ...(span.link ? { color: linkColor, textDecorationLine: "underline" } : {}),
-    ...(span.mention ? { fontWeight: "600", color: linkColor, backgroundColor: codeFill } : {}),
   };
   if (span.math) {
     return <InlineMath latex={span.text} style={style} />;

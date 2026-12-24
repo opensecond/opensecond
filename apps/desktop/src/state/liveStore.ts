@@ -16,6 +16,16 @@ import type {
 /** The key a live turn is kept under in its room: its Agent, or `assistant` when the server does not name one. */
 export const OWN_LIVE_KEY = "assistant";
 
+export interface TurnOutcome {
+  kind: "stopped" | "failed";
+  turn: number;
+  agentId: string | null;
+  agentName: string | null;
+  partialText: string;
+  detail: string | null;
+  at: string;
+}
+
 export interface LiveState {
   /** Each room's own live turn (its own Agent's), as every older caller reads it. */
   byRoom: Record<number, Live | null>;
@@ -26,8 +36,10 @@ export interface LiveState {
   thinkingHeading: Record<number, string | null>;
   handedOffId: Record<number, number | null>;
   lastEndedTurn: Record<number, number>;
+  lastOutcomeByRoom: Record<number, TurnOutcome | null>;
   set: (room: number, live: Live | null) => void;
   setFollowing: (room: number, following: boolean) => void;
+  clearOutcome: (room: number) => void;
   applySnapshot: (room: number, snapshot: LiveSnapshot) => void;
   applyDelta: (room: number, delta: LiveDelta) => void;
   applyThink: (room: number, think: LiveThink) => void;
@@ -35,7 +47,7 @@ export interface LiveState {
   applyPlan: (room: number, plan: LivePlanEvent) => void;
   applySubagent: (room: number, event: LiveSubagentEvent) => void;
   handOff: (room: number, turn: number | null | undefined, messageId: number, agentId?: string | null) => boolean;
-  endTurn: (room: number, turn: number, agentId?: string | null) => void;
+  endTurn: (room: number, turn: number, agentId?: string | null, reason?: string | null) => void;
 }
 
 /** The key `live` is kept under in its room: its Agent's id, or `assistant` when unnamed. */
@@ -181,6 +193,9 @@ export function createLiveStore() {
     thinkingHeading: {},
     handedOffId: {},
     lastEndedTurn: {},
+    lastOutcomeByRoom: {},
+
+    clearOutcome: (room) => set((s) => (s.lastOutcomeByRoom[room] ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : s)),
 
     set: (room, live) =>
       set((s) => {
@@ -194,6 +209,7 @@ export function createLiveStore() {
           byRoom: { ...s.byRoom, [room]: live },
           doingSeq: doingChanged ? { ...s.doingSeq, [room]: seq + 1 } : s.doingSeq,
           thinkingHeading: { ...s.thinkingHeading, [room]: nextHeading },
+          ...(live && s.lastOutcomeByRoom[room] ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : {}),
         };
       }),
 
@@ -219,15 +235,18 @@ export function createLiveStore() {
         }
         const lanesChanged = !sameLanes(prevLanes, nextLanes);
         const ownChanged = !sameLive(prev, next);
-        if (!ownChanged && !lanesChanged) return s;
+        const clearOut = Boolean((next || Object.keys(nextLanes).length > 0) && s.lastOutcomeByRoom[room]);
+        if (!ownChanged && !lanesChanged && !clearOut) return s;
         const lanes = lanesChanged ? { lanes: { ...s.lanes, [room]: nextLanes } } : {};
-        if (!ownChanged) return lanes;
+        const outcomePatch = clearOut ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : {};
+        if (!ownChanged) return { ...lanes, ...outcomePatch };
         const seq = s.doingSeq[room] ?? 1;
         const doingChanged = (prev?.doing ?? null) !== (next?.doing ?? null);
         const nextHeading =
           next === null ? null : next.thinkingHeading !== undefined ? (next.thinkingHeading ?? null) : (s.thinkingHeading[room] ?? null);
         return {
           ...lanes,
+          ...outcomePatch,
           byRoom: { ...s.byRoom, [room]: next },
           doingSeq: doingChanged ? { ...s.doingSeq, [room]: seq + 1 } : s.doingSeq,
           thinkingHeading: { ...s.thinkingHeading, [room]: nextHeading },
@@ -236,15 +255,16 @@ export function createLiveStore() {
 
     applyDelta: (room, delta) =>
       set((s) => {
+        const clearOut = s.lastOutcomeByRoom[room] ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : {};
         const lane = laneFor(s, room, delta.agentId);
         if (lane) {
           const base = mergeTurnBase(lane, delta.turn);
           const text = delta.start ? delta.text : `${base.text}${delta.text}`;
-          return withLane(s, room, liveAgentKey(lane), { ...base, turn: delta.turn, text });
+          return { ...withLane(s, room, liveAgentKey(lane), { ...base, turn: delta.turn, text }), ...clearOut };
         }
         const base = mergeTurnBase(s.byRoom[room], delta.turn);
         const text = delta.start ? delta.text : `${base.text}${delta.text}`;
-        return { byRoom: { ...s.byRoom, [room]: { ...base, turn: delta.turn, text } } };
+        return { byRoom: { ...s.byRoom, [room]: { ...base, turn: delta.turn, text } }, ...clearOut };
       }),
 
     applyThink: (room, think) =>
@@ -267,22 +287,27 @@ export function createLiveStore() {
 
     applyStep: (room, step) =>
       set((s) => {
+        const clearOut = s.lastOutcomeByRoom[room] ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : {};
         const lane = laneFor(s, room, step.agentId);
         if (lane) {
           const base = mergeTurnBase(lane, step.turn);
-          return withLane(s, room, liveAgentKey(lane), {
-            ...base,
-            turn: step.turn,
-            doing: step.doing ?? null,
-            steps: step.steps ?? [],
-            groups: step.groups ?? base.groups ?? [],
-          });
+          return {
+            ...withLane(s, room, liveAgentKey(lane), {
+              ...base,
+              turn: step.turn,
+              doing: step.doing ?? null,
+              steps: step.steps ?? [],
+              groups: step.groups ?? base.groups ?? [],
+            }),
+            ...clearOut,
+          };
         }
         const base = mergeTurnBase(s.byRoom[room], step.turn);
         const nextDoing = step.doing ?? null;
         const doingChanged = (base.doing ?? null) !== nextDoing;
         const seq = s.doingSeq[room] ?? 1;
         return {
+          ...clearOut,
           byRoom: {
             ...s.byRoom,
             [room]: {
@@ -339,18 +364,38 @@ export function createLiveStore() {
           thinkingHeading: { ...s.thinkingHeading, [room]: null },
           handedOffId: { ...s.handedOffId, [room]: messageId },
           lastEndedTurn: nextEnded === prevEnded ? s.lastEndedTurn : { ...s.lastEndedTurn, [room]: nextEnded },
+          ...(s.lastOutcomeByRoom[room] ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : {}),
         };
       });
       return handedOff;
     },
 
-    endTurn: (room, turn, agentId) =>
+    endTurn: (room, turn, agentId, reason) =>
       set((s) => {
+        const normalizedReason = (reason ?? "").toLowerCase();
+        const isStopped = normalizedReason === "stopped" || normalizedReason === "cancelled" || normalizedReason === "canceled";
+        const isFailed = normalizedReason === "failed" || normalizedReason === "timeout" || normalizedReason === "error";
+        const buildOutcome = (src: Live | null): TurnOutcome | null => {
+          if (!isStopped && !isFailed) return null;
+          return {
+            kind: isStopped ? "stopped" : "failed",
+            turn,
+            agentId: src?.agentId ?? agentId ?? null,
+            agentName: src?.agentName ?? null,
+            partialText: src?.text ?? "",
+            detail: isFailed ? (normalizedReason === "timeout" ? "request timed out" : "something went wrong") : null,
+            at: new Date().toISOString(),
+          };
+        };
         const lane = laneFor(s, room, agentId);
         if (lane) {
           // Another Agent's turn ended: only its lane goes; the room's own turn and its ended mark stay.
           if (lane.turn != null && lane.turn !== turn) return s;
-          return withLane(s, room, liveAgentKey(lane), null);
+          const outcome = buildOutcome(lane);
+          return {
+            ...withLane(s, room, liveAgentKey(lane), null),
+            ...(outcome ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: outcome } } : {}),
+          };
         }
         const current = s.byRoom[room] ?? null;
         const newerTurnActive = current !== null && current.turn != null && current.turn > turn;
@@ -358,7 +403,8 @@ export function createLiveStore() {
         const nextEnded = prevEnded === undefined ? turn : Math.max(prevEnded, turn);
         const endedChanged = nextEnded !== prevEnded;
         const clearsLive = !newerTurnActive && (current !== null || (s.thinkingHeading[room] ?? null) !== null);
-        if (!endedChanged && !clearsLive) return s;
+        const outcome = !newerTurnActive ? buildOutcome(current) : null;
+        if (!endedChanged && !clearsLive && !outcome) return s;
         return {
           ...(clearsLive
             ? {
@@ -367,6 +413,7 @@ export function createLiveStore() {
               }
             : {}),
           ...(endedChanged ? { lastEndedTurn: { ...s.lastEndedTurn, [room]: nextEnded } } : {}),
+          ...(outcome ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: outcome } } : {}),
         };
       }),
   }));

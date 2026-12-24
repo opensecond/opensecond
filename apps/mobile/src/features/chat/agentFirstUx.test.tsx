@@ -56,8 +56,30 @@ vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 44, bottom: 34, left: 0, right: 0 }),
 }));
 
+vi.mock("react-native-reanimated", () => ({
+  default: { View: box("div") },
+  View: box("div"),
+  FadeIn: { duration: () => undefined },
+  FadeOut: { duration: () => undefined },
+  LinearTransition: { duration: () => undefined },
+  useReducedMotion: () => false,
+}));
+
+vi.mock("react-native-svg", () => ({
+  default: function MockSvg({ children }: { children?: ReactNode }) {
+    return <svg>{children}</svg>;
+  },
+  Svg: function MockSvgNamed({ children }: { children?: ReactNode }) {
+    return <svg>{children}</svg>;
+  },
+  Circle: function MockCircle() {
+    return <circle />;
+  },
+}));
+
 vi.mock("@/theme", () => ({
   minTap: 44,
+  MOTION: { fast: 140, base: 180 },
   useTheme: () => ({
     scheme: "light",
     colors: {
@@ -95,6 +117,7 @@ vi.mock("@/ui", () => ({
   WarmGlow: () => null,
   usePullRefresh: () => ({ refreshing: false, onRefresh: vi.fn() }),
   Icon: ({ name }: { name: string }) => <span data-icon={name} />,
+  MentionAvatar: ({ name }: { name: string }) => <span data-mention-avatar={name} />,
   TeammateAvatar: ({ role }: { role: string }) => <span data-avatar={role} />,
   Text: ({ children, testID }: { children?: ReactNode; testID?: string }) => <span data-testid={testID}>{children}</span>,
   Button: ({ label, testID }: { label: string; testID?: string }) => (

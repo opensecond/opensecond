@@ -15,7 +15,7 @@ import type {
 import { avatarTileBg } from "@/features/agents/spaceTeammates";
 import { ServerImage } from "@/features/files/ServerImage";
 import { useTheme, type CastRole } from "@/theme";
-import { Face, Icon, Markdown, TeammateAvatar, Text } from "@/ui";
+import { Face, Icon, Markdown, TeammateAvatar, Text, type MentionMeta } from "@/ui";
 import { parseBlocks } from "@/ui/markdownParse";
 import { AnchorThreadLine } from "./AnchorThreadLine";
 import { Attachments } from "./Attachments";
@@ -45,6 +45,9 @@ export interface BubbleProps {
   pinned?: boolean;
   /** Whether this bubble was just jumped to from a quote or pin bar. */
   highlighted?: boolean;
+  /** Rich mention metadata for rendering warm accent-tinted inline mention chips. */
+  mentions?: readonly MentionMeta[];
+  onMentionPress?: (meta: MentionMeta) => void;
 }
 
 function PinBadge() {
@@ -142,6 +145,8 @@ export const UserBubble = memo(function UserBubble({
   onQuote,
   pinned,
   highlighted,
+  mentions,
+  onMentionPress,
 }: BubbleProps) {
   const { colors, radius, spacing, warm } = useTheme();
   const warmLook = useWarmChat();
@@ -180,7 +185,20 @@ export const UserBubble = memo(function UserBubble({
           style={[warmLook ? warmUserBubble(warm.userBubble) : userBubbleSurface(colors, radius), { gap: spacing.sm }]}
         >
           {hasQuotes && <BubbleQuotesStrip quotes={quoteItems} onBubble onQuote={onQuote} />}
-          {words && <Markdown text={text} variant="chat" color={colors.onBubbleMine} breaks taskRefs onLink={onLink} image={inlineImage} />}
+          {words && (
+            <Markdown
+              text={text}
+              variant="chat"
+              color={colors.onBubbleMine}
+              breaks
+              taskRefs
+              mentions={mentions}
+              onMentionPress={onMentionPress}
+              onUserBubble
+              onLink={onLink}
+              image={inlineImage}
+            />
+          )}
         </Pressable>
       ) : null}
       {threads && threads.length > 0 && onOpenThread
@@ -246,6 +264,8 @@ export const AssistantBubble = memo(function AssistantBubble({
   taskStatus,
   pinned,
   highlighted,
+  mentions,
+  onMentionPress,
   workedMs,
   author,
   authorAgentId,
@@ -329,7 +349,16 @@ export const AssistantBubble = memo(function AssistantBubble({
           accessibilityHint={onMenu ? "Long press to pin, reply or copy" : undefined}
           style={surface.surface}
         >
-          <Markdown text={text} variant="chat" split taskRefs onLink={onLink} image={inlineImage} />
+          <Markdown
+            text={text}
+            variant="chat"
+            split
+            taskRefs
+            mentions={mentions}
+            onMentionPress={onMentionPress}
+            onLink={onLink}
+            image={inlineImage}
+          />
         </Pressable>
       )}
       {hasTrace ? <TraceRow messageId={messageId} summary={trace} workedMs={workedMs} /> : null}
