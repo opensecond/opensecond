@@ -220,6 +220,22 @@ impl Device {
         Self::start_ik(config, now, None)
     }
 
+    /// Starts a `Noise_IK` (version 2) session with a caller-supplied ephemeral key (for
+    /// deterministic replay regression tests).
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::Version`], [`DeviceError::Protocol`], or [`DeviceError::Handshake`],
+    /// as for [`Device::new_ik`].
+    #[doc(hidden)]
+    pub fn new_ik_with_ephemeral(
+        config: IkDeviceConfig,
+        now: UnixMillis,
+        fixed_ephemeral: [u8; 32],
+    ) -> Result<Self, DeviceError> {
+        Self::start_ik(config, now, Some(&fixed_ephemeral))
+    }
+
     pub(crate) fn start_ik(
         config: IkDeviceConfig,
         now: UnixMillis,

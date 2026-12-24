@@ -156,6 +156,7 @@ pub(crate) async fn serve_stream<S>(
         }
     };
 
+    let replay_rejected = machine.early_data_replay_rejected().is_some();
     let (control, mut controls) = mpsc::unbounded_channel();
     let Some(admitted) = decide(
         &app,
@@ -163,22 +164,26 @@ pub(crate) async fn serve_stream<S>(
         &relay_domain,
         clock_now(&app),
         control.clone(),
+        replay_rejected,
     )
     .await
     else {
         return;
     };
-    let session = admitted.session;
+    let mut session = admitted.session;
+    let mut pending_admit = admitted.pending_admit;
     let row = admitted.row;
     if let Some(mark) = admitted.mark {
         uplink.mark(stream, mark).await;
     }
     if machine.decide(admitted.decision).is_err() {
+        release(&app, session);
         return;
     }
     let output = machine.take_output();
     let Some(kind) = machine.open_kind() else {
         finish(&mut raw, &output).await;
+        release(&app, session);
         return;
     };
     if raw.write_all(&output).await.is_err() {
@@ -190,7 +195,7 @@ pub(crate) async fn serve_stream<S>(
         handshake_hash,
         Some((relay_domain, relay_host)),
         row,
-        control,
+        control.clone(),
     );
 
     // The inner yamux, over a byte pipe the session fills and drains.
@@ -258,9 +263,16 @@ pub(crate) async fn serve_stream<S>(
     }
 
     let accepted_at = Instant::now();
+    let unverified_until = accepted_at + timings.message1;
     let mut pairing_until = (kind == AcceptKind::Pairing).then(|| accepted_at + timings.pairing);
     let mut start_by = (kind == AcceptKind::Pairing).then(|| accepted_at + timings.pairing_start);
-    let mut lifetime = (kind == AcceptKind::Device).then(|| accepted_at + timings.lifetime);
+    let mut lifetime = (kind == AcceptKind::Device).then(|| {
+        if pending_admit.is_some() {
+            unverified_until
+        } else {
+            accepted_at + timings.lifetime
+        }
+    });
     let mut ticker = tokio::time::interval(timings.tick);
     ticker.tick().await;
     let closing: Option<CloseCode> = loop {
@@ -278,6 +290,9 @@ pub(crate) async fn serve_stream<S>(
                 }
                 None => break Some(CloseCode::Normal),
             },
+            () = sleep_until(unverified_until), if pending_admit.is_some() => {
+                break Some(CloseCode::Lifetime);
+            }
             read = raw.read(&mut buffer) => {
                 let Ok(read @ 1..) = read else {
                     // The device's side ended without a close: the session was cut.
@@ -292,9 +307,24 @@ pub(crate) async fn serve_stream<S>(
                     break None;
                 }
                 let mut ended = false;
+                let mut refuse_busy = false;
                 for event in std::iter::from_fn(|| machine.poll_event()) {
                     match event {
                         MachineEvent::Data(bytes) => {
+                            if let Some(pending_row) = pending_admit.take() {
+                                let Some(admitted_session) = app
+                                    .sealed()
+                                    .registry()
+                                    .admit_device(pending_row, control.clone())
+                                else {
+                                    uplink.mark(stream, MarkKind::Declined).await;
+                                    refuse_busy = true;
+                                    break;
+                                };
+                                session = Some(admitted_session);
+                                uplink.mark(stream, MarkKind::Device).await;
+                                lifetime = Some(Instant::now() + timings.lifetime);
+                            }
                             if pump_write.write_all(&bytes).await.is_err() {
                                 ended = true;
                             }
@@ -305,6 +335,9 @@ pub(crate) async fn serve_stream<S>(
                 }
                 if !output.is_empty() && raw.write_all(&output).await.is_err() {
                     break None;
+                }
+                if refuse_busy {
+                    break Some(CloseCode::Busy);
                 }
                 if ended || machine.is_closed() {
                     // The device closed: end our side too.
@@ -383,17 +416,25 @@ struct Admitted {
     mark: Option<MarkKind>,
     session: Option<SessionId>,
     row: Option<DeviceId>,
+    /// Set when a paired device's `Noise_IK` flight 1 failed anti-replay: admission and relay
+    /// marking wait until the first valid post-flight-2 transport record proves 1-RTT liveness.
+    pending_admit: Option<DeviceId>,
 }
 
 /// The decision table of message 3 (`docs/sealed.md`): the key's active row with room for a
 /// session gets `accept` (device) and a ticket; a key on no row gets a pairing session while a
 /// code is outstanding and room remains, else `not-paired`; a limit reached gets `busy`.
+///
+/// When `replay_rejected` is `true`, no device slot is claimed and no ticket is issued (avoiding
+/// DB writes, live-ticket retirement, and `PER_ROW` exhaustion from replayed flight-1 packets).
+/// Unknown keys receive `not-paired` immediately without emitting `425` or entering pairing.
 async fn decide(
     app: &AppState,
     device: PublicKey,
     relay_domain: &RelayDomain,
     at: UnixMillis,
     control: mpsc::UnboundedSender<Control>,
+    replay_rejected: bool,
 ) -> Option<Admitted> {
     let sealed = app.sealed();
     let now = app.clock().now();
@@ -406,6 +447,18 @@ async fn decide(
         }
     };
     if let Some(row) = row {
+        if replay_rejected {
+            return Some(Admitted {
+                decision: Decision::Accept {
+                    kind: AcceptKind::Device,
+                    ticket: None,
+                },
+                mark: None,
+                session: None,
+                row: Some(row),
+                pending_admit: Some(row),
+            });
+        }
         let Some(session) = sealed.registry().admit_device(row, control) else {
             return Some(busy());
         };
@@ -425,6 +478,16 @@ async fn decide(
             mark: Some(MarkKind::Device),
             session: Some(session),
             row: Some(row),
+            pending_admit: None,
+        });
+    }
+    if replay_rejected {
+        return Some(Admitted {
+            decision: Decision::Refuse(CloseCode::NotPaired),
+            mark: None,
+            session: None,
+            row: None,
+            pending_admit: None,
         });
     }
     // A pairing session is for a code made for a new device, or for a computer of the
@@ -437,6 +500,7 @@ async fn decide(
             mark: None,
             session: None,
             row: None,
+            pending_admit: None,
         });
     }
     let Some(session) = sealed.registry().admit_pairing(control) else {
@@ -450,6 +514,7 @@ async fn decide(
         mark: Some(MarkKind::Pairing),
         session: Some(session),
         row: None,
+        pending_admit: None,
     })
 }
 
@@ -459,5 +524,6 @@ fn busy() -> Admitted {
         mark: Some(MarkKind::Declined),
         session: None,
         row: None,
+        pending_admit: None,
     }
 }

@@ -598,6 +598,7 @@ fn noise_ik_rejects_replay_window_unconfigured_and_wrong_static_key() {
     let flight1 = d1.take_output();
     let mut m1 = make_machine(Some(cache.clone()));
     m1.receive(&flight1, now()).unwrap();
+    assert_eq!(m1.early_data_replay_rejected(), None);
     m1.decide(Decision::Accept {
         kind: AcceptKind::Device,
         ticket: None,
@@ -611,6 +612,10 @@ fn noise_ik_rejects_replay_window_unconfigured_and_wrong_static_key() {
 
     let mut m2 = make_machine(Some(cache.clone()));
     m2.receive(&flight1, now()).unwrap();
+    assert_eq!(
+        m2.early_data_replay_rejected(),
+        Some(ReplayRejection::ReplayedEphemeral)
+    );
     m2.decide(Decision::Accept {
         kind: AcceptKind::Device,
         ticket: None,

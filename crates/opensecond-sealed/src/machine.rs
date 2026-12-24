@@ -126,6 +126,7 @@ pub struct Machine {
     early: Vec<Vec<u8>>,
     early_bytes: usize,
     ik_early: Option<(Vec<u8>, Option<ReplayRejection>)>,
+    ik_replay_rejected: Option<ReplayRejection>,
     replay_cache: Option<SharedReplayCache>,
     handshake_hash: Option<[u8; 32]>,
     device: Option<PublicKey>,
@@ -170,6 +171,7 @@ impl Machine {
             early: Vec::new(),
             early_bytes: 0,
             ik_early: None,
+            ik_replay_rejected: None,
             replay_cache,
             handshake_hash: None,
             device: None,
@@ -211,6 +213,12 @@ impl Machine {
         matches!(self.state, State::Deciding | State::Open(_)) || self.handshake_hash.is_some()
     }
 
+    /// The anti-replay rejection recorded for flight 1's `Noise_IK` early data, if any.
+    #[must_use]
+    pub const fn early_data_replay_rejected(&self) -> Option<ReplayRejection> {
+        self.ik_replay_rejected
+    }
+
     /// Whether the session is open, and of which kind.
     #[must_use]
     pub const fn open_kind(&self) -> Option<AcceptKind> {
@@ -243,6 +251,7 @@ impl Machine {
             self.inbox.clear();
             self.early.clear();
             self.ik_early = None;
+            self.ik_replay_rejected = None;
             if matches!(error, MachineError::Cut | MachineError::Replay(_)) {
                 self.output.clear();
             }
@@ -407,7 +416,9 @@ impl Machine {
         }
         let hash = self.finish_ik_flight2(state, now)?;
         if !ik_payload.early_data.is_empty() {
-            self.ik_early = Some((ik_payload.early_data, replay_result.err()));
+            let rejected = replay_result.err();
+            self.ik_replay_rejected = rejected;
+            self.ik_early = Some((ik_payload.early_data, rejected));
         }
         self.device = Some(ik_payload.hello.identity);
         self.handshake_hash = Some(hash);
@@ -624,6 +635,7 @@ impl Machine {
         self.state = State::Closed;
         self.early.clear();
         self.ik_early = None;
+        self.ik_replay_rejected = None;
     }
 
     /// Replaces the hello message 2 carries (the vectors' refused hellos).

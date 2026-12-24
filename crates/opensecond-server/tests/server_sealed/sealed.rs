@@ -813,10 +813,10 @@ fn parse_http_status(raw: &[u8]) -> Option<u16> {
 }
 
 /// Parses concatenated yamux frames from server -> client and extracts the HTTP status code from
-/// stream 1's response payload, once available.
-fn extract_stream1_http_status(bytes: &[u8]) -> Option<u16> {
+/// `target_stream_id`'s response payload, once available.
+fn extract_stream_http_status(bytes: &[u8], target_stream_id: u32) -> Option<u16> {
     let mut offset = 0;
-    let mut stream1_data = Vec::new();
+    let mut stream_data = Vec::new();
     while offset + 12 <= bytes.len() {
         let frame_type = bytes[offset + 1];
         let stream_id = u32::from_be_bytes([
@@ -837,22 +837,22 @@ fn extract_stream1_http_status(bytes: &[u8]) -> Option<u16> {
             if offset + len > bytes.len() {
                 return None;
             }
-            if stream_id == 1 {
-                stream1_data.extend_from_slice(&bytes[offset..offset + len]);
+            if stream_id == target_stream_id {
+                stream_data.extend_from_slice(&bytes[offset..offset + len]);
             }
             offset += len;
         }
     }
-    parse_http_status(&stream1_data)
+    parse_http_status(&stream_data)
 }
 
-/// Pairs `identity` through `relay` using `Noise_XX` and returns its bearer access token.
-async fn pair_device_via_relay(
+/// Pairs `identity` through `relay` using `Noise_XX` and returns its bearer access token and row.
+async fn pair_device_via_relay_with_id(
     app: &TestApp,
     relay: &Relay,
     machine: &SecretKey,
     identity: &SecretKey,
-) -> String {
+) -> (String, opensecond_core::DeviceId) {
     let code = app
         .state
         .pairing()
@@ -888,7 +888,20 @@ async fn pair_device_via_relay(
     let finish_reply = send_http(&sess, "POST", PAIR_FINISH, None, Some(&finish_body)).await;
     assert_eq!(finish_reply.0, 200, "{}", finish_reply.1);
     let auth: AuthReply = serde_json::from_str(&finish_reply.1).unwrap();
-    auth.access.unwrap().expose_secret().to_owned()
+    let row = opensecond_core::DeviceId::new(auth.device.unwrap().get());
+    (auth.access.unwrap().expose_secret().to_owned(), row)
+}
+
+/// Pairs `identity` through `relay` using `Noise_XX` and returns its bearer access token.
+async fn pair_device_via_relay(
+    app: &TestApp,
+    relay: &Relay,
+    machine: &SecretKey,
+    identity: &SecretKey,
+) -> String {
+    pair_device_via_relay_with_id(app, relay, machine, identity)
+        .await
+        .0
 }
 
 /// Sends a single HTTP/1.1 request on a fresh yamux stream of `sess`, returning `(status, body)`.
@@ -989,7 +1002,7 @@ async fn run_ik_flight1(relay: &Relay, flight1: &[u8], device: &mut Device) -> O
                 _ => {}
             }
         }
-        if accepted && let Some(status) = extract_stream1_http_status(&inner_bytes) {
+        if accepted && let Some(status) = extract_stream_http_status(&inner_bytes, 1) {
             return Some(status);
         }
     }
@@ -1229,6 +1242,285 @@ async fn noise_ik_0rtt_rejects_mutating_post_api_talk_with_425_and_never_execute
         after, before,
         "rejected 0-RTT POST /api/talk must never execute"
     );
+
+    for task in tasks {
+        task.abort();
+    }
+}
+
+/// Sends a `Noise_IK` flight 1 on a fresh relay stream and waits until the server replies with
+/// `accept` and an HTTP status on stream 1, keeping the stream open and returning the ticket.
+async fn run_ik_flight1_kept_open(
+    relay: &Relay,
+    flight1: &[u8],
+    device: &mut Device,
+) -> (
+    tokio_util::compat::Compat<yamux::Stream>,
+    Option<opensecond_sealed::Ticket>,
+    u16,
+    Vec<u8>,
+) {
+    let mut raw = relay.open_stream().await.compat();
+    raw.write_all(flight1).await.unwrap();
+    raw.flush().await.unwrap();
+    let mut buffer = vec![0_u8; 32 * 1024];
+    let mut accepted = false;
+    let mut ticket = None;
+    let mut inner_bytes = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let read = tokio::select! {
+            res = raw.read(&mut buffer) => res.unwrap(),
+            () = tokio::time::sleep_until(deadline) => panic!("timed out waiting for 0-RTT reply"),
+        };
+        assert_ne!(read, 0, "stream closed before returning status");
+        device.receive(&buffer[..read], now()).unwrap();
+        while let Some(event) = device.poll_event() {
+            match event {
+                DeviceEvent::Accepted {
+                    kind: AcceptKind::Device,
+                    ticket: received_ticket,
+                } => {
+                    accepted = true;
+                    ticket = received_ticket;
+                }
+                DeviceEvent::Data(bytes) => inner_bytes.extend_from_slice(&bytes),
+                other => panic!("unexpected event during 0-RTT flight 1: {other:?}"),
+            }
+        }
+        if accepted && let Some(status) = extract_stream_http_status(&inner_bytes, 1) {
+            return (raw, ticket, status, inner_bytes);
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end replay flood verifying 425s, unchanged ticket, and open genuine session"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn noise_ik_0rtt_replay_flood_preserves_ticket_and_device_slots() {
+    let app = TestApp::with_machine().await;
+    let machine = SecretKey::from_bytes(&crate::common::MACHINE_SEED);
+    let mut relay = Relay::start().await;
+    let tasks =
+        opensecond_server::sealed::start(&app.state, &relay.url(), None, REQUEST_TIMEOUT).unwrap();
+    let identity = SecretKey::generate().unwrap();
+    let (access, row) = pair_device_via_relay_with_id(&app, &relay, &machine, &identity).await;
+    // Drain the pairing session's marks (Pairing, then Device after PAIR_FINISH).
+    assert_eq!(relay.next_seen().await, Seen::Mark(MarkKind::Pairing));
+    assert_eq!(relay.next_seen().await, Seen::Mark(MarkKind::Device));
+
+    let machine_static = app.state.sealed().static_key_public().unwrap();
+    let at = now();
+    let device_static = StaticKey::generate(&identity, Role::Device, at).unwrap();
+    let fixed_ephemeral = [0x42_u8; 32];
+    let early_req = format!(
+        "GET /api/state HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {access}\r\nConnection: close\r\n\r\n"
+    );
+    let early_yamux = yamux_syn_data_frame(1, early_req.as_bytes());
+    let relay_port = relay.port;
+    let make_captured = || {
+        Device::new_ik_with_ephemeral(
+            opensecond_sealed::IkDeviceConfig {
+                base: DeviceConfig {
+                    static_key: device_static.clone(),
+                    machine: machine.machine_id(),
+                    relay_host: Host::normalize(&format!("localhost:{relay_port}"), Scheme::Http)
+                        .unwrap(),
+                    pinned: Some(machine.public_key()),
+                    version: opensecond_sealed::preamble::VERSION_IK,
+                },
+                remote_static: machine_static,
+                early_data: early_yamux.clone(),
+            },
+            at,
+            fixed_ephemeral,
+        )
+        .unwrap()
+    };
+
+    // Initial legitimate Flight 1 issues the device's live relay ticket and executes GET /api/state.
+    let mut initial_dev = make_captured();
+    let captured_flight1 = initial_dev.take_output();
+    let (_initial_raw, live_ticket, initial_status, _) =
+        run_ik_flight1_kept_open(&relay, &captured_flight1, &mut initial_dev).await;
+    let live_ticket = live_ticket.expect("initial flight 1 issues a live relay ticket");
+    assert_eq!(initial_status, 200);
+    // Drain the initial session's expected Retire(1) (pairing ticket replaced) and Mark(Device).
+    let mut initial_seen = [relay.next_seen().await, relay.next_seen().await];
+    initial_seen.sort_by_key(|seen| match seen {
+        Seen::Retire(_) => 0,
+        Seen::Mark(_) => 1,
+    });
+    assert_eq!(
+        initial_seen,
+        [Seen::Retire(1), Seen::Mark(MarkKind::Device)]
+    );
+
+    // Replay the exact captured Flight 1 packet PER_ROW + 2 (6) times, holding all 6 streams open.
+    let mut held_replays = Vec::new();
+    for _ in 0..6 {
+        let mut replay_dev = make_captured();
+        let replay_flight1 = replay_dev.take_output();
+        assert_eq!(replay_flight1, captured_flight1);
+        let (replay_raw, replay_ticket, status, _) =
+            run_ik_flight1_kept_open(&relay, &replay_flight1, &mut replay_dev).await;
+        assert_eq!(status, 425, "every replay must get 425 Too Early");
+        assert!(
+            replay_ticket.is_none(),
+            "replayed flight 1 must not issue or rotate a relay ticket"
+        );
+        held_replays.push((replay_raw, replay_dev));
+    }
+
+    // (b) Existing ticket is untouched and never retired via Retirer.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        relay.seen.try_recv().is_err(),
+        "replays must emit zero Retire and zero Mark uplink messages"
+    );
+    let live_id = *live_ticket.id.as_bytes();
+    let mut probe = live_id;
+    probe[0] ^= 0xff;
+    assert_eq!(
+        app.state
+            .sealed()
+            .keys()
+            .issue_ticket(row, probe)
+            .await
+            .unwrap(),
+        Some(live_id),
+        "live relay ticket in DeviceKeyStore must remain unchanged after replay flood"
+    );
+    app.state
+        .sealed()
+        .keys()
+        .issue_ticket(row, live_id)
+        .await
+        .unwrap();
+
+    // (c) While all 6 replay streams remain open, a genuine session still opens without Busy.
+    let (genuine, first) =
+        session(relay.open_stream().await, &identity, &machine, relay.port).await;
+    assert!(
+        matches!(
+            first,
+            DeviceEvent::Accepted {
+                kind: AcceptKind::Device,
+                ticket: Some(_),
+            }
+        ),
+        "genuine session must not hit PER_ROW exhaustion: {first:?}"
+    );
+    let (status, _) = genuine
+        .request("GET", "/api/auth/status", Some(&access), None)
+        .await;
+    assert_eq!(status, 200);
+
+    drop(held_replays);
+    for task in tasks {
+        task.abort();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn noise_ik_0rtt_clock_skew_retries_at_1rtt_and_unpaired_gets_not_paired() {
+    let app = TestApp::with_machine().await;
+    let machine = SecretKey::from_bytes(&crate::common::MACHINE_SEED);
+    let mut relay = Relay::start().await;
+    let tasks =
+        opensecond_server::sealed::start(&app.state, &relay.url(), None, REQUEST_TIMEOUT).unwrap();
+    let identity = SecretKey::generate().unwrap();
+    let access = pair_device_via_relay(&app, &relay, &machine, &identity).await;
+    assert_eq!(relay.next_seen().await, Seen::Mark(MarkKind::Pairing));
+    assert_eq!(relay.next_seen().await, Seen::Mark(MarkKind::Device));
+    let machine_static = app.state.sealed().static_key_public().unwrap();
+
+    // Clock-skewed paired client gets 425 on early stream 1 without a ticket, then succeeds on
+    // stream 3 at 1-RTT on the same session and triggers lazy admission + Mark(Device).
+    let req = format!(
+        "GET /api/state HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {access}\r\nConnection: close\r\n\r\n"
+    );
+    let past = UnixMillis::new(now().get() - 120_000).unwrap();
+    let mut skewed_dev = make_ik_device(
+        &identity,
+        &machine,
+        relay.port,
+        machine_static,
+        yamux_syn_data_frame(1, req.as_bytes()),
+        past,
+    );
+    let flight1 = skewed_dev.take_output();
+    let (mut raw, ticket, status1, mut inner_bytes) =
+        run_ik_flight1_kept_open(&relay, &flight1, &mut skewed_dev).await;
+    assert_eq!(status1, 425);
+    assert!(ticket.is_none());
+
+    skewed_dev
+        .send(&yamux_syn_data_frame(3, req.as_bytes()))
+        .unwrap();
+    raw.write_all(&skewed_dev.take_output()).await.unwrap();
+    raw.flush().await.unwrap();
+    let mut buf = vec![0_u8; 32 * 1024];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let status3 = loop {
+        let read = tokio::select! {
+            res = raw.read(&mut buf) => res.unwrap(),
+            () = tokio::time::sleep_until(deadline) => panic!("timed out waiting for 1-RTT retry"),
+        };
+        assert_ne!(read, 0, "stream closed during 1-RTT retry");
+        skewed_dev.receive(&buf[..read], now()).unwrap();
+        while let Some(event) = skewed_dev.poll_event() {
+            if let DeviceEvent::Data(bytes) = event {
+                inner_bytes.extend_from_slice(&bytes);
+            }
+        }
+        if let Some(status) = extract_stream_http_status(&inner_bytes, 3) {
+            break status;
+        }
+    };
+    assert_eq!(status3, 200);
+    assert_eq!(relay.next_seen().await, Seen::Mark(MarkKind::Device));
+
+    // Unpaired device key with a pairing code outstanding still receives NotPaired (never 425).
+    let _code = app
+        .state
+        .pairing()
+        .new_code(CodeMaker::CommandLine)
+        .await
+        .unwrap();
+    let unknown = SecretKey::generate().unwrap();
+    let mut unknown_dev = make_ik_device(
+        &unknown,
+        &machine,
+        relay.port,
+        machine_static,
+        yamux_syn_data_frame(
+            1,
+            b"GET /api/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        ),
+        past,
+    );
+    let unknown_flight1 = unknown_dev.take_output();
+    let mut unknown_raw = relay.open_stream().await.compat();
+    unknown_raw.write_all(&unknown_flight1).await.unwrap();
+    unknown_raw.flush().await.unwrap();
+    let close = loop {
+        let read = tokio::select! {
+            res = unknown_raw.read(&mut buf) => res.unwrap(),
+            () = tokio::time::sleep(Duration::from_secs(5)) => panic!("timed out waiting for close"),
+        };
+        assert_ne!(read, 0, "stream closed without close frame");
+        unknown_dev.receive(&buf[..read], now()).unwrap();
+        if let Some(event) = unknown_dev.poll_event() {
+            match event {
+                DeviceEvent::Closed(close) => break close,
+                other => panic!("expected NotPaired close, got {other:?}"),
+            }
+        }
+    };
+    assert_eq!(close.code, CloseCode::NotPaired);
 
     for task in tasks {
         task.abort();

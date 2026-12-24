@@ -1075,13 +1075,25 @@ describe("Wave 3B: Noise_IK 0-RTT, 425 retry, and WebTransport fallback", () => 
       webTransportFactory: null,
       now: () => nowMs,
     });
-    const res = await client.fetch("/api/state");
+    const controller = new AbortController();
+    const removed: string[] = [];
+    const origRemove = controller.signal.removeEventListener.bind(controller.signal);
+    controller.signal.removeEventListener = ((
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      options?: EventListenerOptions | boolean,
+    ) => {
+      removed.push(type);
+      origRemove(type, listener, options);
+    }) as typeof controller.signal.removeEventListener;
+    const res = await client.fetch("/api/state", { signal: controller.signal });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { wasEarly: boolean };
     expect(body.wasEarly).toBe(false);
     expect(rig.requestsSeen.length).toBe(2);
     expect(rig.requestsSeen[0]?.wasEarly).toBe(true);
     expect(rig.requestsSeen[1]?.wasEarly).toBe(false);
+    expect(removed).toContain("abort");
     client.close();
   });
 

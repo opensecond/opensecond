@@ -575,6 +575,7 @@ fn qpack_static(index: usize) -> Option<(&'static str, &'static str)> {
         29 => (":status", "500"),
         46 => ("content-type", "application/json"),
         90 => ("origin", ""),
+        95 => ("user-agent", ""),
         _ => return None,
     })
 }
@@ -665,8 +666,7 @@ fn read_qpack_string(bytes: &[u8], pos: &mut usize, prefix: u8) -> Result<String
     String::from_utf8(decoded).map_err(|_| ())
 }
 
-/// Decodes RFC 7541 Appendix B Huffman codes for ASCII HTTP header characters used by browsers
-/// and `quinn`/WebTransport clients (digits, lowercase/uppercase letters, punctuation).
+/// Decodes RFC 7541 Appendix B Huffman codes using the complete 256-symbol table.
 fn decode_huffman(input: &[u8]) -> Result<Vec<u8>, ()> {
     let mut out = Vec::with_capacity(input.len());
     let mut bits = 0_u64;
@@ -682,6 +682,11 @@ fn decode_huffman(input: &[u8]) -> Result<Vec<u8>, ()> {
             count -= len;
             bits &= (1_u64 << count) - 1;
         }
+        // Every RFC 7541 symbol is 5..=30 bits; >= 30 unmatched bits means the forbidden
+        // 30-bit EOS symbol (or invalid bit sequence) was encountered.
+        if count >= 30 {
+            return Err(());
+        }
     }
     // Remaining bits must be an EOS prefix (all 1s) of at most 7 bits.
     if count > 7 || (count > 0 && bits != (1_u64 << count) - 1) {
@@ -690,88 +695,286 @@ fn decode_huffman(input: &[u8]) -> Result<Vec<u8>, ()> {
     Ok(out)
 }
 
+/// Complete RFC 7541 Appendix B Huffman codes indexed by byte value (0..=255).
+const HUFFMAN_CODES: [u32; 256] = [
+    0x1ff8,
+    0x7f_ffd8,
+    0xfff_ffe2,
+    0xfff_ffe3,
+    0xfff_ffe4,
+    0xfff_ffe5,
+    0xfff_ffe6,
+    0xfff_ffe7,
+    0xfff_ffe8,
+    0xff_ffea,
+    0x3fff_fffc,
+    0xfff_ffe9,
+    0xfff_ffea,
+    0x3fff_fffd,
+    0xfff_ffeb,
+    0xfff_ffec,
+    0xfff_ffed,
+    0xfff_ffee,
+    0xfff_ffef,
+    0xfff_fff0,
+    0xfff_fff1,
+    0xfff_fff2,
+    0x3fff_fffe,
+    0xfff_fff3,
+    0xfff_fff4,
+    0xfff_fff5,
+    0xfff_fff6,
+    0xfff_fff7,
+    0xfff_fff8,
+    0xfff_fff9,
+    0xfff_fffa,
+    0xfff_fffb,
+    0x14,
+    0x3f8,
+    0x3f9,
+    0xffa,
+    0x1ff9,
+    0x15,
+    0xf8,
+    0x7fa,
+    0x3fa,
+    0x3fb,
+    0xf9,
+    0x7fb,
+    0xfa,
+    0x16,
+    0x17,
+    0x18,
+    0x0,
+    0x1,
+    0x2,
+    0x19,
+    0x1a,
+    0x1b,
+    0x1c,
+    0x1d,
+    0x1e,
+    0x1f,
+    0x5c,
+    0xfb,
+    0x7ffc,
+    0x20,
+    0xffb,
+    0x3fc,
+    0x1ffa,
+    0x21,
+    0x5d,
+    0x5e,
+    0x5f,
+    0x60,
+    0x61,
+    0x62,
+    0x63,
+    0x64,
+    0x65,
+    0x66,
+    0x67,
+    0x68,
+    0x69,
+    0x6a,
+    0x6b,
+    0x6c,
+    0x6d,
+    0x6e,
+    0x6f,
+    0x70,
+    0x71,
+    0x72,
+    0xfc,
+    0x73,
+    0xfd,
+    0x1ffb,
+    0x7_fff0,
+    0x1ffc,
+    0x3ffc,
+    0x22,
+    0x7ffd,
+    0x3,
+    0x23,
+    0x4,
+    0x24,
+    0x5,
+    0x25,
+    0x26,
+    0x27,
+    0x6,
+    0x74,
+    0x75,
+    0x28,
+    0x29,
+    0x2a,
+    0x7,
+    0x2b,
+    0x76,
+    0x2c,
+    0x8,
+    0x9,
+    0x2d,
+    0x77,
+    0x78,
+    0x79,
+    0x7a,
+    0x7b,
+    0x7ffe,
+    0x7fc,
+    0x3ffd,
+    0x1ffd,
+    0xfff_fffc,
+    0xf_ffe6,
+    0x3f_ffd2,
+    0xf_ffe7,
+    0xf_ffe8,
+    0x3f_ffd3,
+    0x3f_ffd4,
+    0x3f_ffd5,
+    0x7f_ffd9,
+    0x3f_ffd6,
+    0x7f_ffda,
+    0x7f_ffdb,
+    0x7f_ffdc,
+    0x7f_ffdd,
+    0x7f_ffde,
+    0xff_ffeb,
+    0x7f_ffdf,
+    0xff_ffec,
+    0xff_ffed,
+    0x3f_ffd7,
+    0x7f_ffe0,
+    0xff_ffee,
+    0x7f_ffe1,
+    0x7f_ffe2,
+    0x7f_ffe3,
+    0x7f_ffe4,
+    0x1f_ffdc,
+    0x3f_ffd8,
+    0x7f_ffe5,
+    0x3f_ffd9,
+    0x7f_ffe6,
+    0x7f_ffe7,
+    0xff_ffef,
+    0x3f_ffda,
+    0x1f_ffdd,
+    0xf_ffe9,
+    0x3f_ffdb,
+    0x3f_ffdc,
+    0x7f_ffe8,
+    0x7f_ffe9,
+    0x1f_ffde,
+    0x7f_ffea,
+    0x3f_ffdd,
+    0x3f_ffde,
+    0xff_fff0,
+    0x1f_ffdf,
+    0x3f_ffdf,
+    0x7f_ffeb,
+    0x7f_ffec,
+    0x1f_ffe0,
+    0x1f_ffe1,
+    0x3f_ffe0,
+    0x1f_ffe2,
+    0x7f_ffed,
+    0x3f_ffe1,
+    0x7f_ffee,
+    0x7f_ffef,
+    0xf_ffea,
+    0x3f_ffe2,
+    0x3f_ffe3,
+    0x3f_ffe4,
+    0x7f_fff0,
+    0x3f_ffe5,
+    0x3f_ffe6,
+    0x7f_fff1,
+    0x3ff_ffe0,
+    0x3ff_ffe1,
+    0xf_ffeb,
+    0x7_fff1,
+    0x3f_ffe7,
+    0x7f_fff2,
+    0x3f_ffe8,
+    0x1ff_ffec,
+    0x3ff_ffe2,
+    0x3ff_ffe3,
+    0x3ff_ffe4,
+    0x7ff_ffde,
+    0x7ff_ffdf,
+    0x3ff_ffe5,
+    0xff_fff1,
+    0x1ff_ffed,
+    0x7_fff2,
+    0x1f_ffe3,
+    0x3ff_ffe6,
+    0x7ff_ffe0,
+    0x7ff_ffe1,
+    0x3ff_ffe7,
+    0x7ff_ffe2,
+    0xff_fff2,
+    0x1f_ffe4,
+    0x1f_ffe5,
+    0x3ff_ffe8,
+    0x3ff_ffe9,
+    0xfff_fffd,
+    0x7ff_ffe3,
+    0x7ff_ffe4,
+    0x7ff_ffe5,
+    0xf_ffec,
+    0xff_fff3,
+    0xf_ffed,
+    0x1f_ffe6,
+    0x3f_ffe9,
+    0x1f_ffe7,
+    0x1f_ffe8,
+    0x7f_fff3,
+    0x3f_ffea,
+    0x3f_ffeb,
+    0x1ff_ffee,
+    0x1ff_ffef,
+    0xff_fff4,
+    0xff_fff5,
+    0x3ff_ffea,
+    0x7f_fff4,
+    0x3ff_ffeb,
+    0x7ff_ffe6,
+    0x3ff_ffec,
+    0x3ff_ffed,
+    0x7ff_ffe7,
+    0x7ff_ffe8,
+    0x7ff_ffe9,
+    0x7ff_ffea,
+    0x7ff_ffeb,
+    0xfff_fffe,
+    0x7ff_ffec,
+    0x7ff_ffed,
+    0x7ff_ffee,
+    0x7ff_ffef,
+    0x7ff_fff0,
+    0x3ff_ffee,
+];
+
+/// Complete RFC 7541 Appendix B Huffman bit lengths (5..=30) indexed by byte value (0..=255).
+const HUFFMAN_LENGTHS: [u8; 256] = [
+    13, 23, 28, 28, 28, 28, 28, 28, 28, 24, 30, 28, 28, 30, 28, 28, 28, 28, 28, 28, 28, 28, 30, 28,
+    28, 28, 28, 28, 28, 28, 28, 28, 6, 10, 10, 12, 13, 6, 8, 11, 10, 10, 8, 11, 8, 6, 6, 6, 5, 5,
+    5, 6, 6, 6, 6, 6, 6, 6, 7, 8, 15, 6, 12, 10, 13, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 8, 7, 8, 13, 19, 13, 14, 6, 15, 5, 6, 5, 6, 5, 6, 6, 6, 5, 7, 7, 6, 6,
+    6, 5, 6, 7, 6, 5, 5, 6, 7, 7, 7, 7, 7, 15, 11, 14, 13, 28, 20, 22, 20, 20, 22, 22, 22, 23, 22,
+    23, 23, 23, 23, 23, 24, 23, 24, 24, 22, 23, 24, 23, 23, 23, 23, 21, 22, 23, 22, 23, 23, 24, 22,
+    21, 20, 22, 22, 23, 23, 21, 23, 22, 22, 24, 21, 22, 23, 23, 21, 21, 22, 21, 23, 22, 23, 23, 20,
+    22, 22, 22, 23, 22, 22, 23, 26, 26, 20, 19, 22, 23, 22, 25, 26, 26, 26, 27, 27, 26, 24, 25, 19,
+    21, 26, 27, 27, 26, 27, 24, 21, 21, 26, 26, 28, 27, 27, 27, 20, 24, 20, 21, 22, 21, 21, 23, 22,
+    22, 25, 25, 24, 24, 26, 23, 26, 27, 26, 26, 27, 27, 27, 27, 27, 28, 27, 27, 27, 27, 27, 26,
+];
+
 fn match_huffman_prefix(bits: u64, count: u32) -> Option<(u8, u32)> {
-    // (symbol, bit_length, code)
-    const TABLE: &[(u8, u32, u32)] = &[
-        (b'0', 5, 0x00),
-        (b'1', 5, 0x01),
-        (b'2', 5, 0x02),
-        (b'a', 5, 0x03),
-        (b'c', 5, 0x04),
-        (b'e', 5, 0x05),
-        (b'i', 5, 0x06),
-        (b'o', 5, 0x07),
-        (b's', 5, 0x08),
-        (b't', 5, 0x09),
-        (b' ', 6, 0x14),
-        (b'%', 6, 0x15),
-        (b'-', 6, 0x16),
-        (b'.', 6, 0x17),
-        (b'/', 6, 0x18),
-        (b'3', 6, 0x19),
-        (b'4', 6, 0x1a),
-        (b'5', 6, 0x1b),
-        (b'6', 6, 0x1c),
-        (b'7', 6, 0x1d),
-        (b'8', 6, 0x1e),
-        (b'9', 6, 0x1f),
-        (b'=', 6, 0x20),
-        (b'A', 6, 0x21),
-        (b'_', 6, 0x22),
-        (b'b', 6, 0x23),
-        (b'd', 6, 0x24),
-        (b'f', 6, 0x25),
-        (b'g', 6, 0x26),
-        (b'h', 6, 0x27),
-        (b'l', 6, 0x28),
-        (b'm', 6, 0x29),
-        (b'n', 6, 0x2a),
-        (b'p', 6, 0x2b),
-        (b'r', 6, 0x2c),
-        (b'u', 6, 0x2d),
-        (b':', 7, 0x5c),
-        (b'B', 7, 0x5d),
-        (b'C', 7, 0x5e),
-        (b'D', 7, 0x5f),
-        (b'E', 7, 0x60),
-        (b'F', 7, 0x61),
-        (b'G', 7, 0x62),
-        (b'H', 7, 0x63),
-        (b'I', 7, 0x64),
-        (b'J', 7, 0x65),
-        (b'K', 7, 0x66),
-        (b'L', 7, 0x67),
-        (b'M', 7, 0x68),
-        (b'N', 7, 0x69),
-        (b'O', 7, 0x6a),
-        (b'P', 7, 0x6b),
-        (b'Q', 7, 0x6c),
-        (b'R', 7, 0x6d),
-        (b'S', 7, 0x6e),
-        (b'T', 7, 0x6f),
-        (b'U', 7, 0x70),
-        (b'V', 7, 0x71),
-        (b'W', 7, 0x72),
-        (b'Y', 7, 0x73),
-        (b'j', 7, 0x74),
-        (b'k', 7, 0x75),
-        (b'q', 7, 0x76),
-        (b'v', 7, 0x77),
-        (b'w', 7, 0x78),
-        (b'x', 7, 0x79),
-        (b'y', 7, 0x7a),
-        (b'z', 7, 0x7b),
-        (b'&', 8, 0xf8),
-        (b'*', 8, 0xf9),
-        (b',', 8, 0xfa),
-        (b';', 8, 0xfb),
-        (b'X', 8, 0xfc),
-        (b'Z', 8, 0xfd),
-        (b'?', 10, 0x3f4),
-    ];
-    for &(sym, len, code) in TABLE {
-        if count >= len && (bits >> (count - len)) == u64::from(code) {
-            return Some((sym, len));
+    for sym in 0..256_usize {
+        let len = u32::from(HUFFMAN_LENGTHS[sym]);
+        if count >= len && (bits >> (count - len)) == u64::from(HUFFMAN_CODES[sym]) {
+            #[expect(clippy::cast_possible_truncation, reason = "sym is in 0..256")]
+            return Some((sym as u8, len));
         }
     }
     None
@@ -826,6 +1029,109 @@ mod tests {
             0xf1, 0xe3, 0xc2, 0xe5, 0xf2, 0x3a, 0x6b, 0xa0, 0xab, 0x90, 0xf4, 0xff,
         ];
         assert_eq!(decode_huffman(&huff).unwrap(), b"www.example.com");
+    }
+
+    fn encode_huffman(input: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut bits = 0_u64;
+        let mut count = 0_u32;
+        for &sym in input {
+            let len = u32::from(HUFFMAN_LENGTHS[usize::from(sym)]);
+            bits = (bits << len) | u64::from(HUFFMAN_CODES[usize::from(sym)]);
+            count += len;
+            while count >= 8 {
+                count -= 8;
+                #[expect(clippy::cast_possible_truncation, reason = "shifted to low 8 bits")]
+                out.push((bits >> count) as u8);
+                bits &= (1_u64 << count) - 1;
+            }
+        }
+        if count > 0 {
+            let pad = 8 - count;
+            #[expect(clippy::cast_possible_truncation, reason = "padded to single byte")]
+            out.push(((bits << pad) | ((1_u64 << pad) - 1)) as u8);
+        }
+        out
+    }
+
+    #[test]
+    fn huffman_table_is_complete_prefix_free_and_roundtrips_all_256_symbols() {
+        let mut intervals = Vec::with_capacity(256);
+        let mut kraft_sum = 1_u64; // 30-bit EOS symbol
+        for sym in 0..256_usize {
+            let len = u32::from(HUFFMAN_LENGTHS[sym]);
+            assert!((5..=30).contains(&len));
+            let shift = 30 - len;
+            let start = u64::from(HUFFMAN_CODES[sym]) << shift;
+            let span = 1_u64 << shift;
+            kraft_sum += span;
+            intervals.push((start, start + span));
+        }
+        assert_eq!(kraft_sum, 1_u64 << 30);
+        intervals.sort_unstable();
+        let mut cursor = 0_u64;
+        for (start, end) in intervals {
+            assert_eq!(start, cursor, "gap or overlap in RFC 7541 Huffman table");
+            cursor = end;
+        }
+        assert_eq!(cursor, (1_u64 << 30) - 1, "last slot must be 30-bit EOS");
+
+        let all_bytes: Vec<u8> = (0_u8..=255_u8).collect();
+        for &b in &all_bytes {
+            let enc = encode_huffman(&[b]);
+            assert_eq!(decode_huffman(&enc).unwrap(), vec![b], "byte {b:#04x}");
+        }
+        let enc_all = encode_huffman(&all_bytes);
+        assert_eq!(decode_huffman(&enc_all).unwrap(), all_bytes);
+
+        // Forbidden 30-bit EOS, overlong padding, and non-1 padding all fail cleanly.
+        assert!(decode_huffman(&[0xff, 0xff, 0xff, 0xff]).is_err());
+        assert!(decode_huffman(&[0x07, 0xff]).is_err());
+        assert!(decode_huffman(&[0x06]).is_err());
+    }
+
+    #[test]
+    fn qpack_decodes_browser_webtransport_connect_with_huffman_headers() {
+        let push_huff_value = |out: &mut Vec<u8>, value: &str| {
+            let enc = encode_huffman(value.as_bytes());
+            push_qpack_int(out, 0x80, 7, enc.len());
+            out.extend_from_slice(&enc);
+        };
+        let push_huff_literal = |out: &mut Vec<u8>, name: &str, value: &str| {
+            let enc_name = encode_huffman(name.as_bytes());
+            push_qpack_int(out, 0x28, 3, enc_name.len());
+            out.extend_from_slice(&enc_name);
+            push_huff_value(out, value);
+        };
+        let push_name_ref_huff = |out: &mut Vec<u8>, index: usize, value: &str| {
+            push_qpack_int(out, 0x50, 4, index);
+            push_huff_value(out, value);
+        };
+
+        let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36";
+        let sec_ch_ua = "\"Chromium\";v=\"132\"";
+        let mut block = vec![0x00, 0x00];
+        block.push(0xc0 | 15); // :method: CONNECT
+        push_huff_literal(&mut block, ":protocol", "webtransport");
+        block.push(0xc0 | 0x17); // :scheme: https
+        push_name_ref_huff(&mut block, 0, "relay.example:443");
+        push_name_ref_huff(&mut block, 1, "/v1/sealed/m-browser");
+        push_name_ref_huff(&mut block, 90, "https://app.example");
+        push_name_ref_huff(&mut block, 95, ua);
+        push_huff_literal(&mut block, "sec-ch-ua", sec_ch_ua);
+
+        let headers = decode_qpack_headers(&block).unwrap();
+        assert_eq!(find_header(&headers, ":method"), Some("CONNECT"));
+        assert_eq!(find_header(&headers, ":protocol"), Some("webtransport"));
+        assert_eq!(find_header(&headers, ":scheme"), Some("https"));
+        assert_eq!(
+            find_header(&headers, ":authority"),
+            Some("relay.example:443")
+        );
+        assert_eq!(find_header(&headers, ":path"), Some("/v1/sealed/m-browser"));
+        assert_eq!(find_header(&headers, "origin"), Some("https://app.example"));
+        assert_eq!(find_header(&headers, "user-agent"), Some(ua));
+        assert_eq!(find_header(&headers, "sec-ch-ua"), Some(sec_ch_ua));
     }
 
     #[test]

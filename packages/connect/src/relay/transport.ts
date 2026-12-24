@@ -1006,6 +1006,7 @@ export class SealedSessionClient {
             throw err;
           }
           if (res.status === 425) {
+            init.signal?.removeEventListener("abort", onAbort);
             await res.arrayBuffer().catch(() => {});
             await link.acceptPromise.catch(() => {});
             const retryLink = link.closed ? (await this.ensureActiveLink()).link : link;
