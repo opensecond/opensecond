@@ -1,4 +1,5 @@
 import { concatBytes, type RandomBytes, defaultRandomBytes } from "../bytes";
+import type { ConnectCryptoProvider } from "../cryptoProvider";
 import { decodeBase64Url, encodeBase64Url } from "../encoding";
 import { parseRelayUrl } from "../hosts";
 import {
@@ -6,7 +7,7 @@ import {
   encodeHttp1Request,
   executeHttp1OverStream,
   type HeaderInit,
-  type Http1RequestOptions,
+  type Http1ExecuteOptions,
   readHttp1ResponseFromStream,
   SealedHeaders,
   SealedResponse,
@@ -121,6 +122,8 @@ export interface SealedClientConfig {
   random?: RandomBytes;
   /** Optional float `[0, 1)` RNG for drain jitter scheduling. */
   randomFloat?: () => number;
+  /** Optional crypto/decompression provider override (`null` forces pure-JS defaults). */
+  cryptoProvider?: ConnectCryptoProvider | null;
   keepaliveMs?: number;
   pongTimeoutMs?: number;
   lifetimeMs?: number;
@@ -481,6 +484,7 @@ export class SealedSessionClient {
             earlyData: early0Rtt,
             version,
             random: this.random,
+            cryptoProvider: this.config.cryptoProvider,
           })
         : new DeviceSession({
             staticKey,
@@ -489,6 +493,7 @@ export class SealedSessionClient {
             pinned: this.pinnedKey,
             version,
             random: this.random,
+            cryptoProvider: this.config.cryptoProvider,
           });
 
     const flushDeviceOutput = (ws: WebSocketLike): void => {
@@ -953,14 +958,15 @@ export class SealedSessionClient {
     }
     const method = (init.method ?? "GET").toUpperCase();
     const safe0Rtt = isSafe0RttRequest(method, path);
-    const reqHeaders = acceptingGzip(init.headers);
-    const opts: Http1RequestOptions & { url?: string } = {
+    const reqHeaders = acceptingGzip(init.headers, this.config.cryptoProvider);
+    const opts: Http1ExecuteOptions = {
       method,
       target: path,
       host: this.machineId,
       headers: reqHeaders,
       body: init.body,
       url: `${this.wsUrl}${path}`,
+      cryptoProvider: this.config.cryptoProvider,
     };
 
     // Use a dedicated secondary WebTransport bidirectional stream for SSE so it never blocks RPCs.
@@ -1054,11 +1060,7 @@ export class SealedSessionClient {
     return frame;
   }
 
-  private async executeOnLink(
-    link: ActiveRelayLink,
-    opts: Http1RequestOptions & { url?: string },
-    signal?: AbortSignal,
-  ): Promise<SealedResponse> {
+  private async executeOnLink(link: ActiveRelayLink, opts: Http1ExecuteOptions, signal?: AbortSignal): Promise<SealedResponse> {
     const stream: YamuxStream = link.yamux.openStream();
     let aborted = false;
     const onAbort = () => {
@@ -1099,6 +1101,7 @@ export class SealedSessionClient {
         body: JSON.stringify({
           shares: pairing.shares.map((share) => encodeBase64Url(share)),
         }),
+        cryptoProvider: this.config.cryptoProvider,
       });
       const startBody = (await startRes.json()) as Record<string, unknown>;
       if (!startRes.ok) {
@@ -1139,6 +1142,7 @@ export class SealedSessionClient {
           name: options.name,
           model: options.model,
         }),
+        cryptoProvider: this.config.cryptoProvider,
       });
       const finishBody = (await finishRes.json()) as Record<string, unknown>;
       if (!finishRes.ok) {
@@ -1187,6 +1191,7 @@ export class SealedSessionClient {
           name: options.name,
           model: options.model,
         }),
+        cryptoProvider: this.config.cryptoProvider,
       });
       let answer: Record<string, unknown> = {};
       try {

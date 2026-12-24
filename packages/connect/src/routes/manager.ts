@@ -1,4 +1,5 @@
 import { defaultRandomBytes, type RandomBytes } from "../bytes";
+import type { ConnectCryptoProvider } from "../cryptoProvider";
 import { parseRelayUrl } from "../hosts";
 import { type RouteList } from "../probe";
 import { SealedSessionClient, type TicketStore, type WebSocketFactory } from "../relay/transport";
@@ -26,6 +27,7 @@ export interface RouteManagerOptions {
   webSocketFactory?: WebSocketFactory;
   now?: () => number;
   random?: RandomBytes;
+  cryptoProvider?: ConnectCryptoProvider | null;
   directHeadStartMs?: number;
   probeTimeoutMs?: number;
   moveBackPollMs?: number;
@@ -154,6 +156,7 @@ export class RouteManager {
       webSocketFactory: this.options.webSocketFactory,
       now: this.now,
       random: this.random,
+      cryptoProvider: this.options.cryptoProvider,
       onPinnedKey: (key) => {
         if (!this.pinnedKey) {
           this.pinnedKey = new Uint8Array(key);

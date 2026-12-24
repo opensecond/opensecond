@@ -1,4 +1,5 @@
 import { concatBytes, constantTimeEqual, type RandomBytes } from "../bytes";
+import type { ConnectCryptoProvider } from "../cryptoProvider";
 import { machineIdOf } from "../machineId";
 import type { StaticKeyHandle } from "../signature";
 import { sealedPrologue } from "../statements";
@@ -31,6 +32,7 @@ export interface DeviceConfig {
   version?: number;
   fixedEphemeral?: Uint8Array;
   random?: RandomBytes;
+  cryptoProvider?: ConnectCryptoProvider | null;
 }
 
 export interface IkDeviceConfig extends DeviceConfig {
@@ -117,6 +119,7 @@ export class DeviceSession {
       staticKey: config.staticKey,
       ephemeralSecret: config.fixedEphemeral,
       random: config.random,
+      cryptoProvider: config.cryptoProvider,
     });
     const msg1 = this.handshake.writeMessage1(new Uint8Array(0));
     this.outputChunks.push(encodeDevicePreamble(version), encodeFrame(msg1));
@@ -139,6 +142,7 @@ export class DeviceSession {
       remoteStatic: config.pinnedStaticKey,
       ephemeralSecret: config.fixedEphemeral,
       random: config.random,
+      cryptoProvider: config.cryptoProvider,
     });
     const payload = encodeIkClientPayload({
       clientTimeMs: config.clientTimeMs,

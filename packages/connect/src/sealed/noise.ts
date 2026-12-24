@@ -2,6 +2,7 @@ import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes, defaultRandomBytes, type RandomBytes, u64le, utf8Encode } from "../bytes";
+import { resolveConnectCryptoProvider, type ConnectCryptoProvider } from "../cryptoProvider";
 import { type StaticKeyHandle, x25519Dh, x25519PublicKey } from "../signature";
 
 export const NOISE_PROTOCOL_NAME = "Noise_XX_25519_ChaChaPoly_SHA256";
@@ -19,10 +20,18 @@ function makeNonce(counter: bigint): Uint8Array {
   return concatBytes(new Uint8Array(4), u64le(counter));
 }
 
-function hkdf2(chainingKey: Uint8Array, ikm: Uint8Array): [Uint8Array, Uint8Array] {
-  const tempKey = hmac(sha256, chainingKey, ikm);
-  const out1 = hmac(sha256, tempKey, new Uint8Array([1]));
-  const out2 = hmac(sha256, tempKey, concatBytes(out1, new Uint8Array([2])));
+function hashSha256(data: Uint8Array, provider: ConnectCryptoProvider | null): Uint8Array {
+  return provider ? provider.sha256(data) : sha256(data);
+}
+
+function macHmacSha256(key: Uint8Array, data: Uint8Array, provider: ConnectCryptoProvider | null): Uint8Array {
+  return provider ? provider.hmacSha256(key, data) : hmac(sha256, key, data);
+}
+
+function hkdf2(chainingKey: Uint8Array, ikm: Uint8Array, provider: ConnectCryptoProvider | null): [Uint8Array, Uint8Array] {
+  const tempKey = macHmacSha256(chainingKey, ikm, provider);
+  const out1 = macHmacSha256(tempKey, new Uint8Array([1]), provider);
+  const out2 = macHmacSha256(tempKey, concatBytes(out1, new Uint8Array([2])), provider);
   return [out1, out2];
 }
 
@@ -30,9 +39,11 @@ function hkdf2(chainingKey: Uint8Array, ikm: Uint8Array): [Uint8Array, Uint8Arra
 export class CipherState {
   private key: Uint8Array | null;
   private counter = 0n;
+  private readonly cryptoProvider?: ConnectCryptoProvider | null;
 
-  constructor(key: Uint8Array | null = null) {
+  constructor(key: Uint8Array | null = null, cryptoProvider?: ConnectCryptoProvider | null) {
     this.key = key ? new Uint8Array(key) : null;
+    this.cryptoProvider = cryptoProvider;
   }
 
   hasKey(): boolean {
@@ -51,7 +62,10 @@ export class CipherState {
     if (!this.key) return new Uint8Array(plaintext);
     if (this.counter >= MAX_NONCE) throw new NoiseError("Noise nonce exhausted");
     const n = makeNonce(this.counter);
-    const out = chacha20poly1305(this.key, n, ad).encrypt(plaintext);
+    const provider = resolveConnectCryptoProvider(this.cryptoProvider);
+    const out = provider
+      ? provider.chacha20Poly1305Encrypt(this.key, n, ad, plaintext)
+      : chacha20poly1305(this.key, n, ad).encrypt(plaintext);
     this.counter += 1n;
     return out;
   }
@@ -60,8 +74,11 @@ export class CipherState {
     if (!this.key) return new Uint8Array(ciphertext);
     if (this.counter >= MAX_NONCE) throw new NoiseError("Noise nonce exhausted");
     const n = makeNonce(this.counter);
+    const provider = resolveConnectCryptoProvider(this.cryptoProvider);
     try {
-      const out = chacha20poly1305(this.key, n, ad).decrypt(ciphertext);
+      const out = provider
+        ? provider.chacha20Poly1305Decrypt(this.key, n, ad, ciphertext)
+        : chacha20poly1305(this.key, n, ad).decrypt(ciphertext);
       this.counter += 1n;
       return out;
     } catch {
@@ -72,7 +89,11 @@ export class CipherState {
   /** Noise `Rekey()`: encrypt 32 zero bytes under nonce 2^64 - 1 and replace `k`, leaving `n` unchanged. */
   rekey(): void {
     if (!this.key) return;
-    const out = chacha20poly1305(this.key, makeNonce(MAX_NONCE), new Uint8Array(0)).encrypt(new Uint8Array(32));
+    const n = makeNonce(MAX_NONCE);
+    const ad = new Uint8Array(0);
+    const zeros = new Uint8Array(32);
+    const provider = resolveConnectCryptoProvider(this.cryptoProvider);
+    const out = provider ? provider.chacha20Poly1305Encrypt(this.key, n, ad, zeros) : chacha20poly1305(this.key, n, ad).encrypt(zeros);
     this.key = new Uint8Array(out.subarray(0, 32));
   }
 }
@@ -82,12 +103,15 @@ export class SymmetricState {
   private ck: Uint8Array;
   private h: Uint8Array;
   private cipher: CipherState;
+  private readonly cryptoProvider?: ConnectCryptoProvider | null;
 
-  constructor(protocolName = NOISE_PROTOCOL_NAME) {
+  constructor(protocolName = NOISE_PROTOCOL_NAME, cryptoProvider?: ConnectCryptoProvider | null) {
+    this.cryptoProvider = cryptoProvider;
     const nameBytes = utf8Encode(protocolName);
-    this.h = nameBytes.length <= 32 ? concatBytes(nameBytes, new Uint8Array(32 - nameBytes.length)) : sha256(nameBytes);
+    const provider = resolveConnectCryptoProvider(cryptoProvider);
+    this.h = nameBytes.length <= 32 ? concatBytes(nameBytes, new Uint8Array(32 - nameBytes.length)) : hashSha256(nameBytes, provider);
     this.ck = new Uint8Array(this.h);
-    this.cipher = new CipherState(null);
+    this.cipher = new CipherState(null, cryptoProvider);
   }
 
   handshakeHash(): Uint8Array {
@@ -95,13 +119,13 @@ export class SymmetricState {
   }
 
   mixHash(data: Uint8Array): void {
-    this.h = sha256(concatBytes(this.h, data));
+    this.h = hashSha256(concatBytes(this.h, data), resolveConnectCryptoProvider(this.cryptoProvider));
   }
 
   mixKey(ikm: Uint8Array): void {
-    const [nextCk, tempK] = hkdf2(this.ck, ikm);
+    const [nextCk, tempK] = hkdf2(this.ck, ikm, resolveConnectCryptoProvider(this.cryptoProvider));
     this.ck = nextCk;
-    this.cipher = new CipherState(tempK);
+    this.cipher = new CipherState(tempK, this.cryptoProvider);
   }
 
   encryptAndHash(plaintext: Uint8Array): Uint8Array {
@@ -117,8 +141,8 @@ export class SymmetricState {
   }
 
   split(): [CipherState, CipherState] {
-    const [k1, k2] = hkdf2(this.ck, new Uint8Array(0));
-    return [new CipherState(k1), new CipherState(k2)];
+    const [k1, k2] = hkdf2(this.ck, new Uint8Array(0), resolveConnectCryptoProvider(this.cryptoProvider));
+    return [new CipherState(k1, this.cryptoProvider), new CipherState(k2, this.cryptoProvider)];
   }
 }
 
@@ -133,21 +157,29 @@ export interface NoiseTransport {
 export class NoiseInitiator {
   private readonly symmetric: SymmetricState;
   private readonly staticKey: StaticKeyHandle;
+  private readonly cryptoProvider?: ConnectCryptoProvider | null;
   private readonly ephSecret: Uint8Array;
   private readonly ephPublic: Uint8Array;
   private remoteEphemeral: Uint8Array | null = null;
   private remoteStatic: Uint8Array | null = null;
   private phase: "msg1" | "msg2" | "msg3" | "done" = "msg1";
 
-  constructor(options: { prologue: Uint8Array; staticKey: StaticKeyHandle; ephemeralSecret?: Uint8Array; random?: RandomBytes }) {
-    this.symmetric = new SymmetricState();
+  constructor(options: {
+    prologue: Uint8Array;
+    staticKey: StaticKeyHandle;
+    ephemeralSecret?: Uint8Array;
+    random?: RandomBytes;
+    cryptoProvider?: ConnectCryptoProvider | null;
+  }) {
+    this.cryptoProvider = options.cryptoProvider;
+    this.symmetric = new SymmetricState(NOISE_PROTOCOL_NAME, options.cryptoProvider);
     this.symmetric.mixHash(options.prologue);
     this.staticKey = options.staticKey;
     const rand = options.random ?? defaultRandomBytes;
     const eph = options.ephemeralSecret ? new Uint8Array(options.ephemeralSecret) : rand(32);
     if (eph.length !== 32) throw new NoiseError("Ephemeral secret must be 32 bytes");
     this.ephSecret = eph;
-    this.ephPublic = x25519PublicKey(eph);
+    this.ephPublic = x25519PublicKey(eph, this.cryptoProvider);
   }
 
   /** Produces message 1 (`e || EncryptAndHash(payload)`). */
@@ -167,7 +199,7 @@ export class NoiseInitiator {
     this.remoteEphemeral = new Uint8Array(re);
     this.symmetric.mixHash(re);
 
-    const ee = x25519Dh(this.ephSecret, re);
+    const ee = x25519Dh(this.ephSecret, re, this.cryptoProvider);
     if (!ee) throw new NoiseError("Zero DH result on ee");
     this.symmetric.mixKey(ee);
 
@@ -175,7 +207,7 @@ export class NoiseInitiator {
     if (rs.length !== 32) throw new NoiseError("Invalid remote static key length");
     this.remoteStatic = rs;
 
-    const es = x25519Dh(this.ephSecret, rs);
+    const es = x25519Dh(this.ephSecret, rs, this.cryptoProvider);
     if (!es) throw new NoiseError("Zero DH result on es");
     this.symmetric.mixKey(es);
 
@@ -217,20 +249,28 @@ export class NoiseInitiator {
 export class NoiseResponder {
   private readonly symmetric: SymmetricState;
   private readonly staticKey: StaticKeyHandle;
+  private readonly cryptoProvider?: ConnectCryptoProvider | null;
   private readonly ephSecret: Uint8Array;
   private readonly ephPublic: Uint8Array;
   private remoteEphemeral: Uint8Array | null = null;
   private phase: "msg1" | "msg2" | "msg3" | "done" = "msg1";
 
-  constructor(options: { prologue: Uint8Array; staticKey: StaticKeyHandle; ephemeralSecret?: Uint8Array; random?: RandomBytes }) {
-    this.symmetric = new SymmetricState();
+  constructor(options: {
+    prologue: Uint8Array;
+    staticKey: StaticKeyHandle;
+    ephemeralSecret?: Uint8Array;
+    random?: RandomBytes;
+    cryptoProvider?: ConnectCryptoProvider | null;
+  }) {
+    this.cryptoProvider = options.cryptoProvider;
+    this.symmetric = new SymmetricState(NOISE_PROTOCOL_NAME, options.cryptoProvider);
     this.symmetric.mixHash(options.prologue);
     this.staticKey = options.staticKey;
     const rand = options.random ?? defaultRandomBytes;
     const eph = options.ephemeralSecret ? new Uint8Array(options.ephemeralSecret) : rand(32);
     if (eph.length !== 32) throw new NoiseError("Ephemeral secret must be 32 bytes");
     this.ephSecret = eph;
-    this.ephPublic = x25519PublicKey(eph);
+    this.ephPublic = x25519PublicKey(eph, this.cryptoProvider);
   }
 
   /** Consumes message 1 (`-> e`) and returns its decrypted payload. */
@@ -251,7 +291,7 @@ export class NoiseResponder {
       throw new NoiseError("Unexpected phase for message 2");
     }
     this.symmetric.mixHash(this.ephPublic);
-    const ee = x25519Dh(this.ephSecret, this.remoteEphemeral);
+    const ee = x25519Dh(this.ephSecret, this.remoteEphemeral, this.cryptoProvider);
     if (!ee) throw new NoiseError("Zero DH result on ee");
     this.symmetric.mixKey(ee);
 
@@ -272,7 +312,7 @@ export class NoiseResponder {
     const rs = this.symmetric.decryptAndHash(message.subarray(0, 48));
     if (rs.length !== 32) throw new NoiseError("Invalid remote static key length");
 
-    const se = x25519Dh(this.ephSecret, rs);
+    const se = x25519Dh(this.ephSecret, rs, this.cryptoProvider);
     if (!se) throw new NoiseError("Zero DH result on se");
     this.symmetric.mixKey(se);
 
@@ -295,6 +335,7 @@ export class NoiseResponder {
 export class NoiseIkInitiator {
   private readonly symmetric: SymmetricState;
   private readonly staticKey: StaticKeyHandle;
+  private readonly cryptoProvider?: ConnectCryptoProvider | null;
   private readonly remoteStatic: Uint8Array;
   private readonly ephSecret: Uint8Array;
   private readonly ephPublic: Uint8Array;
@@ -306,12 +347,14 @@ export class NoiseIkInitiator {
     remoteStatic: Uint8Array;
     ephemeralSecret?: Uint8Array;
     random?: RandomBytes;
+    cryptoProvider?: ConnectCryptoProvider | null;
   }) {
     if (options.remoteStatic.length !== 32) {
       throw new NoiseError("Remote static public key must be 32 bytes");
     }
+    this.cryptoProvider = options.cryptoProvider;
     this.remoteStatic = new Uint8Array(options.remoteStatic);
-    this.symmetric = new SymmetricState(NOISE_IK_PROTOCOL_NAME);
+    this.symmetric = new SymmetricState(NOISE_IK_PROTOCOL_NAME, options.cryptoProvider);
     this.symmetric.mixHash(options.prologue);
     // Pre-message `<- s`.
     this.symmetric.mixHash(this.remoteStatic);
@@ -320,14 +363,14 @@ export class NoiseIkInitiator {
     const eph = options.ephemeralSecret ? new Uint8Array(options.ephemeralSecret) : rand(32);
     if (eph.length !== 32) throw new NoiseError("Ephemeral secret must be 32 bytes");
     this.ephSecret = eph;
-    this.ephPublic = x25519PublicKey(eph);
+    this.ephPublic = x25519PublicKey(eph, this.cryptoProvider);
   }
 
   /** Produces flight 1 (`-> e, es, s, ss` + encrypted payload). */
   async writeMessage1(payload: Uint8Array = new Uint8Array(0)): Promise<Uint8Array> {
     if (this.phase !== "msg1") throw new NoiseError("Unexpected phase for Noise_IK message 1");
     this.symmetric.mixHash(this.ephPublic);
-    const es = x25519Dh(this.ephSecret, this.remoteStatic);
+    const es = x25519Dh(this.ephSecret, this.remoteStatic, this.cryptoProvider);
     if (!es) throw new NoiseError("Zero DH result on es");
     this.symmetric.mixKey(es);
     const encS = this.symmetric.encryptAndHash(this.staticKey.publicKey);
@@ -345,7 +388,7 @@ export class NoiseIkInitiator {
     if (message.length < 32 + 16) throw new NoiseError("Noise_IK message 2 too short");
     const re = message.subarray(0, 32);
     this.symmetric.mixHash(re);
-    const ee = x25519Dh(this.ephSecret, re);
+    const ee = x25519Dh(this.ephSecret, re, this.cryptoProvider);
     if (!ee) throw new NoiseError("Zero DH result on ee");
     this.symmetric.mixKey(ee);
     // `se`: responder ephemeral `re` with initiator static `s` — async via staticKey.dh.
@@ -358,7 +401,7 @@ export class NoiseIkInitiator {
     if (message.length < 32 + 16) throw new NoiseError("Noise_IK message 2 too short");
     const re = message.subarray(0, 32);
     this.symmetric.mixHash(re);
-    const ee = x25519Dh(this.ephSecret, re);
+    const ee = x25519Dh(this.ephSecret, re, this.cryptoProvider);
     if (!ee) throw new NoiseError("Zero DH result on ee");
     this.symmetric.mixKey(ee);
     const se = await this.staticKey.dh(re);
@@ -383,14 +426,22 @@ export class NoiseIkInitiator {
 export class NoiseIkResponder {
   private readonly symmetric: SymmetricState;
   private readonly staticKey: StaticKeyHandle;
+  private readonly cryptoProvider?: ConnectCryptoProvider | null;
   private readonly ephSecret: Uint8Array;
   private readonly ephPublic: Uint8Array;
   private remoteEphemeral: Uint8Array | null = null;
   private remoteStatic: Uint8Array | null = null;
   private phase: "msg1" | "msg2" | "done" = "msg1";
 
-  constructor(options: { prologue: Uint8Array; staticKey: StaticKeyHandle; ephemeralSecret?: Uint8Array; random?: RandomBytes }) {
-    this.symmetric = new SymmetricState(NOISE_IK_PROTOCOL_NAME);
+  constructor(options: {
+    prologue: Uint8Array;
+    staticKey: StaticKeyHandle;
+    ephemeralSecret?: Uint8Array;
+    random?: RandomBytes;
+    cryptoProvider?: ConnectCryptoProvider | null;
+  }) {
+    this.cryptoProvider = options.cryptoProvider;
+    this.symmetric = new SymmetricState(NOISE_IK_PROTOCOL_NAME, options.cryptoProvider);
     this.symmetric.mixHash(options.prologue);
     // Pre-message `<- s`.
     this.symmetric.mixHash(options.staticKey.publicKey);
@@ -399,7 +450,7 @@ export class NoiseIkResponder {
     const eph = options.ephemeralSecret ? new Uint8Array(options.ephemeralSecret) : rand(32);
     if (eph.length !== 32) throw new NoiseError("Ephemeral secret must be 32 bytes");
     this.ephSecret = eph;
-    this.ephPublic = x25519PublicKey(eph);
+    this.ephPublic = x25519PublicKey(eph, this.cryptoProvider);
   }
 
   /** Consumes flight 1 (`-> e, es, s, ss`) and returns its payload plus client static & ephemeral keys. */
@@ -429,10 +480,10 @@ export class NoiseIkResponder {
       throw new NoiseError("Unexpected phase for Noise_IK message 2");
     }
     this.symmetric.mixHash(this.ephPublic);
-    const ee = x25519Dh(this.ephSecret, this.remoteEphemeral);
+    const ee = x25519Dh(this.ephSecret, this.remoteEphemeral, this.cryptoProvider);
     if (!ee) throw new NoiseError("Zero DH result on ee");
     this.symmetric.mixKey(ee);
-    const se = x25519Dh(this.ephSecret, this.remoteStatic);
+    const se = x25519Dh(this.ephSecret, this.remoteStatic, this.cryptoProvider);
     if (!se) throw new NoiseError("Zero DH result on se");
     this.symmetric.mixKey(se);
     const encPayload = this.symmetric.encryptAndHash(payload);
