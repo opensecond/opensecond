@@ -8,6 +8,7 @@ import {
   type AgentAvailabilityStatus,
   type AgentInfoResponse,
   type AgentInfoUpdateRequest,
+  type AgentMode,
   type Approval,
   type AuthReply,
   type ChatMessage,
@@ -21,7 +22,6 @@ import {
   type MentionCandidatesResponse,
   type NeedsYouDigestBlock,
   type OpenSecondState,
-  type ParticipationMode,
   type ProviderField,
   type RoomStreamEvent,
   type State,
@@ -94,11 +94,13 @@ describe("@opensecond/api-types", () => {
   });
 
   it("exposes W13 Group Info, Guest isolation, event pill, mention, and Agent Info types", () => {
-    expectTypeOf<ParticipationMode>().toEqualTypeOf<"lead" | "smart" | "mention_only">();
+    expectTypeOf<AgentMode>().toEqualTypeOf<"active" | "listen" | "mention">();
     expectTypeOf<AgentAvailabilityStatus>().toEqualTypeOf<"active" | "busy" | "idle" | "offline">();
     expectTypeOf<GroupInfoResponse["spaceName"]>().toBeString();
+    expectTypeOf<GroupInfoResponse["leadAgentId"]>().toEqualTypeOf<string | null | undefined>();
     expectTypeOf<GroupInfoResponse["members"]>().toEqualTypeOf<GroupMemberView[]>();
-    expectTypeOf<GroupMemberView["participationMode"]>().toEqualTypeOf<ParticipationMode>();
+    expectTypeOf<GroupMemberView["mode"]>().toEqualTypeOf<AgentMode>();
+    expectTypeOf<GroupMemberView["isLead"]>().toEqualTypeOf<boolean | undefined>();
     expectTypeOf<GroupMemberView["isGuest"]>().toBeBoolean();
     expectTypeOf<GroupMemberView["sharePastMessages"]>().toBeBoolean();
     expectTypeOf<GroupEventBlock["text"]>().toBeString();

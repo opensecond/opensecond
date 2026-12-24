@@ -1290,6 +1290,7 @@ async fn plugin_http_routes_discovery_mcp_tool_sse_and_shutdown() {
                 ),
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             opensecond_core::execution::EndpointKind::Room,
             None,

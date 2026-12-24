@@ -703,6 +703,7 @@ mod tests {
             anchor: anchor.map(MessageId::new),
             archived_at: None,
             group_brief: None,
+            lead_agent_id: None,
         }
     }
 

@@ -80,6 +80,7 @@ impl RunnerService {
             lane,
             fence_token,
             delegation: None,
+            is_guest: false,
         };
         match tokens
             .issue(

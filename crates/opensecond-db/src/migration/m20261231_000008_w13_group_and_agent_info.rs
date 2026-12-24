@@ -2,6 +2,7 @@
 //! channel guest roles, and Agent Info role/notification fields:
 //!
 //! - `rooms.group_brief`: nullable editable group brief text.
+//! - `rooms.lead_agent_id`: nullable designated group Lead agent id (separate from per-member mode).
 //! - `scope_agents.share_past_messages`: integer boolean (default `1` for same-Space members,
 //!   backfilled to `0` for guest rows).
 //! - `scope_agents.history_cutoff_message_id`: nullable message id captured on join.
@@ -28,6 +29,16 @@ impl MigrationTrait for Migration {
                     Table::alter()
                         .table(Rooms::Table)
                         .add_column(string_null(Rooms::GroupBrief))
+                        .to_owned(),
+                )
+                .await?;
+        }
+        if !manager.has_column("rooms", "lead_agent_id").await? {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(Rooms::Table)
+                        .add_column(string_null(Rooms::LeadAgentId))
                         .to_owned(),
                 )
                 .await?;
@@ -129,6 +140,14 @@ impl MigrationTrait for Migration {
             ),
             (
                 "rooms",
+                "lead_agent_id",
+                Table::alter()
+                    .table(Rooms::Table)
+                    .drop_column(Rooms::LeadAgentId)
+                    .to_owned(),
+            ),
+            (
+                "rooms",
                 "group_brief",
                 Table::alter()
                     .table(Rooms::Table)
@@ -148,6 +167,7 @@ impl MigrationTrait for Migration {
 enum Rooms {
     Table,
     GroupBrief,
+    LeadAgentId,
 }
 
 #[derive(DeriveIden)]

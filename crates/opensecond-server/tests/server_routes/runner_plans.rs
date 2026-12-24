@@ -84,6 +84,7 @@ async fn runner_lease(app: &TestApp, session: Option<&str>) -> String {
                 },
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Runner,
             None,

@@ -460,6 +460,8 @@ pub struct ChannelMember {
     pub name: String,
     /// Participation mode in this scope.
     pub mode: AgentMode,
+    /// Whether this member is the designated Lead for the group.
+    pub is_lead: bool,
 }
 
 /// Grounded roster metadata injected into turns on shared multi-agent scopes.
@@ -507,7 +509,13 @@ pub fn format_channel_context(ctx: &ChannelContext) -> Option<String> {
     let roster: Vec<String> = ctx
         .members
         .iter()
-        .map(|member| format!("{} ({})", member.name, mode_label(member.mode)))
+        .map(|member| {
+            if member.is_lead {
+                format!("{} ({}, Lead)", member.name, mode_label(member.mode))
+            } else {
+                format!("{} ({})", member.name, mode_label(member.mode))
+            }
+        })
         .collect();
     let self_name = ctx
         .members
@@ -855,6 +863,7 @@ mod tests {
                 id: main.clone(),
                 name: "Main".to_owned(),
                 mode: AgentMode::Active,
+                is_lead: false,
             }],
             group_brief: None,
         };
@@ -878,23 +887,26 @@ mod tests {
                     id: main,
                     name: "Main".to_owned(),
                     mode: AgentMode::Active,
+                    is_lead: false,
                 },
                 ChannelMember {
                     id: architect,
                     name: "Architect".to_owned(),
                     mode: AgentMode::Listen,
+                    is_lead: true,
                 },
                 ChannelMember {
                     id: designer,
                     name: "Product Designer".to_owned(),
                     mode: AgentMode::Mention,
+                    is_lead: false,
                 },
             ],
             group_brief: Some("Coordinate Q2 launch assets".to_owned()),
         };
         let rendered = format_channel_context(&shared).unwrap();
         assert!(
-            rendered.contains("Shared channel #general — teammates here: Main (Active), Architect (Smart), Product Designer (Mention). You are Architect."),
+            rendered.contains("Shared channel #general — teammates here: Main (Active), Architect (Smart, Lead), Product Designer (Mention). You are Architect."),
             "{rendered}"
         );
         assert!(

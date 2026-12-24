@@ -36,6 +36,8 @@ pub(crate) struct Model {
     pub(crate) kind: String,
     /// Editable group brief injected into every participating agent's context.
     pub(crate) group_brief: Option<String>,
+    /// Optional designated group Lead agent id (separate from per-member mode).
+    pub(crate) lead_agent_id: Option<String>,
     /// What was said in it.
     #[sea_orm(has_many)]
     pub(crate) messages: HasMany<super::message::Entity>,

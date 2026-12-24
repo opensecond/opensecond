@@ -771,7 +771,8 @@ pub(super) async fn get_info(
 }
 
 /// Updates Agent Info fields including role, instructions, notifications, model/compute override,
-/// monthly limit, active toggle, policies, and operational limits.
+/// monthly limit, active toggle, policies, and operational limits. Mutating `monthlyLimitCents`,
+/// `spendCap`, or `modelCompute` requires verified owner authorization (`SignedIn`).
 #[utoipa::path(
     patch,
     path = "/api/agents/{id}/info",
@@ -797,7 +798,15 @@ pub(super) async fn update_info(
         Ok(body) => body,
         Err(error) => return error.into_response(),
     };
-    agent_info_response(app.agent_info().update_info(&id, body).await)
+    agent_info_response(
+        app.agent_info()
+            .update_info(
+                opensecond_core::group_info::AgentInfoActor::Owner,
+                &id,
+                body,
+            )
+            .await,
+    )
 }
 
 /// Adds an agent to a group channel from Agent Info and returns the refreshed Agent Info payload.

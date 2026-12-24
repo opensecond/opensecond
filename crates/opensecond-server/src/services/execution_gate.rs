@@ -186,7 +186,7 @@ impl ExecutionGateService {
             },
             None => BudgetSnapshot::default(),
         };
-        let is_guest_thread = identity.delegation.as_ref().is_some_and(|d| d.is_guest);
+        let is_guest_thread = identity.is_guest();
         let input = GateInput {
             identity,
             agent_enabled,

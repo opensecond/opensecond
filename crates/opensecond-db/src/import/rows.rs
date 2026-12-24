@@ -735,6 +735,7 @@ impl ImportStore {
                 }
                 .to_owned()),
                 group_brief: Set(None),
+                lead_agent_id: Set(None),
             });
             room::Entity::insert_many(models)
                 .on_conflict(

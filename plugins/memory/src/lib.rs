@@ -39,9 +39,9 @@ use crate::cognition::{FactCognitionOutcome, FactGroundingInfo};
 pub use crate::fact_service::{FOLDER, FactError, FactService, FactWriteOutcome, write_whole};
 use crate::hooks::MemoryHooks;
 pub use crate::host::{
-    DefaultMemoryToolHost, FactEventSink, LearningStorage, MemoryExportNotesReader,
-    MemoryStorageError, MemoryToolHost, MemoryTurnStart, NoFactEvents, ProjectNameLookup,
-    RecallIndexBatch, RecallStorage, RecallTaskLineRecord, RecallTaskRecord,
+    DefaultMemoryToolHost, FactEventSink, GuestRecallConstraint, LearningStorage,
+    MemoryExportNotesReader, MemoryStorageError, MemoryToolHost, MemoryTurnStart, NoFactEvents,
+    ProjectNameLookup, RecallIndexBatch, RecallStorage, RecallTaskLineRecord, RecallTaskRecord,
     RecallTranscriptOffset, SaidRecord,
 };
 pub use crate::learning_service::LearningService;

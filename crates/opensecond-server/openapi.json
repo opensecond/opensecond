@@ -3217,7 +3217,7 @@
         "tags": [
           "rooms"
         ],
-        "summary": "Updates a group member's participation mode and/or past-history sharing setting.",
+        "summary": "Updates a group member's canonical mode, Lead flag, and/or past-history sharing setting.",
         "operationId": "update_member",
         "parameters": [
           {
@@ -12627,7 +12627,7 @@
         "tags": [
           "agents"
         ],
-        "summary": "Updates Agent Info fields including role, instructions, notifications, model/compute override,\nmonthly limit, active toggle, policies, and operational limits.",
+        "summary": "Updates Agent Info fields including role, instructions, notifications, model/compute override,\nmonthly limit, active toggle, policies, and operational limits. Mutating `monthlyLimitCents`,\n`spendCap`, or `modelCompute` requires verified owner authorization (`SignedIn`).",
         "operationId": "update_info",
         "parameters": [
           {
@@ -25903,16 +25903,23 @@
             "$ref": "#/components/schemas/RoomId",
             "description": "Target group channel room id."
           },
-          "participationMode": {
+          "mode": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ParticipationMode",
-                "description": "Initial participation mode (`smart` by default)."
+                "$ref": "#/components/schemas/AgentMode",
+                "description": "Initial canonical mode (`listen` / Smart by default)."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "isLead": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to designate this agent as the group Lead."
           },
           "sharePastMessages": {
             "type": [
@@ -25934,16 +25941,23 @@
             "$ref": "#/components/schemas/ConfiguredAgentId",
             "description": "Agent id to add."
           },
-          "participationMode": {
+          "mode": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ParticipationMode",
-                "description": "Initial participation mode (`smart` by default)."
+                "$ref": "#/components/schemas/AgentMode",
+                "description": "Initial canonical mode (`listen` / Smart by default)."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "isLead": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to designate this member as the group Lead."
           },
           "sharePastMessages": {
             "type": [
@@ -25969,16 +25983,23 @@
               }
             ]
           },
-          "participationMode": {
+          "mode": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ParticipationMode",
-                "description": "Initial participation mode for `agentId` (`smart` by default)."
+                "$ref": "#/components/schemas/AgentMode",
+                "description": "Initial canonical mode for `agentId` (`listen` / Smart by default)."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "isLead": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to designate `agentId` as the group Lead."
           },
           "sharePastMessages": {
             "type": [
@@ -26842,7 +26863,7 @@
           "name",
           "spaceId",
           "spaceName",
-          "participationMode",
+          "mode",
           "sharePastMessages",
           "isGuest",
           "memberCount",
@@ -26866,9 +26887,13 @@
             "type": "string",
             "description": "Group's owning Space display name."
           },
-          "participationMode": {
-            "$ref": "#/components/schemas/ParticipationMode",
-            "description": "Agent's participation mode in this group."
+          "mode": {
+            "$ref": "#/components/schemas/AgentMode",
+            "description": "Agent's canonical mode in this group (`active`, `listen` (Smart), or `mention`)."
+          },
+          "isLead": {
+            "type": "boolean",
+            "description": "Whether this agent is the designated Lead in this group."
           },
           "sharePastMessages": {
             "type": "boolean",
@@ -27176,6 +27201,15 @@
           "part",
           "verify",
           "lane"
+        ]
+      },
+      "AgentMode": {
+        "type": "string",
+        "description": "Canonical per-member turn-taking mode in a Scope (`active`, `listen` (Smart), or `mention`).",
+        "enum": [
+          "active",
+          "listen",
+          "mention"
         ]
       },
       "AgentModelComputeSummary": {
@@ -42046,11 +42080,11 @@
             "type": "boolean",
             "description": "Whether the affected agent is a cross-Space Guest."
           },
-          "participationMode": {
+          "mode": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ParticipationMode",
-                "description": "New participation mode, when applicable."
+                "$ref": "#/components/schemas/AgentMode",
+                "description": "New canonical mode, when applicable."
               },
               {
                 "type": "null"
@@ -42060,13 +42094,20 @@
           "previousMode": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ParticipationMode",
-                "description": "Previous participation mode, when applicable."
+                "$ref": "#/components/schemas/AgentMode",
+                "description": "Previous canonical mode, when applicable."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "isLead": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Updated Lead flag, when applicable."
           },
           "sharePastMessages": {
             "type": [
@@ -42083,7 +42124,8 @@
         "enum": [
           "member_added",
           "member_removed",
-          "participation_mode_changed",
+          "mode_changed",
+          "lead_changed",
           "history_sharing_changed",
           "brief_updated"
         ]
@@ -42185,6 +42227,17 @@
             ],
             "description": "Editable group brief injected into every participating agent's context."
           },
+          "leadAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Optional designated group Lead agent id (separate from per-member mode)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "memberCount": {
             "type": "integer",
             "format": "int32",
@@ -42257,7 +42310,6 @@
         "required": [
           "agentId",
           "name",
-          "participationMode",
           "mode",
           "scopeRole",
           "isGuest",
@@ -42291,13 +42343,13 @@
             ],
             "description": "Optional avatar identifier or URL."
           },
-          "participationMode": {
-            "$ref": "#/components/schemas/ParticipationMode",
-            "description": "Canonical participation mode (`lead`, `smart`, `mention_only`)."
-          },
           "mode": {
-            "type": "string",
-            "description": "Storage mode (`active`, `listen`, `mention`)."
+            "$ref": "#/components/schemas/AgentMode",
+            "description": "Canonical turn-taking mode (`active`, `listen` (Smart), or `mention`)."
+          },
+          "isLead": {
+            "type": "boolean",
+            "description": "Whether this member is the designated group Lead."
           },
           "scopeRole": {
             "type": "string",
@@ -50429,7 +50481,7 @@
           "homeSpaceName",
           "isCrossSpaceGuest",
           "principalKind",
-          "participationMode",
+          "mode",
           "defaultSharePastMessages",
           "availabilityStatus"
         ],
@@ -50473,9 +50525,13 @@
             "$ref": "#/components/schemas/AgentPrincipalKind",
             "description": "Principal classification."
           },
-          "participationMode": {
-            "$ref": "#/components/schemas/ParticipationMode",
-            "description": "Current participation mode (for `inGroup`) or default mode on join (`smart`)."
+          "mode": {
+            "$ref": "#/components/schemas/AgentMode",
+            "description": "Current canonical mode (for `inGroup`) or default mode on join (`listen` / Smart)."
+          },
+          "isLead": {
+            "type": "boolean",
+            "description": "Whether this candidate is the designated group Lead."
           },
           "defaultSharePastMessages": {
             "type": "boolean",
@@ -53016,15 +53072,6 @@
             "description": "Words that could mean more than one thing, left as words rather than guessed:\n\"garden (a project and a goal)\"."
           }
         }
-      },
-      "ParticipationMode": {
-        "type": "string",
-        "description": "Canonical per-member participation mode for group channels.",
-        "enum": [
-          "lead",
-          "smart",
-          "mention_only"
-        ]
       },
       "PerceiveAnalyzeRequest": {
         "type": "object",
@@ -59123,6 +59170,17 @@
               "null"
             ],
             "description": "Editable group brief, when set."
+          },
+          "leadAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Optional designated group Lead agent id, when set."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -59235,6 +59293,17 @@
             ],
             "description": "Keep (omitted), clear (`null`), or replace the editable group brief injected into every\nparticipating agent's context."
           },
+          "leadAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Keep (omitted), clear (`null`), or set the designated group Lead agent id (separate from\nper-member turn-taking mode)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "projectId": {
             "oneOf": [
               {
@@ -59309,6 +59378,17 @@
               "null"
             ],
             "description": "Editable group brief injected into every participating agent's context, when set."
+          },
+          "leadAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Optional designated group Lead agent id, when set."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "projectId": {
             "oneOf": [
@@ -60260,16 +60340,12 @@
             "type": "string",
             "description": "When it answers: `active`, `listen` or `mention`."
           },
-          "participationMode": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ParticipationMode",
-                "description": "Canonical participation mode (`lead`, `smart`, or `mention_only`)."
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "isLead": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether this Agent is the designated group Lead."
           },
           "lanePolicy": {
             "type": "string",
@@ -60372,6 +60448,17 @@
               "null"
             ],
             "description": "Editable group brief injected into every participating agent's context."
+          },
+          "leadAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Optional designated group Lead agent id (separate from per-member mode)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "visibility": {
             "type": "string",
@@ -67619,18 +67706,25 @@
       },
       "UpdateGroupMemberRequest": {
         "type": "object",
-        "description": "`PATCH /api/rooms/{id}/members/{agent_id}`: update participation mode and/or history sharing.",
+        "description": "`PATCH /api/rooms/{id}/members/{agent_id}`: update mode, lead flag, and/or history sharing.",
         "properties": {
-          "participationMode": {
+          "mode": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ParticipationMode",
-                "description": "Updated participation mode (`lead`, `smart`, or `mention_only`)."
+                "$ref": "#/components/schemas/AgentMode",
+                "description": "Updated canonical turn-taking mode (`active`, `listen` (Smart), or `mention`)."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "isLead": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Set `true` to make this member the group Lead, or `false` to clear it when it is Lead."
           },
           "sharePastMessages": {
             "type": [

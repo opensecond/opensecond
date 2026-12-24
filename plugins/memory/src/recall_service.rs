@@ -336,7 +336,12 @@ impl RecallService {
         reason = "filters room, Space partition, and sensitive facts in one pass"
     )]
     async fn in_room(&self, docs: Vec<Doc>, filter: &Filter) -> Result<Vec<Doc>, RecallError> {
-        if filter.room.is_none() && filter.space.is_none() && !filter.exclude_sensitive_facts {
+        if filter.room.is_none()
+            && filter.space.is_none()
+            && !filter.exclude_sensitive_facts
+            && filter.after_chat_message_id.is_none()
+            && filter.allowed_fact_category.is_none()
+        {
             return Ok(docs);
         }
         let needs_rooms = filter.room.is_some()
@@ -1024,7 +1029,9 @@ impl RecallService {
                 || filter.until.is_some()
                 || filter.room.is_some()
                 || filter.space.is_some()
-                || filter.exclude_sensitive_facts;
+                || filter.exclude_sensitive_facts
+                || filter.after_chat_message_id.is_some()
+                || filter.allowed_fact_category.is_some();
             let scored = Arc::clone(&vectors);
             let near = tokio::task::spawn_blocking(move || {
                 if narrow {

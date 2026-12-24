@@ -335,11 +335,10 @@ impl AgentTurns {
         room_name: &str,
     ) -> Result<Option<String>, AgentTurnError> {
         let snapshot = self.inner.scopes.snapshot().await?;
-        let is_ongoing_channel = snapshot.metas.get(&room).is_some_and(ScopeMeta::is_ongoing);
-        let group_brief = snapshot
-            .metas
-            .get(&room)
-            .and_then(|m| m.group_brief.clone());
+        let meta = snapshot.metas.get(&room);
+        let is_ongoing_channel = meta.is_some_and(ScopeMeta::is_ongoing);
+        let group_brief = meta.and_then(|m| m.group_brief.clone());
+        let lead_agent_id = meta.and_then(|m| m.lead_agent_id.as_ref());
         let mut seen = BTreeSet::new();
         let mut members = Vec::new();
         for entry in snapshot.roster(room) {
@@ -352,10 +351,12 @@ impl AgentTurns {
                 None if entry.agent == AgentId::MAIN => DEFAULT_NAME.to_owned(),
                 None => continue,
             };
+            let is_lead = lead_agent_id == Some(&entry.agent);
             members.push(ChannelMember {
                 id: entry.agent,
                 name,
                 mode: entry.mode,
+                is_lead,
             });
         }
         Ok(turn_taking::format_channel_context(&ChannelContext {
@@ -843,7 +844,7 @@ impl AgentTurns {
             let is_already_guest = request
                 .entries
                 .iter()
-                .any(|e| e.agent == agent && e.role == ScopeRole::ThreadGuest);
+                .any(|e| e.agent == agent && e.role.is_guest());
             let resolution = opensecond_core::room_post::resolve_mention_target(
                 &opensecond_core::room_post::MentionResolutionInput {
                     mentioned_agent_id: agent.clone(),
@@ -1827,6 +1828,7 @@ mod tests {
                 parent: None,
                 task: None,
                 group_brief: None,
+                lead_agent_id: None,
             },
         };
 

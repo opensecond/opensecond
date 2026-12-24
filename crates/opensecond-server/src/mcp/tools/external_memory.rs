@@ -240,6 +240,8 @@ impl Tool for ExternalMemoryRecall {
             room: None,
             space: Some(space),
             exclude_sensitive_facts: true,
+            after_chat_message_id: None,
+            allowed_fact_category: None,
         };
         let recall = ctx
             .app

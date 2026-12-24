@@ -11,18 +11,20 @@ use crate::ids::{ConfiguredAgentId, MessageId, RoomId, TaskId};
 use crate::room_notifications::RoomNotificationPage;
 use crate::time::Timestamp;
 
-/// Canonical per-member participation mode for group channels.
+/// Canonical per-member turn-taking mode in a Scope (`active`, `listen` (Smart), or `mention`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub enum ParticipationMode {
-    /// Takes a lead role and responds to every new message from a person or event.
-    Lead,
-    /// Listens quietly and joins when relevant or `@mention`ed.
+pub enum AgentMode {
+    /// Responds on every new message from a person or event.
+    Active,
+    /// Smart mode: listens quietly and joins when relevant or `@mention`ed.
     #[default]
-    Smart,
+    #[serde(alias = "smart")]
+    Listen,
     /// Responds only when explicitly `@mention`ed (or owning the task).
-    MentionOnly,
+    #[serde(alias = "mention_only")]
+    Mention,
 }
 
 /// One Agent in a Scope's roster.
@@ -37,9 +39,9 @@ pub struct ScopeAgent {
     pub name: Option<String>,
     /// When it answers: `active`, `listen` or `mention`.
     pub mode: String,
-    /// Canonical participation mode (`lead`, `smart`, or `mention_only`).
+    /// Whether this Agent is the designated group Lead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub participation_mode: Option<ParticipationMode>,
+    pub is_lead: Option<bool>,
     /// Its session: `per_channel`, or `per_agent` (one across the Space's public Channels).
     pub lane_policy: String,
     /// `member`, `thread_guest`, or `channel_guest`.
@@ -101,6 +103,9 @@ pub struct ScopeView {
     /// Editable group brief injected into every participating agent's context.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_brief: Option<String>,
+    /// Optional designated group Lead agent id (separate from per-member mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_agent_id: Option<ConfiguredAgentId>,
     /// `public` (`#`) or `private` (`🔒`).
     pub visibility: String,
     /// `ongoing` (a Channel), `direct` (a private 1:1 Agent DM), or `bounded` (a Thread or a Task).
@@ -226,10 +231,11 @@ pub struct GroupMemberView {
     /// Optional avatar identifier or URL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
-    /// Canonical participation mode (`lead`, `smart`, `mention_only`).
-    pub participation_mode: ParticipationMode,
-    /// Storage mode (`active`, `listen`, `mention`).
-    pub mode: String,
+    /// Canonical turn-taking mode (`active`, `listen` (Smart), or `mention`).
+    pub mode: AgentMode,
+    /// Whether this member is the designated group Lead.
+    #[serde(default)]
+    pub is_lead: bool,
     /// Scope roster role (`member`, `channel_guest`, or `thread_guest`).
     pub scope_role: String,
     /// Whether this member is an isolated cross-Space or bounded-thread Guest.
@@ -275,6 +281,9 @@ pub struct GroupInfoResponse {
     /// Editable group brief injected into every participating agent's context.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_brief: Option<String>,
+    /// Optional designated group Lead agent id (separate from per-member mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_agent_id: Option<ConfiguredAgentId>,
     /// Total member count including the owner (`1 + agentCount + external_connections.len()`).
     pub member_count: u32,
     /// Count of agent members in the group.
@@ -303,10 +312,14 @@ pub struct AddGroupMemberItem {
     /// Agent id to add.
     #[cfg_attr(feature = "validate", garde(skip))]
     pub agent_id: ConfiguredAgentId,
-    /// Initial participation mode (`smart` by default).
+    /// Initial canonical mode (`listen` / Smart by default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
-    pub participation_mode: Option<ParticipationMode>,
+    pub mode: Option<AgentMode>,
+    /// Whether to designate this member as the group Lead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub is_lead: Option<bool>,
     /// Whether past messages are shared (`true` for same-Space agents, `false` for Guests when omitted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
@@ -323,10 +336,14 @@ pub struct AddGroupMembersRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub agent_id: Option<ConfiguredAgentId>,
-    /// Initial participation mode for `agentId` (`smart` by default).
+    /// Initial canonical mode for `agentId` (`listen` / Smart by default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
-    pub participation_mode: Option<ParticipationMode>,
+    pub mode: Option<AgentMode>,
+    /// Whether to designate `agentId` as the group Lead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub is_lead: Option<bool>,
     /// Past-history sharing setting for `agentId`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
@@ -337,16 +354,20 @@ pub struct AddGroupMembersRequest {
     pub members: Vec<AddGroupMemberItem>,
 }
 
-/// `PATCH /api/rooms/{id}/members/{agent_id}`: update participation mode and/or history sharing.
+/// `PATCH /api/rooms/{id}/members/{agent_id}`: update mode, lead flag, and/or history sharing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "validate", derive(garde::Validate))]
 pub struct UpdateGroupMemberRequest {
-    /// Updated participation mode (`lead`, `smart`, or `mention_only`).
+    /// Updated canonical turn-taking mode (`active`, `listen` (Smart), or `mention`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
-    pub participation_mode: Option<ParticipationMode>,
+    pub mode: Option<AgentMode>,
+    /// Set `true` to make this member the group Lead, or `false` to clear it when it is Lead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub is_lead: Option<bool>,
     /// Updated past-history sharing setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
@@ -402,8 +423,11 @@ pub struct MentionCandidate {
     pub is_cross_space_guest: bool,
     /// Principal classification.
     pub principal_kind: AgentPrincipalKind,
-    /// Current participation mode (for `inGroup`) or default mode on join (`smart`).
-    pub participation_mode: ParticipationMode,
+    /// Current canonical mode (for `inGroup`) or default mode on join (`listen` / Smart).
+    pub mode: AgentMode,
+    /// Whether this candidate is the designated group Lead.
+    #[serde(default)]
+    pub is_lead: bool,
     /// Default past-history sharing toggle when adding this agent (`true` same-Space, `false` Guest).
     pub default_share_past_messages: bool,
     /// Live availability status.
@@ -432,17 +456,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn participation_mode_and_member_dtos_round_trip() {
+    fn agent_mode_and_member_dtos_round_trip() {
         assert_eq!(
-            serde_json::to_string(&ParticipationMode::MentionOnly).unwrap(),
-            "\"mention_only\""
+            serde_json::to_string(&AgentMode::Active).unwrap(),
+            "\"active\""
         );
+        assert_eq!(
+            serde_json::to_string(&AgentMode::Listen).unwrap(),
+            "\"listen\""
+        );
+        assert_eq!(
+            serde_json::to_string(&AgentMode::Mention).unwrap(),
+            "\"mention\""
+        );
+        assert_eq!(
+            serde_json::from_str::<AgentMode>("\"smart\"").unwrap(),
+            AgentMode::Listen
+        );
+        assert_eq!(
+            serde_json::from_str::<AgentMode>("\"mention_only\"").unwrap(),
+            AgentMode::Mention
+        );
+        assert!(serde_json::from_str::<AgentMode>("\"lead\"").is_err());
+
         let parsed: UpdateGroupMemberRequest = serde_json::from_value(serde_json::json!({
-            "participationMode": "lead",
+            "mode": "smart",
+            "isLead": true,
             "sharePastMessages": false
         }))
         .unwrap();
-        assert_eq!(parsed.participation_mode, Some(ParticipationMode::Lead));
+        assert_eq!(parsed.mode, Some(AgentMode::Listen));
+        assert_eq!(parsed.is_lead, Some(true));
         assert_eq!(parsed.share_past_messages, Some(false));
         assert_eq!(
             serde_json::from_value::<UpdateGroupMemberRequest>(

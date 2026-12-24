@@ -1395,6 +1395,8 @@ impl MemoryService {
             room: req.room_id.map(RoomId::new),
             space: req.space_id.map(SpaceId::new),
             exclude_sensitive_facts: false,
+            after_chat_message_id: None,
+            allowed_fact_category: None,
         };
         let allow_graph_facts = filter
             .source

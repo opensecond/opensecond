@@ -195,6 +195,7 @@ impl TestHarness {
                     ),
                     fence_token: 1,
                     delegation: None,
+                    is_guest: false,
                 },
                 opensecond_core::execution::EndpointKind::Room,
                 None,

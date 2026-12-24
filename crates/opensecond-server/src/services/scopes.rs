@@ -495,6 +495,7 @@ mod tests {
             parent: parent.map(RoomId::new),
             task: (lifetime == ScopeLifetime::Bounded).then(|| TaskId::new(id)),
             group_brief: None,
+            lead_agent_id: None,
         }
     }
 
@@ -715,6 +716,10 @@ impl ScopeRoutes {
             space: meta.space.get(),
             space_name: space_names.get(&meta.space).cloned(),
             group_brief: row.group_brief,
+            lead_agent_id: row
+                .lead_agent_id
+                .as_ref()
+                .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str())),
             visibility: meta.visibility.as_str().to_owned(),
             kind: meta.lifetime.as_str().to_owned(),
             task: meta.task.map(crate::convert::task_to_api),
@@ -725,6 +730,7 @@ impl ScopeRoutes {
                 &names,
                 &snapshot.agents,
                 &space_names,
+                meta.lead_agent_id.as_ref(),
             ),
             external_connections: snapshot
                 .external_of(room)
@@ -772,6 +778,7 @@ impl ScopeRoutes {
             parent: Some(RoomId::MAIN),
             task: None,
             group_brief: None,
+            lead_agent_id: None,
         };
         let entries = self
             .validated_entries(&new.agents, &channel_meta, space_kind, visibility)

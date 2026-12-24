@@ -266,4 +266,40 @@ impl opensecond_plugin_memory::MemoryToolHost for KernelMemoryToolHost {
             message: start.message,
         })
     }
+
+    fn guest_constraint(
+        &self,
+        room: opensecond_core::RoomId,
+        agent: Option<&opensecond_core::agents::AgentId>,
+    ) -> futures_util::future::BoxFuture<'_, Option<opensecond_plugin_memory::GuestRecallConstraint>>
+    {
+        let agent = agent.cloned();
+        Box::pin(async move {
+            let actor = agent?;
+            let Some(app) = self.app() else {
+                return Some(opensecond_plugin_memory::GuestRecallConstraint {
+                    assigned_room: room,
+                    agent_id: actor,
+                    share_past_messages: false,
+                    history_cutoff_message_id: None,
+                });
+            };
+            let scopes = app.agent_turns().scopes();
+            if !scopes.agent_is_guest_in(room, &actor).await.unwrap_or(true) {
+                return None;
+            }
+            let (share_past_messages, history_cutoff_message_id) = scopes
+                .member_history_policy(room, &actor)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or((false, None));
+            Some(opensecond_plugin_memory::GuestRecallConstraint {
+                assigned_room: room,
+                agent_id: actor,
+                share_past_messages,
+                history_cutoff_message_id,
+            })
+        })
+    }
 }

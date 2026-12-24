@@ -952,6 +952,7 @@ async fn perceive_local_and_hosted_backends_hooks_mcp_and_sse() {
                 ),
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             opensecond_core::execution::EndpointKind::Room,
             None,

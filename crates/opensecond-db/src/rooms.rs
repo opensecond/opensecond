@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use jiff::Timestamp;
+use opensecond_core::agents::AgentId;
 use opensecond_core::room::Room;
 use opensecond_core::scope::ScopeLifetime;
 use opensecond_core::task::{ProjectId, TaskId};
@@ -541,6 +542,24 @@ impl RoomStore {
         };
         let mut active = row.into_active_model();
         active.group_brief = Set(brief.map(str::to_owned));
+        Ok(from_row(active.update(&self.conn).await?)?)
+    }
+
+    /// Sets or clears a room's designated `lead_agent_id` (separate from per-member mode).
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::NotFound`] or [`RoomStoreError::Db`].
+    pub async fn set_lead_agent(
+        &self,
+        id: RoomId,
+        lead: Option<&AgentId>,
+    ) -> Result<Room, RoomStoreError> {
+        let Some(row) = room::Entity::find_by_id(id.get()).one(&self.conn).await? else {
+            return Err(RoomStoreError::NotFound(id));
+        };
+        let mut active = row.into_active_model();
+        active.lead_agent_id = Set(lead.map(|id| id.as_str().to_owned()));
         Ok(from_row(active.update(&self.conn).await?)?)
     }
 
@@ -1090,6 +1109,10 @@ pub(crate) fn from_row(row: room::Model) -> Result<Room, DbError> {
         anchor: row.anchor.map(MessageId::new),
         archived_at: row.archived_at.map(instant).transpose()?,
         group_brief: row.group_brief,
+        lead_agent_id: row
+            .lead_agent_id
+            .as_deref()
+            .and_then(|s| AgentId::parse(s).ok()),
     })
 }
 

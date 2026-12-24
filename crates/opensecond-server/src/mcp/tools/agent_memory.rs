@@ -78,23 +78,32 @@ impl Tool for AgentFacts {
             .into_iter()
             .map(|fact| AgentFact::of(fact, false))
             .collect();
-        let project = match agent.project {
-            Some(id) => ctx.app.tasks().project_name(id).await?,
-            None => None,
-        };
-        if let Some(project) = project {
-            shown.extend(
-                facts
-                    .facts(None)
-                    .await
-                    .map_err(fact_error)?
-                    .into_iter()
-                    .filter(|fact| {
-                        CATEGORIES.contains(&fact.category.as_str())
-                            && fact.project.as_deref() == Some(project.as_str())
-                    })
-                    .map(|fact| AgentFact::of(fact, true)),
-            );
+        let is_guest = ctx
+            .app
+            .agent_turns()
+            .scopes()
+            .agent_is_guest_in(ctx.room, &agent.id)
+            .await
+            .unwrap_or(true);
+        if !is_guest {
+            let project = match agent.project {
+                Some(id) => ctx.app.tasks().project_name(id).await?,
+                None => None,
+            };
+            if let Some(project) = project {
+                shown.extend(
+                    facts
+                        .facts_in_space(None, Some(agent.home_space))
+                        .await
+                        .map_err(fact_error)?
+                        .into_iter()
+                        .filter(|fact| {
+                            CATEGORIES.contains(&fact.category.as_str())
+                                && fact.project.as_deref() == Some(project.as_str())
+                        })
+                        .map(|fact| AgentFact::of(fact, true)),
+                );
+            }
         }
         ToolOutput::json(&shown)
     }

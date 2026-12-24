@@ -192,6 +192,7 @@ async fn runner_token(app: &TestApp, session: &str) -> String {
                 },
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Runner,
             None,

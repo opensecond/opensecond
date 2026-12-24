@@ -14,8 +14,11 @@ use opensecond_api::patch::Patch;
 use opensecond_api::room_notifications::RoomNotificationPatch;
 use opensecond_api::scopes::AddGroupMembersRequest;
 use opensecond_core::agents::{Agent, AgentId};
-use opensecond_core::group_info::{default_share_past_messages, is_cross_space_guest};
-use opensecond_core::scope::{ParticipationMode, ScopeLifetime};
+use opensecond_core::group_info::{
+    AgentInfoActor, GroupCandidateMembership, check_agent_info_spend_compute_auth,
+    classify_group_candidate, default_share_past_messages,
+};
+use opensecond_core::scope::ScopeLifetime;
 use opensecond_core::space::SpaceKind;
 use opensecond_core::{RoomId, SpaceId};
 use opensecond_db::DbError;
@@ -33,7 +36,7 @@ use crate::services::group_info::{
     GroupInfoError, availability_to_api, fallback_agent_name, saturating_u32, space_name_for,
 };
 use crate::services::room_notifications::{mode_from_api, mode_to_api};
-use crate::services::state::{STAR_USER, participation_mode_to_api};
+use crate::services::state::{STAR_USER, agent_mode_to_api};
 
 /// Why an Agent Info request was refused or failed.
 #[derive(Debug, thiserror::Error)]
@@ -216,8 +219,9 @@ impl AgentInfoService {
         })
     }
 
-    /// Updates Agent Info controls, validating compute authorization upfront and syncing DM room
-    /// notification preferences when `notifications` changes.
+    /// Updates Agent Info controls, enforcing owner-only authorization on `monthlyLimitCents`,
+    /// `spendCap`, and `modelCompute`, validating compute authorization upfront, and syncing DM
+    /// room notification preferences when `notifications` changes.
     ///
     /// # Errors
     ///
@@ -225,6 +229,7 @@ impl AgentInfoService {
     /// or [`AgentInfoError::Database`].
     pub async fn update_info(
         &self,
+        actor: AgentInfoActor,
         raw_id: &str,
         req: AgentInfoUpdateRequest,
     ) -> Result<AgentInfoResponse, AgentInfoError> {
@@ -233,6 +238,16 @@ impl AgentInfoService {
                 "Specify at least one Agent Info field to update.",
             ));
         }
+        check_agent_info_spend_compute_auth(
+            actor,
+            !req.monthly_limit_cents.is_keep(),
+            !req.model_compute.is_keep(),
+            !req.spend_cap.is_keep(),
+        )
+        .map_err(|(code, message)| AgentInfoError::Forbidden {
+            message: message.to_owned(),
+            code,
+        })?;
         let mut agent = self.load_agent(raw_id).await?;
         if let Patch::Set(ref write) = req.model_compute {
             self.app
@@ -333,7 +348,8 @@ impl AgentInfoService {
                 RoomId::new(req.room.get()),
                 AddGroupMembersRequest {
                     agent_id: Some(ConfiguredAgentId::new(agent.id.as_str())),
-                    participation_mode: req.participation_mode,
+                    mode: req.mode,
+                    is_lead: req.is_lead,
                     share_past_messages: req.share_past_messages,
                     members: Vec::new(),
                 },
@@ -467,6 +483,7 @@ impl AgentInfoService {
         space_names: &std::collections::BTreeMap<SpaceId, String>,
     ) -> Result<(Vec<AgentGroupMembership>, Vec<AvailableGroupSummary>), DbError> {
         let scopes = self.app.agent_turns().scopes();
+        let (access, _) = scopes.agent_space_access().await?;
         let all_rooms = self.app.rooms().store().list().await?;
         let mut space_kinds = std::collections::BTreeMap::new();
         for space_id in space_names.keys() {
@@ -508,9 +525,8 @@ impl AgentInfoService {
                     name: room.name,
                     space_id: meta.space.get(),
                     space_name,
-                    participation_mode: participation_mode_to_api(
-                        ParticipationMode::from_agent_mode(entry.mode),
-                    ),
+                    mode: agent_mode_to_api(entry.mode),
+                    is_lead: room.lead_agent_id.as_ref() == Some(&agent.id),
                     share_past_messages: entry.share_past_messages,
                     is_guest: entry.role.is_guest(),
                     member_names,
@@ -522,7 +538,14 @@ impl AgentInfoService {
                     .get(&meta.space)
                     .copied()
                     .unwrap_or(SpaceKind::Shared);
-                let would_join_as_guest = is_cross_space_guest(agent, meta.space, space_kind);
+                let would_join_as_guest =
+                    match classify_group_candidate(&access, agent, meta, space_kind, None) {
+                        GroupCandidateMembership::CanAdd {
+                            is_cross_space_guest,
+                        } => is_cross_space_guest,
+                        GroupCandidateMembership::InGroup { is_guest } => is_guest,
+                        GroupCandidateMembership::Ineligible => continue,
+                    };
                 available.push(AvailableGroupSummary {
                     room: room_to_api(room.id),
                     name: room.name,

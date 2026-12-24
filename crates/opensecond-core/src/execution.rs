@@ -315,6 +315,25 @@ pub struct ExecutionIdentity {
     pub fence_token: u64,
     /// Optional delegation provenance.
     pub delegation: Option<DelegationContext>,
+    /// Whether the executing Agent entered the Scope as an isolated Guest (`channel_guest` or
+    /// `thread_guest`), independent of delegation provenance.
+    pub is_guest: bool,
+}
+
+impl ExecutionIdentity {
+    /// Whether this execution runs under Guest isolation (either directly via `is_guest` or via
+    /// `delegation.is_guest`).
+    #[must_use]
+    pub fn is_guest(&self) -> bool {
+        self.is_guest || self.delegation.as_ref().is_some_and(|d| d.is_guest)
+    }
+
+    /// Marks this identity as executing under Guest isolation.
+    #[must_use]
+    pub const fn with_guest(mut self, is_guest: bool) -> Self {
+        self.is_guest = is_guest;
+        self
+    }
 }
 
 /// Immutable grant record stored in the token registry keyed by SHA-256 of the bearer secret.

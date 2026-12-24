@@ -949,21 +949,57 @@ pub struct Filter {
     pub space: Option<crate::SpaceId>,
     /// Exclude sensitive, `health`, and `money` facts (used by external `/mcp/external` reads).
     pub exclude_sensitive_facts: bool,
+    /// When set, `chat` docs must have a numeric `chat:<id>` strictly greater than this cutoff
+    /// (malformed chat references fail closed).
+    pub after_chat_message_id: Option<crate::MessageId>,
+    /// When set (cross-Space Guest confinement), only `fact` docs under `"<category>/"` and
+    /// `chat` docs matching [`Self::room`] (and [`Self::after_chat_message_id`]) are allowed; all
+    /// other sources (`note`, `task`, `voice`, `session`, `summary`) are strictly rejected.
+    pub allowed_fact_category: Option<String>,
 }
 
 impl Filter {
     /// Whether `doc`, said in `room` (a chat piece's; none for the rest), passes.
     #[must_use]
     pub fn keeps_in(&self, doc: &Doc, room: Option<crate::RoomId>) -> bool {
-        self.keeps(doc) && self.room.is_none_or(|wanted| room == Some(wanted))
+        if !self.keeps(doc) {
+            return false;
+        }
+        if doc.source == source::CHAT {
+            self.room.is_none_or(|wanted| room == Some(wanted))
+        } else {
+            true
+        }
     }
 
-    /// Whether `doc` passes, its room aside (with a room, only chat can). A piece with no time
-    /// is never in a range.
+    /// Whether `doc` passes, its room aside (with a room, only chat can pass unless
+    /// [`Self::allowed_fact_category`] explicitly opens the agent's own fact category). A piece
+    /// with no time is never in a range.
     #[must_use]
     pub fn keeps(&self, doc: &Doc) -> bool {
-        if self.room.is_some() && doc.source != source::CHAT {
+        if let Some(allowed_cat) = self.allowed_fact_category.as_deref() {
+            match doc.source.as_str() {
+                source::CHAT => {}
+                source::FACT => {
+                    let prefix = format!("{allowed_cat}/");
+                    if !base_reference(&doc.reference).starts_with(&prefix) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        } else if self.room.is_some() && doc.source != source::CHAT {
             return false;
+        }
+        if let Some(cutoff) = self.after_chat_message_id
+            && doc.source == source::CHAT
+        {
+            let msg_id = base_reference(&doc.reference)
+                .strip_prefix("chat:")
+                .and_then(|raw| raw.parse::<i64>().ok());
+            if msg_id.is_none_or(|id| id <= cutoff.get()) {
+                return false;
+            }
         }
         let source = self.source.as_deref().is_none_or(|wanted| {
             doc.source == wanted || (wanted == source::SESSION && doc.source == source::SUMMARY)
@@ -1486,6 +1522,33 @@ mod tests {
         assert!(!room.keeps_in(&doc("chat", None), None));
         assert!(Filter::default().keeps_in(&doc("task", None), None));
         assert_eq!(read_bound("soon"), None);
+
+        let guest = Filter {
+            room: Some(crate::RoomId::new(20)),
+            after_chat_message_id: Some(crate::MessageId::new(10)),
+            allowed_fact_category: Some("agent-eli".to_owned()),
+            without_notes: true,
+            ..Filter::default()
+        };
+        let with_ref = |source: &str, reference: &str| {
+            let mut item = doc(source, None);
+            item.reference = reference.to_owned();
+            item
+        };
+        assert!(!guest.keeps_in(&with_ref("chat", "chat:5"), Some(crate::RoomId::new(20))));
+        assert!(!guest.keeps_in(&with_ref("chat", "chat:10"), Some(crate::RoomId::new(20))));
+        assert!(!guest.keeps_in(&with_ref("chat", "chat:10#1"), Some(crate::RoomId::new(20))));
+        assert!(guest.keeps_in(&with_ref("chat", "chat:11"), Some(crate::RoomId::new(20))));
+        assert!(guest.keeps_in(&with_ref("chat", "chat:11#2"), Some(crate::RoomId::new(20))));
+        assert!(!guest.keeps_in(&with_ref("chat", "chat:11"), Some(crate::RoomId::new(99))));
+        assert!(!guest.keeps_in(&with_ref("chat", "chat:abc"), Some(crate::RoomId::new(20))));
+        assert!(guest.keeps_in(&with_ref("fact", "agent-eli/note-1"), None));
+        assert!(!guest.keeps_in(&with_ref("fact", "work/secret"), None));
+        assert!(!guest.keeps_in(&with_ref("fact", "people/ada"), None));
+        assert!(!guest.keeps_in(&with_ref("fact", "agent-other/x"), None));
+        for blocked in ["note", "task", "voice", "session", "summary"] {
+            assert!(!guest.keeps_in(&with_ref(blocked, "any:1"), None));
+        }
     }
 
     #[test]

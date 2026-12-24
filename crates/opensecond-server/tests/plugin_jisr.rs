@@ -852,6 +852,7 @@ async fn jisr_mcp_tools_status_recent_and_sync() {
                 ),
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             opensecond_core::execution::EndpointKind::Room,
             None,

@@ -1206,7 +1206,8 @@ pub(crate) async fn w13_agent_info_read_update_and_add_to_group() {
     let with_group: AgentInfoResponse = app
         .call(Call::post(&groups_url).token(&session).json(&json!({
             "room": group.room.get(),
-            "participationMode": "lead",
+            "mode": "active",
+            "isLead": true,
             "sharePastMessages": true
         })))
         .await
@@ -1216,7 +1217,8 @@ pub(crate) async fn w13_agent_info_read_update_and_add_to_group() {
             .groups_in_common
             .iter()
             .any(|g| g.room.get() == group.room.get()
-                && g.participation_mode == opensecond_api::scopes::ParticipationMode::Lead
+                && g.mode == opensecond_api::scopes::AgentMode::Active
+                && g.is_lead
                 && g.share_past_messages)
     );
     assert!(
@@ -1225,4 +1227,83 @@ pub(crate) async fn w13_agent_info_read_update_and_add_to_group() {
             .iter()
             .any(|g| g.room.get() == group.room.get())
     );
+
+    // Owner-only spend/compute authorization: NonOwner caller is strictly rejected (403) and
+    // leaves monthlyLimitCents / modelCompute unchanged.
+    let non_owner_limit = app
+        .state
+        .agent_info()
+        .update_info(
+            opensecond_core::group_info::AgentInfoActor::NonOwner,
+            "architect",
+            opensecond_api::agents::AgentInfoUpdateRequest {
+                monthly_limit_cents: opensecond_api::patch::Patch::Set(9_999),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        non_owner_limit,
+        opensecond_server::services::agent_info::AgentInfoError::Forbidden {
+            code: "owner_authorization_required",
+            ..
+        }
+    ));
+    let non_owner_compute = app
+        .state
+        .agent_info()
+        .update_info(
+            opensecond_core::group_info::AgentInfoActor::NonOwner,
+            "architect",
+            opensecond_api::agents::AgentInfoUpdateRequest {
+                model_compute: opensecond_api::patch::Patch::Clear,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        non_owner_compute,
+        opensecond_server::services::agent_info::AgentInfoError::Forbidden {
+            code: "owner_authorization_required",
+            ..
+        }
+    ));
+    let unchanged: AgentInfoResponse = app
+        .call(Call::get(&info_url).token(&session))
+        .await
+        .read_as();
+    assert_eq!(unchanged.monthly_limit.limit_cents, Some(2_500));
+
+    // Agent execution token cannot mutate spend/compute over HTTP either (401).
+    let agent_tok = app
+        .state
+        .execution_tokens()
+        .issue_in_memory(
+            opensecond_server::mcp::execution_tokens::ExecutionTokenRegistry::chat_identity(
+                opensecond_core::agents::AgentId::parse("architect").unwrap(),
+                opensecond_core::SpaceId::new(2),
+                RoomId::new(group.room.get()),
+                None,
+                1,
+                opensecond_core::execution::ExecutionLaneKey::Channel {
+                    scope_id: RoomId::new(group.room.get()),
+                    agent_id: opensecond_core::agents::AgentId::parse("architect").unwrap(),
+                },
+            ),
+            opensecond_core::execution::EndpointKind::Room,
+            None,
+            None,
+        )
+        .unwrap();
+    let agent_bearer = format!("Bearer {}", agent_tok.as_str());
+    let agent_http = app
+        .call(
+            Call::patch(&info_url)
+                .header("authorization", &agent_bearer)
+                .json(&json!({ "monthlyLimitCents": 1 })),
+        )
+        .await;
+    assert_eq!(agent_http.status, 401);
 }

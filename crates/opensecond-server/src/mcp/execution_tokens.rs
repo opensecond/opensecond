@@ -246,6 +246,7 @@ impl ExecutionTokenRegistry {
                         lane,
                         fence_token: rec.fence_token,
                         delegation: None,
+                        is_guest: false,
                     },
                     allowed_endpoint: rec.allowed_endpoint,
                     issued_at_ms: rec.issued_at_ms,
@@ -716,6 +717,7 @@ impl ExecutionTokenRegistry {
             lane,
             fence_token,
             delegation: None,
+            is_guest: false,
         }
     }
 }
@@ -837,6 +839,7 @@ mod tests {
             },
             fence_token: 3,
             delegation: None,
+            is_guest: false,
         };
         let token = reg1
             .issue(
@@ -940,6 +943,7 @@ mod tests {
             },
             fence_token: 1,
             delegation: None,
+            is_guest: false,
         };
 
         // Active lease (no expiry)

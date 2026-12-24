@@ -2017,6 +2017,7 @@ mod tests {
         let manager = SchemaManager::new(&conn);
         for (tbl, col) in [
             ("rooms", "group_brief"),
+            ("rooms", "lead_agent_id"),
             ("scope_agents", "share_past_messages"),
             ("scope_agents", "history_cutoff_message_id"),
             ("configured_agents", "role"),
@@ -2050,8 +2051,10 @@ mod tests {
         // Down then up leaves schema healthy.
         Migrator::down(&conn, Some(1)).await.unwrap();
         assert!(!manager.has_column("rooms", "group_brief").await.unwrap());
+        assert!(!manager.has_column("rooms", "lead_agent_id").await.unwrap());
         Migrator::up(&conn, None).await.unwrap();
         assert!(manager.has_column("rooms", "group_brief").await.unwrap());
+        assert!(manager.has_column("rooms", "lead_agent_id").await.unwrap());
         assert_sqlite_healthy(&conn).await;
     }
 }

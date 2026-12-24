@@ -97,7 +97,7 @@ const BEARER: &str = "bearer";
         opensecond_api::live::LiveTypingEvent,
         opensecond_api::chat::GroupEventKind,
         opensecond_api::chat::GroupEventBlock,
-        opensecond_api::scopes::ParticipationMode,
+        opensecond_api::scopes::AgentMode,
         opensecond_api::agents::AgentAvailabilityStatus,
         opensecond_api::needs_you::UrgencyTier,
         opensecond_api::needs_you::NeedsYouDigestItem,

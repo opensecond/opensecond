@@ -1,13 +1,20 @@
-//! Pure zero-I/O domain rules for Group Info, cross-Space Guest classification, per-member
-//! history visibility cutoffs, system event pill wording, live Agent availability, and `@mention`
-//! candidate grouping/filtering.
+//! Pure zero-I/O domain rules for Group Info, cross-Space Guest classification (delegating to
+//! [`crate::room_post::resolve_mention_target`] and [`crate::scope::check_agent_roster_membership`]),
+//! per-member history visibility cutoffs, guest recall confinement, Agent Info owner authorization,
+//! centered system event pill wording, live Agent availability, and `@mention` candidate
+//! grouping/filtering.
 
 use jiff::Timestamp;
 
-use crate::agents::{Agent, PrincipalKind};
-use crate::ids::{MessageId, SpaceId};
+use crate::agents::{Agent, AgentId};
+use crate::ids::{MessageId, RoomId};
+use crate::memory::recall::Filter;
 use crate::message::Message;
-use crate::scope::{ParticipationMode, ScopeLifetime, ScopeRole};
+use crate::rebac::SpaceAccess;
+use crate::room_post::{
+    MAX_MENTION_HOPS, MentionResolution, MentionResolutionInput, resolve_mention_target,
+};
+use crate::scope::{AgentMode, ScopeLifetime, ScopeMeta, ScopeRole, check_agent_roster_membership};
 use crate::space::SpaceKind;
 use crate::wire::wire_enum;
 
@@ -53,24 +60,68 @@ pub fn validate_group_brief(raw: &str) -> Result<Option<String>, &'static str> {
     Ok(Some(trimmed.to_owned()))
 }
 
-/// Returns `true` when adding `agent` into a Scope owned by `scope_space` (`scope_space_kind`)
-/// makes `agent` a cross-Space Guest.
-///
-/// The non-external default assistant (`main`) belongs across owner-managed `Personal` and
-/// `Shared` Spaces, never `Agent` pseudo-spaces.
+/// Outcome of classifying an agent for a group's `@mention` candidates or join eligibility,
+/// delegating membership and Space checks directly to [`resolve_mention_target`] and
+/// [`check_agent_roster_membership`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupCandidateMembership {
+    /// Agent is disabled or ineligible.
+    Ineligible,
+    /// Agent is already participating in the group (`in_group`).
+    InGroup {
+        /// Whether its existing roster role is a Guest role.
+        is_guest: bool,
+    },
+    /// Agent is not yet in the group and may be added (`can_add`).
+    CanAdd {
+        /// Whether adding this agent joins it as an isolated cross-Space Guest.
+        is_cross_space_guest: bool,
+    },
+}
+
+/// Classifies `agent` relative to group `meta` (in Space of `space_kind`) using the single
+/// canonical mention/membership policy in [`resolve_mention_target`] and
+/// [`check_agent_roster_membership`].
 #[must_use]
-pub fn is_cross_space_guest(
+pub fn classify_group_candidate(
+    access: &SpaceAccess,
     agent: &Agent,
-    scope_space: SpaceId,
-    scope_space_kind: SpaceKind,
-) -> bool {
-    if agent.home_space == scope_space {
-        return false;
+    meta: &ScopeMeta,
+    space_kind: SpaceKind,
+    existing_role: Option<ScopeRole>,
+) -> GroupCandidateMembership {
+    let resolution = resolve_mention_target(&MentionResolutionInput {
+        mentioned_agent_id: agent.id.clone(),
+        mentioned_home_space: agent.home_space,
+        mentioned_principal_kind: agent.principal_kind,
+        mentioned_enabled: agent.enabled,
+        room_space: meta.space,
+        room_lifetime: meta.lifetime,
+        is_already_member: existing_role == Some(ScopeRole::Member),
+        is_already_guest: existing_role.is_some_and(ScopeRole::is_guest),
+        current_hop: 0,
+        max_hops: MAX_MENTION_HOPS,
+    });
+    match resolution {
+        MentionResolution::IgnoreDisabled | MentionResolution::BlockedHopLimit { .. } => {
+            GroupCandidateMembership::Ineligible
+        }
+        MentionResolution::WakeInRoom => GroupCandidateMembership::InGroup {
+            is_guest: existing_role.is_some_and(ScopeRole::is_guest),
+        },
+        MentionResolution::WakeSameSpaceMember => GroupCandidateMembership::CanAdd {
+            is_cross_space_guest: false,
+        },
+        MentionResolution::OfferBoundedGuestInvite
+        | MentionResolution::CrossSpaceRequiresBoundedThread => {
+            let can_join_as_member =
+                check_agent_roster_membership(access, agent, meta, space_kind, ScopeRole::Member)
+                    .is_ok();
+            GroupCandidateMembership::CanAdd {
+                is_cross_space_guest: !can_join_as_member,
+            }
+        }
     }
-    let chief_in_owned_space = agent.id.is_main()
-        && agent.principal_kind != PrincipalKind::ExternalPrincipal
-        && matches!(scope_space_kind, SpaceKind::Personal | SpaceKind::Shared);
-    !chief_in_owned_space
 }
 
 /// Selects the persisted [`ScopeRole`] when joining a Scope of `lifetime`.
@@ -83,10 +134,10 @@ pub const fn role_for_group_join(lifetime: ScopeLifetime, is_guest: bool) -> Sco
     }
 }
 
-/// Default participation mode for agents joining a group channel.
+/// Default canonical [`AgentMode`] for agents joining a group channel (`Listen` = Smart).
 #[must_use]
-pub const fn default_participation_mode() -> ParticipationMode {
-    ParticipationMode::Smart
+pub const fn default_group_member_mode() -> AgentMode {
+    AgentMode::Listen
 }
 
 /// Default past-history sharing setting on join: `true` for same-Space agents, `false` for
@@ -134,6 +185,75 @@ pub fn filter_visible_history(
     }
 }
 
+/// Forces a recall [`Filter`] into strict cross-Space Guest confinement:
+/// ONLY post-cutoff `chat` messages in `assigned_room` and the guest's own `agent-<id>` facts
+/// may ever match — NEVER host-Space facts, shared owner facts, sibling channels, host
+/// tasks/notes/sessions/voice, or pre-join messages.
+///
+/// Note: `exclude_sensitive_facts` stays `false` because `is_external_readable_fact` rejects
+/// `agent-<id>` categories; `allowed_fact_category` already strictly rejects every owner,
+/// sensitive, `health`, `money`, and host-Space fact category.
+#[must_use]
+pub fn constrain_recall_filter_for_guest(
+    requested: &Filter,
+    assigned_room: RoomId,
+    agent_id: &AgentId,
+    share_past_messages: bool,
+    history_cutoff_message_id: Option<MessageId>,
+) -> Filter {
+    let source = match requested.source.as_deref() {
+        None => None,
+        Some("chat") => Some("chat".to_owned()),
+        Some("fact") => Some("fact".to_owned()),
+        Some(_) => Some("__guest_denied__".to_owned()),
+    };
+    Filter {
+        source,
+        since: requested.since,
+        until: requested.until,
+        without_notes: true,
+        room: Some(assigned_room),
+        space: None,
+        exclude_sensitive_facts: false,
+        after_chat_message_id: effective_history_cutoff(
+            share_past_messages,
+            history_cutoff_message_id,
+        ),
+        allowed_fact_category: Some(agent_id.facts_category()),
+    }
+}
+
+/// Caller authority level for mutating sensitive Agent Info controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentInfoActor {
+    /// Verified human owner device session.
+    Owner,
+    /// Non-owner caller (delegated user, agent token, or unverified actor).
+    NonOwner,
+}
+
+/// Enforces owner-only authorization on mutating `monthly_limit`, `model_compute`, or `spend_cap`.
+///
+/// # Errors
+///
+/// Static `(code, message)` refusal when a non-owner attempts to mutate spend/compute controls.
+pub const fn check_agent_info_spend_compute_auth(
+    actor: AgentInfoActor,
+    mutates_monthly_limit: bool,
+    mutates_model_compute: bool,
+    mutates_spend_cap: bool,
+) -> Result<(), (&'static str, &'static str)> {
+    if !matches!(actor, AgentInfoActor::Owner)
+        && (mutates_monthly_limit || mutates_model_compute || mutates_spend_cap)
+    {
+        return Err((
+            "owner_authorization_required",
+            "Only the human owner may modify monthly spending limits, spend caps, or model/compute routing.",
+        ));
+    }
+    Ok(())
+}
+
 /// Centered system event pill text when a member is added to a group.
 #[must_use]
 pub fn format_member_added_pill(
@@ -159,10 +279,20 @@ pub fn format_member_removed_pill(agent_name: &str) -> String {
     format!("You removed {agent_name}")
 }
 
-/// Centered system event pill text when a member's participation mode changes.
+/// Centered system event pill text when a member's canonical [`AgentMode`] changes.
 #[must_use]
-pub fn format_mode_changed_pill(agent_name: &str, mode: ParticipationMode) -> String {
+pub fn format_mode_changed_pill(agent_name: &str, mode: AgentMode) -> String {
     format!("{agent_name} switched to {}", mode.display_label())
+}
+
+/// Centered system event pill text when a group's Lead flag changes.
+#[must_use]
+pub fn format_lead_changed_pill(agent_name: &str, is_lead: bool) -> String {
+    if is_lead {
+        format!("{agent_name} is now group Lead")
+    } else {
+        format!("{agent_name} is no longer group Lead")
+    }
 }
 
 /// Centered system event pill text when a member's past-history sharing toggle changes.
@@ -209,22 +339,24 @@ pub trait MentionCandidateItem {
     fn in_group(&self) -> bool;
     /// Whether adding the candidate would join it as a cross-Space Guest.
     fn is_cross_space_guest(&self) -> bool;
-    /// Participation mode (used for ordering `in_group` members).
-    fn participation_mode(&self) -> ParticipationMode;
+    /// Canonical turn-taking mode (used for ordering `in_group` members).
+    fn mode(&self) -> AgentMode;
+    /// Whether this candidate is the designated group Lead (`in_group` ordering).
+    fn is_lead(&self) -> bool;
 }
 
-const fn mode_sort_rank(mode: ParticipationMode) -> u8 {
+const fn mode_sort_rank(mode: AgentMode) -> u8 {
     match mode {
-        ParticipationMode::Lead => 0,
-        ParticipationMode::Smart => 1,
-        ParticipationMode::MentionOnly => 2,
+        AgentMode::Active => 0,
+        AgentMode::Listen => 1,
+        AgentMode::Mention => 2,
     }
 }
 
 /// Filters `@mention` candidates by optional case-insensitive substring `query` and partitions
 /// them into `(in_group, can_add)`.
 ///
-/// `in_group` orders by `Lead -> Smart -> @only -> display_name`.
+/// `in_group` orders Lead first, then `Active -> Smart -> @only -> display_name`.
 /// `can_add` orders same-Space teammates before cross-Space Guests, then by `display_name`.
 #[must_use]
 pub fn filter_and_partition_mention_candidates<T: MentionCandidateItem>(
@@ -256,8 +388,9 @@ pub fn filter_and_partition_mention_candidates<T: MentionCandidateItem>(
         }
     }
     in_group.sort_by(|a, b| {
-        mode_sort_rank(a.participation_mode())
-            .cmp(&mode_sort_rank(b.participation_mode()))
+        b.is_lead()
+            .cmp(&a.is_lead())
+            .then_with(|| mode_sort_rank(a.mode()).cmp(&mode_sort_rank(b.mode())))
             .then_with(|| {
                 a.display_name()
                     .to_lowercase()
@@ -280,8 +413,10 @@ pub fn filter_and_partition_mention_candidates<T: MentionCandidateItem>(
 mod tests {
     use super::*;
     use crate::RoomId;
-    use crate::agents::AgentId;
+    use crate::agents::PrincipalKind;
+    use crate::ids::SpaceId;
     use crate::message::Author;
+    use crate::scope::Visibility;
 
     fn test_agent(id: &str, home_space: i64, principal_kind: PrincipalKind) -> Agent {
         Agent {
@@ -308,6 +443,19 @@ mod tests {
         }
     }
 
+    fn scope_meta(room: i64, space: i64, lifetime: ScopeLifetime) -> ScopeMeta {
+        ScopeMeta {
+            room: RoomId::new(room),
+            space: SpaceId::new(space),
+            visibility: Visibility::Private,
+            lifetime,
+            parent: Some(RoomId::MAIN),
+            task: None,
+            group_brief: None,
+            lead_agent_id: None,
+        }
+    }
+
     fn msg(id: i64, secs: i64, text: &str) -> Message {
         Message {
             id: MessageId::new(id),
@@ -329,7 +477,8 @@ mod tests {
         space: &'static str,
         in_group: bool,
         guest: bool,
-        mode: ParticipationMode,
+        mode: AgentMode,
+        is_lead: bool,
     }
 
     impl MentionCandidateItem for StubCandidate {
@@ -351,8 +500,11 @@ mod tests {
         fn is_cross_space_guest(&self) -> bool {
             self.guest
         }
-        fn participation_mode(&self) -> ParticipationMode {
+        fn mode(&self) -> AgentMode {
             self.mode
+        }
+        fn is_lead(&self) -> bool {
+            self.is_lead
         }
     }
 
@@ -369,37 +521,77 @@ mod tests {
     }
 
     #[test]
-    fn classifies_cross_space_guests_and_defaults() {
+    fn classifies_group_candidates_via_room_post_and_rebac() {
         let main = Agent::main();
         let theo = test_agent("theo", 2, PrincipalKind::InternalSpecialist);
         let eli = test_agent("eli", 1, PrincipalKind::InternalSpecialist);
         let ext = test_agent("liaison", 3, PrincipalKind::ExternalPrincipal);
+        let mut disabled = test_agent("off", 2, PrincipalKind::InternalSpecialist);
+        disabled.enabled = false;
 
-        assert!(!is_cross_space_guest(
-            &main,
-            SpaceId::new(2),
-            SpaceKind::Shared
-        ));
-        assert!(is_cross_space_guest(
-            &main,
-            SpaceId::new(4),
-            SpaceKind::Agent
-        ));
-        assert!(!is_cross_space_guest(
-            &theo,
-            SpaceId::new(2),
-            SpaceKind::Shared
-        ));
-        assert!(is_cross_space_guest(
-            &eli,
-            SpaceId::new(2),
-            SpaceKind::Shared
-        ));
-        assert!(is_cross_space_guest(
-            &ext,
-            SpaceId::new(2),
-            SpaceKind::Shared
-        ));
+        let mut access = SpaceAccess::new().unwrap();
+        for a in [&main, &theo, &eli, &ext, &disabled] {
+            access
+                .bind_agent_space(&a.id, a.home_space, a.principal_kind)
+                .unwrap();
+        }
+        let shared_meta = scope_meta(20, 2, ScopeLifetime::Ongoing);
+        let agent_space_meta = scope_meta(40, 4, ScopeLifetime::Ongoing);
+
+        assert_eq!(
+            classify_group_candidate(&access, &disabled, &shared_meta, SpaceKind::Shared, None),
+            GroupCandidateMembership::Ineligible
+        );
+        assert_eq!(
+            classify_group_candidate(
+                &access,
+                &theo,
+                &shared_meta,
+                SpaceKind::Shared,
+                Some(ScopeRole::Member)
+            ),
+            GroupCandidateMembership::InGroup { is_guest: false }
+        );
+        assert_eq!(
+            classify_group_candidate(
+                &access,
+                &eli,
+                &shared_meta,
+                SpaceKind::Shared,
+                Some(ScopeRole::ChannelGuest)
+            ),
+            GroupCandidateMembership::InGroup { is_guest: true }
+        );
+        assert_eq!(
+            classify_group_candidate(&access, &theo, &shared_meta, SpaceKind::Shared, None),
+            GroupCandidateMembership::CanAdd {
+                is_cross_space_guest: false
+            }
+        );
+        assert_eq!(
+            classify_group_candidate(&access, &main, &shared_meta, SpaceKind::Shared, None),
+            GroupCandidateMembership::CanAdd {
+                is_cross_space_guest: false
+            }
+        );
+        assert_eq!(
+            classify_group_candidate(&access, &main, &agent_space_meta, SpaceKind::Agent, None),
+            GroupCandidateMembership::CanAdd {
+                is_cross_space_guest: true
+            }
+        );
+        assert_eq!(
+            classify_group_candidate(&access, &eli, &shared_meta, SpaceKind::Shared, None),
+            GroupCandidateMembership::CanAdd {
+                is_cross_space_guest: true
+            }
+        );
+        assert_eq!(
+            classify_group_candidate(&access, &ext, &shared_meta, SpaceKind::Shared, None),
+            GroupCandidateMembership::CanAdd {
+                is_cross_space_guest: true
+            }
+        );
 
         assert_eq!(
             role_for_group_join(ScopeLifetime::Ongoing, true),
@@ -413,7 +605,7 @@ mod tests {
             role_for_group_join(ScopeLifetime::Ongoing, false),
             ScopeRole::Member
         );
-        assert_eq!(default_participation_mode(), ParticipationMode::Smart);
+        assert_eq!(default_group_member_mode(), AgentMode::Listen);
         assert!(default_share_past_messages(false));
         assert!(!default_share_past_messages(true));
     }
@@ -464,6 +656,79 @@ mod tests {
     }
 
     #[test]
+    fn constrains_guest_recall_filter_against_escapes() {
+        let eli = AgentId::parse("eli").unwrap();
+        let attempt = Filter {
+            source: Some("note".to_owned()),
+            since: None,
+            until: None,
+            without_notes: false,
+            room: Some(RoomId::new(99)),
+            space: Some(SpaceId::new(2)),
+            exclude_sensitive_facts: false,
+            after_chat_message_id: None,
+            allowed_fact_category: None,
+        };
+        let locked = constrain_recall_filter_for_guest(
+            &attempt,
+            RoomId::new(20),
+            &eli,
+            false,
+            Some(MessageId::new(10)),
+        );
+        assert_eq!(locked.source.as_deref(), Some("__guest_denied__"));
+        assert_eq!(locked.room, Some(RoomId::new(20)));
+        assert_eq!(locked.space, None);
+        assert!(locked.without_notes);
+        assert!(!locked.exclude_sensitive_facts);
+        assert_eq!(locked.after_chat_message_id, Some(MessageId::new(10)));
+        assert_eq!(locked.allowed_fact_category.as_deref(), Some("agent-eli"));
+
+        let broad = Filter {
+            source: None,
+            room: Some(RoomId::new(99)),
+            space: Some(SpaceId::new(2)),
+            ..Filter::default()
+        };
+        let locked_broad = constrain_recall_filter_for_guest(
+            &broad,
+            RoomId::new(20),
+            &eli,
+            true,
+            Some(MessageId::new(10)),
+        );
+        assert_eq!(locked_broad.source, None);
+        assert_eq!(locked_broad.after_chat_message_id, None);
+        assert_eq!(locked_broad.room, Some(RoomId::new(20)));
+        assert_eq!(locked_broad.space, None);
+        assert_eq!(
+            locked_broad.allowed_fact_category.as_deref(),
+            Some("agent-eli")
+        );
+    }
+
+    #[test]
+    fn enforces_owner_only_spend_and_compute_authorization() {
+        assert_eq!(
+            check_agent_info_spend_compute_auth(AgentInfoActor::Owner, true, true, true),
+            Ok(())
+        );
+        assert_eq!(
+            check_agent_info_spend_compute_auth(AgentInfoActor::NonOwner, false, false, false),
+            Ok(())
+        );
+        for (ml, mc, sc) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let err = check_agent_info_spend_compute_auth(AgentInfoActor::NonOwner, ml, mc, sc)
+                .unwrap_err();
+            assert_eq!(err.0, "owner_authorization_required");
+        }
+    }
+
+    #[test]
     fn formats_system_event_pills_and_availability() {
         assert_eq!(
             format_member_added_pill("Theo", false, true),
@@ -483,16 +748,24 @@ mod tests {
         );
         assert_eq!(format_member_removed_pill("Eli"), "You removed Eli");
         assert_eq!(
-            format_mode_changed_pill("Sam", ParticipationMode::MentionOnly),
+            format_mode_changed_pill("Sam", AgentMode::Mention),
             "Sam switched to @only"
         );
         assert_eq!(
-            format_mode_changed_pill("Theo", ParticipationMode::Smart),
+            format_mode_changed_pill("Theo", AgentMode::Listen),
             "Theo switched to Smart"
         );
         assert_eq!(
-            format_mode_changed_pill("Maya", ParticipationMode::Lead),
-            "Maya switched to Lead"
+            format_mode_changed_pill("Maya", AgentMode::Active),
+            "Maya switched to Active"
+        );
+        assert_eq!(
+            format_lead_changed_pill("Maya", true),
+            "Maya is now group Lead"
+        );
+        assert_eq!(
+            format_lead_changed_pill("Maya", false),
+            "Maya is no longer group Lead"
         );
         assert_eq!(
             format_history_sharing_changed_pill("Eli", true),
@@ -525,54 +798,85 @@ mod tests {
         );
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "compact test fixture builder for StubCandidate"
+    )]
+    const fn stub(
+        id: &'static str,
+        name: &'static str,
+        role: Option<&'static str>,
+        space: &'static str,
+        in_group: bool,
+        guest: bool,
+        mode: AgentMode,
+        is_lead: bool,
+    ) -> StubCandidate {
+        StubCandidate {
+            id,
+            name,
+            role,
+            space,
+            in_group,
+            guest,
+            mode,
+            is_lead,
+        }
+    }
+
     #[test]
-    fn filters_and_orders_mention_candidates() {
+    fn orders_mention_candidates_lead_first_then_mode() {
         let items = vec![
-            StubCandidate {
-                id: "sam",
-                name: "Sam",
-                role: Some("QA"),
-                space: "Product",
-                in_group: true,
-                guest: false,
-                mode: ParticipationMode::MentionOnly,
-            },
-            StubCandidate {
-                id: "maya",
-                name: "Maya",
-                role: Some("Chief of Staff"),
-                space: "Product",
-                in_group: true,
-                guest: false,
-                mode: ParticipationMode::Lead,
-            },
-            StubCandidate {
-                id: "theo",
-                name: "Theo",
-                role: Some("Data & APIs"),
-                space: "Product",
-                in_group: true,
-                guest: false,
-                mode: ParticipationMode::Smart,
-            },
-            StubCandidate {
-                id: "dana",
-                name: "Dana",
-                role: Some("Finance Ops"),
-                space: "Operations",
-                in_group: false,
-                guest: true,
-                mode: ParticipationMode::Smart,
-            },
-            StubCandidate {
-                id: "nora",
-                name: "Nora",
-                role: Some("Dashboard"),
-                space: "Product",
-                in_group: false,
-                guest: false,
-                mode: ParticipationMode::Smart,
-            },
+            stub(
+                "sam",
+                "Sam",
+                Some("QA"),
+                "Product",
+                true,
+                false,
+                AgentMode::Mention,
+                false,
+            ),
+            stub(
+                "maya",
+                "Maya",
+                Some("Chief of Staff"),
+                "Product",
+                true,
+                false,
+                AgentMode::Listen,
+                true,
+            ),
+            stub(
+                "theo",
+                "Theo",
+                Some("Data & APIs"),
+                "Product",
+                true,
+                false,
+                AgentMode::Active,
+                false,
+            ),
+            stub(
+                "dana",
+                "Dana",
+                Some("Finance Ops"),
+                "Operations",
+                false,
+                true,
+                AgentMode::Listen,
+                false,
+            ),
+            stub(
+                "nora",
+                "Nora",
+                Some("Dashboard"),
+                "Product",
+                false,
+                false,
+                AgentMode::Listen,
+                false,
+            ),
         ];
 
         let (in_group, can_add) = filter_and_partition_mention_candidates(None, items);
@@ -584,37 +888,43 @@ mod tests {
             can_add.iter().map(|c| c.id).collect::<Vec<_>>(),
             vec!["nora", "dana"]
         );
+    }
 
+    #[test]
+    fn filters_mention_candidates_by_substring() {
         let (filtered_in, filtered_add) = filter_and_partition_mention_candidates(
             Some("da"),
             vec![
-                StubCandidate {
-                    id: "theo",
-                    name: "Theo",
-                    role: Some("Data & APIs"),
-                    space: "Product",
-                    in_group: true,
-                    guest: false,
-                    mode: ParticipationMode::Smart,
-                },
-                StubCandidate {
-                    id: "dana",
-                    name: "Dana",
-                    role: Some("Finance Ops"),
-                    space: "Operations",
-                    in_group: false,
-                    guest: true,
-                    mode: ParticipationMode::Smart,
-                },
-                StubCandidate {
-                    id: "maya",
-                    name: "Maya",
-                    role: Some("Chief of Staff"),
-                    space: "Product",
-                    in_group: true,
-                    guest: false,
-                    mode: ParticipationMode::Lead,
-                },
+                stub(
+                    "theo",
+                    "Theo",
+                    Some("Data & APIs"),
+                    "Product",
+                    true,
+                    false,
+                    AgentMode::Listen,
+                    false,
+                ),
+                stub(
+                    "dana",
+                    "Dana",
+                    Some("Finance Ops"),
+                    "Operations",
+                    false,
+                    true,
+                    AgentMode::Listen,
+                    false,
+                ),
+                stub(
+                    "maya",
+                    "Maya",
+                    Some("Chief of Staff"),
+                    "Product",
+                    true,
+                    false,
+                    AgentMode::Active,
+                    true,
+                ),
             ],
         );
         assert_eq!(

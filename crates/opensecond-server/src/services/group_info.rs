@@ -8,21 +8,23 @@ use opensecond_api::connections::{ConnectionKind, ConnectionStatus, ConnectionsQ
 use opensecond_api::ids::ConfiguredAgentId;
 use opensecond_api::room_notifications::NotificationMode as ApiNotificationMode;
 use opensecond_api::scopes::{
-    AddGroupMembersRequest, GroupInfoCounts, GroupInfoResponse, GroupMemberMutationResponse,
-    GroupMemberView, MentionCandidate, MentionCandidatesResponse,
-    ParticipationMode as ApiParticipationMode, UpdateGroupMemberRequest,
+    AddGroupMembersRequest, AgentMode as ApiAgentMode, GroupInfoCounts, GroupInfoResponse,
+    GroupMemberMutationResponse, GroupMemberView, MentionCandidate, MentionCandidatesResponse,
+    UpdateGroupMemberRequest,
 };
 use opensecond_core::agents::{Agent, AgentId};
 use opensecond_core::group_info::{
-    AgentAvailabilityStatus as CoreAvailability, MentionCandidateItem, default_participation_mode,
-    default_share_past_messages, derive_agent_availability,
+    AgentAvailabilityStatus as CoreAvailability, GroupCandidateMembership, MentionCandidateItem,
+    classify_group_candidate, constrain_recall_filter_for_guest, default_group_member_mode,
+    default_share_past_messages, derive_agent_availability, effective_history_cutoff,
     filter_and_partition_mention_candidates, format_history_sharing_changed_pill,
-    format_member_added_pill, format_member_removed_pill, format_mode_changed_pill,
-    is_cross_space_guest, role_for_group_join,
+    format_lead_changed_pill, format_member_added_pill, format_member_removed_pill,
+    format_mode_changed_pill, role_for_group_join,
 };
+use opensecond_core::memory::recall::{Filter as RecallFilter, Found as RecallFound};
 use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::scope::{
-    LanePolicy, OWNER_USER, ParticipationMode, RosterEntry, ScopeLifetime, ScopeRefusal,
+    AgentMode, LanePolicy, OWNER_USER, RosterEntry, ScopeLifetime, ScopeRefusal,
     check_agent_roster_membership,
 };
 use opensecond_core::space::SpaceKind;
@@ -36,7 +38,7 @@ use crate::services::agents::wire::principal_kind_to_api;
 use crate::services::chat::chat_lines;
 use crate::services::message_blocks;
 use crate::services::room_notifications::RoomNotificationError;
-use crate::services::state::{STAR_USER, external_to_api, participation_mode_to_api};
+use crate::services::state::{STAR_USER, agent_mode_to_api, external_to_api};
 
 /// Why a Group Info or member mutation request was refused or failed.
 #[derive(Debug, thiserror::Error)]
@@ -170,7 +172,13 @@ impl GroupInfoService {
             .any(|(id, _)| *id == room);
         let active_agents = self.app.live().active_agent_ids();
         let (members, mut app_keys) = self
-            .build_member_views(&snapshot, room, &space_names, &active_agents)
+            .build_member_views(
+                &snapshot,
+                room,
+                row.lead_agent_id.as_ref(),
+                &space_names,
+                &active_agents,
+            )
             .await;
         collect_space_connection_keys(&self.app, meta.space, &mut app_keys).await;
         let external_connections: Vec<_> =
@@ -199,6 +207,10 @@ impl GroupInfoService {
             archived,
             starred,
             group_brief: row.group_brief,
+            lead_agent_id: row
+                .lead_agent_id
+                .as_ref()
+                .map(|id| ConfiguredAgentId::new(id.as_str())),
             member_count,
             agent_count,
             guest_count,
@@ -258,10 +270,17 @@ impl GroupInfoService {
             .map(|m| m.id);
         let now = self.app.clock().now();
         let mut events = Vec::with_capacity(planned.len());
-        for (agent, is_guest, role, pm, share) in planned {
+        let mut current_lead = self
+            .app
+            .rooms()
+            .store()
+            .get(room)
+            .await?
+            .and_then(|r| r.lead_agent_id);
+        for (agent, is_guest, role, mode, is_lead, share) in planned {
             let entry = RosterEntry {
                 agent: agent.id.clone(),
-                mode: pm.to_agent_mode(),
+                mode,
                 lane_policy: LanePolicy::PerChannel,
                 role,
                 share_past_messages: share,
@@ -288,13 +307,27 @@ impl GroupInfoService {
                         agent_id: Some(ConfiguredAgentId::new(agent.id.as_str())),
                         agent_name: Some(agent.name.clone()),
                         is_guest,
-                        participation_mode: Some(participation_mode_to_api(pm)),
+                        mode: Some(agent_mode_to_api(mode)),
                         previous_mode: None,
+                        is_lead: Some(is_lead),
                         share_past_messages: Some(share),
                     },
                 )
                 .await?;
             events.push(event);
+            if is_lead && current_lead.as_ref() != Some(&agent.id) {
+                self.app
+                    .rooms()
+                    .store()
+                    .set_lead_agent(room, Some(&agent.id))
+                    .await
+                    .map_err(|err| GroupInfoError::refused(err.to_string()))?;
+                current_lead = Some(agent.id.clone());
+                events.push(
+                    self.emit_lead_event(room, &agent.id, &agent.name, is_guest, true)
+                        .await?,
+                );
+            }
         }
         self.app.live().notify_room_changed(room);
         Ok(GroupMemberMutationResponse {
@@ -303,8 +336,8 @@ impl GroupInfoService {
         })
     }
 
-    /// Updates a member's `participation_mode` and/or `share_past_messages` in `room` and emits
-    /// structured system event pills for each change.
+    /// Updates a member's canonical `mode`, group `is_lead` flag, and/or `share_past_messages` in
+    /// `room` and emits structured system event pills for each change.
     ///
     /// # Errors
     ///
@@ -325,9 +358,9 @@ impl GroupInfoService {
                 "direct_dm_not_group",
             ));
         }
-        if req.participation_mode.is_none() && req.share_past_messages.is_none() {
+        if req.mode.is_none() && req.is_lead.is_none() && req.share_past_messages.is_none() {
             return Err(GroupInfoError::refused(
-                "Specify participationMode or sharePastMessages to update.",
+                "Specify mode, isLead, or sharePastMessages to update.",
             ));
         }
         let agent_id = AgentId::parse(raw_agent_id.trim())
@@ -344,10 +377,8 @@ impl GroupInfoService {
             .cloned()
             .unwrap_or_else(|| fallback_agent_name(&agent_id));
 
-        let prev_pm = ParticipationMode::from_agent_mode(existing.mode);
-        let next_pm = req
-            .participation_mode
-            .map_or(prev_pm, participation_mode_from_api);
+        let prev_mode = existing.mode;
+        let next_mode = req.mode.map_or(prev_mode, agent_mode_from_api);
         let prev_share = existing.share_past_messages;
         let next_share = req.share_past_messages.unwrap_or(prev_share);
         let mut next_cutoff = existing.history_cutoff_message_id;
@@ -362,7 +393,7 @@ impl GroupInfoService {
                 .map(|m| m.id);
         }
         let updated = RosterEntry {
-            mode: next_pm.to_agent_mode(),
+            mode: next_mode,
             share_past_messages: next_share,
             history_cutoff_message_id: next_cutoff,
             ..existing
@@ -377,18 +408,31 @@ impl GroupInfoService {
                 .await?;
         }
 
-        let events = self
+        let mut events = self
             .emit_member_update_events(
                 room,
                 &agent_id,
                 &agent_name,
                 updated.role.is_guest(),
-                prev_pm,
-                next_pm,
+                prev_mode,
+                next_mode,
                 prev_share,
                 next_share,
             )
             .await?;
+        if let Some(lead_event) = self
+            .update_lead_if_requested(
+                room,
+                meta.lead_agent_id.as_ref(),
+                &agent_id,
+                &agent_name,
+                updated.role.is_guest(),
+                req.is_lead,
+            )
+            .await?
+        {
+            events.push(lead_event);
+        }
         self.app.live().notify_room_changed(room);
         Ok(GroupMemberMutationResponse {
             group: self.get_info(room).await?,
@@ -396,10 +440,64 @@ impl GroupInfoService {
         })
     }
 
+    async fn update_lead_if_requested(
+        &self,
+        room: RoomId,
+        current_lead: Option<&AgentId>,
+        agent_id: &AgentId,
+        agent_name: &str,
+        is_guest: bool,
+        requested: Option<bool>,
+    ) -> Result<Option<ChatMessage>, GroupInfoError> {
+        let Some(want_lead) = requested else {
+            return Ok(None);
+        };
+        let is_currently_lead = current_lead == Some(agent_id);
+        if want_lead == is_currently_lead {
+            return Ok(None);
+        }
+        let next_lead = want_lead.then_some(agent_id);
+        self.app
+            .rooms()
+            .store()
+            .set_lead_agent(room, next_lead)
+            .await
+            .map_err(|err| GroupInfoError::refused(err.to_string()))?;
+        self.emit_lead_event(room, agent_id, agent_name, is_guest, want_lead)
+            .await
+            .map(Some)
+    }
+
+    async fn emit_lead_event(
+        &self,
+        room: RoomId,
+        agent_id: &AgentId,
+        agent_name: &str,
+        is_guest: bool,
+        is_lead: bool,
+    ) -> Result<ChatMessage, GroupInfoError> {
+        self.emit_group_event(
+            room,
+            GroupEventBlock {
+                kind: GroupEventKind::LeadChanged,
+                text: format_lead_changed_pill(agent_name, is_lead),
+                agent_id: Some(ConfiguredAgentId::new(agent_id.as_str())),
+                agent_name: Some(agent_name.to_owned()),
+                is_guest,
+                mode: None,
+                previous_mode: None,
+                is_lead: Some(is_lead),
+                share_past_messages: None,
+            },
+        )
+        .await
+    }
+
     async fn build_member_views(
         &self,
         snapshot: &crate::services::scopes::ScopeSnapshot,
         room: RoomId,
+        lead_agent_id: Option<&AgentId>,
         space_names: &BTreeMap<SpaceId, String>,
         active_agents: &BTreeSet<String>,
     ) -> (Vec<GroupMemberView>, BTreeSet<String>) {
@@ -422,15 +520,14 @@ impl GroupInfoService {
                 Some(agent) => self.availability_for(agent, active_agents).await,
                 None => CoreAvailability::Active,
             };
-            let pm = ParticipationMode::from_agent_mode(entry.mode);
             collect_agent_app_keys(&self.app, &entry.agent, &mut app_keys).await;
             members.push(GroupMemberView {
                 agent_id: ConfiguredAgentId::new(entry.agent.as_str()),
                 name,
                 role,
                 avatar: None,
-                participation_mode: participation_mode_to_api(pm),
-                mode: entry.mode.as_str().to_owned(),
+                mode: agent_mode_to_api(entry.mode),
+                is_lead: lead_agent_id == Some(&entry.agent),
                 scope_role: entry.role.as_str().to_owned(),
                 is_guest: entry.role.is_guest(),
                 share_past_messages: entry.share_past_messages,
@@ -455,24 +552,25 @@ impl GroupInfoService {
         agent_id: &AgentId,
         agent_name: &str,
         is_guest: bool,
-        prev_pm: ParticipationMode,
-        next_pm: ParticipationMode,
+        prev_mode: AgentMode,
+        next_mode: AgentMode,
         prev_share: bool,
         next_share: bool,
     ) -> Result<Vec<ChatMessage>, GroupInfoError> {
         let mut events = Vec::new();
-        if next_pm != prev_pm {
+        if next_mode != prev_mode {
             events.push(
                 self.emit_group_event(
                     room,
                     GroupEventBlock {
-                        kind: GroupEventKind::ParticipationModeChanged,
-                        text: format_mode_changed_pill(agent_name, next_pm),
+                        kind: GroupEventKind::ModeChanged,
+                        text: format_mode_changed_pill(agent_name, next_mode),
                         agent_id: Some(ConfiguredAgentId::new(agent_id.as_str())),
                         agent_name: Some(agent_name.to_owned()),
                         is_guest,
-                        participation_mode: Some(participation_mode_to_api(next_pm)),
-                        previous_mode: Some(participation_mode_to_api(prev_pm)),
+                        mode: Some(agent_mode_to_api(next_mode)),
+                        previous_mode: Some(agent_mode_to_api(prev_mode)),
+                        is_lead: None,
                         share_past_messages: None,
                     },
                 )
@@ -489,8 +587,9 @@ impl GroupInfoService {
                         agent_id: Some(ConfiguredAgentId::new(agent_id.as_str())),
                         agent_name: Some(agent_name.to_owned()),
                         is_guest,
-                        participation_mode: None,
+                        mode: None,
                         previous_mode: None,
+                        is_lead: None,
                         share_past_messages: Some(next_share),
                     },
                 )
@@ -536,6 +635,14 @@ impl GroupInfoService {
             .unwrap_or_else(|| fallback_agent_name(&agent_id));
         scopes.store().remove_agent(room, &agent_id).await?;
         self.app.agent_turns().reset_cursor(room, &agent_id).await?;
+        if meta.lead_agent_id.as_ref() == Some(&agent_id) {
+            self.app
+                .rooms()
+                .store()
+                .set_lead_agent(room, None)
+                .await
+                .map_err(|err| GroupInfoError::refused(err.to_string()))?;
+        }
         let event = self
             .emit_group_event(
                 room,
@@ -545,8 +652,9 @@ impl GroupInfoService {
                     agent_id: Some(ConfiguredAgentId::new(agent_id.as_str())),
                     agent_name: Some(agent_name),
                     is_guest: existing.role.is_guest(),
-                    participation_mode: None,
+                    mode: None,
                     previous_mode: None,
+                    is_lead: None,
                     share_past_messages: None,
                 },
             )
@@ -558,7 +666,51 @@ impl GroupInfoService {
         })
     }
 
-    /// Returns grouped `@mention` candidates for `room` (`in_group` vs `can_add`).
+    /// Executes a recall search scoped strictly to what `agent_id` may read while operating
+    /// inside `room` (cross-Space Guests see ONLY their own `agent-<id>` facts and post-cutoff
+    /// messages inside `room`; zero host-Space memory or sibling-channel leakage).
+    ///
+    /// # Errors
+    ///
+    /// [`GroupInfoError::NotFound`], [`GroupInfoError::Refused`], or [`GroupInfoError::Database`].
+    pub async fn recall_for_agent(
+        &self,
+        room: RoomId,
+        agent_id: &AgentId,
+        query: &str,
+        limit: usize,
+        requested: &RecallFilter,
+    ) -> Result<RecallFound, GroupInfoError> {
+        let scopes = self.app.agent_turns().scopes();
+        let Some(meta) = scopes.store().meta(room).await? else {
+            return Err(GroupInfoError::NotFound("no such room"));
+        };
+        let is_guest = scopes.agent_is_guest_in(room, agent_id).await?;
+        let (share_past, cutoff) = scopes
+            .member_history_policy(room, agent_id)
+            .await?
+            .unwrap_or((!is_guest, None));
+        let effective = if is_guest {
+            constrain_recall_filter_for_guest(requested, room, agent_id, share_past, cutoff)
+        } else {
+            RecallFilter {
+                space: Some(meta.space),
+                after_chat_message_id: effective_history_cutoff(share_past, cutoff),
+                ..requested.clone()
+            }
+        };
+        let recall = self
+            .app
+            .recall()
+            .ok_or_else(|| GroupInfoError::refused("Memory plugin is not available."))?;
+        recall
+            .search(query, limit, &effective)
+            .await
+            .map_err(|err| GroupInfoError::refused(err.to_string()))
+    }
+
+    /// Returns grouped `@mention` candidates for `room` (`in_group` vs `can_add`), delegating
+    /// membership and cross-Space classification directly to PR #501's `resolve_mention_target`.
     ///
     /// # Errors
     ///
@@ -573,6 +725,7 @@ impl GroupInfoService {
         let Some(meta) = snapshot.metas.get(&room) else {
             return Err(GroupInfoError::NotFound("no such room"));
         };
+        let (access, _) = scopes.agent_space_access().await?;
         let space_kind = scopes
             .space_kind(meta.space)
             .await?
@@ -588,22 +741,27 @@ impl GroupInfoService {
 
         let mut rows = Vec::new();
         for agent in snapshot.agents.values() {
-            if !agent.enabled {
-                continue;
-            }
             let existing = in_group_map.get(&agent.id);
-            let in_group = existing.is_some();
-            let is_guest = existing.map_or_else(
-                || is_cross_space_guest(agent, meta.space, space_kind),
-                |entry| entry.role.is_guest(),
-            );
-            let pm = existing.map_or_else(default_participation_mode, |entry| {
-                ParticipationMode::from_agent_mode(entry.mode)
-            });
+            let (in_group, is_guest) = match classify_group_candidate(
+                &access,
+                agent,
+                meta,
+                space_kind,
+                existing.map(|entry| entry.role),
+            ) {
+                GroupCandidateMembership::Ineligible => continue,
+                GroupCandidateMembership::InGroup { is_guest } => (true, is_guest),
+                GroupCandidateMembership::CanAdd {
+                    is_cross_space_guest,
+                } => (false, is_cross_space_guest),
+            };
+            let mode = existing.map_or_else(default_group_member_mode, |entry| entry.mode);
+            let is_lead = meta.lead_agent_id.as_ref() == Some(&agent.id);
             let availability = self.availability_for(agent, &active_agents).await;
             rows.push(CandidateRow {
                 in_group,
-                pm,
+                mode,
+                is_lead,
                 dto: MentionCandidate {
                     agent_id: ConfiguredAgentId::new(agent.id.as_str()),
                     name: agent.name.clone(),
@@ -613,7 +771,8 @@ impl GroupInfoService {
                     home_space_name: space_name_for(&space_names, agent.home_space),
                     is_cross_space_guest: is_guest,
                     principal_kind: principal_kind_to_api(agent.principal_kind),
-                    participation_mode: participation_mode_to_api(pm),
+                    mode: agent_mode_to_api(mode),
+                    is_lead,
                     default_share_past_messages: default_share_past_messages(is_guest),
                     availability_status: availability_to_api(availability),
                 },
@@ -711,7 +870,8 @@ impl GroupInfoService {
 
 struct CandidateRow {
     in_group: bool,
-    pm: ParticipationMode,
+    mode: AgentMode,
+    is_lead: bool,
     dto: MentionCandidate,
 }
 
@@ -740,8 +900,12 @@ impl MentionCandidateItem for CandidateRow {
         self.dto.is_cross_space_guest
     }
 
-    fn participation_mode(&self) -> ParticipationMode {
-        self.pm
+    fn mode(&self) -> AgentMode {
+        self.mode
+    }
+
+    fn is_lead(&self) -> bool {
+        self.is_lead
     }
 }
 
@@ -749,7 +913,8 @@ type PlannedAddition = (
     Agent,
     bool,
     opensecond_core::scope::ScopeRole,
-    ParticipationMode,
+    AgentMode,
+    bool,
     bool,
 );
 
@@ -788,17 +953,29 @@ fn plan_member_additions(
                 "already_member",
             ));
         }
-        let is_guest = is_cross_space_guest(agent, meta.space, space_kind);
+        let is_guest = match classify_group_candidate(access, agent, meta, space_kind, None) {
+            GroupCandidateMembership::CanAdd {
+                is_cross_space_guest,
+            } => is_cross_space_guest,
+            GroupCandidateMembership::InGroup { is_guest } => is_guest,
+            GroupCandidateMembership::Ineligible => {
+                return Err(GroupInfoError::refused_coded(
+                    format!("Agent {agent_id} is disabled."),
+                    "agent_disabled",
+                ));
+            }
+        };
         let role = role_for_group_join(meta.lifetime, is_guest);
         check_agent_roster_membership(access, agent, meta, space_kind, role)
             .map_err(|refusal| GroupInfoError::from_refusal(&refusal))?;
-        let pm = item
-            .participation_mode
-            .map_or_else(default_participation_mode, participation_mode_from_api);
+        let mode = item
+            .mode
+            .map_or_else(default_group_member_mode, agent_mode_from_api);
+        let is_lead = item.is_lead.unwrap_or(false);
         let share = item
             .share_past_messages
             .unwrap_or_else(|| default_share_past_messages(is_guest));
-        planned.push((agent.clone(), is_guest, role, pm, share));
+        planned.push((agent.clone(), is_guest, role, mode, is_lead, share));
     }
     Ok(planned)
 }
@@ -829,7 +1006,8 @@ fn normalize_add_items(
     if let Some(agent_id) = req.agent_id {
         items.push(opensecond_api::scopes::AddGroupMemberItem {
             agent_id,
-            participation_mode: req.participation_mode,
+            mode: req.mode,
+            is_lead: req.is_lead,
             share_past_messages: req.share_past_messages,
         });
     }
@@ -867,11 +1045,11 @@ async fn collect_agent_app_keys(app: &AppState, agent_id: &AgentId, out: &mut BT
     }
 }
 
-pub(crate) fn participation_mode_from_api(mode: ApiParticipationMode) -> ParticipationMode {
+pub(crate) const fn agent_mode_from_api(mode: ApiAgentMode) -> AgentMode {
     match mode {
-        ApiParticipationMode::Lead => ParticipationMode::Lead,
-        ApiParticipationMode::Smart => ParticipationMode::Smart,
-        ApiParticipationMode::MentionOnly => ParticipationMode::MentionOnly,
+        ApiAgentMode::Active => AgentMode::Active,
+        ApiAgentMode::Listen => AgentMode::Listen,
+        ApiAgentMode::Mention => AgentMode::Mention,
     }
 }
 

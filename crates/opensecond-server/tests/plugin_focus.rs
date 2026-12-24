@@ -1052,6 +1052,7 @@ async fn focus_mcp_tools_execute_end_to_end_and_coexist_with_legacy_watch_tools(
                 ),
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             opensecond_core::execution::EndpointKind::Room,
             None,

@@ -1071,6 +1071,10 @@ impl StateService {
             agents: None,
             external_connections: None,
             group_brief: room.group_brief.clone(),
+            lead_agent_id: room
+                .lead_agent_id
+                .as_ref()
+                .map(|id| api::ids::ConfiguredAgentId::new(id.as_str())),
         }
     }
 
@@ -1139,6 +1143,7 @@ impl StateService {
                 &names,
                 &snapshot.agents,
                 &space_names,
+                meta.lead_agent_id.as_ref(),
             ));
             let external: Vec<_> = snapshot.external_of(id).map(external_to_api).collect();
             row.external_connections = (!external.is_empty()).then_some(external);
@@ -1241,15 +1246,11 @@ fn sort_rooms(rows: &mut [RoomRow]) {
 /// Whose stars the state shows: the owner's (one person per server for now).
 pub(crate) const STAR_USER: &str = opensecond_core::scope::OWNER_USER;
 
-pub(crate) fn participation_mode_to_api(
-    mode: opensecond_core::scope::ParticipationMode,
-) -> api::scopes::ParticipationMode {
+pub(crate) fn agent_mode_to_api(mode: opensecond_core::scope::AgentMode) -> api::scopes::AgentMode {
     match mode {
-        opensecond_core::scope::ParticipationMode::Lead => api::scopes::ParticipationMode::Lead,
-        opensecond_core::scope::ParticipationMode::Smart => api::scopes::ParticipationMode::Smart,
-        opensecond_core::scope::ParticipationMode::MentionOnly => {
-            api::scopes::ParticipationMode::MentionOnly
-        }
+        opensecond_core::scope::AgentMode::Active => api::scopes::AgentMode::Active,
+        opensecond_core::scope::AgentMode::Listen => api::scopes::AgentMode::Listen,
+        opensecond_core::scope::AgentMode::Mention => api::scopes::AgentMode::Mention,
     }
 }
 
@@ -1259,23 +1260,23 @@ pub(crate) fn scope_agents(
     names: &BTreeMap<opensecond_core::agents::AgentId, String>,
     agents: &BTreeMap<opensecond_core::agents::AgentId, opensecond_core::agents::Agent>,
     space_names: &BTreeMap<opensecond_core::SpaceId, String>,
+    lead_agent_id: Option<&opensecond_core::agents::AgentId>,
 ) -> Vec<api::scopes::ScopeAgent> {
     roster
         .iter()
         .map(|entry| {
             let record = agents.get(&entry.agent);
-            let pm = opensecond_core::scope::ParticipationMode::from_agent_mode(entry.mode);
             api::scopes::ScopeAgent {
                 agent: entry.agent.as_str().to_owned(),
                 name: names.get(&entry.agent).cloned(),
                 mode: entry.mode.as_str().to_owned(),
+                is_lead: lead_agent_id.map(|lead| lead == &entry.agent),
                 lane_policy: entry.lane_policy.as_str().to_owned(),
                 role: entry.role.as_str().to_owned(),
                 home_space: record.map(|a| a.home_space.get()),
                 principal_kind: record.map(|a| {
                     crate::services::agents::wire::principal_kind_to_api(a.principal_kind)
                 }),
-                participation_mode: Some(participation_mode_to_api(pm)),
                 share_past_messages: Some(entry.share_past_messages),
                 is_guest: Some(entry.role.is_guest()),
                 home_space_name: record.and_then(|a| space_names.get(&a.home_space).cloned()),
@@ -1334,6 +1335,7 @@ mod tests {
             agents: None,
             external_connections: None,
             group_brief: None,
+            lead_agent_id: None,
         }
     }
 

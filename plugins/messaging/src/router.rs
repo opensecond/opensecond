@@ -1338,6 +1338,7 @@ mod tests {
             anchor: None,
             archived_at: archived.then_some(Timestamp::UNIX_EPOCH),
             group_brief: None,
+            lead_agent_id: None,
         }
     }
 
@@ -1350,6 +1351,7 @@ mod tests {
             parent: Some(RoomId::MAIN),
             task: None,
             group_brief: None,
+            lead_agent_id: None,
         }
     }
 

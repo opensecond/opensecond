@@ -76,6 +76,16 @@ pub struct RoomUpdateRequest {
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub group_brief: Patch<String>,
+    /// Keep (omitted), clear (`null`), or set the designated group Lead agent id (separate from
+    /// per-member turn-taking mode).
+    #[serde(
+        default,
+        alias = "lead_agent_id",
+        skip_serializing_if = "Patch::is_keep"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<crate::ids::ConfiguredAgentId>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub lead_agent_id: Patch<crate::ids::ConfiguredAgentId>,
     /// Keep (omitted), clear (`null`), or link a legacy project id.
     #[serde(default, alias = "project_id", skip_serializing_if = "Patch::is_keep")]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<ProjectId>))]
@@ -112,6 +122,9 @@ pub struct RoomUpdateResponse {
     /// Editable group brief injected into every participating agent's context, when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_brief: Option<String>,
+    /// Optional designated group Lead agent id, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_agent_id: Option<crate::ids::ConfiguredAgentId>,
     /// Legacy linked project id, when linked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<ProjectId>,
@@ -208,6 +221,9 @@ pub struct RoomRow {
     /// Editable group brief, when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_brief: Option<String>,
+    /// Optional designated group Lead agent id, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_agent_id: Option<crate::ids::ConfiguredAgentId>,
 }
 
 impl RoomRow {
@@ -310,6 +326,7 @@ mod tests {
             agents: None,
             external_connections: None,
             group_brief: None,
+            lead_agent_id: None,
         }
     }
 
@@ -460,6 +477,7 @@ mod tests {
             kind: "ongoing".to_owned(),
             description: Some("Core platform channel".to_owned()),
             group_brief: None,
+            lead_agent_id: None,
             project_id: None,
             project_name: None,
             archived: false,

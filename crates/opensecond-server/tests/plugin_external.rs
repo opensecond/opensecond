@@ -616,6 +616,7 @@ async fn external_plugin_full_lifecycle_hooks_circuit_breaker_mcp_proxy_and_pers
                 ),
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             opensecond_core::execution::EndpointKind::Room,
             None,

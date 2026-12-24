@@ -2158,8 +2158,7 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
     use opensecond_api::live::RoomStreamEvent;
     use opensecond_api::rooms::RoomUpdateResponse;
     use opensecond_api::scopes::{
-        GroupInfoResponse, GroupMemberMutationResponse, MentionCandidatesResponse,
-        ParticipationMode,
+        AgentMode, GroupInfoResponse, GroupMemberMutationResponse, MentionCandidatesResponse,
     };
 
     let app = TestApp::new().await;
@@ -2167,7 +2166,7 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
     for call in [
         Call::get("/api/rooms/1/info"),
         Call::post("/api/rooms/1/members").json(&json!({ "agentId": "sam" })),
-        Call::patch("/api/rooms/1/members/sam").json(&json!({ "participationMode": "lead" })),
+        Call::patch("/api/rooms/1/members/sam").json(&json!({ "mode": "active" })),
         Call::delete("/api/rooms/1/members/sam"),
         Call::get("/api/rooms/1/mention-candidates"),
     ] {
@@ -2186,7 +2185,7 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
             .json(&json!({ "agentId": "sam" })),
         Call::patch("/api/rooms/99999/members/sam")
             .token(&session)
-            .json(&json!({ "participationMode": "lead" })),
+            .json(&json!({ "mode": "active" })),
         Call::delete("/api/rooms/99999/members/sam").token(&session),
         Call::get("/api/rooms/99999/mention-candidates").token(&session),
     ] {
@@ -2285,7 +2284,7 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
         app.call(
             Call::patch(&paths::room_member(dm_id, "sam"))
                 .token(&session)
-                .json(&json!({ "participationMode": "lead" }))
+                .json(&json!({ "mode": "active" }))
         )
         .await
         .status,
@@ -2341,12 +2340,23 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
         .status,
         400
     );
+    // 400 rejecting "lead" as a mode variant (Lead is a separate flag/field, not a mode!).
+    assert_eq!(
+        app.call(
+            Call::patch(&paths::room_member(api_group, "main"))
+                .token(&session)
+                .json(&json!({ "mode": "lead" }))
+        )
+        .await
+        .status,
+        400
+    );
     // 404 for unknown member on PATCH and DELETE.
     assert_eq!(
         app.call(
             Call::patch(&paths::room_member(api_group, "sam"))
                 .token(&session)
-                .json(&json!({ "participationMode": "lead" }))
+                .json(&json!({ "mode": "active" }))
         )
         .await
         .status,
@@ -2432,7 +2442,8 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
         .iter()
         .find(|m| m.agent_id.as_str() == "sam")
         .unwrap();
-    assert_eq!(sam_member.participation_mode, ParticipationMode::Smart);
+    assert_eq!(sam_member.mode, AgentMode::Listen);
+    assert!(!sam_member.is_lead);
     assert!(sam_member.share_past_messages);
     assert!(!sam_member.is_guest);
     assert_eq!(sam_member.home_space_name, "Product");
@@ -2466,7 +2477,8 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
         .iter()
         .find(|m| m.agent_id.as_str() == "theo")
         .unwrap();
-    assert_eq!(theo_member.participation_mode, ParticipationMode::Smart);
+    assert_eq!(theo_member.mode, AgentMode::Listen);
+    assert!(!theo_member.is_lead);
     assert!(!theo_member.share_past_messages);
     assert!(theo_member.is_guest);
     assert_eq!(theo_member.scope_role, "channel_guest");
@@ -2488,27 +2500,60 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
         "{multi_ctx}"
     );
 
-    // Update Sam's participation mode & history sharing -> emits both pills.
+    // Update Sam's canonical mode, Lead flag, & history sharing -> emits all three pills.
     let updated_sam: GroupMemberMutationResponse = app
         .call(
             Call::patch(&paths::room_member(api_group, "sam"))
                 .token(&session)
                 .json(&json!({
-                    "participationMode": "mention_only",
+                    "mode": "mention",
+                    "isLead": true,
                     "sharePastMessages": false
                 })),
         )
         .await
         .read_as();
-    assert_eq!(updated_sam.events.len(), 2);
+    assert_eq!(
+        updated_sam
+            .group
+            .lead_agent_id
+            .as_ref()
+            .map(opensecond_api::ids::ConfiguredAgentId::as_str),
+        Some("sam")
+    );
+    assert_eq!(updated_sam.events.len(), 3);
     assert!(matches!(
         updated_sam.events[0].blocks.first(),
-        Some(MessageBlock::GroupEvent(ev)) if ev.kind == GroupEventKind::ParticipationModeChanged
+        Some(MessageBlock::GroupEvent(ev)) if ev.kind == GroupEventKind::ModeChanged
     ));
     assert!(matches!(
         updated_sam.events[1].blocks.first(),
         Some(MessageBlock::GroupEvent(ev)) if ev.kind == GroupEventKind::HistorySharingChanged
     ));
+    assert!(matches!(
+        updated_sam.events[2].blocks.first(),
+        Some(MessageBlock::GroupEvent(ev)) if ev.kind == GroupEventKind::LeadChanged && ev.is_lead == Some(true)
+    ));
+
+    // Verify PATCH /api/rooms/{id} rejects non-member leadAgentId and accepts member leadAgentId.
+    assert_eq!(
+        app.call(
+            Call::patch(&paths::room(api_group))
+                .token(&session)
+                .json(&json!({ "leadAgentId": "eli" }))
+        )
+        .await
+        .status,
+        400
+    );
+    let lead_ctx = app
+        .state
+        .agent_turns()
+        .channel_context(group_id, &sam.id, "Product Launch")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(lead_ctx.contains("(Mention, Lead)"), "{lead_ctx}");
 
     // Pills persist in GET /api/history and GET /api/state?room=<id>.
     let history: opensecond_api::chat::ChatPage = app
@@ -2525,7 +2570,7 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
             m.event
                 && m.blocks
                     .iter()
-                    .any(|b| matches!(b, MessageBlock::GroupEvent(ev) if ev.kind == GroupEventKind::ParticipationModeChanged))
+                    .any(|b| matches!(b, MessageBlock::GroupEvent(ev) if ev.kind == GroupEventKind::ModeChanged))
         }),
         "expected persisted GroupEvent pill in history: {msgs:?}"
     );
@@ -2559,7 +2604,12 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
         .iter()
         .map(|c| c.agent_id.as_str())
         .collect();
-    assert!(in_ids.contains(&"main") && in_ids.contains(&"sam") && in_ids.contains(&"theo"));
+    assert_eq!(
+        in_ids.first().copied(),
+        Some("sam"),
+        "lead sorts first in inGroup: {in_ids:?}"
+    );
+    assert!(in_ids.contains(&"main") && in_ids.contains(&"theo"));
     assert!(can_ids.contains(&"eli"));
     assert!(!can_ids.contains(&"retired") && !in_ids.contains(&"retired"));
     let eli_cand = candidates
@@ -2579,11 +2629,12 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
     assert_eq!(filtered.can_add.len(), 1);
     assert_eq!(filtered.can_add[0].agent_id.as_str(), "eli");
 
-    // Remove Sam -> emits MemberRemoved pill and returns Sam to canAdd.
+    // Remove Sam -> emits MemberRemoved pill, clears leadAgentId, and returns Sam to canAdd.
     let removed: GroupMemberMutationResponse = app
         .call(Call::delete(&paths::room_member(api_group, "sam")).token(&session))
         .await
         .read_as();
+    assert_eq!(removed.group.lead_agent_id, None);
     assert!(matches!(
         removed.events[0].blocks.first(),
         Some(MessageBlock::GroupEvent(ev)) if ev.kind == GroupEventKind::MemberRemoved
@@ -2843,11 +2894,11 @@ pub(crate) async fn w13_cross_space_guest_isolation_and_history_cutoff_e2e() {
         .await
         .unwrap();
 
-    // Switch to mention_only -> non-mentioned message does NOT wake Theo.
+    // Switch to mention -> non-mentioned message does NOT wake Theo.
     app.call(
         Call::patch(&paths::room_member(group.room, "theo"))
             .token(&session)
-            .json(&json!({ "participationMode": "mention_only" })),
+            .json(&json!({ "mode": "mention" })),
     )
     .await;
     let quiet_msg = db
@@ -2871,11 +2922,11 @@ pub(crate) async fn w13_cross_space_guest_isolation_and_history_cutoff_e2e() {
         .unwrap();
     assert!(!routed_quiet.starts.iter().any(|s| s.agent == theo.id));
 
-    // Switch to lead + sharePastMessages: true -> wakes on plain message and sees prior history.
+    // Switch to active + isLead + sharePastMessages: true -> wakes on plain message and sees prior history.
     app.call(
         Call::patch(&paths::room_member(group.room, "theo"))
             .token(&session)
-            .json(&json!({ "participationMode": "lead", "sharePastMessages": true })),
+            .json(&json!({ "mode": "active", "isLead": true, "sharePastMessages": true })),
     )
     .await;
     let read_after_share = app
@@ -2897,7 +2948,7 @@ pub(crate) async fn w13_cross_space_guest_isolation_and_history_cutoff_e2e() {
             NewMessage {
                 room: group_id,
                 author: Author::User,
-                text: "lead mode check".to_owned(),
+                text: "active mode check".to_owned(),
                 reply_to: None,
             },
             now,
@@ -2914,7 +2965,7 @@ pub(crate) async fn w13_cross_space_guest_isolation_and_history_cutoff_e2e() {
         .starts
         .iter()
         .find(|s| s.agent == theo.id)
-        .expect("lead mode wakes Theo on plain user message");
+        .expect("active mode wakes Theo on plain user message");
     assert!(
         lead_start
             .slice
@@ -2922,5 +2973,260 @@ pub(crate) async fn w13_cross_space_guest_isolation_and_history_cutoff_e2e() {
             .any(|m| m.text.contains("HOST_PREJOIN_SECRET")),
         "expected reset_cursor to expose prior history in next slice: {:?}",
         lead_start.slice
+    );
+
+    // Explicitly verify host-Space facts, shared facts, sibling-channel recall, and MCP recall tools
+    // NEVER leak to cross-Space Guest Theo (both before AND after sharePastMessages: true).
+    let facts = app.state.facts().expect("memory plugin facts");
+    let _ = facts
+        .set_fact(opensecond_server::services::facts::SetFact {
+            category: "work".to_owned(),
+            title: "Host design secret".to_owned(),
+            text: "Helios confidential host valuation 99M".to_owned(),
+            space: opensecond_server::services::facts::SpaceChange::In(host_space.id.get()),
+            ..opensecond_server::services::facts::SetFact::default()
+        })
+        .await
+        .unwrap();
+    let _ = facts
+        .set_fact(opensecond_server::services::facts::SetFact {
+            category: "work".to_owned(),
+            title: "Global secret".to_owned(),
+            text: "Helios owner global master key".to_owned(),
+            space: opensecond_server::services::facts::SpaceChange::Shared,
+            ..opensecond_server::services::facts::SetFact::default()
+        })
+        .await
+        .unwrap();
+    let _ = facts
+        .set_fact(opensecond_server::services::facts::SetFact {
+            category: theo.id.facts_category(),
+            title: "Theo own note".to_owned(),
+            text: "Helios theo private checklist".to_owned(),
+            ..opensecond_server::services::facts::SetFact::default()
+        })
+        .await
+        .unwrap();
+    let _ = db
+        .messages()
+        .append(
+            NewMessage {
+                room: sibling_id,
+                author: Author::User,
+                text: "Helios sibling board memo".to_owned(),
+                reply_to: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let _ = db
+        .messages()
+        .append(
+            NewMessage {
+                room: group_id,
+                author: Author::User,
+                text: "Helios post join launch schedule".to_owned(),
+                reply_to: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+
+    // Flip Theo back to sharePastMessages: false for strict pre-join + host-Space recall check.
+    app.call(
+        Call::patch(&paths::room_member(group.room, "theo"))
+            .token(&session)
+            .json(&json!({ "sharePastMessages": false })),
+    )
+    .await;
+    app.state
+        .recall()
+        .expect("recall service")
+        .sync()
+        .await
+        .unwrap();
+
+    let attempted_escape = opensecond_core::memory::recall::Filter {
+        room: Some(sibling_id),
+        space: Some(host_space.id),
+        ..opensecond_core::memory::recall::Filter::default()
+    };
+    let found = app
+        .state
+        .group_info()
+        .recall_for_agent(group_id, &theo.id, "Helios", 20, &attempted_escape)
+        .await
+        .unwrap();
+    let blob = found
+        .hits
+        .iter()
+        .map(|h| format!("{} {}", h.reference, h.text))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        blob.contains("Helios post join launch schedule"),
+        "expected recall to return post-join group message for guest: {blob}"
+    );
+    assert!(
+        !blob.contains("99M")
+            && !blob.contains("master key")
+            && !blob.contains("sibling board memo")
+            && !blob.contains("HOST_PREJOIN_SECRET"),
+        "cross-Space Guest recall leaked host-Space or pre-join data: {blob}"
+    );
+
+    // Even when requesting source: "fact" with host_space, zero host-Space or shared facts leak.
+    // Recall only indexes owner CATEGORIES (not agent-* folders), so found_facts is empty while
+    // Theo's own private fact remains accessible under its agent-theo category directly.
+    let fact_escape = opensecond_core::memory::recall::Filter {
+        source: Some("fact".to_owned()),
+        space: Some(host_space.id),
+        ..opensecond_core::memory::recall::Filter::default()
+    };
+    let found_facts = app
+        .state
+        .group_info()
+        .recall_for_agent(group_id, &theo.id, "Helios", 20, &fact_escape)
+        .await
+        .unwrap();
+    assert!(
+        found_facts
+            .hits
+            .iter()
+            .all(|h| h.reference.starts_with("agent-theo/")),
+        "expected strictly agent-theo facts, got: {:?}",
+        found_facts
+            .hits
+            .iter()
+            .map(|h| &h.reference)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        found_facts.hits.is_empty(),
+        "host-Space and shared owner facts must never leak via guest recall: {:?}",
+        found_facts
+            .hits
+            .iter()
+            .map(|h| &h.reference)
+            .collect::<Vec<_>>()
+    );
+    let own_facts = facts.facts(Some(&theo.id.facts_category())).await.unwrap();
+    assert!(
+        own_facts
+            .iter()
+            .any(|f| f.text.contains("Helios theo private checklist")),
+        "expected guest's own agent-theo fact to exist on disk: {own_facts:?}"
+    );
+
+    // MCP /mcp/opensecond strips recall/memory/host tools EVEN if token omitted with_guest(true)
+    // (fail-closed live DB guest check).
+    let guest_identity =
+        opensecond_server::mcp::execution_tokens::ExecutionTokenRegistry::chat_identity(
+            theo.id.clone(),
+            host_space.id,
+            group_id,
+            None,
+            1,
+            ExecutionLaneKey::Channel {
+                scope_id: group_id,
+                agent_id: theo.id.clone(),
+            },
+        );
+    let guest_tok = app
+        .state
+        .execution_tokens()
+        .issue_in_memory(
+            guest_identity,
+            opensecond_core::execution::EndpointKind::Room,
+            None,
+            None,
+        )
+        .unwrap();
+    let guest_bearer = format!("Bearer {}", guest_tok.as_str());
+    let list_reply = app
+        .call(
+            Call::post("/mcp/opensecond")
+                .header("authorization", &guest_bearer)
+                .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })),
+        )
+        .await;
+    assert_eq!(list_reply.status, 200, "{}", list_reply.text);
+    let tool_names: Vec<String> = serde_json::from_str::<serde_json::Value>(&list_reply.text)
+        .unwrap()["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    for forbidden in [
+        "recall",
+        "memory_recall_search",
+        "memory_profile_preview",
+        "memory_summary",
+        "facts",
+        "fact_set",
+        "rooms",
+        "room_send",
+    ] {
+        assert!(
+            !tool_names.iter().any(|n| n == forbidden),
+            "guest tools/list exposed forbidden tool {forbidden}: {tool_names:?}"
+        );
+    }
+
+    // Direct tools/call attempts for recall and facts are also rejected for cross-Space Guests.
+    for (rpc_id, tool_name, arguments) in [
+        (2, "recall", json!({ "query": "Helios" })),
+        (3, "facts", json!({})),
+    ] {
+        let call_reply = app
+            .call(
+                Call::post("/mcp/opensecond")
+                    .header("authorization", &guest_bearer)
+                    .json(&json!({
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "method": "tools/call",
+                        "params": {
+                            "name": tool_name,
+                            "arguments": arguments
+                        }
+                    })),
+            )
+            .await;
+        assert_eq!(call_reply.status, 200, "{tool_name}: {}", call_reply.text);
+        let body: serde_json::Value = serde_json::from_str(&call_reply.text).unwrap();
+        assert_eq!(
+            body["result"]["isError"], true,
+            "guest tools/call for {tool_name} must be rejected: {body}"
+        );
+    }
+
+    // Re-enable sharePastMessages: true -> host-Space facts & sibling channel remain ZERO leakage!
+    app.call(
+        Call::patch(&paths::room_member(group.room, "theo"))
+            .token(&session)
+            .json(&json!({ "sharePastMessages": true })),
+    )
+    .await;
+    let found_shared = app
+        .state
+        .group_info()
+        .recall_for_agent(group_id, &theo.id, "Helios", 20, &attempted_escape)
+        .await
+        .unwrap();
+    let shared_blob = found_shared
+        .hits
+        .iter()
+        .map(|h| format!("{} {}", h.reference, h.text))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !shared_blob.contains("99M")
+            && !shared_blob.contains("master key")
+            && !shared_blob.contains("sibling board memo"),
+        "cross-Space Guest recall leaked host-Space data after sharePastMessages: {shared_blob}"
     );
 }

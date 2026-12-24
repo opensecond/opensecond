@@ -370,7 +370,8 @@ export interface paths {
         head?: never;
         /**
          * Updates Agent Info fields including role, instructions, notifications, model/compute override,
-         *     monthly limit, active toggle, policies, and operational limits.
+         *     monthly limit, active toggle, policies, and operational limits. Mutating `monthlyLimitCents`,
+         *     `spendCap`, or `modelCompute` requires verified owner authorization (`SignedIn`).
          */
         patch: operations["update_info"];
         trace?: never;
@@ -4240,7 +4241,7 @@ export interface paths {
         delete: operations["remove_member"];
         options?: never;
         head?: never;
-        /** Updates a group member's participation mode and/or past-history sharing setting. */
+        /** Updates a group member's canonical mode, Lead flag, and/or past-history sharing setting. */
         patch: operations["update_member"];
         trace?: never;
     };
@@ -6520,7 +6521,9 @@ export interface components {
         };
         /** @description `POST /api/agents/{id}/groups`: add an agent to a group channel from Agent Info. */
         AddAgentToGroupRequest: {
-            participationMode?: components["schemas"]["ParticipationMode"] | null;
+            /** @description Whether to designate this agent as the group Lead. */
+            isLead?: boolean | null;
+            mode?: components["schemas"]["AgentMode"] | null;
             /** @description Target group channel room id. */
             room: components["schemas"]["RoomId"];
             /** @description Whether past messages are shared (`true` same-Space, `false` Guest when omitted). */
@@ -6530,16 +6533,20 @@ export interface components {
         AddGroupMemberItem: {
             /** @description Agent id to add. */
             agentId: components["schemas"]["ConfiguredAgentId"];
-            participationMode?: components["schemas"]["ParticipationMode"] | null;
+            /** @description Whether to designate this member as the group Lead. */
+            isLead?: boolean | null;
+            mode?: components["schemas"]["AgentMode"] | null;
             /** @description Whether past messages are shared (`true` for same-Space agents, `false` for Guests when omitted). */
             sharePastMessages?: boolean | null;
         };
         /** @description `POST /api/rooms/{id}/members`: add one or more agents (same-Space or cross-Space Guest). */
         AddGroupMembersRequest: {
             agentId?: components["schemas"]["ConfiguredAgentId"] | null;
+            /** @description Whether to designate `agentId` as the group Lead. */
+            isLead?: boolean | null;
             /** @description Batch of members to add in one call. */
             members?: components["schemas"]["AddGroupMemberItem"][];
-            participationMode?: components["schemas"]["ParticipationMode"] | null;
+            mode?: components["schemas"]["AgentMode"] | null;
             /** @description Past-history sharing setting for `agentId`. */
             sharePastMessages?: boolean | null;
         };
@@ -6817,6 +6824,8 @@ export interface components {
         AgentGroupMembership: {
             /** @description Whether this agent participates as an isolated cross-Space Guest. */
             isGuest: boolean;
+            /** @description Whether this agent is the designated Lead in this group. */
+            isLead?: boolean;
             /** @description When the agent joined this group. */
             joinedAt: components["schemas"]["Timestamp"];
             /**
@@ -6826,10 +6835,10 @@ export interface components {
             memberCount: number;
             /** @description Display names of other agents in the group. */
             memberNames?: string[];
+            /** @description Agent's canonical mode in this group (`active`, `listen` (Smart), or `mention`). */
+            mode: components["schemas"]["AgentMode"];
             /** @description Group display name. */
             name: string;
-            /** @description Agent's participation mode in this group. */
-            participationMode: components["schemas"]["ParticipationMode"];
             /** @description The group channel room id. */
             room: components["schemas"]["RoomId"];
             /** @description Whether this agent sees messages sent before joining this group. */
@@ -6949,6 +6958,11 @@ export interface components {
          * @example lane
          */
         AgentKind: string;
+        /**
+         * @description Canonical per-member turn-taking mode in a Scope (`active`, `listen` (Smart), or `mention`).
+         * @enum {string}
+         */
+        AgentMode: "active" | "listen" | "mention";
         /** @description Summary of an agent's model and compute configuration. */
         AgentModelComputeSummary: {
             brain?: components["schemas"]["AgentBrainView"] | null;
@@ -12815,10 +12829,12 @@ export interface components {
             agentName?: string | null;
             /** @description Whether the affected agent is a cross-Space Guest. */
             isGuest?: boolean;
+            /** @description Updated Lead flag, when applicable. */
+            isLead?: boolean | null;
             /** @description Discriminator describing the group mutation. */
             kind: components["schemas"]["GroupEventKind"];
-            participationMode?: components["schemas"]["ParticipationMode"] | null;
-            previousMode?: components["schemas"]["ParticipationMode"] | null;
+            mode?: components["schemas"]["AgentMode"] | null;
+            previousMode?: components["schemas"]["AgentMode"] | null;
             /** @description Updated past-history sharing setting, when applicable. */
             sharePastMessages?: boolean | null;
             /** @description Pre-formatted single-line display text for the centered pill. */
@@ -12828,7 +12844,7 @@ export interface components {
          * @description Kind of centered in-chat system event pill emitted on group channel changes.
          * @enum {string}
          */
-        GroupEventKind: "member_added" | "member_removed" | "participation_mode_changed" | "history_sharing_changed" | "brief_updated";
+        GroupEventKind: "member_added" | "member_removed" | "mode_changed" | "lead_changed" | "history_sharing_changed" | "brief_updated";
         /** @description Summary counts displayed in the Group Info quick-action row. */
         GroupInfoCounts: {
             /**
@@ -12874,6 +12890,7 @@ export interface components {
             guestCount: number;
             /** @description `ongoing`, `direct`, or `bounded`. */
             kind: string;
+            leadAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
             /**
              * Format: int32
              * @description Total member count including the owner (`1 + agentCount + external_connections.len()`).
@@ -12926,14 +12943,14 @@ export interface components {
             homeSpaceName: string;
             /** @description Whether this member is an isolated cross-Space or bounded-thread Guest. */
             isGuest: boolean;
+            /** @description Whether this member is the designated group Lead. */
+            isLead?: boolean;
             /** @description When the member joined this group. */
             joinedAt: components["schemas"]["Timestamp"];
-            /** @description Storage mode (`active`, `listen`, `mention`). */
-            mode: string;
+            /** @description Canonical turn-taking mode (`active`, `listen` (Smart), or `mention`). */
+            mode: components["schemas"]["AgentMode"];
             /** @description Display name. */
             name: string;
-            /** @description Canonical participation mode (`lead`, `smart`, `mention_only`). */
-            participationMode: components["schemas"]["ParticipationMode"];
             /** @description Principal classification (`internal_specialist` or `external_principal`). */
             principalKind: components["schemas"]["AgentPrincipalKind"];
             /** @description Optional concise role subtitle (e.g. `"Architect"`). */
@@ -16435,10 +16452,12 @@ export interface components {
             homeSpaceName: string;
             /** @description Whether adding this agent would join it as an isolated cross-Space Guest. */
             isCrossSpaceGuest: boolean;
+            /** @description Whether this candidate is the designated group Lead. */
+            isLead?: boolean;
+            /** @description Current canonical mode (for `inGroup`) or default mode on join (`listen` / Smart). */
+            mode: components["schemas"]["AgentMode"];
             /** @description Display name. */
             name: string;
-            /** @description Current participation mode (for `inGroup`) or default mode on join (`smart`). */
-            participationMode: components["schemas"]["ParticipationMode"];
             /** @description Principal classification. */
             principalKind: components["schemas"]["AgentPrincipalKind"];
             /** @description Optional concise role subtitle. */
@@ -17450,11 +17469,6 @@ export interface components {
          * @example keywords
          */
         ParseSource: string;
-        /**
-         * @description Canonical per-member participation mode for group channels.
-         * @enum {string}
-         */
-        ParticipationMode: "lead" | "smart" | "mention_only";
         /** @description Request payload for `POST /api/plugins/perceive/analyze`. */
         PerceiveAnalyzeRequest: {
             /** @description Optional open proposals visible for confirmation grounding. */
@@ -19828,6 +19842,7 @@ export interface components {
             lastId?: components["schemas"]["MessageId"] | null;
             /** @description The person said it (a sidebar shows "You: "). */
             lastMine?: boolean;
+            leadAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
             /** @description Its name (Main's, or its project's). */
             name: string;
             /**
@@ -19945,6 +19960,7 @@ export interface components {
              *     participating agent's context.
              */
             groupBrief?: string | null;
+            leadAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
             /** @description New display name (1 to 120 characters, unique case-insensitively across top-level rooms). */
             name?: string | null;
             projectId?: components["schemas"]["ProjectId"] | null;
@@ -19966,6 +19982,7 @@ export interface components {
             id: components["schemas"]["RoomId"];
             /** @description `ongoing` (a Channel), `direct` (a private 1:1 Agent DM), or `bounded` (a Thread or a Task). */
             kind: string;
+            leadAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
             /** @description Its current display name. */
             name: string;
             projectId?: components["schemas"]["ProjectId"] | null;
@@ -20339,6 +20356,8 @@ export interface components {
             homeSpaceName?: string | null;
             /** @description Whether this member is a cross-Space or bounded-thread Guest. */
             isGuest?: boolean | null;
+            /** @description Whether this Agent is the designated group Lead. */
+            isLead?: boolean | null;
             joinedAt?: components["schemas"]["Timestamp"] | null;
             /** @description Its session: `per_channel`, or `per_agent` (one across the Space's public Channels). */
             lanePolicy: string;
@@ -20346,7 +20365,6 @@ export interface components {
             mode: string;
             /** @description Its name, as the apps show it. */
             name?: string | null;
-            participationMode?: components["schemas"]["ParticipationMode"] | null;
             principalKind?: components["schemas"]["AgentPrincipalKind"] | null;
             /** @description `member`, `thread_guest`, or `channel_guest`. */
             role: string;
@@ -20363,6 +20381,7 @@ export interface components {
             groupBrief?: string | null;
             /** @description `ongoing` (a Channel), `direct` (a private 1:1 Agent DM), or `bounded` (a Thread or a Task). */
             kind: string;
+            leadAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
             /** @description Its name. */
             name: string;
             parent?: components["schemas"]["RoomId"] | null;
@@ -22987,9 +23006,11 @@ export interface components {
             /** @description Enable or disable the plugin (enabling fails with 403 until capabilities are approved). */
             enabled?: boolean | null;
         };
-        /** @description `PATCH /api/rooms/{id}/members/{agent_id}`: update participation mode and/or history sharing. */
+        /** @description `PATCH /api/rooms/{id}/members/{agent_id}`: update mode, lead flag, and/or history sharing. */
         UpdateGroupMemberRequest: {
-            participationMode?: components["schemas"]["ParticipationMode"] | null;
+            /** @description Set `true` to make this member the group Lead, or `false` to clear it when it is Lead. */
+            isLead?: boolean | null;
+            mode?: components["schemas"]["AgentMode"] | null;
             /** @description Updated past-history sharing setting. */
             sharePastMessages?: boolean | null;
         };

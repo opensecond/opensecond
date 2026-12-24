@@ -413,6 +413,7 @@ pub(crate) async fn mcp_room_enforces_disabled_agent_and_stale_fence() {
                 },
                 fence_token: 1,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Room,
             None,

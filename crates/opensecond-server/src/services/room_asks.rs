@@ -150,6 +150,7 @@ mod tests {
             agents: None,
             external_connections: None,
             group_brief: None,
+            lead_agent_id: None,
         }
     }
 

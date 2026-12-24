@@ -349,6 +349,19 @@ pub struct MemoryTurnStart {
     pub message: MessageId,
 }
 
+/// Strict cross-Space Guest recall/memory confinement supplied by the host kernel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuestRecallConstraint {
+    /// Only group channel this Guest may search.
+    pub assigned_room: RoomId,
+    /// Guest's own Agent id (only its `agent-<id>` facts are readable).
+    pub agent_id: opensecond_core::agents::AgentId,
+    /// Whether messages sent before joining are visible.
+    pub share_past_messages: bool,
+    /// Captured join cutoff message id enforced when `share_past_messages` is `false`.
+    pub history_cutoff_message_id: Option<MessageId>,
+}
+
 /// Host context queries required by memory MCP tools (`facts`, `fact_set`, `fact_confirm`, `recall`).
 pub trait MemoryToolHost: fmt::Debug + Send + Sync {
     /// Resolves the ADR 0045 Space of `room` (defaulting to `SpaceId::PERSONAL`).
@@ -356,6 +369,15 @@ pub trait MemoryToolHost: fmt::Debug + Send + Sync {
 
     /// Returns the active turn provenance for `room`, if known.
     fn turn_start(&self, room: RoomId) -> Option<MemoryTurnStart>;
+
+    /// Returns strict confinement rules when `agent` is an isolated guest inside `room`.
+    fn guest_constraint(
+        &self,
+        _room: RoomId,
+        _agent: Option<&opensecond_core::agents::AgentId>,
+    ) -> BoxFuture<'_, Option<GuestRecallConstraint>> {
+        Box::pin(async { None })
+    }
 }
 
 /// Default no-op tool host returning `SpaceId::PERSONAL` and `None` turn provenance.

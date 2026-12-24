@@ -8,7 +8,7 @@ use opensecond_core::scope::{
 };
 use opensecond_core::task::{ProjectId, Who};
 use opensecond_core::{MessageId, RoomId, SpaceId};
-use opensecond_db::{NewChannel, NewExternal, NewSpace, NewTask, ScopeStoreError};
+use opensecond_db::{Database, NewChannel, NewExternal, NewSpace, NewTask, ScopeStoreError};
 
 use crate::common::{at, database};
 
@@ -561,7 +561,21 @@ async fn w13_group_brief_channel_guest_cutoff_and_clear_cursor_persist() {
     assert!(db.scopes().clear_cursor(channel.id, &eli).await.unwrap());
     assert_eq!(db.scopes().cursor(channel.id, &eli).await.unwrap(), None);
 
-    // Clear group brief.
-    let cleared = db.rooms().set_group_brief(channel.id, None).await.unwrap();
+    assert_lead_and_brief_clear(&db, channel.id, &eli).await;
+}
+
+#[expect(clippy::unwrap_used, reason = "test assertion helper")]
+async fn assert_lead_and_brief_clear(db: &Database, channel_id: RoomId, eli: &AgentId) {
+    let with_lead = db
+        .rooms()
+        .set_lead_agent(channel_id, Some(eli))
+        .await
+        .unwrap();
+    assert_eq!(with_lead.lead_agent_id.as_ref(), Some(eli));
+    let meta = db.scopes().meta(channel_id).await.unwrap().unwrap();
+    assert_eq!(meta.lead_agent_id.as_ref(), Some(eli));
+    let no_lead = db.rooms().set_lead_agent(channel_id, None).await.unwrap();
+    assert_eq!(no_lead.lead_agent_id, None);
+    let cleared = db.rooms().set_group_brief(channel_id, None).await.unwrap();
     assert_eq!(cleared.group_brief, None);
 }

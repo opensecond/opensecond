@@ -235,6 +235,7 @@ impl AnyTool for PluginToolAdapter {
             runner: ctx.runner,
             hut: ctx.hut.clone(),
             inbound_space: ctx.inbound_space,
+            actor_agent_id: ctx.identity.as_ref().map(|id| id.actor_agent_id.clone()),
         };
         Box::pin(async move {
             let output = self

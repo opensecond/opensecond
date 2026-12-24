@@ -97,6 +97,7 @@ async fn call_room_mcp_as(
                 },
                 fence_token,
                 delegation: None,
+                is_guest: false,
             },
             opensecond_core::execution::EndpointKind::Room,
             None,

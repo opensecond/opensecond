@@ -248,6 +248,7 @@ mod tests {
             runner: false,
             hut: None,
             inbound_space: None,
+            actor_agent_id: None,
         };
         let status = mac_record
             .tool

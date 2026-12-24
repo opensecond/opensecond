@@ -13,7 +13,8 @@ use crate::approvals::{ActionKind, Approver};
 use crate::execution::{ExecutionIdentity, ExecutionPolicy, RuntimeKind};
 use crate::supervise::{BrakeDecision, BrakeThresholds, BudgetLimits, WorkBudget};
 
-/// Owner/Space-global read tools stripped whenever an Agent executes as a `thread_guest`.
+/// Owner/Space-global read tools stripped whenever an Agent executes as a guest
+/// (`thread_guest` or cross-Space `channel_guest`).
 pub const GUEST_STRIPPED_TOOLS: &[&str] = &[
     "rooms",
     "room_send",
@@ -27,6 +28,23 @@ pub const GUEST_STRIPPED_TOOLS: &[&str] = &[
     "person_set",
     "context",
     "recall",
+    "memory_recall_search",
+    "memory_profile_preview",
+    "memory_summary",
+    "memory_concept_graph",
+    "memory_decaying",
+    "memory_grounding_receipts",
+    "memory_revision_history",
+    "memory_cue_action",
+    "memory_configure",
+    "memory_retention_review",
+    "chat_log",
+    "corrections",
+    "correction_log",
+    "correction_triage",
+    "lesson_set",
+    "lesson_drop",
+    "trial_drop",
     "tasks",
     "projects",
     "plan",
@@ -506,6 +524,7 @@ mod tests {
             },
             fence_token: fence,
             delegation: None,
+            is_guest: false,
         }
     }
 

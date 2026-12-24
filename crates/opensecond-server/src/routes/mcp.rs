@@ -120,7 +120,13 @@ pub(super) async fn mcp_room(
     };
     let identity = registered.grant.identity;
     let room = identity.scope_id;
-    let is_guest = identity.delegation.as_ref().is_some_and(|d| d.is_guest);
+    let is_guest = identity.is_guest()
+        || app
+            .agent_turns()
+            .scopes()
+            .agent_is_guest_in(room, &identity.actor_agent_id)
+            .await
+            .unwrap_or(true);
     // A family member's room gets their short list; when it can't be told whose room it is,
     // the short list too.
     let family = match app.family() {
@@ -467,7 +473,13 @@ pub(super) async fn mcp_hut(
     let identity = registered.grant.identity;
     let room = identity.scope_id;
     let machine = registered.machine.unwrap_or_default();
-    let is_guest = identity.delegation.as_ref().is_some_and(|d| d.is_guest);
+    let is_guest = identity.is_guest()
+        || app
+            .agent_turns()
+            .scopes()
+            .agent_is_guest_in(room, &identity.actor_agent_id)
+            .await
+            .unwrap_or(true);
     let task = match registered.task_id {
         Some(t) => Some(t),
         None => match app.rooms().store().get(room).await {

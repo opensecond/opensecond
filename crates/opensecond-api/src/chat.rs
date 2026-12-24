@@ -507,8 +507,10 @@ pub enum GroupEventKind {
     MemberAdded,
     /// A member was removed from the group.
     MemberRemoved,
-    /// A member's participation mode changed (`lead`, `smart`, or `mention_only`).
-    ParticipationModeChanged,
+    /// A member's canonical turn-taking mode changed (`active`, `listen`, or `mention`).
+    ModeChanged,
+    /// The group's designated Lead changed.
+    LeadChanged,
     /// A member's past-history sharing toggle changed.
     HistorySharingChanged,
     /// The group brief was updated or cleared.
@@ -533,12 +535,15 @@ pub struct GroupEventBlock {
     /// Whether the affected agent is a cross-Space Guest.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_guest: bool,
-    /// New participation mode, when applicable.
+    /// New canonical mode, when applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub participation_mode: Option<crate::scopes::ParticipationMode>,
-    /// Previous participation mode, when applicable.
+    pub mode: Option<crate::scopes::AgentMode>,
+    /// Previous canonical mode, when applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub previous_mode: Option<crate::scopes::ParticipationMode>,
+    pub previous_mode: Option<crate::scopes::AgentMode>,
+    /// Updated Lead flag, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_lead: Option<bool>,
     /// Updated past-history sharing setting, when applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share_past_messages: Option<bool>,

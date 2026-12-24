@@ -707,6 +707,7 @@ async fn an_agents_task_session_gets_its_approvals_and_none_of_the_owners_reads(
                 },
                 fence_token,
                 delegation: None,
+                is_guest: false,
             },
             EndpointKind::Hut,
             Some(task),

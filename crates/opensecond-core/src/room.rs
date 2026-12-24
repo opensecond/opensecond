@@ -2,6 +2,7 @@
 
 use jiff::Timestamp;
 
+use crate::agents::AgentId;
 use crate::ids::{MessageId, RoomId};
 use crate::task::{ProjectId, TaskId};
 
@@ -31,6 +32,8 @@ pub struct Room {
     pub archived_at: Option<Timestamp>,
     /// Editable group brief injected into every participating agent's context.
     pub group_brief: Option<String>,
+    /// Optional designated group Lead agent id (separate from per-member mode).
+    pub lead_agent_id: Option<AgentId>,
 }
 
 impl Room {

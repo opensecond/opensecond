@@ -1618,8 +1618,11 @@ pub struct AgentGroupMembership {
     pub space_id: i64,
     /// Group's owning Space display name.
     pub space_name: String,
-    /// Agent's participation mode in this group.
-    pub participation_mode: crate::scopes::ParticipationMode,
+    /// Agent's canonical mode in this group (`active`, `listen` (Smart), or `mention`).
+    pub mode: crate::scopes::AgentMode,
+    /// Whether this agent is the designated Lead in this group.
+    #[serde(default)]
+    pub is_lead: bool,
     /// Whether this agent sees messages sent before joining this group.
     pub share_past_messages: bool,
     /// Whether this agent participates as an isolated cross-Space Guest.
@@ -1777,10 +1780,14 @@ pub struct AddAgentToGroupRequest {
     /// Target group channel room id.
     #[cfg_attr(feature = "validate", garde(dive))]
     pub room: RoomId,
-    /// Initial participation mode (`smart` by default).
+    /// Initial canonical mode (`listen` / Smart by default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
-    pub participation_mode: Option<crate::scopes::ParticipationMode>,
+    pub mode: Option<crate::scopes::AgentMode>,
+    /// Whether to designate this agent as the group Lead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub is_lead: Option<bool>,
     /// Whether past messages are shared (`true` same-Space, `false` Guest when omitted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]

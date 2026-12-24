@@ -28,7 +28,8 @@ use crate::error::ApiError;
 use crate::extract::{Invalid, JsonBody, SignedIn, Valid, Viewer};
 use crate::services::group_info::GroupInfoError;
 use crate::services::rooms::{
-    DescriptionUpdate, ProjectUpdate, RoomDeleteError, RoomManageError, RoomPatch, RoomTargetPatch,
+    DescriptionUpdate, LeadAgentUpdate, ProjectUpdate, RoomDeleteError, RoomManageError, RoomPatch,
+    RoomTargetPatch,
 };
 use crate::services::scopes::ScopeError;
 
@@ -171,6 +172,19 @@ pub(super) async fn update_room(
         Patch::Clear => DescriptionUpdate::Clear,
         Patch::Set(text) => DescriptionUpdate::Set(text),
     };
+    let lead_agent_id = match req.lead_agent_id {
+        Patch::Keep => LeadAgentUpdate::Keep,
+        Patch::Clear => LeadAgentUpdate::Clear,
+        Patch::Set(id) => match opensecond_core::agents::AgentId::parse(id.as_str().trim()) {
+            Ok(agent_id) => LeadAgentUpdate::Set(agent_id),
+            Err(_) => {
+                return refusal(
+                    StatusCode::BAD_REQUEST,
+                    format!("{:?} is not an Agent", id.as_str()),
+                );
+            }
+        },
+    };
     let project = match req.project_id {
         Patch::Keep => ProjectUpdate::Keep,
         Patch::Clear => ProjectUpdate::Clear,
@@ -183,6 +197,7 @@ pub(super) async fn update_room(
         name: req.name,
         description,
         group_brief,
+        lead_agent_id,
         project,
         space_id: req.space_id.map(SpaceId::new),
         target: RoomTargetPatch::Keep,
@@ -210,6 +225,10 @@ pub(super) async fn update_room(
         kind: managed.kind,
         description: managed.description,
         group_brief: managed.group_brief,
+        lead_agent_id: managed
+            .lead_agent_id
+            .as_ref()
+            .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str())),
         project_id: managed.room.project.map(project_to_api),
         project_name: managed.project_name,
         archived: managed.room.is_archived(),
@@ -734,7 +753,7 @@ pub(super) async fn add_members(
     group_answer(app.group_info().add_members(room, req).await)
 }
 
-/// Updates a group member's participation mode and/or past-history sharing setting.
+/// Updates a group member's canonical mode, Lead flag, and/or past-history sharing setting.
 #[utoipa::path(
     patch,
     path = "/api/rooms/{id}/members/{agent_id}",

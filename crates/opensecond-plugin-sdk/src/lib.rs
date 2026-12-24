@@ -434,6 +434,7 @@ mod tests {
             runner: false,
             hut: None,
             inbound_space: None,
+            actor_agent_id: None,
         };
         let bad = registered[0]
             .tool

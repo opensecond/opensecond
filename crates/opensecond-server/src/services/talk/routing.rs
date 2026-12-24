@@ -226,7 +226,8 @@ impl TalkService {
             thread_id,
             fence_token,
             start.lane.clone(),
-        );
+        )
+        .with_guest(is_guest);
         let agent_token = self
             .inner
             .tokens

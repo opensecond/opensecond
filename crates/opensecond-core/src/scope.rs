@@ -69,46 +69,14 @@ wire_enum! {
     }
 }
 
-wire_enum! {
-    /// Canonical per-member participation mode for group channels.
-    pub enum ParticipationMode {
-        /// Takes a lead role and answers every new message from a person or event.
-        Lead = "lead",
-        /// Listens quietly and jumps in when relevant or `@mention`ed.
-        Smart = "smart",
-        /// Answers only when explicitly `@mention`ed (or owning the task).
-        MentionOnly = "mention_only",
-    }
-}
-
-impl ParticipationMode {
-    /// Maps a storage [`AgentMode`] onto its canonical [`ParticipationMode`].
-    #[must_use]
-    pub const fn from_agent_mode(mode: AgentMode) -> Self {
-        match mode {
-            AgentMode::Active => Self::Lead,
-            AgentMode::Listen => Self::Smart,
-            AgentMode::Mention => Self::MentionOnly,
-        }
-    }
-
-    /// Maps this canonical [`ParticipationMode`] onto its storage [`AgentMode`].
-    #[must_use]
-    pub const fn to_agent_mode(self) -> AgentMode {
-        match self {
-            Self::Lead => AgentMode::Active,
-            Self::Smart => AgentMode::Listen,
-            Self::MentionOnly => AgentMode::Mention,
-        }
-    }
-
+impl AgentMode {
     /// Short display label used in centered system event pills and UI badges.
     #[must_use]
     pub const fn display_label(self) -> &'static str {
         match self {
-            Self::Lead => "Lead",
-            Self::Smart => "Smart",
-            Self::MentionOnly => "@only",
+            Self::Active => "Active",
+            Self::Listen => "Smart",
+            Self::Mention => "@only",
         }
     }
 }
@@ -340,6 +308,8 @@ pub struct ScopeMeta {
     pub task: Option<TaskId>,
     /// Editable group brief injected into every member's shared context.
     pub group_brief: Option<String>,
+    /// Optional designated group Lead agent id (separate from per-member [`AgentMode`]).
+    pub lead_agent_id: Option<AgentId>,
 }
 
 impl ScopeMeta {
@@ -1052,6 +1022,7 @@ mod tests {
                 parent: (id != 1).then_some(RoomId::MAIN),
                 task: None,
                 group_brief: None,
+                lead_agent_id: None,
             },
             participants: agents
                 .iter()
@@ -1070,6 +1041,7 @@ mod tests {
                 parent: Some(RoomId::new(parent)),
                 task: Some(TaskId::new(id)),
                 group_brief: None,
+                lead_agent_id: None,
             },
             participants,
         }
@@ -1265,14 +1237,9 @@ mod tests {
             ScopeRole::parse("channel_guest"),
             Some(ScopeRole::ChannelGuest)
         );
-        for mode in ParticipationMode::ALL {
-            assert_eq!(ParticipationMode::parse(mode.as_str()), Some(*mode));
-            assert_eq!(
-                ParticipationMode::from_agent_mode(mode.to_agent_mode()),
-                *mode
-            );
-        }
-        assert_eq!(ParticipationMode::MentionOnly.display_label(), "@only");
+        assert_eq!(AgentMode::Active.display_label(), "Active");
+        assert_eq!(AgentMode::Listen.display_label(), "Smart");
+        assert_eq!(AgentMode::Mention.display_label(), "@only");
         assert_eq!(Visibility::Private.as_str(), "private");
         assert_eq!(
             ScopeLifetime::parse("bounded"),
@@ -1520,6 +1487,7 @@ mod tests {
                 parent: None,
                 task: None,
                 group_brief: None,
+                lead_agent_id: None,
             },
             participants: vec![
                 Participant::Agent(AgentId::MAIN, ScopeRole::Member),
@@ -1664,6 +1632,7 @@ mod tests {
                 parent: Some(RoomId::MAIN),
                 task: None,
                 group_brief: Some("Launch assets".to_owned()),
+                lead_agent_id: None,
             },
             participants: vec![
                 Participant::Agent(host_agent.id.clone(), ScopeRole::Member),

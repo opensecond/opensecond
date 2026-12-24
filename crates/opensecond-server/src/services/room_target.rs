@@ -984,6 +984,7 @@ mod tests {
                     lane: crate::services::agent_turns::direct_dm_lane(room, AgentId::MAIN),
                     fence_token: 1,
                     delegation: None,
+                    is_guest: false,
                 },
                 opensecond_core::execution::EndpointKind::Hut,
                 None,
