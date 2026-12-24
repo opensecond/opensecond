@@ -92,15 +92,16 @@ impl EngineSwitch {
         };
         let chosen = turn_model.choice;
         let strict_provider = turn_model.strict_provider;
-        // A configured agent's room runs on its own setup, on the agent CLI, whatever the
+        // A configured agent's room or lead runs on its own setup, on the agent CLI, whatever the
         // ember's model: nothing is down.
         if chosen.provider != Provider::Claude
-            && self
-                .cli
-                .default_prompt(room)
-                .await
-                .map_err(AssistantError::new)?
-                .is_none()
+            && (!turn.lane.agent().is_main()
+                || self
+                    .cli
+                    .default_prompt(room)
+                    .await
+                    .map_err(AssistantError::new)?
+                    .is_none())
         {
             return Assistant::respond(&*self.cli, turn, live).await;
         }
@@ -368,6 +369,15 @@ impl Assistant for EngineSwitch {
 
     fn room_prompt(&self, room: RoomId) -> BoxFuture<'_, Result<Option<String>, DbError>> {
         Box::pin(self.cli.inline_prompt(room))
+    }
+
+    fn room_prompt_for<'a>(
+        &'a self,
+        room: RoomId,
+        agent: &'a opensecond_core::agents::AgentId,
+        is_guest: bool,
+    ) -> BoxFuture<'a, Result<Option<String>, DbError>> {
+        Box::pin(self.cli.inline_prompt_for(room, agent, is_guest))
     }
 
     fn use_nodes(&self, nodes: crate::services::nodes::NodeService) {

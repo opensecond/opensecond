@@ -73,7 +73,7 @@ use opensecond_core::{Clock, RoomId};
 use opensecond_db::{DbError, RoomStore, SettingStore};
 
 pub use activity::first_sentence;
-pub use agent_room::{AgentRooms, FIXED_CORE};
+pub use agent_room::{AgentRooms, FIXED_CORE, SPECIALIST_CORE};
 pub use cli::{CliPipes, CliSpawner, Launch, ProcessSpawner, STOP_GRACE, SpawnError};
 pub use stream::{ClaudeStepUsage, MCP_TOKEN_VAR, Said, ToolOutcomeRecord, ToolUse};
 pub use types::{AgentAccount, CANT_THINK, CARRY_ON, ClaudeConfig, ClaudeError, IDLE, RoomChoice};
@@ -380,6 +380,15 @@ impl Assistant for ClaudeAssistant {
     /// a hut's session takes its system prompt once.
     fn room_prompt(&self, room: RoomId) -> BoxFuture<'_, Result<Option<String>, DbError>> {
         Box::pin(self.inline_prompt(room))
+    }
+
+    fn room_prompt_for<'a>(
+        &'a self,
+        room: RoomId,
+        agent: &'a opensecond_core::agents::AgentId,
+        is_guest: bool,
+    ) -> BoxFuture<'a, Result<Option<String>, DbError>> {
+        Box::pin(self.inline_prompt_for(room, agent, is_guest))
     }
 
     fn use_nodes(&self, nodes: crate::services::nodes::NodeService) {

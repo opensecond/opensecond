@@ -328,6 +328,56 @@ impl ClaudeAssistant {
         }))
     }
 
+    /// Reads the inline system prompt for `agent` in `room`, preserving `inline_prompt` for
+    /// [`AgentId::MAIN`](opensecond_core::agents::AgentId::MAIN), returning
+    /// `agent_room::guest_prompt` for guest sessions, building a specialist prompt with room
+    /// context for internal specialists, and preserving `agent_room::prompt` for external
+    /// principals.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when the agents, rooms, rules or cards could not be read.
+    pub async fn inline_prompt_for(
+        &self,
+        room: RoomId,
+        agent: &opensecond_core::agents::AgentId,
+        is_guest: bool,
+    ) -> Result<Option<String>, DbError> {
+        if agent.is_main() && !is_guest {
+            return self.inline_prompt(room).await;
+        }
+        let Some(agents) = &self.agents else {
+            return if is_guest {
+                Ok(None)
+            } else {
+                self.inline_prompt(room).await
+            };
+        };
+        let Some(record) = agents.get(agent).await? else {
+            return Ok(None);
+        };
+        if !record.enabled {
+            return Ok(None);
+        }
+        if is_guest {
+            return Ok(Some(agent_room::guest_prompt(&record)));
+        }
+        match record.principal_kind {
+            opensecond_core::agents::AgentPrincipalKind::InternalSpecialist => {
+                let mut prompt = agent_room::specialist_prompt(&record);
+                let context = self.envelope().inline_context(room).await?;
+                if !context.is_empty() {
+                    prompt.push_str("\n\n");
+                    prompt.push_str(&context);
+                }
+                Ok(Some(prompt))
+            }
+            opensecond_core::agents::AgentPrincipalKind::ExternalPrincipal => {
+                Ok(Some(agent_room::prompt(&record)))
+            }
+        }
+    }
+
     /// How the session on `lane` was last kept.
     pub(super) async fn kept(&self, lane: &ExecutionLaneKey) -> Result<KeptSession, DbError> {
         Ok(self

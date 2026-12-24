@@ -326,6 +326,7 @@ impl GroupInfoService {
                     .set_lead_agent(room, Some(&agent.id))
                     .await
                     .map_err(|err| GroupInfoError::refused(err.to_string()))?;
+                self.app.agent_turns().forget_room(room).await;
                 current_lead = Some(agent.id.clone());
                 events.push(
                     self.emit_lead_event(room, &agent.id, &agent.name, is_guest, true)
@@ -475,6 +476,7 @@ impl GroupInfoService {
             .set_lead_agent(room, next_lead)
             .await
             .map_err(|err| GroupInfoError::refused(err.to_string()))?;
+        self.app.agent_turns().forget_room(room).await;
         self.emit_lead_event(room, agent_id, agent_name, is_guest, want_lead)
             .await
             .map(Some)
@@ -668,6 +670,7 @@ impl GroupInfoService {
                 .set_lead_agent(room, None)
                 .await
                 .map_err(|err| GroupInfoError::refused(err.to_string()))?;
+            self.app.agent_turns().forget_room(room).await;
         }
         let event = self
             .emit_group_event(

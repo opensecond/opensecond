@@ -236,7 +236,9 @@ pub(super) async fn update_room(
         tracing::warn!(%error, room = %managed.room.id, "failed to emit brief_updated event pill");
     }
     if before_room.as_ref().and_then(|r| r.lead_agent_id.as_ref()) != managed.lead_agent_id.as_ref()
-        && let Err(error) = app
+    {
+        app.agent_turns().forget_room(room).await;
+        if let Err(error) = app
             .group_info()
             .emit_lead_changed_from_patch(
                 room,
@@ -244,8 +246,9 @@ pub(super) async fn update_room(
                 managed.lead_agent_id.as_ref(),
             )
             .await
-    {
-        tracing::warn!(%error, room = %managed.room.id, "failed to emit lead_changed event pill");
+        {
+            tracing::warn!(%error, room = %managed.room.id, "failed to emit lead_changed event pill");
+        }
     }
     if let Err(error) = app
         .activity()

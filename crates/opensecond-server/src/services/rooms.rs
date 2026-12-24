@@ -3,7 +3,7 @@
 //! live SSE room-list broadcasts, handing something to another room (`room_send`), and what was
 //! said in each since a time (`rooms`, and the morning brief).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use jiff::Timestamp;
@@ -444,6 +444,7 @@ pub struct RoomsService {
     agents: Option<AgentStore>,
     family: Option<FamilyStore>,
     targets: Arc<OnceLock<RoomTargetService>>,
+    agent_turns: Arc<OnceLock<crate::services::agent_turns::AgentTurns>>,
     sync: Arc<OnceLock<crate::services::sync::SyncService>>,
     post_rate: Arc<std::sync::Mutex<std::collections::HashMap<AgentId, Vec<Timestamp>>>>,
     live_events: RoomsEvents,
@@ -470,6 +471,7 @@ impl RoomsService {
             agents: None,
             family: None,
             targets: Arc::new(OnceLock::new()),
+            agent_turns: Arc::new(OnceLock::new()),
             sync: Arc::new(OnceLock::new()),
             post_rate: Arc::default(),
             live_events: RoomsEvents::default(),
@@ -523,6 +525,12 @@ impl RoomsService {
     /// folders and emit live room updates.
     pub fn use_targets(&self, targets: RoomTargetService) {
         drop(self.targets.set(targets));
+    }
+
+    /// Binds [`crate::services::agent_turns::AgentTurns`] so lead updates invalidate cached
+    /// router state.
+    pub fn use_agent_turns(&self, turns: crate::services::agent_turns::AgentTurns) {
+        drop(self.agent_turns.set(turns));
     }
 
     /// Binds [`crate::services::sync::SyncService`] so room lifecycle changes broadcast SSE `v=5`
@@ -688,18 +696,31 @@ impl RoomsService {
     /// does not exist, or storage fails.
     pub async fn create(&self, input: NewRoom) -> Result<ManagedRoom, RoomManageError> {
         let name = validate_room_name(&input.name)?;
-        let space_id = match &self.spaces {
-            Some(spaces) => {
-                let valid: Vec<SpaceId> = spaces.list().await?.into_iter().map(|s| s.id).collect();
-                let requested = input.space_id.or(Some(SpaceId::PERSONAL));
-                opensecond_core::space::validate_room_space(requested, &valid)
-                    .map_err(|err| RoomManageError::Refused(err.to_string()))?
-            }
-            None => input.space_id.unwrap_or(SpaceId::PERSONAL),
-        };
         let project = self
             .resolve_project_ref(input.project_id, input.project_name.as_deref())
             .await?;
+        let inferred_space = if input.space_id.is_none()
+            && let Some((project_id, _)) = &project
+        {
+            self.infer_project_space(*project_id).await?
+        } else {
+            None
+        };
+        let space_id = match &self.spaces {
+            Some(spaces) => {
+                let valid: Vec<SpaceId> = spaces.list().await?.into_iter().map(|s| s.id).collect();
+                let requested = input
+                    .space_id
+                    .or(inferred_space)
+                    .or(Some(SpaceId::PERSONAL));
+                opensecond_core::space::validate_room_space(requested, &valid)
+                    .map_err(|err| RoomManageError::Refused(err.to_string()))?
+            }
+            None => input
+                .space_id
+                .or(inferred_space)
+                .unwrap_or(SpaceId::PERSONAL),
+        };
         let target = self.resolve_create_target(&input.target).await?;
         let now = self.clock.now();
         let room = self
@@ -1043,6 +1064,9 @@ impl RoomsService {
                 (saved, changed)
             }
         };
+        if lead_changed && let Some(turns) = self.agent_turns.get() {
+            turns.forget_room(updated.id).await;
+        }
         Ok((updated, group_brief_changed || lead_changed))
     }
 
@@ -1536,6 +1560,38 @@ impl RoomsService {
         )
         .map_err(|msg| RoomManageError::Refused(msg.to_owned()))?;
         Ok(())
+    }
+
+    async fn infer_project_space(&self, project_id: ProjectId) -> Result<Option<SpaceId>, DbError> {
+        let room_ids: Vec<RoomId> = self
+            .rooms
+            .owners()
+            .await?
+            .into_iter()
+            .filter(|room| !room.is_archived() && room.project == Some(project_id))
+            .map(|room| room.id)
+            .collect();
+        if room_ids.is_empty() {
+            return Ok(None);
+        }
+        let mut spaces = BTreeSet::new();
+        if let Some(scopes) = &self.scopes {
+            let metas = scopes.metas_of(&room_ids).await?;
+            for id in room_ids {
+                if let Some(meta) = metas.get(&id) {
+                    spaces.insert(meta.space);
+                }
+            }
+        } else {
+            for id in room_ids {
+                if let Some(space) = self.rooms.space_of(id).await? {
+                    spaces.insert(space);
+                }
+            }
+        }
+        Ok((spaces.len() == 1)
+            .then(|| spaces.into_iter().next())
+            .flatten())
     }
 
     async fn resolve_project_ref(

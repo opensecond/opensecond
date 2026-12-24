@@ -227,7 +227,7 @@ impl TalkService {
             };
         let actor_agent_id = scope_snapshot
             .as_deref()
-            .and_then(|snap| snap.dm_agent(room))
+            .and_then(|snap| snap.primary_agent(room))
             .unwrap_or(opensecond_core::agents::AgentId::MAIN);
         let lane = if thread_id.is_some() {
             opensecond_core::execution::ExecutionLaneKey::ThreadWork {

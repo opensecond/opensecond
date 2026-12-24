@@ -376,6 +376,20 @@ pub trait Assistant: fmt::Debug + Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// Reads the system prompt for `agent` in `room` so a hut turn gets the right instructions.
+    fn room_prompt_for<'a>(
+        &'a self,
+        room: RoomId,
+        _agent: &'a opensecond_core::agents::AgentId,
+        is_guest: bool,
+    ) -> BoxFuture<'a, Result<Option<String>, DbError>> {
+        if is_guest {
+            Box::pin(async { Ok(None) })
+        } else {
+            self.room_prompt(room)
+        }
+    }
+
     /// Binds [`crate::services::nodes::NodeService`].
     fn use_nodes(&self, _nodes: crate::services::nodes::NodeService) {}
 

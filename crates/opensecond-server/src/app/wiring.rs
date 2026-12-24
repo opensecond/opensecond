@@ -170,6 +170,7 @@ fn wire_targets_and_talk(
         agent_turns.use_perceive(feed);
     }
     tm.talk.use_agent_turns(agent_turns.clone());
+    tm.rooms.use_agent_turns(agent_turns.clone());
     tm.rooms.use_targets(room_targets.clone());
     tm.wake.use_targets(room_targets.clone());
     tm.wake.use_hooks(f.plugins.hooks().clone());

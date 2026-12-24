@@ -8,8 +8,8 @@
 )]
 
 use jiff::{SignedDuration, Timestamp};
-use opensecond_core::RoomId;
 use opensecond_core::task::ProjectId;
+use opensecond_core::{RoomId, SpaceId};
 use serde::{Deserialize, Deserializer};
 
 use super::{Tool, ToolContext, ToolError, ToolOutput};
@@ -47,6 +47,16 @@ fn parse_project_id(raw: i64) -> Result<ProjectId, String> {
     } else {
         Err(format!(
             "Invalid project_id: {raw} (must be a positive integer)."
+        ))
+    }
+}
+
+fn parse_space_id(raw: i64) -> Result<SpaceId, String> {
+    if raw > 0 {
+        Ok(SpaceId::new(raw))
+    } else {
+        Err(format!(
+            "Invalid space_id: {raw} (must be a positive integer)."
         ))
     }
 }
@@ -186,9 +196,7 @@ async fn check_agent_post_policy(
         .meta(target_room_id)
         .await
         .map_err(ToolError::failed)?;
-    let target_space = meta
-        .as_ref()
-        .map_or(opensecond_core::SpaceId::PERSONAL, |m| m.space);
+    let target_space = meta.as_ref().map_or(SpaceId::PERSONAL, |m| m.space);
     let target_lifetime = meta.map_or(opensecond_core::scope::ScopeLifetime::Ongoing, |m| {
         m.lifetime
     });
@@ -348,6 +356,7 @@ impl Tool for Rooms {
 struct RoomToolReply {
     id: opensecond_api::ids::RoomId,
     name: String,
+    space_id: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<opensecond_api::ids::ProjectId>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -363,6 +372,7 @@ impl RoomToolReply {
         Self {
             id: room_to_api(managed.room.id),
             name: managed.room.name.clone(),
+            space_id: managed.space_id.get(),
             project: managed.room.project.map(project_to_api),
             project_name: managed.project_name,
             archived: managed.room.is_archived(),
@@ -395,6 +405,9 @@ pub(crate) struct RoomCreateArgs {
     /// Optional project name (or numeric id) to link this room to.
     #[garde(length(max = 200))]
     project: Option<String>,
+    /// Optional owning Space id for the new room (must be a positive integer).
+    #[garde(skip)]
+    space_id: Option<i64>,
     /// Optional runner hut name (`machines` lists available huts; if omitted with `cwd`, the
     /// sole configured runner hut is selected).
     #[garde(length(max = 120))]
@@ -415,10 +428,11 @@ impl Tool for RoomCreate {
     }
 
     fn description(&self) -> &'static str {
-        "Create a new conversation room on user request. Optionally link it to a project \
-         (`project_id` or `project` name) and/or pin its working folder on a runner hut \
-         (`cwd`, optional `machine` and `worktree`). Broadcasts a live room-list update so the \
-         room appears immediately in the switcher."
+        "Create a new conversation room on user request. Optionally set its Space (`space_id`), \
+         link it to a project (`project_id` or `project` name), and/or pin its working folder on \
+         a runner hut (`cwd`, optional `machine` and `worktree`). When `space_id` is omitted and \
+         existing active rooms for the linked project share one Space, that Space is inherited. \
+         Broadcasts a live room-list update so the room appears immediately in the switcher."
     }
 
     async fn call(&self, ctx: &ToolContext, args: RoomCreateArgs) -> Result<ToolOutput, ToolError> {
@@ -426,11 +440,15 @@ impl Tool for RoomCreate {
             Ok(id) => id,
             Err(msg) => return Ok(ToolOutput::error(msg)),
         };
+        let space_id = match args.space_id.map(parse_space_id).transpose() {
+            Ok(id) => id,
+            Err(msg) => return Ok(ToolOutput::error(msg)),
+        };
         let new = NewRoom {
             name: args.name,
             project_id,
             project_name: args.project,
-            space_id: None,
+            space_id,
             target: RoomTargetInput {
                 machine: args.machine,
                 cwd: args.cwd,
@@ -481,6 +499,9 @@ pub(crate) struct RoomUpdateArgs {
     #[serde(default, deserialize_with = "super::tasks::patch")]
     #[garde(skip)]
     project: Option<Option<String>>,
+    /// Move the room to this Space id (must be a positive integer).
+    #[garde(skip)]
+    space_id: Option<i64>,
     /// Pin to this runner hut (`null` clears the pinned target back to `auto`).
     #[serde(default, deserialize_with = "super::tasks::patch")]
     #[garde(skip)]
@@ -505,15 +526,20 @@ impl Tool for RoomUpdate {
     }
 
     fn description(&self) -> &'static str {
-        "Update an existing room on user request: rename it (`name`), link or unlink a project \
-         (`project_id` / `project`, or `null` to unlink), configure or clear its runner hut \
-         folder (`machine`, `cwd`, `worktree`, or `null` to return to `auto`), or restore/archive \
-         (`archived`). `Main` and special rooms cannot be modified."
+        "Update an existing room on user request: rename it (`name`), move it to another Space \
+         (`space_id`), link or unlink a project (`project_id` / `project`, or `null` to unlink), \
+         configure or clear its runner hut folder (`machine`, `cwd`, `worktree`, or `null` to \
+         return to `auto`), or restore/archive (`archived`). `Main` and special rooms cannot be \
+         modified."
     }
 
     async fn call(&self, ctx: &ToolContext, args: RoomUpdateArgs) -> Result<ToolOutput, ToolError> {
         let project = match parse_project_update(args.project_id, args.project) {
             Ok(update) => update,
+            Err(msg) => return Ok(ToolOutput::error(msg)),
+        };
+        let space_id = match args.space_id.map(parse_space_id).transpose() {
+            Ok(id) => id,
             Err(msg) => return Ok(ToolOutput::error(msg)),
         };
         let target = match parse_target_patch(args.machine, args.cwd, args.worktree) {
@@ -526,7 +552,7 @@ impl Tool for RoomUpdate {
             description: crate::services::rooms::DescriptionUpdate::Keep,
             group_brief: crate::services::rooms::DescriptionUpdate::Keep,
             project,
-            space_id: None,
+            space_id,
             target,
             archived: args.archived,
         };

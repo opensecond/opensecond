@@ -633,3 +633,317 @@ async fn end_step_with_last_and_context_skips_get_sessions_rpc() {
     assert_eq!(rows[0].context_tokens, 18_000);
     assert!(ctx_service.take_turn(room).is_some());
 }
+
+#[derive(Debug, Default)]
+struct RecordingPromptAssistant {
+    calls: Mutex<Vec<(RoomId, Option<AgentId>, bool)>>,
+}
+
+impl Assistant for RecordingPromptAssistant {
+    fn respond(
+        &self,
+        _turn: Turn,
+        _live: LiveSink,
+    ) -> BoxFuture<'_, Result<Option<String>, AssistantError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn room_prompt(&self, room: RoomId) -> BoxFuture<'_, Result<Option<String>, DbError>> {
+        self.calls.lock().unwrap().push((room, None, false));
+        Box::pin(async { Ok(Some("default room prompt".to_owned())) })
+    }
+
+    fn room_prompt_for<'a>(
+        &'a self,
+        room: RoomId,
+        agent: &'a AgentId,
+        is_guest: bool,
+    ) -> BoxFuture<'a, Result<Option<String>, DbError>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((room, Some(agent.clone()), is_guest));
+        let prompt = format!("prompt:{}:guest={is_guest}", agent.as_str());
+        Box::pin(async move { Ok(Some(prompt)) })
+    }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies snapshot-backed and storage-fallback hut identities end to end"
+)]
+async fn runner_turn_uses_room_prompt_for_and_real_space_and_guest_identity() {
+    use opensecond_core::execution::{EndpointKind, ExecutionLaneKey};
+    use opensecond_core::scope::{ScopeLifetime, ScopeMeta, Visibility};
+    use opensecond_db::{NewSpace, RoomOwnerUpdate};
+
+    let dir = tempfile::tempdir().unwrap();
+    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let now = Timestamp::from_second(1_770_000_000).unwrap();
+    let clock = Arc::new(MutableClock(Mutex::new(now)));
+    let runner = Arc::new(FakeHutRunner::new(false));
+    let (service, _targets, room, live) = setup_huts(&db, runner.clone(), clock).await;
+    let custom_space = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Workspace Alpha".to_owned(),
+                slug: None,
+                description: None,
+                accent: None,
+                default_model: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    db.rooms()
+        .update_owner_fields(
+            room,
+            RoomOwnerUpdate {
+                space: Some(custom_space.id),
+                ..RoomOwnerUpdate::default()
+            },
+        )
+        .await
+        .unwrap();
+    let recorder = Arc::new(RecordingPromptAssistant::default());
+    let assistant_trait: Arc<dyn Assistant> = recorder.clone();
+    service.use_assistant(Arc::downgrade(&assistant_trait));
+
+    let specialist = AgentId::parse("lead").unwrap();
+    let meta = ScopeMeta {
+        room,
+        space: custom_space.id,
+        visibility: Visibility::Public,
+        lifetime: ScopeLifetime::Ongoing,
+        parent: None,
+        task: None,
+        group_brief: None,
+        group_brief_version: 0,
+        group_brief_updated_by: None,
+        lead_agent_id: Some(specialist.clone()),
+    };
+    let snapshot = Arc::new(crate::services::scopes::ScopeSnapshot {
+        metas: BTreeMap::from([(room, meta)]),
+        ..crate::services::scopes::ScopeSnapshot::default()
+    });
+    let first = append_owner_msg(&db, room, "Check status", now).await;
+    let turn_with_snapshot = Turn {
+        lane: ExecutionLaneKey::Channel {
+            scope_id: room,
+            agent_id: specialist.clone(),
+        },
+        is_guest: true,
+        scope_snapshot: Some(snapshot),
+        ..owner_turn(room, first, "Check status")
+    };
+    service
+        .respond(turn_with_snapshot, LiveSink::new(live.clone(), room))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        *recorder.calls.lock().unwrap(),
+        vec![(room, Some(specialist.clone()), true)]
+    );
+    let open_body = runner
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(m, p, _)| m == "POST" && p == "/sessions")
+        .and_then(|(_, _, b)| b.clone())
+        .unwrap();
+    assert_eq!(open_body["system"], "prompt:lead:guest=true");
+    let first_tok = open_body["token"].as_str().unwrap();
+    let first_grant = service
+        .parts
+        .execution_tokens
+        .resolve(first_tok, EndpointKind::Hut)
+        .unwrap();
+    assert_eq!(first_grant.grant.identity.actor_agent_id, specialist);
+    assert_eq!(first_grant.grant.identity.space_id, custom_space.id);
+    assert!(first_grant.grant.identity.is_guest);
+
+    // Fallback when scope_snapshot is absent reads the room's actual Space from storage.
+    let second = append_owner_msg(&db, room, "Second check", now).await;
+    let turn_without_snapshot = Turn {
+        lane: ExecutionLaneKey::Channel {
+            scope_id: room,
+            agent_id: specialist.clone(),
+        },
+        is_guest: false,
+        scope_snapshot: None,
+        fresh_session: true,
+        ..owner_turn(room, second, "Second check")
+    };
+    service
+        .respond(turn_without_snapshot, LiveSink::new(live, room))
+        .await
+        .unwrap();
+    let calls = runner.calls.lock().unwrap().clone();
+    let second_open = calls
+        .iter()
+        .filter(|(m, p, _)| m == "POST" && p == "/sessions")
+        .nth(1)
+        .and_then(|(_, _, b)| b.clone())
+        .unwrap();
+    assert_eq!(second_open["system"], "prompt:lead:guest=false");
+    assert_eq!(
+        *recorder.calls.lock().unwrap(),
+        vec![
+            (room, Some(specialist.clone()), true),
+            (room, Some(specialist.clone()), false),
+        ]
+    );
+    let second_tok = second_open["token"].as_str().unwrap();
+    let second_grant = service
+        .parts
+        .execution_tokens
+        .resolve(second_tok, EndpointKind::Hut)
+        .unwrap();
+    assert_eq!(second_grant.grant.identity.actor_agent_id, specialist);
+    assert_eq!(second_grant.grant.identity.space_id, custom_space.id);
+    assert!(!second_grant.grant.identity.is_guest);
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies legacy main reuse, consecutive reuse, and fresh sessions on agent switches"
+)]
+async fn switching_room_agent_discards_kept_hut_session_while_same_agent_reuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let now = Timestamp::from_second(1_770_000_000).unwrap();
+    let clock = Arc::new(MutableClock(Mutex::new(now)));
+    let runner = Arc::new(FakeHutRunner::new(false));
+    let (service, _targets, room, live) = setup_huts(&db, runner.clone(), clock).await;
+    let recorder = Arc::new(RecordingPromptAssistant::default());
+    let assistant_trait: Arc<dyn Assistant> = recorder.clone();
+    service.use_assistant(Arc::downgrade(&assistant_trait));
+
+    // Seed a legacy main session where `kept.agent` is None.
+    db.settings()
+        .set(
+            &kept_key(room),
+            &crate::services::claude::KeptSession {
+                huts: BTreeMap::from([("workstation".to_owned(), "sess-demo-1".to_owned())]),
+                agent: None,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let count_calls = |method: &str, path: &str| -> usize {
+        runner
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, p, _)| m == method && p == path)
+            .count()
+    };
+
+    // Legacy `main` session with `kept.agent: None` is reused and backfills `kept.agent`.
+    let m1 = append_owner_msg(&db, room, "Main 1", now).await;
+    service
+        .respond(
+            owner_turn(room, m1, "Main 1"),
+            LiveSink::new(live.clone(), room),
+        )
+        .await
+        .unwrap();
+    assert_eq!(count_calls("POST", "/sessions"), 0);
+    assert_eq!(count_calls("POST", "/sessions/sess-demo-1/send"), 1);
+    assert!(recorder.calls.lock().unwrap().is_empty());
+    let kept = db.settings().get(&kept_key(room)).await.unwrap().unwrap();
+    assert_eq!(kept.agent.as_deref(), Some("main"));
+
+    // Consecutive `main` turn keeps reusing the session.
+    let m2 = append_owner_msg(&db, room, "Main 2", now).await;
+    service
+        .respond(
+            owner_turn(room, m2, "Main 2"),
+            LiveSink::new(live.clone(), room),
+        )
+        .await
+        .unwrap();
+    assert_eq!(count_calls("POST", "/sessions"), 0);
+    assert_eq!(count_calls("POST", "/sessions/sess-demo-1/send"), 2);
+    assert!(recorder.calls.lock().unwrap().is_empty());
+
+    // Switching `main` -> `lead` discards kept hut session and opens fresh with lead's prompt.
+    let lead = AgentId::parse("lead").unwrap();
+    let m3 = append_owner_msg(&db, room, "Lead 1", now).await;
+    let lead_turn_1 = Turn {
+        lane: crate::services::agent_turns::direct_dm_lane(room, lead.clone()),
+        ..owner_turn(room, m3, "Lead 1")
+    };
+    service
+        .respond(lead_turn_1, LiveSink::new(live.clone(), room))
+        .await
+        .unwrap();
+    assert_eq!(count_calls("POST", "/sessions"), 1);
+    assert_eq!(count_calls("POST", "/sessions/sess-demo-1/send"), 2);
+    let first_open = runner
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(m, p, _)| m == "POST" && p == "/sessions")
+        .and_then(|(_, _, b)| b.clone())
+        .unwrap();
+    assert_eq!(first_open["system"], "prompt:lead:guest=false");
+    let kept = db.settings().get(&kept_key(room)).await.unwrap().unwrap();
+    assert_eq!(kept.agent.as_deref(), Some("lead"));
+
+    // Consecutive `lead` turn reuses `lead`'s session.
+    let m4 = append_owner_msg(&db, room, "Lead 2", now).await;
+    let lead_turn_2 = Turn {
+        lane: crate::services::agent_turns::direct_dm_lane(room, lead.clone()),
+        ..owner_turn(room, m4, "Lead 2")
+    };
+    service
+        .respond(lead_turn_2, LiveSink::new(live.clone(), room))
+        .await
+        .unwrap();
+    assert_eq!(count_calls("POST", "/sessions"), 1);
+    assert_eq!(count_calls("POST", "/sessions/sess-demo-1/send"), 3);
+    assert_eq!(recorder.calls.lock().unwrap().len(), 1);
+
+    // Switching `lead` -> `peer` discards `lead`'s session and opens fresh with peer's prompt.
+    let peer = AgentId::parse("peer").unwrap();
+    let m5 = append_owner_msg(&db, room, "Peer 1", now).await;
+    let peer_turn = Turn {
+        lane: crate::services::agent_turns::direct_dm_lane(room, peer.clone()),
+        ..owner_turn(room, m5, "Peer 1")
+    };
+    service
+        .respond(peer_turn, LiveSink::new(live, room))
+        .await
+        .unwrap();
+    assert_eq!(count_calls("POST", "/sessions"), 2);
+    assert_eq!(count_calls("POST", "/sessions/sess-demo-1/send"), 3);
+    let second_open = runner
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, p, _)| m == "POST" && p == "/sessions")
+        .nth(1)
+        .and_then(|(_, _, b)| b.clone())
+        .unwrap();
+    assert_eq!(second_open["system"], "prompt:peer:guest=false");
+    let kept = db.settings().get(&kept_key(room)).await.unwrap().unwrap();
+    assert_eq!(kept.agent.as_deref(), Some("peer"));
+    assert_eq!(
+        *recorder.calls.lock().unwrap(),
+        vec![(room, Some(lead), false), (room, Some(peer), false),]
+    );
+}

@@ -149,3 +149,204 @@ fn a_note_s_first_sentence_is_the_status_line() {
     assert_eq!(first_sentence(&long).chars().count(), 89);
     assert_eq!(first_sentence(""), "");
 }
+
+#[derive(Debug)]
+struct NoopSpawner;
+
+impl super::cli::CliSpawner for NoopSpawner {
+    fn spawn(
+        &self,
+        launch: &super::cli::Launch,
+    ) -> Result<super::cli::CliPipes, super::cli::SpawnError> {
+        Err(super::cli::SpawnError {
+            program: launch.program.display().to_string(),
+            source: std::io::Error::other("unused in prompt test"),
+        })
+    }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single prompt matrix verifying main, specialist, external, and disabled agents"
+)]
+async fn inline_prompt_for_handles_main_specialist_external_and_disabled() {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use opensecond_core::SpaceId;
+    use opensecond_core::agents::{Agent, AgentId, AgentPrincipalKind};
+    use opensecond_core::scope::{AgentMode, Visibility};
+    use opensecond_db::{Database, DatabaseUrl, NewChannel, NewSpace};
+
+    use super::{AgentRooms, ClaudeAssistant, ClaudeConfig, FIXED_CORE, SPECIALIST_CORE};
+    use crate::services::talk::Assistant;
+
+    let dir = tempfile::tempdir().unwrap();
+    let url = DatabaseUrl::from_path(&dir.path().join("prompts.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let now = jiff::Timestamp::from_second(1_770_000_000).unwrap();
+    let ext_space = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "External Space".to_owned(),
+                slug: None,
+                description: None,
+                accent: None,
+                default_model: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let channel = db
+        .scopes()
+        .create_channel(
+            NewChannel {
+                name: "Release Room".to_owned(),
+                space: SpaceId::PERSONAL,
+                visibility: Visibility::Public,
+                agents: vec![(AgentId::MAIN, AgentMode::Active)],
+                by: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let specialist = db
+        .agents()
+        .create_in_new_room(
+            &Agent {
+                id: AgentId::parse("lead").unwrap(),
+                name: "Lead Analyst".to_owned(),
+                principal: "owner".to_owned(),
+                principal_kind: AgentPrincipalKind::InternalSpecialist,
+                persona: Some("Coordinates release checks.".to_owned()),
+                dm_room_id: Some(RoomId::MAIN),
+                ..Agent::main()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let external = db
+        .agents()
+        .create_in_new_room(
+            &Agent {
+                id: AgentId::parse("partner").unwrap(),
+                name: "Partner Helper".to_owned(),
+                principal: "Partner Co".to_owned(),
+                principal_kind: AgentPrincipalKind::ExternalPrincipal,
+                home_space: ext_space.id,
+                persona: Some("Supports partner inquiries.".to_owned()),
+                dm_room_id: Some(RoomId::MAIN),
+                ..Agent::main()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let disabled = db
+        .agents()
+        .create_in_new_room(
+            &Agent {
+                id: AgentId::parse("offline").unwrap(),
+                name: "Offline Agent".to_owned(),
+                principal: "owner".to_owned(),
+                principal_kind: AgentPrincipalKind::InternalSpecialist,
+                enabled: false,
+                dm_room_id: Some(RoomId::MAIN),
+                ..Agent::main()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+
+    let assistant = ClaudeAssistant::new(
+        ClaudeConfig {
+            command: PathBuf::from("agent-cli"),
+            args: Vec::new(),
+            model: None,
+            workdir: None,
+            permission_mode: None,
+            accounts: Vec::new(),
+            mcp_url: format!("http://127.0.0.1:18990{}", opensecond_api::paths::MCP_ROOM),
+            prompt: Some("Owner prompt.".to_owned()),
+            max_sessions: 4,
+            task_plans: false,
+        },
+        Arc::new(NoopSpawner),
+        db.settings(),
+        db.rooms(),
+        Arc::new(opensecond_core::SystemClock),
+    )
+    .with_agents(AgentRooms::new(
+        db.agents(),
+        dir.path().join("secrets"),
+        dir.path().to_path_buf(),
+    ));
+
+    let main_inline = assistant.inline_prompt(channel.id).await.unwrap();
+    let main_for = assistant
+        .room_prompt_for(channel.id, &AgentId::MAIN, false)
+        .await
+        .unwrap();
+    assert_eq!(main_for, main_inline);
+
+    let spec_prompt = assistant
+        .room_prompt_for(channel.id, &specialist.id, false)
+        .await
+        .unwrap()
+        .expect("specialist prompt");
+    assert!(
+        spec_prompt.starts_with(
+            "You are Lead Analyst, working for owner.\n\nCoordinates release checks.\n\n"
+        ),
+        "{spec_prompt}"
+    );
+    assert!(spec_prompt.contains(SPECIALIST_CORE), "{spec_prompt}");
+    assert!(spec_prompt.contains("Release Room"), "{spec_prompt}");
+    assert!(
+        !spec_prompt.contains("Your final text after a turn is shown to no one"),
+        "{spec_prompt}"
+    );
+    assert!(!spec_prompt.contains("Owner prompt."), "{spec_prompt}");
+
+    let guest_inline = assistant
+        .inline_prompt_for(channel.id, &specialist.id, true)
+        .await
+        .unwrap()
+        .expect("guest isolation prompt");
+    assert_eq!(guest_inline, super::agent_room::guest_prompt(&specialist));
+    assert!(guest_inline.contains("cross-Space guest"), "{guest_inline}");
+    assert!(!guest_inline.contains(SPECIALIST_CORE), "{guest_inline}");
+    assert!(!guest_inline.contains("Release Room"), "{guest_inline}");
+    assert_eq!(
+        assistant
+            .room_prompt_for(channel.id, &specialist.id, true)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(guest_inline.as_str())
+    );
+
+    let ext_prompt = assistant
+        .room_prompt_for(channel.id, &external.id, false)
+        .await
+        .unwrap()
+        .expect("external prompt");
+    assert_eq!(ext_prompt, super::agent_room::prompt(&external));
+    assert!(ext_prompt.ends_with(FIXED_CORE), "{ext_prompt}");
+    assert!(!ext_prompt.contains("Release Room"), "{ext_prompt}");
+
+    assert_eq!(
+        assistant
+            .room_prompt_for(channel.id, &disabled.id, false)
+            .await
+            .unwrap(),
+        None
+    );
+    db.close().await.unwrap();
+}
