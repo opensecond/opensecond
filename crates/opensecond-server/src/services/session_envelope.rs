@@ -39,6 +39,9 @@ use serde::{Deserialize, Serialize};
 /// next turn.
 pub const PREFIX_EPOCH: i64 = 2;
 
+/// Maximum number of active task threads included in a session envelope.
+pub const MAX_ACTIVE_THREADS: usize = 50;
+
 /// The line a boot envelope starts with.
 pub const SESSION_OPEN: &str = "[Session]";
 /// The line a boot envelope ends with.
@@ -273,7 +276,11 @@ pub fn boot_body(snapshot: &Snapshot, handover: Option<&str>) -> String {
         .collect();
     if !active_threads.is_empty() {
         body.push_str(" Active threads: ");
-        body.push_str(&active_threads.join(", "));
+        body.push_str(&format_thread_list(
+            &active_threads,
+            ", ",
+            MAX_ACTIVE_THREADS,
+        ));
         body.push('.');
     }
     if let Some(rules) = snapshot.rules.as_deref().map(str::trim)
@@ -375,6 +382,17 @@ pub fn deltas(snapshot: &Snapshot, seen: &Seen) -> Vec<(DeltaKind, String)> {
     out
 }
 
+fn format_thread_list(items: &[String], sep: &str, max: usize) -> String {
+    if items.len() <= max {
+        return items.join(sep);
+    }
+    format!(
+        "{} (and {} more)",
+        items[..max].join(sep),
+        items.len() - max
+    )
+}
+
 fn threads_delta(
     room: RoomId,
     now: &BTreeMap<i64, String>,
@@ -390,7 +408,10 @@ fn threads_delta(
         .map(|(id, name)| format!("{name} (thread-{id})"))
         .collect();
     if !added.is_empty() {
-        lines.push(format!("Opened threads: {}.", added.join(", ")));
+        lines.push(format!(
+            "Opened threads: {}.",
+            format_thread_list(&added, ", ", MAX_ACTIVE_THREADS)
+        ));
     }
     let renamed: Vec<String> = now
         .iter()
@@ -402,7 +423,10 @@ fn threads_delta(
         })
         .collect();
     if !renamed.is_empty() {
-        lines.push(format!("Renamed threads: {}.", renamed.join("; ")));
+        lines.push(format!(
+            "Renamed threads: {}.",
+            format_thread_list(&renamed, "; ", MAX_ACTIVE_THREADS)
+        ));
     }
     let closed: Vec<String> = seen
         .iter()
@@ -410,7 +434,10 @@ fn threads_delta(
         .map(|(id, name)| format!("{name} (thread-{id})"))
         .collect();
     if !closed.is_empty() {
-        lines.push(format!("Closed threads: {}.", closed.join(", ")));
+        lines.push(format!(
+            "Closed threads: {}.",
+            format_thread_list(&closed, ", ", MAX_ACTIVE_THREADS)
+        ));
     }
     (lines.len() > 1).then(|| lines.join("\n"))
 }
@@ -705,10 +732,18 @@ impl SessionEnvelope {
             .map(|known| (known.id.get(), known.name.clone()))
             .collect();
         channels.insert(room.get(), name.clone());
-        let mut threads: BTreeMap<i64, String> = rooms
+        let active_thread_ids = self.rooms.active_thread_ids().await?;
+        let room_names: HashMap<i64, &str> = rooms
             .iter()
-            .filter(|known| known.task.is_some() && !known.is_archived())
-            .map(|known| (known.id.get(), known.name.clone()))
+            .map(|known| (known.id.get(), known.name.as_str()))
+            .collect();
+        let mut threads: BTreeMap<i64, String> = active_thread_ids
+            .iter()
+            .filter_map(|id| {
+                room_names
+                    .get(&id.get())
+                    .map(|name| (id.get(), (*name).to_owned()))
+            })
             .collect();
         // Reuse the caller's scope snapshot when available; otherwise build one audience snapshot
         // and reuse it for guest isolation, channel visibility, memory partitions, and cards.
@@ -750,6 +785,16 @@ impl SessionEnvelope {
         } else {
             (true, None)
         };
+        if threads.len() > MAX_ACTIVE_THREADS {
+            threads = active_thread_ids
+                .iter()
+                .filter_map(|id| {
+                    let key = id.get();
+                    threads.get(&key).map(|name| (key, name.clone()))
+                })
+                .take(MAX_ACTIVE_THREADS)
+                .collect();
+        }
         let profile = self
             .snapshot_profile(room, project, space_memory, active_space)
             .await;
@@ -1573,5 +1618,123 @@ mod tests {
         assert!(with_guest.profile.is_none());
         let guest_cards: Vec<RoomId> = with_guest.cards.iter().map(|c| c.room).collect();
         assert_eq!(guest_cards, vec![guest_thread.id]);
+    }
+
+    #[test]
+    fn boot_body_and_threads_delta_cap_oversized_thread_lists() {
+        let mut snap = snapshot();
+        for i in 100..220_i64 {
+            snap.threads.insert(i, format!("Thread {i}"));
+        }
+        let boot = boot_body(&snap, None);
+        assert!(
+            boot.contains(&format!("(and {} more).", 120 - MAX_ACTIVE_THREADS)),
+            "{boot}"
+        );
+        assert_eq!(boot.matches("(thread-").count(), MAX_ACTIVE_THREADS);
+
+        let seen = seen_of(&snap);
+        let mut closed = snap;
+        closed.threads.clear();
+        let d = deltas(&closed, &seen);
+        let (_, body) = d
+            .iter()
+            .find(|(k, _)| *k == DeltaKind::ThreadsChanged)
+            .unwrap();
+        assert!(
+            body.contains("Closed threads:")
+                && body.contains(&format!("(and {} more).", 120 - MAX_ACTIVE_THREADS)),
+            "{body}"
+        );
+        assert_eq!(body.matches("(thread-").count(), MAX_ACTIVE_THREADS);
+    }
+
+    #[tokio::test]
+    async fn snapshot_includes_only_active_task_threads_and_caps_count() {
+        use opensecond_core::task::{Status, TaskChange, Who};
+        use opensecond_db::{Database, DatabaseUrl, NewTask};
+
+        let dir = tempfile::tempdir().unwrap();
+        let url = DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+        let db = Database::connect(&url).await.unwrap();
+        let base_ms = 1_770_000_000_000_i64;
+        let clock: Arc<dyn Clock> = Arc::new(opensecond_core::ManualClock::new(at(base_ms)));
+        let tasks = db.tasks();
+        let make_task = |title: String, status: Status, ts_ms: i64| {
+            let tasks = tasks.clone();
+            async move {
+                let ts = at(ts_ms);
+                let (task, room) = tasks
+                    .create_with_thread(
+                        NewTask {
+                            title,
+                            room: Some(RoomId::MAIN),
+                            ..NewTask::default()
+                        },
+                        Who::Person,
+                        ts,
+                    )
+                    .await
+                    .unwrap();
+                if status != Status::Todo {
+                    tasks
+                        .update(
+                            task.id,
+                            TaskChange {
+                                status: Some(status),
+                                action: (status == Status::Waiting)
+                                    .then(|| Some("Review update".to_owned())),
+                                ..TaskChange::default()
+                            },
+                            Who::Person,
+                            None,
+                            ts,
+                        )
+                        .await
+                        .unwrap();
+                }
+                room.unwrap().id.get()
+            }
+        };
+
+        let mut inactive_rooms = Vec::new();
+        for (idx, status) in [Status::Done, Status::Canceled, Status::Todo]
+            .into_iter()
+            .enumerate()
+        {
+            let ts = base_ms + i64::try_from(idx).unwrap() * 10;
+            inactive_rooms.push(make_task(format!("Inactive {status:?}"), status, ts).await);
+        }
+
+        let total_active = MAX_ACTIVE_THREADS + 5;
+        let mut active_rooms = Vec::with_capacity(total_active);
+        for idx in 0..total_active {
+            let status = if idx % 2 == 0 {
+                Status::Working
+            } else {
+                Status::Waiting
+            };
+            let ts = base_ms + 1_000 + i64::try_from(idx).unwrap() * 10;
+            active_rooms.push(make_task(format!("Active {idx}"), status, ts).await);
+        }
+
+        let envelope = SessionEnvelope::new(
+            db.rooms(),
+            None,
+            None,
+            Some(crate::services::nodes::NodeService::new(
+                &db,
+                Arc::clone(&clock),
+            )),
+            Ledger::default(),
+            clock,
+        );
+        let snap = envelope.snapshot(RoomId::MAIN, false).await.unwrap();
+        assert_eq!(snap.threads.len(), MAX_ACTIVE_THREADS);
+        for inactive in inactive_rooms {
+            assert!(!snap.threads.contains_key(&inactive));
+        }
+        assert!(snap.threads.contains_key(&active_rooms[total_active - 1]));
+        assert!(!snap.threads.contains_key(&active_rooms[0]));
     }
 }

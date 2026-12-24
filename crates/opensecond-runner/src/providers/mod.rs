@@ -415,7 +415,10 @@ mod tests {
         };
         let config = Config::load(&env, "pc").unwrap();
         let logins = Logins::new(dir.path().to_path_buf(), dir.path().join("secrets"), false);
-        let claude = std::sync::Arc::new(ClaudeCode::new(config.agent_command.clone()));
+        let claude = std::sync::Arc::new(
+            ClaudeCode::new(config.agent_command.clone())
+                .with_prompts_dir(config.home.join("prompts")),
+        );
         let accounts = Accounts::in_memory(&config, logins, claude.clone())
             .await
             .unwrap();

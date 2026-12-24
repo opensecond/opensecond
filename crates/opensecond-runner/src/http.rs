@@ -875,7 +875,8 @@ mod tests {
 
         let store = Store::open(&config.home).await.unwrap();
         let claude: Arc<dyn crate::engine::Engine> = Arc::new(
-            crate::engine::claude::ClaudeCode::new(config.agent_command.clone()),
+            crate::engine::claude::ClaudeCode::new(config.agent_command.clone())
+                .with_prompts_dir(config.home.join("prompts")),
         );
         let logins = crate::accounts::Logins::new(config.user.clone(), config.secrets_dir(), false);
         let accounts = Arc::new(
