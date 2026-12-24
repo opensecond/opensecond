@@ -12,6 +12,7 @@ import type {
   LiveSubagentEvent,
   LiveThink,
   LiveTypingEvent,
+  LiveTypingState,
   ThinkingStep,
 } from "@/api/types.ts";
 
@@ -39,6 +40,8 @@ export interface LiveState {
   handedOffId: Record<number, number | null>;
   lastEndedTurn: Record<number, number>;
   lastOutcomeByRoom: Record<number, TurnOutcome | null>;
+  /** Latest server typing phase per room and live agent key (`"thinking"`, `"tooling"`, `"composing"`). */
+  typingStateByRoom: Record<number, Record<string, LiveTypingState>>;
   set: (room: number, live: Live | null) => void;
   setFollowing: (room: number, following: boolean) => void;
   clearOutcome: (room: number) => void;
@@ -69,6 +72,32 @@ function withLane(s: LiveState, room: number, agentId: string, live: Live | null
   if (live === null) delete current[agentId];
   else current[agentId] = live;
   return { lanes: { ...s.lanes, [room]: current } };
+}
+
+function withTypingState(
+  s: LiveState,
+  room: number,
+  agentKey: string,
+  state: LiveTypingState | null,
+): Pick<LiveState, "typingStateByRoom"> {
+  const prev = s.typingStateByRoom[room];
+  const currentVal = prev?.[agentKey] ?? null;
+  if (currentVal === state) return { typingStateByRoom: s.typingStateByRoom };
+  const next = { ...(prev ?? {}) };
+  if (state === null) delete next[agentKey];
+  else next[agentKey] = state;
+  return { typingStateByRoom: { ...s.typingStateByRoom, [room]: next } };
+}
+
+function sameTypingStates(a: Record<string, LiveTypingState> | undefined, b: Record<string, LiveTypingState>): boolean {
+  const ka = Object.keys(a ?? {});
+  const kb = Object.keys(b);
+  return ka.length === kb.length && kb.every((k) => a?.[k] === b[k]);
+}
+
+/** True once a turn is composing its reply (v5 `typing.state === "composing"` or buffered reply text present). */
+export function isTurnTyping(live: Pick<Live, "text">, typingState?: LiveTypingState | null): boolean {
+  return typingState === "composing" || live.text.trim().length > 0;
 }
 
 /** A snapshot's value of a turn merged over what the stream already showed of the same turn. */
@@ -207,6 +236,7 @@ export function createLiveStore() {
     handedOffId: {},
     lastEndedTurn: {},
     lastOutcomeByRoom: {},
+    typingStateByRoom: {},
 
     clearOutcome: (room) => set((s) => (s.lastOutcomeByRoom[room] ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : s)),
 
@@ -218,10 +248,12 @@ export function createLiveStore() {
         const doingChanged = (prev?.doing ?? null) !== (live?.doing ?? null);
         const nextHeading =
           live === null ? null : live.thinkingHeading !== undefined ? (live.thinkingHeading ?? null) : (s.thinkingHeading[room] ?? null);
+        const typingPatch = live === null ? withTypingState(s, room, liveAgentKey(prev), null) : {};
         return {
           byRoom: { ...s.byRoom, [room]: live },
           doingSeq: doingChanged ? { ...s.doingSeq, [room]: seq + 1 } : s.doingSeq,
           thinkingHeading: { ...s.thinkingHeading, [room]: nextHeading },
+          ...typingPatch,
           ...(live && s.lastOutcomeByRoom[room] ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : {}),
         };
       }),
@@ -231,6 +263,7 @@ export function createLiveStore() {
         following: { ...s.following, [room]: following },
         byRoom: following ? s.byRoom : { ...s.byRoom, [room]: null },
         lanes: following || !s.lanes[room] ? s.lanes : { ...s.lanes, [room]: {} },
+        typingStateByRoom: following || !s.typingStateByRoom[room] ? s.typingStateByRoom : { ...s.typingStateByRoom, [room]: {} },
         thinkingHeading: following ? s.thinkingHeading : { ...s.thinkingHeading, [room]: null },
       })),
 
@@ -246,19 +279,33 @@ export function createLiveStore() {
           const key = liveAgentKey(lane);
           nextLanes[key] = mergeSnapshotLive(prevLanes?.[key] ?? null, lane, null);
         }
+        const prevTyping = s.typingStateByRoom[room];
+        const nextTyping: Record<string, LiveTypingState> = {};
+        if (next !== null) {
+          const key = liveAgentKey(next);
+          if (next.text.trim().length > 0) nextTyping[key] = "composing";
+          else if (prev?.turn === next.turn && prevTyping?.[key]) nextTyping[key] = prevTyping[key];
+        }
+        for (const [key, lane] of Object.entries(nextLanes)) {
+          if (lane.text.trim().length > 0) nextTyping[key] = "composing";
+          else if (prevLanes?.[key]?.turn === lane.turn && prevTyping?.[key]) nextTyping[key] = prevTyping[key];
+        }
         const lanesChanged = !sameLanes(prevLanes, nextLanes);
+        const typingChanged = !sameTypingStates(prevTyping, nextTyping);
         const ownChanged = !sameLive(prev, next);
         const clearOut = Boolean((next || Object.keys(nextLanes).length > 0) && s.lastOutcomeByRoom[room]);
-        if (!ownChanged && !lanesChanged && !clearOut) return s;
+        if (!ownChanged && !lanesChanged && !typingChanged && !clearOut) return s;
         const lanes = lanesChanged ? { lanes: { ...s.lanes, [room]: nextLanes } } : {};
+        const typingPatch = typingChanged ? { typingStateByRoom: { ...s.typingStateByRoom, [room]: nextTyping } } : {};
         const outcomePatch = clearOut ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : {};
-        if (!ownChanged) return { ...lanes, ...outcomePatch };
+        if (!ownChanged) return { ...lanes, ...typingPatch, ...outcomePatch };
         const seq = s.doingSeq[room] ?? 1;
         const doingChanged = (prev?.doing ?? null) !== (next?.doing ?? null);
         const nextHeading =
           next === null ? null : next.thinkingHeading !== undefined ? (next.thinkingHeading ?? null) : (s.thinkingHeading[room] ?? null);
         return {
           ...lanes,
+          ...typingPatch,
           ...outcomePatch,
           byRoom: { ...s.byRoom, [room]: next },
           doingSeq: doingChanged ? { ...s.doingSeq, [room]: seq + 1 } : s.doingSeq,
@@ -273,11 +320,14 @@ export function createLiveStore() {
         if (lane) {
           const base = mergeTurnBase(lane, delta.turn);
           const text = delta.start ? delta.text : `${base.text}${delta.text}`;
-          return { ...withLane(s, room, liveAgentKey(lane), { ...base, turn: delta.turn, text }), ...clearOut };
+          const key = liveAgentKey(lane);
+          const typingPatch = text.trim().length > 0 ? withTypingState(s, room, key, "composing") : {};
+          return { ...withLane(s, room, key, { ...base, turn: delta.turn, text }), ...typingPatch, ...clearOut };
         }
         const base = mergeTurnBase(s.byRoom[room], delta.turn);
         const text = delta.start ? delta.text : `${base.text}${delta.text}`;
-        return { byRoom: { ...s.byRoom, [room]: { ...base, turn: delta.turn, text } }, ...clearOut };
+        const typingPatch = text.trim().length > 0 ? withTypingState(s, room, liveAgentKey(base), "composing") : {};
+        return { byRoom: { ...s.byRoom, [room]: { ...base, turn: delta.turn, text } }, ...typingPatch, ...clearOut };
       }),
 
     applyThink: (room, think) =>
@@ -368,12 +418,14 @@ export function createLiveStore() {
           own !== null && ((own.agentId != null && liveAgentKey(own) === typingKey) || (own.agentId == null && own.turn === typing.turn));
         if (typing.state === "idle") {
           if (existingLane && (existingLane.turn == null || existingLane.turn === typing.turn)) {
-            return withLane(s, room, liveAgentKey(existingLane), null);
+            const key = liveAgentKey(existingLane);
+            return { ...withLane(s, room, key, null), ...withTypingState(s, room, key, null) };
           }
           if (matchesOwn && (own.turn == null || own.turn === typing.turn)) {
             return {
               byRoom: { ...s.byRoom, [room]: null },
               thinkingHeading: { ...s.thinkingHeading, [room]: null },
+              ...withTypingState(s, room, liveAgentKey(own), null),
             };
           }
           return s;
@@ -397,22 +449,26 @@ export function createLiveStore() {
           };
         };
 
+        const prevTypingState = s.typingStateByRoom[room]?.[typingKey] ?? null;
+
         if (existingLane || (own !== null && !matchesOwn)) {
           const prevLane = existingLane ?? null;
           const nextLane = applyToTurn(prevLane);
-          if (sameLive(prevLane, nextLane)) return s;
+          if (sameLive(prevLane, nextLane) && prevTypingState === typing.state) return s;
           return {
             ...withLane(s, room, typingKey, nextLane),
+            ...withTypingState(s, room, typingKey, typing.state),
             ...(s.lastOutcomeByRoom[room] ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : {}),
           };
         }
 
         const nextOwn = applyToTurn(own);
-        if (sameLive(own, nextOwn)) return s;
+        if (sameLive(own, nextOwn) && prevTypingState === typing.state) return s;
         const doingChanged = (own?.doing ?? null) !== (nextOwn.doing ?? null);
         const seq = s.doingSeq[room] ?? 1;
         return {
           byRoom: { ...s.byRoom, [room]: nextOwn },
+          ...withTypingState(s, room, typingKey, typing.state),
           ...(doingChanged ? { doingSeq: { ...s.doingSeq, [room]: seq + 1 } } : {}),
           ...(s.lastOutcomeByRoom[room] ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : {}),
         };
@@ -425,7 +481,12 @@ export function createLiveStore() {
         if (lane) {
           if (turn == null || (lane.turn != null && lane.turn !== turn)) return s;
           handedOff = true;
-          return { ...withLane(s, room, liveAgentKey(lane), null), handedOffId: { ...s.handedOffId, [room]: messageId } };
+          const key = liveAgentKey(lane);
+          return {
+            ...withLane(s, room, key, null),
+            ...withTypingState(s, room, key, null),
+            handedOffId: { ...s.handedOffId, [room]: messageId },
+          };
         }
         const current = s.byRoom[room] ?? null;
         const matchesTurn = turn !== undefined && turn !== null && current !== null && (current.turn == null || current.turn === turn);
@@ -436,6 +497,7 @@ export function createLiveStore() {
         return {
           byRoom: { ...s.byRoom, [room]: null },
           thinkingHeading: { ...s.thinkingHeading, [room]: null },
+          ...withTypingState(s, room, liveAgentKey(current), null),
           handedOffId: { ...s.handedOffId, [room]: messageId },
           lastEndedTurn: nextEnded === prevEnded ? s.lastEndedTurn : { ...s.lastEndedTurn, [room]: nextEnded },
           ...(s.lastOutcomeByRoom[room] ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : {}),
@@ -466,8 +528,10 @@ export function createLiveStore() {
           // Another Agent's turn ended: only its lane goes; the room's own turn and its ended mark stay.
           if (lane.turn != null && lane.turn !== turn) return s;
           const outcome = buildOutcome(lane);
+          const key = liveAgentKey(lane);
           return {
-            ...withLane(s, room, liveAgentKey(lane), null),
+            ...withLane(s, room, key, null),
+            ...withTypingState(s, room, key, null),
             ...(outcome ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: outcome } } : {}),
           };
         }
@@ -484,6 +548,7 @@ export function createLiveStore() {
             ? {
                 byRoom: { ...s.byRoom, [room]: null },
                 thinkingHeading: { ...s.thinkingHeading, [room]: null },
+                ...withTypingState(s, room, liveAgentKey(current), null),
               }
             : {}),
           ...(endedChanged ? { lastEndedTurn: { ...s.lastEndedTurn, [room]: nextEnded } } : {}),

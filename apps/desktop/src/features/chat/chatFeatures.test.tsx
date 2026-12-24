@@ -148,12 +148,12 @@ describe("Flagship Chat UI surfaces", () => {
     );
 
     expect(screen.getByTestId("waiting-char-trigger")).toBeInTheDocument();
-    expect(screen.getByTestId("waiting-shimmer-pill")).toHaveTextContent("");
+    expect(screen.queryByTestId("waiting-shimmer-pill")).not.toBeInTheDocument();
     expect(screen.queryByTestId("working-group-label")).not.toBeInTheDocument();
     expect(screen.queryByTestId("working-group-hint")).not.toBeInTheDocument();
     expect(screen.queryByTestId("streaming-bubble")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("waiting-pill-trigger"));
+    fireEvent.click(screen.getByTestId("waiting-char-trigger"));
     expect(screen.getByTestId("thinking-sheet")).toBeInTheDocument();
     expect(screen.getByText("Reviewed launch notes")).toBeInTheDocument();
     expect(screen.getByText("Verifying handoff")).toBeInTheDocument();
@@ -179,7 +179,8 @@ describe("Flagship Chat UI surfaces", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByTestId("waiting-shimmer-pill")).toHaveTextContent("");
+    expect(screen.queryByTestId("waiting-shimmer-pill")).not.toBeInTheDocument();
+    expect(screen.getByTestId("waiting-bot-main")).toHaveAttribute("data-phase", "typing");
     expect(screen.queryByTestId("working-group-label")).toBeNull();
     expect(screen.queryByTestId("working-group-hint")).toBeNull();
     expect(screen.queryByTestId("streaming-bubble")).toBeNull();

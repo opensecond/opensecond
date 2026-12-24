@@ -1,7 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
-import type { ChatMsg, Live, PinnedMessage, QueuedMessage } from "@/api/types.ts";
+import type { ChatMsg, Live, LiveTypingState, PinnedMessage, QueuedMessage } from "@/api/types.ts";
 import { useToast, Icon, TEAMMATE_CAST } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
+import { OWN_LIVE_KEY, liveAgentKey } from "@/state/liveStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import type { FailedOutgoing } from "@/state/workspaceStore.ts";
@@ -36,6 +37,7 @@ const EMPTY_PINNED: readonly PinnedMessage[] = [];
 const EMPTY_QUEUED: readonly QueuedMessage[] = [];
 const EMPTY_FAILED: readonly FailedOutgoing[] = [];
 const EMPTY_LANES: Readonly<Record<string, Live>> = {};
+const EMPTY_TYPING_STATES: Readonly<Record<string, LiveTypingState>> = {};
 export interface ChatRoomViewProps {
   roomId: number;
   isMac: boolean;
@@ -57,6 +59,9 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   const queued = useWorkspace((s) => s.queuedByRoom[roomId] ?? EMPTY_QUEUED);
   const liveTurn = useWorkspace((s) => s.liveTurn);
   const liveLanes = useWorkspace((s) => (s.liveState.following[roomId] ? s.liveState.lanes[roomId] : undefined) ?? EMPTY_LANES);
+  const typingStates = useWorkspace(
+    (s) => (s.liveState.following[roomId] ? s.liveState.typingStateByRoom[roomId] : undefined) ?? EMPTY_TYPING_STATES,
+  );
   const handedOffId = useWorkspace((s) => s.liveState.handedOffId[roomId] ?? null);
   const lastOutcome = useWorkspace((s) => s.liveState.lastOutcomeByRoom[roomId] ?? null);
   const failedSends = useWorkspace((s) => s.failedSends[roomId] ?? EMPTY_FAILED);
@@ -121,8 +126,12 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   // Each Agent's live turn with whose it is: the room's own first, then the others working beside it.
   const liveTurns = useMemo<AttributedLive[]>(() => {
     const lanes = Object.values(liveLanes).sort((a, b) => (a.turn ?? 0) - (b.turn ?? 0));
-    return [...(liveTurn ? [liveTurn] : []), ...lanes].map((live) => ({ live, agent: liveAgentOf(live, state, roomId) }));
-  }, [liveTurn, liveLanes, state, roomId]);
+    return [...(liveTurn ? [liveTurn] : []), ...lanes].map((live) => ({
+      live,
+      agent: liveAgentOf(live, state, roomId),
+      typingState: typingStates[liveAgentKey(live)] ?? (live === liveTurn ? typingStates[OWN_LIVE_KEY] : undefined) ?? null,
+    }));
+  }, [liveTurn, liveLanes, state, roomId, typingStates]);
   const pinnedIds = new Set(pinned.map((p) => p.id));
   const isEmptyRoom = messages.length === 0 && liveTurns.length === 0 && failedSends.length === 0;
   // With the room's strip open above the card, live work lives there: nothing floats over the chat.

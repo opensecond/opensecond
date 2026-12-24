@@ -294,15 +294,16 @@ const releaseOps = { id: "release-ops", name: "Release Ops" };
 const designer = { id: "designer", name: "Design Lead" };
 const writer = { id: "writer", name: "Writer" };
 
-describe("MessageList calm Hair Bot waiting row", () => {
-  it("shows one Hair Bot beside a text-free shimmer pill with zero legacy noise", () => {
+describe("MessageList W12.6 Hair Bot waiting row", () => {
+  it("shows one Hair Bot without legacy shimmer pill or noise", () => {
     store = createWorkspaceStore({ demoMode: null });
     render(list({ liveTurn: null, liveTurns: [{ live: { turn: 3, doing: null, text: "" }, agent: assistant }] }));
     const group = screen.getByTestId("working-group");
     expect(group).toHaveAttribute("data-count", "1");
     expect(group.className).toContain("self-start");
     expect(screen.getByTestId("waiting-char-trigger")).toBeInTheDocument();
-    expect(screen.getByTestId("waiting-shimmer-pill")).toHaveTextContent("");
+    expect(screen.queryByTestId("waiting-shimmer-pill")).not.toBeInTheDocument();
+    expect(screen.getByTestId("waiting-bot-main")).toHaveAttribute("data-phase", "thinking");
     expect(screen.getByTestId("waiting-bot-main").querySelector("svg")).toHaveAttribute("viewBox", "-52 -61 104 104");
     expect(screen.queryByTestId("working-group-steps")).not.toBeInTheDocument();
     expect(screen.queryByTestId("working-group-label")).not.toBeInTheDocument();
@@ -390,11 +391,12 @@ describe("MessageList calm Hair Bot waiting row", () => {
     expect(screen.getByTestId("working-group")).not.toHaveTextContent("Here is the launch summary");
   });
 
-  it("renders an unattributed live turn via the calm Hair Bot waiting row", () => {
+  it("renders an unattributed live turn via the W12.6 Hair Bot waiting row", () => {
     store = createWorkspaceStore({ demoMode: null });
     render(list({ liveTurn: live("Half") }));
     expect(screen.queryByTestId("streaming-bubble")).not.toBeInTheDocument();
     expect(screen.getByTestId("working-group")).toHaveAttribute("data-count", "1");
-    expect(screen.getByTestId("waiting-shimmer-pill")).toHaveTextContent("");
+    expect(screen.queryByTestId("waiting-shimmer-pill")).not.toBeInTheDocument();
+    expect(screen.getByTestId("waiting-bot-main")).toHaveAttribute("data-phase", "typing");
   });
 });

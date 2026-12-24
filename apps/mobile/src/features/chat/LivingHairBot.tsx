@@ -1,17 +1,7 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
-import Animated, {
-  Easing,
-  cancelAnimation,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withDelay,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from "react-native-reanimated";
-import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Stop } from "react-native-svg";
+import { useEffect, useId, useMemo, useRef, useState, type ComponentRef } from "react";
+import { AppState, StyleSheet, View } from "react-native";
+import { useReducedMotion } from "react-native-reanimated";
+import Svg, { Circle, ClipPath, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop } from "react-native-svg";
 import {
   BOT_BODY_GRADIENT_GEOMETRY,
   BOT_BODY_RADIUS,
@@ -23,50 +13,58 @@ import {
   resolveBotIcon,
   type BotHairstyleCode,
 } from "@opensecond/bot-icons";
+import {
+  BOT_DOT_RADIUS,
+  BOT_FLOOR_CLIP_RECT,
+  BOT_HAPPY_EYES_PATH,
+  BOT_MOTION_VIEW_BOX,
+  SPACE_BUN_LEFT_PATH,
+  SPACE_BUN_RIGHT_PATH,
+  advanceThinkingRig,
+  createThinkingRig,
+  dotMatrix,
+  eyeMatrix,
+  formatMatrixSvg,
+  hairMatrix,
+  isSpaceBunsStyle,
+  rigMatrix,
+  sampleThinkingFrame,
+  setThinkingRigPhase,
+  staticThinkingFrame,
+  translateMatrix,
+  type ThinkingFrame,
+  type ThinkingMoveCode,
+  type ThinkingPhase,
+  type ThinkingRigState,
+} from "@opensecond/bot-icons/motion";
 import { useTheme, type CastRole } from "@/theme";
 
 export interface LivingHairBotProps {
   role: CastRole;
   hairstyle?: BotHairstyleCode;
   name: string;
-  /** SVG character size in points (38 for 1–2 waiting bots, 36 for 3). */
+  /** Character viewport size in points (46 solo, 42 pair, 38 triple). */
   size?: number;
-  /** Orb frame size in points (42 for 1–2 waiting bots, 40 for 3). */
+  /** Outer orb frame size in points. */
   orbSize?: number;
-  /** Index in the waiting cast for staggered float, hair sway, blink, and gaze timing. */
+  /** Index in the waiting cast for staggered move seeds. */
   index?: number;
-  /** Switches to happy `^ ^` eyes and triggers the 360ms micro-hop when the reply arrives. */
+  /** W12.6 phase: `"thinking"` (character moves), `"typing"` (J swap plain dots), `"done"` (happy settle). */
+  phase?: ThinkingPhase;
+  /** Convenience alias for `phase="done"`. */
   happy?: boolean;
-  /** Renders the ambient radial halo + 1px role-tinted ring behind the character. */
+  /** Renders a calm static character inside compact badges such as `ThinkingSheet`. */
+  still?: boolean;
+  /** Pauses `requestAnimationFrame` playback when off screen, unfocused, or covered. */
+  paused?: boolean;
+  /** Optional explicit move override for tests and previews. */
+  initialMove?: ThinkingMoveCode;
+  /** Optional ambient aura ring (off by default in W12.6 waiting row). */
   showAura?: boolean;
   testID?: string;
 }
 
-const FLOAT_PERIODS = [3200, 3500, 3800] as const;
-const FLOAT_DELAYS = [0, 1100, 2200] as const;
-const SWAY_PERIODS = [3600, 4000, 3300] as const;
-const SWAY_DELAYS = [0, 1100, 2000] as const;
-
-const GAZE_POOLS: Readonly<Record<"lead" | "coder" | "scout", readonly (readonly [number, number])[]>> = {
-  lead: [
-    [2.4, -2.2],
-    [0.5, -1.2],
-    [-1.2, -0.6],
-    [2.1, -1.8],
-  ],
-  coder: [
-    [-1.8, -1.6],
-    [1.8, -2.2],
-    [0, -1.0],
-    [2.2, -1.8],
-  ],
-  scout: [
-    [1.6, -2.0],
-    [-1.5, -1.4],
-    [0.6, -0.6],
-    [-0.6, -2.2],
-  ],
-};
+type SvgGroupRef = ComponentRef<typeof G>;
 
 function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, "") || "lhb";
@@ -134,18 +132,23 @@ export function hairBotPalette(
 }
 
 /**
- * Animated official `@opensecond/bot-icons` Hair Bot drawn in the native `-52 -61 104 104` viewBox so hairstyles
- * above `y = -35` never clip. Matches the approved W12.4/W12.5 breathing, blink, gaze, sway, and happy `^ ^` settle.
+ * Animated official `@opensecond/bot-icons` Hair Bot running W12.6 moves and the J-swap typing dots
+ * transition via `setNativeProps({ matrix, opacity })` on an expanded headroom SVG viewBox so native
+ * surfaces never clip hops, flips, bun swaps, or trailing typing dots.
  */
 export function LivingHairBot({
   role,
   hairstyle,
   name,
-  size = 38,
-  orbSize = 42,
+  size = 46,
+  orbSize = 46,
   index = 0,
+  phase,
   happy = false,
-  showAura = true,
+  still = false,
+  paused = false,
+  initialMove,
+  showAura = false,
   testID,
 }: LivingHairBotProps) {
   const { scheme } = useTheme();
@@ -157,193 +160,139 @@ export function LivingHairBot({
   const [bodyTop, bodyMid, bodyBot] = gradients.body;
   const [hairTop, hairBot] = gradients.hair;
   const palette = hairBotPalette(resolved.role, scheme);
+  const activePhase: ThinkingPhase = phase ?? (happy ? "done" : "thinking");
+  const isBuns = isSpaceBunsStyle(resolved.style);
 
-  const floatVal = useSharedValue(0);
-  const swayDeg = useSharedValue(0);
-  const haloVal = useSharedValue(0);
-  const hopY = useSharedValue(0);
-  const hopScale = useSharedValue(1);
-  const [blinking, setBlinking] = useState(false);
-  const [gaze, setGaze] = useState<readonly [number, number]>([0, 0]);
-  const mountedRef = useRef(true);
+  const [appActive, setAppActive] = useState(() =>
+    typeof AppState?.currentState === "string" ? AppState.currentState === "active" : true,
+  );
+
+  const rigGroupRef = useRef<SvgGroupRef | null>(null);
+  const hairRef = useRef<SvgGroupRef | null>(null);
+  const bun1Ref = useRef<SvgGroupRef | null>(null);
+  const bun2Ref = useRef<SvgGroupRef | null>(null);
+  const leftEyeRef = useRef<SvgGroupRef | null>(null);
+  const rightEyeRef = useRef<SvgGroupRef | null>(null);
+  const happyRef = useRef<SvgGroupRef | null>(null);
+  const dot2Ref = useRef<SvgGroupRef | null>(null);
+  const dot3Ref = useRef<SvgGroupRef | null>(null);
+  const rigStateRef = useRef<ThinkingRigState | null>(null);
+  const rigKeyRef = useRef<string>("");
+
+  const initialFrame = useMemo(() => staticThinkingFrame(resolved.role, activePhase), [resolved.role, activePhase]);
+  const [clipFloor, setClipFloor] = useState(initialFrame.clipFloor);
+  const shouldAnimate = !reduced && !still && !paused && appActive;
+  const staticDots = reduced && activePhase === "typing";
 
   useEffect(() => {
-    mountedRef.current = true;
+    if (typeof AppState?.addEventListener !== "function") return undefined;
+    const sub = AppState.addEventListener("change", (next) => {
+      setAppActive(next === "active");
+    });
     return () => {
-      mountedRef.current = false;
+      sub?.remove?.();
     };
   }, []);
 
   useEffect(() => {
-    const slot = index % 3;
-    const floatHalf = FLOAT_PERIODS[slot]! / 2;
-    const floatDelay = FLOAT_DELAYS[slot]!;
-    const swayHalf = SWAY_PERIODS[slot]! / 2;
-    const swayDelay = SWAY_DELAYS[slot]!;
+    const applyFrame = (frame: ThinkingFrame, calmTypingDots: boolean) => {
+      setClipFloor((prev) => (prev === frame.clipFloor ? prev : frame.clipFloor));
+      rigGroupRef.current?.setNativeProps?.({
+        matrix: [...rigMatrix(frame)],
+        opacity: calmTypingDots ? 0.55 : 1,
+      });
+      hairRef.current?.setNativeProps?.({
+        matrix: [...hairMatrix(frame)],
+        opacity: frame.hairOpacity,
+      });
+      bun1Ref.current?.setNativeProps?.({
+        matrix: [...translateMatrix(frame.bun1X, frame.bun1Y)],
+      });
+      bun2Ref.current?.setNativeProps?.({
+        matrix: [...translateMatrix(frame.bun2X, frame.bun2Y)],
+      });
+      leftEyeRef.current?.setNativeProps?.({
+        matrix: [...eyeMatrix(frame.leftEye)],
+        opacity: frame.leftEye.opacity,
+      });
+      rightEyeRef.current?.setNativeProps?.({
+        matrix: [...eyeMatrix(frame.rightEye)],
+        opacity: frame.rightEye.opacity,
+      });
+      happyRef.current?.setNativeProps?.({
+        matrix: [...translateMatrix(frame.happyTx, frame.happyTy)],
+        opacity: frame.happyOpacity,
+      });
+      dot2Ref.current?.setNativeProps?.({
+        matrix: [...dotMatrix(frame.dot2)],
+        opacity: frame.dot2.visible ? (calmTypingDots ? 0.78 : 1) : 0,
+      });
+      dot3Ref.current?.setNativeProps?.({
+        matrix: [...dotMatrix(frame.dot3)],
+        opacity: frame.dot3.visible ? 1 : 0,
+      });
+    };
 
-    if (reduced || happy) {
-      cancelAnimation(floatVal);
-      cancelAnimation(swayDeg);
-      cancelAnimation(haloVal);
-      floatVal.value = 0;
-      swayDeg.value = 0;
-      haloVal.value = 0;
+    const rigKey = `${resolved.role}:${initialMove ?? ""}:${index}`;
+    if (!rigStateRef.current || rigKeyRef.current !== rigKey) {
+      rigKeyRef.current = rigKey;
+      rigStateRef.current = createThinkingRig(resolved.role, {
+        phase: activePhase,
+        initialMove,
+        seed: 17 + index * 97,
+      });
+    } else {
+      setThinkingRigPhase(rigStateRef.current, activePhase);
+    }
+
+    if (reduced || still) {
+      applyFrame(staticThinkingFrame(resolved.role, activePhase), reduced && activePhase === "typing");
       return undefined;
     }
 
-    floatVal.value = withDelay(
-      floatDelay,
-      withRepeat(
-        withSequence(
-          withTiming(1, { duration: floatHalf, easing: Easing.inOut(Easing.sin) }),
-          withTiming(0, { duration: floatHalf, easing: Easing.inOut(Easing.sin) }),
-        ),
-        -1,
-        false,
-      ),
-    );
-    haloVal.value = withDelay(
-      floatDelay,
-      withRepeat(
-        withSequence(
-          withTiming(1, { duration: floatHalf, easing: Easing.inOut(Easing.sin) }),
-          withTiming(0, { duration: floatHalf, easing: Easing.inOut(Easing.sin) }),
-        ),
-        -1,
-        false,
-      ),
-    );
-    swayDeg.value = withDelay(
-      swayDelay,
-      withRepeat(
-        withSequence(
-          withTiming(2.1, { duration: swayHalf, easing: Easing.inOut(Easing.sin) }),
-          withTiming(-1.6, { duration: swayHalf, easing: Easing.inOut(Easing.sin) }),
-        ),
-        -1,
-        false,
-      ),
-    );
+    const rig = rigStateRef.current;
+    applyFrame(sampleThinkingFrame(rig), false);
+    if (!shouldAnimate || typeof requestAnimationFrame !== "function") return undefined;
+
+    let rafId = 0;
+    let lastTs: number | null = null;
+    const tick = (ts: number) => {
+      const dt = lastTs === null ? 0 : Math.max(0, (ts - lastTs) / 1000);
+      lastTs = ts;
+      if (dt > 0) advanceThinkingRig(rig, dt);
+      applyFrame(sampleThinkingFrame(rig), false);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
     return () => {
-      cancelAnimation(floatVal);
-      cancelAnimation(swayDeg);
-      cancelAnimation(haloVal);
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
     };
-  }, [floatVal, haloVal, happy, index, reduced, swayDeg]);
+  }, [activePhase, index, initialMove, reduced, resolved.role, shouldAnimate, still]);
 
-  useEffect(() => {
-    if (!happy || reduced) {
-      cancelAnimation(hopY);
-      cancelAnimation(hopScale);
-      hopY.value = 0;
-      hopScale.value = 1;
-      return undefined;
-    }
-    hopY.value = withSequence(
-      withTiming(-5, { duration: 144, easing: Easing.inOut(Easing.sin) }),
-      withTiming(0.5, { duration: 115, easing: Easing.inOut(Easing.sin) }),
-      withTiming(0, { duration: 101, easing: Easing.inOut(Easing.sin) }),
-    );
-    hopScale.value = withSequence(
-      withTiming(1.06, { duration: 144, easing: Easing.inOut(Easing.sin) }),
-      withTiming(0.99, { duration: 115, easing: Easing.inOut(Easing.sin) }),
-      withTiming(1, { duration: 101, easing: Easing.inOut(Easing.sin) }),
-    );
-    return () => {
-      cancelAnimation(hopY);
-      cancelAnimation(hopScale);
-    };
-  }, [happy, hopScale, hopY, reduced]);
+  const expanded = !still && !reduced;
+  const svgSize = expanded ? size * (152 / 104) : size;
+  const svgViewBox = expanded ? BOT_MOTION_VIEW_BOX : BOT_VIEW_BOX;
+  const svgStyle = expanded
+    ? {
+        position: "absolute" as const,
+        left: (orbSize - size) / 2 - size * (24 / 104),
+        top: (orbSize - size) / 2 - size * (43 / 104),
+      }
+    : undefined;
 
-  useEffect(() => {
-    if (reduced || happy) return undefined;
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    const pool = GAZE_POOLS[resolved.role === "coder" ? "coder" : resolved.role === "scout" ? "scout" : "lead"];
-    const track = (t: ReturnType<typeof setTimeout>) => {
-      timers.push(t);
-      return t;
-    };
-
-    const scheduleBlink = (delay: number) => {
-      track(
-        setTimeout(() => {
-          if (!mountedRef.current) return;
-          setBlinking(true);
-          track(
-            setTimeout(() => {
-              if (!mountedRef.current) return;
-              setBlinking(false);
-              if (Math.random() < 0.22) {
-                track(
-                  setTimeout(() => {
-                    if (!mountedRef.current) return;
-                    setBlinking(true);
-                    track(
-                      setTimeout(() => {
-                        if (!mountedRef.current) return;
-                        setBlinking(false);
-                        scheduleBlink(2900 + Math.random() * 2300);
-                      }, 115),
-                    );
-                  }, 135),
-                );
-              } else {
-                scheduleBlink(2500 + Math.random() * 2500);
-              }
-            }, 120),
-          );
-        }, delay),
-      );
-    };
-
-    const scheduleGaze = (delay: number) => {
-      track(
-        setTimeout(() => {
-          if (!mountedRef.current) return;
-          const next = pool[Math.floor(Math.random() * pool.length)] ?? [0, 0];
-          setGaze(next);
-          scheduleGaze(2300 + Math.random() * 2200);
-        }, delay),
-      );
-    };
-
-    scheduleBlink(1400 + index * 850 + Math.random() * 650);
-    scheduleGaze(1600 + index * 750 + Math.random() * 550);
-
-    return () => {
-      for (const t of timers) clearTimeout(t);
-    };
-  }, [happy, index, reduced, resolved.role]);
-
-  const orbAnim = useAnimatedStyle(() => ({
-    transform: [{ translateY: hopY.value }, { scale: hopScale.value }],
-  }));
-
-  const floatAnim = useAnimatedStyle(() => ({
-    transform: [{ translateY: -2 * floatVal.value }, { rotate: `${swayDeg.value.toFixed(2)}deg` }],
-  }));
-
-  const haloAnim = useAnimatedStyle(() => ({
-    opacity: 0.88 - haloVal.value * 0.42,
-    transform: [{ scale: 1 + haloVal.value * 0.11 }],
-  }));
-
-  const isBlinking = !reduced && !happy && blinking;
-  const activeGaze: readonly [number, number] = reduced || happy ? [0, 0] : gaze;
-  const eyeRy = isBlinking ? 0.6 : 6.6;
-  const eyeTransform = `translate(${activeGaze[0]} ${activeGaze[1]})`;
+  const accessibilityLabel = activePhase === "done" ? `${name}, done` : activePhase === "typing" ? `${name}, typing` : `${name}, thinking`;
 
   return (
-    <Animated.View
+    <View
       testID={testID}
       accessible
       accessibilityRole="image"
-      accessibilityLabel={happy ? `${name}, done` : `${name}, thinking`}
-      style={[styles.orb, { width: orbSize, height: orbSize }, orbAnim]}
+      accessibilityLabel={accessibilityLabel}
+      style={[styles.orb, { width: orbSize, height: orbSize }]}
     >
       {showAura ? (
         <>
-          <Animated.View pointerEvents="none" style={[styles.halo, haloAnim]}>
+          <View pointerEvents="none" style={styles.halo}>
             <Svg width={orbSize + 8} height={orbSize + 8} viewBox="0 0 100 100">
               <Defs>
                 <RadialGradient id={`${uid}-aura`} cx="50%" cy="50%" r="50%">
@@ -354,13 +303,21 @@ export function LivingHairBot({
               </Defs>
               <Circle cx={50} cy={50} r={50} fill={`url(#${uid}-aura)`} />
             </Svg>
-          </Animated.View>
+          </View>
           <View pointerEvents="none" style={[styles.ring, { borderColor: palette.ring, borderRadius: orbSize / 2 }]} />
         </>
       ) : null}
-      <Animated.View style={[styles.botWrap, floatAnim]}>
-        <Svg width={size} height={size} viewBox={BOT_VIEW_BOX}>
+      <View pointerEvents="none" style={svgStyle}>
+        <Svg width={svgSize} height={svgSize} viewBox={svgViewBox}>
           <Defs>
+            <ClipPath id={`${uid}-floor`}>
+              <Rect
+                x={BOT_FLOOR_CLIP_RECT.x}
+                y={BOT_FLOOR_CLIP_RECT.y}
+                width={BOT_FLOOR_CLIP_RECT.width}
+                height={BOT_FLOOR_CLIP_RECT.height}
+              />
+            </ClipPath>
             <RadialGradient
               id={`${uid}-body`}
               cx={BOT_BODY_GRADIENT_GEOMETRY.cx}
@@ -379,29 +336,60 @@ export function LivingHairBot({
               <Stop offset="1" stopColor={hairBot} />
             </LinearGradient>
           </Defs>
-          <Path d={resolved.hairstyle.path} fill={`url(#${uid}-hair)`} />
-          <Circle r={BOT_BODY_RADIUS} fill={`url(#${uid}-body)`} />
-          {happy ? (
-            <Path
-              testID={testID ? `${testID}-happy-eyes` : "living-hair-bot-happy-eyes"}
-              d="M-17.5 1L-11.5 -6L-5.5 1M5.5 1L11.5 -6L17.5 1"
-              stroke={BOT_FACE_INK}
-              strokeWidth={4.2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              fill="none"
-            />
-          ) : (
-            <G transform={eyeTransform}>
-              <Ellipse cx={-11.5} cy={-2} rx={5.2} ry={eyeRy} fill={BOT_FACE_INK} />
-              {!isBlinking ? <Ellipse cx={-13.2} cy={-4.6} rx={1.86} ry={1.86} fill={BOT_FACE_SPARK} /> : null}
-              <Ellipse cx={11.5} cy={-2} rx={5.2} ry={eyeRy} fill={BOT_FACE_INK} />
-              {!isBlinking ? <Ellipse cx={9.8} cy={-4.6} rx={1.86} ry={1.86} fill={BOT_FACE_SPARK} /> : null}
+          <G clipPath={clipFloor ? `url(#${uid}-floor)` : undefined}>
+            <G
+              ref={dot2Ref}
+              transform={formatMatrixSvg(dotMatrix(initialFrame.dot2))}
+              opacity={initialFrame.dot2.visible ? (staticDots ? 0.78 : 1) : 0}
+            >
+              <Circle r={BOT_DOT_RADIUS} fill={`url(#${uid}-body)`} />
             </G>
-          )}
+            <G ref={dot3Ref} transform={formatMatrixSvg(dotMatrix(initialFrame.dot3))} opacity={initialFrame.dot3.visible ? 1 : 0}>
+              <Circle r={BOT_DOT_RADIUS} fill={`url(#${uid}-body)`} />
+            </G>
+            <G ref={rigGroupRef} transform={formatMatrixSvg(rigMatrix(initialFrame))} opacity={staticDots ? 0.55 : 1}>
+              <G ref={hairRef} transform={formatMatrixSvg(hairMatrix(initialFrame))} opacity={initialFrame.hairOpacity}>
+                {isBuns ? (
+                  <>
+                    <G ref={bun1Ref} transform={formatMatrixSvg(translateMatrix(initialFrame.bun1X, initialFrame.bun1Y))}>
+                      <Path d={SPACE_BUN_LEFT_PATH} fill={`url(#${uid}-hair)`} />
+                    </G>
+                    <G ref={bun2Ref} transform={formatMatrixSvg(translateMatrix(initialFrame.bun2X, initialFrame.bun2Y))}>
+                      <Path d={SPACE_BUN_RIGHT_PATH} fill={`url(#${uid}-hair)`} />
+                    </G>
+                  </>
+                ) : (
+                  <Path d={resolved.hairstyle.path} fill={`url(#${uid}-hair)`} />
+                )}
+              </G>
+              <Circle r={BOT_BODY_RADIUS} fill={`url(#${uid}-body)`} />
+              <G ref={leftEyeRef} transform={formatMatrixSvg(eyeMatrix(initialFrame.leftEye))} opacity={initialFrame.leftEye.opacity}>
+                <Ellipse rx={5.2} ry={6.6} fill={BOT_FACE_INK} />
+                <Circle cx={-1.7} cy={-2.6} r={1.86} fill={BOT_FACE_SPARK} />
+              </G>
+              <G ref={rightEyeRef} transform={formatMatrixSvg(eyeMatrix(initialFrame.rightEye))} opacity={initialFrame.rightEye.opacity}>
+                <Ellipse rx={5.2} ry={6.6} fill={BOT_FACE_INK} />
+                <Circle cx={-1.7} cy={-2.6} r={1.86} fill={BOT_FACE_SPARK} />
+              </G>
+              <G
+                ref={happyRef}
+                transform={formatMatrixSvg(translateMatrix(initialFrame.happyTx, initialFrame.happyTy))}
+                opacity={initialFrame.happyOpacity}
+              >
+                <Path
+                  testID={activePhase === "done" ? (testID ? `${testID}-happy-eyes` : "living-hair-bot-happy-eyes") : undefined}
+                  d={BOT_HAPPY_EYES_PATH}
+                  stroke={BOT_FACE_INK}
+                  strokeWidth={3.6}
+                  strokeLinecap="round"
+                  fill="none"
+                />
+              </G>
+            </G>
+          </G>
         </Svg>
-      </Animated.View>
-    </Animated.View>
+      </View>
+    </View>
   );
 }
 
@@ -409,6 +397,7 @@ const styles = StyleSheet.create({
   orb: {
     alignItems: "center",
     justifyContent: "center",
+    overflow: "visible",
   },
   halo: {
     position: "absolute",
@@ -426,9 +415,5 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     borderWidth: 1,
-  },
-  botWrap: {
-    alignItems: "center",
-    justifyContent: "center",
   },
 });

@@ -1,4 +1,4 @@
-import type { Live, LiveActivityGroup, LiveStep } from "@/api/types.ts";
+import type { Live, LiveActivityGroup, LiveStep, LiveTypingState } from "@/api/types.ts";
 import { LIVE_STEP_KIND } from "@/api/wire.ts";
 import { phaseWord } from "./agentSurfaces.ts";
 import type { LiveAgentLabel } from "./liveAgents.ts";
@@ -7,12 +7,14 @@ import type { LiveAgentLabel } from "./liveAgents.ts";
 export interface AttributedLive {
   live: Live;
   agent: LiveAgentLabel | null;
+  typingState?: LiveTypingState | null;
 }
 
 /** A live turn known to be a named Agent's. */
 export interface WorkingTurn {
   live: Live;
   agent: LiveAgentLabel;
+  typingState?: LiveTypingState | null;
 }
 
 /** How many circles the grouped typing bubble stacks before it shows `+N`. */
@@ -36,7 +38,7 @@ export function splitLiveTurns(turns: readonly AttributedLive[]): { streaming: A
   const streaming: AttributedLive[] = [];
   const working: WorkingTurn[] = [];
   for (const turn of turns) {
-    if (turn.agent) working.push({ live: turn.live, agent: turn.agent });
+    if (turn.agent) working.push({ live: turn.live, agent: turn.agent, typingState: turn.typingState ?? null });
     else streaming.push(turn);
   }
   return { streaming, working };

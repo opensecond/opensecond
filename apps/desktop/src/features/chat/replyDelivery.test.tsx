@@ -50,8 +50,9 @@ describe("Calm Hair Bot waiting row & Thinking sheet (Desktop)", () => {
       vi.advanceTimersByTime(160);
     });
     expect(screen.getByTestId("waiting-char-trigger")).toBeInTheDocument();
-    expect(screen.getByTestId("waiting-pill-trigger")).toBeInTheDocument();
-    expect(screen.getByTestId("waiting-shimmer-pill")).toHaveTextContent("");
+    expect(screen.queryByTestId("waiting-pill-trigger")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("waiting-shimmer-pill")).not.toBeInTheDocument();
+    expect(screen.getByTestId("waiting-bot-maya")).toHaveAttribute("data-phase", "typing");
     expect(screen.getByTestId("waiting-bot-maya").querySelector("svg")).toHaveAttribute("viewBox", "-52 -61 104 104");
     expect(screen.queryByTestId("working-group-hint")).not.toBeInTheDocument();
     expect(screen.queryByTestId("working-group-long-cue")).not.toBeInTheDocument();
@@ -59,8 +60,8 @@ describe("Calm Hair Bot waiting row & Thinking sheet (Desktop)", () => {
     expect(screen.queryByTestId("working-group-drawer")).not.toBeInTheDocument();
     expect(screen.getByTestId("working-group")).not.toHaveTextContent("fact_set.json");
 
-    // Tap shimmer pill opens Thinking sheet with strictly plain server thinkingSteps.
-    fireEvent.click(screen.getByTestId("waiting-pill-trigger"));
+    // Tap waiting character opens Thinking sheet with strictly plain server thinkingSteps.
+    fireEvent.click(screen.getByTestId("waiting-char-trigger"));
     const sheet = within(screen.getByTestId("thinking-sheet"));
     expect(sheet.getByRole("heading", { name: "Thinking" })).toBeInTheDocument();
     expect(sheet.getByText("Shortlisted venues")).toBeInTheDocument();
@@ -79,11 +80,93 @@ describe("Calm Hair Bot waiting row & Thinking sheet (Desktop)", () => {
         <WorkingGroupRow turns={[]} handedOffId={42} />
       </ThemeProvider>,
     );
+    expect(screen.getByTestId("waiting-bot-maya")).toHaveAttribute("data-phase", "done");
     expect(screen.getByTestId("waiting-bot-maya").querySelector("path[data-part='eyes-happy']")).not.toBeNull();
     act(() => {
-      vi.advanceTimersByTime(560);
+      vi.advanceTimersByTime(700);
     });
     expect(screen.queryByTestId("working-group")).not.toBeInTheDocument();
+  });
+
+  it("switches between thinking and J-swap typing dots, respects Reduce Motion, and pauses off screen", () => {
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 7);
+    const cafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+
+    let ioCallback: ((entries: IntersectionObserverEntry[]) => void) | null = null;
+    const origIo = globalThis.IntersectionObserver;
+    class MockIntersectionObserver {
+      constructor(cb: (entries: IntersectionObserverEntry[]) => void) {
+        ioCallback = cb;
+      }
+      observe() {}
+      disconnect() {}
+    }
+    globalThis.IntersectionObserver = MockIntersectionObserver as unknown as typeof IntersectionObserver;
+
+    try {
+      const thinkingTurn = [
+        {
+          agent: maya,
+          typingState: "thinking" as const,
+          live: { turn: 1, doing: "Thinking", text: "" },
+        },
+      ];
+      const { rerender, unmount } = render(
+        <ThemeProvider initialReducedMotion={false}>
+          <WorkingGroupRow turns={thinkingTurn} />
+        </ThemeProvider>,
+      );
+
+      expect(screen.getByTestId("waiting-bot-maya")).toHaveAttribute("data-phase", "thinking");
+      expect(rafSpy).toHaveBeenCalled();
+
+      // Leaving viewport pauses animation.
+      act(() => {
+        ioCallback?.([{ isIntersecting: false } as IntersectionObserverEntry]);
+      });
+      expect(screen.getByTestId("waiting-bot-maya")).toHaveAttribute("data-paused", "true");
+      expect(cafSpy).toHaveBeenCalled();
+
+      // Returning to viewport resumes animation; composing triggers J-swap typing dots.
+      act(() => {
+        ioCallback?.([{ isIntersecting: true } as IntersectionObserverEntry]);
+      });
+      expect(screen.getByTestId("waiting-bot-maya")).not.toHaveAttribute("data-paused");
+
+      rerender(
+        <ThemeProvider initialReducedMotion={false}>
+          <WorkingGroupRow turns={[{ ...thinkingTurn[0]!, typingState: "composing" }]} />
+        </ThemeProvider>,
+      );
+      expect(screen.getByTestId("waiting-bot-maya")).toHaveAttribute("data-phase", "typing");
+
+      // Document visibility hidden also pauses animation.
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(screen.getByTestId("waiting-bot-maya")).toHaveAttribute("data-paused", "true");
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+
+      // Reduce Motion renders still simple 3 plain dots with zero RAF loops.
+      unmount();
+      rafSpy.mockClear();
+      const reducedView = render(
+        <ThemeProvider initialReducedMotion={true}>
+          <WorkingGroupRow turns={[{ ...thinkingTurn[0]!, typingState: "composing" }]} />
+        </ThemeProvider>,
+      );
+      const reducedBot = screen.getByTestId("waiting-bot-maya");
+      expect(reducedBot).toHaveAttribute("data-reduced-motion", "true");
+      expect(reducedBot).toHaveAttribute("data-paused", "true");
+      expect(reducedBot.querySelectorAll("circle[data-part='typing-dot']")).toHaveLength(2);
+      expect(rafSpy).not.toHaveBeenCalled();
+      reducedView.unmount();
+    } finally {
+      globalThis.IntersectionObserver = origIo;
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+    }
   });
 
   it("renders Stopped (with Show partial draft toggle when >40 chars) and Error/Timeout with Retry", () => {

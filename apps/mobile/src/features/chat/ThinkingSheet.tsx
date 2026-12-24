@@ -161,7 +161,7 @@ export function ThinkingSheet({ visible, onClose, turns }: ThinkingSheetProps) {
                 const palette = hairBotPalette(member.role, scheme);
                 return (
                   <View key={member.key} style={[styles.avatarTile, { backgroundColor: palette.badgeBg, borderColor: palette.badgeLine }]}>
-                    <LivingHairBot role={member.role} name={member.name} size={29} orbSize={29} showAura={false} />
+                    <LivingHairBot role={member.role} name={member.name} size={29} orbSize={29} showAura={false} still />
                   </View>
                 );
               })}

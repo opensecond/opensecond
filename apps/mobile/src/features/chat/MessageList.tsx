@@ -21,12 +21,13 @@ import type {
   LiveActivityGroup,
   LiveStep,
   LiveSubagent,
+  LiveTypingState,
   RoomRow,
   TaskStatus,
   ThinkingStep,
 } from "@/api";
 import { inBackground } from "@/log";
-import type { TurnOutcome } from "@/state/live";
+import { OWN_LIVE_KEY, liveAgentKey, type TurnOutcome } from "@/state/live";
 import type { Pending } from "@/state/talk";
 import { MOTION, makeUpwardSettle, useTheme } from "@/theme";
 import { ActionSheet, Button, Icon, Loading, Text, type MentionMeta, type SheetAction } from "@/ui";
@@ -93,6 +94,7 @@ const NO_STEPS: readonly LiveStep[] = [];
 const NO_GROUPS: readonly LiveActivityGroup[] = [];
 const NO_SUBAGENTS: readonly LiveSubagent[] = [];
 const NO_THINKING_STEPS: readonly ThinkingStep[] = [];
+const NO_TYPING_STATES: Readonly<Record<string, LiveTypingState>> = {};
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface MessageListProps {
@@ -128,6 +130,10 @@ export interface MessageListProps {
   turnId?: number | null;
   /** Id of the message that was just morphed atomically from the live stream. */
   handedOffId?: number | null;
+  /** Latest server typing state keyed by live agent id (`"thinking"`, `"tooling"`, `"composing"`). */
+  typingStates?: Readonly<Record<string, LiveTypingState>>;
+  /** True when the chat screen is currently focused (pauses off-screen animations when false). */
+  screenFocused?: boolean;
   /** The Agent whose turn the live row above shows: its emblem and name lead the phase word. */
   agent?: { id: string; name: string } | null;
   /** Other Agents' live turns running beside the Channel's own, each shown as its own row under it. */
@@ -209,6 +215,8 @@ export function MessageList(props: MessageListProps) {
     startedAt = null,
     turnId = null,
     handedOffId = null,
+    typingStates = NO_TYPING_STATES,
+    screenFocused = true,
     agent = null,
     lanes = NO_LANES,
     laneAgent,
@@ -401,9 +409,10 @@ export function MessageList(props: MessageListProps) {
   const liveSplit = useMemo(() => {
     const turns: WorkingTurn[] = [];
     if (working || hasStreamText || lanes.length === 0) {
+      const ownAgent = agent ?? { id: MAIN_AGENT_ID, name: noticer };
       turns.push({
         key: `own-${turnId ?? 0}`,
-        agent: agent ?? { id: MAIN_AGENT_ID, name: noticer },
+        agent: ownAgent,
         doing,
         doingSeq,
         steps: steps ?? NO_STEPS,
@@ -415,6 +424,7 @@ export function MessageList(props: MessageListProps) {
         startedAt,
         turnId,
         text: liveText,
+        typingState: typingStates[ownAgent.id] ?? typingStates[OWN_LIVE_KEY] ?? null,
       });
     }
     for (const lane of lanes) {
@@ -431,6 +441,7 @@ export function MessageList(props: MessageListProps) {
         startedAt: lane.startedAt ?? null,
         turnId: lane.turn ?? null,
         text: lane.text,
+        typingState: typingStates[liveAgentKey(lane)] ?? null,
       });
     }
     return splitLiveTurns(turns);
@@ -452,6 +463,7 @@ export function MessageList(props: MessageListProps) {
     thinkingHeading,
     startedAt,
     liveText,
+    typingStates,
   ]);
   const active = working || hasStreamText || lanes.length > 0 || (pending && !delivered && pending.note === null && !pending.failed);
   const [settlingHold, setSettlingHold] = useState(false);
@@ -627,7 +639,7 @@ export function MessageList(props: MessageListProps) {
     ({ item }: { item: MessageListItem }) => {
       switch (item.kind) {
         case "working":
-          return <LiveTurns turns={liveSplit} handedOffId={handedOffId} onLink={onLink} />;
+          return <LiveTurns turns={liveSplit} handedOffId={handedOffId} paused={!screenFocused || away} onLink={onLink} />;
         case "outcome":
           return propsLastOutcome ? (
             <TurnOutcomeRow outcome={propsLastOutcome} onRetry={propsOnRetryOutcome} onDismiss={propsOnDismissOutcome} />
@@ -690,6 +702,8 @@ export function MessageList(props: MessageListProps) {
     [
       liveSplit,
       handedOffId,
+      screenFocused,
+      away,
       onLink,
       propsLastOutcome,
       propsOnRetryOutcome,
@@ -776,8 +790,8 @@ export function MessageList(props: MessageListProps) {
     : [];
 
   const listExtra = useMemo(
-    () => ({ pinnedIds, highlightedId, quickId, liveSplit, handedOffId }),
-    [pinnedIds, highlightedId, quickId, liveSplit, handedOffId],
+    () => ({ pinnedIds, highlightedId, quickId, liveSplit, handedOffId, screenFocused, away }),
+    [pinnedIds, highlightedId, quickId, liveSplit, handedOffId, screenFocused, away],
   );
   const minIndexForVisible = visibleContentAnchor(holdingPosition, ephemeralHeadCount, opening ? 0 : items.length).minIndexForVisible;
   const nativeMaintainVisibleContentPosition = useMemo(() => ({ minIndexForVisible }), [minIndexForVisible]);
