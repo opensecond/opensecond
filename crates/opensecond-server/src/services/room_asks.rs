@@ -149,6 +149,7 @@ mod tests {
             starred: None,
             agents: None,
             external_connections: None,
+            group_brief: None,
         }
     }
 

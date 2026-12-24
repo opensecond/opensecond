@@ -1070,6 +1070,7 @@ impl StateService {
             starred: None,
             agents: None,
             external_connections: None,
+            group_brief: room.group_brief.clone(),
         }
     }
 
@@ -1088,18 +1089,20 @@ impl StateService {
     > {
         let scopes = &self.sections.scopes;
         let row_ids: Vec<RoomId> = rows.iter().map(|row| RoomId::new(row.id.get())).collect();
-        let (metas_res, rosters_res, external_res, stars_res, snapshot_agents_res) = tokio::join!(
+        let (metas_res, rosters_res, external_res, stars_res, snapshot_agents_res, space_names_res) = tokio::join!(
             scopes.store().metas_of(&row_ids),
             scopes.store().rosters_of(&row_ids),
             scopes.store().external(),
             scopes.store().stars(STAR_USER),
             scopes.agents_and_names(),
+            scopes.space_names(),
         );
         let mut metas = metas_res?;
         let mut stored = rosters_res?;
         let external_all = external_res?;
         let stars = stars_res?;
         let (agents, names, dm_agents) = snapshot_agents_res?;
+        let space_names = space_names_res?;
         // Resolve any parent rooms needed for bounded rows not already in `row_ids`.
         let mut missing_parents: Vec<RoomId> = metas
             .values()
@@ -1131,7 +1134,12 @@ impl StateService {
             row.visibility = Some(meta.visibility.as_str().to_owned());
             row.kind = Some(meta.lifetime.as_str().to_owned());
             row.starred = Some(starred_set.contains(&id));
-            row.agents = Some(scope_agents(&snapshot.roster(id), &names, &snapshot.agents));
+            row.agents = Some(scope_agents(
+                &snapshot.roster(id),
+                &names,
+                &snapshot.agents,
+                &space_names,
+            ));
             let external: Vec<_> = snapshot.external_of(id).map(external_to_api).collect();
             row.external_connections = (!external.is_empty()).then_some(external);
         }
@@ -1233,16 +1241,30 @@ fn sort_rooms(rows: &mut [RoomRow]) {
 /// Whose stars the state shows: the owner's (one person per server for now).
 pub(crate) const STAR_USER: &str = opensecond_core::scope::OWNER_USER;
 
+pub(crate) fn participation_mode_to_api(
+    mode: opensecond_core::scope::ParticipationMode,
+) -> api::scopes::ParticipationMode {
+    match mode {
+        opensecond_core::scope::ParticipationMode::Lead => api::scopes::ParticipationMode::Lead,
+        opensecond_core::scope::ParticipationMode::Smart => api::scopes::ParticipationMode::Smart,
+        opensecond_core::scope::ParticipationMode::MentionOnly => {
+            api::scopes::ParticipationMode::MentionOnly
+        }
+    }
+}
+
 /// A roster on the wire.
 pub(crate) fn scope_agents(
     roster: &[opensecond_core::scope::RosterEntry],
     names: &BTreeMap<opensecond_core::agents::AgentId, String>,
     agents: &BTreeMap<opensecond_core::agents::AgentId, opensecond_core::agents::Agent>,
+    space_names: &BTreeMap<opensecond_core::SpaceId, String>,
 ) -> Vec<api::scopes::ScopeAgent> {
     roster
         .iter()
         .map(|entry| {
             let record = agents.get(&entry.agent);
+            let pm = opensecond_core::scope::ParticipationMode::from_agent_mode(entry.mode);
             api::scopes::ScopeAgent {
                 agent: entry.agent.as_str().to_owned(),
                 name: names.get(&entry.agent).cloned(),
@@ -1253,6 +1275,11 @@ pub(crate) fn scope_agents(
                 principal_kind: record.map(|a| {
                     crate::services::agents::wire::principal_kind_to_api(a.principal_kind)
                 }),
+                participation_mode: Some(participation_mode_to_api(pm)),
+                share_past_messages: Some(entry.share_past_messages),
+                is_guest: Some(entry.role.is_guest()),
+                home_space_name: record.and_then(|a| space_names.get(&a.home_space).cloned()),
+                joined_at: Some(timestamp_to_api(entry.added_at)),
             }
         })
         .collect()
@@ -1306,6 +1333,7 @@ mod tests {
             starred: None,
             agents: None,
             external_connections: None,
+            group_brief: None,
         }
     }
 

@@ -265,6 +265,8 @@ impl AgentStore {
                 .to_owned()),
             added_by: Set(Some("owner".to_owned())),
             added_at: Set(millis(now)),
+            share_past_messages: Set(true),
+            history_cutoff_message_id: Set(None),
         }
         .insert(&txn)
         .await?;
@@ -330,6 +332,8 @@ impl AgentStore {
                 .to_owned()),
             added_by: Set(Some("owner".to_owned())),
             added_at: Set(millis(now)),
+            share_past_messages: Set(true),
+            history_cutoff_message_id: Set(None),
         }
         .insert(&txn)
         .await?;

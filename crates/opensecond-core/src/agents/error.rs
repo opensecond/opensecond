@@ -20,6 +20,9 @@ pub enum AgentError {
         /// Its longest.
         max: usize,
     },
+    /// A field contains control characters.
+    #[error("{0} must not contain control characters")]
+    ControlChar(&'static str),
     /// A spending cap's currency that is not a currency code.
     #[error("{0:?} is not a currency code: three capital letters, such as EUR")]
     Currency(String),

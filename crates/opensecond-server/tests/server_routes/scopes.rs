@@ -2151,3 +2151,776 @@ pub(crate) async fn patch_room_updates_channel_enforces_guards_space_isolation_a
     assert_eq!(t_arch_ev.room.get(), task_thread.id.get());
     assert_eq!(t_arch_ev.kind, RoomsChangeKind::Archived);
 }
+
+#[tokio::test]
+pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() {
+    use opensecond_api::chat::{GroupEventKind, MessageBlock};
+    use opensecond_api::live::RoomStreamEvent;
+    use opensecond_api::rooms::RoomUpdateResponse;
+    use opensecond_api::scopes::{
+        GroupInfoResponse, GroupMemberMutationResponse, MentionCandidatesResponse,
+        ParticipationMode,
+    };
+
+    let app = TestApp::new().await;
+    // 401 without session across all 5 W13 group endpoints.
+    for call in [
+        Call::get("/api/rooms/1/info"),
+        Call::post("/api/rooms/1/members").json(&json!({ "agentId": "sam" })),
+        Call::patch("/api/rooms/1/members/sam").json(&json!({ "participationMode": "lead" })),
+        Call::delete("/api/rooms/1/members/sam"),
+        Call::get("/api/rooms/1/mention-candidates"),
+    ] {
+        assert_eq!(app.call(call).await.status, 401);
+    }
+
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+
+    // 404 on missing room across all 5 endpoints.
+    for call in [
+        Call::get("/api/rooms/99999/info").token(&session),
+        Call::post("/api/rooms/99999/members")
+            .token(&session)
+            .json(&json!({ "agentId": "sam" })),
+        Call::patch("/api/rooms/99999/members/sam")
+            .token(&session)
+            .json(&json!({ "participationMode": "lead" })),
+        Call::delete("/api/rooms/99999/members/sam").token(&session),
+        Call::get("/api/rooms/99999/mention-candidates").token(&session),
+    ] {
+        assert_eq!(app.call(call).await.status, 404);
+    }
+
+    let product = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Product".to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let design = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Design".to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let sam = make_space_agent(
+        &db,
+        "sam",
+        "Sam",
+        product.id,
+        AgentPrincipalKind::InternalSpecialist,
+        now,
+    )
+    .await;
+    let _theo = make_space_agent(
+        &db,
+        "theo",
+        "Theo",
+        design.id,
+        AgentPrincipalKind::InternalSpecialist,
+        now,
+    )
+    .await;
+    let _eli = make_space_agent(
+        &db,
+        "eli",
+        "Eli",
+        design.id,
+        AgentPrincipalKind::InternalSpecialist,
+        now,
+    )
+    .await;
+    let mut retired = make_space_agent(
+        &db,
+        "retired",
+        "Retired Bot",
+        product.id,
+        AgentPrincipalKind::InternalSpecialist,
+        now,
+    )
+    .await;
+    retired.enabled = false;
+    db.agents().update(&retired, now).await.unwrap();
+
+    let created: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "Product Launch",
+            "spaceId": product.id.get(),
+            "visibility": "private",
+            "agents": [{ "agent": "main", "mode": "active" }]
+        })))
+        .await
+        .read_as();
+    let group_id = RoomId::new(created.room.get());
+    let api_group = created.room;
+    let info_url = paths::room_info(api_group);
+    let members_url = paths::room_members(api_group);
+    let candidates_url = paths::room_mention_candidates(api_group);
+
+    // 400 validation checks: Direct DM, empty request, duplicate, disabled, already member, empty patch.
+    let dm_id = opensecond_api::ids::RoomId::new(sam.dm_room_id.unwrap().get());
+    assert_eq!(
+        app.call(
+            Call::post(&paths::room_members(dm_id))
+                .token(&session)
+                .json(&json!({ "agentId": "theo" }))
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        app.call(
+            Call::patch(&paths::room_member(dm_id, "sam"))
+                .token(&session)
+                .json(&json!({ "participationMode": "lead" }))
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        app.call(Call::delete(&paths::room_member(dm_id, "sam")).token(&session))
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        app.call(Call::post(&members_url).token(&session).json(&json!({})))
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        app.call(Call::post(&members_url).token(&session).json(&json!({
+            "members": [{ "agentId": "sam" }, { "agentId": "sam" }]
+        })))
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        app.call(
+            Call::post(&members_url)
+                .token(&session)
+                .json(&json!({ "agentId": "retired" }))
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        app.call(
+            Call::post(&members_url)
+                .token(&session)
+                .json(&json!({ "agentId": "main" }))
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        app.call(
+            Call::patch(&paths::room_member(api_group, "main"))
+                .token(&session)
+                .json(&json!({}))
+        )
+        .await
+        .status,
+        400
+    );
+    // 404 for unknown member on PATCH and DELETE.
+    assert_eq!(
+        app.call(
+            Call::patch(&paths::room_member(api_group, "sam"))
+                .token(&session)
+                .json(&json!({ "participationMode": "lead" }))
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        app.call(Call::delete(&paths::room_member(api_group, "sam")).token(&session))
+            .await
+            .status,
+        404
+    );
+
+    // Editable group brief propagates across PATCH, /info, /scope, /state, and single-agent context.
+    let updated: RoomUpdateResponse = app
+        .call(
+            Call::patch(&paths::room(api_group))
+                .token(&session)
+                .json(&json!({ "groupBrief": "Ship W13 cleanly" })),
+        )
+        .await
+        .read_as();
+    assert_eq!(updated.group_brief.as_deref(), Some("Ship W13 cleanly"));
+
+    let initial_info: GroupInfoResponse = app
+        .call(Call::get(&info_url).token(&session))
+        .await
+        .read_as();
+    assert_eq!(initial_info.space_id, product.id.get());
+    assert_eq!(initial_info.space_name, "Product");
+    assert_eq!(
+        initial_info.group_brief.as_deref(),
+        Some("Ship W13 cleanly")
+    );
+    assert_eq!(initial_info.agent_count, 1);
+    assert_eq!(initial_info.guest_count, 0);
+    assert_eq!(initial_info.member_count, 2);
+
+    let scope_view: ScopeView = app
+        .call(Call::get(&scope_path(group_id.get())).token(&session))
+        .await
+        .read_as();
+    assert_eq!(scope_view.space_name.as_deref(), Some("Product"));
+    assert_eq!(scope_view.group_brief.as_deref(), Some("Ship W13 cleanly"));
+
+    let state: State = app
+        .call(Call::get("/api/state").token(&session))
+        .await
+        .read_as();
+    let row = state
+        .rooms
+        .iter()
+        .find(|r| r.id.get() == group_id.get())
+        .unwrap();
+    assert_eq!(row.group_brief.as_deref(), Some("Ship W13 cleanly"));
+
+    let single_ctx = app
+        .state
+        .agent_turns()
+        .channel_context(group_id, &AgentId::MAIN, "Product Launch")
+        .await
+        .unwrap()
+        .expect("group brief produces channel context even for a single agent");
+    assert!(
+        single_ctx.contains("Group brief: Ship W13 cleanly"),
+        "{single_ctx}"
+    );
+
+    // Subscribe to live SSE v2 stream to confirm pills push live.
+    let (_snap, mut rx) = app.state.live().subscribe_v2(group_id);
+
+    // Add same-Space teammate Sam -> defaults to smart + sharePastMessages: true.
+    let added_sam: GroupMemberMutationResponse = app
+        .call(
+            Call::post(&members_url)
+                .token(&session)
+                .json(&json!({ "agentId": "sam" })),
+        )
+        .await
+        .read_as();
+    let sam_member = added_sam
+        .group
+        .members
+        .iter()
+        .find(|m| m.agent_id.as_str() == "sam")
+        .unwrap();
+    assert_eq!(sam_member.participation_mode, ParticipationMode::Smart);
+    assert!(sam_member.share_past_messages);
+    assert!(!sam_member.is_guest);
+    assert_eq!(sam_member.home_space_name, "Product");
+    assert_eq!(added_sam.events.len(), 1);
+    assert!(added_sam.events[0].event);
+    assert!(matches!(
+        added_sam.events[0].blocks.first(),
+        Some(MessageBlock::GroupEvent(ev)) if ev.kind == GroupEventKind::MemberAdded && !ev.is_guest
+    ));
+    let streamed = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("SSE pill for sam")
+        .expect("broadcast open");
+    assert!(matches!(
+        streamed.event,
+        RoomStreamEvent::Message(ref m) if m.message.blocks.iter().any(|b| matches!(b, MessageBlock::GroupEvent(_)))
+    ));
+
+    // Add cross-Space Guest Theo -> defaults to smart + sharePastMessages: false + isGuest: true.
+    let added_theo: GroupMemberMutationResponse = app
+        .call(
+            Call::post(&members_url)
+                .token(&session)
+                .json(&json!({ "agentId": "theo" })),
+        )
+        .await
+        .read_as();
+    let theo_member = added_theo
+        .group
+        .members
+        .iter()
+        .find(|m| m.agent_id.as_str() == "theo")
+        .unwrap();
+    assert_eq!(theo_member.participation_mode, ParticipationMode::Smart);
+    assert!(!theo_member.share_past_messages);
+    assert!(theo_member.is_guest);
+    assert_eq!(theo_member.scope_role, "channel_guest");
+    assert_eq!(theo_member.home_space_name, "Design");
+    assert_eq!(added_theo.group.guest_count, 1);
+    assert_eq!(added_theo.group.member_count, 4);
+    assert!(added_theo.events[0].text.contains("Guest"));
+
+    // Multi-agent context injects group brief for participating members.
+    let multi_ctx = app
+        .state
+        .agent_turns()
+        .channel_context(group_id, &sam.id, "Product Launch")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        multi_ctx.contains("Group brief: Ship W13 cleanly"),
+        "{multi_ctx}"
+    );
+
+    // Update Sam's participation mode & history sharing -> emits both pills.
+    let updated_sam: GroupMemberMutationResponse = app
+        .call(
+            Call::patch(&paths::room_member(api_group, "sam"))
+                .token(&session)
+                .json(&json!({
+                    "participationMode": "mention_only",
+                    "sharePastMessages": false
+                })),
+        )
+        .await
+        .read_as();
+    assert_eq!(updated_sam.events.len(), 2);
+    assert!(matches!(
+        updated_sam.events[0].blocks.first(),
+        Some(MessageBlock::GroupEvent(ev)) if ev.kind == GroupEventKind::ParticipationModeChanged
+    ));
+    assert!(matches!(
+        updated_sam.events[1].blocks.first(),
+        Some(MessageBlock::GroupEvent(ev)) if ev.kind == GroupEventKind::HistorySharingChanged
+    ));
+
+    // Pills persist in GET /api/history and GET /api/state?room=<id>.
+    let history: opensecond_api::chat::ChatPage = app
+        .call(
+            Call::get("/api/history")
+                .token(&session)
+                .query(&format!("room={}", group_id.get())),
+        )
+        .await
+        .read_as();
+    let msgs = history.chat;
+    assert!(
+        msgs.iter().any(|m| {
+            m.event
+                && m.blocks
+                    .iter()
+                    .any(|b| matches!(b, MessageBlock::GroupEvent(ev) if ev.kind == GroupEventKind::ParticipationModeChanged))
+        }),
+        "expected persisted GroupEvent pill in history: {msgs:?}"
+    );
+    let room_state: State = app
+        .call(
+            Call::get("/api/state")
+                .token(&session)
+                .query(&format!("room={}", group_id.get())),
+        )
+        .await
+        .read_as();
+    assert!(room_state.chat.iter().any(|m| {
+        m.event
+            && m.blocks
+                .iter()
+                .any(|b| matches!(b, MessageBlock::GroupEvent(ev) if ev.kind == GroupEventKind::MemberAdded))
+    }));
+
+    // Mention candidates partition inGroup vs canAdd, exclude disabled agents, and filter with ?q=.
+    let candidates: MentionCandidatesResponse = app
+        .call(Call::get(&candidates_url).token(&session))
+        .await
+        .read_as();
+    let in_ids: Vec<&str> = candidates
+        .in_group
+        .iter()
+        .map(|c| c.agent_id.as_str())
+        .collect();
+    let can_ids: Vec<&str> = candidates
+        .can_add
+        .iter()
+        .map(|c| c.agent_id.as_str())
+        .collect();
+    assert!(in_ids.contains(&"main") && in_ids.contains(&"sam") && in_ids.contains(&"theo"));
+    assert!(can_ids.contains(&"eli"));
+    assert!(!can_ids.contains(&"retired") && !in_ids.contains(&"retired"));
+    let eli_cand = candidates
+        .can_add
+        .iter()
+        .find(|c| c.agent_id.as_str() == "eli")
+        .unwrap();
+    assert!(eli_cand.is_cross_space_guest);
+    assert!(!eli_cand.default_share_past_messages);
+    assert_eq!(eli_cand.home_space_name, "Design");
+
+    let filtered: MentionCandidatesResponse = app
+        .call(Call::get(&candidates_url).token(&session).query("q=eli"))
+        .await
+        .read_as();
+    assert_eq!(filtered.in_group, []);
+    assert_eq!(filtered.can_add.len(), 1);
+    assert_eq!(filtered.can_add[0].agent_id.as_str(), "eli");
+
+    // Remove Sam -> emits MemberRemoved pill and returns Sam to canAdd.
+    let removed: GroupMemberMutationResponse = app
+        .call(Call::delete(&paths::room_member(api_group, "sam")).token(&session))
+        .await
+        .read_as();
+    assert!(matches!(
+        removed.events[0].blocks.first(),
+        Some(MessageBlock::GroupEvent(ev)) if ev.kind == GroupEventKind::MemberRemoved
+    ));
+    assert!(
+        !removed
+            .group
+            .members
+            .iter()
+            .any(|m| m.agent_id.as_str() == "sam")
+    );
+
+    // Clear groupBrief via PATCH null.
+    let cleared: RoomUpdateResponse = app
+        .call(
+            Call::patch(&paths::room(api_group))
+                .token(&session)
+                .json(&json!({ "groupBrief": null })),
+        )
+        .await
+        .read_as();
+    assert_eq!(cleared.group_brief, None);
+}
+
+#[tokio::test]
+pub(crate) async fn w13_cross_space_guest_isolation_and_history_cutoff_e2e() {
+    use opensecond_api::scopes::GroupMemberMutationResponse;
+    use opensecond_core::message::NewMessage;
+    use opensecond_core::scope::MemoryPartition;
+    use opensecond_server::services::session_envelope::{Ledger, SessionEnvelope};
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+
+    let host_space = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Product".to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let design_space = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Design".to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let theo = make_space_agent(
+        &db,
+        "theo",
+        "Theo",
+        design_space.id,
+        AgentPrincipalKind::InternalSpecialist,
+        now,
+    )
+    .await;
+
+    let sibling: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "Host Secret Channel",
+            "spaceId": host_space.id.get(),
+            "visibility": "private",
+            "agents": [{ "agent": "main", "mode": "active" }]
+        })))
+        .await
+        .read_as();
+    let sibling_id = RoomId::new(sibling.room.get());
+
+    let group: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "Launch Room",
+            "spaceId": host_space.id.get(),
+            "visibility": "private",
+            "agents": [{ "agent": "main", "mode": "active" }]
+        })))
+        .await
+        .read_as();
+    let group_id = RoomId::new(group.room.get());
+
+    let pre_join = db
+        .messages()
+        .append(
+            NewMessage {
+                room: group_id,
+                author: Author::User,
+                text: "HOST_PREJOIN_SECRET".to_owned(),
+                reply_to: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+
+    // Add Theo as cross-Space Guest (defaults: channel_guest, sharePastMessages: false, cutoff = pre_join.id).
+    let added: GroupMemberMutationResponse = app
+        .call(
+            Call::post(&paths::room_members(group.room))
+                .token(&session)
+                .json(&json!({ "agentId": "theo" })),
+        )
+        .await
+        .read_as();
+    let theo_member = added
+        .group
+        .members
+        .iter()
+        .find(|m| m.agent_id.as_str() == "theo")
+        .unwrap();
+    assert!(theo_member.is_guest);
+    assert_eq!(theo_member.scope_role, "channel_guest");
+    assert!(!theo_member.share_past_messages);
+    assert_eq!(
+        theo_member
+            .history_cutoff_message_id
+            .map(opensecond_api::ids::MessageId::get),
+        Some(pre_join.id.get())
+    );
+
+    // 1. Hard memory isolation: NO host-Space partition, NO space memory allowed.
+    let partitions = app
+        .state
+        .nodes()
+        .memory_partitions(group_id, &theo.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        partitions,
+        vec![
+            MemoryPartition::Agent(theo.id.clone()),
+            MemoryPartition::Scope(group_id),
+        ]
+    );
+    assert!(
+        !app.state
+            .agent_turns()
+            .scopes()
+            .agent_space_memory_allowed(group_id, &theo.id)
+            .await
+            .unwrap()
+    );
+
+    // 2. Hard session envelope isolation: no rules, no profile, no threads, only assigned group.
+    let envelope = SessionEnvelope::new(
+        db.rooms(),
+        None,
+        None,
+        Some(app.state.nodes().clone()),
+        Ledger::default(),
+        std::sync::Arc::new(opensecond_core::ManualClock::new(now)),
+    );
+    let snap = envelope
+        .snapshot_for_agent(group_id, &theo.id, true)
+        .await
+        .unwrap();
+    assert!(snap.rules.is_none());
+    assert!(snap.profile.is_none());
+    assert!(snap.threads.is_empty());
+    assert_eq!(
+        snap.channels.keys().copied().collect::<Vec<_>>(),
+        vec![group_id.get()]
+    );
+    assert!(
+        !snap.context.contains("HOST_PREJOIN_SECRET"),
+        "guest envelope leaked pre-join secret: {}",
+        snap.context
+    );
+
+    // 3. Hard node_read isolation: sibling & Main refused, pre-join anchor refused, latest excludes secret.
+    assert!(
+        app.state
+            .nodes()
+            .node_read_for_agent(group_id, &theo.id, sibling_id, None, 20)
+            .await
+            .is_err()
+    );
+    assert!(
+        app.state
+            .nodes()
+            .node_read_for_agent(group_id, &theo.id, RoomId::MAIN, None, 20)
+            .await
+            .is_err()
+    );
+    assert!(
+        app.state
+            .nodes()
+            .node_read_for_agent(group_id, &theo.id, group_id, Some(pre_join.id), 20)
+            .await
+            .is_err()
+    );
+    let latest_read = app
+        .state
+        .nodes()
+        .node_read_for_agent(group_id, &theo.id, group_id, None, 20)
+        .await
+        .unwrap();
+    assert!(
+        latest_read
+            .page
+            .messages
+            .iter()
+            .all(|m| !m.text.contains("HOST_PREJOIN_SECRET"))
+    );
+
+    // 4. Turn routing enforces history cutoff & participation modes.
+    let post_join = db
+        .messages()
+        .append(
+            NewMessage {
+                room: group_id,
+                author: Author::User,
+                text: "@theo welcome aboard".to_owned(),
+                reply_to: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let routed = app
+        .state
+        .agent_turns()
+        .route(group_id, &post_join)
+        .await
+        .unwrap();
+    let theo_start = routed
+        .starts
+        .iter()
+        .find(|s| s.agent == theo.id)
+        .expect("theo should start on @mention");
+    assert!(
+        theo_start
+            .slice
+            .iter()
+            .all(|m| !m.text.contains("HOST_PREJOIN_SECRET"))
+    );
+    assert!(
+        theo_start
+            .slice
+            .iter()
+            .any(|m| m.text.contains("welcome aboard"))
+    );
+    // Finish Theo's active lane before routing subsequent messages.
+    let _ = app
+        .state
+        .agent_turns()
+        .finish(&theo_start.key, opensecond_agent_turn::TurnOutcome::Replied)
+        .await
+        .unwrap();
+
+    // Switch to mention_only -> non-mentioned message does NOT wake Theo.
+    app.call(
+        Call::patch(&paths::room_member(group.room, "theo"))
+            .token(&session)
+            .json(&json!({ "participationMode": "mention_only" })),
+    )
+    .await;
+    let quiet_msg = db
+        .messages()
+        .append(
+            NewMessage {
+                room: group_id,
+                author: Author::User,
+                text: "general update without mention".to_owned(),
+                reply_to: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let routed_quiet = app
+        .state
+        .agent_turns()
+        .route(group_id, &quiet_msg)
+        .await
+        .unwrap();
+    assert!(!routed_quiet.starts.iter().any(|s| s.agent == theo.id));
+
+    // Switch to lead + sharePastMessages: true -> wakes on plain message and sees prior history.
+    app.call(
+        Call::patch(&paths::room_member(group.room, "theo"))
+            .token(&session)
+            .json(&json!({ "participationMode": "lead", "sharePastMessages": true })),
+    )
+    .await;
+    let read_after_share = app
+        .state
+        .nodes()
+        .node_read_for_agent(group_id, &theo.id, group_id, Some(pre_join.id), 20)
+        .await
+        .unwrap();
+    assert!(
+        read_after_share
+            .page
+            .messages
+            .iter()
+            .any(|m| m.text.contains("HOST_PREJOIN_SECRET"))
+    );
+    let lead_msg = db
+        .messages()
+        .append(
+            NewMessage {
+                room: group_id,
+                author: Author::User,
+                text: "lead mode check".to_owned(),
+                reply_to: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let routed_lead = app
+        .state
+        .agent_turns()
+        .route(group_id, &lead_msg)
+        .await
+        .unwrap();
+    let lead_start = routed_lead
+        .starts
+        .iter()
+        .find(|s| s.agent == theo.id)
+        .expect("lead mode wakes Theo on plain user message");
+    assert!(
+        lead_start
+            .slice
+            .iter()
+            .any(|m| m.text.contains("HOST_PREJOIN_SECRET")),
+        "expected reset_cursor to expose prior history in next slice: {:?}",
+        lead_start.slice
+    );
+}

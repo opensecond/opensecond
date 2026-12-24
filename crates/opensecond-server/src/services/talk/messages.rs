@@ -397,7 +397,7 @@ impl TalkService {
         {
             tracing::warn!(%error, "an answer's suggested replies could not be read");
         }
-        if message.author == Author::Assistant
+        if matches!(message.author, Author::Assistant | Author::Event)
             && let Err(error) =
                 crate::services::message_blocks::fill(&self.inner.blocks, &mut lines).await
         {

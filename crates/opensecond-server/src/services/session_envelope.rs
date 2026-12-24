@@ -659,6 +659,25 @@ impl SessionEnvelope {
     ///
     /// [`DbError`] when the rooms, the rules or the cards could not be read.
     pub async fn snapshot(&self, room: RoomId, handover: bool) -> Result<Snapshot, DbError> {
+        self.snapshot_for_agent(room, &AgentId::MAIN, handover)
+            .await
+    }
+
+    /// The state a session of `actor` in `room` is shown now; with `handover`, its context holds
+    /// the recent messages visible to `actor` too.
+    ///
+    /// Cross-Space Guests receive strictly their assigned channel, zero host-Space rules,
+    /// profile, threads, or sibling channels.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when the rooms, the rules or the cards could not be read.
+    pub async fn snapshot_for_agent(
+        &self,
+        room: RoomId,
+        actor: &AgentId,
+        handover: bool,
+    ) -> Result<Snapshot, DbError> {
         let rooms = self.rooms.list().await?;
         let here = rooms.iter().find(|known| known.id == room);
         let name = here.map_or_else(|| format!("Room {room}"), |known| known.name.clone());
@@ -674,15 +693,40 @@ impl SessionEnvelope {
             .filter(|known| known.task.is_some() && !known.is_archived())
             .map(|known| (known.id.get(), known.name.clone()))
             .collect();
-        let rules = self.snapshot_rules(room).await;
-        // Build one audience snapshot and reuse it for channel visibility, memory partitions,
-        // and card containment below.
+        // Build one audience snapshot and reuse it for guest isolation, channel visibility,
+        // memory partitions, and card containment below.
         let audience = match &self.nodes {
             Some(nodes) => nodes.audience().await?,
             None => None,
         };
+        let is_guest = audience
+            .as_ref()
+            .is_some_and(|aud| aud.is_guest_in(room, actor));
+        if is_guest {
+            channels.retain(|id, _| *id == room.get());
+            threads.clear();
+            let (cards, context) = self
+                .snapshot_cards_and_context_for_agent(room, actor, handover, audience.as_ref())
+                .await?;
+            return Ok(Snapshot {
+                here: Some((room, name)),
+                channels,
+                threads,
+                rules: None,
+                profile: None,
+                cards,
+                context,
+            });
+        }
+        let rules = self.snapshot_rules(room).await;
         let (space_memory, active_space) = if self.nodes.is_some() {
-            filter_visible_rooms_and_memory(room, audience.as_ref(), &mut channels, &mut threads)
+            filter_visible_rooms_and_memory(
+                room,
+                actor,
+                audience.as_ref(),
+                &mut channels,
+                &mut threads,
+            )
         } else {
             (true, None)
         };
@@ -690,7 +734,7 @@ impl SessionEnvelope {
             .snapshot_profile(room, project, space_memory, active_space)
             .await;
         let (cards, context) = self
-            .snapshot_cards_and_context(room, handover, audience.as_ref())
+            .snapshot_cards_and_context_for_agent(room, actor, handover, audience.as_ref())
             .await?;
         Ok(Snapshot {
             here: Some((room, name)),
@@ -737,9 +781,10 @@ impl SessionEnvelope {
         }
     }
 
-    async fn snapshot_cards_and_context(
+    async fn snapshot_cards_and_context_for_agent(
         &self,
         room: RoomId,
+        actor: &AgentId,
         handover: bool,
         audience: Option<&opensecond_core::scope::Audience>,
     ) -> Result<(Vec<CardView>, String), DbError> {
@@ -755,7 +800,7 @@ impl SessionEnvelope {
             }
         };
         match nodes
-            .start_context_input_with_audience(room, budget, audience)
+            .start_context_input_for_agent_with_audience(room, actor, budget, audience)
             .await?
         {
             Some(input) => Ok((
@@ -838,18 +883,34 @@ impl SessionEnvelope {
         session_id: Option<&str>,
         handover: Option<&str>,
     ) -> Prepared {
-        match self.try_prepare(room, session_id, handover).await {
+        self.prepare_for_agent(room, &AgentId::MAIN, session_id, handover)
+            .await
+    }
+
+    /// What a turn of `actor`'s session `session_id` in `room` starts with.
+    pub async fn prepare_for_agent(
+        &self,
+        room: RoomId,
+        actor: &AgentId,
+        session_id: Option<&str>,
+        handover: Option<&str>,
+    ) -> Prepared {
+        match self
+            .try_prepare_for_agent(room, actor, session_id, handover)
+            .await
+        {
             Ok(prepared) => prepared,
             Err(error) => {
-                tracing::warn!(%room, %error, "the session's envelope could not be made");
+                tracing::warn!(%room, %actor, %error, "the session's envelope could not be made");
                 Prepared::default()
             }
         }
     }
 
-    async fn try_prepare(
+    async fn try_prepare_for_agent(
         &self,
         room: RoomId,
+        actor: &AgentId,
         session_id: Option<&str>,
         handover: Option<&str>,
     ) -> Result<Prepared, DbError> {
@@ -857,7 +918,9 @@ impl SessionEnvelope {
             (None, Some(id)) => self.ledger.get(id).await?,
             _ => None,
         };
-        let snapshot = self.snapshot(room, handover.is_some()).await?;
+        let snapshot = self
+            .snapshot_for_agent(room, actor, handover.is_some())
+            .await?;
         let seen = Some(seen_of(&snapshot));
         Ok(match row {
             Some(row) => {
@@ -1022,6 +1085,7 @@ fn seen_from_row(row: &PrefixLedgerRow) -> Seen {
 /// The cards of `input`, each once, as they are introduced in the assembled context.
 fn filter_visible_rooms_and_memory(
     room: RoomId,
+    actor: &AgentId,
     audience: Option<&opensecond_core::scope::Audience>,
     channels: &mut BTreeMap<i64, String>,
     threads: &mut BTreeMap<i64, String>,
@@ -1029,7 +1093,7 @@ fn filter_visible_rooms_and_memory(
     let Some(audience) = audience else {
         return (false, None);
     };
-    if let Ok(subject) = opensecond_core::scope::agent_scope_subject(&AgentId::MAIN) {
+    if let Ok(subject) = opensecond_core::scope::agent_scope_subject(actor) {
         let can_view = |id: &i64| {
             let rid = RoomId::new(*id);
             *id == room.get()
@@ -1043,7 +1107,7 @@ fn filter_visible_rooms_and_memory(
         channels.retain(|id, _| can_view(id));
         threads.retain(|id, _| can_view(id));
     }
-    let partitions = audience.memory_partitions(room, &AgentId::MAIN);
+    let partitions = audience.agent_memory_partitions(room, actor);
     let active_space = partitions.iter().find_map(|p| match p {
         opensecond_core::scope::MemoryPartition::Space(s) => Some(*s),
         _ => None,
@@ -1370,6 +1434,8 @@ mod tests {
             escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
             escalation_note: None,
             max_concurrent_threads: opensecond_core::agents::DEFAULT_MAX_CONCURRENT_THREADS,
+            role: None,
+            notification_mode: opensecond_core::room_notifications::NotificationMode::All,
         };
         let specialist = db
             .agents()

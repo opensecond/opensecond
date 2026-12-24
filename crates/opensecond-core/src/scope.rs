@@ -17,7 +17,7 @@ use opensecond_rebac::{
 };
 
 use crate::agents::{Agent, AgentId, PrincipalKind};
-use crate::ids::{RoomId, SpaceId};
+use crate::ids::{MessageId, RoomId, SpaceId};
 use crate::rebac::{
     AccessError, REL_ADMIN, REL_BANNED, REL_MEMBER, REL_OWNER, REL_PARENT, SpaceAccess, TYPE_AGENT,
     TYPE_SPACE, TYPE_USER, parse_agent_ref,
@@ -70,6 +70,50 @@ wire_enum! {
 }
 
 wire_enum! {
+    /// Canonical per-member participation mode for group channels.
+    pub enum ParticipationMode {
+        /// Takes a lead role and answers every new message from a person or event.
+        Lead = "lead",
+        /// Listens quietly and jumps in when relevant or `@mention`ed.
+        Smart = "smart",
+        /// Answers only when explicitly `@mention`ed (or owning the task).
+        MentionOnly = "mention_only",
+    }
+}
+
+impl ParticipationMode {
+    /// Maps a storage [`AgentMode`] onto its canonical [`ParticipationMode`].
+    #[must_use]
+    pub const fn from_agent_mode(mode: AgentMode) -> Self {
+        match mode {
+            AgentMode::Active => Self::Lead,
+            AgentMode::Listen => Self::Smart,
+            AgentMode::Mention => Self::MentionOnly,
+        }
+    }
+
+    /// Maps this canonical [`ParticipationMode`] onto its storage [`AgentMode`].
+    #[must_use]
+    pub const fn to_agent_mode(self) -> AgentMode {
+        match self {
+            Self::Lead => AgentMode::Active,
+            Self::Smart => AgentMode::Listen,
+            Self::MentionOnly => AgentMode::Mention,
+        }
+    }
+
+    /// Short display label used in centered system event pills and UI badges.
+    #[must_use]
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::Lead => "Lead",
+            Self::Smart => "Smart",
+            Self::MentionOnly => "@only",
+        }
+    }
+}
+
+wire_enum! {
     /// Which Session an Agent's turns in a Channel run under.
     pub enum LanePolicy {
         /// One Session per Channel (the default).
@@ -87,6 +131,17 @@ wire_enum! {
         Member = "member",
         /// A guest in one bounded Scope only: nothing above it is shared.
         ThreadGuest = "thread_guest",
+        /// A cross-Space guest in one ongoing Channel only: isolated from host-Space memory,
+        /// facts, and all other host-Space channels.
+        ChannelGuest = "channel_guest",
+    }
+}
+
+impl ScopeRole {
+    /// Whether this role represents an isolated guest (`thread_guest` or `channel_guest`).
+    #[must_use]
+    pub const fn is_guest(self) -> bool {
+        matches!(self, Self::ThreadGuest | Self::ChannelGuest)
     }
 }
 
@@ -108,10 +163,13 @@ pub const REL_BOUNDED_IN: &str = "bounded_in";
 /// A guest in this one bounded Scope.
 pub const REL_THREAD_GUEST: &str = "thread_guest";
 
-/// `(member ∪ thread_guest) − banned`.
+/// A cross-Space guest in this one ongoing Channel only.
+pub const REL_CHANNEL_GUEST: &str = "channel_guest";
+
+/// `(member ∪ thread_guest ∪ channel_guest) − banned`.
 pub const REL_SCOPE_CAN_VIEW: &str = "can_view";
 
-/// `(member ∪ thread_guest) − banned`.
+/// `(member ∪ thread_guest ∪ channel_guest) − banned`.
 pub const REL_SCOPE_CAN_POST: &str = "can_post";
 
 /// `admin − banned`.
@@ -156,13 +214,18 @@ pub(crate) fn scope_namespace() -> Result<NamespaceSchema, RebacError> {
     let (parent, public_in, bounded_in) =
         (rel(REL_PARENT)?, rel(REL_PUBLIC_IN)?, rel(REL_BOUNDED_IN)?);
     let (owner, admin, member) = (rel(REL_OWNER)?, rel(REL_ADMIN)?, rel(REL_MEMBER)?);
-    let (guest, banned) = (rel(REL_THREAD_GUEST)?, rel(REL_BANNED)?);
+    let (guest, channel_guest, banned) = (
+        rel(REL_THREAD_GUEST)?,
+        rel(REL_CHANNEL_GUEST)?,
+        rel(REL_BANNED)?,
+    );
     let not_banned =
         |base: RewriteExpr| RewriteExpr::exclusion(base, RewriteExpr::computed(banned.clone()));
     let viewers = || {
         not_banned(RewriteExpr::union([
             RewriteExpr::computed(member.clone()),
             RewriteExpr::computed(guest.clone()),
+            RewriteExpr::computed(channel_guest.clone()),
         ]))
     };
     Ok(NamespaceSchema::new(TypeName::new(TYPE_SCOPE)?)
@@ -194,6 +257,7 @@ pub(crate) fn scope_namespace() -> Result<NamespaceSchema, RebacError> {
             ]),
         )?
         .with_relation(guest.clone(), RewriteExpr::this())?
+        .with_relation(channel_guest.clone(), RewriteExpr::this())?
         .with_relation(
             banned.clone(),
             RewriteExpr::union([
@@ -274,6 +338,8 @@ pub struct ScopeMeta {
     pub parent: Option<RoomId>,
     /// The task whose Scope it is.
     pub task: Option<TaskId>,
+    /// Editable group brief injected into every member's shared context.
+    pub group_brief: Option<String>,
 }
 
 impl ScopeMeta {
@@ -305,6 +371,12 @@ pub struct RosterEntry {
     pub added_by: Option<String>,
     /// When.
     pub added_at: Timestamp,
+    /// Whether this member may read messages sent before joining (`true` by default for same-Space
+    /// members, `false` for cross-Space Guests).
+    pub share_past_messages: bool,
+    /// Last message id present in the Scope when this member joined; enforced when
+    /// `share_past_messages` is `false`.
+    pub history_cutoff_message_id: Option<MessageId>,
 }
 
 /// A person from outside a Space, let into one of its Scopes (`external_connections`).
@@ -346,6 +418,9 @@ pub enum ScopeRefusal {
     /// a member.
     #[error("a guest can only join a Thread or a Task; add them to the Channel as a member")]
     GuestInChannel,
+    /// A `channel_guest` grant is valid only on an ongoing Channel.
+    #[error("a channel guest can only join an ongoing Channel")]
+    ChannelGuestOutsideChannel,
     /// An Agent from another Space cannot join this Scope as a member.
     #[error(
         "agent '{agent}' belongs to space {agent_space} and cannot join scope {scope} in space {scope_space} as a member"
@@ -382,6 +457,7 @@ impl ScopeRefusal {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::GuestInChannel => "guest_in_channel",
+            Self::ChannelGuestOutsideChannel => "channel_guest_outside_channel",
             Self::CrossSpaceAgent { .. } => "cross_space_agent_forbidden",
             Self::ExternalPrincipalChannel { .. } => "external_principal_channel_forbidden",
         }
@@ -405,6 +481,9 @@ impl ScopeRefusal {
 pub fn check_role(lifetime: ScopeLifetime, role: ScopeRole) -> Result<(), ScopeRefusal> {
     if lifetime.is_top_level() && role == ScopeRole::ThreadGuest {
         return Err(ScopeRefusal::GuestInChannel);
+    }
+    if lifetime != ScopeLifetime::Ongoing && role == ScopeRole::ChannelGuest {
+        return Err(ScopeRefusal::ChannelGuestOutsideChannel);
     }
     Ok(())
 }
@@ -430,7 +509,7 @@ pub fn check_agent_roster_membership(
     role: ScopeRole,
 ) -> Result<(), ScopeRefusal> {
     check_role(scope.lifetime, role)?;
-    if role == ScopeRole::ThreadGuest {
+    if role.is_guest() {
         return Ok(());
     }
     let in_scope_space = access
@@ -752,6 +831,76 @@ impl Audience {
         partitions
     }
 
+    /// Whether `agent` is an isolated guest in `scope` (via an explicit `channel_guest` or
+    /// `thread_guest` relation, or a cross-Space agent binding).
+    #[must_use]
+    pub fn is_guest_in(&self, scope: RoomId, agent: &AgentId) -> bool {
+        if let (Ok(subject), Ok(object)) = (agent_scope_subject(agent), scope_ref(scope)) {
+            for rel_name in [REL_CHANNEL_GUEST, REL_THREAD_GUEST] {
+                if let Ok(relation) = RelationName::new(rel_name)
+                    && self
+                        .access
+                        .check_relation(&subject, &relation, &object, None)
+                        .is_ok_and(|outcome| outcome.allowed)
+                {
+                    return true;
+                }
+            }
+        }
+        let Some(scope_meta) = self.meta.get(&scope) else {
+            return false;
+        };
+        let Some(&principal_kind) = self.bound_agents.get(agent) else {
+            return false;
+        };
+        let is_external = principal_kind == PrincipalKind::ExternalPrincipal;
+        if agent.is_main() && !is_external {
+            return false;
+        }
+        !self
+            .access
+            .agent_belongs_to_space(agent, scope_meta.space, None)
+            .unwrap_or(false)
+    }
+
+    /// Whether `agent` may read host-Space memory (owner profile, Space facts, Space recall) while
+    /// executing inside `scope`: `false` for any guest or any Scope with a guest.
+    #[must_use]
+    pub fn agent_can_access_space_memory(&self, scope: RoomId, agent: &AgentId) -> bool {
+        if self.is_guest_in(scope, agent) {
+            return false;
+        }
+        self.space_memory_allowed(scope)
+    }
+
+    /// Memory partitions `agent` may access while executing inside `scope`. A cross-Space or
+    /// bounded-thread guest is strictly confined to its own Agent partition and `scope` itself —
+    /// never the host Space's memory or any ancestor/sibling Scope.
+    #[must_use]
+    pub fn agent_memory_partitions(&self, scope: RoomId, agent: &AgentId) -> Vec<MemoryPartition> {
+        if self.is_guest_in(scope, agent) {
+            return vec![
+                MemoryPartition::Agent(agent.clone()),
+                MemoryPartition::Scope(scope),
+            ];
+        }
+        self.memory_partitions(scope, agent)
+    }
+
+    /// Scopes visible to `agent` when running a turn inside `scope`: a guest sees strictly
+    /// `[scope]` and never other host-Space channels or threads.
+    #[must_use]
+    pub fn agent_visible_scopes_in_host_space(
+        &self,
+        scope: RoomId,
+        agent: &AgentId,
+    ) -> Vec<RoomId> {
+        if self.is_guest_in(scope, agent) {
+            return vec![scope];
+        }
+        agent_scope_subject(agent).map_or_default(|subject| self.visible_to(&subject))
+    }
+
     /// The Scopes `subject` can view, in id order: a private Channel it isn't in is left out.
     #[must_use]
     pub fn visible_to(&self, subject: &SubjectRef) -> Vec<RoomId> {
@@ -785,6 +934,7 @@ struct ScopeRelations {
     bounded_in: RelationName,
     public_in: RelationName,
     thread_guest: RelationName,
+    channel_guest: RelationName,
 }
 
 impl ScopeRelations {
@@ -797,6 +947,7 @@ impl ScopeRelations {
             bounded_in: rel(REL_BOUNDED_IN)?,
             public_in: rel(REL_PUBLIC_IN)?,
             thread_guest: rel(REL_THREAD_GUEST)?,
+            channel_guest: rel(REL_CHANNEL_GUEST)?,
         })
     }
 }
@@ -868,6 +1019,10 @@ fn collect_node_tuples(
                 guests.insert(node.meta.room);
                 &rels.thread_guest
             }
+            ScopeRole::ChannelGuest => {
+                guests.insert(node.meta.room);
+                &rels.channel_guest
+            }
         };
         adds.push(TupleKey::new(
             scope.clone(),
@@ -896,6 +1051,7 @@ mod tests {
                 lifetime: ScopeLifetime::Ongoing,
                 parent: (id != 1).then_some(RoomId::MAIN),
                 task: None,
+                group_brief: None,
             },
             participants: agents
                 .iter()
@@ -913,6 +1069,7 @@ mod tests {
                 lifetime: ScopeLifetime::Bounded,
                 parent: Some(RoomId::new(parent)),
                 task: Some(TaskId::new(id)),
+                group_brief: None,
             },
             participants,
         }
@@ -950,6 +1107,7 @@ mod tests {
             REL_PUBLIC_IN,
             REL_BOUNDED_IN,
             REL_THREAD_GUEST,
+            REL_CHANNEL_GUEST,
             REL_SCOPE_CAN_VIEW,
             REL_SCOPE_CAN_POST,
             REL_SCOPE_CAN_MANAGE,
@@ -1103,6 +1261,18 @@ mod tests {
             ScopeRole::parse("thread_guest"),
             Some(ScopeRole::ThreadGuest)
         );
+        assert_eq!(
+            ScopeRole::parse("channel_guest"),
+            Some(ScopeRole::ChannelGuest)
+        );
+        for mode in ParticipationMode::ALL {
+            assert_eq!(ParticipationMode::parse(mode.as_str()), Some(*mode));
+            assert_eq!(
+                ParticipationMode::from_agent_mode(mode.to_agent_mode()),
+                *mode
+            );
+        }
+        assert_eq!(ParticipationMode::MentionOnly.display_label(), "@only");
         assert_eq!(Visibility::Private.as_str(), "private");
         assert_eq!(
             ScopeLifetime::parse("bounded"),
@@ -1114,6 +1284,7 @@ mod tests {
         Agent {
             id: agent(id),
             name: id.to_owned(),
+            role: None,
             persona: None,
             principal: "team".to_owned(),
             dm_room_id: Some(RoomId::new(100 + home_space)),
@@ -1130,6 +1301,7 @@ mod tests {
             escalation_policy: crate::agents::EscalationPolicy::OneHop,
             escalation_note: None,
             max_concurrent_threads: crate::agents::DEFAULT_MAX_CONCURRENT_THREADS,
+            notification_mode: crate::room_notifications::NotificationMode::All,
         }
     }
 
@@ -1347,6 +1519,7 @@ mod tests {
                 lifetime: ScopeLifetime::Direct,
                 parent: None,
                 task: None,
+                group_brief: None,
             },
             participants: vec![
                 Participant::Agent(AgentId::MAIN, ScopeRole::Member),
@@ -1474,5 +1647,75 @@ mod tests {
         assert!(partitions.contains(&MemoryPartition::Space(SpaceId::new(2))));
         assert!(!partitions.contains(&MemoryPartition::Space(SpaceId::PERSONAL)));
         assert!(!audience.space_memory_allowed(RoomId::new(23)));
+    }
+
+    #[test]
+    fn channel_guest_is_strictly_isolated_from_host_space_memory_and_channels() {
+        let host_agent = test_agent("maya", 2, PrincipalKind::InternalSpecialist);
+        let guest_agent = test_agent("eli", 1, PrincipalKind::InternalSpecialist);
+
+        let host_secret = in_space(channel(20, Visibility::Private, &["maya"]), 2);
+        let shared_launch = ScopeNode {
+            meta: ScopeMeta {
+                room: RoomId::new(21),
+                space: SpaceId::new(2),
+                visibility: Visibility::Private,
+                lifetime: ScopeLifetime::Ongoing,
+                parent: Some(RoomId::MAIN),
+                task: None,
+                group_brief: Some("Launch assets".to_owned()),
+            },
+            participants: vec![
+                Participant::Agent(host_agent.id.clone(), ScopeRole::Member),
+                Participant::Agent(guest_agent.id.clone(), ScopeRole::ChannelGuest),
+            ],
+        };
+        let host_thread = in_space(thread(22, 21, vec![]), 2);
+        let audience = Audience::build_with_agents(
+            [host_secret, shared_launch, host_thread],
+            [],
+            [&host_agent, &guest_agent],
+        )
+        .unwrap();
+
+        let eli_subj = agent_scope_subject(&guest_agent.id).unwrap();
+        assert!(audience.check(&eli_subj, ScopePermission::CanView, RoomId::new(21)));
+        assert!(audience.check(&eli_subj, ScopePermission::CanPost, RoomId::new(21)));
+        assert!(!audience.check(
+            &eli_subj,
+            ScopePermission::CanReadAncestors,
+            RoomId::new(21)
+        ));
+        assert!(!audience.check(&eli_subj, ScopePermission::CanView, RoomId::new(20)));
+        assert!(!audience.check(&eli_subj, ScopePermission::CanView, RoomId::new(22)));
+
+        assert!(audience.is_guest_in(RoomId::new(21), &guest_agent.id));
+        assert!(!audience.is_guest_in(RoomId::new(21), &host_agent.id));
+        assert!(audience.has_guests(RoomId::new(21)));
+        assert!(!audience.space_memory_allowed(RoomId::new(21)));
+        assert!(!audience.agent_can_access_space_memory(RoomId::new(21), &guest_agent.id));
+        assert_eq!(
+            audience.agent_memory_partitions(RoomId::new(21), &guest_agent.id),
+            vec![
+                MemoryPartition::Agent(guest_agent.id.clone()),
+                MemoryPartition::Scope(RoomId::new(21)),
+            ]
+        );
+        assert_eq!(
+            audience.agent_visible_scopes_in_host_space(RoomId::new(21), &guest_agent.id),
+            vec![RoomId::new(21)]
+        );
+        assert_eq!(
+            check_role(ScopeLifetime::Bounded, ScopeRole::ChannelGuest),
+            Err(ScopeRefusal::ChannelGuestOutsideChannel)
+        );
+        assert_eq!(
+            check_role(ScopeLifetime::Direct, ScopeRole::ChannelGuest),
+            Err(ScopeRefusal::ChannelGuestOutsideChannel)
+        );
+        assert_eq!(
+            check_role(ScopeLifetime::Ongoing, ScopeRole::ChannelGuest),
+            Ok(())
+        );
     }
 }

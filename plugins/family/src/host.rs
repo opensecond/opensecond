@@ -277,6 +277,7 @@ impl FamilyStorage for MemoryFamilyStorage {
                 task: None,
                 anchor: None,
                 archived_at: None,
+                group_brief: None,
             };
             guard
                 .rooms

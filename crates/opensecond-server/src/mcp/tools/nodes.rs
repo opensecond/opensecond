@@ -257,10 +257,16 @@ impl Tool for NodeRead {
         };
         let around = args.around.map(MessageId::new);
         let limit = args.limit.unwrap_or(20);
+        let actor = ctx
+            .identity
+            .as_ref()
+            .map_or(&opensecond_core::agents::AgentId::MAIN, |id| {
+                &id.actor_agent_id
+            });
         match ctx
             .app
             .nodes()
-            .node_read(ctx.room, target.id, around, limit)
+            .node_read_for_agent(ctx.room, actor, target.id, around, limit)
             .await
         {
             Ok(res) => {

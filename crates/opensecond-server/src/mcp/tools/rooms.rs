@@ -524,6 +524,7 @@ impl Tool for RoomUpdate {
             room: args.room,
             name: args.name,
             description: crate::services::rooms::DescriptionUpdate::Keep,
+            group_brief: crate::services::rooms::DescriptionUpdate::Keep,
             project,
             space_id: None,
             target,

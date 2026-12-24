@@ -473,6 +473,8 @@ pub struct ChannelContext {
     pub self_agent: AgentId,
     /// Enabled roster members in display order.
     pub members: Vec<ChannelMember>,
+    /// Optional editable group brief injected into every member's shared context.
+    pub group_brief: Option<String>,
 }
 
 const fn mode_label(mode: AgentMode) -> &'static str {
@@ -487,14 +489,21 @@ const fn mode_label(mode: AgentMode) -> &'static str {
 /// has at most one enabled agent (single-agent rooms get zero extra prompt overhead).
 #[must_use]
 pub fn format_channel_context(ctx: &ChannelContext) -> Option<String> {
-    if ctx.members.len() <= 1 {
-        return None;
-    }
+    let brief = ctx
+        .group_brief
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
     let channel_label = if ctx.is_ongoing_channel && !ctx.room_name.starts_with('#') {
         format!("#{}", ctx.room_name)
     } else {
         ctx.room_name.clone()
     };
+    if ctx.members.len() <= 1 {
+        return brief.map(|b| {
+            format!("[Channel context] Shared channel {channel_label}\nGroup brief: {b}")
+        });
+    }
     let roster: Vec<String> = ctx
         .members
         .iter()
@@ -505,8 +514,9 @@ pub fn format_channel_context(ctx: &ChannelContext) -> Option<String> {
         .iter()
         .find(|member| member.id == ctx.self_agent)
         .map_or_else(|| ctx.self_agent.as_str(), |member| member.name.as_str());
+    let brief_line = brief.map_or_else(String::new, |b| format!("\nGroup brief: {b}"));
     Some(format!(
-        "[Channel context] Shared channel {channel_label} — teammates here: {}. You are {self_name}.\n\
+        "[Channel context] Shared channel {channel_label} — teammates here: {}. You are {self_name}.{brief_line}\n\
          Turn-taking: Read what teammates already said before replying. Only reply if you have \
          something distinct to add, were directly asked or @mentioned, or own the domain. Do not \
          repeat or echo what another teammate already answered. Mention a teammate with @name only \
@@ -615,6 +625,7 @@ mod tests {
         Agent {
             id: AgentId::parse(id).unwrap(),
             name: name.to_owned(),
+            role: None,
             persona: persona.map(str::to_owned),
             principal: "owner".to_owned(),
             dm_room_id: Some(RoomId::new(9)),
@@ -631,6 +642,7 @@ mod tests {
             escalation_policy: EscalationPolicy::OneHop,
             escalation_note: None,
             max_concurrent_threads: DEFAULT_MAX_CONCURRENT_THREADS,
+            notification_mode: crate::room_notifications::NotificationMode::All,
         }
     }
 
@@ -844,8 +856,18 @@ mod tests {
                 name: "Main".to_owned(),
                 mode: AgentMode::Active,
             }],
+            group_brief: None,
         };
         assert_eq!(format_channel_context(&single), None);
+
+        let single_with_brief = ChannelContext {
+            group_brief: Some("Ship launch checklist".to_owned()),
+            ..single
+        };
+        assert_eq!(
+            format_channel_context(&single_with_brief).as_deref(),
+            Some("[Channel context] Shared channel #Main\nGroup brief: Ship launch checklist")
+        );
 
         let shared = ChannelContext {
             room_name: "general".to_owned(),
@@ -868,10 +890,15 @@ mod tests {
                     mode: AgentMode::Mention,
                 },
             ],
+            group_brief: Some("Coordinate Q2 launch assets".to_owned()),
         };
         let rendered = format_channel_context(&shared).unwrap();
         assert!(
             rendered.contains("Shared channel #general — teammates here: Main (Active), Architect (Smart), Product Designer (Mention). You are Architect."),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("Group brief: Coordinate Q2 launch assets"),
             "{rendered}"
         );
         assert!(rendered.contains("NO_REPLY"), "{rendered}");

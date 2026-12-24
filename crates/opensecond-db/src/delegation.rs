@@ -1862,6 +1862,8 @@ async fn upsert_scope_agent(
             role: Set(role.as_str().to_owned()),
             added_by: Set(Some("assistant".to_owned())),
             added_at: Set(ts),
+            share_past_messages: Set(!role.is_guest()),
+            history_cutoff_message_id: Set(None),
         }
         .insert(txn)
         .await?;

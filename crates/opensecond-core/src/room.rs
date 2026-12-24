@@ -29,6 +29,8 @@ pub struct Room {
     pub anchor: Option<MessageId>,
     /// When the room was archived directly; none while active.
     pub archived_at: Option<Timestamp>,
+    /// Editable group brief injected into every participating agent's context.
+    pub group_brief: Option<String>,
 }
 
 impl Room {

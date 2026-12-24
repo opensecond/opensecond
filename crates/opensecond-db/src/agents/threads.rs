@@ -126,4 +126,46 @@ impl AgentStore {
             })
             .collect()
     }
+
+    /// Counts non-archived bounded Threads assigned to `agent` or directly rooted under `dm_room`,
+    /// deduplicated by room id.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn count_assigned_threads(
+        &self,
+        agent: &AgentId,
+        dm_room: Option<opensecond_core::RoomId>,
+    ) -> Result<u32, DbError> {
+        use sea_orm::QuerySelect as _;
+        use std::collections::BTreeSet;
+
+        use crate::entity::{room, thread_work};
+
+        let mut seen = BTreeSet::new();
+        let assigned: Vec<i64> = thread_work::Entity::find()
+            .filter(thread_work::Column::AssigneeAgentId.eq(agent.as_str()))
+            .select_only()
+            .column(thread_work::Column::RoomId)
+            .into_tuple()
+            .all(&self.conn)
+            .await?;
+        seen.extend(assigned);
+        if let Some(dm) = dm_room {
+            let under_dm: Vec<i64> = room::Entity::find()
+                .filter(room::Column::Parent.eq(dm.get()))
+                .filter(
+                    room::Column::Kind.eq(opensecond_core::scope::ScopeLifetime::Bounded.as_str()),
+                )
+                .filter(room::Column::ArchivedAt.is_null())
+                .select_only()
+                .column(room::Column::Id)
+                .into_tuple()
+                .all(&self.conn)
+                .await?;
+            seen.extend(under_dm);
+        }
+        Ok(u32::try_from(seen.len()).unwrap_or(u32::MAX))
+    }
 }

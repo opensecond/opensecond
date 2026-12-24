@@ -52,7 +52,7 @@ pub async fn keep(
 pub async fn fill(store: &MessageBlockStore, lines: &mut [ChatMessage]) -> Result<(), DbError> {
     let ids: Vec<MessageId> = lines
         .iter()
-        .filter(|line| !line.mine && !line.event)
+        .filter(|line| !line.mine)
         .map(|line| message_from_api(line.id))
         .collect();
     let mut kept = store.of_messages(&ids).await?;

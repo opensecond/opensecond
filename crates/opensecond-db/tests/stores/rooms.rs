@@ -810,6 +810,8 @@ async fn delete_channel_cascades_cleanly_and_protects_special_rooms() {
                 role: ScopeRole::Member,
                 added_by: None,
                 added_at: at(11),
+                share_past_messages: true,
+                history_cutoff_message_id: None,
             },
         )
         .await

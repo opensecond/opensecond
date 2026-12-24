@@ -732,6 +732,7 @@ mod tests {
             task: task.map(TaskId::new),
             anchor: None,
             archived_at: None,
+            group_brief: None,
         }
     }
 

@@ -4,7 +4,7 @@
 //! sequenced [`broadcast`] channel (for v2 `/api/live?v=2` subscribers receiving incremental
 //! deltas, thinking chunks, step updates, committed chat messages, and turn endings).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use opensecond_api::chat::ChatMessage;
@@ -242,6 +242,26 @@ impl LiveHub {
         if let Some(versioner) = self.versioner.get() {
             versioner.bump_global();
         }
+    }
+
+    /// Agent ids currently running an own turn or a peer lane turn in any room.
+    #[must_use]
+    pub fn active_agent_ids(&self) -> BTreeSet<String> {
+        let mut active = BTreeSet::new();
+        let rooms = self.channels();
+        for entry in rooms.values() {
+            if let Some(own) = entry.watch.borrow().as_ref() {
+                if let Some(id) = &own.agent_id {
+                    active.insert(id.clone());
+                } else {
+                    active.insert(opensecond_core::agents::AgentId::MAIN.as_str().to_owned());
+                }
+            }
+            for agent_id in entry.lanes.keys() {
+                active.insert(agent_id.clone());
+            }
+        }
+        active
     }
 
     /// Sets `room`'s live value; subscribers hear of it only if it changed.

@@ -5,8 +5,25 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{RoomId, TaskId};
+use crate::agents::{AgentAvailabilityStatus, AgentPrincipalKind};
+use crate::chat::ChatMessage;
+use crate::ids::{ConfiguredAgentId, MessageId, RoomId, TaskId};
+use crate::room_notifications::RoomNotificationPage;
 use crate::time::Timestamp;
+
+/// Canonical per-member participation mode for group channels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum ParticipationMode {
+    /// Takes a lead role and responds to every new message from a person or event.
+    Lead,
+    /// Listens quietly and joins when relevant or `@mention`ed.
+    #[default]
+    Smart,
+    /// Responds only when explicitly `@mention`ed (or owning the task).
+    MentionOnly,
+}
 
 /// One Agent in a Scope's roster.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,16 +37,31 @@ pub struct ScopeAgent {
     pub name: Option<String>,
     /// When it answers: `active`, `listen` or `mention`.
     pub mode: String,
+    /// Canonical participation mode (`lead`, `smart`, or `mention_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub participation_mode: Option<ParticipationMode>,
     /// Its session: `per_channel`, or `per_agent` (one across the Space's public Channels).
     pub lane_policy: String,
-    /// `member`, or `thread_guest` (in this one Thread or Task only).
+    /// `member`, `thread_guest`, or `channel_guest`.
     pub role: String,
+    /// Whether this member may read messages sent before joining.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_past_messages: Option<bool>,
+    /// Whether this member is a cross-Space or bounded-thread Guest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_guest: Option<bool>,
     /// The Agent's owning Space id when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_space: Option<i64>,
+    /// The Agent's owning Space display name when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_space_name: Option<String>,
+    /// When this Agent joined the Scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined_at: Option<Timestamp>,
     /// The Agent's principal classification when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub principal_kind: Option<crate::agents::AgentPrincipalKind>,
+    pub principal_kind: Option<AgentPrincipalKind>,
 }
 
 /// A person from outside a Space, let into one of its Scopes.
@@ -63,6 +95,12 @@ pub struct ScopeView {
     pub name: String,
     /// Its Space (`1`: the Personal Space).
     pub space: i64,
+    /// Its Space display name when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_name: Option<String>,
+    /// Editable group brief injected into every participating agent's context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_brief: Option<String>,
     /// `public` (`#`) or `private` (`🔒`).
     pub visibility: String,
     /// `ongoing` (a Channel), `direct` (a private 1:1 Agent DM), or `bounded` (a Thread or a Task).
@@ -156,4 +194,262 @@ pub struct NewThreadGuest {
     /// `active`, `listen` or `mention`; `mention` when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+}
+
+/// Summary counts displayed in the Group Info quick-action row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GroupInfoCounts {
+    /// Bounded Threads nested under this group channel.
+    pub threads: u32,
+    /// Unique apps and tools available across group members / Space connections.
+    pub apps_tools: u32,
+    /// Shared media and files attached in this group channel.
+    pub media: u32,
+    /// Pinned messages in this group channel.
+    pub pinned: u32,
+}
+
+/// One agent member entry in [`GroupInfoResponse`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GroupMemberView {
+    /// The Agent's id.
+    pub agent_id: ConfiguredAgentId,
+    /// Display name.
+    pub name: String,
+    /// Optional concise role subtitle (e.g. `"Architect"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// Optional avatar identifier or URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// Canonical participation mode (`lead`, `smart`, `mention_only`).
+    pub participation_mode: ParticipationMode,
+    /// Storage mode (`active`, `listen`, `mention`).
+    pub mode: String,
+    /// Scope roster role (`member`, `channel_guest`, or `thread_guest`).
+    pub scope_role: String,
+    /// Whether this member is an isolated cross-Space or bounded-thread Guest.
+    pub is_guest: bool,
+    /// Whether this member may read messages sent before joining.
+    pub share_past_messages: bool,
+    /// Captured join cutoff message id enforced when `sharePastMessages` is `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_cutoff_message_id: Option<MessageId>,
+    /// Owning Space id of this Agent.
+    pub home_space_id: i64,
+    /// Owning Space display name of this Agent.
+    pub home_space_name: String,
+    /// Principal classification (`internal_specialist` or `external_principal`).
+    pub principal_kind: AgentPrincipalKind,
+    /// Live availability status.
+    pub availability_status: AgentAvailabilityStatus,
+    /// When the member joined this group.
+    pub joined_at: Timestamp,
+}
+
+/// `GET /api/rooms/{id}/info`: complete Group Info payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GroupInfoResponse {
+    /// The group channel room id.
+    pub room: RoomId,
+    /// Group display name.
+    pub name: String,
+    /// Owning Space id (`1`: Personal Space).
+    pub space_id: i64,
+    /// Owning Space display name (never hard-coded).
+    pub space_name: String,
+    /// `public` (`#`) or `private` (`🔒`).
+    pub visibility: String,
+    /// `ongoing`, `direct`, or `bounded`.
+    pub kind: String,
+    /// Whether the room is archived.
+    pub archived: bool,
+    /// Whether the room is starred by the owner.
+    pub starred: bool,
+    /// Editable group brief injected into every participating agent's context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_brief: Option<String>,
+    /// Total member count including the owner (`1 + agentCount + external_connections.len()`).
+    pub member_count: u32,
+    /// Count of agent members in the group.
+    pub agent_count: u32,
+    /// Count of Guest agent members in the group.
+    pub guest_count: u32,
+    /// Agent members with participation mode, history sharing, and home Space metadata.
+    pub members: Vec<GroupMemberView>,
+    /// Current room notification preferences and effective delivery mode.
+    pub notifications: RoomNotificationPage,
+    /// Convenience boolean indicating whether notifications are currently muted.
+    pub muted: bool,
+    /// Counts for threads, apps/tools, media, and pinned items.
+    pub counts: GroupInfoCounts,
+    /// External people invited into this Scope.
+    #[serde(default)]
+    pub external_connections: Vec<ExternalConnection>,
+}
+
+/// One member entry in [`AddGroupMembersRequest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct AddGroupMemberItem {
+    /// Agent id to add.
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub agent_id: ConfiguredAgentId,
+    /// Initial participation mode (`smart` by default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub participation_mode: Option<ParticipationMode>,
+    /// Whether past messages are shared (`true` for same-Space agents, `false` for Guests when omitted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub share_past_messages: Option<bool>,
+}
+
+/// `POST /api/rooms/{id}/members`: add one or more agents (same-Space or cross-Space Guest).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct AddGroupMembersRequest {
+    /// Convenience single agent id when adding one member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub agent_id: Option<ConfiguredAgentId>,
+    /// Initial participation mode for `agentId` (`smart` by default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub participation_mode: Option<ParticipationMode>,
+    /// Past-history sharing setting for `agentId`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub share_past_messages: Option<bool>,
+    /// Batch of members to add in one call.
+    #[serde(default)]
+    #[cfg_attr(feature = "validate", garde(length(max = 50), dive))]
+    pub members: Vec<AddGroupMemberItem>,
+}
+
+/// `PATCH /api/rooms/{id}/members/{agent_id}`: update participation mode and/or history sharing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct UpdateGroupMemberRequest {
+    /// Updated participation mode (`lead`, `smart`, or `mention_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub participation_mode: Option<ParticipationMode>,
+    /// Updated past-history sharing setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub share_past_messages: Option<bool>,
+}
+
+/// Response returned after adding, updating, or removing group members.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GroupMemberMutationResponse {
+    /// Updated Group Info payload.
+    pub group: GroupInfoResponse,
+    /// Structured centered system event pill messages appended to the group timeline.
+    #[serde(default)]
+    pub events: Vec<ChatMessage>,
+}
+
+/// Query parameters for `GET /api/rooms/{id}/mention-candidates`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(
+    feature = "openapi",
+    derive(utoipa::ToSchema, utoipa::IntoParams),
+    into_params(parameter_in = Query)
+)]
+pub struct MentionCandidatesQuery {
+    /// Optional case-insensitive filter matching agent id, name, role, or home Space name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub q: Option<String>,
+}
+
+/// One `@mention` candidate returned for a group channel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MentionCandidate {
+    /// The Agent's id.
+    pub agent_id: ConfiguredAgentId,
+    /// Display name.
+    pub name: String,
+    /// Optional concise role subtitle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// Optional avatar identifier or URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// Owning Space id.
+    pub home_space_id: i64,
+    /// Owning Space display name.
+    pub home_space_name: String,
+    /// Whether adding this agent would join it as an isolated cross-Space Guest.
+    pub is_cross_space_guest: bool,
+    /// Principal classification.
+    pub principal_kind: AgentPrincipalKind,
+    /// Current participation mode (for `inGroup`) or default mode on join (`smart`).
+    pub participation_mode: ParticipationMode,
+    /// Default past-history sharing toggle when adding this agent (`true` same-Space, `false` Guest).
+    pub default_share_past_messages: bool,
+    /// Live availability status.
+    pub availability_status: AgentAvailabilityStatus,
+}
+
+/// `GET /api/rooms/{id}/mention-candidates`: grouped `@mention` suggestions for 1-tap add.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MentionCandidatesResponse {
+    /// The group channel room id.
+    pub room: RoomId,
+    /// Owning Space id.
+    pub space_id: i64,
+    /// Owning Space display name.
+    pub space_name: String,
+    /// Agents already participating in this group.
+    pub in_group: Vec<MentionCandidate>,
+    /// Agents not yet in this group that may be added with 1 tap.
+    pub can_add: Vec<MentionCandidate>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn participation_mode_and_member_dtos_round_trip() {
+        assert_eq!(
+            serde_json::to_string(&ParticipationMode::MentionOnly).unwrap(),
+            "\"mention_only\""
+        );
+        let parsed: UpdateGroupMemberRequest = serde_json::from_value(serde_json::json!({
+            "participationMode": "lead",
+            "sharePastMessages": false
+        }))
+        .unwrap();
+        assert_eq!(parsed.participation_mode, Some(ParticipationMode::Lead));
+        assert_eq!(parsed.share_past_messages, Some(false));
+        assert_eq!(
+            serde_json::from_value::<UpdateGroupMemberRequest>(
+                serde_json::to_value(&parsed).unwrap()
+            )
+            .unwrap(),
+            parsed
+        );
+    }
 }

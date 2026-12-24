@@ -129,6 +129,21 @@ impl PinnedMessageStore {
     pub async fn pinned_ids_in(&self, ids: &[MessageId]) -> Result<BTreeSet<MessageId>, DbError> {
         pinned_ids_in_txn(&self.conn, ids).await
     }
+
+    /// Counts pinned messages inside `room`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn count_in_room(&self, room: RoomId) -> Result<u32, DbError> {
+        use sea_orm::PaginatorTrait as _;
+
+        let count = pinned_message::Entity::find()
+            .filter(pinned_message::Column::RoomId.eq(room.get()))
+            .count(&self.conn)
+            .await?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
 }
 
 /// [`PinnedMessageStore::list_for_room`]'s pinned list on `conn`, newest-pinned first.

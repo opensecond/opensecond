@@ -455,6 +455,12 @@ impl TalkService {
         self.inner.assistant.as_ref()
     }
 
+    /// Underlying message block store.
+    #[must_use]
+    pub(crate) fn blocks(&self) -> &MessageBlockStore {
+        &self.inner.blocks
+    }
+
     /// Weak reference to the underlying assistant.
     #[must_use]
     pub(crate) fn assistant_weak(&self) -> std::sync::Weak<dyn Assistant> {

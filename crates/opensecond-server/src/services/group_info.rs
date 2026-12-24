@@ -1,0 +1,909 @@
+//! Group Info, member management, cross-Space Guest joining, per-member participation and
+//! history sharing, centered system event pills, and grouped `@mention` candidates.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use opensecond_api::chat::{ChatMessage, GroupEventBlock, GroupEventKind, MessageBlock};
+use opensecond_api::connections::{ConnectionKind, ConnectionStatus, ConnectionsQuery};
+use opensecond_api::ids::ConfiguredAgentId;
+use opensecond_api::room_notifications::NotificationMode as ApiNotificationMode;
+use opensecond_api::scopes::{
+    AddGroupMembersRequest, GroupInfoCounts, GroupInfoResponse, GroupMemberMutationResponse,
+    GroupMemberView, MentionCandidate, MentionCandidatesResponse,
+    ParticipationMode as ApiParticipationMode, UpdateGroupMemberRequest,
+};
+use opensecond_core::agents::{Agent, AgentId};
+use opensecond_core::group_info::{
+    AgentAvailabilityStatus as CoreAvailability, MentionCandidateItem, default_participation_mode,
+    default_share_past_messages, derive_agent_availability,
+    filter_and_partition_mention_candidates, format_history_sharing_changed_pill,
+    format_member_added_pill, format_member_removed_pill, format_mode_changed_pill,
+    is_cross_space_guest, role_for_group_join,
+};
+use opensecond_core::message::{Author, NewMessage};
+use opensecond_core::scope::{
+    LanePolicy, OWNER_USER, ParticipationMode, RosterEntry, ScopeLifetime, ScopeRefusal,
+    check_agent_roster_membership,
+};
+use opensecond_core::space::SpaceKind;
+use opensecond_core::{RoomId, SpaceId};
+use opensecond_db::{DbError, ScopeStoreError};
+
+use crate::app::AppState;
+use crate::convert::{message_to_api, room_to_api, timestamp_to_api};
+use crate::services::agent_turns::AgentTurnError;
+use crate::services::agents::wire::principal_kind_to_api;
+use crate::services::chat::chat_lines;
+use crate::services::message_blocks;
+use crate::services::room_notifications::RoomNotificationError;
+use crate::services::state::{STAR_USER, external_to_api, participation_mode_to_api};
+
+/// Why a Group Info or member mutation request was refused or failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum GroupInfoError {
+    /// No such room or group member.
+    #[error("{0}")]
+    NotFound(&'static str),
+    /// The request was refused (400).
+    #[error("{message}")]
+    Refused {
+        /// Human-readable reason.
+        message: String,
+        /// Optional stable machine-readable code.
+        code: Option<&'static str>,
+    },
+    /// Space or principal isolation refused membership (403).
+    #[error("{message}")]
+    Forbidden {
+        /// Human-readable reason.
+        message: String,
+        /// Stable machine-readable code.
+        code: &'static str,
+    },
+    /// Storage failed.
+    #[error(transparent)]
+    Database(#[from] DbError),
+}
+
+impl GroupInfoError {
+    fn refused(message: impl Into<String>) -> Self {
+        Self::Refused {
+            message: message.into(),
+            code: None,
+        }
+    }
+
+    fn refused_coded(message: impl Into<String>, code: &'static str) -> Self {
+        Self::Refused {
+            message: message.into(),
+            code: Some(code),
+        }
+    }
+
+    fn from_refusal(refusal: &ScopeRefusal) -> Self {
+        if refusal.is_forbidden() {
+            Self::Forbidden {
+                message: refusal.to_string(),
+                code: refusal.code(),
+            }
+        } else {
+            Self::Refused {
+                message: refusal.to_string(),
+                code: Some(refusal.code()),
+            }
+        }
+    }
+}
+
+impl From<ScopeStoreError> for GroupInfoError {
+    fn from(error: ScopeStoreError) -> Self {
+        match error {
+            ScopeStoreError::NotFound(_) => Self::NotFound("no such room"),
+            ScopeStoreError::Refused(refusal) => Self::from_refusal(&refusal),
+            ScopeStoreError::Db(err) => Self::Database(err),
+            other => Self::refused(other.to_string()),
+        }
+    }
+}
+
+impl From<AgentTurnError> for GroupInfoError {
+    fn from(error: AgentTurnError) -> Self {
+        match error {
+            AgentTurnError::Db(err) => Self::Database(err),
+            other => Self::refused(other.to_string()),
+        }
+    }
+}
+
+impl From<RoomNotificationError> for GroupInfoError {
+    fn from(error: RoomNotificationError) -> Self {
+        match error {
+            RoomNotificationError::NotFound => Self::NotFound("no such room"),
+            RoomNotificationError::Invalid(err) => Self::refused(err.to_string()),
+            RoomNotificationError::Database(err) => Self::Database(err),
+        }
+    }
+}
+
+/// On-demand service backing Group Info, membership mutations, event pills, and `@mention`
+/// candidates (adds zero fields to `AppState::Inner`).
+#[derive(Clone, Debug)]
+pub struct GroupInfoService {
+    app: AppState,
+}
+
+impl GroupInfoService {
+    /// Constructs a [`GroupInfoService`] over `app`.
+    #[must_use]
+    pub const fn new(app: AppState) -> Self {
+        Self { app }
+    }
+
+    /// Reads the complete Group Info payload for `room`.
+    ///
+    /// # Errors
+    ///
+    /// [`GroupInfoError::NotFound`] or [`GroupInfoError::Database`].
+    pub async fn get_info(&self, room: RoomId) -> Result<GroupInfoResponse, GroupInfoError> {
+        let Some(row) = self.app.rooms().store().get(room).await? else {
+            return Err(GroupInfoError::NotFound("no such room"));
+        };
+        let scopes = self.app.agent_turns().scopes();
+        let snapshot = scopes.snapshot().await?;
+        let Some(meta) = snapshot.metas.get(&room) else {
+            return Err(GroupInfoError::NotFound("no such room"));
+        };
+        let space_names = scopes.space_names().await?;
+        let space_name = space_name_for(&space_names, meta.space);
+        let notifications = self.app.room_notifications().get(room).await?;
+        let muted = notifications.effective_mode == ApiNotificationMode::Muted
+            || notifications
+                .notifications
+                .muted_until
+                .is_some_and(|until| until > self.app.clock().now().as_second());
+        let starred = scopes
+            .store()
+            .stars(STAR_USER)
+            .await?
+            .iter()
+            .any(|(id, _)| *id == room);
+        let active_agents = self.app.live().active_agent_ids();
+        let (members, mut app_keys) = self
+            .build_member_views(&snapshot, room, &space_names, &active_agents)
+            .await;
+        collect_space_connection_keys(&self.app, meta.space, &mut app_keys).await;
+        let external_connections: Vec<_> =
+            snapshot.external_of(room).map(external_to_api).collect();
+        let agent_count = saturating_u32(members.len());
+        let guest_count = saturating_u32(members.iter().filter(|m| m.is_guest).count());
+        let member_count = 1u32
+            .saturating_add(agent_count)
+            .saturating_add(saturating_u32(external_connections.len()));
+        let threads = self
+            .app
+            .rooms()
+            .store()
+            .count_bounded_children(room)
+            .await?;
+        let media = self.app.uploads().store().count_in_room(room).await?;
+        let pinned = self.app.pinned_messages().count_in_room(room).await?;
+        let archived = row.is_archived();
+        Ok(GroupInfoResponse {
+            room: room_to_api(room),
+            name: row.name,
+            space_id: meta.space.get(),
+            space_name,
+            visibility: meta.visibility.as_str().to_owned(),
+            kind: meta.lifetime.as_str().to_owned(),
+            archived,
+            starred,
+            group_brief: row.group_brief,
+            member_count,
+            agent_count,
+            guest_count,
+            members,
+            notifications,
+            muted,
+            counts: GroupInfoCounts {
+                threads,
+                apps_tools: saturating_u32(app_keys.len()),
+                media,
+                pinned,
+            },
+            external_connections,
+        })
+    }
+
+    /// Adds one or more agents (same-Space teammates or cross-Space Guests) to `room`, captures
+    /// the join cutoff once before emitting pills, and broadcasts centered system event pills.
+    ///
+    /// # Errors
+    ///
+    /// [`GroupInfoError::NotFound`], [`GroupInfoError::Refused`], [`GroupInfoError::Forbidden`],
+    /// or [`GroupInfoError::Database`].
+    pub async fn add_members(
+        &self,
+        room: RoomId,
+        req: AddGroupMembersRequest,
+    ) -> Result<GroupMemberMutationResponse, GroupInfoError> {
+        let scopes = self.app.agent_turns().scopes();
+        let Some(meta) = scopes.store().meta(room).await? else {
+            return Err(GroupInfoError::NotFound("no such room"));
+        };
+        if meta.lifetime == ScopeLifetime::Direct {
+            return Err(GroupInfoError::refused_coded(
+                "Direct message rooms cannot have additional group members.",
+                "direct_dm_not_group",
+            ));
+        }
+        let requested = normalize_add_items(req)?;
+        let (access, agents_map) = scopes.agent_space_access().await?;
+        let space_kind = scopes
+            .space_kind(meta.space)
+            .await?
+            .unwrap_or(SpaceKind::Shared);
+        let before = scopes.materialize(room).await?;
+        let planned =
+            plan_member_additions(requested, &access, &agents_map, &meta, space_kind, &before)?;
+
+        // Capture cutoff ONCE before any system event pill is appended.
+        let cutoff = self
+            .app
+            .messages()
+            .latest_page(room, 1)
+            .await?
+            .messages
+            .last()
+            .map(|m| m.id);
+        let now = self.app.clock().now();
+        let mut events = Vec::with_capacity(planned.len());
+        for (agent, is_guest, role, pm, share) in planned {
+            let entry = RosterEntry {
+                agent: agent.id.clone(),
+                mode: pm.to_agent_mode(),
+                lane_policy: LanePolicy::PerChannel,
+                role,
+                share_past_messages: share,
+                history_cutoff_message_id: cutoff,
+                added_by: Some(OWNER_USER.to_owned()),
+                added_at: now,
+            };
+            scopes.store().put_agent(room, &entry).await?;
+            if share {
+                self.app.agent_turns().reset_cursor(room, &agent.id).await?;
+            } else {
+                self.app
+                    .agent_turns()
+                    .joined_at_cutoff(room, &agent.id, cutoff)
+                    .await?;
+            }
+            let text = format_member_added_pill(&agent.name, is_guest, share);
+            let event = self
+                .emit_group_event(
+                    room,
+                    GroupEventBlock {
+                        kind: GroupEventKind::MemberAdded,
+                        text,
+                        agent_id: Some(ConfiguredAgentId::new(agent.id.as_str())),
+                        agent_name: Some(agent.name.clone()),
+                        is_guest,
+                        participation_mode: Some(participation_mode_to_api(pm)),
+                        previous_mode: None,
+                        share_past_messages: Some(share),
+                    },
+                )
+                .await?;
+            events.push(event);
+        }
+        self.app.live().notify_room_changed(room);
+        Ok(GroupMemberMutationResponse {
+            group: self.get_info(room).await?,
+            events,
+        })
+    }
+
+    /// Updates a member's `participation_mode` and/or `share_past_messages` in `room` and emits
+    /// structured system event pills for each change.
+    ///
+    /// # Errors
+    ///
+    /// [`GroupInfoError::NotFound`], [`GroupInfoError::Refused`], or [`GroupInfoError::Database`].
+    pub async fn update_member(
+        &self,
+        room: RoomId,
+        raw_agent_id: &str,
+        req: UpdateGroupMemberRequest,
+    ) -> Result<GroupMemberMutationResponse, GroupInfoError> {
+        let scopes = self.app.agent_turns().scopes();
+        let Some(meta) = scopes.store().meta(room).await? else {
+            return Err(GroupInfoError::NotFound("no such room"));
+        };
+        if meta.lifetime == ScopeLifetime::Direct {
+            return Err(GroupInfoError::refused_coded(
+                "Direct message rooms do not support group member participation settings.",
+                "direct_dm_not_group",
+            ));
+        }
+        if req.participation_mode.is_none() && req.share_past_messages.is_none() {
+            return Err(GroupInfoError::refused(
+                "Specify participationMode or sharePastMessages to update.",
+            ));
+        }
+        let agent_id = AgentId::parse(raw_agent_id.trim())
+            .map_err(|_| GroupInfoError::refused(format!("{raw_agent_id:?} is not an Agent")))?;
+        let roster = scopes.materialize(room).await?;
+        let Some(existing) = roster.into_iter().find(|entry| entry.agent == agent_id) else {
+            return Err(GroupInfoError::NotFound(
+                "agent is not a member of this group",
+            ));
+        };
+        let agent_names = scopes.agent_names().await?;
+        let agent_name = agent_names
+            .get(&agent_id)
+            .cloned()
+            .unwrap_or_else(|| fallback_agent_name(&agent_id));
+
+        let prev_pm = ParticipationMode::from_agent_mode(existing.mode);
+        let next_pm = req
+            .participation_mode
+            .map_or(prev_pm, participation_mode_from_api);
+        let prev_share = existing.share_past_messages;
+        let next_share = req.share_past_messages.unwrap_or(prev_share);
+        let mut next_cutoff = existing.history_cutoff_message_id;
+        if prev_share && !next_share && next_cutoff.is_none() {
+            next_cutoff = self
+                .app
+                .messages()
+                .latest_page(room, 1)
+                .await?
+                .messages
+                .last()
+                .map(|m| m.id);
+        }
+        let updated = RosterEntry {
+            mode: next_pm.to_agent_mode(),
+            share_past_messages: next_share,
+            history_cutoff_message_id: next_cutoff,
+            ..existing
+        };
+        scopes.store().put_agent(room, &updated).await?;
+        if !prev_share && next_share {
+            self.app.agent_turns().reset_cursor(room, &agent_id).await?;
+        } else if prev_share && !next_share {
+            self.app
+                .agent_turns()
+                .joined_at_cutoff(room, &agent_id, next_cutoff)
+                .await?;
+        }
+
+        let events = self
+            .emit_member_update_events(
+                room,
+                &agent_id,
+                &agent_name,
+                updated.role.is_guest(),
+                prev_pm,
+                next_pm,
+                prev_share,
+                next_share,
+            )
+            .await?;
+        self.app.live().notify_room_changed(room);
+        Ok(GroupMemberMutationResponse {
+            group: self.get_info(room).await?,
+            events,
+        })
+    }
+
+    async fn build_member_views(
+        &self,
+        snapshot: &crate::services::scopes::ScopeSnapshot,
+        room: RoomId,
+        space_names: &BTreeMap<SpaceId, String>,
+        active_agents: &BTreeSet<String>,
+    ) -> (Vec<GroupMemberView>, BTreeSet<String>) {
+        let roster = snapshot.roster(room);
+        let mut members = Vec::with_capacity(roster.len());
+        let mut app_keys = BTreeSet::new();
+        for entry in &roster {
+            let record = snapshot.agents.get(&entry.agent);
+            let name = record.map_or_else(
+                || fallback_agent_name(&entry.agent),
+                |agent| agent.name.clone(),
+            );
+            let home_space = record.map_or(SpaceId::PERSONAL, |agent| agent.home_space);
+            let principal_kind = record.map_or(
+                opensecond_core::agents::PrincipalKind::InternalSpecialist,
+                |agent| agent.principal_kind,
+            );
+            let role = record.and_then(|agent| agent.role.clone());
+            let availability = match record {
+                Some(agent) => self.availability_for(agent, active_agents).await,
+                None => CoreAvailability::Active,
+            };
+            let pm = ParticipationMode::from_agent_mode(entry.mode);
+            collect_agent_app_keys(&self.app, &entry.agent, &mut app_keys).await;
+            members.push(GroupMemberView {
+                agent_id: ConfiguredAgentId::new(entry.agent.as_str()),
+                name,
+                role,
+                avatar: None,
+                participation_mode: participation_mode_to_api(pm),
+                mode: entry.mode.as_str().to_owned(),
+                scope_role: entry.role.as_str().to_owned(),
+                is_guest: entry.role.is_guest(),
+                share_past_messages: entry.share_past_messages,
+                history_cutoff_message_id: entry.history_cutoff_message_id.map(message_to_api),
+                home_space_id: home_space.get(),
+                home_space_name: space_name_for(space_names, home_space),
+                principal_kind: principal_kind_to_api(principal_kind),
+                availability_status: availability_to_api(availability),
+                joined_at: timestamp_to_api(entry.added_at),
+            });
+        }
+        (members, app_keys)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "emits structured mode and history-sharing pills for one member update"
+    )]
+    async fn emit_member_update_events(
+        &self,
+        room: RoomId,
+        agent_id: &AgentId,
+        agent_name: &str,
+        is_guest: bool,
+        prev_pm: ParticipationMode,
+        next_pm: ParticipationMode,
+        prev_share: bool,
+        next_share: bool,
+    ) -> Result<Vec<ChatMessage>, GroupInfoError> {
+        let mut events = Vec::new();
+        if next_pm != prev_pm {
+            events.push(
+                self.emit_group_event(
+                    room,
+                    GroupEventBlock {
+                        kind: GroupEventKind::ParticipationModeChanged,
+                        text: format_mode_changed_pill(agent_name, next_pm),
+                        agent_id: Some(ConfiguredAgentId::new(agent_id.as_str())),
+                        agent_name: Some(agent_name.to_owned()),
+                        is_guest,
+                        participation_mode: Some(participation_mode_to_api(next_pm)),
+                        previous_mode: Some(participation_mode_to_api(prev_pm)),
+                        share_past_messages: None,
+                    },
+                )
+                .await?,
+            );
+        }
+        if next_share != prev_share {
+            events.push(
+                self.emit_group_event(
+                    room,
+                    GroupEventBlock {
+                        kind: GroupEventKind::HistorySharingChanged,
+                        text: format_history_sharing_changed_pill(agent_name, next_share),
+                        agent_id: Some(ConfiguredAgentId::new(agent_id.as_str())),
+                        agent_name: Some(agent_name.to_owned()),
+                        is_guest,
+                        participation_mode: None,
+                        previous_mode: None,
+                        share_past_messages: Some(next_share),
+                    },
+                )
+                .await?,
+            );
+        }
+        Ok(events)
+    }
+
+    /// Removes `raw_agent_id` from `room`, clears its read cursor, and emits a `member_removed`
+    /// system event pill.
+    ///
+    /// # Errors
+    ///
+    /// [`GroupInfoError::NotFound`], [`GroupInfoError::Refused`], or [`GroupInfoError::Database`].
+    pub async fn remove_member(
+        &self,
+        room: RoomId,
+        raw_agent_id: &str,
+    ) -> Result<GroupMemberMutationResponse, GroupInfoError> {
+        let scopes = self.app.agent_turns().scopes();
+        let Some(meta) = scopes.store().meta(room).await? else {
+            return Err(GroupInfoError::NotFound("no such room"));
+        };
+        if meta.lifetime == ScopeLifetime::Direct {
+            return Err(GroupInfoError::refused_coded(
+                "Direct message rooms do not allow removing the owning agent.",
+                "direct_dm_not_group",
+            ));
+        }
+        let agent_id = AgentId::parse(raw_agent_id.trim())
+            .map_err(|_| GroupInfoError::refused(format!("{raw_agent_id:?} is not an Agent")))?;
+        let roster = scopes.materialize(room).await?;
+        let Some(existing) = roster.into_iter().find(|entry| entry.agent == agent_id) else {
+            return Err(GroupInfoError::NotFound(
+                "agent is not a member of this group",
+            ));
+        };
+        let agent_names = scopes.agent_names().await?;
+        let agent_name = agent_names
+            .get(&agent_id)
+            .cloned()
+            .unwrap_or_else(|| fallback_agent_name(&agent_id));
+        scopes.store().remove_agent(room, &agent_id).await?;
+        self.app.agent_turns().reset_cursor(room, &agent_id).await?;
+        let event = self
+            .emit_group_event(
+                room,
+                GroupEventBlock {
+                    kind: GroupEventKind::MemberRemoved,
+                    text: format_member_removed_pill(&agent_name),
+                    agent_id: Some(ConfiguredAgentId::new(agent_id.as_str())),
+                    agent_name: Some(agent_name),
+                    is_guest: existing.role.is_guest(),
+                    participation_mode: None,
+                    previous_mode: None,
+                    share_past_messages: None,
+                },
+            )
+            .await?;
+        self.app.live().notify_room_changed(room);
+        Ok(GroupMemberMutationResponse {
+            group: self.get_info(room).await?,
+            events: vec![event],
+        })
+    }
+
+    /// Returns grouped `@mention` candidates for `room` (`in_group` vs `can_add`).
+    ///
+    /// # Errors
+    ///
+    /// [`GroupInfoError::NotFound`] or [`GroupInfoError::Database`].
+    pub async fn mention_candidates(
+        &self,
+        room: RoomId,
+        query: Option<&str>,
+    ) -> Result<MentionCandidatesResponse, GroupInfoError> {
+        let scopes = self.app.agent_turns().scopes();
+        let snapshot = scopes.snapshot().await?;
+        let Some(meta) = snapshot.metas.get(&room) else {
+            return Err(GroupInfoError::NotFound("no such room"));
+        };
+        let space_kind = scopes
+            .space_kind(meta.space)
+            .await?
+            .unwrap_or(SpaceKind::Shared);
+        let space_names = scopes.space_names().await?;
+        let space_name = space_name_for(&space_names, meta.space);
+        let active_agents = self.app.live().active_agent_ids();
+        let in_group_map: BTreeMap<AgentId, RosterEntry> = snapshot
+            .roster(room)
+            .into_iter()
+            .map(|entry| (entry.agent.clone(), entry))
+            .collect();
+
+        let mut rows = Vec::new();
+        for agent in snapshot.agents.values() {
+            if !agent.enabled {
+                continue;
+            }
+            let existing = in_group_map.get(&agent.id);
+            let in_group = existing.is_some();
+            let is_guest = existing.map_or_else(
+                || is_cross_space_guest(agent, meta.space, space_kind),
+                |entry| entry.role.is_guest(),
+            );
+            let pm = existing.map_or_else(default_participation_mode, |entry| {
+                ParticipationMode::from_agent_mode(entry.mode)
+            });
+            let availability = self.availability_for(agent, &active_agents).await;
+            rows.push(CandidateRow {
+                in_group,
+                pm,
+                dto: MentionCandidate {
+                    agent_id: ConfiguredAgentId::new(agent.id.as_str()),
+                    name: agent.name.clone(),
+                    role: agent.role.clone(),
+                    avatar: None,
+                    home_space_id: agent.home_space.get(),
+                    home_space_name: space_name_for(&space_names, agent.home_space),
+                    is_cross_space_guest: is_guest,
+                    principal_kind: principal_kind_to_api(agent.principal_kind),
+                    participation_mode: participation_mode_to_api(pm),
+                    default_share_past_messages: default_share_past_messages(is_guest),
+                    availability_status: availability_to_api(availability),
+                },
+            });
+        }
+
+        let (in_group, can_add) = filter_and_partition_mention_candidates(query, rows);
+        Ok(MentionCandidatesResponse {
+            room: room_to_api(room),
+            space_id: meta.space.get(),
+            space_name,
+            in_group: in_group.into_iter().map(|r| r.dto).collect(),
+            can_add: can_add.into_iter().map(|r| r.dto).collect(),
+        })
+    }
+
+    pub(crate) async fn availability_for(
+        &self,
+        agent: &Agent,
+        active_agents: &BTreeSet<String>,
+    ) -> CoreAvailability {
+        if !agent.enabled {
+            return CoreAvailability::Offline;
+        }
+        let running_threads = self
+            .app
+            .delegation()
+            .store()
+            .running_count_for_agent(&agent.id)
+            .await
+            .map_or(0, saturating_u32);
+        let hard_brake = self
+            .app
+            .budget_ledger()
+            .snapshot(&agent.id, None)
+            .await
+            .ok()
+            .and_then(|snap| {
+                snap.agent_limit_cents
+                    .map(|limit| snap.agent_spent_cents >= limit)
+            })
+            .unwrap_or(false);
+        derive_agent_availability(
+            agent.enabled,
+            active_agents.contains(agent.id.as_str()),
+            running_threads,
+            agent.escalation_note.is_some() || hard_brake,
+        )
+    }
+
+    async fn emit_group_event(
+        &self,
+        room: RoomId,
+        block: GroupEventBlock,
+    ) -> Result<ChatMessage, GroupInfoError> {
+        let now = self.app.clock().now();
+        let stored = self
+            .app
+            .messages()
+            .append(
+                NewMessage {
+                    room,
+                    author: Author::Event,
+                    text: block.text.clone(),
+                    reply_to: None,
+                },
+                now,
+            )
+            .await?;
+        let msg_block = MessageBlock::GroupEvent(Box::new(block));
+        message_blocks::keep(
+            self.app.talk().blocks(),
+            stored.id,
+            std::slice::from_ref(&msg_block),
+            now,
+        )
+        .await?;
+        let mut lines = chat_lines(
+            std::slice::from_ref(&stored),
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            now,
+        );
+        let mut chat_msg = lines
+            .pop()
+            .ok_or_else(|| GroupInfoError::refused("could not build group event message"))?;
+        chat_msg.blocks = vec![msg_block];
+        self.app.live().push_message(room, None, chat_msg.clone());
+        Ok(chat_msg)
+    }
+}
+
+struct CandidateRow {
+    in_group: bool,
+    pm: ParticipationMode,
+    dto: MentionCandidate,
+}
+
+impl MentionCandidateItem for CandidateRow {
+    fn agent_id(&self) -> &str {
+        self.dto.agent_id.as_str()
+    }
+
+    fn display_name(&self) -> &str {
+        &self.dto.name
+    }
+
+    fn role_label(&self) -> Option<&str> {
+        self.dto.role.as_deref()
+    }
+
+    fn home_space_name(&self) -> &str {
+        &self.dto.home_space_name
+    }
+
+    fn in_group(&self) -> bool {
+        self.in_group
+    }
+
+    fn is_cross_space_guest(&self) -> bool {
+        self.dto.is_cross_space_guest
+    }
+
+    fn participation_mode(&self) -> ParticipationMode {
+        self.pm
+    }
+}
+
+type PlannedAddition = (
+    Agent,
+    bool,
+    opensecond_core::scope::ScopeRole,
+    ParticipationMode,
+    bool,
+);
+
+fn plan_member_additions(
+    requested: Vec<opensecond_api::scopes::AddGroupMemberItem>,
+    access: &opensecond_core::rebac::SpaceAccess,
+    agents_map: &BTreeMap<AgentId, Agent>,
+    meta: &opensecond_core::scope::ScopeMeta,
+    space_kind: SpaceKind,
+    before: &[RosterEntry],
+) -> Result<Vec<PlannedAddition>, GroupInfoError> {
+    let existing_ids: BTreeSet<&AgentId> = before.iter().map(|e| &e.agent).collect();
+    let mut planned = Vec::with_capacity(requested.len());
+    let mut seen = BTreeSet::new();
+    for item in requested {
+        let agent_id = AgentId::parse(item.agent_id.as_str().trim())
+            .map_err(|_| GroupInfoError::refused(format!("{:?} is not an Agent", item.agent_id)))?;
+        if !seen.insert(agent_id.clone()) {
+            return Err(GroupInfoError::refused_coded(
+                format!("Agent {agent_id} appears more than once in this request."),
+                "duplicate_agent",
+            ));
+        }
+        let agent = agents_map
+            .get(&agent_id)
+            .ok_or_else(|| GroupInfoError::refused(format!("there is no Agent {agent_id}")))?;
+        if !agent.enabled {
+            return Err(GroupInfoError::refused_coded(
+                format!("Agent {agent_id} is disabled."),
+                "agent_disabled",
+            ));
+        }
+        if existing_ids.contains(&agent_id) {
+            return Err(GroupInfoError::refused_coded(
+                format!("Agent {agent_id} is already in this group."),
+                "already_member",
+            ));
+        }
+        let is_guest = is_cross_space_guest(agent, meta.space, space_kind);
+        let role = role_for_group_join(meta.lifetime, is_guest);
+        check_agent_roster_membership(access, agent, meta, space_kind, role)
+            .map_err(|refusal| GroupInfoError::from_refusal(&refusal))?;
+        let pm = item
+            .participation_mode
+            .map_or_else(default_participation_mode, participation_mode_from_api);
+        let share = item
+            .share_past_messages
+            .unwrap_or_else(|| default_share_past_messages(is_guest));
+        planned.push((agent.clone(), is_guest, role, pm, share));
+    }
+    Ok(planned)
+}
+
+async fn collect_space_connection_keys(app: &AppState, space: SpaceId, out: &mut BTreeSet<String>) {
+    if let Some(connections) = app.connections()
+        && let Ok(views) = connections
+            .list(&ConnectionsQuery {
+                space: Some(space.get()),
+                kind: None,
+            })
+            .await
+    {
+        for view in views.connections {
+            if matches!(view.kind, ConnectionKind::App | ConnectionKind::Mcp)
+                && view.state == ConnectionStatus::Connected
+            {
+                out.insert(format!("conn:{}", view.id));
+            }
+        }
+    }
+}
+
+fn normalize_add_items(
+    req: AddGroupMembersRequest,
+) -> Result<Vec<opensecond_api::scopes::AddGroupMemberItem>, GroupInfoError> {
+    let mut items = Vec::with_capacity(req.members.len() + usize::from(req.agent_id.is_some()));
+    if let Some(agent_id) = req.agent_id {
+        items.push(opensecond_api::scopes::AddGroupMemberItem {
+            agent_id,
+            participation_mode: req.participation_mode,
+            share_past_messages: req.share_past_messages,
+        });
+    }
+    items.extend(req.members);
+    if items.is_empty() {
+        return Err(GroupInfoError::refused(
+            "Specify agentId or at least one entry in members.",
+        ));
+    }
+    Ok(items)
+}
+
+async fn collect_agent_app_keys(app: &AppState, agent_id: &AgentId, out: &mut BTreeSet<String>) {
+    let store = app.agents().store();
+    if let Ok(tools) = store.tools(agent_id).await {
+        for tool in tools {
+            match tool {
+                opensecond_core::agents::AgentTool::Server { name } => {
+                    out.insert(format!("tool:{name}"));
+                }
+                opensecond_core::agents::AgentTool::Mcp { name, .. } => {
+                    out.insert(format!("mcp:{name}"));
+                }
+            }
+        }
+    }
+    if let Ok(channels) = store.channels(agent_id).await {
+        for channel in channels {
+            out.insert(format!(
+                "chan:{}:{}",
+                channel.kind.as_str(),
+                channel.address
+            ));
+        }
+    }
+}
+
+pub(crate) fn participation_mode_from_api(mode: ApiParticipationMode) -> ParticipationMode {
+    match mode {
+        ApiParticipationMode::Lead => ParticipationMode::Lead,
+        ApiParticipationMode::Smart => ParticipationMode::Smart,
+        ApiParticipationMode::MentionOnly => ParticipationMode::MentionOnly,
+    }
+}
+
+pub(crate) const fn availability_to_api(
+    status: CoreAvailability,
+) -> opensecond_api::agents::AgentAvailabilityStatus {
+    match status {
+        CoreAvailability::Active => opensecond_api::agents::AgentAvailabilityStatus::Active,
+        CoreAvailability::Busy => opensecond_api::agents::AgentAvailabilityStatus::Busy,
+        CoreAvailability::Idle => opensecond_api::agents::AgentAvailabilityStatus::Idle,
+        CoreAvailability::Offline => opensecond_api::agents::AgentAvailabilityStatus::Offline,
+    }
+}
+
+pub(crate) fn space_name_for(space_names: &BTreeMap<SpaceId, String>, space: SpaceId) -> String {
+    space_names.get(&space).cloned().unwrap_or_else(|| {
+        if space == SpaceId::PERSONAL {
+            "Personal".to_owned()
+        } else {
+            format!("Space {}", space.get())
+        }
+    })
+}
+
+pub(crate) fn fallback_agent_name(agent_id: &AgentId) -> String {
+    if agent_id.is_main() {
+        "Main".to_owned()
+    } else {
+        agent_id.as_str().to_owned()
+    }
+}
+
+pub(crate) fn saturating_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}

@@ -35,6 +35,8 @@ pub fn parse_principal_kind(raw: &str) -> Option<PrincipalKind> {
 
 /// The longest name, in characters.
 pub const NAME_MAX: usize = 80;
+/// The longest short role label (e.g. "Architect", "Product Designer"), in characters.
+pub const ROLE_MAX: usize = 80;
 /// The longest principal, in characters.
 pub const PRINCIPAL_MAX: usize = 120;
 /// The longest persona, in characters.
@@ -142,6 +144,8 @@ pub struct Agent {
     pub id: AgentId,
     /// Its name, as the apps show it.
     pub name: String,
+    /// Optional concise role subtitle (e.g. "Architect", "QA & Release").
+    pub role: Option<String>,
     /// Its system prompt; none for the default agent, which runs on the server's own rules.
     pub persona: Option<String>,
     /// Who it works for, a display name only: the policies decide, not this.
@@ -176,6 +180,8 @@ pub struct Agent {
     pub escalation_note: Option<String>,
     /// Maximum bounded Threads this Agent may hold in `running` simultaneously (`1..=32`).
     pub max_concurrent_threads: u8,
+    /// Default notification preference (`all`, `important`, or `muted`).
+    pub notification_mode: crate::room_notifications::NotificationMode,
 }
 
 impl Agent {
@@ -186,6 +192,7 @@ impl Agent {
         Self {
             id: AgentId::MAIN,
             name: DEFAULT_NAME.to_owned(),
+            role: None,
             persona: None,
             principal: DEFAULT_PRINCIPAL.to_owned(),
             dm_room_id: Some(RoomId::MAIN),
@@ -202,6 +209,7 @@ impl Agent {
             escalation_policy: EscalationPolicy::OneHop,
             escalation_note: None,
             max_concurrent_threads: DEFAULT_MAX_CONCURRENT_THREADS,
+            notification_mode: crate::room_notifications::NotificationMode::All,
         }
     }
 
@@ -220,6 +228,12 @@ impl Agent {
             return self.validate_main();
         }
         text_field(&self.name, "name", NAME_MAX)?;
+        if let Some(role) = &self.role {
+            text_field(role, "role", ROLE_MAX)?;
+            if role.chars().any(char::is_control) {
+                return Err(AgentError::ControlChar("role"));
+            }
+        }
         text_field(&self.principal, "principal", PRINCIPAL_MAX)?;
         if let Some(persona) = &self.persona {
             text_field(persona, "persona", PERSONA_MAX)?;
@@ -268,12 +282,14 @@ impl Agent {
 
     fn validate_main(&self) -> Result<(), AgentError> {
         let main = Self {
+            role: self.role.clone(),
             spend_cap: self.spend_cap.clone(),
             budget_limit_cents: self.budget_limit_cents,
             budget_spent_cents: self.budget_spent_cents,
             escalation_policy: self.escalation_policy,
             escalation_note: self.escalation_note.clone(),
             max_concurrent_threads: self.max_concurrent_threads,
+            notification_mode: self.notification_mode,
             ..Self::main()
         };
         let refused = if self.name != main.name {
@@ -313,6 +329,12 @@ impl Agent {
         }
         if let Some(note) = &self.escalation_note {
             text_field(note, "escalation_note", ESCALATION_NOTE_MAX)?;
+        }
+        if let Some(role) = &self.role {
+            text_field(role, "role", ROLE_MAX)?;
+            if role.chars().any(char::is_control) {
+                return Err(AgentError::ControlChar("role"));
+            }
         }
         Ok(())
     }
@@ -379,6 +401,7 @@ mod tests {
         Agent {
             id: AgentId::parse("client-a").unwrap(),
             name: "Example helper".to_owned(),
+            role: Some("Analyst".to_owned()),
             persona: Some("You help the example team.".to_owned()),
             principal: "Example Ltd".to_owned(),
             dm_room_id: Some(RoomId::new(5)),
@@ -398,6 +421,7 @@ mod tests {
             escalation_policy: EscalationPolicy::OneHop,
             escalation_note: None,
             max_concurrent_threads: DEFAULT_MAX_CONCURRENT_THREADS,
+            notification_mode: crate::room_notifications::NotificationMode::All,
         }
     }
 

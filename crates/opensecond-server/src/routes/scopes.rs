@@ -7,15 +7,17 @@
 //! external people let into it (`POST /api/rooms/{id}/external`, `DELETE /api/external/{id}`).
 
 use axum::Json;
-use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, State};
+use axum::extract::rejection::{PathRejection, QueryRejection};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use opensecond_api::error::{ErrorBody, OkReply};
 use opensecond_api::patch::Patch;
 use opensecond_api::rooms::{RoomUpdateRequest, RoomUpdateResponse};
 use opensecond_api::scopes::{
-    ExternalConnection, NewChannel, NewExternalConnection, NewThreadGuest, RosterChange, ScopeView,
+    AddGroupMembersRequest, ExternalConnection, GroupInfoResponse, GroupMemberMutationResponse,
+    MentionCandidatesQuery, MentionCandidatesResponse, NewChannel, NewExternalConnection,
+    NewThreadGuest, RosterChange, ScopeView, UpdateGroupMemberRequest,
 };
 use opensecond_core::task::ProjectId as CoreProjectId;
 use opensecond_core::{RoomId, SpaceId};
@@ -24,6 +26,7 @@ use crate::app::AppState;
 use crate::convert::{project_to_api, room_to_api};
 use crate::error::ApiError;
 use crate::extract::{Invalid, JsonBody, SignedIn, Valid, Viewer};
+use crate::services::group_info::GroupInfoError;
 use crate::services::rooms::{
     DescriptionUpdate, ProjectUpdate, RoomDeleteError, RoomManageError, RoomPatch, RoomTargetPatch,
 };
@@ -163,6 +166,11 @@ pub(super) async fn update_room(
         Patch::Clear => DescriptionUpdate::Clear,
         Patch::Set(text) => DescriptionUpdate::Set(text),
     };
+    let group_brief = match req.group_brief {
+        Patch::Keep => DescriptionUpdate::Keep,
+        Patch::Clear => DescriptionUpdate::Clear,
+        Patch::Set(text) => DescriptionUpdate::Set(text),
+    };
     let project = match req.project_id {
         Patch::Keep => ProjectUpdate::Keep,
         Patch::Clear => ProjectUpdate::Clear,
@@ -174,6 +182,7 @@ pub(super) async fn update_room(
     let room_patch = RoomPatch {
         name: req.name,
         description,
+        group_brief,
         project,
         space_id: req.space_id.map(SpaceId::new),
         target: RoomTargetPatch::Keep,
@@ -200,6 +209,7 @@ pub(super) async fn update_room(
         visibility: managed.visibility,
         kind: managed.kind,
         description: managed.description,
+        group_brief: managed.group_brief,
         project_id: managed.room.project.map(project_to_api),
         project_name: managed.project_name,
         archived: managed.room.is_archived(),
@@ -659,6 +669,202 @@ fn delete_failure(error: RoomDeleteError) -> Response {
         ),
         RoomDeleteError::Database(err) => {
             tracing::error!(error = %err, "deleting a channel failed");
+            ApiError::Internal.into_response()
+        }
+    }
+}
+
+/// Complete Group Info payload for a channel: Space name, editable group brief, members with
+/// participation modes and history sharing, notification state, and counts.
+#[utoipa::path(
+    get,
+    path = "/api/rooms/{id}/info",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "The room or channel's id")),
+    responses(
+        (status = 200, description = "Group Info payload", body = GroupInfoResponse),
+        (status = 401, description = "Sign-in is enforced and there is no session", body = ErrorBody),
+        (status = 404, description = "No such room", body = ErrorBody),
+    )
+)]
+pub(super) async fn get_info(
+    State(app): State<AppState>,
+    _viewer: Viewer,
+    path: Result<Path<i64>, PathRejection>,
+) -> Response {
+    let Some(room) = room_of(path) else {
+        return not_found();
+    };
+    group_answer(app.group_info().get_info(room).await)
+}
+
+/// Adds one or more agents (same-Space teammates or isolated cross-Space Guests) to a group
+/// channel and emits centered system event pills.
+#[utoipa::path(
+    post,
+    path = "/api/rooms/{id}/members",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "The group channel's room id")),
+    request_body = AddGroupMembersRequest,
+    responses(
+        (status = 200, description = "Updated Group Info and emitted event pills", body = GroupMemberMutationResponse),
+        (status = 400, description = "Direct DM, empty/duplicate request, unknown/disabled/existing agent, or malformed body", body = ErrorBody),
+        (status = 401, description = "No signed-in device: adding members needs one in either mode", body = ErrorBody),
+        (status = 404, description = "No such room", body = ErrorBody),
+    )
+)]
+pub(super) async fn add_members(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<i64>, PathRejection>,
+    body: Result<JsonBody, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Some(room) = room_of(path) else {
+        return not_found();
+    };
+    let req = match body.and_then(|JsonBody(value)| Valid::<AddGroupMembersRequest>::check(value)) {
+        Ok(Valid(req)) => req,
+        Err(error) => return error.into_response(),
+    };
+    group_answer(app.group_info().add_members(room, req).await)
+}
+
+/// Updates a group member's participation mode and/or past-history sharing setting.
+#[utoipa::path(
+    patch,
+    path = "/api/rooms/{id}/members/{agent_id}",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(
+        ("id" = i64, Path, description = "The group channel's room id"),
+        ("agent_id" = String, Path, description = "The agent's id")
+    ),
+    request_body = UpdateGroupMemberRequest,
+    responses(
+        (status = 200, description = "Updated Group Info and emitted event pills", body = GroupMemberMutationResponse),
+        (status = 400, description = "Direct DM, empty patch, invalid agent id, or malformed body", body = ErrorBody),
+        (status = 401, description = "No signed-in device: updating members needs one in either mode", body = ErrorBody),
+        (status = 404, description = "No such room or group member", body = ErrorBody),
+    )
+)]
+pub(super) async fn update_member(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<(i64, String)>, PathRejection>,
+    body: Result<JsonBody, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Ok(Path((raw_room, agent_id))) = path else {
+        return not_found();
+    };
+    if raw_room <= 0 {
+        return not_found();
+    }
+    let req = match body.and_then(|JsonBody(value)| Valid::<UpdateGroupMemberRequest>::check(value))
+    {
+        Ok(Valid(req)) => req,
+        Err(error) => return error.into_response(),
+    };
+    group_answer(
+        app.group_info()
+            .update_member(RoomId::new(raw_room), &agent_id, req)
+            .await,
+    )
+}
+
+/// Removes an agent member from a group channel and emits a centered system event pill.
+#[utoipa::path(
+    delete,
+    path = "/api/rooms/{id}/members/{agent_id}",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(
+        ("id" = i64, Path, description = "The group channel's room id"),
+        ("agent_id" = String, Path, description = "The agent's id")
+    ),
+    responses(
+        (status = 200, description = "Updated Group Info and emitted event pill", body = GroupMemberMutationResponse),
+        (status = 400, description = "Direct DM or invalid agent id", body = ErrorBody),
+        (status = 401, description = "No signed-in device: removing members needs one in either mode", body = ErrorBody),
+        (status = 404, description = "No such room or group member", body = ErrorBody),
+    )
+)]
+pub(super) async fn remove_member(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<(i64, String)>, PathRejection>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Ok(Path((raw_room, agent_id))) = path else {
+        return not_found();
+    };
+    if raw_room <= 0 {
+        return not_found();
+    }
+    group_answer(
+        app.group_info()
+            .remove_member(RoomId::new(raw_room), &agent_id)
+            .await,
+    )
+}
+
+/// Grouped `@mention` candidates for a group channel: current members vs agents available for
+/// 1-tap add (including cross-Space Guest metadata).
+#[utoipa::path(
+    get,
+    path = "/api/rooms/{id}/mention-candidates",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "The group channel's room id"), MentionCandidatesQuery),
+    responses(
+        (status = 200, description = "Grouped @mention candidates", body = MentionCandidatesResponse),
+        (status = 401, description = "Sign-in is enforced and there is no session", body = ErrorBody),
+        (status = 404, description = "No such room", body = ErrorBody),
+    )
+)]
+pub(super) async fn mention_candidates(
+    State(app): State<AppState>,
+    _viewer: Viewer,
+    path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<MentionCandidatesQuery>, QueryRejection>,
+) -> Response {
+    let Some(room) = room_of(path) else {
+        return not_found();
+    };
+    let q = query.ok().and_then(|Query(inner)| inner.q);
+    group_answer(
+        app.group_info()
+            .mention_candidates(room, q.as_deref())
+            .await,
+    )
+}
+
+fn group_answer<T: serde::Serialize>(result: Result<T, GroupInfoError>) -> Response {
+    match result {
+        Ok(value) => Json(value).into_response(),
+        Err(GroupInfoError::NotFound(message)) => refusal(StatusCode::NOT_FOUND, message),
+        Err(GroupInfoError::Refused {
+            message,
+            code: Some(code),
+        }) => refusal_coded(StatusCode::BAD_REQUEST, message, code),
+        Err(GroupInfoError::Refused {
+            message,
+            code: None,
+        }) => refusal(StatusCode::BAD_REQUEST, message),
+        Err(GroupInfoError::Forbidden { message, code }) => {
+            refusal_coded(StatusCode::FORBIDDEN, message, code)
+        }
+        Err(GroupInfoError::Database(error)) => {
+            tracing::error!(%error, "a Group Info route failed");
             ApiError::Internal.into_response()
         }
     }

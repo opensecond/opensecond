@@ -955,6 +955,7 @@ async fn thread_guest_rejected_on_main_and_direct_dms_and_no_rel_public_in() {
                     lifetime: ScopeLifetime::Ongoing,
                     parent: None,
                     task: None,
+                    group_brief: None,
                 },
                 participants: vec![Participant::Agent(
                     guest_agent.id.clone(),
@@ -969,6 +970,7 @@ async fn thread_guest_rejected_on_main_and_direct_dms_and_no_rel_public_in() {
                     lifetime: ScopeLifetime::Direct,
                     parent: None,
                     task: None,
+                    group_brief: None,
                 },
                 participants: vec![
                     Participant::Agent(bystander_agent.id.clone(), ScopeRole::Member),
@@ -1007,6 +1009,7 @@ async fn thread_guest_rejected_on_main_and_direct_dms_and_no_rel_public_in() {
                 lifetime: ScopeLifetime::Direct,
                 parent: None,
                 task: None,
+                group_brief: None,
             },
             participants: vec![Participant::Agent(
                 bystander_agent.id.clone(),

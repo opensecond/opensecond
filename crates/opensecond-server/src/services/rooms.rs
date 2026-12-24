@@ -13,6 +13,7 @@ use opensecond_api::rooms::{RoomsChangeKind, RoomsEvent};
 use opensecond_core::agents::turn_taking::speaker_label;
 use opensecond_core::agents::{Agent, AgentId};
 use opensecond_core::event::NewEvent;
+use opensecond_core::group_info::validate_group_brief;
 use opensecond_core::guard::key_mask::mask as mask_secrets;
 use opensecond_core::message::preview;
 use opensecond_core::rebac::SpaceAccess;
@@ -305,6 +306,8 @@ pub struct RoomPatch {
     pub name: Option<String>,
     /// Description card update.
     pub description: DescriptionUpdate,
+    /// Editable group brief update (persisted on `rooms.group_brief`).
+    pub group_brief: DescriptionUpdate,
     /// Legacy linked project update.
     pub project: ProjectUpdate,
     /// New owning Space id, if moving between Spaces.
@@ -340,6 +343,8 @@ pub struct RoomUpdate {
     pub name: Option<String>,
     /// Description card update.
     pub description: DescriptionUpdate,
+    /// Editable group brief update (persisted on `rooms.group_brief`).
+    pub group_brief: DescriptionUpdate,
     /// Linked project update.
     pub project: ProjectUpdate,
     /// New owning Space id, if moving between Spaces.
@@ -363,6 +368,8 @@ pub struct ManagedRoom {
     pub kind: String,
     /// Distilled room description card text, when set.
     pub description: Option<String>,
+    /// Editable group brief text, when set.
+    pub group_brief: Option<String>,
     /// Name of the linked project, when linked.
     pub project_name: Option<String>,
     /// Saved execution target, when available.
@@ -678,6 +685,7 @@ impl RoomsService {
             RoomPatch {
                 name: input.name,
                 description: input.description,
+                group_brief: input.group_brief,
                 project: input.project,
                 space_id: input.space_id,
                 target: input.target,
@@ -795,6 +803,7 @@ impl RoomsService {
 
         let next_name = patch.name.as_deref().map(validate_room_name).transpose()?;
         let next_description = self.resolve_description_patch(&patch.description)?;
+        let next_group_brief = resolve_group_brief_patch(&patch.group_brief)?;
         let (project_patch, resolved_project) = match &patch.project {
             ProjectUpdate::Keep => (None, None),
             ProjectUpdate::Clear => (Some(None), None),
@@ -830,6 +839,27 @@ impl RoomsService {
         let description_changed = self
             .apply_description_patch(updated.id, next_description, now)
             .await?;
+        let (updated, group_brief_changed) = match next_group_brief {
+            DescriptionPatch::Keep => (updated, false),
+            DescriptionPatch::Clear => {
+                let changed = updated.group_brief.is_some();
+                let saved = if changed {
+                    self.rooms.set_group_brief(updated.id, None).await?
+                } else {
+                    updated
+                };
+                (saved, changed)
+            }
+            DescriptionPatch::Set(brief) => {
+                let changed = updated.group_brief.as_deref() != Some(brief.as_str());
+                let saved = if changed {
+                    self.rooms.set_group_brief(updated.id, Some(&brief)).await?
+                } else {
+                    updated
+                };
+                (saved, changed)
+            }
+        };
         let target_applied = if let Some(target) = &next_target {
             let Some(targets) = self.targets.get() else {
                 return Err(RoomManageError::Refused(
@@ -854,7 +884,7 @@ impl RoomsService {
             &before,
             &updated,
             space_changed,
-            description_changed,
+            description_changed || group_brief_changed,
             target_applied,
         ) {
             self.emit_event(&updated, kind, now).await;
@@ -1128,6 +1158,12 @@ impl RoomsService {
                     code: "main_room_protected",
                 });
             }
+            if !matches!(patch.group_brief, DescriptionUpdate::Keep) {
+                return Err(RoomManageError::Protected {
+                    message: "Main's group brief cannot be changed here.".to_owned(),
+                    code: "main_room_protected",
+                });
+            }
             if !matches!(patch.project, ProjectUpdate::Keep) {
                 return Err(RoomManageError::Protected {
                     message: "Main cannot be linked to a project.".to_owned(),
@@ -1285,12 +1321,14 @@ impl RoomsService {
                 )
             },
         );
+        let group_brief = room.group_brief.clone();
         Ok(ManagedRoom {
             room,
             space_id,
             visibility,
             kind,
             description,
+            group_brief,
             project_name,
             target,
             already_archived,
@@ -1592,17 +1630,35 @@ enum DescriptionPatch {
     Set(String),
 }
 
+fn resolve_group_brief_patch(
+    brief: &DescriptionUpdate,
+) -> Result<DescriptionPatch, RoomManageError> {
+    match brief {
+        DescriptionUpdate::Keep => Ok(DescriptionPatch::Keep),
+        DescriptionUpdate::Clear => Ok(DescriptionPatch::Clear),
+        DescriptionUpdate::Set(raw) => {
+            let masked = mask_secrets(raw, &[], None);
+            match validate_group_brief(&masked) {
+                Ok(Some(valid)) => Ok(DescriptionPatch::Set(valid)),
+                Ok(None) => Ok(DescriptionPatch::Clear),
+                Err(msg) => Err(RoomManageError::Refused(msg.to_owned())),
+            }
+        }
+    }
+}
+
 fn validate_nonempty_patch(patch: &RoomPatch) -> Result<(), RoomManageError> {
     if patch.name.is_none()
         && matches!(patch.description, DescriptionUpdate::Keep)
+        && matches!(patch.group_brief, DescriptionUpdate::Keep)
         && matches!(patch.project, ProjectUpdate::Keep)
         && patch.space_id.is_none()
         && matches!(patch.target, RoomTargetPatch::Keep)
         && patch.archived.is_none()
     {
         return Err(RoomManageError::Refused(
-            "Specify at least one field to update (name, description, spaceId, project_id, \
-             project, machine, cwd, worktree, or archived)."
+            "Specify at least one field to update (name, description, groupBrief, spaceId, \
+             project_id, project, machine, cwd, worktree, or archived)."
                 .to_owned(),
         ));
     }

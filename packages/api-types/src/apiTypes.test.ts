@@ -5,15 +5,23 @@ import {
   isProvisionEventClosing,
   isTerminalMigrationPhase,
   isTerminalProvisionStage,
+  type AgentAvailabilityStatus,
+  type AgentInfoResponse,
+  type AgentInfoUpdateRequest,
   type Approval,
   type AuthReply,
   type ChatMessage,
   type Choice,
   type DecisionChoice,
+  type GroupEventBlock,
+  type GroupInfoResponse,
+  type GroupMemberView,
   type LiveDeliveryMode,
   type LiveTypingEvent,
+  type MentionCandidatesResponse,
   type NeedsYouDigestBlock,
   type OpenSecondState,
+  type ParticipationMode,
   type ProviderField,
   type RoomStreamEvent,
   type State,
@@ -83,5 +91,21 @@ describe("@opensecond/api-types", () => {
     expectTypeOf<ThreadSummary["phase"]>().toEqualTypeOf<ThreadPhase | null | undefined>();
     expectTypeOf<TaskLiveEvent["phase"]>().toEqualTypeOf<ThreadPhase | null | undefined>();
     expectTypeOf<ThreadPhase["label"]>().toBeString();
+  });
+
+  it("exposes W13 Group Info, Guest isolation, event pill, mention, and Agent Info types", () => {
+    expectTypeOf<ParticipationMode>().toEqualTypeOf<"lead" | "smart" | "mention_only">();
+    expectTypeOf<AgentAvailabilityStatus>().toEqualTypeOf<"active" | "busy" | "idle" | "offline">();
+    expectTypeOf<GroupInfoResponse["spaceName"]>().toBeString();
+    expectTypeOf<GroupInfoResponse["members"]>().toEqualTypeOf<GroupMemberView[]>();
+    expectTypeOf<GroupMemberView["participationMode"]>().toEqualTypeOf<ParticipationMode>();
+    expectTypeOf<GroupMemberView["isGuest"]>().toBeBoolean();
+    expectTypeOf<GroupMemberView["sharePastMessages"]>().toBeBoolean();
+    expectTypeOf<GroupEventBlock["text"]>().toBeString();
+    expectTypeOf<MentionCandidatesResponse["inGroup"]>().toBeArray();
+    expectTypeOf<MentionCandidatesResponse["canAdd"]>().toBeArray();
+    expectTypeOf<AgentInfoResponse["availabilityStatus"]>().toEqualTypeOf<AgentAvailabilityStatus>();
+    expectTypeOf<NonNullable<AgentInfoResponse["groupsInCommon"]>>().toBeArray();
+    expectTypeOf<AgentInfoUpdateRequest["monthlyLimitCents"]>().toEqualTypeOf<number | null | undefined>();
   });
 });

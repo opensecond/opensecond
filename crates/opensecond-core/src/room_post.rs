@@ -116,6 +116,17 @@ pub fn evaluate_room_post_access(input: &RoomPostAccessInput) -> RoomPostDecisio
                 }
             }
         }
+        Some(ScopeRole::ChannelGuest) => {
+            if input.target_room_lifetime == ScopeLifetime::Ongoing {
+                RoomPostDecision::AllowDirect
+            } else {
+                RoomPostDecision::Deny {
+                    code: "guest_channel_only",
+                    reason: "Channel guest grants only permit posting in the assigned channel."
+                        .to_owned(),
+                }
+            }
+        }
         Some(ScopeRole::Member) => {
             if input.actor_principal_kind == AgentPrincipalKind::ExternalPrincipal
                 && input.target_room_space == SpaceId::PERSONAL

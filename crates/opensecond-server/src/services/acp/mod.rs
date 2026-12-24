@@ -443,7 +443,9 @@ impl AcpAssistant {
             session.lost_kept = false;
             None
         };
-        let mut delivery = envelope.prepare(room, Some(&session.id), handover).await;
+        let mut delivery = envelope
+            .prepare_for_agent(room, turn.lane.agent(), Some(&session.id), handover)
+            .await;
         let mut prompt_text = envelope::wrap(
             &delivery.text,
             &self.without_cards(turn, handover.is_some()),
@@ -867,7 +869,12 @@ impl AcpAssistant {
     ) -> (Prepared, String) {
         use std::fmt::Write as _;
         let delivery = envelope
-            .prepare(turn.room, Some(&session.id), Some(preface))
+            .prepare_for_agent(
+                turn.room,
+                turn.lane.agent(),
+                Some(&session.id),
+                Some(preface),
+            )
             .await;
         let mut out = String::new();
         let clean_prior = prior_text.trim();

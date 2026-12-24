@@ -412,6 +412,8 @@ async fn migration_preserves_all_12_tables_handles_orphans_is_idempotent_and_rev
         escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
         escalation_note: None,
         max_concurrent_threads: 4,
+        role: None,
+        notification_mode: opensecond_core::room_notifications::NotificationMode::All,
     };
     db.agents().create(&headless, at(20)).await.unwrap();
     let dm_room = db.rooms().get(RoomId::new(2)).await.unwrap().unwrap();

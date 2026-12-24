@@ -173,6 +173,7 @@ impl ClaudeAssistant {
             .envelope_turn(
                 &envelope,
                 room,
+                turn.lane.agent(),
                 agent,
                 kept.id.as_deref(),
                 handover,
@@ -521,6 +522,7 @@ impl ClaudeAssistant {
             .envelope_turn(
                 &ctx.envelope,
                 room,
+                turn.lane.agent(),
                 agent,
                 None,
                 Some(STARTED_AFRESH_PREFACE),
@@ -532,12 +534,18 @@ impl ClaudeAssistant {
 
     /// `prompt` after `note` and `room`'s recent context, for a session that lost its
     /// conversation (compacted, or started afresh); `prompt` alone when there is none.
-    async fn with_context(&self, room: RoomId, note: &str, prompt: String) -> String {
+    async fn with_context(
+        &self,
+        room: RoomId,
+        actor: &opensecond_core::agents::AgentId,
+        note: &str,
+        prompt: String,
+    ) -> String {
         let Some(nodes) = self.nodes.get() else {
             return prompt;
         };
         match nodes
-            .assemble_start_context(room, opensecond_core::tree::Budget::default())
+            .assemble_start_context_for_agent(room, actor, opensecond_core::tree::Budget::default())
             .await
         {
             Ok(ctx) if !ctx.text.is_empty() => format!("{note}\n{}\n\n{prompt}", ctx.text),
@@ -552,10 +560,15 @@ impl ClaudeAssistant {
     /// What a turn of `room`'s session `session_id` sends: its envelope (for the default
     /// agent; with `handover` a boot envelope holding it), then `text`. A configured agent's
     /// room is shown nothing but, on a `handover`, its own recent context.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "carries envelope, room, actor id, launch spec, session id, handover, and prompt"
+    )]
     async fn envelope_turn(
         &self,
         envelope: &SessionEnvelope,
         room: RoomId,
+        actor: &opensecond_core::agents::AgentId,
         agent: &agent_room::AgentLaunchSpec,
         session_id: Option<&str>,
         handover: Option<&str>,
@@ -563,12 +576,14 @@ impl ClaudeAssistant {
     ) -> (Prepared, String) {
         if !matches!(agent, agent_room::AgentLaunchSpec::Main) {
             let text = match handover {
-                Some(note) => self.with_context(room, note, text.to_owned()).await,
+                Some(note) => self.with_context(room, actor, note, text.to_owned()).await,
                 None => text.to_owned(),
             };
             return (Prepared::default(), text);
         }
-        let prepared = envelope.prepare(room, session_id, handover).await;
+        let prepared = envelope
+            .prepare_for_agent(room, actor, session_id, handover)
+            .await;
         let prompt = envelope::wrap(&prepared.text, text);
         (prepared, prompt)
     }

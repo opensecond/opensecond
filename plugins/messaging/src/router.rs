@@ -1337,6 +1337,7 @@ mod tests {
             task: None,
             anchor: None,
             archived_at: archived.then_some(Timestamp::UNIX_EPOCH),
+            group_brief: None,
         }
     }
 
@@ -1348,6 +1349,7 @@ mod tests {
             lifetime: ScopeLifetime::Ongoing,
             parent: Some(RoomId::MAIN),
             task: None,
+            group_brief: None,
         }
     }
 

@@ -734,6 +734,7 @@ impl ImportStore {
                     "ongoing"
                 }
                 .to_owned()),
+                group_brief: Set(None),
             });
             room::Entity::insert_many(models)
                 .on_conflict(

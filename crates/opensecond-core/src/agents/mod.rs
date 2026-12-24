@@ -27,7 +27,7 @@ pub use agent::{
     Agent, Currency, DEFAULT_MAX_CONCURRENT_THREADS, DEFAULT_NAME, DEFAULT_PRINCIPAL,
     ESCALATION_NOTE_MAX, EscalationPolicy, MAX_CONCURRENT_THREADS_CAP, MIN_CONCURRENT_THREADS,
     NAME_MAX, PERSONA_MAX, PRINCIPAL_EXTERNAL_PRINCIPAL, PRINCIPAL_INTERNAL_SPECIALIST,
-    PRINCIPAL_MAX, SpendCap, VisibilityMode, check_delete, parse_principal_kind,
+    PRINCIPAL_MAX, ROLE_MAX, SpendCap, VisibilityMode, check_delete, parse_principal_kind,
     principal_kind_as_str,
 };
 pub use channel::{Channel, ChannelKind, validate_channels};

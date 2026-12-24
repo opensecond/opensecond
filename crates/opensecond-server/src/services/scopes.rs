@@ -96,6 +96,8 @@ impl ScopeSnapshot {
                 mode: AgentMode::Active,
                 lane_policy: LanePolicy::PerChannel,
                 role: ScopeRole::Member,
+                share_past_messages: true,
+                history_cutoff_message_id: None,
                 added_by: None,
                 added_at: at,
             }];
@@ -106,6 +108,8 @@ impl ScopeSnapshot {
                 mode: AgentMode::Active,
                 lane_policy: LanePolicy::PerChannel,
                 role: ScopeRole::Member,
+                share_past_messages: true,
+                history_cutoff_message_id: None,
                 added_by: None,
                 added_at: at,
             }];
@@ -194,6 +198,86 @@ impl ScopeService {
     #[must_use]
     pub fn store(&self) -> &ScopeStore {
         &self.scopes
+    }
+
+    /// The Space store.
+    #[must_use]
+    pub fn spaces(&self) -> &SpaceStore {
+        &self.spaces
+    }
+
+    /// Every Space's display name keyed by [`SpaceId`].
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn space_names(&self) -> Result<BTreeMap<SpaceId, String>, DbError> {
+        Ok(self
+            .spaces
+            .list()
+            .await?
+            .into_iter()
+            .map(|s| (s.id, s.name))
+            .collect())
+    }
+
+    /// Whether `agent` participates in `room` strictly as a guest (`thread_guest` or
+    /// `channel_guest`).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn agent_is_guest_in(&self, room: RoomId, agent: &AgentId) -> Result<bool, DbError> {
+        let Some(meta) = self.scopes.meta(room).await? else {
+            return Ok(false);
+        };
+        let stored = self.scopes.roster(room).await?;
+        if stored.is_empty() && meta.lifetime == ScopeLifetime::Bounded {
+            return Ok(self
+                .snapshot()
+                .await?
+                .roster(room)
+                .into_iter()
+                .any(|e| e.agent == *agent && e.role.is_guest()));
+        }
+        Ok(stored
+            .into_iter()
+            .any(|e| e.agent == *agent && e.role.is_guest()))
+    }
+
+    /// Whether `agent` in `room` may access host-Space memory (fail-closed if audience cannot be
+    /// built).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn agent_space_memory_allowed(
+        &self,
+        room: RoomId,
+        agent: &AgentId,
+    ) -> Result<bool, DbError> {
+        Ok(self
+            .snapshot()
+            .await?
+            .audience()
+            .is_some_and(|audience| audience.agent_can_access_space_memory(room, agent)))
+    }
+
+    /// History-sharing policy for `agent` in `room`: `(share_past_messages, cutoff_message_id)`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn member_history_policy(
+        &self,
+        room: RoomId,
+        agent: &AgentId,
+    ) -> Result<Option<(bool, Option<opensecond_core::MessageId>)>, DbError> {
+        let roster = self.roster(room).await?;
+        Ok(roster
+            .into_iter()
+            .find(|e| e.agent == *agent)
+            .map(|e| (e.share_past_messages, e.history_cutoff_message_id)))
     }
 
     /// Every Scope, its roster and its external connections, now.
@@ -410,6 +494,7 @@ mod tests {
             lifetime,
             parent: parent.map(RoomId::new),
             task: (lifetime == ScopeLifetime::Bounded).then(|| TaskId::new(id)),
+            group_brief: None,
         }
     }
 
@@ -616,6 +701,7 @@ impl ScopeRoutes {
             return Err(ScopeError::NotFound);
         };
         let names = self.scopes().agent_names().await?;
+        let space_names = self.scopes().space_names().await?;
         let starred = self
             .scopes()
             .store()
@@ -627,6 +713,8 @@ impl ScopeRoutes {
             room: crate::convert::room_to_api(room),
             name: row.name,
             space: meta.space.get(),
+            space_name: space_names.get(&meta.space).cloned(),
+            group_brief: row.group_brief,
             visibility: meta.visibility.as_str().to_owned(),
             kind: meta.lifetime.as_str().to_owned(),
             task: meta.task.map(crate::convert::task_to_api),
@@ -636,6 +724,7 @@ impl ScopeRoutes {
                 &snapshot.roster(room),
                 &names,
                 &snapshot.agents,
+                &space_names,
             ),
             external_connections: snapshot
                 .external_of(room)
@@ -682,6 +771,7 @@ impl ScopeRoutes {
             lifetime: ScopeLifetime::Ongoing,
             parent: Some(RoomId::MAIN),
             task: None,
+            group_brief: None,
         };
         let entries = self
             .validated_entries(&new.agents, &channel_meta, space_kind, visibility)
@@ -795,6 +885,8 @@ impl ScopeRoutes {
             mode,
             lane_policy: LanePolicy::PerChannel,
             role: ScopeRole::ThreadGuest,
+            share_past_messages: false,
+            history_cutoff_message_id: None,
             added_by: Some(opensecond_core::scope::OWNER_USER.to_owned()),
             added_at: self.clock.now(),
         };
@@ -962,6 +1054,8 @@ fn parse_roster_entry(
         mode,
         lane_policy,
         role,
+        share_past_messages: !role.is_guest(),
+        history_cutoff_message_id: None,
         added_by: Some(opensecond_core::scope::OWNER_USER.to_owned()),
         added_at: now,
     })

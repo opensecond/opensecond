@@ -207,7 +207,12 @@ impl TalkService {
     ) -> Turn {
         let room = start.room;
         let prompt = self.lane_prompt(turns, start).await;
-        let prompt = if run_plugin_context {
+        let is_guest = turns
+            .scopes()
+            .agent_is_guest_in(room, &start.agent)
+            .await
+            .unwrap_or(true);
+        let prompt = if run_plugin_context && !is_guest {
             self.with_plugin_context(room, start.trigger.id, start.trigger.text.clone(), prompt)
                 .await
         } else {

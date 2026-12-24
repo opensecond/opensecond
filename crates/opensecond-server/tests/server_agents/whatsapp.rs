@@ -819,6 +819,8 @@ async fn a_chat_bound_to_a_room_an_agent_was_given_still_wakes_only_the_owners_a
                 escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
                 escalation_note: None,
                 max_concurrent_threads: opensecond_core::agents::DEFAULT_MAX_CONCURRENT_THREADS,
+                role: None,
+                notification_mode: opensecond_core::room_notifications::NotificationMode::All,
             },
             now,
         )

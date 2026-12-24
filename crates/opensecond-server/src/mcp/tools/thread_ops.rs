@@ -1510,10 +1510,16 @@ async fn load_thread_read_messages(
     limit: u64,
 ) -> Result<(Option<crate::services::nodes::NodeReadResult>, Vec<Value>), ToolError> {
     let tasks = ctx.app.tasks();
+    let actor = ctx
+        .identity
+        .as_ref()
+        .map_or(&opensecond_core::agents::AgentId::MAIN, |id| {
+            &id.actor_agent_id
+        });
     let node = ctx
         .app
         .nodes()
-        .node_read(ctx.room, room_id, around, limit)
+        .node_read_for_agent(ctx.room, actor, room_id, around, limit)
         .await
         .ok();
     let msg_ids: Vec<MessageId> = node

@@ -150,6 +150,22 @@ pub const ROOM_ROSTER: &str = "/api/rooms/{id}/roster";
 /// ([`crate::scopes::NewThreadGuest`] → [`crate::scopes::ScopeView`]).
 pub const ROOM_GUESTS: &str = "/api/rooms/{id}/guests";
 
+/// `GET`: complete Group Info payload including Space metadata, group brief, members,
+/// notification/mute state, and counts ([`crate::scopes::GroupInfoResponse`]).
+pub const ROOM_INFO: &str = "/api/rooms/{id}/info";
+
+/// `POST`: add one or more same-Space or cross-Space Guest agents to a group channel
+/// ([`crate::scopes::AddGroupMembersRequest`] → [`crate::scopes::GroupMemberMutationResponse`]).
+pub const ROOM_MEMBERS: &str = "/api/rooms/{id}/members";
+
+/// `PATCH`: update a group member's participation mode or past-history sharing;
+/// `DELETE`: remove the member from the group channel ([`crate::scopes`]).
+pub const ROOM_MEMBER: &str = "/api/rooms/{id}/members/{agent_id}";
+
+/// `GET ?q=`: grouped `@mention` candidates (`inGroup` vs `canAdd` for 1-tap add)
+/// ([`crate::scopes::MentionCandidatesResponse`]).
+pub const ROOM_MENTION_CANDIDATES: &str = "/api/rooms/{id}/mention-candidates";
+
 /// `PUT`: star a Scope; `DELETE`: unstar it ([`crate::scopes`]).
 pub const ROOM_STAR: &str = "/api/rooms/{id}/star";
 
@@ -245,6 +261,30 @@ pub fn room_roster(id: crate::ids::RoomId) -> String {
 #[must_use]
 pub fn room_guests(id: crate::ids::RoomId) -> String {
     format!("/api/rooms/{id}/guests")
+}
+
+/// The complete Group Info route of room `id` ([`ROOM_INFO`]).
+#[must_use]
+pub fn room_info(id: crate::ids::RoomId) -> String {
+    format!("/api/rooms/{id}/info")
+}
+
+/// The group members collection route of room `id` ([`ROOM_MEMBERS`]).
+#[must_use]
+pub fn room_members(id: crate::ids::RoomId) -> String {
+    format!("/api/rooms/{id}/members")
+}
+
+/// The individual group member route for `agent_id` in room `id` ([`ROOM_MEMBER`]).
+#[must_use]
+pub fn room_member(id: crate::ids::RoomId, agent_id: &str) -> String {
+    format!("/api/rooms/{id}/members/{agent_id}")
+}
+
+/// The grouped `@mention` candidates route of room `id` ([`ROOM_MENTION_CANDIDATES`]).
+#[must_use]
+pub fn room_mention_candidates(id: crate::ids::RoomId) -> String {
+    format!("/api/rooms/{id}/mention-candidates")
 }
 
 /// Guided engine setup on the runner `machine` ([`RUNNER_SETUP_ENGINE`]).
@@ -1024,6 +1064,14 @@ pub const SPACE_COMPUTE: &str = "/api/spaces/{id}/compute";
 /// ([`crate::compute::AgentBrainView`], [`crate::compute::AgentBrainWrite`]).
 pub const AGENT_BRAIN: &str = "/api/agents/{id}/brain";
 
+/// `GET`: complete Agent Info payload; `PATCH`: update Agent Info settings
+/// ([`crate::agents::AgentInfoResponse`], [`crate::agents::AgentInfoUpdateRequest`]).
+pub const AGENT_INFO: &str = "/api/agents/{id}/info";
+
+/// `POST`: add an agent to a group channel directly from Agent Info
+/// ([`crate::agents::AddAgentToGroupRequest`] → [`crate::agents::AgentInfoResponse`]).
+pub const AGENT_GROUPS: &str = "/api/agents/{id}/groups";
+
 /// [`COMPUTE_POLICY`] for policy `id`.
 #[must_use]
 pub fn compute_policy(id: &str) -> String {
@@ -1124,6 +1172,18 @@ pub fn thread_messages(id: &str) -> String {
 #[must_use]
 pub fn agent_dm(id: &crate::ids::ConfiguredAgentId) -> String {
     format!("{AGENTS}/{id}/dm")
+}
+
+/// [`AGENT_INFO`] for agent `id`.
+#[must_use]
+pub fn agent_info(id: &crate::ids::ConfiguredAgentId) -> String {
+    format!("{AGENTS}/{id}/info")
+}
+
+/// [`AGENT_GROUPS`] for agent `id`.
+#[must_use]
+pub fn agent_groups(id: &crate::ids::ConfiguredAgentId) -> String {
+    format!("{AGENTS}/{id}/groups")
 }
 
 /// [`THREAD_WORK`] for thread reference `id`.

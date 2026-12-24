@@ -607,6 +607,17 @@ impl ComputeService {
         Ok(convert::brain_to_api(agent_id, Some(&saved)))
     }
 
+    /// Clears an agent's persistent Brain compute override, reverting it to Auto routing.
+    ///
+    /// # Errors
+    ///
+    /// [`ComputeError::NotFound`] or [`ComputeError::Database`].
+    pub async fn clear_agent_brain(&self, agent_id: &str) -> Result<AgentBrainView, ComputeError> {
+        let _ = self.agent_home_space(agent_id).await?;
+        let _ = self.parts.db.compute().delete_brain(agent_id).await?;
+        Ok(convert::brain_to_api(agent_id, None))
+    }
+
     /// Validates `write` for an Agent residing in `home_space` (before or after Agent creation).
     ///
     /// # Errors

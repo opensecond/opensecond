@@ -187,6 +187,8 @@ fn owner_manages_agents_and_multi_approver_policies() {
             visibility_mode: None,
             escalation_policy: None,
             max_concurrent_threads: None,
+            role: None,
+            notification_mode: None,
         })
         .unwrap();
     assert_eq!(created.agent.id, created_id);

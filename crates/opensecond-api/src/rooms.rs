@@ -70,6 +70,12 @@ pub struct RoomUpdateRequest {
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub description: Patch<String>,
+    /// Keep (omitted), clear (`null`), or replace the editable group brief injected into every
+    /// participating agent's context.
+    #[serde(default, alias = "group_brief", skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub group_brief: Patch<String>,
     /// Keep (omitted), clear (`null`), or link a legacy project id.
     #[serde(default, alias = "project_id", skip_serializing_if = "Patch::is_keep")]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<ProjectId>))]
@@ -103,6 +109,9 @@ pub struct RoomUpdateResponse {
     /// Its description card text, when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Editable group brief injected into every participating agent's context, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_brief: Option<String>,
     /// Legacy linked project id, when linked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<ProjectId>,
@@ -196,6 +205,9 @@ pub struct RoomRow {
     /// The people from outside its Space let into it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_connections: Option<Vec<crate::scopes::ExternalConnection>>,
+    /// Editable group brief, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_brief: Option<String>,
 }
 
 impl RoomRow {
@@ -297,6 +309,7 @@ mod tests {
             starred: None,
             agents: None,
             external_connections: None,
+            group_brief: None,
         }
     }
 
@@ -446,6 +459,7 @@ mod tests {
             visibility: "public".to_owned(),
             kind: "ongoing".to_owned(),
             description: Some("Core platform channel".to_owned()),
+            group_brief: None,
             project_id: None,
             project_name: None,
             archived: false,

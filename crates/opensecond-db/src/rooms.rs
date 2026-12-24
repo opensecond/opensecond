@@ -526,6 +526,41 @@ impl RoomStore {
         Ok(from_row(inserted)?)
     }
 
+    /// Sets or clears a room's editable `group_brief`.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::NotFound`] or [`RoomStoreError::Db`].
+    pub async fn set_group_brief(
+        &self,
+        id: RoomId,
+        brief: Option<&str>,
+    ) -> Result<Room, RoomStoreError> {
+        let Some(row) = room::Entity::find_by_id(id.get()).one(&self.conn).await? else {
+            return Err(RoomStoreError::NotFound(id));
+        };
+        let mut active = row.into_active_model();
+        active.group_brief = Set(brief.map(str::to_owned));
+        Ok(from_row(active.update(&self.conn).await?)?)
+    }
+
+    /// Counts non-archived bounded child Threads directly nested under `parent`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn count_bounded_children(&self, parent: RoomId) -> Result<u32, DbError> {
+        use sea_orm::PaginatorTrait as _;
+
+        let count = room::Entity::find()
+            .filter(room::Column::Parent.eq(parent.get()))
+            .filter(room::Column::Kind.eq(ScopeLifetime::Bounded.as_str()))
+            .filter(room::Column::ArchivedAt.is_null())
+            .count(&self.conn)
+            .await?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
     /// Returns the owning Space id for `id`, when that room exists.
     ///
     /// # Errors
@@ -1054,6 +1089,7 @@ pub(crate) fn from_row(row: room::Model) -> Result<Room, DbError> {
         task: row.task.map(TaskId::new),
         anchor: row.anchor.map(MessageId::new),
         archived_at: row.archived_at.map(instant).transpose()?,
+        group_brief: row.group_brief,
     })
 }
 

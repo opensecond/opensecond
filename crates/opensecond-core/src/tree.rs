@@ -702,6 +702,7 @@ mod tests {
             task: task.map(TaskId::new),
             anchor: anchor.map(MessageId::new),
             archived_at: None,
+            group_brief: None,
         }
     }
 

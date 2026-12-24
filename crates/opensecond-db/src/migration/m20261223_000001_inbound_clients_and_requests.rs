@@ -106,7 +106,7 @@ mod tests {
         ] {
             assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
         }
-        Migrator::down(&conn, Some(16)).await.unwrap();
+        Migrator::down(&conn, Some(17)).await.unwrap();
         assert!(!manager.has_table("inbound_mcp_clients").await.unwrap());
         assert!(!manager.has_table("connector_requests").await.unwrap());
         Migrator::up(&conn, None).await.unwrap();

@@ -220,6 +220,8 @@ impl ScopeStore {
                     role: ScopeRole::Member,
                     added_by: new.by.clone(),
                     added_at: now,
+                    share_past_messages: true,
+                    history_cutoff_message_id: None,
                 },
             )
             .await?;
@@ -388,23 +390,29 @@ impl ScopeStore {
         Ok(deleted.rows_affected > 0)
     }
 
-    /// Distinct [`AgentId`]s holding an active `thread_guest` invitation in any non-archived
-    /// bounded Scope belonging to `space`, sorted ascending.
+    /// Distinct [`AgentId`]s holding an active `thread_guest` or `channel_guest` invitation in
+    /// any non-archived Scope belonging to `space`, sorted ascending.
     ///
     /// # Errors
     ///
     /// [`DbError`].
     pub async fn guest_agents_in_space(&self, space: SpaceId) -> Result<Vec<AgentId>, DbError> {
-        let bounded_scopes = Query::select()
+        let scopes = Query::select()
             .column(room::Column::Id)
             .from(room::Entity)
             .and_where(Expr::col(room::Column::SpaceId).eq(space.get()))
-            .and_where(Expr::col(room::Column::Kind).eq(ScopeLifetime::Bounded.as_str()))
+            .and_where(Expr::col(room::Column::Kind).is_in([
+                ScopeLifetime::Bounded.as_str(),
+                ScopeLifetime::Ongoing.as_str(),
+            ]))
             .and_where(Expr::col(room::Column::ArchivedAt).is_null())
             .to_owned();
         let rows = scope_agent::Entity::find()
-            .filter(scope_agent::Column::Role.eq(ScopeRole::ThreadGuest.as_str()))
-            .filter(Expr::col(scope_agent::Column::ScopeId).in_subquery(bounded_scopes))
+            .filter(scope_agent::Column::Role.is_in([
+                ScopeRole::ThreadGuest.as_str(),
+                ScopeRole::ChannelGuest.as_str(),
+            ]))
+            .filter(Expr::col(scope_agent::Column::ScopeId).in_subquery(scopes))
             .order_by_asc(scope_agent::Column::Agent)
             .all(&self.conn)
             .await?;
@@ -413,6 +421,41 @@ impl ScopeStore {
             seen.insert(agent_id(&row.agent, "scope_agents.agent")?);
         }
         Ok(seen.into_iter().collect())
+    }
+
+    /// All stored `(scope_id, RosterEntry)` memberships for `agent`, sorted by `scope_id`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn scopes_of_agent(
+        &self,
+        agent: &AgentId,
+    ) -> Result<Vec<(RoomId, RosterEntry)>, DbError> {
+        scope_agent::Entity::find()
+            .filter(scope_agent::Column::Agent.eq(agent.as_str()))
+            .order_by_asc(scope_agent::Column::ScopeId)
+            .all(&self.conn)
+            .await?
+            .into_iter()
+            .map(|row| {
+                let scope = RoomId::new(row.scope_id);
+                Ok((scope, roster_entry(row)?))
+            })
+            .collect()
+    }
+
+    /// Deletes `agent`'s stored read cursor in `scope` (used when toggling past-history sharing
+    /// back ON or removing a member). Returns `true` when a row existed.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn clear_cursor(&self, scope: RoomId, agent: &AgentId) -> Result<bool, DbError> {
+        let deleted = agent_cursor::Entity::delete_by_id((scope.get(), agent.as_str().to_owned()))
+            .exec(&self.conn)
+            .await?;
+        Ok(deleted.rows_affected > 0)
     }
 
     /// Every stored read cursor.
@@ -737,6 +780,8 @@ async fn upsert_agent<C: ConnectionTrait>(
         role: Set(entry.role.as_str().to_owned()),
         added_by: Set(entry.added_by.clone()),
         added_at: Set(millis(entry.added_at)),
+        share_past_messages: Set(entry.share_past_messages),
+        history_cutoff_message_id: Set(entry.history_cutoff_message_id.map(MessageId::get)),
     })
     .on_conflict(
         OnConflict::columns([scope_agent::Column::ScopeId, scope_agent::Column::Agent])
@@ -744,6 +789,8 @@ async fn upsert_agent<C: ConnectionTrait>(
                 scope_agent::Column::Mode,
                 scope_agent::Column::LanePolicy,
                 scope_agent::Column::Role,
+                scope_agent::Column::SharePastMessages,
+                scope_agent::Column::HistoryCutoffMessageId,
             ])
             .to_owned(),
     )
@@ -766,6 +813,7 @@ pub(crate) fn meta_of(row: &room::Model) -> Result<ScopeMeta, DbError> {
         })?,
         parent: row.parent.map(RoomId::new),
         task: row.task.map(TaskId::new),
+        group_brief: row.group_brief.clone(),
     })
 }
 
@@ -793,6 +841,8 @@ fn roster_entry(row: scope_agent::Model) -> Result<RosterEntry, DbError> {
         })?,
         added_by: row.added_by,
         added_at: instant(row.added_at)?,
+        share_past_messages: row.share_past_messages,
+        history_cutoff_message_id: row.history_cutoff_message_id.map(MessageId::new),
     })
 }
 

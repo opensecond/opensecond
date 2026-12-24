@@ -227,6 +227,8 @@ pub enum MessageBlock {
     DelegationGroup(Box<crate::delegation::DelegationGroupBlock>),
     /// Inline 1-hour Needs You channel digest rollup card.
     NeedsYouDigest(Box<crate::needs_you::NeedsYouDigestBlock>),
+    /// Centered in-chat system event pill for group membership and participation updates.
+    GroupEvent(Box<GroupEventBlock>),
     /// Forward-compatible fallback for block kinds unknown to this client version.
     Unknown {
         /// Wire kind discriminator.
@@ -252,6 +254,7 @@ impl MessageBlock {
             Self::Decision(_) => "decision",
             Self::DelegationGroup(_) => "delegation_group",
             Self::NeedsYouDigest(_) => "needs_you_digest",
+            Self::GroupEvent(_) => "group_event",
             Self::Unknown { kind, .. } => kind.as_str(),
         }
     }
@@ -274,6 +277,7 @@ impl MessageBlock {
             Self::Decision(payload) => serde_json::to_string(payload),
             Self::DelegationGroup(payload) => serde_json::to_string(payload),
             Self::NeedsYouDigest(payload) => serde_json::to_string(payload),
+            Self::GroupEvent(payload) => serde_json::to_string(payload),
             Self::Unknown { payload, .. } => serde_json::to_string(payload),
         }
     }
@@ -312,6 +316,7 @@ impl MessageBlock {
             "decision" => Ok(Self::Decision(serde_json::from_value(payload)?)),
             "delegation_group" => Ok(Self::DelegationGroup(serde_json::from_value(payload)?)),
             "needs_you_digest" => Ok(Self::NeedsYouDigest(serde_json::from_value(payload)?)),
+            "group_event" => Ok(Self::GroupEvent(serde_json::from_value(payload)?)),
             _ => Ok(Self::Unknown { kind, payload }),
         }
     }
@@ -381,6 +386,11 @@ impl Serialize for MessageBlock {
                 payload,
             }
             .serialize(serializer),
+            Self::GroupEvent(payload) => Envelope {
+                kind: "group_event",
+                payload,
+            }
+            .serialize(serializer),
             Self::Unknown { kind, payload } => Envelope { kind, payload }.serialize(serializer),
         }
     }
@@ -445,6 +455,7 @@ impl utoipa::PartialSchema for MessageBlock {
                 .item(typed_variant("decision", "DecisionCardBlock"))
                 .item(typed_variant("delegation_group", "DelegationGroupBlock"))
                 .item(typed_variant("needs_you_digest", "NeedsYouDigestBlock"))
+                .item(typed_variant("group_event", "GroupEventBlock"))
                 .item(unknown_variant)
                 .description(Some(
                     "Typed interactive card attached to a chat message (plus unknown fallback)",
@@ -483,7 +494,54 @@ impl utoipa::ToSchema for MessageBlock {
         push::<DecisionCardBlock>(schemas);
         push::<crate::delegation::DelegationGroupBlock>(schemas);
         push::<crate::needs_you::NeedsYouDigestBlock>(schemas);
+        push::<GroupEventBlock>(schemas);
     }
+}
+
+/// Kind of centered in-chat system event pill emitted on group channel changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum GroupEventKind {
+    /// A member (or cross-Space Guest) was added to the group.
+    MemberAdded,
+    /// A member was removed from the group.
+    MemberRemoved,
+    /// A member's participation mode changed (`lead`, `smart`, or `mention_only`).
+    ParticipationModeChanged,
+    /// A member's past-history sharing toggle changed.
+    HistorySharingChanged,
+    /// The group brief was updated or cleared.
+    BriefUpdated,
+}
+
+/// Structured payload for a centered in-chat group system event pill.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GroupEventBlock {
+    /// Discriminator describing the group mutation.
+    pub kind: GroupEventKind,
+    /// Pre-formatted single-line display text for the centered pill.
+    pub text: String,
+    /// Affected agent id, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<crate::ids::ConfiguredAgentId>,
+    /// Affected agent display name, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    /// Whether the affected agent is a cross-Space Guest.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_guest: bool,
+    /// New participation mode, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub participation_mode: Option<crate::scopes::ParticipationMode>,
+    /// Previous participation mode, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_mode: Option<crate::scopes::ParticipationMode>,
+    /// Updated past-history sharing setting, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_past_messages: Option<bool>,
 }
 
 /// Interactive decision, approval, or runner question card attached inline to a Thread message.

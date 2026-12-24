@@ -34,6 +34,8 @@ pub(crate) struct Model {
     pub(crate) visibility: String,
     /// `ongoing` (a Channel), `direct` (a private top-level 1:1 Agent DM), or `bounded` (a Thread).
     pub(crate) kind: String,
+    /// Editable group brief injected into every participating agent's context.
+    pub(crate) group_brief: Option<String>,
     /// What was said in it.
     #[sea_orm(has_many)]
     pub(crate) messages: HasMany<super::message::Entity>,

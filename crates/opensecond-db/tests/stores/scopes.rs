@@ -102,6 +102,8 @@ async fn the_roster_changes_and_refuses_a_guest_in_a_channel() {
         role,
         added_by: None,
         added_at: at(2),
+        share_past_messages: true,
+        history_cutoff_message_id: None,
     };
     assert!(matches!(
         scopes
@@ -424,6 +426,8 @@ async fn create_thread_and_guest_agents_in_space_track_active_thread_guests() {
                 role: ScopeRole::ThreadGuest,
                 added_by: Some("owner".to_owned()),
                 added_at: at(4),
+                share_past_messages: false,
+                history_cutoff_message_id: None,
             },
         )
         .await
@@ -450,4 +454,114 @@ async fn create_thread_and_guest_agents_in_space_track_active_thread_guests() {
         scopes.guest_agents_in_space(eng.id).await.unwrap(),
         Vec::<AgentId>::new()
     );
+}
+
+#[tokio::test]
+async fn w13_group_brief_channel_guest_cutoff_and_clear_cursor_persist() {
+    let (_dir, db) = database().await;
+    let space = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Product".to_owned(),
+                ..NewSpace::default()
+            },
+            at(1),
+        )
+        .await
+        .unwrap();
+    let channel = db
+        .scopes()
+        .create_channel(
+            NewChannel {
+                name: "Product Launch".to_owned(),
+                space: space.id,
+                visibility: Visibility::Private,
+                agents: vec![(AgentId::MAIN, AgentMode::Active)],
+                by: Some("owner".to_owned()),
+            },
+            at(2),
+        )
+        .await
+        .unwrap();
+    let updated = db
+        .rooms()
+        .set_group_brief(channel.id, Some("Ship Q2 launch assets"))
+        .await
+        .unwrap();
+    assert_eq!(
+        updated.group_brief.as_deref(),
+        Some("Ship Q2 launch assets")
+    );
+    assert_eq!(
+        db.scopes()
+            .meta(channel.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .group_brief
+            .as_deref(),
+        Some("Ship Q2 launch assets")
+    );
+
+    let msg1 = db
+        .messages()
+        .append(
+            NewMessage {
+                room: channel.id,
+                author: Author::User,
+                text: "Pre-join secret".to_owned(),
+                reply_to: None,
+            },
+            at(3),
+        )
+        .await
+        .unwrap();
+    let eli = agent("eli");
+    let entry = RosterEntry {
+        agent: eli.clone(),
+        mode: AgentMode::Listen,
+        lane_policy: LanePolicy::PerChannel,
+        role: ScopeRole::ChannelGuest,
+        added_by: Some("owner".to_owned()),
+        added_at: at(4),
+        share_past_messages: false,
+        history_cutoff_message_id: Some(msg1.id),
+    };
+    db.scopes().put_agent(channel.id, &entry).await.unwrap();
+    assert_eq!(
+        db.scopes().guest_agents_in_space(space.id).await.unwrap(),
+        vec![eli.clone()]
+    );
+    let stored = db.scopes().scopes_of_agent(&eli).await.unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].0, channel.id);
+    assert!(!stored[0].1.share_past_messages);
+    assert_eq!(stored[0].1.history_cutoff_message_id, Some(msg1.id));
+
+    // Toggle share_past_messages ON while preserving history_cutoff_message_id.
+    db.scopes()
+        .put_agent(
+            channel.id,
+            &RosterEntry {
+                share_past_messages: true,
+                ..entry.clone()
+            },
+        )
+        .await
+        .unwrap();
+    let after = db.scopes().scopes_of_agent(&eli).await.unwrap();
+    assert!(after[0].1.share_past_messages);
+    assert_eq!(after[0].1.history_cutoff_message_id, Some(msg1.id));
+
+    db.scopes()
+        .advance_cursor(channel.id, &eli, msg1.id, at(5))
+        .await
+        .unwrap();
+    assert!(db.scopes().clear_cursor(channel.id, &eli).await.unwrap());
+    assert_eq!(db.scopes().cursor(channel.id, &eli).await.unwrap(), None);
+
+    // Clear group brief.
+    let cleared = db.rooms().set_group_brief(channel.id, None).await.unwrap();
+    assert_eq!(cleared.group_brief, None);
 }

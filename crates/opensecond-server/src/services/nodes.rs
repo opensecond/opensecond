@@ -28,6 +28,23 @@ use opensecond_db::{
 
 use crate::convert::{room_to_api, task_to_api, timestamp_to_api};
 
+fn filter_read_page_to_cutoff(page: &mut AroundPage, entry: &opensecond_core::scope::RosterEntry) {
+    let before_len = page.messages.len();
+    let filtered: Vec<Message> = opensecond_core::group_info::filter_visible_history(
+        &page.messages,
+        entry.share_past_messages,
+        entry.history_cutoff_message_id,
+        entry.added_at,
+    )
+    .into_iter()
+    .cloned()
+    .collect();
+    if filtered.len() < before_len || filtered.is_empty() {
+        page.has_earlier = false;
+    }
+    page.messages = filtered;
+}
+
 /// Errors returned by [`NodeService`].
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -492,16 +509,49 @@ impl NodeService {
         around: Option<MessageId>,
         limit: u64,
     ) -> Result<NodeReadResult, NodeError> {
+        self.node_read_for_agent(
+            reader,
+            &opensecond_core::agents::AgentId::MAIN,
+            target,
+            around,
+            limit,
+        )
+        .await
+    }
+
+    /// Purposeful read of `target` by `actor` running inside `reader`, enforcing cross-Space
+    /// Guest isolation (cannot read any node other than `reader`) and per-member
+    /// `share_past_messages` history cutoff.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::NotFound`] if either room or `around` is missing; [`NodeError::Refused`] if
+    /// reading is disallowed, `around` belongs to a different room, or `around` predates the
+    /// member's join cutoff; [`NodeError::Database`] on store error.
+    pub async fn node_read_for_agent(
+        &self,
+        reader: RoomId,
+        actor: &opensecond_core::agents::AgentId,
+        target: RoomId,
+        around: Option<MessageId>,
+        limit: u64,
+    ) -> Result<NodeReadResult, NodeError> {
         self.ensure_room(reader).await?;
         let target_room = self.ensure_room(target).await?;
         let rooms = self.inner.rooms.list().await?;
         let tree = RoomTree::from_rooms(&rooms);
-        if reader != target
-            && (self.is_isolated(reader, &tree).await? || self.is_isolated(target, &tree).await?)
-        {
-            return Err(NodeError::Refused(
-                "isolated rooms cannot read other nodes".to_owned(),
-            ));
+        if reader != target {
+            if self.inner.scopes.agent_is_guest_in(reader, actor).await? {
+                return Err(NodeError::Refused(
+                    "cross-space guests can only read the group channel they were invited to"
+                        .to_owned(),
+                ));
+            }
+            if self.is_isolated(reader, &tree).await? || self.is_isolated(target, &tree).await? {
+                return Err(NodeError::Refused(
+                    "isolated rooms cannot read other nodes".to_owned(),
+                ));
+            }
         }
         let all_links = self.inner.links.all().await?;
         let core_links: Vec<CoreLink> = all_links.iter().filter_map(to_core_link).collect();
@@ -512,8 +562,67 @@ impl NodeService {
                     .to_owned(),
             ));
         }
+        let member_entry = self
+            .check_member_read_boundary(reader, target, actor, around)
+            .await?;
         let clamped_limit = limit.clamp(1, 50);
-        let page = match around {
+        let mut page = self
+            .load_node_read_page(target, around, clamped_limit)
+            .await?;
+        if let Some(entry) = &member_entry
+            && !entry.share_past_messages
+        {
+            filter_read_page_to_cutoff(&mut page, entry);
+        }
+        let card = self.inner.cards.get(target).await?;
+        let room_map: BTreeMap<RoomId, Room> = rooms.into_iter().map(|r| (r.id, r)).collect();
+        let links = map_links(target, &self.inner.links.touching(target).await?, &room_map);
+        Ok(NodeReadResult {
+            target: target_room,
+            card,
+            links,
+            page,
+        })
+    }
+
+    async fn check_member_read_boundary(
+        &self,
+        reader: RoomId,
+        target: RoomId,
+        actor: &opensecond_core::agents::AgentId,
+        around: Option<MessageId>,
+    ) -> Result<Option<opensecond_core::scope::RosterEntry>, NodeError> {
+        if reader != target {
+            return Ok(None);
+        }
+        let member_entry = self
+            .inner
+            .scopes
+            .roster(reader)
+            .await?
+            .into_iter()
+            .find(|entry| entry.agent == *actor);
+        if let Some(entry) = &member_entry
+            && !entry.share_past_messages
+            && let Some(anchor_id) = around
+            && entry
+                .history_cutoff_message_id
+                .is_some_and(|cutoff| anchor_id <= cutoff)
+        {
+            return Err(NodeError::Refused(
+                "message predates member join cutoff".to_owned(),
+            ));
+        }
+        Ok(member_entry)
+    }
+
+    async fn load_node_read_page(
+        &self,
+        target: RoomId,
+        around: Option<MessageId>,
+        clamped_limit: u64,
+    ) -> Result<AroundPage, NodeError> {
+        match around {
             Some(anchor_id) => {
                 let Some(anchor) = self.inner.messages.get(anchor_id).await? else {
                     return Err(NodeError::NotFound);
@@ -525,27 +634,18 @@ impl NodeService {
                         target.get()
                     )));
                 }
-                self.inner
+                Ok(self
+                    .inner
                     .messages
                     .around(target, anchor_id, clamped_limit)
-                    .await?
+                    .await?)
             }
-            None => {
-                self.inner
-                    .messages
-                    .latest_page(target, clamped_limit)
-                    .await?
-            }
-        };
-        let card = self.inner.cards.get(target).await?;
-        let room_map: BTreeMap<RoomId, Room> = rooms.into_iter().map(|r| (r.id, r)).collect();
-        let links = map_links(target, &self.inner.links.touching(target).await?, &room_map);
-        Ok(NodeReadResult {
-            target: target_room,
-            card,
-            links,
-            page,
-        })
+            None => Ok(self
+                .inner
+                .messages
+                .latest_page(target, clamped_limit)
+                .await?),
+        }
     }
 
     /// Assembles start-of-session or post-compaction context for `room` within `budget`.
@@ -561,8 +661,24 @@ impl NodeService {
         room: RoomId,
         budget: Budget,
     ) -> Result<AssembledContext, DbError> {
+        self.assemble_start_context_for_agent(room, &opensecond_core::agents::AgentId::MAIN, budget)
+            .await
+    }
+
+    /// Assembles start/compaction context specifically for `actor` in `room`, enforcing guest
+    /// isolation and per-member `share_past_messages` history cutoff.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when reading SQLite fails.
+    pub async fn assemble_start_context_for_agent(
+        &self,
+        room: RoomId,
+        actor: &opensecond_core::agents::AgentId,
+        budget: Budget,
+    ) -> Result<AssembledContext, DbError> {
         Ok(self
-            .start_context_input(room, budget)
+            .start_context_input_for_agent(room, actor, budget)
             .await?
             .map_or_default(|input| opensecond_core::tree::assemble_context(&input, &budget)))
     }
@@ -591,29 +707,46 @@ impl NodeService {
         room: RoomId,
         budget: Budget,
     ) -> Result<Option<ContextInput>, DbError> {
-        self.start_context_input_inner(room, budget, AudienceMode::Load)
+        self.start_context_input_for_agent(room, &opensecond_core::agents::AgentId::MAIN, budget)
             .await
     }
 
-    /// Like [`Self::start_context_input`], reusing a pre-built `audience` snapshot so callers
-    /// avoid rebuilding it multiple times in one operation.
+    /// Builds [`ContextInput`] for `actor` in `room`, enforcing guest isolation and
+    /// `share_past_messages` history cutoff.
     ///
     /// # Errors
     ///
     /// [`DbError`] when reading SQLite fails.
-    pub(crate) async fn start_context_input_with_audience(
+    pub async fn start_context_input_for_agent(
         &self,
         room: RoomId,
+        actor: &opensecond_core::agents::AgentId,
+        budget: Budget,
+    ) -> Result<Option<ContextInput>, DbError> {
+        self.start_context_input_inner(room, actor, budget, AudienceMode::Load)
+            .await
+    }
+
+    /// Like [`Self::start_context_input_for_agent`], reusing a pre-built `audience` snapshot.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when reading SQLite fails.
+    pub(crate) async fn start_context_input_for_agent_with_audience(
+        &self,
+        room: RoomId,
+        actor: &opensecond_core::agents::AgentId,
         budget: Budget,
         audience: Option<&opensecond_core::scope::Audience>,
     ) -> Result<Option<ContextInput>, DbError> {
-        self.start_context_input_inner(room, budget, AudienceMode::Reuse(audience))
+        self.start_context_input_inner(room, actor, budget, AudienceMode::Reuse(audience))
             .await
     }
 
     async fn start_context_input_inner(
         &self,
         room: RoomId,
+        actor: &opensecond_core::agents::AgentId,
         budget: Budget,
         audience_mode: AudienceMode<'_>,
     ) -> Result<Option<ContextInput>, DbError> {
@@ -627,14 +760,36 @@ impl NodeService {
             .messages
             .latest_page(room, u64::try_from(budget.max_recents).unwrap_or(20))
             .await?;
-        let recent_messages: Vec<ContextMessage> = recent_page
-            .messages
-            .iter()
+        let entry = self
+            .inner
+            .scopes
+            .roster(room)
+            .await?
+            .into_iter()
+            .find(|e| e.agent == *actor);
+        let filtered_messages: Vec<&Message> = match &entry {
+            Some(e) => opensecond_core::group_info::filter_visible_history(
+                &recent_page.messages,
+                e.share_past_messages,
+                e.history_cutoff_message_id,
+                e.added_at,
+            ),
+            None => recent_page.messages.iter().collect(),
+        };
+        let recent_messages: Vec<ContextMessage> = filtered_messages
+            .into_iter()
             .filter(|m| !m.text.trim().is_empty())
             .map(message_to_context)
             .collect();
 
-        if self.is_isolated(room, &tree).await? {
+        let is_guest = match audience_mode {
+            AudienceMode::Reuse(Some(audience)) => audience.is_guest_in(room, actor),
+            AudienceMode::Reuse(None) | AudienceMode::Load => {
+                entry.as_ref().is_some_and(|e| e.role.is_guest())
+                    || self.inner.scopes.agent_is_guest_in(room, actor).await?
+            }
+        };
+        if is_guest || self.is_isolated(room, &tree).await? {
             let own_card = self
                 .inner
                 .cards
@@ -749,7 +904,7 @@ impl NodeService {
         use opensecond_core::scope::MemoryPartition;
 
         Ok(match self.inner.scopes.snapshot().await?.audience() {
-            Some(audience) => audience.memory_partitions(room, agent),
+            Some(audience) => audience.agent_memory_partitions(room, agent),
             None => vec![
                 MemoryPartition::Agent(agent.clone()),
                 MemoryPartition::Scope(room),

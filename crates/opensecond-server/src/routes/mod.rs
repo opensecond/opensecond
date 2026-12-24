@@ -95,6 +95,10 @@ const BEARER: &str = "bearer";
         opensecond_api::live::LiveTypingState,
         opensecond_api::live::LiveTypingPlan,
         opensecond_api::live::LiveTypingEvent,
+        opensecond_api::chat::GroupEventKind,
+        opensecond_api::chat::GroupEventBlock,
+        opensecond_api::scopes::ParticipationMode,
+        opensecond_api::agents::AgentAvailabilityStatus,
         opensecond_api::needs_you::UrgencyTier,
         opensecond_api::needs_you::NeedsYouDigestItem,
         opensecond_api::needs_you::NeedsYouDigestBlock,
@@ -246,6 +250,10 @@ fn core_chat_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> 
         .routes(routes!(room_notifications::get, room_notifications::patch))
         .routes(routes!(scopes::create_channel))
         .routes(routes!(scopes::update_room, scopes::delete_room))
+        .routes(routes!(scopes::get_info))
+        .routes(routes!(scopes::add_members))
+        .routes(routes!(scopes::update_member, scopes::remove_member))
+        .routes(routes!(scopes::mention_candidates))
         .routes(routes!(scopes::get))
         .routes(routes!(scopes::set_agents))
         .routes(routes!(scopes::set_roster))
@@ -399,6 +407,8 @@ fn agent_and_plugin_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
     router
         .routes(routes!(agents::list, agents::create))
         .routes(routes!(agents::page, agents::change, agents::delete))
+        .routes(routes!(agents::get_info, agents::update_info))
+        .routes(routes!(agents::add_to_group))
         .routes(routes!(agents::get_dm, agents::post_dm))
         .routes(routes!(agents::channels))
         .routes(routes!(agents::tools))

@@ -186,6 +186,8 @@ async fn spaces_with_configured_agents_cannot_be_deleted() {
                 escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
                 escalation_note: None,
                 max_concurrent_threads: 4,
+                role: None,
+                notification_mode: opensecond_core::room_notifications::NotificationMode::All,
             },
             at(6),
         )
