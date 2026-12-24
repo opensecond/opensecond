@@ -648,7 +648,7 @@ export function MessageList(props: MessageListProps) {
             ]
           : []),
         ...(props.onBranch
-          ? [{ label: "Branch as task…", icon: "git-branch-outline" as const, onPress: () => props.onBranch?.(menu) }]
+          ? [{ label: "Branch as thread…", icon: "git-branch-outline" as const, onPress: () => props.onBranch?.(menu) }]
           : []),
         {
           label: "Copy",

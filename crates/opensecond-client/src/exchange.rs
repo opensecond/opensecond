@@ -19,7 +19,6 @@ use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc2822;
 
-use crate::dialect::Dialect;
 use crate::transport::{
     Answer, Body, Request, Timeouts, Transport, TransportError, TransportErrorKind,
 };
@@ -35,8 +34,6 @@ const USER_AGENT_VALUE: &str = concat!("opensecond-client/", env!("CARGO_PKG_VER
 #[derive(Debug)]
 pub(crate) struct Http {
     transport: Box<dyn Transport>,
-    /// The server's spelling of the wire words.
-    dialect: Dialect,
     /// For requests: a whole answer within the request timeout.
     request: Timeouts,
     /// For the live stream: no overall timeout, only one per read.
@@ -49,7 +46,6 @@ impl Http {
     pub(crate) fn new(transport: Box<dyn Transport>, config: &ClientConfig) -> Self {
         Self {
             transport,
-            dialect: config.dialect(),
             request: config.request_timeouts(),
             live: config.live_timeouts(),
             transfer: config.transfer_timeouts(),
@@ -60,18 +56,9 @@ impl Http {
         self.transport.base_url()
     }
 
-    /// The server's spelling of the wire words.
-    pub(crate) fn dialect(&self) -> Dialect {
-        self.dialect
-    }
-
-    /// Sends `request` in the server's spelling of the wire words and reads its answer in the
-    /// contract's ([`crate::dialect`]: as they are, unless the crate was built with one and
-    /// the server speaks it).
+    /// Sends `request` over the transport.
     fn send(&self, request: Request<'_>, timeouts: Timeouts) -> Result<Answer, Error> {
-        let dialect = self.dialect.table();
-        let answer = self.transport.send(dialect.request(request), timeouts)?;
-        Ok(dialect.answer(answer))
+        Ok(self.transport.send(request, timeouts)?)
     }
 
     /// A `GET` of a route, signed when there is a token, with these extra headers.

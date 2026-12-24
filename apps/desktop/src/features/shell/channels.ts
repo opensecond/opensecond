@@ -154,7 +154,7 @@ export function eligibleRosterAgents(
         reason:
           isExternal && roomSpace === 1
             ? "External principal barred from Personal Space"
-            : "Belongs to another Space — invite as guest in a Thread or Task",
+            : "Belongs to another Space — invite as guest in a Thread",
       });
     }
   }

@@ -25,19 +25,19 @@ describe("the room target chip", () => {
       label: "Workstation · api",
       tone: "own",
       icon: "pin",
-      accessibilityLabel: "Target: Workstation · api, this room's own",
+      accessibilityLabel: "Target: Workstation · api, this channel's own",
     });
 
     expect(targetChip(pinnedBadge({ online: false, waiting: true }))).toMatchObject({
       tone: "warning",
       icon: "alert-circle",
-      accessibilityLabel: "Target: Workstation · api, this room's own, offline",
+      accessibilityLabel: "Target: Workstation · api, this channel's own, offline",
     });
 
     expect(targetChip(pinnedBadge({ online: false, waiting: false }))).toMatchObject({
       tone: "warning",
       icon: "alert-circle",
-      accessibilityLabel: "Target: Workstation · api, this room's own, offline",
+      accessibilityLabel: "Target: Workstation · api, this channel's own, offline",
     });
 
     // Server and online huts never show warning look even if waiting is set.
@@ -56,7 +56,7 @@ describe("the room target chip", () => {
     expect(targetChip(pinnedBadge({ online: true, waiting: true }))).toMatchObject({
       tone: "own",
       icon: "pin",
-      accessibilityLabel: "Target: Workstation · api, this room's own",
+      accessibilityLabel: "Target: Workstation · api, this channel's own",
     });
 
     expect(targetChip(null)).toBeNull();

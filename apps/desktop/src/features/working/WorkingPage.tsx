@@ -294,7 +294,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
                 className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-text)]/40 hover:text-[var(--eh-text)]"
               >
                 <Icon name="server" className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>{job.place || "Hut"}</span>
+                <span>{job.place || "Home"}</span>
               </button>
               {(job.ports ?? []).length > 0 && <span>· ports {(job.ports ?? []).join(", ")}</span>}
             </div>

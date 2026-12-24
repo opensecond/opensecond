@@ -1,5 +1,3 @@
-// Before anything else: EMBERHUT_* settings from before the rename read as OPENSECOND_* (legacyEnvStartup.ts).
-import "./legacyEnvStartup.ts";
 import {
   app,
   BrowserWindow,
@@ -31,13 +29,13 @@ import { HtmlPreviewStore, handleHtmlPreviewRequest } from "./htmlPreview.ts";
 import {
   fetchLoopbackProber,
   findServerBinary,
-  HutSidecar,
-  LEGACY_HUT_NAMES,
+  RunnerSidecar,
+  LEGACY_RUNNER_NAMES,
   nodeProcessRunner,
   nodeSidecarFs,
-  resolveHutPaths,
+  resolveRunnerPaths,
   shouldAutoStartLocalServer,
-} from "./hutSidecar.ts";
+} from "./runnerSidecar.ts";
 import { normalizeExternalUrl, registerIpcHandlers } from "./ipc.ts";
 import { AppLockController, createElectronLockBackend } from "./lock.ts";
 import { SnapshotCacheStore } from "./snapshotCache.ts";
@@ -159,9 +157,9 @@ function sendMenuAction(action: MenuAction): void {
   win.webContents.send(IPC_CHANNELS.MENU_ON_ACTION, action);
 }
 
-const hutPaths = resolveHutPaths(process.platform, app.getPath("home"), process.env);
+const runnerPaths = resolveRunnerPaths(process.platform, app.getPath("home"), process.env);
 /** Where the hut kept its data before the rename (Emberhut is now OpenSecond): moved once, on its first start. */
-const legacyHutPaths = resolveHutPaths(process.platform, app.getPath("home"), process.env, LEGACY_HUT_NAMES);
+const legacyRunnerPaths = resolveRunnerPaths(process.platform, app.getPath("home"), process.env, LEGACY_RUNNER_NAMES);
 
 /** Joining a Home is its own chunk (scripts/build-electron.ts), loaded the first time someone joins. */
 let workerJoin: typeof import("./workerJoin.ts") | null = null;
@@ -193,10 +191,10 @@ const serverBinary = findServerBinary({
   isExecutableFile: nodeSidecarFs.isExecutableFile,
 });
 
-const hutSidecar = new HutSidecar({
+const runnerSidecar = new RunnerSidecar({
   platform: process.platform,
-  paths: hutPaths,
-  legacyPaths: legacyHutPaths,
+  paths: runnerPaths,
+  legacyPaths: legacyRunnerPaths,
   binaryPath: serverBinary,
   runner: nodeProcessRunner,
   prober: fetchLoopbackProber,
@@ -205,7 +203,7 @@ const hutSidecar = new HutSidecar({
   resolveAgentCommand: (pathEnv) =>
     detectLocalClaudeBinary({
       platform: process.platform,
-      homeDir: hutPaths.homeDir,
+      homeDir: runnerPaths.homeDir,
       searchPath: pathEnv,
       shellPath: null,
     }) ?? "claude",
@@ -636,7 +634,7 @@ if (!gotSingleInstance) {
           env: process.env,
         })
       ) {
-        hutSidecar.start().catch(() => undefined);
+        runnerSidecar.start().catch(() => undefined);
       }
 
       createMainWindow();
@@ -854,7 +852,7 @@ if (!gotSingleInstance) {
         getWindow: () => mainWindow,
         appVersion,
         credentials,
-        hut: hutSidecar,
+        hut: runnerSidecar,
         updater,
         lock: lockController,
         accountAuth: accountManager,
@@ -862,7 +860,7 @@ if (!gotSingleInstance) {
           loadWorkerJoin().joinThisComputer({
             home,
             token,
-            machineKeyPath: hutPaths.machineKeyPath,
+            machineKeyPath: runnerPaths.machineKeyPath,
             version: appVersion,
             userDataDir: app.getPath("userData"),
             homeDir: app.getPath("home"),
@@ -926,7 +924,7 @@ if (!gotSingleInstance) {
           env: process.env,
         })
       ) {
-        hutSidecar.start().catch(() => undefined);
+        runnerSidecar.start().catch(() => undefined);
       }
 
       createMainWindow();
@@ -960,6 +958,6 @@ if (!gotSingleInstance) {
     htmlPreviewStore.clear();
     accountAuth?.dispose();
     sealedHomes?.close();
-    hutSidecar.letGoOnQuit();
+    runnerSidecar.letGoOnQuit();
   });
 }

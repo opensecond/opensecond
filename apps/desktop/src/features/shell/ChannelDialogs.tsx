@@ -306,7 +306,7 @@ export function DeleteChannelDialog({
       onOpenChange={onOpenChange}
       size="sm"
       title={room ? `Delete #${room.name}?` : "Delete channel?"}
-      description="This permanently deletes the channel and all of its messages. Tasks created here will be kept, and this cannot be undone."
+      description="This permanently deletes the channel and all of its messages. Threads created here will be kept, and this cannot be undone."
       data-testid="delete-channel-dialog"
       footer={
         <>

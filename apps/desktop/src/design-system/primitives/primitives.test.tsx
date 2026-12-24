@@ -109,7 +109,7 @@ describe("Design System primitives", () => {
             value={target}
             onChange={setTarget}
             options={[
-              { value: "hut", label: "Local Hut" },
+              { value: "hut", label: "Local Home" },
               { value: "server", label: "Remote Server" },
             ]}
           />

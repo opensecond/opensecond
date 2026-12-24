@@ -225,11 +225,11 @@ describe("Flagship Chat UI surfaces", () => {
     const store = createWorkspaceStore({ demoMode: null });
     renderWithProviders(<ChatRoomView roomId={1} isMac={false} onOpenExternal={vi.fn()} />, store);
 
-    fireEvent.click(screen.getByRole("button", { name: /Electron \+ Rust Hut Runtime Profile/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Electron \+ Rust Runtime Profile/i }));
     await waitFor(() => {
       expect(screen.getByTestId("report-panel")).toBeInTheDocument();
     });
-    const iframe = screen.getByTitle("Electron + Rust Hut Runtime Profile");
+    const iframe = screen.getByTitle("Electron + Rust Runtime Profile");
     expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
 
     fireEvent.click(screen.getByRole("button", { name: /Close report/i }));

@@ -328,7 +328,7 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
   if (!page) {
     return (
       <div className="mp">
-        <p className="mp-empty">{page === null ? "Couldn't load this room's models." : "Loading models…"}</p>
+        <p className="mp-empty">{page === null ? "Couldn't load this channel's models." : "Loading models…"}</p>
         {footer}
       </div>
     );

@@ -40,8 +40,8 @@ export function frontDoorSections(now: Now, { homeDeviceName, customRooms }: Fro
     .join(" · ");
   const perChat =
     customRooms === 0
-      ? "Per-room alerts, sounds, previews, and custom icons"
-      : `${customRooms} ${customRooms === 1 ? "room" : "rooms"} customized`;
+      ? "Per-channel alerts, sounds, previews, and custom icons"
+      : `${customRooms} ${customRooms === 1 ? "channel" : "channels"} customized`;
   return [
     {
       title: "General",

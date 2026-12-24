@@ -106,7 +106,7 @@ export function resolveConnectionStatus(input: ConnectionStatusInput): Connectio
         input.queuedCount > 0
           ? `Chat statelessly in Ember Lite (${input.offline}). ${input.queuedCount} queued ${captureNoun(input.queuedCount)} will sync automatically when ${home} wakes.`
           : `Chat statelessly in Ember Lite (${input.offline}). Notes and tasks you capture stay saved here until ${home} wakes up.`,
-      tip: "Tip: Add an always-on computer in Devices so Ember stays awake when your laptop sleeps.",
+      tip: "Tip: Add an always-on computer in Devices so your assistant stays awake when your laptop sleeps.",
       queuedCount: input.queuedCount,
       actions: {
         showRetry: true,

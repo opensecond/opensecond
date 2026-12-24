@@ -1,20 +1,18 @@
 import { PUSH_CHANNEL } from "@/api";
-import { dialect } from "@/api/dialect";
 import { isAppLink } from "@/config";
 
-/** The Android channel the server's pushes come on, as the server names it. */
-export const channelId = dialect.writeText(PUSH_CHANNEL);
+/** The Android channel the server's pushes come on. */
+export const channelId = PUSH_CHANNEL;
 
 /**
- * What a tap on one of the app's notifications opens: its data's `link`, read as an app link (in the app's words, `words`
- * being the server's dialect); anything else opens nothing.
+ * What a tap on one of the app's notifications opens: its data's `link`, read as an app link; anything else opens
+ * nothing.
  */
-export function linkOf(data: unknown, words = dialect): string | null {
+export function linkOf(data: unknown): string | null {
   if (typeof data !== "object" || data === null) return null;
   const link = (data as { link?: unknown }).link;
   if (typeof link !== "string") return null;
-  const own = words.readText(link);
-  return isAppLink(own) ? own : null;
+  return isAppLink(link) ? link : null;
 }
 
 /**
@@ -23,8 +21,8 @@ export function linkOf(data: unknown, words = dialect): string | null {
  * an iPhone the content's data is only an Expo push's `body`, so the server's keys, beside `aps`, are in the push
  * trigger's `payload`.
  */
-export function tappedLink(data: unknown, trigger: unknown, words = dialect): string | null {
-  return linkOf(data, words) ?? linkOf(pushData(trigger), words);
+export function tappedLink(data: unknown, trigger: unknown): string | null {
+  return linkOf(data) ?? linkOf(pushData(trigger));
 }
 
 function pushData(trigger: unknown): unknown {

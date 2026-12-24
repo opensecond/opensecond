@@ -163,7 +163,7 @@ describe("Redesigned Needs model: 4 gates, 3 risk tiers, project-blocked queue &
       { id: 11, name: "Design System", priority: 1, kind: "ongoing", hard: false, status: "active", open: 1, doneWeek: 1, hoursLeft: 2 },
       {
         id: 12,
-        name: "Local Hut Runtime",
+        name: "Local Home Runtime",
         priority: 2,
         kind: "deliverable",
         hard: false,

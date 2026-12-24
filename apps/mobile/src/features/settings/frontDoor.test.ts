@@ -32,7 +32,7 @@ describe("Settings' front door", () => {
     expect(row("appearance").lightSwitch).toBe(true);
     expect(row("devices").subtitle).toMatch(/^Home: Studio Mac/);
     expect(row("notifications").meta).toBe("4");
-    expect(row("notifications").subtitle).toBe("4 rooms customized");
+    expect(row("notifications").subtitle).toBe("4 channels customized");
     expect(row("apps").to).toEqual({ screen: "Apps" });
   });
 });

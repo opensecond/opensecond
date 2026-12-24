@@ -508,10 +508,10 @@ export function SettingsConnectionsPane({ initialPluginId }: SettingsConnections
                 className="flex flex-col gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-warn)]/35 bg-[var(--eh-warn-soft)] p-3"
               >
                 <div className="text-caption font-semibold text-[var(--eh-text)]">
-                  Step 1: Save Google OAuth Client credentials on your Central Hut
+                  Step 1: Save Google OAuth Client credentials on your Home
                 </div>
                 <p className="text-caption text-[var(--eh-text-muted)]">
-                  This Hut needs <code className="font-mono">gmail-client-id</code> and{" "}
+                  This Home needs <code className="font-mono">gmail-client-id</code> and{" "}
                   <code className="font-mono">gmail-client-secret</code> saved privately before OAuth sign-in can start.
                 </p>
                 <div>
@@ -613,7 +613,7 @@ export function SettingsConnectionsPane({ initialPluginId }: SettingsConnections
                 />
               </div>
             </div>
-            <CopyableCommand label="Secrets saved privately on Central Hut (never in chat)" value={secretNames.join(", ")} />
+            <CopyableCommand label="Secrets saved privately on your Home (never in chat)" value={secretNames.join(", ")} />
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
@@ -818,11 +818,11 @@ export function SettingsConnectionsPane({ initialPluginId }: SettingsConnections
               <>
                 <p className="text-caption text-[var(--eh-text-muted)]">
                   Install <strong>OpenSecond Hands</strong> on your Mac, grant Accessibility &amp; Screen Recording permissions in macOS
-                  System Settings, and configure your Central Hut with the helper URL and bearer token:
+                  System Settings, and configure your Home with the helper URL and bearer token:
                 </p>
                 <CopyableCommand label="1. Bundle Mac Helper from repository" value="cargo xtask bundle-hands" />
                 <CopyableCommand
-                  label="2. Point Central Hut at your Mac Helper"
+                  label="2. Point your Home at your Mac Helper"
                   value="OPENSECOND_MAC_HELPER_URL=http://127.0.0.1:18992 OPENSECOND_MAC_HELPER_TOKEN_FILE=~/.config/opensecond/hands-token"
                 />
                 <div>
@@ -891,8 +891,8 @@ export function SettingsConnectionsPane({ initialPluginId }: SettingsConnections
         return (
           <div className="flex flex-col gap-2.5">
             <p className="text-caption text-[var(--eh-text-muted)]">
-              MCP tool servers run on your Central Hut and propagate toggle states to connected Runner/Worker machines. Use the switches in
-              the <strong>MCP Servers</strong> section below to enable, disable, or reconnect any server.
+              MCP tool servers run on your Home and propagate toggle states to connected Runner/Worker machines. Use the switches in the{" "}
+              <strong>MCP Servers</strong> section below to enable, disable, or reconnect any server.
             </p>
             {failedServers.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
@@ -1127,7 +1127,7 @@ export function SettingsConnectionsPane({ initialPluginId }: SettingsConnections
             <div>
               <div className="text-list font-semibold text-[var(--eh-text)]">Curated MCP Plugins</div>
               <div className="text-caption text-[var(--eh-text-muted)]">
-                Installable Model Context Protocol servers with Central Hut JSON templates and private env checklists.
+                Installable Model Context Protocol servers with Home JSON templates and private env checklists.
               </div>
             </div>
             <div className="flex flex-col divide-y divide-[var(--eh-border-subtle)]">
@@ -1532,7 +1532,7 @@ export function SettingsChromePane() {
       <div>
         <h2 className="text-chat font-semibold text-[var(--eh-text)]">Chrome Extension Profiles</h2>
         <p className="text-caption text-[var(--eh-text-muted)]">
-          Manage browser profiles allowed to share tabs, take over sessions, and hand control back to Ember.
+          Manage browser profiles allowed to share tabs, take over sessions, and hand control back to your assistant.
         </p>
       </div>
 

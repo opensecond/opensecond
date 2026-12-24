@@ -77,65 +77,12 @@ itself when its server stops answering (`src/state/fallback.ts`).
   out of both.
 - **Secure storage**: the fallback's address and session sit beside the server's, under `opensecond.fallback.*`
   (`slotPrefix`, `src/api/server.ts`); the install id is one for both.
-- **The wire dialect** (next section) is spoken only to a server marked as speaking it. A server is marked so by
-  default, so a dialect build keeps talking to the server it was paired with as before; a new server paired with _Move to
-  a new server_ isn't, and the one kept as the fallback keeps its mark. In a dialect build, Settings has a switch for
-  each. A build without a dialect has nothing to rewrite either way.
-
-## Building the app for a server that spells some wire words differently
-
-A build can carry a wire dialect: `EXPO_PUBLIC_OPENSECOND_WIRE_DIALECT` (see `env.example`) holds its JSON, and
-`src/api/dialect.ts` reads it once. Unset or empty, the app speaks its own words and nothing is rewritten. With one, the
-API client reads every answer (JSON bodies, error bodies, the live streams' events) into the app's words and writes
-every request (JSON bodies, query strings, header names) back into the server's; a push's link is read the same way, and
-`app.config.ts` creates the Android push channel under the server's name. The app's code only ever sees the words in
-`src/api/wire.ts`.
-
-```json
-{
-  "words": [["person", "owner"]],
-  "keys": [["helperAccount", "assistantAccount"]],
-  "headers": [["X-Other-Looking", "X-OpenSecond-Looking"]],
-  "prefixes": [
-    ["K-", "T-"],
-    ["other://", "opensecond://"]
-  ]
-}
-```
-
-Each pair is the server's spelling, then the app's. The rules are the same in the desktop client (`opensecond-client`'s
-`dialect` module) and the browser extension, and `crates/opensecond-client/tests/fixtures/dialect.json` holds the cases all
-three must answer alike:
-
-- `words`: a string value that is exactly one of them is replaced whole, both ways. Reading an answer, an object key that
-  is one is renamed too (a map keyed by who), after `keys`; writing a request, field names and query names are renamed by
-  `keys` only, since the app's words are field names too (`owner`).
-- `keys`: a field's name or a query parameter's name, both ways; reading, looked up before `words`.
-- `headers`: a header's name, in any case.
-- `prefixes`: text that starts a token inside a string value that isn't a whole word (a task key, a link, a title):
-  - a token starts at the start of the string or right after a character that can't be part of one; token characters
-    are letters, digits and `_ - = + / : .` So `(K-1,K-2)`, `"K-1"` and `[it](other://x)` are rewritten, and `OK-1`,
-    `id=K-1`, `a/K-1` and `a.K-1` aren't: tokens, ids and addresses aren't rewritten inside. A link scheme (a prefix
-    ending in `://`) keeps the same rule, so `?next=other://x` stays as it is;
-  - a prefix ending in `-` (a key's prefix) matches only when a digit (`0`-`9`) follows it: `K-12` is rewritten, `K-shirt`
-    and a lone `K-` aren't, either way;
-  - where several match at one place the longest wins (the first listed among equals);
-  - the text is read left to right as given: a replacement is never searched again, and where a token starts is decided
-    by the character before it in the given text.
-
-That includes what you type, so with the example above "T-4" goes to the server as "K-4" (and "a T-shirt" as it is).
-`jsonFromServer`, `jsonToServer`, `fromServer` and `toServer` (`src/api`) apply this build's dialect to a JSON document
-or one string the app passes to or takes from the server some other way. A malformed dialect stops `app.config.ts`.
-Metro inlines the variable when it bundles, so restart it (`expo start --clear`) after changing it.
 
 ### Showing task keys with another prefix
 
 `EXPO_PUBLIC_OPENSECOND_TASK_KEY_PREFIX` (letters and digits ending in a dash, e.g. `WK-`) is how the build shows task
-keys: in messages, chips, rows and searches, task 12 reads `WK-12` instead of the contract's `T-12`. Every server's
-answers are read into it and requests written back in the server's own spelling. A server that doesn't speak the
-build's dialect is spoken to in the contract's words with `T-` read as the build's prefix both ways. With a dialect, a
-`prefixes` pair whose app side is `T-` now ends in the build's prefix, and a pair left the same on both sides is
-dropped, so a server that already spells keys that way keeps them as they are. Unset or empty, keys read `T-`.
+keys: in messages, chips, rows and searches, task 12 reads `WK-12` instead of the contract's `T-12`. Unset or empty,
+keys read `T-`.
 
 ## The opensecond.ai account
 

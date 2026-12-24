@@ -170,7 +170,7 @@ describe("renaming", () => {
 
   it("goes back when the server can't be reached", async () => {
     const { io, now } = world(() => Promise.reject(new ApiError(0, "timed out")), pip);
-    expect(await renameEmber("Juniper", io)).toEqual({ ok: false, error: "Can't reach Ember" });
+    expect(await renameEmber("Juniper", io)).toEqual({ ok: false, error: "Can't reach OpenSecond" });
     expect(now()).toEqual(pip);
   });
 

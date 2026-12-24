@@ -51,7 +51,7 @@ export const MODE_OPTIONS: readonly {
 }[] = [
   { value: "all", label: "All messages", shortLabel: "All", description: "Notify for every reply, alert, and activity" },
   { value: "important", label: "Important only", shortLabel: "Important", description: "Only urgent alerts and things waiting on you" },
-  { value: "muted", label: "Muted", shortLabel: "Muted", description: "Silence push notifications for this room" },
+  { value: "muted", label: "Muted", shortLabel: "Muted", description: "Silence push notifications for this channel" },
 ];
 
 export type MutePresetId = "1h" | "8h" | "24h" | "forever";
@@ -98,7 +98,7 @@ export const PREVIEW_OPTIONS: readonly {
   description: string;
 }[] = [
   { value: "full", label: "Full message", shortLabel: "Full", description: "Show title and message body" },
-  { value: "room_only", label: "Room name only", shortLabel: "Room only", description: "Show title with “New message”" },
+  { value: "room_only", label: "Channel name only", shortLabel: "Channel only", description: "Show title with “New message”" },
   { value: "hidden", label: "Hidden", shortLabel: "Hidden", description: "Show “OpenSecond” and “New message”" },
 ];
 
@@ -316,7 +316,7 @@ export function summarizeRoomNotifications(prefs?: Partial<RoomNotificationPrefs
     parts.push(soundLabel);
   }
 
-  if (normalized.preview === "room_only") parts.push("Room only");
+  if (normalized.preview === "room_only") parts.push("Channel only");
   else if (normalized.preview === "hidden") parts.push("Preview hidden");
 
   return parts.join(" · ");
@@ -392,7 +392,7 @@ export function isValidBadgeColor(color: string): boolean {
 
 export function validateGeometryShape(shape: string): ValidationResult<string> {
   const key = parseRoomGeometryShape(shape);
-  return key ? { ok: true, value: key } : { ok: false, error: "Choose one of the room geometries" };
+  return key ? { ok: true, value: key } : { ok: false, error: "Choose one of the channel geometries" };
 }
 
 export function validateImageIconPath(path: string): ValidationResult<string> {

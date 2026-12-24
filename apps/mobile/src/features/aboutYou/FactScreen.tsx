@@ -24,7 +24,7 @@ export function FactScreen({ route, navigation }: RootScreenProps<"Fact">) {
   if (facts.isPending) return <Loading />;
   if (!fact) {
     if (change.isPending) return <Loading />;
-    return <EmptyState icon="person-circle-outline" title="Forgotten" message="Ember doesn't keep this one anymore." />;
+    return <EmptyState icon="person-circle-outline" title="Forgotten" message="Your assistant doesn't keep this one anymore." />;
   }
   return (
     <FactEditor fact={fact} send={send} sending={change.isPending} failed={failed} setTitle={(title) => navigation.setOptions({ title })} />
@@ -67,7 +67,7 @@ function FactEditor({ fact, send, sending, failed, setTitle }: EditorProps) {
           placeholder="What's true"
         />
         <Text variant="footnote" tone="secondary" style={{ paddingHorizontal: spacing.xs }}>
-          {whyIKnow(fact) ?? `From ${fact.source || "Ember"}`}. Ember will use your version from now on.
+          {whyIKnow(fact) ?? `From ${fact.source || "your assistant"}`}. Your assistant will use your version from now on.
         </Text>
         <Button label="Save" onPress={save} disabled={unchanged || sending} />
         {failed}
@@ -75,7 +75,7 @@ function FactEditor({ fact, send, sending, failed, setTitle }: EditorProps) {
       {fact.category === "people" ? (
         <Section
           title="What's going on now"
-          footer="Ember keeps this note from your chats. Important people's messages reach it at once instead of every 15 minutes."
+          footer="Your assistant keeps this note from your chats. Important people's messages reach it at once instead of every 15 minutes."
         >
           {fact.now ? (
             <View key="now" style={{ padding: spacing.lg }}>
@@ -84,20 +84,20 @@ function FactEditor({ fact, send, sending, failed, setTitle }: EditorProps) {
           ) : null}
           <ListRow
             key="wake"
-            title="Wake Ember when they write"
+            title="Wake assistant when they write"
             trailing={
               <Toggle
                 value={fact.important === true}
                 onChange={(important) => change.mutate({ personSet: { id: fact.id, important } })}
-                label="Wake Ember when they write"
+                label="Wake assistant when they write"
               />
             }
           />
         </Section>
       ) : null}
       <Section
-        title="What Ember always knows"
-        footer="A few lines about you are in front of Ember every time it starts. Pin this to keep it there, or leave it out."
+        title="What your assistant always knows"
+        footer="A few lines about you are in front of your assistant every time it starts. Pin this to keep it there, or leave it out."
       >
         {fact.pending ? (
           <ListRow

@@ -8,7 +8,7 @@ import type { ChipTone } from "@/ui";
 
 /** What Focus is, in two plain lines. */
 export const focusExplainer = [
-  "Focus keeps track of what you're working on in each room.",
+  "Focus keeps track of what you're working on in each channel.",
   "It follows your messages, task plans and anything you pin, so replies stay on track.",
 ] as const;
 

@@ -97,7 +97,7 @@ export function RuntimeSheet({
               {`Runtime in ${roomName}`}
             </Text>
             <Text variant="footnote" tone="secondary" numberOfLines={2}>
-              {"Target, model, and provider for this room\u2019s next message."}
+              {"Target, model, and provider for this channel\u2019s next message."}
             </Text>
           </View>
           <Pressable

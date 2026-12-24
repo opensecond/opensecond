@@ -70,7 +70,7 @@ export const NOTIFICATION_PREVIEW_OPTIONS: ReadonlyArray<{
   description: string;
 }> = [
   { value: "full", label: "Full message", description: "Show room title and message excerpt." },
-  { value: "room_only", label: "Room name only", description: "Hide message content and show “New message”." },
+  { value: "room_only", label: "Channel name only", description: "Hide message content and show “New message”." },
   { value: "hidden", label: "Hidden", description: "Hide both room name and message content." },
 ];
 

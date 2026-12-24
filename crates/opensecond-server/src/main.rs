@@ -14,25 +14,16 @@ use clap::Parser as _;
 use opensecond_server::config::{Cli, Command, RunsCommand};
 
 fn main() -> anyhow::Result<()> {
-    // SAFETY: first thing in `main`, before the runtime (or anything else) starts a thread.
-    #[expect(
-        unsafe_code,
-        reason = "reads EMBERHUT_* settings from before the rename; sound before any thread starts"
-    )]
-    let legacy = unsafe { opensecond_env::adopt() };
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .context("cannot start the runtime")?
-        .block_on(run(&legacy))
+        .block_on(run())
 }
 
-async fn run(legacy: &[opensecond_env::Adopted]) -> anyhow::Result<()> {
+async fn run() -> anyhow::Result<()> {
     let cli = Cli::parse();
     opensecond_server::telemetry::init(&cli.log).context("cannot start logging")?;
-    if let Some(warning) = opensecond_env::warning(legacy) {
-        tracing::warn!("{warning}");
-    }
     match cli.into_command() {
         Command::Serve(config) => {
             opensecond_server::config::warn_legacy_database(&config.database);

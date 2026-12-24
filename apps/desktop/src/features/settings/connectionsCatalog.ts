@@ -145,7 +145,7 @@ export function buildConnectionsHubItems(input: ConnectionsHubInput): Connection
   const waState = input.whatsapp;
   let waStatus: ConnectionStatus = "not_configured";
   let waHasError = false;
-  let waDetail = "WhatsApp daemon is not configured on this Hut yet (OPENSECOND_WHATSAPP_URL).";
+  let waDetail = "WhatsApp daemon is not configured on this Home yet (OPENSECOND_WHATSAPP_URL).";
   if (waState) {
     if (waState.state === "open") {
       waStatus = "connected";

@@ -77,9 +77,8 @@ pub const DENIED_ENV: &[&str] = &[
     "TMPDIR",
 ];
 
-/// Prefixes no name may have: the dynamic loaders' (`LD_`, `DYLD_`) and the runner's own.
-/// `EMBERHUT_` too: the settings' names before the rename, which every binary still reads as
-/// `OPENSECOND_*` (crates/opensecond-env).
+/// Prefixes no name may have: the dynamic loaders' (`LD_`, `DYLD_`), the runner's own, and the
+/// pre-rename `EMBERHUT_` prefix (kept denied as defense-in-depth).
 pub const DENIED_ENV_PREFIXES: &[&str] = &["LD_", "DYLD_", "OPENSECOND_", "EMBERHUT_"];
 
 /// Why an environment variable isn't taken.

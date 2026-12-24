@@ -66,7 +66,7 @@ export function TargetSheet({
             />
           ) : (
             <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.md }}>
-              <Text tone="secondary">{page.data.why ?? "This room stays on the server."}</Text>
+              <Text tone="secondary">{page.data.why ?? "This channel stays on the server."}</Text>
               <Button label="OK" onPress={close} />
             </View>
           )

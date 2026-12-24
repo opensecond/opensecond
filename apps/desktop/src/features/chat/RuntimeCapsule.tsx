@@ -201,7 +201,7 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
       )}
       {pickedProvider && <MicroUsageBars instance={pickedProvider} />}
       {hasOwn && (
-        <span data-testid="runtime-capsule-own" title="Room override active" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
+        <span data-testid="runtime-capsule-own" title="Channel override active" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
       )}
       {(offlineHut || unavailableModel || limitedAccount) && (
         <Icon name="alert-triangle" className="h-3 w-3 text-[var(--eh-warn)]" aria-hidden="true" />

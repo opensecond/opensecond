@@ -44,8 +44,7 @@ import {
 } from "./credentials";
 import { ProviderLogo } from "./ProviderLogo";
 
-const FOOTER =
-  "Your key stays on the computer Ember lives on, in a file only your user account can read. It's sent only to the provider you pick.";
+const FOOTER = "Your key stays on the Home computer, in a file only your user account can read. It's sent only to the provider you pick.";
 
 /** The stack's page: the picker, closed once a provider is saved. */
 export function CredentialsScreen({ navigation }: RootScreenProps<"Credentials">) {
@@ -133,7 +132,7 @@ function Picker({ saved, onDone }: { saved: AgentProvider; onDone: () => void })
     dispatch({ type: "askForget" });
     Alert.alert(
       "Forget this key?",
-      "The server removes it, and Ember goes back to its own sign-in.",
+      "The server removes it, and your assistant goes back to its own sign-in.",
       [
         { text: "Cancel", style: "cancel", onPress: () => dispatch({ type: "cancelForget" }) },
         {

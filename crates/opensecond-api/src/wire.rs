@@ -42,9 +42,6 @@ pub fn read_either<T>(names: Renamed, get: impl FnMut(&'static str) -> Option<T>
 /// The header that says a room is on screen.
 pub const LOOKING_HEADER: &str = "x-opensecond-looking";
 
-/// [`LOOKING_HEADER`] and its pre-rename spelling accepted inbound.
-pub const LOOKING_HEADERS: Renamed = [LOOKING_HEADER, "x-emberhut-looking"];
-
 /// The Android notification channel push alerts name, which the Android app creates.
 pub const ANDROID_CHANNEL: &str = "opensecond";
 

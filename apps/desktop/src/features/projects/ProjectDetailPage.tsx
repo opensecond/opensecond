@@ -186,7 +186,7 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
         files: [],
       });
       await store.getState().refreshRoomState();
-      pushToast({ title: "Sent area creation to Ember", tone: "success" });
+      pushToast({ title: "Sent area creation to assistant", tone: "success" });
     }
     setAddAreaOpen(false);
     setNewAreaName("");
@@ -398,7 +398,7 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
                   options={[
                     { value: "all", label: "Owner: All" },
                     { value: "owner", label: "Yours" },
-                    { value: "assistant", label: "Ember's" },
+                    { value: "assistant", label: "Assistant's" },
                   ]}
                 />
               </div>

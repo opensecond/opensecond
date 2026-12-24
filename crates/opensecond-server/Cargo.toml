@@ -103,8 +103,6 @@ opensecond-plugin-voice = { workspace = true }
 opensecond-plugin-workspace-transfer = { workspace = true }
 opensecond-sealed = { workspace = true }
 opensecond-identity = { workspace = true }
-# Reads EMBERHUT_* variables of installs from before the rename as OPENSECOND_*.
-opensecond-env = { workspace = true }
 zeroize = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]

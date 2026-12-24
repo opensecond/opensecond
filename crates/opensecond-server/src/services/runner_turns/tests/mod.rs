@@ -16,7 +16,7 @@ use opensecond_core::{Clock, OsRandom, RandomSource, RoomId};
 use opensecond_db::Database;
 use serde_json::{Value, json};
 
-use super::{HutAssistant, HutParts};
+use super::{RunnerAssistant, RunnerParts as RunnerTurnParts};
 use crate::mcp::execution_tokens::ExecutionTokenRegistry;
 use crate::services::activity::ActivityLog;
 use crate::services::coding_app::NoCodingApp;
@@ -324,7 +324,7 @@ async fn setup_huts(
     db: &Database,
     runner: Arc<FakeHutRunner>,
     clock: Arc<MutableClock>,
-) -> (HutAssistant, RoomTargetService, RoomId, LiveHub) {
+) -> (RunnerAssistant, RoomTargetService, RoomId, LiveHub) {
     setup_huts_with_uploads(db, runner, clock, None).await
 }
 
@@ -333,7 +333,7 @@ async fn setup_huts_with_uploads(
     runner: Arc<FakeHutRunner>,
     clock: Arc<MutableClock>,
     uploads_dir: Option<PathBuf>,
-) -> (HutAssistant, RoomTargetService, RoomId, LiveHub) {
+) -> (RunnerAssistant, RoomTargetService, RoomId, LiveHub) {
     let dyn_clock: Arc<dyn Clock> = clock;
     let random: Arc<dyn RandomSource> = Arc::new(OsRandom);
     let api: Arc<dyn RunnerApi> = runner;
@@ -367,7 +367,7 @@ async fn setup_huts_with_uploads(
         setup_pinned_room(db, runners.clone(), &dyn_clock, &random).await;
     let live = LiveHub::default();
     let compute = test_compute(db, runners, &dyn_clock);
-    let huts = HutAssistant::new(HutParts {
+    let huts = RunnerAssistant::new(RunnerTurnParts {
         api,
         targets: targets.clone(),
         models,

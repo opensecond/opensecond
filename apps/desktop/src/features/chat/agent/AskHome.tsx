@@ -87,7 +87,7 @@ export function AskHome({ roomId, roomName, composer, onPrefill, onFocusComposer
       >
         <div className="flex h-[44px] items-center gap-[8px] p-[4px]">
           <DropdownMenu
-            aria-label="Choose room"
+            aria-label="Choose channel"
             items={roomChoices.map((r) => ({
               id: `room-${r.id}`,
               label: r.name,

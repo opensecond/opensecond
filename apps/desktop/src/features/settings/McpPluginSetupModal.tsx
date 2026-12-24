@@ -209,7 +209,7 @@ export function McpPluginSetupModal({ entry, onClose, switches, onToggleMcp, onR
               value={directoryPath}
               onChange={(e) => setDirectoryPath(e.target.value)}
               placeholder="/path/to/workspace"
-              hint="Folder exposed to the Filesystem MCP server on Central Hut or Runner."
+              hint="Folder exposed to the Filesystem MCP server on your Home or Runner."
             />
           )}
 
@@ -296,8 +296,8 @@ export function McpPluginSetupModal({ entry, onClose, switches, onToggleMcp, onR
               <div className="rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-2 text-caption text-[var(--eh-text-muted)]">
                 {cleanCustomEnv ? (
                   <span>
-                    Save <code className="font-mono text-[var(--eh-text)]">{cleanCustomEnv}</code> privately on your Central Hut (via a
-                    one-time secret page — never paste raw tokens into chat).
+                    Save <code className="font-mono text-[var(--eh-text)]">{cleanCustomEnv}</code> privately on your Home (via a one-time
+                    secret page — never paste raw tokens into chat).
                   </span>
                 ) : (
                   <span>
@@ -307,7 +307,7 @@ export function McpPluginSetupModal({ entry, onClose, switches, onToggleMcp, onR
               </div>
             ) : entry.envChecklist.length === 0 ? (
               <div className="rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-2 text-caption text-[var(--eh-text-muted)]">
-                No API keys or secret tokens required — configure the allowed path below and add it to Central Hut.
+                No API keys or secret tokens required — configure the allowed path below and add it to your Home.
               </div>
             ) : (
               <div className="flex flex-col gap-1.5">
@@ -327,16 +327,16 @@ export function McpPluginSetupModal({ entry, onClose, switches, onToggleMcp, onR
                   </div>
                 ))}
                 <p className="text-caption text-[var(--eh-text-muted)]">
-                  Keep tokens in Central Hut secrets or runner environment variables — never paste raw credentials into chat.
+                  Keep tokens in Home secrets or runner environment variables — never paste raw credentials into chat.
                 </p>
               </div>
             )}
           </div>
 
-          {/* Central Hut mcpServers JSON Snippet */}
+          {/* Home mcpServers JSON Snippet */}
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-caption font-semibold text-[var(--eh-text)]">Central Hut mcpServers JSON</span>
+              <span className="text-caption font-semibold text-[var(--eh-text)]">Home mcpServers JSON</span>
               <Button
                 size="sm"
                 variant="ghost"

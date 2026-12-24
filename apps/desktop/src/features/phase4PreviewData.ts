@@ -78,7 +78,7 @@ export const PREVIEW_EXTRA_PROJECTS: readonly Project[] = [
   },
   {
     id: 12,
-    name: "Local Hut Runtime",
+    name: "Local Home Runtime",
     goal: 1,
     priority: 2,
     kind: "deliverable",

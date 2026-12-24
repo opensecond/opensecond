@@ -65,8 +65,8 @@ export const ROWS: readonly ProviderRow[] = [
   {
     kind: "ollama",
     name: "Ollama",
-    line: "Runs on the computer Ember lives on. Free and private, but slower.",
-    hint: "Nothing leaves the computer Ember lives on. Smaller models handle tools less well.",
+    line: "Runs on your Home computer. Free and private, but slower.",
+    hint: "Nothing leaves your Home computer. Smaller models handle tools less well.",
   },
   {
     kind: "openai-compatible",
@@ -122,7 +122,7 @@ export const comingNextFor = (kind: ProviderKind): string => `${COMING_NEXT}: Em
  * Where a local Ollama found was: the computer Ember lives on. A phone never is that computer, and the app doesn't
  * know its name, so it is named by what it is.
  */
-export const FOUND_ON = "Ember's computer";
+export const FOUND_ON = "Home computer";
 
 /** How long the look for a local Ollama waits as the picker opens: it only says whether one answers. */
 export const LOOK_MS = 3_000;
@@ -166,7 +166,7 @@ export function savedLine(saved: AgentProvider | undefined): string {
 /** Why what is saved isn't what the agent thinks with now, when it isn't. */
 export function savedStatus(saved: AgentProvider | undefined): string | undefined {
   if (!saved?.provider) return undefined;
-  if (!saved.usable) return "Saved. Ember can't think with it yet.";
+  if (!saved.usable) return "Saved. Your assistant can't think with it yet.";
   if (!saved.inUse) return "Saved, not in use: this server's own accounts come first.";
   return undefined;
 }

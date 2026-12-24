@@ -306,7 +306,7 @@ export function EnvironmentDetailPage({ environmentId }: EnvironmentDetailPagePr
         }}
         size="sm"
         title={`Unlink ${unlinkTarget?.name ?? ""}?`}
-        description="Unlink deletes only its active sign-in credentials; what Ember already read stays in history."
+        description="Unlink deletes only its active sign-in credentials; what your assistant already read stays in history."
         footer={
           <>
             <Button size="sm" variant="ghost" onClick={() => setUnlinkTarget(null)}>

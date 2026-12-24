@@ -144,7 +144,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         id: `room-${room.id}`,
         section: "Channels",
         label: room.name,
-        subtitle: room.doing ?? (room.unread > 0 ? `${room.unread} unread` : "Chat room"),
+        subtitle: room.doing ?? (room.unread > 0 ? `${room.unread} unread` : "Channel"),
         badge: room.busy ? "Active" : undefined,
         icon: (
           <RoomIconBadge
@@ -177,7 +177,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         id: "cmd-run-task-on-device",
         section: "Commands",
         label: "Run on Device",
-        subtitle: "Start agent work on one of your devices, in a room, folder or worktree",
+        subtitle: "Start agent work on one of your devices, in a channel, folder or worktree",
         icon: <Icon name="laptop" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
         run: () => {
           close();
@@ -322,7 +322,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         id: "view-agent-activity",
         section: "Views",
         label: `What ${emberName} is doing`,
-        subtitle: "Running and scheduled agent work, across rooms",
+        subtitle: "Running and scheduled agent work, across channels",
         icon: <Icon name="activity" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />,
         run: () => {
           store.getState().navigate({ kind: "settings", pane: "activity" });

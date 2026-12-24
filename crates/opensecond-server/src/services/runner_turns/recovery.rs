@@ -5,14 +5,14 @@ use opensecond_core::message::{Author, Message, NewMessage};
 use opensecond_core::room_target::dropped_mid_turn_line;
 use serde_json::Value;
 
-use super::{DroppedTurn, HutAssistant, HutError};
+use super::{DroppedTurn, RunnerAssistant, RunnerTurnError};
 use crate::services::claude::kept_key;
 use crate::services::live_steps::RecordedTrace;
 use crate::services::runner_api::Verb;
 use crate::services::talk::NO_REPLY;
 use crate::services::traces::from_transcript_steps;
 
-impl HutAssistant {
+impl RunnerAssistant {
     /// Checks any rooms that dropped mid-stream when `machine` disconnected and posts completed
     /// answers that were not yet delivered.
     pub async fn recover_dropped(&self, machine: &str) {
@@ -70,7 +70,7 @@ impl HutAssistant {
         session_id: &str,
         turn_id: &str,
         agent_id: &opensecond_core::agents::AgentId,
-    ) -> Result<(), HutError> {
+    ) -> Result<(), RunnerTurnError> {
         let state = self
             .parts
             .api

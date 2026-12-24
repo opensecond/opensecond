@@ -1,6 +1,6 @@
 import type { IconName } from "@/ui";
 
-export const HEALTH_SCOPE_TITLE = "What Ember reads from Apple Health";
+export const HEALTH_SCOPE_TITLE = "What your assistant reads from Apple Health";
 
 export const HEALTH_SCOPE_SUBTITLE = "Before Apple asks for permission, here is what daily Health sharing sends to your Home device.";
 
@@ -40,7 +40,7 @@ export const HEALTH_SCOPE_ITEMS: readonly HealthScopeItem[] = [
 ];
 
 export const HEALTH_SCOPE_PRIVACY_NOTES: readonly string[] = [
-  "Read-only access: Ember never writes, changes, or deletes anything in Apple Health.",
+  "Read-only access: OpenSecond never writes, changes, or deletes anything in Apple Health.",
   "Only daily summaries are shared with your Home device, not raw continuous samples.",
   "You can turn Share Health off anytime here or in the Apple Health app.",
 ];

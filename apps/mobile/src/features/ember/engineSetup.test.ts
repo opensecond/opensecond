@@ -47,7 +47,7 @@ describe("the setup sheet's words", () => {
     expect(engineLabel("claude")).toBe("Claude");
     const target = setupTarget(missing)!;
     expect(setupIntro(target)).toBe(
-      "Gemini isn't set up on Workstation yet. Ember can install and configure it automatically — you won't need a terminal.",
+      "Gemini isn't set up on Workstation yet. OpenSecond can install and configure it automatically — you won't need a terminal.",
     );
   });
 

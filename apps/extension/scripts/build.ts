@@ -2,34 +2,14 @@
 // no source maps: the store reads the code as it runs), with the manifest, the pages and the icons beside them. dist/ is the folder Chrome loads unpacked, and what scripts/zip.ts packs. Paths in
 // the bundle are relative to this package, whatever the working directory, so the same sources give the same bytes;
 // the build fails if the package's own folder shows up in a bundle.
-//
-// OPENSECOND_WIRE_DIALECT, when set, names a wire dialect file (src/dialect.ts, README.md): it is checked here, a malformed
-// one failing the build, and its table goes into the bundle as OPENSECOND_WIRE_DIALECT. Unset or empty, the bundle carries
-// an empty string and the extension speaks its own words.
 
 import { build } from "esbuild";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { parseDialect } from "../src/dialect.ts";
 import { releaseManifest, versionProblem } from "./release.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dist = `${root}dist`;
-
-/** The dialect's table as JSON, or "" without one. */
-function wireDialect(): string {
-  const file = process.env.OPENSECOND_WIRE_DIALECT ?? "";
-  if (file === "") return "";
-  let table;
-  try {
-    table = parseDialect(readFileSync(file, "utf8"));
-  } catch (e) {
-    throw new Error(`OPENSECOND_WIRE_DIALECT (${file}): ${e instanceof Error ? e.message : String(e)}`);
-  }
-  return JSON.stringify(table);
-}
-
-const dialect = wireDialect();
 
 // The extension ships with the apps: its version is the workspace's (Cargo.toml), in the manifest and package.json alike.
 const problem = versionProblem(
@@ -51,7 +31,6 @@ await build({
   charset: "utf8",
   legalComments: "none",
   logLevel: "warning",
-  define: { OPENSECOND_WIRE_DIALECT: JSON.stringify(dialect) },
 });
 // A release build (OPENSECOND_VERSION and OPENSECOND_BUILD set, as the release workflow does) numbers the manifest from the
 // tag (release.ts); any other build keeps it as committed.

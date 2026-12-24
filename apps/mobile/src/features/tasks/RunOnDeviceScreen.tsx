@@ -165,7 +165,7 @@ export function RunOnDeviceScreen({ navigation, route }: RootScreenProps<"RunOnD
 
   const sheet: { title: string; actions: { label: string; onPress: () => void }[] } | null =
     picking === "machine"
-      ? { title: "Hut", actions: offered.map((m) => ({ label: m.name, onPress: () => switchMachine(m.id) })) }
+      ? { title: "Device", actions: offered.map((m) => ({ label: m.name, onPress: () => switchMachine(m.id) })) }
       : picking === "account"
         ? {
             title: "Claude account",
@@ -191,13 +191,13 @@ export function RunOnDeviceScreen({ navigation, route }: RootScreenProps<"RunOnD
         <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }} keyboardShouldPersistTaps="handled">
           {offered.length <= segmentedMachines ? (
             <Segmented
-              accessibilityLabel="Hut"
+              accessibilityLabel="Device"
               options={offered.map((m) => ({ value: m.id, label: m.name }))}
               value={machine}
               onChange={switchMachine}
             />
           ) : (
-            <ListRow icon="hardware-chip-outline" title={place} subtitle="Hut" onPress={() => setPicking("machine")} />
+            <ListRow icon="hardware-chip-outline" title={place} subtitle="Device" onPress={() => setPicking("machine")} />
           )}
           <Section title="Folder">
             <ListRow

@@ -288,7 +288,7 @@ export function WhatsAppSetupModal({
           >
             <div className="font-semibold text-[var(--eh-text)]">WhatsApp daemon setup</div>
             <p className="text-[var(--eh-text-muted)]">
-              Ensure the WhatsApp bridge daemon is running and configured on your Central Hut before linking:
+              Ensure the WhatsApp bridge daemon is running and configured on your Home before linking:
             </p>
             <div className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-2.5 py-1.5">
               <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-caption text-[var(--eh-text)] select-all">
@@ -319,7 +319,7 @@ export function WhatsAppSetupModal({
                 className="flex items-center gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-4 text-caption text-[var(--eh-text-muted)]"
               >
                 <Icon name="loader" className="h-4 w-4 animate-spin text-[var(--eh-text)]" />
-                <span>Requesting one-time WhatsApp QR link from Central Hut…</span>
+                <span>Requesting one-time WhatsApp QR link from your Home…</span>
               </div>
             )}
 
@@ -332,7 +332,7 @@ export function WhatsAppSetupModal({
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
                   <div className="text-list font-semibold text-[var(--eh-text)]">{waLinkResult.text}</div>
                   <p className="text-caption leading-relaxed text-[var(--eh-text-muted)]">
-                    Central Hut serves the live auto-refreshing WhatsApp QR at this one-time link (valid ~10 minutes). Open it on screen and
+                    Your Home serves the live auto-refreshing WhatsApp QR at this one-time link (valid ~10 minutes). Open it on screen and
                     scan with <strong>WhatsApp Business → Settings → Linked devices → Link a device</strong>.
                   </p>
                   <div className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2.5 py-1.5">
@@ -516,7 +516,7 @@ export function WhatsAppSetupModal({
                       <Badge tone={chatStatusTone(chat.status)}>{chat.status}</Badge>
                     </div>
                     <div className="truncate text-caption text-[var(--eh-text-muted)]">
-                      Room: {chat.room}
+                      Channel: {chat.room}
                       {chat.topics ? ` · Topics: ${chat.topics}` : ""}
                       {chat.task ? ` · ${chat.task}` : ""}
                     </div>

@@ -170,17 +170,15 @@ fn not_modified(tag: &ETag) -> Result<Response, ApiError> {
         .map_err(|_| ApiError::Internal)
 }
 
-/// The room the [`headers::LOOKING`] header names (or its pre-rename spelling), when it names
-/// one.
+/// The room the [`headers::LOOKING`] header names, when it names one.
 fn looking_at(request: &HeaderMap) -> Option<RoomId> {
-    opensecond_api::wire::read_either(opensecond_api::wire::LOOKING_HEADERS, |name| {
-        request.get(name)
-    })?
-    .to_str()
-    .ok()?
-    .trim()
-    .parse::<i64>()
-    .ok()
-    .filter(|room| *room > 0)
-    .map(RoomId::new)
+    request
+        .get(headers::LOOKING)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|room| *room > 0)
+        .map(RoomId::new)
 }

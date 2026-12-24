@@ -222,7 +222,7 @@ describe("FileViewerHost and ReportSplitPane isolated HTML preview lifecycle", (
     );
 
     await waitFor(() => {
-      const iframe = screen.getByTitle("Electron + Rust Hut Runtime Profile");
+      const iframe = screen.getByTitle("Electron + Rust Runtime Profile");
       expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
       expect(iframe.getAttribute("src")).toBe("opensecond-preview://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/index.html");
       expect(iframe.getAttribute("srcdoc")).toBeNull();

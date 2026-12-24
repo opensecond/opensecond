@@ -42,16 +42,6 @@
 //! the machine another way). [`routes::Routes`] is the transport that races a machine's routes
 //! and sends each request on the one in use (`docs/connect.md`).
 //!
-//! # Building a client for a server that spells some wire words differently
-//!
-//! A server may spell some of the contract's wire words its own way: a value, an object key, a
-//! header name, a task key's prefix or a link's scheme. Built with `OPENSECOND_WIRE_DIALECT`
-//! naming a dialect file (a JSON table of the server's spellings and the contract's), this crate
-//! rewrites every request on its way out and every answer on its way in, so the app above it
-//! sees only the contract's words. Without the variable nothing is rewritten. The file's format,
-//! the rules it is applied by (the same in the mobile app and the browser extension) and the
-//! functions that apply it to one text or JSON document are in [`dialect`].
-//!
 //! # Logging
 //!
 //! This crate never logs a token, and `Debug` on every type here hides them. The HTTP library
@@ -74,7 +64,6 @@ mod cloud_vm;
 mod config;
 mod dark;
 mod days;
-pub mod dialect;
 mod error;
 mod exchange;
 mod file_store;

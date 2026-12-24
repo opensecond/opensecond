@@ -1,15 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  AuthSession,
-  createApi,
-  createDialect,
-  createHealthCheck,
-  createServerAddress,
-  createServerHttp,
-  parseDialect,
-  slotPrefix,
-  type Fetch,
-} from "@/api";
+import { AuthSession, createApi, createHealthCheck, createServerAddress, createServerHttp, slotPrefix, type Fetch } from "@/api";
 import { checkEveryMs, createFallbackStore, failuresToFallBack } from "@/state/fallback";
 import { createSessionStore } from "@/state/session";
 import { json, memoryStorage, tokens } from "@/test/fakes";
@@ -18,8 +8,6 @@ const old = "http://192.168.1.10:18990";
 const fresh = "http://192.168.1.11:18990";
 const device = { name: "Ada's iPhone", model: "iPhone" };
 const start = Date.parse("2026-11-24T10:00:00Z");
-// The build's dialect: the old server spells the owner "person".
-const dialect = createDialect(parseDialect(JSON.stringify({ words: [["person", "owner"]] })));
 
 interface Request {
   url: URL;
@@ -82,7 +70,7 @@ function phone(kept: Record<string, string> = {}) {
   };
   const places = { server: session(slotPrefix.server), fallback: session(slotPrefix.fallback) };
   const switches: string[] = [];
-  const http = createServerHttp({ places, using: () => fallback.getState().using, fetch: net.fetch, dialect });
+  const http = createServerHttp({ places, using: () => fallback.getState().using, fetch: net.fetch });
   const api = createApi(http.inUse);
   const store = createSessionStore({
     auth: places.server.auth,
@@ -101,7 +89,7 @@ function phone(kept: Record<string, string> = {}) {
   return { net, storage, places, http, api, store, fallback, switches };
 }
 
-/** A phone paired with the old server (it speaks the build's dialect, by default) that has the new one as its server. */
+/** A phone paired with the old server that has the new one as its server. */
 async function switched() {
   const p = phone({ "opensecond.server": old, "opensecond.refresh": "refresh-old", "opensecond.device": "5", "opensecond.install": "i" });
   await p.store.getState().start();
@@ -119,20 +107,17 @@ describe("pairing a new server and keeping the old one as the fallback", () => {
       status: "signedIn",
       serverUrl: fresh,
       device: 20,
-      speaksDialect: false,
-      fallback: { url: old, speaksDialect: true, signedIn: true },
+      fallback: { url: old, signedIn: true },
     });
     expect(Object.fromEntries(storage.items)).toMatchObject({
       "opensecond.server": fresh,
       "opensecond.refresh": "refresh-2",
       "opensecond.device": "20",
-      "opensecond.dialect": "off",
       "opensecond.fallback.server": old,
       "opensecond.fallback.refresh": "renewed-1", // as it was after the launch's renewal
       "opensecond.fallback.device": "5",
       "opensecond.install": "i",
     });
-    expect(storage.items.has("opensecond.fallback.dialect")).toBe(false);
   });
 
   it("keeps the old session as it is after a renewal in flight turns it over", async () => {
@@ -150,8 +135,7 @@ describe("pairing a new server and keeping the old one as the fallback", () => {
     await next.store.getState().start();
     expect(next.store.getState()).toMatchObject({
       serverUrl: fresh,
-      speaksDialect: false,
-      fallback: { url: old, speaksDialect: true, signedIn: true },
+      fallback: { url: old, signedIn: true },
     });
   });
 
@@ -183,19 +167,10 @@ describe("pairing a fallback server", () => {
     const p = phone({ "opensecond.server": fresh, "opensecond.refresh": "refresh-fresh", "opensecond.install": "i" });
     await p.store.getState().start();
     expect(await p.store.getState().pair("ABCD-EFGH", undefined, old, "fallback")).toBe(true);
-    expect(p.store.getState()).toMatchObject({ serverUrl: fresh, fallback: { url: old, signedIn: true, speaksDialect: true } });
+    expect(p.store.getState()).toMatchObject({ serverUrl: fresh, fallback: { url: old, signedIn: true } });
     expect(p.storage.items.get("opensecond.refresh")).toBe("renewed-2");
     expect(p.storage.items.get("opensecond.fallback.refresh")).toBe("refresh-1");
     expect(p.net.to(old, "/api/auth/pair")[0]?.body).toMatchObject({ install: "i", name: device.name });
-  });
-
-  it("marks which server speaks the build's dialect", async () => {
-    const { storage, store } = await switched();
-    await store.getState().setSpeaksDialect("fallback", false);
-    await store.getState().setSpeaksDialect("server", true);
-    expect(store.getState()).toMatchObject({ speaksDialect: true, fallback: { speaksDialect: false } });
-    expect(storage.items.get("opensecond.fallback.dialect")).toBe("off");
-    expect(storage.items.has("opensecond.dialect")).toBe(false);
   });
 
   it("is removed with its session, revoked there; signing out removes it too", async () => {
@@ -216,11 +191,10 @@ describe("pairing a fallback server", () => {
 describe("going to the fallback server", () => {
   afterEach(() => vi.useRealTimers());
 
-  it("goes after three failed health checks in a row, and requests then go there with its session and words", async () => {
+  it("goes after three failed health checks in a row, and requests then go there with its session", async () => {
     const p = await switched();
-    // Only the old server speaks the build's dialect: the new one's "person" is a word like any other.
     p.net.on(fresh, "GET", "/api/facts", () => json(200, { facts: [], who: "person" }));
-    p.net.on(old, "GET", "/api/facts", () => json(200, { facts: [], who: "person" }));
+    p.net.on(old, "GET", "/api/facts", () => json(200, { facts: [], who: "owner" }));
     expect(await p.api.http.get("/api/facts")).toEqual({ facts: [], who: "person" });
 
     p.net.down.add(fresh);

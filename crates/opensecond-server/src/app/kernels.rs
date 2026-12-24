@@ -159,7 +159,7 @@ pub(crate) struct ExecutionKernel {
     pub(super) runner_dispatch: RunnerTaskDispatcher,
     pub(super) worker_sessions: Arc<dyn WorkerSessions>,
     pub(super) assistant_tasks: Arc<dyn AssistantTasks>,
-    pub(super) huts: Arc<crate::services::hut_turns::HutAssistant>,
+    pub(super) runner_turns: Arc<crate::services::runner_turns::RunnerAssistant>,
 }
 
 #[derive(Debug)]

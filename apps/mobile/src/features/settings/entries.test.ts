@@ -29,7 +29,7 @@ describe("the settings' list", () => {
     expect(entries.map((e) => e.id)).toEqual(shared.entries.map((e) => e.id));
     expect(groups).toHaveLength(shared.groups.length);
     expect(groups.map((g) => groupName[g])).toEqual([
-      "Ember",
+      "Assistant",
       "Appearance",
       "Devices",
       "Connections",
@@ -82,8 +82,8 @@ describe("Ember by its name", () => {
   it("describes context usage indicator visibility", () => {
     const entry = entries.find((e) => e.id === "context-indicator");
     expect(entry?.title).toBe("Context usage indicator");
-    expect(entry && lineOf(entry, nothingKnown)).toBe("Shown in chat rooms");
-    expect(entry && lineOf(entry, { ...nothingKnown, showContextIndicator: false })).toBe("Hidden in chat rooms");
+    expect(entry && lineOf(entry, nothingKnown)).toBe("Shown in channels");
+    expect(entry && lineOf(entry, { ...nothingKnown, showContextIndicator: false })).toBe("Hidden in channels");
   });
 });
 
@@ -93,7 +93,7 @@ describe("Failover pools", () => {
     expect(entry && [entry.title, entry.group, pathOf(entry), entry.to]).toEqual([
       "Failover pools",
       "ember",
-      "Ember › What it thinks with",
+      "Assistant › What it thinks with",
       { screen: "Providers" },
     ]);
     expect(entry && lineOf(entry, nothingKnown)).toBe("Ordered failover across accounts, transcript relinking, and history");

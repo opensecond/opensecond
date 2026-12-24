@@ -1,7 +1,6 @@
 import { build } from "esbuild";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { adoptLegacyEnv } from "../electron/legacyEnv.ts";
 import { accountBuildEnv } from "./accountBuildEnv.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -15,8 +14,6 @@ mkdirSync(outPreload, { recursive: true });
 
 // The hosted account's settings, from this build's environment, baked into the main bundle (see accountBuildEnv.ts).
 // The app's own environment still wins when it names a whole provider.
-// A build environment from before the rename (EMBERHUT_ACCOUNT_*) still names the account.
-adoptLegacyEnv(process.env);
 const account = accountBuildEnv(process.env);
 if (account.missing.length > 0) {
   process.stderr.write(

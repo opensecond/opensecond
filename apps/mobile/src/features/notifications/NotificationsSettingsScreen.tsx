@@ -41,7 +41,7 @@ export function NotificationsSettingsScreen({ navigation }: RootScreenProps<"Not
   }, [agents, rooms, showAgents]);
 
   if (state.data === undefined && orderedRooms.length === 0) {
-    return <Loading label="Loading rooms" />;
+    return <Loading label="Loading channels" />;
   }
 
   const openRoomSettings = (room: RoomRow, title: string) => {
@@ -62,7 +62,7 @@ export function NotificationsSettingsScreen({ navigation }: RootScreenProps<"Not
       <SettingsCard testID="notifications-rooms">
         {orderedRooms.length === 0 ? (
           <View key="empty" style={styles.empty}>
-            <Text tone="secondary">No rooms available yet.</Text>
+            <Text tone="secondary">No channels available yet.</Text>
           </View>
         ) : (
           orderedRooms.map((room) => {
@@ -89,7 +89,7 @@ export function NotificationsSettingsScreen({ navigation }: RootScreenProps<"Not
                   ) : undefined
                 }
                 accessibilityLabel={`${title}, ${summary}`}
-                accessibilityHint="Edit room notification settings"
+                accessibilityHint="Edit channel notification settings"
                 onPress={() => openRoomSettings(room, title)}
               />
             );
