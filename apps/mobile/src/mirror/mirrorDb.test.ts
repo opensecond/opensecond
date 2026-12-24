@@ -1,0 +1,293 @@
+import { describe, expect, it, vi } from "vitest";
+import type { AgentInfoResponse, GroupMemberView, RoomRow, SpaceView } from "@/api";
+import { createNodeSqliteAdapter } from "./nodeSqliteAdapter";
+import {
+  assertServerId,
+  createMirrorDb,
+  deriveServerId,
+  ENTITY_KINDS,
+  MIRROR_SCHEMA_VERSION,
+  MIRROR_TABLES,
+  safeMirrorJson,
+  serverIdHash,
+  stripForbiddenSecrets,
+} from "./index";
+
+function sampleSpace(id = 1, name = "Personal"): SpaceView {
+  return { id, name, kind: id === 1 ? "personal" : "shared", personal: id === 1, createdAt: "2026-12-24T10:00:00Z" };
+}
+
+function sampleRoom(id = 10, name = "General", space = 1): RoomRow {
+  return {
+    id,
+    name,
+    space,
+    kind: "ongoing",
+    visibility: "public",
+    active: true,
+    busy: false,
+    needs: 0,
+    project: null,
+    unread: 2,
+    groupBrief: "Ship cleanly",
+    groupBriefVersion: 3,
+    groupBriefUpdatedBy: "owner",
+    leadAgentId: "lead-agent",
+  };
+}
+
+function sampleAgentInfo(id = "lead-agent", name = "Planner", homeSpaceId = 1): AgentInfoResponse {
+  return {
+    id,
+    name,
+    role: "Lead Architect",
+    instructions: "Keep plans concise",
+    homeSpaceId,
+    homeSpaceName: "Personal",
+    principal: "owner",
+    principalKind: "internal_specialist",
+    active: true,
+    availabilityStatus: "active",
+    dmRoomId: 42,
+    notifications: "important",
+    counts: { media: 3, memory: 7, starred: 1, threads: 4 },
+    appsTools: { count: 2, items: [] },
+    approvalsLimits: {
+      escalationPolicy: "direct_owner",
+      exemptionsCount: 0,
+      maxConcurrentThreads: 4,
+      pendingApprovals: 1,
+      summary: "4 threads",
+      workerShell: true,
+    },
+    modelCompute: { brain: null, defaultModel: "claude-sonnet", defaultProvider: "claude", label: "claude-sonnet" },
+    monthlyLimit: { brake: "ok", limitCents: 2500, periodMonth: "2026-12", reservedCents: 0, spentCents: 410, utilizationPct: 16 },
+    groupsInCommon: [],
+    availableGroups: [],
+  };
+}
+
+function sampleMember(agentId = "guest-agent", isGuest = true): GroupMemberView {
+  return {
+    agentId,
+    name: "Guest Analyst",
+    role: "Researcher",
+    homeSpaceId: 2,
+    homeSpaceName: "Research",
+    isGuest,
+    isLead: false,
+    joinedAt: "2026-12-24T10:00:00Z",
+    mode: "mention",
+    principalKind: "internal_specialist",
+    scopeRole: isGuest ? "channel_guest" : "member",
+    sharePastMessages: false,
+    historyCutoffMessageId: 120,
+    availabilityStatus: "idle",
+  };
+}
+
+describe("mirrorDb (real node:sqlite)", () => {
+  it("opens with WAL/NORMAL/foreign_keys pragmas and creates all 11 tables, indexes, and constraints", () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const db = createMirrorDb(adapter);
+
+    const fk = adapter.getFirstSync<{ foreign_keys: number }>("PRAGMA foreign_keys");
+    expect(Number(fk?.foreign_keys)).toBe(1);
+    const syncMode = adapter.getFirstSync<{ synchronous: number }>("PRAGMA synchronous");
+    expect(Number(syncMode?.synchronous)).toBe(1); // NORMAL
+
+    const tables = adapter
+      .getAllSync<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+      .map((r) => r.name)
+      .sort();
+    expect(tables).toEqual([...MIRROR_TABLES].sort());
+
+    const indexes = adapter
+      .getAllSync<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%'")
+      .map((r) => r.name)
+      .sort();
+    expect(indexes).toEqual([
+      "idx_agents_space",
+      "idx_entities_cache_room",
+      "idx_media_cache_lru",
+      "idx_messages_client_id",
+      "idx_messages_room_page",
+      "idx_outbox_pending",
+      "idx_room_members_agent",
+      "idx_rooms_space_activity",
+      "idx_threads_needs_updated",
+    ]);
+
+    // room_members.mode CHECK constraint rejects invalid values.
+    expect(() =>
+      adapter.runSync(
+        `INSERT INTO room_members (server_id, room_id, agent_id, mode, joined_at, data_json, updated_at)
+         VALUES ('s1', 1, 'a1', 'invalid_mode', '2026-12-24T00:00:00Z', '{}', '2026-12-24T00:00:00Z')`,
+      ),
+    ).toThrow(/CHECK constraint failed/i);
+
+    // outbox.status CHECK constraint rejects invalid values.
+    expect(() =>
+      adapter.runSync(
+        `INSERT INTO outbox (server_id, client_id, kind, payload_json, status, created_at, updated_at)
+         VALUES ('s1', 'c1', 'send_message', '{}', 'bogus', '2026-12-24T00:00:00Z', '2026-12-24T00:00:00Z')`,
+      ),
+    ).toThrow(/CHECK constraint failed/i);
+
+    // Unique partial index on (server_id, client_id) WHERE client_id IS NOT NULL.
+    db.upsertMessages("s1", 10, [
+      { id: 1, text: "a", mine: true, at: "2026-12-24T10:00:00Z", time: "1m", clientId: null },
+      { id: 2, text: "b", mine: true, at: "2026-12-24T10:00:01Z", time: "1m", clientId: null },
+    ]);
+    expect(db.listMessages("s1", 10)).toHaveLength(2);
+    expect(() =>
+      adapter.runSync(
+        `INSERT INTO messages (server_id, room_id, id, client_id, sender_kind, body_text, blocks_json, created_at, updated_at)
+         VALUES ('s1', 10, 100, 'dup-id', 'owner', 'x', '{}', '2026-12-24T10:00:00Z', '2026-12-24T10:00:00Z'),
+                ('s1', 10, 101, 'dup-id', 'owner', 'y', '{}', '2026-12-24T10:00:01Z', '2026-12-24T10:00:01Z')`,
+      ),
+    ).toThrow(/UNIQUE constraint failed/i);
+
+    expect(db.migration.rebootstrapRequired).toBe(false);
+    adapter.closeSync();
+  });
+
+  it("drops and resets server-synced tables on schema version upgrade while preserving drafts and pending outbox", () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const sid = "machine:alpha";
+    const v1 = createMirrorDb(adapter, { targetVersion: MIRROR_SCHEMA_VERSION });
+
+    v1.upsertSyncMeta(sid, { lastSeq: 55, bootstrapAt: "2026-12-24T10:00:00Z", etag: 'W/"sync-55"' });
+    v1.upsertSpaces(sid, [sampleSpace()]);
+    v1.upsertRooms(sid, [sampleRoom()]);
+    v1.upsertAgents(sid, [sampleAgentInfo()]);
+    v1.upsertRoomMember(sid, 10, sampleMember());
+    v1.upsertMessages(sid, 10, [{ id: 50, text: "hello", mine: false, at: "2026-12-24T10:01:00Z", time: "1m", isGuestAuthored: true }]);
+    v1.upsertDraft(sid, 10, {
+      text: "Unsent draft survives upgrade",
+      quotes: [{ id: 50, mine: false, text: "hello" }],
+      attachments: [{ name: "note.txt", url: "/uploads/note.txt", kind: "file" }],
+    });
+    v1.enqueueOutbox(sid, {
+      clientId: "pending-msg-1",
+      kind: "send_message",
+      roomId: 10,
+      payload: { text: "queued offline" },
+    });
+
+    // Re-open with incompatible schema version 2.
+    const v2 = createMirrorDb(adapter, { targetVersion: 2 });
+    expect(v2.migration.upgraded).toBe(true);
+    expect(v2.migration.rebootstrapRequired).toBe(true);
+    expect(v2.migration.previousVersions).toEqual([1]);
+
+    expect(v2.getSyncMeta(sid)?.lastSeq).toBe(0);
+    expect(v2.getSyncMeta(sid)?.schemaVersion).toBe(2);
+    expect(v2.getSyncMeta(sid)?.etag).toBeNull();
+    expect(v2.listSpaces(sid)).toEqual([]);
+    expect(v2.listRooms(sid)).toEqual([]);
+    expect(v2.listAgents(sid)).toEqual([]);
+    expect(v2.listRoomMembers(sid, 10)).toEqual([]);
+    expect(v2.listMessages(sid, 10)).toEqual([]);
+
+    // Drafts and pending outbox are 100% preserved.
+    const keptDraft = v2.getDraft(sid, 10);
+    expect(keptDraft?.text).toBe("Unsent draft survives upgrade");
+    expect(keptDraft?.quotes).toHaveLength(1);
+    expect(keptDraft?.attachments).toHaveLength(1);
+    expect(v2.listOutbox(sid).map((o) => o.clientId)).toEqual(["pending-msg-1"]);
+
+    adapter.closeSync();
+  });
+
+  it("enforces strict multi-server server_id isolation and atomic wipeServer across all 11 tables + media dir", async () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const removedDirs: string[] = [];
+    const onRemoveMediaDir = vi.fn((hash: string) => {
+      removedDirs.push(hash);
+    });
+    const db = createMirrorDb(adapter, { onRemoveMediaDir });
+    const serverA = "machine:alpha";
+    const serverB = "machine:beta";
+
+    expect(() => assertServerId("   ")).toThrow(/non-empty server_id/);
+    expect(() => db.listRooms("")).toThrow(/non-empty server_id/);
+
+    for (const sid of [serverA, serverB]) {
+      db.upsertSyncMeta(sid, { lastSeq: sid === serverA ? 10 : 20, bootstrapAt: "2026-12-24T10:00:00Z" });
+      db.upsertSpaces(sid, [sampleSpace(1, sid === serverA ? "Alpha" : "Beta")]);
+      db.upsertRooms(sid, [sampleRoom(10, sid === serverA ? "Alpha Room" : "Beta Room")]);
+      db.upsertAgents(sid, [sampleAgentInfo("lead-agent", sid === serverA ? "Alpha Lead" : "Beta Lead")]);
+      db.upsertRoomMember(sid, 10, sampleMember("guest-agent", true));
+      db.upsertMessages(sid, 10, [
+        { id: 1, text: `msg-${sid}`, mine: false, at: "2026-12-24T10:00:00Z", time: "1m", isGuestAuthored: true },
+      ]);
+      db.upsertThreads(sid, [
+        {
+          id: 99,
+          handle: "thread-99",
+          title: `Thread ${sid}`,
+          status: "active",
+          statusLabel: "Active",
+          statusSummary: "Running",
+          surface: "silent",
+          threadGroup: "active",
+          threadState: "working",
+          activity: "idle",
+          channelId: 10,
+          spaceId: 1,
+          createdAt: "2026-12-24T10:00:00Z",
+          updatedAt: "2026-12-24T10:00:00Z",
+        },
+      ]);
+      db.upsertEntity(sid, { kind: ENTITY_KINDS.FACTS, entityKey: "f1", payload: { sid } });
+      db.upsertDraft(sid, 10, { text: `draft-${sid}`, quotes: [], attachments: [] });
+      db.enqueueOutbox(sid, { clientId: `out-${sid}`, kind: "seen", roomId: 10, payload: { roomId: 10 } });
+      db.upsertMediaEntry(sid, {
+        mediaKey: "/uploads/thumb.webp?w=400&fmt=webp",
+        localPath: `/cache/media/${serverIdHash(sid)}/thumb.webp`,
+        mimeType: "image/webp",
+        byteSize: 1024,
+      });
+    }
+
+    // Read isolation.
+    expect(db.listRooms(serverA).map((r) => r.name)).toEqual(["Alpha Room"]);
+    expect(db.listRooms(serverB).map((r) => r.name)).toEqual(["Beta Room"]);
+    expect(db.listMessages(serverA, 10)[0]?.isGuestAuthored).toBe(true);
+
+    // Atomic wipeServer deletes all 11 tables for serverA only + triggers media dir deletion.
+    await db.wipeServer(serverA);
+    expect(onRemoveMediaDir).toHaveBeenCalledTimes(1);
+    expect(removedDirs).toEqual([serverIdHash(serverA)]);
+
+    for (const table of MIRROR_TABLES) {
+      const countA = adapter.getFirstSync<{ c: number }>(`SELECT COUNT(*) AS c FROM ${table} WHERE server_id = ?`, [serverA]);
+      const countB = adapter.getFirstSync<{ c: number }>(`SELECT COUNT(*) AS c FROM ${table} WHERE server_id = ?`, [serverB]);
+      expect(Number(countA?.c)).toBe(0);
+      expect(Number(countB?.c)).toBe(1);
+    }
+
+    adapter.closeSync();
+  });
+
+  it("derives canonical server_id from machineId or normalized URL + slot prefix and strips secrets", () => {
+    expect(deriveServerId({ machineId: "abc-123", serverUrl: "https://home.example.com" })).toBe("machine:abc-123");
+    expect(deriveServerId({ serverUrl: "https://Home.Example.com/", slot: "server" })).toBe("opensecond.https://home.example.com");
+    expect(deriveServerId({ serverUrl: "https://Backup.Example.com/", slot: "fallback" })).toBe(
+      "opensecond.fallback.https://backup.example.com",
+    );
+    expect(deriveServerId({ serverUrl: null, machineId: null })).toBeNull();
+
+    const cleaned = stripForbiddenSecrets({
+      name: "Agent",
+      accessToken: "secret-access",
+      refresh_token: "secret-refresh",
+      devicePrivateKey: "secret-key",
+      liteToken: "secret-lite",
+      nested: { bearerToken: "secret-bearer", safe: "ok" },
+    });
+    expect(cleaned).toEqual({ name: "Agent", nested: { safe: "ok" } });
+    expect(safeMirrorJson({ refreshToken: "nope", title: "yes" })).toBe('{"title":"yes"}');
+  });
+});

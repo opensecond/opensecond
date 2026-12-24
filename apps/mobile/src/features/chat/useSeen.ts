@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 import type { OpenSecondState } from "@/api";
-import { api } from "@/services";
+import { api, syncEngine } from "@/services";
 import { queryKeys } from "@/state/query";
 
 /** Clears unread flags/counts for `room` in place across cached `/api/state` snapshots without triggering a refetch. */
@@ -40,8 +40,11 @@ export function useSeen(room: number, unread: boolean, latest: number | undefine
     if (marked.current === key) return;
     marked.current = key;
     client.setQueriesData<OpenSecondState>({ queryKey: queryKeys.allStates }, (prev) => markRoomSeenInState(prev, room));
-    api.chat.seen(room).catch(() => {
-      marked.current = null;
-    });
+    const queued = syncEngine?.enqueueSeen?.(room, latest) === true;
+    if (!queued) {
+      api.chat.seen(room).catch(() => {
+        marked.current = null;
+      });
+    }
   }, [client, focused, room, unread, latest]);
 }

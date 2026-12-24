@@ -1,5 +1,5 @@
-/** Appends `?w=<px>` (or `&w=<px>`) to `/uploads/...` paths when `thumbWidth` is positive and `w` is absent. */
-export function withThumbWidth(path: string, thumbWidth?: number): string {
+/** Appends `?w=<px>` (and optional `&fmt=<format>`) to `/uploads/...` paths when absent. */
+export function withThumbWidth(path: string, thumbWidth?: number, thumbFormat?: "webp" | "jpeg" | null): string {
   if (!thumbWidth || !Number.isFinite(thumbWidth) || thumbWidth <= 0) return path;
   if (!/^\/uploads\//.test(path)) return path;
   const width = Math.max(1, Math.round(thumbWidth));
@@ -8,20 +8,28 @@ export function withThumbWidth(path: string, thumbWidth?: number): string {
   const withoutHash = hashIdx >= 0 ? path.slice(0, hashIdx) : path;
   const qIdx = withoutHash.indexOf("?");
   if (qIdx >= 0) {
+    const base = withoutHash.slice(0, qIdx);
     const query = withoutHash.slice(qIdx + 1);
     const params = query.split("&").filter(Boolean);
-    if (params.some((part) => part === "w" || part.startsWith("w="))) {
-      return path;
-    }
-    const sep = query.length > 0 ? "&" : "";
-    return `${withoutHash}${sep}w=${width}${hash}`;
+    const hasW = params.some((part) => part === "w" || part.startsWith("w="));
+    const hasFmt = params.some((part) => part === "fmt" || part.startsWith("fmt="));
+    if (!hasW) params.push(`w=${width}`);
+    if (thumbFormat && !hasFmt) params.push(`fmt=${thumbFormat}`);
+    return `${base}?${params.join("&")}${hash}`;
   }
-  return `${withoutHash}?w=${width}${hash}`;
+  const suffix = thumbFormat ? `w=${width}&fmt=${thumbFormat}` : `w=${width}`;
+  return `${withoutHash}?${suffix}${hash}`;
+}
+
+export interface ServerImageDiskCacheMetadata {
+  etag?: string | null;
+  width?: number | null;
+  height?: number | null;
 }
 
 export interface ServerImageDiskCache {
   get(key: string): Promise<string | null>;
-  put(key: string, bytes: Uint8Array, contentType: string | null): Promise<string>;
+  put(key: string, bytes: Uint8Array, contentType: string | null, metadata?: ServerImageDiskCacheMetadata): Promise<string>;
 }
 
 export interface ServerImageLoaderOptions {
@@ -90,8 +98,11 @@ export function createServerImageLoader(options: ServerImageLoaderOptions) {
       return memory.get(requestPath) ?? null;
     },
 
-    async load(path: string, loadOptions?: { thumbWidth?: number; signal?: AbortSignal }): Promise<string> {
-      const requestPath = withThumbWidth(path, loadOptions?.thumbWidth);
+    async load(
+      path: string,
+      loadOptions?: { thumbWidth?: number; thumbFormat?: "webp" | "jpeg" | null; signal?: AbortSignal },
+    ): Promise<string> {
+      const requestPath = withThumbWidth(path, loadOptions?.thumbWidth, loadOptions?.thumbFormat);
       const cached = memory.get(requestPath);
       if (cached) return cached;
 
@@ -107,8 +118,12 @@ export function createServerImageLoader(options: ServerImageLoaderOptions) {
           }
         }
 
+        const widthOnlyPath = loadOptions?.thumbFormat ? withThumbWidth(path, loadOptions?.thumbWidth) : requestPath;
         let response = await options.fetchResponse(requestPath, loadOptions?.signal);
-        if (!response.ok && requestPath !== path) {
+        if (!response.ok && widthOnlyPath !== requestPath) {
+          response = await options.fetchResponse(widthOnlyPath, loadOptions?.signal);
+        }
+        if (!response.ok && path !== requestPath && path !== widthOnlyPath) {
           response = await options.fetchResponse(path, loadOptions?.signal);
         }
         if (!response.ok) {
@@ -116,8 +131,12 @@ export function createServerImageLoader(options: ServerImageLoaderOptions) {
         }
         const bytes = new Uint8Array(await response.arrayBuffer());
         const contentType = response.headers.get("content-type");
+        const etag = response.headers.get("etag");
         const uri = options.diskCache
-          ? await options.diskCache.put(requestPath, bytes, contentType)
+          ? await options.diskCache.put(requestPath, bytes, contentType, {
+              etag,
+              width: loadOptions?.thumbWidth ?? null,
+            })
           : `data:${guessMime(requestPath, contentType)};base64,${encodeBase64(bytes)}`;
         remember(requestPath, uri);
         return uri;

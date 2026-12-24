@@ -31,9 +31,9 @@ import { inBackground } from "@/log";
 import { useOpenLink } from "@/navigation/links";
 import { resolveChatBack } from "@/navigation/openChat";
 import type { ChatTeammateContext, RootScreenProps } from "@/navigation/types";
-import { api, chatStore, draftStore, liteStore, liveStore, prefsStore, talkStore } from "@/services";
+import { api, chatStore, draftStore, liteStore, liveStore, prefsStore, syncEngine, talkStore } from "@/services";
 import { offlineReason } from "@/state/connection";
-import { selectDraftQuotes, selectDraftText } from "@/state/drafts";
+import { selectDraftAttachments, selectDraftQuotes, selectDraftText } from "@/state/drafts";
 import {
   useActiveAgentIds,
   useLiveTurns,
@@ -671,6 +671,20 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     });
   }, [room]);
   const activeQuotes = useDraftStore(useMemo(() => selectDraftQuotes(activeServerKey, room), [activeServerKey, room]));
+  const activeAttachments = useDraftStore(useMemo(() => selectDraftAttachments(activeServerKey, room), [activeServerKey, room]));
+  const setDraftAttachments = useCallback(
+    (files: readonly ChatFile[]) => draftStore.getState().setDraftAttachments(activeServerKey, room, files),
+    [activeServerKey, room],
+  );
+  // Flush debounced SQLite drafts immediately on room blur, switch, or unmount.
+  useEffect(() => {
+    if (!focused) {
+      inBackground(draftStore.flush(), "ChatScreen: flush draft on blur");
+    }
+    return () => {
+      inBackground(draftStore.flush(), "ChatScreen: flush draft on unmount");
+    };
+  }, [focused, room]);
   const removeQuote = useCallback(
     (index: number) => draftStore.getState().removeDraftQuote(activeServerKey, room, index),
     [activeServerKey, room],
@@ -688,6 +702,20 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     (words: string, files: ChatFile[]) => {
       if (emberLiteActive) {
         inBackground(liteStore.getState().send(words), "ChatScreen: send lite");
+        draftStore.getState().clearDraft(activeServerKey, room);
+        return;
+      }
+      const sid = syncEngine?.getActiveServerId?.();
+      if (sid && syncEngine?.outbox) {
+        // Atomic handoff: SQLite inserts optimistic message + outbox entry and clears draft in one transaction.
+        syncEngine.outbox.enqueueSendMessage(sid, {
+          roomId: room,
+          text: words,
+          files,
+          reply: activeQuotes[0] ?? null,
+          quotes: [...activeQuotes],
+          isThread: thread !== null,
+        });
         draftStore.getState().clearDraft(activeServerKey, room);
         return;
       }
@@ -1126,6 +1154,8 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             quotes={activeQuotes}
             onRemoveQuote={removeQuote}
             onClearQuotes={clearQuotes}
+            draftAttachments={activeAttachments}
+            onDraftAttachmentsChange={setDraftAttachments}
             dictation={data?.voice === true}
             working={emberLiteActive ? liteSending : working}
             busySendMode={busySendMode}

@@ -23,6 +23,10 @@ describe("app.config", () => {
     expect(config.scheme).toBe("opensecond");
   });
 
+  it("includes the expo-sqlite config plugin", () => {
+    expect(config.plugins).toContain("expo-sqlite");
+  });
+
   it("makes the push channel the server names, the one the app creates", () => {
     const notifications = config.plugins?.find((p) => Array.isArray(p) && p[0] === "expo-notifications") as [
       string,

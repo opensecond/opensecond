@@ -5,7 +5,7 @@ import type { GroupInfoResponse, GroupMemberView } from "@/api";
 import { inBackground } from "@/log";
 import { openChat } from "@/navigation/openChat";
 import type { RootScreenProps } from "@/navigation/types";
-import { api } from "@/services";
+import { api, syncEngine } from "@/services";
 import { useDeleteRoom, useGroupInfo, useOpenAgentDm, useOpenSecondState, usePatchRoom } from "@/state/queries";
 import { queryKeys } from "@/state/query";
 import { useQueryClient } from "@tanstack/react-query";
@@ -479,7 +479,17 @@ export function GroupInfoScreen({ route, navigation }: RootScreenProps<"GroupInf
             patchRoom.mutate(
               { groupBrief },
               {
-                onError: (err) => Alert.alert("Couldn't save group brief", err instanceof Error ? err.message : "Try again."),
+                onError: (err) => {
+                  const isConflict = err instanceof Error && /updated elsewhere/i.test(err.message);
+                  if (isConflict) {
+                    inBackground(infoQuery.refetch(), "GroupInfo: refetch after brief conflict");
+                    Alert.alert("Group brief updated elsewhere", err.message, [
+                      { text: "OK", onPress: () => syncEngine?.clearGroupBriefConflict?.() },
+                    ]);
+                  } else {
+                    Alert.alert("Couldn't save group brief", err instanceof Error ? err.message : "Try again.");
+                  }
+                },
               },
             )
           }

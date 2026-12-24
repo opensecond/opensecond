@@ -1,18 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type {
-  AddAgentToGroupRequest,
-  AddGroupMembersRequest,
-  AgentInfoResponse,
-  AgentInfoUpdateRequest,
-  ChatMsg,
-  GroupInfoResponse,
-  GroupMemberMutationResponse,
-  MentionCandidatesResponse,
-  RoomPatchRequest,
-  UpdateGroupMemberRequest,
+import {
+  ApiError,
+  type AddAgentToGroupRequest,
+  type AddGroupMembersRequest,
+  type AgentInfoResponse,
+  type AgentInfoUpdateRequest,
+  type ChatMsg,
+  type GroupInfoResponse,
+  type GroupMemberMutationResponse,
+  type MentionCandidatesResponse,
+  type RoomPatchRequest,
+  type UpdateGroupMemberRequest,
 } from "@/api";
 import { inBackground } from "@/log";
-import { api, chatStore } from "@/services";
+import { api, chatStore, syncEngine } from "@/services";
 import { useSession } from "./hooks";
 import { METADATA_GC_TIME_MS, METADATA_STALE_TIME_MS } from "./metadataCache";
 import { queryKeys } from "./query";
@@ -22,23 +23,54 @@ function foldMutationEvents(room: number, events: readonly ChatMsg[] | undefined
   chatStore.getState().hold(room, events);
 }
 
-/** `GET /api/rooms/{id}/info`: complete Group Info payload for a channel. */
+/** `GET /api/rooms/{id}/info`: complete Group Info payload for a channel (0 ms seeded from SQLite mirror). */
 export function useGroupInfo(room: number | null | undefined, enabled = true) {
   const ready = useSession((s) => s.status !== "starting" && s.serverUrl !== null);
   return useQuery<GroupInfoResponse>({
     queryKey: queryKeys.groupInfo(room ?? -1),
     enabled: ready && enabled && room != null && room > 0,
-    queryFn: ({ signal }) => api.scopes.groupInfo(room!, signal),
+    initialData: () => (room != null && room > 0 ? syncEngine?.seedGroupInfo?.(room) : undefined),
+    queryFn: async ({ signal }) => {
+      const info = await api.scopes.groupInfo(room!, signal);
+      const sid = syncEngine?.getActiveServerId?.();
+      if (sid) syncEngine.ingestGroupInfo(sid, info);
+      return info;
+    },
     staleTime: METADATA_STALE_TIME_MS,
     gcTime: METADATA_GC_TIME_MS,
   });
 }
 
-/** `PATCH /api/rooms/{id}`: updates editable `groupBrief`, `leadAgentId`, or room metadata. */
+/** `PATCH /api/rooms/{id}`: updates editable `groupBrief`, `leadAgentId`, or room metadata with 409 conflict handling. */
 export function usePatchRoom(room: number) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (patch: RoomPatchRequest) => api.scopes.patchRoom(room, patch),
+    mutationFn: async (patch: RoomPatchRequest) => {
+      try {
+        return await api.scopes.patchRoom(room, patch);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) {
+          const refreshed = await api.scopes.groupInfo(room).catch(() => null);
+          const sid = syncEngine?.getActiveServerId?.();
+          if (refreshed) {
+            if (sid) syncEngine.ingestGroupInfo(sid, refreshed);
+            client.setQueryData(queryKeys.groupInfo(room), refreshed);
+            syncEngine?.recordGroupBriefConflict?.({
+              serverId: sid ?? "",
+              roomId: room,
+              localBrief: typeof patch.groupBrief === "string" ? patch.groupBrief : null,
+              serverBrief: refreshed.groupBrief ?? null,
+              serverVersion: refreshed.groupBriefVersion ?? 0,
+              updatedBy: refreshed.groupBriefUpdatedBy ?? null,
+              message: "Group brief was updated elsewhere. Showing the latest version.",
+              at: new Date().toISOString(),
+            });
+          }
+          throw new ApiError(409, "Group brief was updated elsewhere. Showing the latest version.", error.body);
+        }
+        throw error;
+      }
+    },
     onSuccess: (updated) => {
       client.setQueryData<GroupInfoResponse>(queryKeys.groupInfo(room), (prev) =>
         prev
@@ -46,6 +78,8 @@ export function usePatchRoom(room: number) {
               ...prev,
               name: updated.name,
               groupBrief: updated.groupBrief ?? null,
+              groupBriefVersion: updated.groupBriefVersion ?? prev.groupBriefVersion,
+              groupBriefUpdatedBy: updated.groupBriefUpdatedBy ?? prev.groupBriefUpdatedBy,
               leadAgentId: updated.leadAgentId ?? null,
               archived: updated.archived,
             }
@@ -120,13 +154,19 @@ export function useMentionCandidates(room: number | null | undefined, q: string,
   });
 }
 
-/** `GET /api/agents/{id}/info`: complete Agent Info payload. */
+/** `GET /api/agents/{id}/info`: complete Agent Info payload (0 ms seeded from SQLite mirror). */
 export function useAgentInfo(id: string | null | undefined, enabled = true) {
   const ready = useSession((s) => s.status !== "starting" && s.serverUrl !== null);
   return useQuery<AgentInfoResponse>({
     queryKey: queryKeys.agentInfo(id ?? ""),
     enabled: ready && enabled && Boolean(id),
-    queryFn: ({ signal }) => api.agents.info(id!, signal),
+    initialData: () => (id ? syncEngine?.seedAgentInfo?.(id) : undefined),
+    queryFn: async ({ signal }) => {
+      const info = await api.agents.info(id!, signal);
+      const sid = syncEngine?.getActiveServerId?.();
+      if (sid) syncEngine.ingestAgentInfo(sid, info);
+      return info;
+    },
     staleTime: METADATA_STALE_TIME_MS,
     gcTime: METADATA_GC_TIME_MS,
   });

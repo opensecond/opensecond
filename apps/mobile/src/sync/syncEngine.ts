@@ -1,0 +1,1068 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { createStore } from "zustand/vanilla";
+import {
+  isUnsupportedThreadRoute,
+  type Agent,
+  type AgentInfoResponse,
+  type ChatMsg,
+  type GroupInfoResponse,
+  type OpenSecondApi,
+  type OpenSecondState,
+  type RoomPatchResponse,
+  type RoomRow,
+  type SpaceView,
+  type SpacesPage,
+  type ThreadDetail,
+  type ThreadSummary,
+} from "@/api";
+import { quotesToWire } from "@/features/chat/quoteSelection";
+import {
+  ENTITY_KINDS,
+  projectAgentInfo,
+  projectGroupInfo,
+  projectOpenSecondState,
+  roomPatchToRow,
+  scopeAgentToGroupMember,
+  toAgentRow,
+  type MirrorAgentRecord,
+  type MirrorChatMsg,
+  type MirrorDb,
+  type MirrorRoomMemberRecord,
+  type MirrorRoomRecord,
+  type MirrorSpaceRecord,
+  type MirrorThreadRecord,
+} from "@/mirror";
+import type { ChatState } from "@/state/chat";
+import { queryKeys } from "@/state/query";
+import { followHomeLive } from "./homeLive";
+import { createIdlePrefetcher, type PrefetchImageLoader } from "./idlePrefetch";
+import {
+  createOutboxProcessor,
+  type OutboxExecutionResult,
+  type OutboxKind,
+  type PatchRoomOutboxPayload,
+  type SeenOutboxPayload,
+  type SendMessageOutboxPayload,
+} from "./outbox";
+import { createSseGapTracker, DEFAULT_GAP_GRACE_MS } from "./sseGapTracker";
+import { createSyncClient } from "./syncEndpoint";
+import type { GroupBriefConflict, SyncSseEvent } from "./types";
+
+const SPACES_QUERY_KEY = ["spaces"] as const;
+const MAX_DELTA_PAGES = 50;
+const TOP_ROOMS_HYDRATED = 5;
+const ACTIVE_ROOM_MESSAGE_LIMIT = 50;
+
+export interface MirrorStoreState {
+  serverId: string | null;
+  hydrated: boolean;
+  lastSeq: number;
+  syncing: boolean;
+  syncSupported: boolean;
+  homeFollowing: boolean;
+  homeSseSupported: boolean;
+  spaces: MirrorSpaceRecord[];
+  rooms: MirrorRoomRecord[];
+  agents: MirrorAgentRecord[];
+  roomMembersByRoom: Record<number, MirrorRoomMemberRecord[]>;
+  threads: MirrorThreadRecord[];
+  groupBriefConflict: GroupBriefConflict | null;
+  revision: number;
+}
+
+export interface LegacySnapshotAdapter {
+  read: () => Promise<string | null>;
+  remove: () => Promise<void>;
+}
+
+export interface SyncEngineDraftTarget {
+  hydrateServer: (serverId: string) => void;
+  clearServerDrafts: (serverId: string | null) => void;
+}
+
+export interface SyncEngineDeps {
+  mirror: MirrorDb;
+  api: OpenSecondApi;
+  queryClient: QueryClient;
+  chatStore: { getState(): Pick<ChatState, "chats" | "hold" | "forgetRoom"> & Partial<Pick<ChatState, "syncPinned">> };
+  draftStore?: SyncEngineDraftTarget;
+  imageLoader?: PrefetchImageLoader;
+  legacySnapshot?: LegacySnapshotAdapter;
+  canNetwork?: () => boolean;
+  isForeground?: () => boolean;
+  gapGraceMs?: number;
+  idleDelayMs?: number;
+  outboxBaseBackoffMs?: number;
+  outboxMaxBackoffMs?: number;
+  now?: () => number;
+  randomBytes?: (size: number) => Uint8Array;
+  timers?: Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
+  onLegacyStateMigrated?: (serverId: string, activeRoomId: number) => void;
+}
+
+function stripTransientState(state: OpenSecondState): Partial<OpenSecondState> {
+  const { chat: _chat, live: _live, queued: _queued, ...rest } = state;
+  return {
+    ...rest,
+    busy: false,
+    agentsNow: [],
+    executions: [],
+  };
+}
+
+function pickTopRoomIds(mirror: MirrorDb, serverId: string, activeRoomId?: number): number[] {
+  const ids: number[] = [];
+  if (activeRoomId !== undefined && activeRoomId > 0) {
+    ids.push(activeRoomId);
+  }
+  for (const room of mirror.listRooms(serverId)) {
+    if (room.archived) continue;
+    if (ids.length >= TOP_ROOMS_HYDRATED) break;
+    if (!ids.includes(room.id)) ids.push(room.id);
+  }
+  return ids;
+}
+
+function sameMessageAtRest(msgs: readonly MirrorChatMsg[]): ChatMsg[] {
+  return msgs.map((m) => m);
+}
+
+/**
+ * Single client Sync Engine coordinating:
+ * - Instant synchronous SQLite cold hydration
+ * - Cursor delta sync (`GET /api/sync`) with graceful pre-Wave-2A fallback (`404`/`405`)
+ * - Live SSE `v=5` monotonic `seq` patching with 250 ms gap coalescing + Global Home SSE
+ * - Durable FIFO Outbox with `client_id` reconciliation and `group_brief_version` 409 handling
+ * - Idle background prefetch of all Agent Info, Group Info rosters, and top 5 active rooms + WebP thumbs
+ */
+export function createSyncEngine(deps: SyncEngineDeps) {
+  const {
+    mirror,
+    api,
+    queryClient,
+    chatStore,
+    draftStore,
+    imageLoader,
+    legacySnapshot,
+    canNetwork = () => true,
+    isForeground = () => true,
+    gapGraceMs = DEFAULT_GAP_GRACE_MS,
+    idleDelayMs = 400,
+    outboxBaseBackoffMs = 1_000,
+    outboxMaxBackoffMs = 60_000,
+    now = () => Date.now(),
+    randomBytes,
+    timers = globalThis,
+  } = deps;
+
+  const syncClient = createSyncClient(api.http);
+
+  const mirrorStore = createStore<MirrorStoreState>()(() => ({
+    serverId: null,
+    hydrated: false,
+    lastSeq: 0,
+    syncing: false,
+    syncSupported: true,
+    homeFollowing: false,
+    homeSseSupported: true,
+    spaces: [],
+    rooms: [],
+    agents: [],
+    roomMembersByRoom: {},
+    threads: [],
+    groupBriefConflict: null,
+    revision: 0,
+  }));
+
+  let activeServerId: string | null = null;
+  let activeRoomId = 1;
+  let foreground = isForeground();
+  let homeController: AbortController | null = null;
+  let legacyMigrated = false;
+  const syncInFlight = new Map<string, Promise<void>>();
+  const syncQueued = new Set<string>();
+
+  function publishFromMirror(serverId: string, opts?: { refreshQueryCache?: boolean; targetRoomId?: number }): void {
+    const targetRoom = opts?.targetRoomId ?? activeRoomId;
+    const hydrated = mirror.hydrateColdState(serverId, targetRoom, ACTIVE_ROOM_MESSAGE_LIMIT);
+    mirrorStore.setState((prev) => ({
+      serverId,
+      hydrated: true,
+      lastSeq: hydrated.syncMeta?.lastSeq ?? 0,
+      syncSupported: syncClient.isSupported(serverId),
+      spaces: hydrated.spaces,
+      rooms: hydrated.rooms,
+      agents: hydrated.agents,
+      roomMembersByRoom: hydrated.roomMembersByRoom,
+      threads: hydrated.threads,
+      revision: prev.revision + 1,
+    }));
+
+    if (hydrated.activeMessages.length > 0) {
+      chatStore.getState().hold(targetRoom, sameMessageAtRest(hydrated.activeMessages));
+    }
+
+    if (opts?.refreshQueryCache !== false) {
+      const projectedState = projectOpenSecondState(hydrated, targetRoom);
+      if (projectedState) {
+        queryClient.setQueryData<OpenSecondState>(queryKeys.state(targetRoom), projectedState);
+      }
+      if (hydrated.spaces.length > 0) {
+        queryClient.setQueryData<SpacesPage>(SPACES_QUERY_KEY, {
+          spaces: hydrated.spaces.map((s) => s.data),
+        });
+      }
+      if (hydrated.agents.length > 0) {
+        queryClient.setQueryData(queryKeys.agents, hydrated.agents.map(toAgentRow));
+      }
+      for (const agent of hydrated.agents) {
+        const info = projectAgentInfo(hydrated, agent.id);
+        if (info) {
+          queryClient.setQueryData(queryKeys.agentInfo(agent.id), info);
+        }
+      }
+      for (const room of hydrated.rooms) {
+        if (room.kind === "ongoing") {
+          const groupInfo = projectGroupInfo(hydrated, room.id);
+          if (groupInfo) {
+            queryClient.setQueryData(queryKeys.groupInfo(room.id), groupInfo);
+          }
+        }
+      }
+    }
+  }
+
+  function applyEntityEventToMirror(serverId: string, event: SyncSseEvent, appliedSeq: number | null): void {
+    const ts = new Date(now()).toISOString();
+    switch (event.kind) {
+      case "chat_message": {
+        mirror.upsertMessages(serverId, event.roomId, [event.message]);
+        chatStore.getState().hold(event.roomId, [event.message]);
+        break;
+      }
+      case "agent_updated": {
+        if (event.deleted) {
+          mirror.deleteAgent(serverId, event.agentId);
+        } else if (event.agent) {
+          mirror.upsertAgents(serverId, [event.agent]);
+          if ("approvalsLimits" in event.agent) {
+            mirror.upsertEntity(serverId, {
+              kind: ENTITY_KINDS.AGENT_INFO,
+              entityKey: event.agent.id,
+              roomId: event.agent.dmRoomId ?? null,
+              payload: event.agent,
+              syncSeq: appliedSeq ?? 0,
+            });
+          }
+        }
+        break;
+      }
+      case "room_updated": {
+        if (event.deleted) {
+          mirror.deleteRoom(serverId, event.roomId);
+          chatStore.getState().forgetRoom(event.roomId);
+        } else if (event.room) {
+          const existing = mirror.getRoom(serverId, event.roomId)?.data;
+          const row: RoomRow = "busy" in event.room ? event.room : roomPatchToRow(existing, event.room as RoomPatchResponse);
+          mirror.upsertRooms(serverId, [row]);
+        }
+        break;
+      }
+      case "group_info_updated": {
+        if (event.groupInfo) {
+          const existing = mirror.getRoom(serverId, event.roomId)?.data;
+          mirror.upsertRooms(serverId, [
+            {
+              ...(existing ?? {
+                id: event.groupInfo.room,
+                name: event.groupInfo.name,
+                active: !event.groupInfo.archived,
+                busy: false,
+                needs: 0,
+                project: null,
+                unread: 0,
+              }),
+              id: event.groupInfo.room,
+              name: event.groupInfo.name,
+              kind: event.groupInfo.kind,
+              visibility: event.groupInfo.visibility,
+              space: event.groupInfo.spaceId,
+              active: !event.groupInfo.archived,
+              starred: event.groupInfo.starred,
+              groupBrief: event.groupInfo.groupBrief ?? null,
+              groupBriefVersion: event.groupInfo.groupBriefVersion ?? 0,
+              groupBriefUpdatedBy: event.groupInfo.groupBriefUpdatedBy ?? null,
+              leadAgentId: event.groupInfo.leadAgentId ?? null,
+            },
+          ]);
+          mirror.replaceRoomMembers(serverId, event.roomId, event.groupInfo.members);
+          mirror.upsertEntity(serverId, {
+            kind: ENTITY_KINDS.GROUP_INFO,
+            entityKey: String(event.roomId),
+            roomId: event.roomId,
+            payload: event.groupInfo,
+            syncSeq: appliedSeq ?? 0,
+          });
+        } else if (event.members) {
+          mirror.replaceRoomMembers(serverId, event.roomId, event.members);
+        } else if (event.member) {
+          mirror.upsertRoomMember(serverId, event.roomId, event.member);
+        } else if (event.removedAgentId) {
+          mirror.deleteRoomMember(serverId, event.roomId, event.removedAgentId);
+        }
+        break;
+      }
+      case "thread_updated": {
+        if (event.deleted) {
+          mirror.deleteThread(serverId, event.threadId);
+        } else if (event.thread) {
+          if ("title" in event.thread && "channelId" in event.thread) {
+            mirror.upsertThreads(serverId, [event.thread as ThreadSummary]);
+          } else {
+            mirror.saveThreadDetail(serverId, event.threadId, event.thread, null, ts);
+          }
+        }
+        break;
+      }
+      case "approval_updated": {
+        if (event.deleted) {
+          mirror.deleteEntity(serverId, ENTITY_KINDS.APPROVALS, String(event.approvalId));
+        } else if (event.approval) {
+          mirror.upsertEntity(serverId, {
+            kind: ENTITY_KINDS.APPROVALS,
+            entityKey: String(event.approval.id),
+            roomId: null,
+            payload: event.approval,
+            syncSeq: appliedSeq ?? 0,
+          });
+        }
+        break;
+      }
+      case "space_updated": {
+        if (event.deleted) {
+          mirror.deleteSpace(serverId, event.spaceId);
+        } else if (event.space) {
+          const existing = mirror.listSpaces(serverId).map((s) => s.data);
+          const idx = existing.findIndex((s) => s.id === event.space!.id);
+          const next = idx >= 0 ? existing.map((s, i) => (i === idx ? event.space! : s)) : [...existing, event.space];
+          mirror.upsertSpaces(serverId, next);
+        }
+        break;
+      }
+    }
+
+    if (appliedSeq !== null) {
+      const meta = mirror.getSyncMeta(serverId);
+      if (!meta || appliedSeq > meta.lastSeq) {
+        mirror.upsertSyncMeta(serverId, { lastSeq: appliedSeq, updatedAt: ts });
+      }
+    }
+    publishFromMirror(serverId);
+  }
+
+  const gapTracker = createSseGapTracker<SyncSseEvent>({
+    gapGraceMs,
+    timers,
+    onApply: (event, seq) => {
+      if (!activeServerId) return;
+      applyEntityEventToMirror(activeServerId, event, seq);
+    },
+    onGapDetected: () => {
+      if (!activeServerId) return;
+      syncNow(activeServerId, { triggerPrefetch: false }).catch(() => undefined);
+    },
+  });
+
+  const outbox = createOutboxProcessor({
+    mirror,
+    canSend: canNetwork,
+    baseBackoffMs: outboxBaseBackoffMs,
+    maxBackoffMs: outboxMaxBackoffMs,
+    now,
+    randomBytes,
+    timers,
+    onConflict: (conflict) => {
+      mirrorStore.setState({ groupBriefConflict: conflict });
+    },
+    onReconciled: (serverId, roomId, _clientId, serverMsg) => {
+      chatStore.getState().hold(roomId, [serverMsg]);
+      publishFromMirror(serverId, { targetRoomId: roomId });
+    },
+    onChanged: (serverId) => {
+      if (serverId === activeServerId) {
+        mirrorStore.setState((prev) => ({ revision: prev.revision + 1 }));
+      }
+    },
+    refreshRoomOnConflict: async (serverId, roomId) => {
+      const info = await api.scopes.groupInfo(roomId);
+      ingestGroupInfo(serverId, info);
+      return {
+        groupBrief: info.groupBrief ?? null,
+        groupBriefVersion: info.groupBriefVersion ?? 0,
+        updatedBy: info.groupBriefUpdatedBy ?? null,
+      };
+    },
+    execute: async (serverId, item): Promise<OutboxExecutionResult | void> => {
+      const kind = item.kind as OutboxKind;
+      switch (kind) {
+        case "send_message": {
+          const payload = JSON.parse(item.payloadJson) as SendMessageOutboxPayload & { clientId?: string };
+          const quoteWire = quotesToWire(payload.quotes ?? []);
+          if (payload.isThread && typeof api.threads?.sendMessage === "function") {
+            try {
+              const reply = await api.threads.sendMessage(payload.roomId, {
+                text: payload.text,
+                files: payload.files,
+                ...quoteWire,
+              });
+              const ts = new Date(now()).toISOString();
+              if (typeof reply.messageId === "number") {
+                return {
+                  serverMessage: {
+                    id: reply.messageId,
+                    text: payload.text,
+                    mine: true,
+                    at: ts,
+                    time: "now",
+                    files: payload.files,
+                    clientId: payload.clientId ?? item.clientId,
+                  },
+                };
+              }
+              return;
+            } catch (error) {
+              if (!isUnsupportedThreadRoute(error)) throw error;
+            }
+          }
+          const talkRequest = {
+            room: payload.roomId,
+            text: payload.text,
+            files: payload.files,
+            ...quoteWire,
+            clientId: payload.clientId ?? item.clientId,
+          } as Parameters<typeof api.chat.talk>[0];
+          const talk = await api.chat.talk(talkRequest);
+          if (typeof talk.id === "number") {
+            const ts = new Date(now()).toISOString();
+            return {
+              serverMessage: {
+                id: talk.id,
+                text: payload.text,
+                mine: true,
+                at: ts,
+                time: "now",
+                files: payload.files,
+                clientId: payload.clientId ?? item.clientId,
+              },
+            };
+          }
+          return;
+        }
+        case "seen": {
+          const payload = JSON.parse(item.payloadJson) as SeenOutboxPayload;
+          await api.chat.seen(payload.roomId);
+          return;
+        }
+        case "patch_room": {
+          const payload = JSON.parse(item.payloadJson) as PatchRoomOutboxPayload;
+          const updated = await api.scopes.patchRoom(payload.roomId, payload.patch);
+          const existing = mirror.getRoom(serverId, payload.roomId)?.data;
+          mirror.upsertRooms(serverId, [roomPatchToRow(existing, updated)]);
+          publishFromMirror(serverId, { targetRoomId: payload.roomId });
+          return;
+        }
+        case "update_agent_info": {
+          const payload = JSON.parse(item.payloadJson) as { agentId: string; request: Parameters<typeof api.agents.updateInfo>[1] };
+          const info = await api.agents.updateInfo(payload.agentId, payload.request);
+          ingestAgentInfo(serverId, info);
+          return;
+        }
+        case "update_group_member": {
+          const payload = JSON.parse(item.payloadJson) as {
+            roomId: number;
+            agentId: string;
+            request: Parameters<typeof api.scopes.updateMember>[2];
+          };
+          const res = await api.scopes.updateMember(payload.roomId, payload.agentId, payload.request);
+          ingestGroupInfo(serverId, res.group);
+          if (res.events?.length) mirror.upsertMessages(serverId, payload.roomId, res.events);
+          return;
+        }
+        case "add_group_members": {
+          const payload = JSON.parse(item.payloadJson) as { roomId: number; request: Parameters<typeof api.scopes.addMembers>[1] };
+          const res = await api.scopes.addMembers(payload.roomId, payload.request);
+          ingestGroupInfo(serverId, res.group);
+          if (res.events?.length) mirror.upsertMessages(serverId, payload.roomId, res.events);
+          return;
+        }
+        case "remove_group_member": {
+          const payload = JSON.parse(item.payloadJson) as { roomId: number; agentId: string };
+          const res = await api.scopes.removeMember(payload.roomId, payload.agentId);
+          ingestGroupInfo(serverId, res.group);
+          if (res.events?.length) mirror.upsertMessages(serverId, payload.roomId, res.events);
+          return;
+        }
+        case "patch_room_notifications": {
+          const payload = JSON.parse(item.payloadJson) as {
+            roomId: number;
+            patch: Parameters<typeof api.roomNotifications.patchRoomNotifications>[1];
+          };
+          const page = await api.roomNotifications.patchRoomNotifications(payload.roomId, payload.patch);
+          mirror.upsertEntity(serverId, {
+            kind: ENTITY_KINDS.ROOM_NOTIFICATIONS,
+            entityKey: String(payload.roomId),
+            roomId: payload.roomId,
+            payload: page,
+          });
+          publishFromMirror(serverId);
+          return;
+        }
+        case "apply_settings": {
+          const payload = JSON.parse(item.payloadJson) as Parameters<typeof api.settings.apply>[0];
+          await api.settings.apply(payload);
+          return;
+        }
+      }
+    },
+  });
+
+  const idlePrefetch = createIdlePrefetcher({
+    mirror,
+    api,
+    imageLoader,
+    isIdle: () => foreground && canNetwork() && !mirrorStore.getState().syncing,
+    idleDelayMs,
+    now,
+    timers,
+    onDataUpdated: (serverId) => {
+      if (serverId === activeServerId) {
+        publishFromMirror(serverId);
+      }
+    },
+  });
+
+  function ingestLegacyState(serverId: string, roomId: number, state: OpenSecondState, etag?: string | null): void {
+    const ts = new Date(now()).toISOString();
+    mirror.adapter.withTransactionSync(() => {
+      if (state.rooms && state.rooms.length > 0) {
+        mirror.upsertRooms(serverId, state.rooms);
+        for (const room of state.rooms) {
+          if (room.agents && room.agents.length > 0) {
+            mirror.replaceRoomMembers(
+              serverId,
+              room.id,
+              room.agents.map((a) => scopeAgentToGroupMember(a, ts)),
+            );
+          }
+        }
+      }
+      if (state.agents && state.agents.length > 0) {
+        mirror.upsertAgents(serverId, state.agents);
+      }
+      if (state.chat && state.chat.length > 0) {
+        mirror.upsertMessages(serverId, roomId, state.chat, {
+          hasEarlier: state.earlier,
+        });
+      }
+      if (state.approvals) {
+        const existing = mirror.listEntitiesByKind(serverId, ENTITY_KINDS.APPROVALS);
+        const keep = new Set(state.approvals.map((a) => String(a.id)));
+        for (const old of existing) {
+          if (!keep.has(old.entityKey)) mirror.deleteEntity(serverId, ENTITY_KINDS.APPROVALS, old.entityKey);
+        }
+        for (const approval of state.approvals) {
+          mirror.upsertEntity(serverId, {
+            kind: ENTITY_KINDS.APPROVALS,
+            entityKey: String(approval.id),
+            roomId: null,
+            payload: approval,
+          });
+        }
+      }
+      if (state.roomNotifications) {
+        mirror.upsertEntity(serverId, {
+          kind: ENTITY_KINDS.ROOM_NOTIFICATIONS,
+          entityKey: String(roomId),
+          roomId,
+          payload: state.roomNotifications,
+        });
+      }
+      if (state.roomContext !== undefined) {
+        mirror.upsertEntity(serverId, {
+          kind: ENTITY_KINDS.ROOM_CONTEXT,
+          entityKey: String(roomId),
+          roomId,
+          payload: state.roomContext,
+        });
+      }
+      if (state.pinned) {
+        mirror.upsertEntity(serverId, {
+          kind: ENTITY_KINDS.PINNED_MESSAGES,
+          entityKey: String(roomId),
+          roomId,
+          payload: state.pinned,
+        });
+      }
+      mirror.upsertEntity(serverId, {
+        kind: ENTITY_KINDS.STATE_ENVELOPE,
+        entityKey: "workspace",
+        roomId: null,
+        payload: stripTransientState(state),
+        etag: etag ?? null,
+      });
+      if (!mirror.getSyncMeta(serverId)) {
+        mirror.upsertSyncMeta(serverId, { lastSeq: 0, bootstrapAt: ts, etag: etag ?? null, updatedAt: ts });
+      }
+    });
+    if (serverId === activeServerId) {
+      publishFromMirror(serverId, { refreshQueryCache: false, targetRoomId: roomId });
+    }
+  }
+
+  function ingestSpaces(serverId: string, spaces: readonly SpaceView[]): void {
+    mirror.upsertSpaces(serverId, spaces);
+    if (serverId === activeServerId) {
+      publishFromMirror(serverId, { refreshQueryCache: false });
+    }
+  }
+
+  function ingestAgents(serverId: string, agents: readonly Agent[]): void {
+    mirror.upsertAgents(serverId, agents);
+    if (serverId === activeServerId) {
+      publishFromMirror(serverId, { refreshQueryCache: false });
+    }
+  }
+
+  function ingestAgentInfo(serverId: string, info: AgentInfoResponse, etag?: string | null): void {
+    mirror.upsertAgents(serverId, [info], etag);
+    mirror.upsertEntity(serverId, {
+      kind: ENTITY_KINDS.AGENT_INFO,
+      entityKey: info.id,
+      roomId: info.dmRoomId ?? null,
+      payload: info,
+      etag: etag ?? null,
+    });
+    queryClient.setQueryData(queryKeys.agentInfo(info.id), info);
+    if (serverId === activeServerId) {
+      publishFromMirror(serverId, { refreshQueryCache: false });
+    }
+  }
+
+  function ingestGroupInfo(serverId: string, info: GroupInfoResponse, etag?: string | null): void {
+    const existing = mirror.getRoom(serverId, info.room)?.data;
+    mirror.adapter.withTransactionSync(() => {
+      mirror.upsertRooms(serverId, [
+        {
+          ...(existing ?? {
+            id: info.room,
+            name: info.name,
+            active: !info.archived,
+            busy: false,
+            needs: 0,
+            project: null,
+            unread: 0,
+          }),
+          id: info.room,
+          name: info.name,
+          kind: info.kind,
+          visibility: info.visibility,
+          space: info.spaceId,
+          active: !info.archived,
+          starred: info.starred,
+          groupBrief: info.groupBrief ?? null,
+          groupBriefVersion: info.groupBriefVersion ?? 0,
+          groupBriefUpdatedBy: info.groupBriefUpdatedBy ?? null,
+          leadAgentId: info.leadAgentId ?? null,
+        },
+      ]);
+      mirror.replaceRoomMembers(serverId, info.room, info.members);
+      mirror.upsertEntity(serverId, {
+        kind: ENTITY_KINDS.GROUP_INFO,
+        entityKey: String(info.room),
+        roomId: info.room,
+        payload: info,
+        etag: etag ?? null,
+      });
+    });
+    queryClient.setQueryData(queryKeys.groupInfo(info.room), info);
+    if (serverId === activeServerId) {
+      publishFromMirror(serverId, { refreshQueryCache: false });
+    }
+  }
+
+  function ingestThreads(serverId: string, threads: readonly ThreadSummary[]): void {
+    mirror.upsertThreads(serverId, threads);
+    if (serverId === activeServerId) {
+      publishFromMirror(serverId, { refreshQueryCache: false });
+    }
+  }
+
+  function ingestThreadDetail(serverId: string, detail: ThreadDetail, etag?: string | null): void {
+    mirror.saveThreadDetail(serverId, detail.id, detail, etag);
+  }
+
+  async function syncLegacyFallback(serverId: string, targetRoom: number): Promise<void> {
+    const state = await api.state.get({ room: targetRoom, looking: foreground });
+    ingestLegacyState(serverId, targetRoom, state, api.state.tagOf(targetRoom));
+
+    await Promise.all([
+      api.spaces
+        .list()
+        .then((page) => {
+          if (page?.spaces) ingestSpaces(serverId, page.spaces);
+        })
+        .catch(() => undefined),
+      api.agents
+        .list()
+        .then((agents) => {
+          if (agents) ingestAgents(serverId, agents);
+        })
+        .catch(() => undefined),
+      (async () => {
+        const roomMeta = mirror.getRoom(serverId, targetRoom);
+        const after = roomMeta?.newestLoadedMsgId ?? 0;
+        if (after > 0) {
+          const page = await api.chat.history(targetRoom, { after }).catch(() => null);
+          if (page && page.chat.length > 0) {
+            mirror.upsertMessages(serverId, targetRoom, page.chat);
+          }
+        }
+      })(),
+    ]);
+    publishFromMirror(serverId, { targetRoomId: targetRoom });
+  }
+
+  async function runSync(serverId: string, targetRoom: number, triggerPrefetch: boolean): Promise<void> {
+    mirrorStore.setState({ syncing: true });
+    try {
+      const meta = mirror.getSyncMeta(serverId);
+      let since = meta?.lastSeq ?? 0;
+      let etag = meta?.etag ?? null;
+      const rooms = pickTopRoomIds(mirror, serverId, targetRoom);
+      let pages = 0;
+
+      while (pages < MAX_DELTA_PAGES) {
+        pages += 1;
+        const result = await syncClient.fetchDelta(serverId, {
+          since,
+          rooms,
+          etag: pages === 1 ? etag : null,
+        });
+
+        if (result.kind === "unsupported") {
+          mirrorStore.setState({ syncSupported: false });
+          await syncLegacyFallback(serverId, targetRoom);
+          break;
+        }
+
+        mirrorStore.setState({ syncSupported: true });
+        if (result.kind === "not_modified") {
+          break;
+        }
+
+        const updatedMeta = mirror.applySyncEnvelope(serverId, result.envelope, result.etag);
+        gapTracker.setAppliedSeq(updatedMeta.lastSeq);
+        since = updatedMeta.lastSeq;
+        etag = updatedMeta.etag;
+        publishFromMirror(serverId, { targetRoomId: targetRoom });
+
+        if (result.envelope.hasMore !== true) {
+          break;
+        }
+      }
+    } finally {
+      mirrorStore.setState({ syncing: false });
+    }
+
+    if (canNetwork()) {
+      outbox.drain(serverId).catch(() => undefined);
+    }
+    if (triggerPrefetch && foreground && canNetwork()) {
+      idlePrefetch.schedule(serverId, targetRoom);
+    }
+  }
+
+  function syncNow(serverId: string, opts?: { activeRoomId?: number; triggerPrefetch?: boolean }): Promise<void> {
+    const targetRoom = opts?.activeRoomId ?? activeRoomId;
+    const triggerPrefetch = opts?.triggerPrefetch !== false;
+    activeServerId = serverId;
+    if (opts?.activeRoomId !== undefined) activeRoomId = opts.activeRoomId;
+
+    const existing = syncInFlight.get(serverId);
+    if (existing) {
+      syncQueued.add(serverId);
+      return existing;
+    }
+
+    const work = runSync(serverId, targetRoom, triggerPrefetch).finally(() => {
+      syncInFlight.delete(serverId);
+      if (syncQueued.has(serverId)) {
+        syncQueued.delete(serverId);
+        if (activeServerId === serverId && foreground && canNetwork()) {
+          syncNow(serverId, { activeRoomId: targetRoom, triggerPrefetch: false }).catch(() => undefined);
+        }
+      }
+    });
+    syncInFlight.set(serverId, work);
+    return work;
+  }
+
+  function stopHomeStream(): void {
+    if (homeController) {
+      homeController.abort();
+      homeController = null;
+    }
+    if (mirrorStore.getState().homeFollowing) {
+      mirrorStore.setState({ homeFollowing: false });
+    }
+  }
+
+  function startHomeStream(serverId: string): void {
+    stopHomeStream();
+    if (!foreground) return;
+    activeServerId = serverId;
+    const controller = new AbortController();
+    homeController = controller;
+    followHomeLive(api.http, {
+      signal: controller.signal,
+      getSince: () => Math.max(gapTracker.getAppliedSeq(), mirror.getSyncMeta(serverId)?.lastSeq ?? 0),
+      onEvent: (event) => {
+        if (activeServerId !== serverId || controller.signal.aborted) return;
+        gapTracker.receive(event.seq, event);
+      },
+      onConnection: (connected) => {
+        if (controller.signal.aborted) return;
+        mirrorStore.setState({ homeFollowing: connected, homeSseSupported: true });
+      },
+      onUnsupported: () => {
+        if (controller.signal.aborted) return;
+        mirrorStore.setState({ homeFollowing: false, homeSseSupported: false });
+      },
+    }).catch(() => undefined);
+  }
+
+  async function migrateLegacySnapshotIfPresent(serverId: string, targetRoom: number): Promise<boolean> {
+    if (!legacySnapshot || legacyMigrated) return false;
+    legacyMigrated = true;
+    const existingRooms = mirror.listRooms(serverId);
+    if (existingRooms.length > 0) {
+      await legacySnapshot.remove().catch(() => undefined);
+      return false;
+    }
+    const raw = await legacySnapshot.read().catch(() => null);
+    if (!raw) return false;
+    try {
+      const parsed = JSON.parse(raw) as {
+        state?: OpenSecondState;
+        etag?: string | null;
+        rooms?: [number, { part?: { chat?: ChatMsg[] }; etag?: string | null }][];
+      };
+      if (parsed.state) {
+        ingestLegacyState(serverId, parsed.state.room ?? targetRoom, parsed.state, parsed.etag ?? null);
+        if (Array.isArray(parsed.rooms)) {
+          for (const [roomId, entry] of parsed.rooms) {
+            if (entry?.part?.chat && entry.part.chat.length > 0) {
+              mirror.upsertMessages(serverId, roomId, entry.part.chat);
+            }
+          }
+        }
+        publishFromMirror(serverId, { targetRoomId: targetRoom });
+        deps.onLegacyStateMigrated?.(serverId, targetRoom);
+      }
+    } finally {
+      await legacySnapshot.remove().catch(() => undefined);
+    }
+    return true;
+  }
+
+  function hydrateSync(serverId: string, roomId: number): void {
+    activeServerId = serverId;
+    activeRoomId = roomId;
+    const meta = mirror.getSyncMeta(serverId);
+    gapTracker.reset(meta?.lastSeq ?? 0);
+    draftStore?.hydrateServer(serverId);
+    publishFromMirror(serverId, { refreshQueryCache: true, targetRoomId: roomId });
+  }
+
+  function start(serverId: string, roomId: number): void {
+    hydrateSync(serverId, roomId);
+    startHomeStream(serverId);
+    syncNow(serverId, { activeRoomId: roomId, triggerPrefetch: true }).catch(() => undefined);
+  }
+
+  function setForeground(isNowForeground: boolean): void {
+    foreground = isNowForeground;
+    if (!isNowForeground) {
+      idlePrefetch.cancel();
+      stopHomeStream();
+      return;
+    }
+    if (activeServerId) {
+      startHomeStream(activeServerId);
+      syncNow(activeServerId, { activeRoomId, triggerPrefetch: true }).catch(() => undefined);
+    }
+  }
+
+  function onNetworkChanged(): void {
+    if (!activeServerId || !foreground) return;
+    startHomeStream(activeServerId);
+    outbox.drain(activeServerId).catch(() => undefined);
+    syncNow(activeServerId, { activeRoomId, triggerPrefetch: false }).catch(() => undefined);
+  }
+
+  function handleSseEntityEvent(serverId: string, event: SyncSseEvent): void {
+    activeServerId = serverId;
+    gapTracker.receive(event.seq, event);
+  }
+
+  async function wipeServer(serverId: string): Promise<void> {
+    if (activeServerId === serverId) {
+      stopHomeStream();
+      idlePrefetch.cancel();
+      gapTracker.reset(0);
+      activeServerId = null;
+      mirrorStore.setState({
+        serverId: null,
+        hydrated: false,
+        lastSeq: 0,
+        syncing: false,
+        homeFollowing: false,
+        spaces: [],
+        rooms: [],
+        agents: [],
+        roomMembersByRoom: {},
+        threads: [],
+        groupBriefConflict: null,
+        revision: 0,
+      });
+    }
+    outbox.stop(serverId);
+    syncClient.resetCapability(serverId);
+    idlePrefetch.resetCooldown(serverId);
+    draftStore?.clearServerDrafts(serverId);
+    await mirror.wipeServer(serverId);
+  }
+
+  function seedState(roomId: number, serverId: string | null = activeServerId): { state: OpenSecondState; at: number } | undefined {
+    if (!serverId) return undefined;
+    const hydrated = mirror.hydrateColdState(serverId, roomId, ACTIVE_ROOM_MESSAGE_LIMIT);
+    const projected = projectOpenSecondState(hydrated, roomId);
+    if (!projected) return undefined;
+    const updatedAt = hydrated.syncMeta?.updatedAt ? Date.parse(hydrated.syncMeta.updatedAt) : now();
+    return { state: projected, at: Number.isFinite(updatedAt) ? updatedAt : now() };
+  }
+
+  function aroundState(serverId: string | null = activeServerId): OpenSecondState | undefined {
+    if (!serverId) return undefined;
+    const state = seedState(activeRoomId, serverId)?.state;
+    if (!state) return undefined;
+    return { ...state, chat: [], busy: false, live: null, unread: false, queued: [], pinned: [] };
+  }
+
+  function seedSpaces(serverId: string | null = activeServerId): SpacesPage | undefined {
+    if (!serverId) return undefined;
+    const spaces = mirror.listSpaces(serverId);
+    return spaces.length > 0 ? { spaces: spaces.map((s) => s.data) } : undefined;
+  }
+
+  function seedAgents(serverId: string | null = activeServerId) {
+    if (!serverId) return undefined;
+    const agents = mirror.listAgents(serverId);
+    return agents.length > 0 ? agents.map(toAgentRow) : undefined;
+  }
+
+  function seedAgentInfo(agentId: string, serverId: string | null = activeServerId): AgentInfoResponse | undefined {
+    if (!serverId || !agentId) return undefined;
+    const hydrated = mirror.hydrateColdState(serverId, activeRoomId, 0);
+    return projectAgentInfo(hydrated, agentId);
+  }
+
+  function seedGroupInfo(roomId: number, serverId: string | null = activeServerId): GroupInfoResponse | undefined {
+    if (!serverId || roomId <= 0) return undefined;
+    const hydrated = mirror.hydrateColdState(serverId, roomId, 0);
+    return projectGroupInfo(hydrated, roomId);
+  }
+
+  function seedThreads(serverId: string | null = activeServerId): ThreadSummary[] | undefined {
+    if (!serverId) return undefined;
+    const threads = mirror.listThreads(serverId);
+    return threads.length > 0 ? threads.map((t) => t.summary) : undefined;
+  }
+
+  function seedThreadDetail(id: number, serverId: string | null = activeServerId): ThreadDetail | undefined {
+    if (!serverId || id <= 0) return undefined;
+    const row = mirror.getThread(serverId, id);
+    if (!row?.detailJson) return undefined;
+    try {
+      return JSON.parse(row.detailJson) as ThreadDetail;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function recordGroupBriefConflict(conflict: GroupBriefConflict): void {
+    mirrorStore.setState({ groupBriefConflict: conflict });
+  }
+
+  function clearGroupBriefConflict(): void {
+    mirrorStore.setState({ groupBriefConflict: null });
+  }
+
+  function enqueueSeen(roomId: number, latestMessageId?: number | null): boolean {
+    if (!activeServerId) return false;
+    outbox.enqueueSeen(activeServerId, roomId, latestMessageId);
+    return true;
+  }
+
+  function dispose(): void {
+    stopHomeStream();
+    idlePrefetch.cancel();
+    gapTracker.dispose();
+    outbox.stop();
+  }
+
+  return {
+    mirrorStore,
+    outbox,
+    idlePrefetch,
+    syncClient,
+    gapTracker,
+    hydrateSync,
+    start,
+    syncNow,
+    startHomeStream,
+    stopHomeStream,
+    setForeground,
+    onNetworkChanged,
+    handleSseEntityEvent,
+    migrateLegacySnapshotIfPresent,
+    wipeServer,
+    isHomeFollowing: () => mirrorStore.getState().homeFollowing,
+    isHomeSseSupported: () => mirrorStore.getState().homeSseSupported,
+    getActiveServerId: () => activeServerId,
+    setActiveRoomId: (roomId: number) => {
+      activeRoomId = roomId;
+    },
+    ingestLegacyState,
+    ingestSpaces,
+    ingestAgents,
+    ingestAgentInfo,
+    ingestGroupInfo,
+    ingestThreads,
+    ingestThreadDetail,
+    seedState,
+    aroundState,
+    seedSpaces,
+    seedAgents,
+    seedAgentInfo,
+    seedGroupInfo,
+    seedThreads,
+    seedThreadDetail,
+    recordGroupBriefConflict,
+    clearGroupBriefConflict,
+    enqueueSeen,
+    dispose,
+  };
+}
+
+export type SyncEngine = ReturnType<typeof createSyncEngine>;

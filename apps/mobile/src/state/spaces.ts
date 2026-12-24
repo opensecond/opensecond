@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { InboundMemoryConfig, OpenSecondApi, PrivacyIntake, TeammateImport } from "@/api";
-import { api } from "@/services";
+import { api, syncEngine } from "@/services";
 import { METADATA_GC_TIME_MS } from "./metadataCache";
 import { queryKeys } from "./query";
 
@@ -77,7 +77,17 @@ export const spaceMutations = {
 
 /** Every Space, the Personal Space first; `data` is null from a server without Spaces. */
 export function useSpaces(enabled = true) {
-  return useQuery({ ...spaceQueries.spaces(api.spaces), enabled });
+  return useQuery({
+    ...spaceQueries.spaces(api.spaces),
+    queryFn: async ({ signal }) => {
+      const page = await api.spaces.list(signal);
+      const sid = syncEngine?.getActiveServerId?.();
+      if (sid && page?.spaces) syncEngine.ingestSpaces(sid, page.spaces);
+      return page;
+    },
+    initialData: () => syncEngine?.seedSpaces?.(),
+    enabled,
+  });
 }
 
 /** Every app account, or those usable from one Space; null from an older server. */

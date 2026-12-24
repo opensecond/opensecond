@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useState, type ComponentRef, type Dispatch, type RefObject, type SetStateAction } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+} from "react";
 import * as Haptics from "expo-haptics";
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import type { BusySendMode, ChatFile, ChatQuote } from "@/api";
@@ -30,6 +40,9 @@ export interface ComposerProps {
   quotes?: readonly ChatQuote[];
   onRemoveQuote?: (index: number) => void;
   onClearQuotes?: () => void;
+  /** Optional persisted server-uploaded attachments carried in the SQLite room draft. */
+  draftAttachments?: readonly ChatFile[];
+  onDraftAttachmentsChange?: (files: readonly ChatFile[]) => void;
   /** The server can turn speech into text. */
   dictation?: boolean;
   /** OpenSecond is answering: with nothing typed, the button stops it. */
@@ -88,6 +101,8 @@ export function Composer({
   quotes,
   onRemoveQuote,
   onClearQuotes,
+  draftAttachments,
+  onDraftAttachmentsChange,
   dictation = false,
   working = false,
   busySendMode = "queue",
@@ -108,10 +123,32 @@ export function Composer({
   const [attaching, setAttaching] = useState(false);
   const [armedHandle, setArmedHandle] = useState<string | null>(null);
   const uploads = useUploads();
+  const seenUploadUrls = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!onDraftAttachmentsChange || uploads.files.length === 0) return;
+    const additions = uploads.files.filter((f) => !seenUploadUrls.current.has(f.url));
+    if (additions.length === 0) return;
+    for (const f of additions) seenUploadUrls.current.add(f.url);
+    const existing = draftAttachments ?? [];
+    const existingUrls = new Set(existing.map((f) => f.url));
+    const next = [...existing, ...additions.filter((f) => !existingUrls.has(f.url))];
+    if (next.length !== existing.length) onDraftAttachmentsChange(next);
+  }, [draftAttachments, onDraftAttachmentsChange, uploads.files]);
+  const mergedFiles = useMemo(() => {
+    const out = [...(draftAttachments ?? [])];
+    const seen = new Set(out.map((f) => f.url));
+    for (const file of uploads.files) {
+      if (!seen.has(file.url)) {
+        seen.add(file.url);
+        out.push(file);
+      }
+    }
+    return out;
+  }, [draftAttachments, uploads.files]);
   const voice = useDictation(useCallback((said: string) => setText((typed) => appendSaid(typed, said)), [setText]));
   const action = sendAction({
     text,
-    files: uploads.files.length,
+    files: mergedFiles.length,
     sending: uploads.sending,
     working: (working && onStop !== undefined) || turn !== null,
   });
@@ -162,15 +199,16 @@ export function Composer({
     const clear = () => {
       setText((now) => (now.trim() === words ? "" : now));
       sentIds.forEach(uploads.remove);
+      onDraftAttachmentsChange?.([]);
       voice.discard();
     };
     inBackground(Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light), "Composer: haptic");
     const sent =
       how === "queue" && turn
-        ? turn.onQueue(words, uploads.files)
+        ? turn.onQueue(words, mergedFiles)
         : how === "now" && turn
-          ? turn.onSendNow(words, uploads.files)
-          : onSend(words, uploads.files);
+          ? turn.onSendNow(words, mergedFiles)
+          : onSend(words, mergedFiles);
     if (sent instanceof Promise)
       inBackground(
         sent.then((ok) => ok && clear()),
