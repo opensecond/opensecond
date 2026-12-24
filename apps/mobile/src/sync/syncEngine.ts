@@ -39,6 +39,8 @@ import { followHomeLive } from "./homeLive";
 import { createIdlePrefetcher, type PrefetchImageLoader } from "./idlePrefetch";
 import {
   createOutboxProcessor,
+  type LocalOpsReportEntry,
+  type OpsReportOutboxPayload,
   type OutboxExecutionResult,
   type OutboxKind,
   type PatchRoomOutboxPayload,
@@ -69,6 +71,7 @@ export interface MirrorStoreState {
   threads: MirrorThreadRecord[];
   pendingByRoom: Record<number, Pending | undefined>;
   pendingClientIdByRoom: Record<number, string | undefined>;
+  opsReportsByMessage: Record<number, LocalOpsReportEntry | undefined>;
   groupBriefConflict: GroupBriefConflict | null;
   revision: number;
 }
@@ -226,6 +229,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     threads: [],
     pendingByRoom: {},
     pendingClientIdByRoom: {},
+    opsReportsByMessage: {},
     groupBriefConflict: null,
     revision: 0,
   }));
@@ -332,16 +336,40 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     };
   }
 
+  function computeOpsReportsProjection(serverId: string): Record<number, LocalOpsReportEntry | undefined> {
+    const out: Record<number, LocalOpsReportEntry | undefined> = {};
+    for (const item of mirror.listOutbox(serverId)) {
+      if (item.kind !== "report_ops") continue;
+      try {
+        const payload = JSON.parse(item.payloadJson) as OpsReportOutboxPayload;
+        if (typeof payload.messageId === "number" && payload.messageId > 0) {
+          out[payload.messageId] = {
+            clientId: item.clientId,
+            status: item.status,
+            lastError: item.lastError,
+            payload,
+          };
+        }
+      } catch {
+        // Ignore malformed outbox entry.
+      }
+    }
+    return out;
+  }
+
   function refreshPendingFromMirror(serverId: string, opts?: { bumpRevision?: boolean }): void {
     if (serverId !== activeServerId) return;
     mirrorStore.setState((prev) => {
       const projected = computePendingProjection(serverId, prev.pendingByRoom, prev.pendingClientIdByRoom);
-      if (projected.pendingByRoom === prev.pendingByRoom && projected.pendingClientIdByRoom === prev.pendingClientIdByRoom) {
+      const opsReportsByMessage = computeOpsReportsProjection(serverId);
+      const opsChanged = !sameRecordValues(prev.opsReportsByMessage, opsReportsByMessage);
+      if (!opsChanged && projected.pendingByRoom === prev.pendingByRoom && projected.pendingClientIdByRoom === prev.pendingClientIdByRoom) {
         return opts?.bumpRevision ? { revision: prev.revision + 1 } : prev;
       }
       return {
         pendingByRoom: projected.pendingByRoom,
         pendingClientIdByRoom: projected.pendingClientIdByRoom,
+        ...(opsChanged ? { opsReportsByMessage } : {}),
         revision: prev.revision + 1,
       };
     });
@@ -364,6 +392,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
         threads: hydrated.threads,
         pendingByRoom: projected.pendingByRoom,
         pendingClientIdByRoom: projected.pendingClientIdByRoom,
+        opsReportsByMessage: computeOpsReportsProjection(serverId),
         revision: prev.revision + 1,
       };
     });
@@ -578,6 +607,23 @@ export function createSyncEngine(deps: SyncEngineDeps) {
         refreshPendingFromMirror(serverId, { bumpRevision: true });
       }
     },
+    onOpsReportSent: (serverId, roomId, messageId, response) => {
+      const msgs = mirror.listMessages(serverId, roomId, 200);
+      const target = msgs.find((m) => m.id === messageId);
+      if (target) {
+        const rest = (target.blocks ?? []).filter((b) => b.kind !== "ops_report_receipt");
+        const updated: MirrorChatMsg = {
+          ...target,
+          blocks: [...rest, { kind: "ops_report_receipt", payload: response.receipt }],
+        };
+        mirror.upsertMessages(serverId, roomId, [updated]);
+        chatStore.getState().hold(roomId, [updated]);
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.state(roomId) }).catch(() => undefined);
+    },
+    onOpsReportReview: () => {
+      // Review announcements are emitted by the active chat UI watching `mirrorStore.opsReportsByMessage`.
+    },
     refreshRoomOnConflict: async (serverId, roomId) => {
       const info = await api.scopes.groupInfo(roomId);
       ingestGroupInfo(serverId, info);
@@ -716,6 +762,22 @@ export function createSyncEngine(deps: SyncEngineDeps) {
           const payload = JSON.parse(item.payloadJson) as Parameters<typeof api.settings.apply>[0];
           await api.settings.apply(payload);
           return;
+        }
+        case "report_ops": {
+          const payload = JSON.parse(item.payloadJson) as OpsReportOutboxPayload;
+          const res = await api.ops.createReport({
+            messageId: payload.messageId,
+            ...(payload.note ? { note: payload.note } : {}),
+            includeContext: payload.includeContext,
+            digestVersion: payload.digestVersion,
+            previewDigest: payload.previewDigest,
+            ...(payload.excerptDigest ? { excerptDigest: payload.excerptDigest } : {}),
+            clientReportId: payload.clientReportId,
+            clientReportedAt: payload.clientReportedAt,
+            ...(payload.previousReportId != null ? { previousReportId: payload.previousReportId } : {}),
+            ...(payload.telemetry ? { telemetry: payload.telemetry } : {}),
+          });
+          return { opsReportResponse: res };
         }
       }
     },
@@ -1145,6 +1207,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
         threads: [],
         pendingByRoom: {},
         pendingClientIdByRoom: {},
+        opsReportsByMessage: {},
         groupBriefConflict: null,
         revision: 0,
       });
@@ -1227,6 +1290,30 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     return true;
   }
 
+  function enqueueOpsReport(payload: OpsReportOutboxPayload): boolean {
+    if (!activeServerId) return false;
+    outbox.enqueueOpsReport(activeServerId, payload);
+    return true;
+  }
+
+  function updateAndResendOpsReport(clientId: string, payload: OpsReportOutboxPayload): boolean {
+    if (!activeServerId) return false;
+    outbox.updateOpsReport(activeServerId, clientId, payload);
+    return true;
+  }
+
+  function retryOpsReport(clientId: string): boolean {
+    if (!activeServerId) return false;
+    outbox.retryItem(activeServerId, clientId);
+    return true;
+  }
+
+  function discardOpsReport(clientId: string): boolean {
+    if (!activeServerId) return false;
+    outbox.discardItem(activeServerId, clientId);
+    return true;
+  }
+
   function dispose(): void {
     unsubscribeMessages();
     stopHomeStream();
@@ -1276,6 +1363,10 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     recordGroupBriefConflict,
     clearGroupBriefConflict,
     enqueueSeen,
+    enqueueOpsReport,
+    updateAndResendOpsReport,
+    retryOpsReport,
+    discardOpsReport,
     dispose,
   };
 }

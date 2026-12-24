@@ -1,5 +1,5 @@
-import { ApiError } from "@/api/errors";
-import type { ChatFile, ChatQuote } from "@/api/types";
+import { ApiError, errorCodeOf } from "@/api/errors";
+import type { ChatFile, ChatQuote, CreateOpsReportResponse, OpsClientTelemetry } from "@/api/types";
 import type { MirrorChatMsg, MirrorDb, MirrorOutboxRecord } from "@/mirror";
 import type { GroupBriefConflict } from "./types";
 
@@ -12,7 +12,36 @@ export type OutboxKind =
   | "add_group_members"
   | "remove_group_member"
   | "patch_room_notifications"
-  | "apply_settings";
+  | "apply_settings"
+  | "report_ops";
+
+export type OpsReviewReason =
+  "message_changed" | "note_redacted" | "message_redacted" | "details_changed" | "version_mismatch" | "message_deleted";
+
+export interface OpsReportOutboxPayload {
+  roomId: number;
+  messageId: number;
+  targetRoomName?: string;
+  note?: string;
+  includeContext: boolean;
+  digestVersion: number;
+  previewDigest: string;
+  excerptDigest?: string;
+  clientReportId: string;
+  clientReportedAt: string;
+  previousReportId?: number;
+  telemetry?: OpsClientTelemetry;
+  reviewReason?: OpsReviewReason | null;
+  reviewMessage?: string | null;
+  reviewPayload?: unknown;
+}
+
+export interface LocalOpsReportEntry {
+  clientId: string;
+  status: MirrorOutboxRecord["status"];
+  lastError: string | null;
+  payload: OpsReportOutboxPayload;
+}
 
 export interface SendMessageOutboxPayload {
   roomId: number;
@@ -38,6 +67,8 @@ export interface OutboxExecutionResult {
   serverMessage?: MirrorChatMsg | null;
   /** Server queued or did not immediately create a message bubble; remove both outbox row and temp `id < 0` row. */
   discardOptimistic?: boolean;
+  /** Accepted or deduplicated `POST /api/plugins/ops/reports` response. */
+  opsReportResponse?: CreateOpsReportResponse | null;
 }
 
 /** Generates a sortable UUIDv7 identifier suitable for idempotent optimistic message `client_id`s. */
@@ -77,6 +108,8 @@ export interface OutboxProcessorOptions {
   onReconciled?: (serverId: string, roomId: number, clientId: string, serverMessage: MirrorChatMsg) => void;
   onSendEnqueued?: (serverId: string, roomId: number, clientId: string) => void;
   onSendSettled?: (serverId: string, roomId: number, clientId: string, outcome: "reconciled" | "discarded" | "awaiting_echo") => void;
+  onOpsReportSent?: (serverId: string, roomId: number, messageId: number, response: CreateOpsReportResponse) => void;
+  onOpsReportReview?: (serverId: string, messageId: number, reason: OpsReviewReason, message: string) => void;
   onChanged?: (serverId: string) => void;
   baseBackoffMs?: number;
   maxBackoffMs?: number;
@@ -102,6 +135,8 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
     onReconciled,
     onSendEnqueued,
     onSendSettled,
+    onOpsReportSent,
+    onOpsReportReview,
     onChanged,
     baseBackoffMs = 1_000,
     maxBackoffMs = 60_000,
@@ -188,6 +223,36 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
     return record;
   }
 
+  function enqueueOpsReport(serverId: string, payload: OpsReportOutboxPayload): MirrorOutboxRecord {
+    const nowMs = now();
+    const record = mirror.enqueueOutbox(serverId, {
+      clientId: payload.clientReportId,
+      kind: "report_ops",
+      roomId: payload.roomId,
+      targetId: String(payload.messageId),
+      payload,
+      createdAt: new Date(nowMs).toISOString(),
+    });
+    onChanged?.(serverId);
+    if (!stopped && canSend()) {
+      drain(serverId).catch(() => undefined);
+    }
+    return record;
+  }
+
+  function updateOpsReport(serverId: string, clientId: string, payload: OpsReportOutboxPayload): MirrorOutboxRecord | null {
+    const updated = mirror.updateOutboxPayload(serverId, clientId, {
+      payload,
+      status: "pending",
+      nextRetryAt: null,
+    });
+    onChanged?.(serverId);
+    if (!stopped && canSend()) {
+      drain(serverId).catch(() => undefined);
+    }
+    return updated;
+  }
+
   function enqueueMutation(
     serverId: string,
     input: { kind: OutboxKind; roomId?: number | null; targetId?: string | null; payload: unknown; clientId?: string },
@@ -250,6 +315,13 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
             onChanged?.(serverId);
             onSendSettled?.(serverId, item.roomId, item.clientId, "awaiting_echo");
           }
+        } else if (item.kind === "report_ops") {
+          mirror.removeOutbox(serverId, item.clientId);
+          if (result?.opsReportResponse) {
+            const payload = JSON.parse(item.payloadJson) as OpsReportOutboxPayload;
+            onOpsReportSent?.(serverId, payload.roomId, payload.messageId, result.opsReportResponse);
+          }
+          onChanged?.(serverId);
         } else {
           mirror.removeOutbox(serverId, item.clientId);
           onChanged?.(serverId);
@@ -286,6 +358,56 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
           onConflict?.(conflict);
           onChanged?.(serverId);
           continue;
+        }
+
+        if (item.kind === "report_ops" && error instanceof ApiError) {
+          const code = errorCodeOf(error);
+          if (error.status === 409 && (code === "preview_mismatch" || code === "version_mismatch")) {
+            const payload = JSON.parse(item.payloadJson) as OpsReportOutboxPayload;
+            const body = error.body && typeof error.body === "object" ? (error.body as { mismatch?: unknown; error?: unknown }) : null;
+            const mismatch =
+              body?.mismatch && typeof body.mismatch === "object"
+                ? (body.mismatch as { reason?: string; note?: string | null; digest?: string; digestVersion?: number })
+                : null;
+            const rawReason = mismatch?.reason;
+            const reviewReason: OpsReviewReason =
+              rawReason === "note_redacted" ||
+              rawReason === "message_redacted" ||
+              rawReason === "details_changed" ||
+              rawReason === "version_mismatch" ||
+              rawReason === "message_changed"
+                ? rawReason
+                : code === "version_mismatch"
+                  ? "version_mismatch"
+                  : "message_changed";
+            const reviewMessage =
+              typeof body?.error === "string" && body.error ? body.error : "The details changed. Not sent yet. Check them, then send.";
+            const nextPayload: OpsReportOutboxPayload = {
+              ...payload,
+              ...(mismatch && "note" in mismatch ? { note: typeof mismatch.note === "string" ? mismatch.note : undefined } : {}),
+              reviewReason,
+              reviewMessage,
+              reviewPayload: body?.mismatch ?? null,
+            };
+            mirror.markOutboxReview(serverId, item.clientId, { error: reviewMessage, payload: nextPayload });
+            onOpsReportReview?.(serverId, payload.messageId, reviewReason, reviewMessage);
+            onChanged?.(serverId);
+            continue;
+          }
+          if (error.status === 404) {
+            const payload = JSON.parse(item.payloadJson) as OpsReportOutboxPayload;
+            const reviewMessage = "The message was deleted.";
+            const nextPayload: OpsReportOutboxPayload = {
+              ...payload,
+              reviewReason: "message_deleted",
+              reviewMessage,
+              reviewPayload: null,
+            };
+            mirror.markOutboxReview(serverId, item.clientId, { error: reviewMessage, payload: nextPayload });
+            onOpsReportReview?.(serverId, payload.messageId, "message_deleted", reviewMessage);
+            onChanged?.(serverId);
+            continue;
+          }
         }
 
         const unreachable = !(error instanceof ApiError) || error.unreachable;
@@ -407,6 +529,8 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
   return {
     enqueueSendMessage,
     enqueueSeen,
+    enqueueOpsReport,
+    updateOpsReport,
     enqueueMutation,
     drain,
     retryItem,

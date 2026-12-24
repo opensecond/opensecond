@@ -326,6 +326,9 @@ pub struct ThreadDetail {
     /// Legacy work event history retained during the transition window.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<Moment>,
+    /// Whether messages in this thread can be reported to `#ops`.
+    #[serde(default)]
+    pub can_report: bool,
 }
 
 /// Query parameters for `GET /api/threads`.

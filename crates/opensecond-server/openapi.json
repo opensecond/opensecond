@@ -20245,11 +20245,11 @@
             }
           },
           "409": {
-            "description": "Preview digest mismatch, duplicate in progress, or unresolved previousReportId",
+            "description": "Preview digest/version mismatch (with redacted payload), duplicate in progress, or unresolved previousReportId",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
+                  "$ref": "#/components/schemas/OpsReportConflictBody"
                 }
               }
             }
@@ -36463,18 +36463,41 @@
               "string",
               "null"
             ],
-            "description": "Optional owner note describing what went wrong (max 1000 chars)."
+            "description": "Optional owner note describing what went wrong (max 280 Unicode scalar values)."
           },
           "includeContext": {
             "type": "boolean",
             "description": "Whether to attach the 2-3 preceding same-room context messages (opt-in, default `false`)."
+          },
+          "digestVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Digest schema/field-list version used to compute `previewDigest`.",
+            "minimum": 0
           },
           "previewDigest": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Digest returned by `GET /api/plugins/ops/preview/{message_id}` ensuring exact payload match."
+            "description": "Shared SHA-256 digest computed over the previewed/submitted payload (required)."
+          },
+          "excerptDigest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional SHA-256 digest of just the reported message excerpt to refine mismatch reasons."
+          },
+          "reporterName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional client-supplied reporter display name fallback when server owner name is unset."
           },
           "clientReportId": {
             "type": [
@@ -44984,8 +45007,7 @@
           "reportId",
           "status",
           "reportedAt",
-          "source",
-          "runtime"
+          "source"
         ],
         "properties": {
           "reportId": {
@@ -45063,13 +45085,27 @@
             ],
             "description": "Optional masked owner note."
           },
+          "reportedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display name of the person who filed this report, when known."
+          },
           "source": {
             "$ref": "#/components/schemas/IncidentSourceMeta",
             "description": "Captured source message and Space/room provenance."
           },
           "runtime": {
-            "$ref": "#/components/schemas/IncidentRuntimeMeta",
-            "description": "Captured turn runtime metadata (without account names/emails)."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IncidentRuntimeMeta",
+                "description": "Captured turn runtime metadata (without account names/emails); `null` for human messages."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "linked": {
             "oneOf": [
@@ -54434,6 +54470,103 @@
           }
         }
       },
+      "OpsPreviewMismatchPayload": {
+        "type": "object",
+        "description": "Exact server-redacted payload returned on `409` digest/version mismatch.\n\nNever includes unredacted text from the source message, note, or context.",
+        "required": [
+          "reason",
+          "digestVersion",
+          "digest",
+          "fields",
+          "excerpt",
+          "preview"
+        ],
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/OpsPreviewMismatchReason",
+            "description": "Specific reason the report was paused for review."
+          },
+          "digestVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Server's current digest schema/field-list version.",
+            "minimum": 0
+          },
+          "digest": {
+            "type": "string",
+            "description": "Server's computed SHA-256 digest over the redacted payload below."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fixed ordered field-name list hashed by the server."
+          },
+          "excerpt": {
+            "type": "string",
+            "description": "Server-redacted reported message excerpt."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Server-redacted optional note (`null` when absent/blank)."
+          },
+          "context": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IncidentContextMessage"
+            },
+            "description": "Server-redacted nearby messages (empty when `includeContext` is `false`)."
+          },
+          "preview": {
+            "$ref": "#/components/schemas/OpsReportPreviewResponse",
+            "description": "Refreshed redacted preview snapshot so clients can update inline without another round-trip."
+          }
+        }
+      },
+      "OpsPreviewMismatchReason": {
+        "type": "string",
+        "description": "Machine-readable reason returned when `POST /api/plugins/ops/reports` rejects with `409`.",
+        "enum": [
+          "message_changed",
+          "note_redacted",
+          "message_redacted",
+          "details_changed",
+          "version_mismatch"
+        ]
+      },
+      "OpsReportConflictBody": {
+        "type": "object",
+        "description": "Conflict response body returned on `409` from `POST /api/plugins/ops/reports`.",
+        "required": [
+          "error",
+          "code"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Human-readable message describing the conflict."
+          },
+          "code": {
+            "type": "string",
+            "description": "Machine-readable error code (`preview_mismatch`, `version_mismatch`, etc.)."
+          },
+          "mismatch": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpsPreviewMismatchPayload",
+                "description": "Present for `preview_mismatch` and `version_mismatch` with strictly redacted fields."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "OpsReportListItem": {
         "type": "object",
         "description": "Summary record returned by `GET /api/plugins/ops/reports`.",
@@ -54544,6 +54677,13 @@
             ],
             "description": "Optional owner note."
           },
+          "reportedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display name of the person who filed this report, when known."
+          },
           "incident": {
             "$ref": "#/components/schemas/IncidentReportBlock",
             "description": "Full structured incident payload."
@@ -54570,7 +54710,6 @@
           "targetRoomId",
           "targetRoomName",
           "source",
-          "runtime",
           "contextCount",
           "previewDigest"
         ],
@@ -54588,8 +54727,15 @@
             "description": "Captured source message metadata with server-redacted `excerpt`."
           },
           "runtime": {
-            "$ref": "#/components/schemas/IncidentRuntimeMeta",
-            "description": "Captured runtime metadata (without account names/emails)."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IncidentRuntimeMeta",
+                "description": "Captured runtime metadata (without account names/emails); `null` for human messages."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "linked": {
             "oneOf": [
@@ -54614,6 +54760,19 @@
             "format": "int32",
             "description": "Count of preceding context messages available to attach (0..=3).",
             "minimum": 0
+          },
+          "digestVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Fixed field-list / digest schema version used to compute `previewDigest`.",
+            "minimum": 0
+          },
+          "digestFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fixed ordered field names hashed for this message's author kind."
           },
           "previewDigest": {
             "type": "string",
@@ -68097,6 +68256,10 @@
                   "$ref": "#/components/schemas/Moment"
                 },
                 "description": "Legacy work event history retained during the transition window."
+              },
+              "canReport": {
+                "type": "boolean",
+                "description": "Whether messages in this thread can be reported to `#ops`."
               }
             }
           }

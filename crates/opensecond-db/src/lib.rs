@@ -198,7 +198,7 @@ pub use secret_links::SecretLinkStore;
 pub use sessions::SessionStore;
 pub use settings::{
     EXTERNAL_MEMORY_SHARING, LEGACY_MODE_POLICY, LEGACY_REMOVED_AGENT_ACCOUNTS, MACHINE_ID,
-    MODE_POLICY, PRIMARY_MACHINE_ID, REMOVED_AGENT_ACCOUNTS, SettingKey, SettingStore,
+    MODE_POLICY, OWNER_NAME, PRIMARY_MACHINE_ID, REMOVED_AGENT_ACCOUNTS, SettingKey, SettingStore,
     StoredExternalMemorySettings, WORKSPACE_ROLE, agent_session_key, hut_unattended_key,
     room_target_key, space_target_key,
 };

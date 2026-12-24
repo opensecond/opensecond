@@ -7,12 +7,14 @@ import type {
   ChatQuote,
   DecisionCardBlock,
   DelegationGroupBlock,
+  IncidentReportBlock,
   MessageBlock,
   MessageRef,
   RollupMeta,
   TaskStatus,
   TraceSummary,
 } from "@/api";
+import type { LocalOpsReportEntry } from "@/sync/outbox";
 import { avatarTileBg } from "@/features/agents/spaceTeammates";
 import { ServerImage } from "@/features/files/ServerImage";
 import { useTheme, type CastRole } from "@/theme";
@@ -58,8 +60,18 @@ export interface BubbleProps {
   onMentionPress?: (meta: MentionMeta) => void;
   /** Structured blocks attached to the message (incident cards / report receipts). */
   blocks?: readonly MessageBlock[] | null;
+  /** Device-local offline/review/failed Ops report entry for this message. */
+  localOpsReport?: LocalOpsReportEntry | null;
+  /** True when the server is unreachable (distinct from no internet). */
+  serverUnreachable?: boolean;
   /** Navigates across rooms and scrolls to `messageId` (used by report receipts and incident cards). */
   onJumpToRoomMessage?: (roomId: number, messageId: number) => void;
+  /** Opens the Report to Ops sheet for a local review item. */
+  onOpenOpsReview?: () => void;
+  /** Retries a failed local Ops report in place. */
+  onRetryOpsReport?: () => void;
+  /** Opens the Report to Ops sheet from a resolved incident card. */
+  onReportAgainFromCard?: (block: IncidentReportBlock) => void;
 }
 
 function PinBadge() {
@@ -165,7 +177,12 @@ export const UserBubble = memo(function UserBubble({
   mentions,
   onMentionPress,
   blocks,
+  localOpsReport,
+  serverUnreachable,
   onJumpToRoomMessage,
+  onOpenOpsReview,
+  onRetryOpsReport,
+  onReportAgainFromCard,
 }: BubbleProps) {
   const { colors, radius, spacing, warm } = useTheme();
   const warmLook = useWarmChat();
@@ -201,7 +218,7 @@ export const UserBubble = memo(function UserBubble({
           <Attachments files={files} align="right" />
         ))}
       {incidentBlock ? (
-        <IncidentReportCard block={incidentBlock} onJumpToMessage={onJumpToRoomMessage} />
+        <IncidentReportCard block={incidentBlock} onJumpToMessage={onJumpToRoomMessage} onReportAgain={onReportAgainFromCard} />
       ) : words || hasQuotes ? (
         <Pressable
           onLongPress={onMenu}
@@ -228,7 +245,17 @@ export const UserBubble = memo(function UserBubble({
           )}
         </Pressable>
       ) : null}
-      {opsReceipt && <OpsReportReceiptPill receipt={opsReceipt} align="right" onPress={onJumpToRoomMessage} />}
+      {(localOpsReport || opsReceipt) && (
+        <OpsReportReceiptPill
+          receipt={opsReceipt}
+          localEntry={localOpsReport}
+          serverUnreachable={serverUnreachable}
+          align="right"
+          onPress={onJumpToRoomMessage}
+          onOpenReview={onOpenOpsReview}
+          onRetryLocal={onRetryOpsReport}
+        />
+      )}
       {threads && threads.length > 0 && onOpenThread
         ? threads.map((t) => <AnchorThreadLine key={t.room} thread={t} align="right" onOpen={onOpenThread} />)
         : null}
@@ -306,7 +333,12 @@ export const AssistantBubble = memo(function AssistantBubble({
   agents,
   onCancelDelegation,
   onPickDecision,
+  localOpsReport,
+  serverUnreachable,
   onJumpToRoomMessage,
+  onOpenOpsReview,
+  onRetryOpsReport,
+  onReportAgainFromCard,
   replyingTo,
   justArrived = false,
 }: AssistantBubbleProps) {
@@ -440,7 +472,9 @@ export const AssistantBubble = memo(function AssistantBubble({
         </Pressable>
       )}
       {hasTrace ? <TraceRow messageId={messageId} summary={trace} workedMs={workedMs} /> : null}
-      {incidentBlock ? <IncidentReportCard block={incidentBlock} onJumpToMessage={onJumpToRoomMessage} /> : null}
+      {incidentBlock ? (
+        <IncidentReportCard block={incidentBlock} onJumpToMessage={onJumpToRoomMessage} onReportAgain={onReportAgainFromCard} />
+      ) : null}
       {blocks && blocks.length > 0
         ? blocks.map((block, idx) =>
             block.kind === "delegation_group" ? (
@@ -454,7 +488,17 @@ export const AssistantBubble = memo(function AssistantBubble({
             ) : null,
           )
         : null}
-      {opsReceipt ? <OpsReportReceiptPill receipt={opsReceipt} align="left" onPress={onJumpToRoomMessage} /> : null}
+      {localOpsReport || opsReceipt ? (
+        <OpsReportReceiptPill
+          receipt={opsReceipt}
+          localEntry={localOpsReport}
+          serverUnreachable={serverUnreachable}
+          align="left"
+          onPress={onJumpToRoomMessage}
+          onOpenReview={onOpenOpsReview}
+          onRetryLocal={onRetryOpsReport}
+        />
+      ) : null}
       {refs && refs.length > 0 && <RefChips refs={refs} taskStatus={taskStatus} />}
       {threads && threads.length > 0 && onOpenThread
         ? threads.map((t) => <AnchorThreadLine key={t.room} thread={t} align="left" onOpen={onOpenThread} />)

@@ -39,7 +39,7 @@ function listSourceFiles(dir: string): string[] {
 describe("Design System Icon (Phosphor migration)", () => {
   it("maps every supported icon name to a valid Phosphor component that renders SVG paths", () => {
     const names = Object.keys(ICON_MAP) as IconName[];
-    expect(names.length).toBe(162);
+    expect(names.length).toBe(163);
 
     for (const name of names) {
       const resolved = resolveIcon(name);

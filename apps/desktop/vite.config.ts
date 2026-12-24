@@ -223,7 +223,12 @@ export default defineConfig({
           ) {
             return "vendor-react";
           }
-          if (/[\\/]src[\\/]features[\\/]chat[\\/](?:ReportToOpsDialog\.tsx|opsTelemetry\.ts)$/.test(id)) {
+          if (
+            /[\\/]src[\\/]features[\\/]chat[\\/](?:ReportToOpsDialog\.tsx|OpsReportReceiptPill\.tsx|opsTelemetry\.ts|opsFormatting\.ts|opsOutboxDrain\.ts)$/.test(
+              id,
+            ) ||
+            /[\\/]packages[\\/]connect[\\/]src[\\/]opsDigest\.ts$/.test(id)
+          ) {
             return "ops-report-dialog";
           }
           return undefined;

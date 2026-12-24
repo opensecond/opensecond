@@ -1,5 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
-import type { ChatMsg, Live, LiveTypingState, PinnedMessage, QueuedMessage } from "@/api/types.ts";
+import type { ChatMsg, IncidentReportBlock, Live, LiveTypingState, PinnedMessage, QueuedMessage } from "@/api/types.ts";
+import { formatOpsTime } from "./opsBlocks.ts";
+import type { DesktopOpsOutboxEntry } from "./opsOutbox.ts";
 import { useToast, Icon, TEAMMATE_CAST } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import { OWN_LIVE_KEY, liveAgentKey } from "@/state/liveStore.ts";
@@ -51,6 +53,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   const { pushToast } = useToast();
 
   const state = useWorkspace((s) => s.state);
+  const spaces = useWorkspace((s) => s.spaces);
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const onboardingVersion = useWorkspace((s) => s.onboardingVersion);
   const client = useWorkspace((s) => s.getClient());
@@ -66,6 +69,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   const handedOffId = useWorkspace((s) => s.liveState.handedOffId[roomId] ?? null);
   const lastOutcome = useWorkspace((s) => s.liveState.lastOutcomeByRoom[roomId] ?? null);
   const failedSends = useWorkspace((s) => s.failedSends[roomId] ?? EMPTY_FAILED);
+  const opsOutboxByMessage = useWorkspace((s) => s.opsOutboxByMessage);
   const hasEarlier = useWorkspace((s) => Boolean(s.roomHasEarlier[roomId]));
   const loadingEarlier = useWorkspace((s) => Boolean(s.loadingEarlier[roomId]));
   const jumpRequest = useWorkspace((s) => s.jumpRequest);
@@ -77,7 +81,21 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
 
   const [dragOver, setDragOver] = useState(false);
   const [branchingMessage, setBranchingMessage] = useState<ChatMsg | null>(null);
-  const [reportingMessage, setReportingMessage] = useState<ChatMsg | null>(null);
+  const [reportingState, setReportingState] = useState<{
+    message: ChatMsg;
+    localEntry?: DesktopOpsOutboxEntry | null;
+    previousReportId?: number | null;
+  } | null>(null);
+  const [reviewAnnouncement, setReviewAnnouncement] = useState("");
+  const announcedReviewsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    for (const entry of Object.values(opsOutboxByMessage)) {
+      if (entry.status === "review" && !announcedReviewsRef.current.has(entry.clientId)) {
+        announcedReviewsRef.current.add(entry.clientId);
+        setReviewAnnouncement(`Review before sending. ${entry.payload.reviewMessage ?? "Check the details before sending."}`);
+      }
+    }
+  }, [opsOutboxByMessage]);
   const [focusCreateRequested, setFocusCreateRequested] = useState(false);
   // The Focus rail's state lives with the room's work strip: the header's Focus chip toggles it, and a docked task
   // tucks it away (a click on the chip then peeks it over the chat).
@@ -329,7 +347,28 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                   }}
                   onBranchAsTask={(msg) => setBranchingMessage(msg)}
                   canReport={Boolean(room?.canReport)}
-                  onReportToOps={setReportingMessage}
+                  opsOutboxByMessage={opsOutboxByMessage}
+                  serverUnreachable={connectionMode === "offline"}
+                  onReportToOps={(msg, opts) =>
+                    setReportingState({
+                      message: msg,
+                      localEntry: opts?.localEntry ?? null,
+                      previousReportId: opts?.previousReportId ?? null,
+                    })
+                  }
+                  onRetryOpsReport={(msgId) => store.getState().retryOpsReport(msgId)}
+                  onReportAgainFromCard={(block: IncidentReportBlock) =>
+                    setReportingState({
+                      message: {
+                        id: block.source.messageId,
+                        mine: block.source.authorKind === "owner",
+                        text: block.source.excerpt,
+                        time: formatOpsTime(block.source.messageAt),
+                        at: block.source.messageAt,
+                      },
+                      previousReportId: block.reportId,
+                    })
+                  }
                   onExplainSimply={(prompt) => {
                     store
                       .getState()
@@ -396,9 +435,20 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
             <TraceDrawer />
 
             <BranchTaskDialog message={branchingMessage} onClose={() => setBranchingMessage(null)} />
-            {reportingMessage && (
+            <div aria-live="polite" className="sr-only">
+              {reviewAnnouncement}
+            </div>
+            {reportingState && (
               <Suspense fallback={null}>
-                <LazyReportToOpsDialog message={reportingMessage} onClose={() => setReportingMessage(null)} />
+                <LazyReportToOpsDialog
+                  message={reportingState.message}
+                  roomId={roomId}
+                  roomName={roomName}
+                  spaceName={spaces.find((s) => s.id === room?.space)?.name}
+                  localEntry={reportingState.localEntry ?? null}
+                  previousReportId={reportingState.previousReportId ?? null}
+                  onClose={() => setReportingState(null)}
+                />
               </Suspense>
             )}
           </div>

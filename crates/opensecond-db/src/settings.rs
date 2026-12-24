@@ -84,6 +84,9 @@ pub const WORKSPACE_ROLE: SettingKey<String> = SettingKey::new("workspaceRole");
 /// Machine id of the current active primary when this node has been demoted to `runner`.
 pub const PRIMARY_MACHINE_ID: SettingKey<String> = SettingKey::new("primaryMachineId");
 
+/// The workspace owner's display name shown on authored messages and incident cards.
+pub const OWNER_NAME: SettingKey<String> = SettingKey::new("ownerName");
+
 /// Serialized settings for external memory sharing over `/mcp/external`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

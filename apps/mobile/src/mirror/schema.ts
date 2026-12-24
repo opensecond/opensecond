@@ -227,7 +227,7 @@ CREATE TABLE IF NOT EXISTS outbox (
   room_id       INTEGER,
   target_id     TEXT,
   payload_json  TEXT NOT NULL,
-  status        TEXT NOT NULL CHECK (status IN ('pending', 'sending', 'failed')),
+  status        TEXT NOT NULL CHECK (status IN ('pending', 'sending', 'failed', 'review')),
   attempts      INTEGER NOT NULL DEFAULT 0,
   next_retry_at TEXT,
   last_error    TEXT,
@@ -237,6 +237,33 @@ CREATE TABLE IF NOT EXISTS outbox (
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_pending
   ON outbox (server_id, status, next_retry_at ASC, created_at ASC);`;
+
+function migrateOutboxReviewStatusIfNeeded(db: SqliteAdapter): void {
+  const row = db.getFirstSync<{ sql: string | null }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'outbox'");
+  if (!row?.sql || row.sql.includes("'review'")) return;
+  db.execSync(`
+CREATE TABLE outbox_v2 (
+  server_id     TEXT NOT NULL,
+  client_id     TEXT NOT NULL,
+  kind          TEXT NOT NULL,
+  room_id       INTEGER,
+  target_id     TEXT,
+  payload_json  TEXT NOT NULL,
+  status        TEXT NOT NULL CHECK (status IN ('pending', 'sending', 'failed', 'review')),
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TEXT,
+  last_error    TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  PRIMARY KEY (server_id, client_id)
+);
+INSERT INTO outbox_v2 (server_id, client_id, kind, room_id, target_id, payload_json, status, attempts, next_retry_at, last_error, created_at, updated_at)
+SELECT server_id, client_id, kind, room_id, target_id, payload_json, status, attempts, next_retry_at, last_error, created_at, updated_at FROM outbox;
+DROP TABLE outbox;
+ALTER TABLE outbox_v2 RENAME TO outbox;
+CREATE INDEX IF NOT EXISTS idx_outbox_pending
+  ON outbox (server_id, status, next_retry_at ASC, created_at ASC);`);
+}
 
 const MEDIA_CACHE_DDL = `
 CREATE TABLE IF NOT EXISTS media_cache (
@@ -325,6 +352,7 @@ export function initializeMirrorSchema(db: SqliteAdapter, options: InitializeSch
       db.execSync(SYNC_META_DDL);
       db.execSync(DRAFTS_DDL);
       db.execSync(OUTBOX_DDL);
+      migrateOutboxReviewStatusIfNeeded(db);
       db.execSync(MEDIA_CACHE_DDL);
       db.runSync(
         `UPDATE sync_meta
@@ -342,6 +370,7 @@ export function initializeMirrorSchema(db: SqliteAdapter, options: InitializeSch
     for (const ddl of ALL_DDL_STATEMENTS) {
       db.execSync(ddl);
     }
+    migrateOutboxReviewStatusIfNeeded(db);
 
     return {
       upgraded: false,

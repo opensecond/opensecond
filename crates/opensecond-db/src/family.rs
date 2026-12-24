@@ -180,4 +180,14 @@ impl FamilyStore {
             .map(|row| (row.token, row.env))
             .collect())
     }
+
+    /// Every room id belonging to a family member.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn all_room_ids(&self) -> Result<std::collections::BTreeSet<RoomId>, DbError> {
+        let rows = family_room::Entity::find().all(&self.conn).await?;
+        Ok(rows.into_iter().map(|r| RoomId::new(r.room_id)).collect())
+    }
 }

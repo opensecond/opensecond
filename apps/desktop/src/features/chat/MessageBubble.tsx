@@ -1,11 +1,12 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
-import type { AnchorThread, ChatFile, ChatMsg, MessageRef } from "@/api/types.ts";
+import type { AnchorThread, ChatFile, ChatMsg, IncidentReportBlock, MessageRef } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
 import {
   AgentMentionChip,
   Badge,
   CastTile,
   ContextMenu,
+  DropdownMenu,
   IconButton,
   Markdown,
   MentionAvatar,
@@ -38,10 +39,11 @@ import { ThreadChip } from "./ThreadChip.tsx";
 import { openOpensecondHref, openThreadInPane } from "./sidebar/openThread.ts";
 import { canQuoteMessage, readDomMessageSelection } from "./quoteSelection.ts";
 import { messageQuotesOf } from "./quoteTargets.ts";
-import { OpsReportReceiptPill } from "./OpsReportReceiptPill.tsx";
-import { getOpsReportReceiptBlock, hasIncidentReportBlock } from "./opsBlocks.ts";
+import { buildOpsMenuDescriptor, getOpsReportReceiptBlock, hasIncidentReportBlock } from "./opsBlocks.ts";
+import type { DesktopOpsOutboxEntry } from "./opsOutbox.ts";
 
 const LazyMessageBlocks = lazy(() => import("./MessageBlocks.tsx").then((m) => ({ default: m.MessageBlocks })));
+const LazyOpsReportReceiptPill = lazy(() => import("./OpsReportReceiptPill.tsx").then((m) => ({ default: m.OpsReportReceiptPill })));
 
 export function isHtmlReportTarget(href: string): boolean {
   const clean = href.split("?")[0]?.split("#")[0]?.toLowerCase() ?? "";
@@ -83,8 +85,16 @@ export interface MessageBubbleProps {
   justArrived?: boolean;
   /** Whether the active room supports reporting messages to `#ops`. */
   canReport?: boolean;
+  /** Device-local offline/review/failed Ops report entry for this message. */
+  localOpsReport?: DesktopOpsOutboxEntry | null;
+  /** True when the server is unreachable (distinct from no internet). */
+  serverUnreachable?: boolean;
   /** Opens the lazy Report to Ops confirmation sheet for this message. */
-  onReportToOps?: (message: ChatMsg) => void;
+  onReportToOps?: (message: ChatMsg, opts?: { localEntry?: DesktopOpsOutboxEntry | null; previousReportId?: number | null }) => void;
+  /** Retries a failed device-local Ops report. */
+  onRetryOpsReport?: (messageId: number) => void;
+  /** Opens the Report to Ops dialog from a resolved incident card. */
+  onReportAgainFromCard?: (block: IncidentReportBlock) => void;
 }
 
 /** A chat turn: the assistant's 14/22 prose under a quiet mark · name · time header (with its "Worked for" recap inline), an r18 bubble for the user. */
@@ -113,7 +123,11 @@ export function MessageBubble({
   isDirectDm = false,
   justArrived = false,
   canReport = false,
+  localOpsReport = null,
+  serverUnreachable = false,
   onReportToOps,
+  onRetryOpsReport,
+  onReportAgainFromCard,
 }: MessageBubbleProps) {
   const store = useWorkspaceStoreApi();
   const issues = useWorkspace((s) => s.state?.issues);
@@ -347,11 +361,28 @@ export function MessageBubble({
       });
     }
     if (canReportMessage) {
+      const desc = buildOpsMenuDescriptor(opsReceipt, localOpsReport);
       entries.push({
         id: "report-ops",
-        label: "Report to Ops",
-        icon: <Icon name="alert-circle" className="h-3.5 w-3.5" />,
-        onSelect: () => onReportToOps?.(message),
+        label: desc.label,
+        subtitle: desc.subtitle,
+        disabled: desc.disabled,
+        icon: <Icon name="bug" className="h-3.5 w-3.5" />,
+        onSelect: () => {
+          if ((desc.kind === "open" || desc.kind === "investigating") && opsReceipt) {
+            store
+              .getState()
+              .jumpToMessage(opsReceipt.targetRoomId, opsReceipt.reportMessageId)
+              .then((found) => {
+                if (!found) pushToast({ title: "The message was deleted", tone: "info" });
+              })
+              .catch(() => undefined);
+          } else if (desc.kind === "report_again" && opsReceipt) {
+            onReportToOps?.(message, { previousReportId: opsReceipt.reportId });
+          } else {
+            onReportToOps?.(message, { localEntry: localOpsReport });
+          }
+        },
       });
     }
     entries.push(
@@ -466,9 +497,22 @@ export function MessageBubble({
   const isIncidentCard = hasIncidentReportBlock(message.blocks);
   const opsReceipt = getOpsReportReceiptBlock(message.blocks);
   const canReportMessage = Boolean(canReport && onReportToOps && !message.event && message.id > 0 && !isIncidentCard);
+  const opsReceiptPill =
+    localOpsReport || opsReceipt ? (
+      <Suspense fallback={null}>
+        <LazyOpsReportReceiptPill
+          receipt={opsReceipt}
+          localEntry={localOpsReport}
+          serverUnreachable={serverUnreachable}
+          align={message.mine ? "end" : "start"}
+          onOpenReview={() => onReportToOps?.(message, { localEntry: localOpsReport })}
+          onRetryLocal={() => onRetryOpsReport?.(message.id)}
+        />
+      </Suspense>
+    ) : null;
 
-  // Quiet actions (time, copy, quote, report): persisted turns only, revealed on hover or focus. Pin and
-  // branch live in the context menu.
+  // Quiet actions (time, copy, quote, more menu): persisted turns only, revealed on hover or focus. Pin,
+  // branch, and Report to Ops live in the menu.
   const quietActions = (
     <div
       data-testid={`message-footer-${message.id}`}
@@ -491,17 +535,24 @@ export function MessageBubble({
         icon={<Icon name="quote" className="h-4 w-4" />}
         onClick={replyWhole}
       />
-      {canReportMessage && (
-        <IconButton
-          size="sm"
-          variant="ghost"
-          data-testid={`report-ops-btn-${message.id}`}
-          aria-label="Report to Ops"
-          tooltip="Report to Ops"
-          icon={<Icon name="alert-circle" className="h-4 w-4" />}
-          onClick={() => onReportToOps?.(message)}
-        />
-      )}
+      <DropdownMenu
+        align={message.mine ? "end" : "start"}
+        items={buildMenuItems()}
+        aria-label="Message actions"
+        trigger={({ toggle, "aria-expanded": expanded, "aria-haspopup": haspopup }) => (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            data-testid={`message-more-btn-${message.id}`}
+            aria-label="More actions"
+            tooltip="More"
+            aria-expanded={expanded}
+            aria-haspopup={haspopup}
+            icon={<Icon name="more-horizontal" className="h-4 w-4" />}
+            onClick={toggle}
+          />
+        )}
+      />
     </div>
   );
 
@@ -524,6 +575,7 @@ export function MessageBubble({
                   blocks={message.blocks}
                   roomId={roomId ?? 1}
                   messageText={message.text}
+                  onReportAgain={onReportAgainFromCard}
                   onNavigate={onNavigate}
                   onOpenExternal={onOpenExternal}
                 />
@@ -555,7 +607,7 @@ export function MessageBubble({
               {sharedThreads}
             </div>
           )}
-          {opsReceipt && <OpsReportReceiptPill receipt={opsReceipt} align="end" />}
+          {opsReceiptPill}
           {statusBadges}
 
           {quietActions}
@@ -670,6 +722,7 @@ export function MessageBubble({
                   blocks={message.blocks}
                   roomId={roomId ?? 1}
                   messageText={message.text}
+                  onReportAgain={onReportAgainFromCard}
                   onNavigate={onNavigate}
                   onOpenExternal={onOpenExternal}
                 />
@@ -678,7 +731,7 @@ export function MessageBubble({
             {onQuickReply && message.suggestedReplies?.length ? (
               <QuickReplies replies={message.suggestedReplies} onPick={onQuickReply} />
             ) : null}
-            {opsReceipt && <OpsReportReceiptPill receipt={opsReceipt} align="start" />}
+            {opsReceiptPill}
           </div>
 
           <div className="-ml-1.5 contents">{quietActions}</div>

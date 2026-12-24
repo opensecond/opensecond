@@ -10,13 +10,13 @@ const MAIN_BUNDLE = path.join(DIST_DIR, "main", "index.cjs");
 const PRELOAD_BUNDLE = path.join(DIST_DIR, "preload", "index.cjs");
 
 const BUDGETS = {
-  entryJsRawBytes: 768_000,
+  entryJsRawBytes: 772_000,
   entryJsGzipBytes: 230_000,
   entryCssRawBytes: 120_000,
   entryCssGzipBytes: 20_500,
-  // W3–W8 pages, lazy Cloud VM Live Screen viewer chunk, composer image preview lightbox, calm waiting/Thinking sheet motion, inline decision cards, Hair Bot thinking animation, and lazy Report to Ops dialog/cards.
-  totalRendererRawBytes: 3_738_000,
-  totalRendererGzipBytes: 1_348_000,
+  // W3–W8 pages, lazy Cloud VM Live Screen viewer chunk, composer image preview lightbox, calm waiting/Thinking sheet motion, inline decision cards, Hair Bot thinking animation, and lazy Report to Ops v2 dialog, cards, shared digest, and offline outbox/review.
+  totalRendererRawBytes: 3_768_000,
+  totalRendererGzipBytes: 1_358_000,
   mainRawBytes: 140_000,
   preloadRawBytes: 16_000,
 };

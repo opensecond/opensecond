@@ -17,6 +17,7 @@ import type {
   ChatMsg,
   DecisionCardBlock,
   DelegationGroupBlock,
+  IncidentReportBlock,
   Live,
   LiveActivityGroup,
   LiveStep,
@@ -26,6 +27,7 @@ import type {
   TaskStatus,
   ThinkingStep,
 } from "@/api";
+import type { LocalOpsReportEntry } from "@/sync/outbox";
 import { inBackground } from "@/log";
 import { OWN_LIVE_KEY, liveAgentKey, type TurnOutcome } from "@/state/live";
 import type { Pending } from "@/state/talk";
@@ -54,7 +56,7 @@ import { canQuoteMessage } from "./quoteSelection";
 import { DelegationGroupCard } from "./DelegationGroupCard";
 import { replyingTo } from "./mentions";
 import { resolveMobileMessageAuthor } from "./messageAttribution";
-import { hasIncidentReportBlock } from "./opsBlocks";
+import { buildOpsMenuDescriptor, getOpsReportReceiptBlock, hasIncidentReportBlock } from "./opsBlocks";
 import { buildRows, type Row } from "./rows";
 import { canSwipeReplyMessage } from "./swipeReply";
 import { SwipeReplyRow } from "./SwipeReplyRow";
@@ -190,8 +192,13 @@ export interface MessageListProps {
   onRetryOutcome?: () => void;
   onDismissOutcome?: () => void;
   canReport?: boolean;
-  onReportToOps?: (m: ChatMsg) => void;
+  opsReportsByMessage?: Readonly<Record<number, LocalOpsReportEntry | undefined>>;
+  serverUnreachable?: boolean;
+  onReportToOps?: (m: ChatMsg, opts?: { localEntry?: LocalOpsReportEntry | null; previousReportId?: number | null }) => void;
+  onRetryOpsReport?: (clientId: string) => void;
+  onReportAgainFromCard?: (block: IncidentReportBlock) => void;
   onJumpToRoomMessage?: (roomId: number, messageId: number) => void;
+  onJumpNotFound?: (messageId: number) => void;
 }
 
 /**
@@ -247,6 +254,7 @@ export function MessageList(props: MessageListProps) {
   const [menu, setMenu] = useState<ChatMsg | null>(null);
   const [highlightedId, setHighlightedId] = useState<number | null>(null);
   const [pendingJump, setPendingJump] = useState<{ id: number; attempts: number } | null>(null);
+  const [missingJump, setMissingJump] = useState<{ id: number; seq: number } | null>(null);
   const [scrollRequest, setScrollRequest] = useState<{ id: number; index: number; seq: number } | null>(null);
   const [handledJumpSeq, setHandledJumpSeq] = useState<number | null>(null);
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -568,6 +576,7 @@ export function MessageList(props: MessageListProps) {
         return;
       }
       if (hasEarlier) setPendingJump({ id, attempts: 0 });
+      else setMissingJump((cur) => ({ id, seq: (cur?.seq ?? 0) + 1 }));
     },
     [jumpIndexOf, hasEarlier],
   );
@@ -583,7 +592,9 @@ export function MessageList(props: MessageListProps) {
       setHighlightedId(foundId);
       setScrollRequest((cur) => ({ id: foundId, index: foundIndex, seq: (cur?.seq ?? 0) + 1 }));
     } else if (!hasEarlier || pendingJump.attempts >= 10) {
+      const missedId = pendingJump.id;
       setPendingJump(null);
+      setMissingJump((cur) => ({ id: missedId, seq: (cur?.seq ?? 0) + 1 }));
     }
   }
 
@@ -638,9 +649,19 @@ export function MessageList(props: MessageListProps) {
     onRetryOutcome: propsOnRetryOutcome,
     onDismissOutcome: propsOnDismissOutcome,
     canReport: propsCanReport,
+    opsReportsByMessage: propsOpsReportsByMessage,
+    serverUnreachable: propsServerUnreachable,
     onReportToOps: propsOnReportToOps,
+    onRetryOpsReport: propsOnRetryOpsReport,
+    onReportAgainFromCard: propsOnReportAgainFromCard,
     onJumpToRoomMessage: propsOnJumpToRoomMessage,
+    onJumpNotFound: propsOnJumpNotFound,
   } = props;
+
+  useEffect(() => {
+    if (!missingJump) return;
+    propsOnJumpNotFound?.(missingJump.id);
+  }, [missingJump, propsOnJumpNotFound]);
 
   const renderItem = useCallback(
     ({ item }: { item: MessageListItem }) => {
@@ -701,6 +722,11 @@ export function MessageList(props: MessageListProps) {
               onReply={propsOnReply}
               onQuickReply={propsOnQuickReply}
               onJumpToRoomMessage={propsOnJumpToRoomMessage}
+              localOpsReport={propsOpsReportsByMessage?.[m.id] ?? null}
+              serverUnreachable={propsServerUnreachable}
+              onOpenOpsReport={propsOnReportToOps}
+              onRetryOpsReport={propsOnRetryOpsReport}
+              onReportAgainFromCard={propsOnReportAgainFromCard}
               taskStatus={taskStatus}
             />
           );
@@ -744,6 +770,11 @@ export function MessageList(props: MessageListProps) {
       handleOpenMenu,
       propsOnReply,
       propsOnJumpToRoomMessage,
+      propsOpsReportsByMessage,
+      propsServerUnreachable,
+      propsOnReportToOps,
+      propsOnRetryOpsReport,
+      propsOnReportAgainFromCard,
       taskStatus,
     ],
   );
@@ -796,14 +827,45 @@ export function MessageList(props: MessageListProps) {
           ? []
           : [{ label: "Explain simply", icon: "chatbubble-ellipses-outline" as const, onPress: () => props.onExplain(menu) }]),
         ...(propsCanReport && propsOnReportToOps && !menu.event && menu.id > 0 && !hasIncidentReportBlock(menu.blocks)
-          ? [{ label: "Report to Ops", icon: "flag" as const, onPress: () => propsOnReportToOps(menu) }]
+          ? (() => {
+              const receipt = getOpsReportReceiptBlock(menu.blocks);
+              const localEntry = propsOpsReportsByMessage?.[menu.id] ?? null;
+              const desc = buildOpsMenuDescriptor(receipt, localEntry);
+              return [
+                {
+                  label: desc.label,
+                  subtitle: desc.subtitle,
+                  icon: desc.icon,
+                  disabled: desc.disabled,
+                  onPress: () => {
+                    if ((desc.kind === "open" || desc.kind === "investigating") && receipt && propsOnJumpToRoomMessage) {
+                      propsOnJumpToRoomMessage(receipt.targetRoomId, receipt.reportMessageId);
+                    } else if (desc.kind === "report_again" && receipt) {
+                      propsOnReportToOps(menu, { previousReportId: receipt.reportId });
+                    } else {
+                      propsOnReportToOps(menu, { localEntry });
+                    }
+                  },
+                },
+              ];
+            })()
           : []),
       ]
     : [];
 
   const listExtra = useMemo(
-    () => ({ pinnedIds, highlightedId, quickId, liveSplit, handedOffId, screenFocused, away }),
-    [pinnedIds, highlightedId, quickId, liveSplit, handedOffId, screenFocused, away],
+    () => ({
+      pinnedIds,
+      highlightedId,
+      quickId,
+      liveSplit,
+      handedOffId,
+      screenFocused,
+      away,
+      propsOpsReportsByMessage,
+      propsServerUnreachable,
+    }),
+    [pinnedIds, highlightedId, quickId, liveSplit, handedOffId, screenFocused, away, propsOpsReportsByMessage, propsServerUnreachable],
   );
   const minIndexForVisible = visibleContentAnchor(holdingPosition, ephemeralHeadCount, opening ? 0 : items.length).minIndexForVisible;
   const nativeMaintainVisibleContentPosition = useMemo(() => ({ minIndexForVisible }), [minIndexForVisible]);
@@ -964,6 +1026,11 @@ const MessageRow = memo(function MessageRow({
   onReply,
   onQuickReply,
   onJumpToRoomMessage,
+  localOpsReport,
+  serverUnreachable,
+  onOpenOpsReport,
+  onRetryOpsReport,
+  onReportAgainFromCard,
   taskStatus,
 }: {
   msg: ChatMsg;
@@ -995,10 +1062,22 @@ const MessageRow = memo(function MessageRow({
   onReply: (m: ChatMsg) => void;
   onQuickReply?: (text: string) => void;
   onJumpToRoomMessage?: (roomId: number, messageId: number) => void;
+  localOpsReport?: LocalOpsReportEntry | null;
+  serverUnreachable?: boolean;
+  onOpenOpsReport?: (m: ChatMsg, opts?: { localEntry?: LocalOpsReportEntry | null; previousReportId?: number | null }) => void;
+  onRetryOpsReport?: (clientId: string) => void;
+  onReportAgainFromCard?: (block: IncidentReportBlock) => void;
   taskStatus: (id: number) => TaskStatus | undefined;
 }) {
   const handleMenu = useCallback(() => onOpenMenu(msg), [onOpenMenu, msg]);
   const handleReply = useCallback(() => onReply(msg), [onReply, msg]);
+  const handleOpenOpsReview = useCallback(
+    () => onOpenOpsReport?.(msg, { localEntry: localOpsReport ?? null }),
+    [onOpenOpsReport, msg, localOpsReport],
+  );
+  const handleRetryOps = useCallback(() => {
+    if (localOpsReport) onRetryOpsReport?.(localOpsReport.clientId);
+  }, [onRetryOpsReport, localOpsReport]);
   const resolvedAuthor = useMemo(
     () =>
       msg.mine
@@ -1036,7 +1115,12 @@ const MessageRow = memo(function MessageRow({
       mentions={mentions}
       onMentionPress={onMentionPress}
       blocks={msg.blocks}
+      localOpsReport={localOpsReport}
+      serverUnreachable={serverUnreachable}
       onJumpToRoomMessage={onJumpToRoomMessage}
+      onOpenOpsReview={handleOpenOpsReview}
+      onRetryOpsReport={handleRetryOps}
+      onReportAgainFromCard={onReportAgainFromCard}
     />
   ) : (
     <AssistantBubble
@@ -1070,7 +1154,12 @@ const MessageRow = memo(function MessageRow({
       highlighted={highlighted}
       mentions={mentions}
       onMentionPress={onMentionPress}
+      localOpsReport={localOpsReport}
+      serverUnreachable={serverUnreachable}
       onJumpToRoomMessage={onJumpToRoomMessage}
+      onOpenOpsReview={handleOpenOpsReview}
+      onRetryOpsReport={handleRetryOps}
+      onReportAgainFromCard={onReportAgainFromCard}
     />
   );
   const baseEnter = isEntering ? makeUpwardSettle(msg.mine ? MOTION.base : MOTION.settle, reduced) : undefined;

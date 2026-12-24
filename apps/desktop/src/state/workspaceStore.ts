@@ -126,6 +126,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
       attachments: {},
       failedSends: {},
       sendingRooms: {},
+      opsOutboxByMessage: {},
       jumpRequest: null,
 
       reportPane: initialReportPane,

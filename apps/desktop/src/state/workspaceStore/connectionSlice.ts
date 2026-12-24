@@ -3,6 +3,7 @@ import { ApiError } from "@/api/client.ts";
 import { FailoverController, isTransportFailure, NO_INTERNET_ERROR } from "@/api/failover.ts";
 import { SessionKeeper } from "@/api/sessionKeeper.ts";
 import { clearHeicPreviewCache } from "@/features/fileViewer/heicClient.ts";
+import { clearDesktopOpsOutbox, loadDesktopOpsOutbox } from "@/features/chat/opsOutbox.ts";
 import { clearRoomIconCaches } from "@/features/notifications/roomIconRenderer.ts";
 import { applyScopeView } from "@/features/shell/channels.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
@@ -83,6 +84,7 @@ export function createConnectionSlice(
       const normalizedNext = primaryUrl.trim().replace(/\/+$/, "");
       if (prevPrimary && prevPrimary.trim().replace(/\/+$/, "") !== normalizedNext) {
         clearServerOfflineCache(prevPrimary).catch(() => undefined);
+        clearDesktopOpsOutbox(prevPrimary);
         clearHeicPreviewCache();
         clearRoomIconCaches();
       }
@@ -117,9 +119,11 @@ export function createConnectionSlice(
               rt.netCleanup?.();
               rt.netCleanup = null;
               rt.failoverCtrl?.stop();
+              clearDesktopOpsOutbox(sessionUrl);
               set({
                 connectionMode: "signed_out",
                 sseConnected: false,
+                opsOutboxByMessage: {},
                 lastError: "This device was signed out of the hut. Pair it again to reconnect.",
               });
               // The server refused the refresh token: a saved copy would only be refused again.
@@ -158,6 +162,11 @@ export function createConnectionSlice(
                     ? "fallback"
                     : "live",
           });
+          if (snapshot.health === "healthy" || snapshot.health === "degraded") {
+            get()
+              .drainOpsOutbox()
+              .catch(() => undefined);
+          }
           if (changedClient) {
             const room = get().activeRoom;
             sync.startRoomStream(active, room);
@@ -183,6 +192,9 @@ export function createConnectionSlice(
             sync.startRoomStream(rt.client, activeRoom);
             get()
               .refreshRoomState(activeRoom)
+              .catch(() => undefined);
+            get()
+              .drainOpsOutbox()
               .catch(() => undefined);
           }
         };
@@ -216,6 +228,7 @@ export function createConnectionSlice(
         roomNotificationsLoading: {},
         attachments: {},
         failedSends: {},
+        opsOutboxByMessage: loadDesktopOpsOutbox(ctrl.getPrimaryClient().getBaseUrl()),
         replyTargets: {},
         liveTurn: null,
         taskLiveById: {},
@@ -315,6 +328,7 @@ export function createConnectionSlice(
       const prevPrimary = get().primaryUrl;
       if (prevPrimary) {
         clearServerOfflineCache(prevPrimary).catch(() => undefined);
+        clearDesktopOpsOutbox(prevPrimary);
       }
       clearHeicPreviewCache();
       clearRoomIconCaches();
@@ -324,6 +338,7 @@ export function createConnectionSlice(
       rt.failoverCtrl?.stop();
       rt.failoverCtrl = null;
       rt.client = null;
+      set({ opsOutboxByMessage: {} });
       get().enablePreviewDemo(null);
     },
 

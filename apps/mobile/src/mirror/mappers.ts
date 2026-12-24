@@ -173,7 +173,7 @@ export interface MirrorDraftRecord {
   updatedAt: string;
 }
 
-export type OutboxStatus = "pending" | "sending" | "failed";
+export type OutboxStatus = "pending" | "sending" | "failed" | "review";
 
 export interface MirrorOutboxRecord {
   serverId: string;

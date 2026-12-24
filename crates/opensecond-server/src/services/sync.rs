@@ -1130,6 +1130,7 @@ impl SyncService {
         let active_agents = app.live().active_agent_ids();
 
         let has_ops_target = crate::plugins::ops_host::has_ops_target_room(&self.db).await;
+        let family_rooms = self.db.family().all_room_ids().await.unwrap_or_default();
         let rooms: Vec<RoomRow> = visible_rooms
             .iter()
             .map(|r| {
@@ -1137,6 +1138,8 @@ impl SyncService {
                     .get(&r.id)
                     .and_then(|v| v.last())
                     .filter(|m| scope.allows_message(r.id, m.id, m.created_at));
+                let is_family = family_rooms.contains(&r.id)
+                    || r.parent.is_some_and(|p| family_rooms.contains(&p));
                 build_room_row(
                     r,
                     &snapshot,
@@ -1144,6 +1147,7 @@ impl SyncService {
                     notif_map.get(&r.id),
                     stars.contains(&r.id),
                     has_ops_target,
+                    is_family,
                 )
             })
             .collect();
@@ -1496,6 +1500,7 @@ impl SyncService {
         let rooms_by_id: BTreeMap<RoomId, Room> =
             rooms_list.into_iter().map(|r| (r.id, r)).collect();
         let has_ops_target = crate::plugins::ops_host::has_ops_target_room(&self.db).await;
+        let family_rooms = self.db.family().all_room_ids().await.unwrap_or_default();
         let mut rooms = Vec::new();
         for rid in room_ids {
             match rooms_by_id.get(&rid) {
@@ -1504,6 +1509,8 @@ impl SyncService {
                         .get(&rid)
                         .and_then(|v| v.last())
                         .filter(|m| scope.allows_message(r.id, m.id, m.created_at));
+                    let is_family = family_rooms.contains(&r.id)
+                        || r.parent.is_some_and(|p| family_rooms.contains(&p));
                     rooms.push(build_room_row(
                         r,
                         &snapshot,
@@ -1511,6 +1518,7 @@ impl SyncService {
                         notif_map.get(&rid),
                         stars.contains(&rid),
                         has_ops_target,
+                        is_family,
                     ));
                 }
                 None => tombstones.push(SyncTombstone {
@@ -1745,6 +1753,9 @@ impl SyncService {
             .into_iter()
             .any(|(id, _)| id == room_id);
         let has_ops_target = crate::plugins::ops_host::has_ops_target_room(&self.db).await;
+        let family_rooms = self.db.family().all_room_ids().await.unwrap_or_default();
+        let is_family = family_rooms.contains(&room.id)
+            || room.parent.is_some_and(|p| family_rooms.contains(&p));
         Ok(Some((
             build_room_row(
                 &room,
@@ -1753,6 +1764,7 @@ impl SyncService {
                 notif.as_ref(),
                 starred,
                 has_ops_target,
+                is_family,
             ),
             space_id,
         )))
@@ -2047,6 +2059,7 @@ fn build_room_row(
     notifs: Option<&opensecond_core::room_notifications::RoomNotificationPrefs>,
     starred: bool,
     has_ops_target: bool,
+    is_family: bool,
 ) -> RoomRow {
     let archived = room.is_archived() && !room.is_main();
     let meta = snapshot.metas.get(&room.id);
@@ -2120,7 +2133,7 @@ fn build_room_row(
             .lead_agent_id
             .as_ref()
             .map(|id| ConfiguredAgentId::new(id.as_str())),
-        can_report: has_ops_target && !archived,
+        can_report: has_ops_target && !archived && !is_family,
     }
 }
 

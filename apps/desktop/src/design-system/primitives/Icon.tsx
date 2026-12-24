@@ -26,6 +26,7 @@ import { BellIcon } from "@phosphor-icons/react/dist/csr/Bell";
 import { BellRingingIcon } from "@phosphor-icons/react/dist/csr/BellRinging";
 import { BellSlashIcon } from "@phosphor-icons/react/dist/csr/BellSlash";
 import { BookmarkSimpleIcon } from "@phosphor-icons/react/dist/csr/BookmarkSimple";
+import { BugIcon } from "@phosphor-icons/react/dist/csr/Bug";
 import { CalendarBlankIcon } from "@phosphor-icons/react/dist/csr/CalendarBlank";
 import { CalendarCheckIcon } from "@phosphor-icons/react/dist/csr/CalendarCheck";
 import { CalendarXIcon } from "@phosphor-icons/react/dist/csr/CalendarX";
@@ -188,6 +189,7 @@ export const ICON_MAP = {
   "bell-ring": { component: BellRingingIcon },
   bookmark: { component: BookmarkSimpleIcon },
   bot: { component: RobotIcon },
+  bug: { component: BugIcon },
   calendar: { component: CalendarBlankIcon },
   "calendar-clock": { component: CalendarCheckIcon },
   "calendar-off": { component: CalendarXIcon },

@@ -11,7 +11,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { Alert, Linking, Pressable, StyleSheet, View, type LayoutChangeEvent, type TextInput } from "react-native";
+import { AccessibilityInfo, Alert, Linking, Pressable, StyleSheet, View, type LayoutChangeEvent, type TextInput } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -21,10 +21,12 @@ import {
   type ChatMsg,
   type DecisionCardBlock,
   type DelegationGroupBlock,
+  type IncidentReportBlock,
   type Live,
   type LiveTypingState,
   type TaskArtifact,
 } from "@/api";
+import type { LocalOpsReportEntry } from "@/sync/outbox";
 import { agentsByRoom, agentWaitingOnYou, visible } from "@/features/approvals/model";
 import { handoffLine } from "@/features/browser/browser";
 import { useBrowserDevice } from "@/features/browser/browserDevice";
@@ -93,6 +95,7 @@ import {
   useThreadDelegations,
 } from "@/state/queries";
 import { queryKeys } from "@/state/query";
+import { useSpaces } from "@/state/spaces";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { delivered } from "@/state/talk";
 import { useTheme } from "@/theme";
@@ -144,6 +147,7 @@ import { PinnedMessagesBar } from "./PinnedMessagesBar";
 import { PinnedMessagesSheet } from "./PinnedMessagesSheet";
 import { QueuedTray } from "./QueuedTray";
 import { QuoteSelectionSheet } from "./QuoteSelectionSheet";
+import { formatOpsTime } from "./opsBlocks";
 import { ReportToOpsSheet } from "./ReportToOpsSheet";
 import { quoteExcerptOf, quoteOf } from "./rows";
 import { listedThreads, threadsTone } from "./roomThreads";
@@ -215,6 +219,23 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const busySendMode = data?.busySendMode ?? "queue";
   const outboxPending = useMirror((s) => s.pendingByRoom[room]);
   const outboxPendingClientId = useMirror((s) => s.pendingClientIdByRoom[room]);
+  const opsReportsByMessage = useMirror((s) => s.opsReportsByMessage);
+  const announcedOpsReviewsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!opsReportsByMessage) return;
+    for (const entry of Object.values(opsReportsByMessage)) {
+      if (entry?.status === "review" && !announcedOpsReviewsRef.current.has(entry.clientId)) {
+        announcedOpsReviewsRef.current.add(entry.clientId);
+        try {
+          AccessibilityInfo?.announceForAccessibility?.(
+            `Review before sending. ${entry.payload.reviewMessage ?? "Check the details before sending."}`,
+          );
+        } catch {
+          // Ignore outside native runtime.
+        }
+      }
+    }
+  }, [opsReportsByMessage]);
   const talkPending = useTalk((s) => s.pending[room]);
   const pending = outboxPending ?? talkPending;
   const sent = outboxPending !== undefined ? false : talkPending !== undefined && chat !== undefined && delivered(talkPending, chat);
@@ -222,6 +243,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   useSeen(room, here && data?.unread === true, latest);
 
   const current = data?.rooms?.find((r) => r.id === room);
+  const spaces = useSpaces(!emberLiteActive);
   useRoomOpenRefresh(room, focused, current, chat);
   const revealNewestSeq = useRoomSync((s) => s.revealNewestSeq[room] ?? 0);
   const inlineGroupIds = useMemo(() => {
@@ -336,7 +358,11 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const [nodeDetailsOpen, setNodeDetailsOpen] = useState(false);
   const [branchMsg, setBranchMsg] = useState<ChatMsg | null>(null);
   const [quoteMsg, setQuoteMsg] = useState<ChatMsg | null>(null);
-  const [reportingMsg, setReportingMsg] = useState<ChatMsg | null>(null);
+  const [reportingState, setReportingState] = useState<{
+    message: ChatMsg;
+    localEntry?: LocalOpsReportEntry | null;
+    previousReportId?: number | null;
+  } | null>(null);
   const composerInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const openRuntime = useCallback(() => setRuntimeOpen(true), []);
   const openTarget = useCallback(() => setPickingTarget(true), []);
@@ -368,6 +394,41 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     },
     [openRoom, room],
   );
+  const handleOpenOpsReport = useCallback(
+    (m: ChatMsg, opts?: { localEntry?: LocalOpsReportEntry | null; previousReportId?: number | null }) => {
+      setReportingState({
+        message: m,
+        localEntry: opts?.localEntry ?? null,
+        previousReportId: opts?.previousReportId ?? null,
+      });
+    },
+    [],
+  );
+  const handleRetryOpsReport = useCallback((clientId: string) => {
+    syncEngine?.retryOpsReport?.(clientId);
+  }, []);
+  const handleReportAgainFromCard = useCallback((block: IncidentReportBlock) => {
+    setReportingState({
+      message: {
+        id: block.source.messageId,
+        mine: block.source.authorKind === "owner",
+        text: block.source.excerpt,
+        time: formatOpsTime(block.source.messageAt),
+        at: block.source.messageAt,
+      },
+      previousReportId: block.reportId,
+    });
+  }, []);
+  const handleAlreadyReported = useCallback(
+    (targetRoomId: number, reportMessageId: number) => {
+      handleJumpToRoomMessage(targetRoomId, reportMessageId);
+      Alert.alert("Already reported", "Opened the existing report.");
+    },
+    [handleJumpToRoomMessage],
+  );
+  const handleJumpNotFound = useCallback(() => {
+    Alert.alert("The message was deleted");
+  }, []);
   const pushThreadRoom = useCallback(
     (targetRoom: number) => {
       if (targetRoom === room) return;
@@ -1061,9 +1122,14 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             onRetryOutcome={handleRetryOutcome}
             onCancelDelegation={handleCancelDelegation}
             onPickDecision={handlePickDecision}
-            canReport={Boolean(current?.canReport)}
-            onReportToOps={setReportingMsg}
+            canReport={Boolean(thread ? (threadDetail?.canReport ?? current?.canReport) : current?.canReport)}
+            opsReportsByMessage={opsReportsByMessage}
+            serverUnreachable={serverAsleep}
+            onReportToOps={handleOpenOpsReport}
+            onRetryOpsReport={handleRetryOpsReport}
+            onReportAgainFromCard={handleReportAgainFromCard}
             onJumpToRoomMessage={handleJumpToRoomMessage}
+            onJumpNotFound={handleJumpNotFound}
           />
         )}
         {/* The floating top bar and its veil over the list (it stacks at 30); the bars pinned under it (a computer
@@ -1337,12 +1403,18 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
         />
         <BranchSheet message={branchMsg} onClose={() => setBranchMsg(null)} onBranched={pushThreadRoom} />
         <ReportToOpsSheet
-          message={reportingMsg}
+          message={reportingState?.message ?? null}
+          roomId={room}
+          roomName={current?.name ?? name}
+          spaceName={spaces.data?.spaces?.find((s) => s.id === current?.space)?.name}
+          localEntry={reportingState?.localEntry ?? null}
+          previousReportId={reportingState?.previousReportId ?? null}
           noInternet={noInternet}
           serverUnreachable={serverAsleep}
           onFallback={onFallback}
-          onClose={() => setReportingMsg(null)}
+          onClose={() => setReportingState(null)}
           onJumpToRoomMessage={handleJumpToRoomMessage}
+          onAlreadyReported={handleAlreadyReported}
         />
         <QuoteSelectionSheet
           message={quoteMsg}

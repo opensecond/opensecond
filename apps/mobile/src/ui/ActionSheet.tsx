@@ -8,8 +8,10 @@ import { Text } from "./Text";
 
 export interface SheetAction {
   label: string;
+  subtitle?: string;
   icon?: IconName;
   destructive?: boolean;
+  disabled?: boolean;
   onPress: () => void;
 }
 
@@ -64,20 +66,36 @@ export function ActionSheet({ visible, title, actions, onClose }: ActionSheetPro
         {actions.map((action) => (
           <Pressable
             key={action.label}
+            disabled={action.disabled}
             onPress={() => {
+              if (action.disabled) return;
               onClose();
               choice.choose(action.onPress);
             }}
             accessibilityRole="button"
+            accessibilityState={action.disabled ? { disabled: true } : undefined}
             style={({ pressed }) => [
               styles.row,
-              { gap: spacing.md, paddingHorizontal: spacing.lg, backgroundColor: pressed ? colors.surfaceRaised : "transparent" },
+              action.subtitle ? styles.rowTwoLine : null,
+              {
+                gap: spacing.md,
+                paddingHorizontal: spacing.lg,
+                backgroundColor: pressed && !action.disabled ? colors.surfaceRaised : "transparent",
+                opacity: action.disabled ? 0.5 : 1,
+              },
             ]}
           >
             {action.icon && <Icon name={action.icon} size={20} color={action.destructive ? colors.danger : colors.textSecondary} />}
-            <Text tone={action.destructive ? "danger" : "primary"} numberOfLines={2} style={styles.label}>
-              {action.label}
-            </Text>
+            <View style={styles.label}>
+              <Text tone={action.destructive ? "danger" : "primary"} numberOfLines={2}>
+                {action.label}
+              </Text>
+              {action.subtitle ? (
+                <Text variant="caption" tone="secondary" numberOfLines={1}>
+                  {action.subtitle}
+                </Text>
+              ) : null}
+            </View>
           </Pressable>
         ))}
       </View>
@@ -89,4 +107,5 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)" },
   label: { flexShrink: 1 },
   row: { minHeight: minTap + 4, flexDirection: "row", alignItems: "center" },
+  rowTwoLine: { minHeight: 60, paddingVertical: 8 },
 });

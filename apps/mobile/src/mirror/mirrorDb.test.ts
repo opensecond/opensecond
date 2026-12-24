@@ -290,4 +290,48 @@ describe("mirrorDb (real node:sqlite)", () => {
     expect(cleaned).toEqual({ name: "Agent", nested: { safe: "ok" } });
     expect(safeMirrorJson({ refreshToken: "nope", title: "yes" })).toBe('{"title":"yes"}');
   });
+
+  it("supports outbox review status and migrates legacy outbox CHECK constraint preserving rows", () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    // Simulate legacy schema created before 'review' status was added.
+    adapter.execSync(`
+      CREATE TABLE outbox (
+        server_id     TEXT NOT NULL,
+        client_id     TEXT NOT NULL,
+        kind          TEXT NOT NULL,
+        room_id       INTEGER,
+        target_id     TEXT,
+        payload_json  TEXT NOT NULL,
+        status        TEXT NOT NULL CHECK (status IN ('pending', 'sending', 'failed')),
+        attempts      INTEGER NOT NULL DEFAULT 0,
+        next_retry_at TEXT,
+        last_error    TEXT,
+        created_at    TEXT NOT NULL,
+        updated_at    TEXT NOT NULL,
+        PRIMARY KEY (server_id, client_id)
+      );
+      INSERT INTO outbox (server_id, client_id, kind, room_id, target_id, payload_json, status, attempts, created_at, updated_at)
+      VALUES ('s1', 'legacy-1', 'report_ops', 10, '99', '{"messageId":99}', 'pending', 0, '2026-12-24T10:00:00Z', '2026-12-24T10:00:00Z');
+    `);
+
+    const db = createMirrorDb(adapter);
+    expect(db.listOutbox("s1").map((o) => o.clientId)).toEqual(["legacy-1"]);
+
+    const reviewed = db.markOutboxReview("s1", "legacy-1", {
+      error: "The message changed.",
+      payload: { messageId: 99, reviewReason: "message_changed" },
+    });
+    expect(reviewed?.status).toBe("review");
+    expect(db.listOutbox("s1", ["review"]).map((o) => o.clientId)).toEqual(["legacy-1"]);
+
+    const updated = db.updateOutboxPayload("s1", "legacy-1", {
+      payload: { messageId: 99, note: "kept note" },
+      status: "pending",
+      nextRetryAt: null,
+    });
+    expect(updated?.status).toBe("pending");
+    expect(JSON.parse(updated!.payloadJson)).toMatchObject({ messageId: 99, note: "kept note" });
+
+    adapter.closeSync();
+  });
 });

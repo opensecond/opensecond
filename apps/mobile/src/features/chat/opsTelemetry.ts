@@ -3,12 +3,21 @@ import { Platform } from "react-native";
 import type { OpsClientTelemetry } from "@/api";
 
 export {
+  buildOpsDetailChips,
+  buildOpsMenuDescriptor,
   createClientReportId,
+  formatOpsNetworkState,
+  formatOpsPlatform,
   formatOpsTime,
+  formatOpsTransport,
   getIncidentReportBlock,
   getOpsReportReceiptBlock,
   hasIncidentReportBlock,
+  opsMismatchBanner,
   opsStatusLabel,
+  type OpsDetailChip,
+  type OpsDetailRow,
+  type OpsMenuDescriptor,
 } from "./opsBlocks";
 
 /** Captures sanitized mobile runtime telemetry at tap time. */

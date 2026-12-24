@@ -5,6 +5,7 @@ export * from "./form";
 export * from "./hosts";
 export * from "./http1";
 export * from "./machineId";
+export * from "./opsDigest";
 export * from "./pairingLink";
 export * from "./probe";
 export * from "./reachability";

@@ -5,13 +5,16 @@ use std::sync::Arc;
 use opensecond_api::ids::{ConfiguredAgentId, MessageId, RoomId};
 use opensecond_api::ops::{
     CreateOpsReportRequest, CreateOpsReportResponse, IncidentReportBlock, OpsClientTelemetry,
-    OpsConfigResponse, OpsConfigUpdateRequest, OpsReportListItem, OpsReportListQuery,
-    OpsReportListResponse, OpsReportPreviewResponse, OpsReportReceiptBlock, OpsReportStatus,
-    UpdateOpsReportStatusRequest, UpdateOpsReportStatusResponse,
+    OpsConfigResponse, OpsConfigUpdateRequest, OpsPreviewMismatchPayload, OpsPreviewMismatchReason,
+    OpsReportListItem, OpsReportListQuery, OpsReportListResponse, OpsReportPreviewResponse,
+    OpsReportReceiptBlock, OpsReportStatus, UpdateOpsReportStatusRequest,
+    UpdateOpsReportStatusResponse,
 };
 use opensecond_core::ops_report::{
-    MAX_CONTEXT_MESSAGES, OpsContextLineInput, OpsIncidentMarkdownInput, clamp_client_reported_at,
-    compute_preview_digest, format_ops_incident_markdown, sanitize_note, sanitize_resolution,
+    MAX_CONTEXT_MESSAGES, MAX_REPORT_EXCERPT_CHARS, MAX_REPORT_NOTE_LEN, OPS_REPORT_DIGEST_VERSION,
+    OpsContextLineInput, OpsDigestAuthorKind, OpsIncidentMarkdownInput, OpsReportDigestInput,
+    canonicalize_ops_text, clamp_client_reported_at, compute_ops_excerpt_digest,
+    compute_ops_report_digest, format_ops_incident_markdown, sanitize_note, sanitize_resolution,
     sanitize_telemetry_field, validate_status_transition,
 };
 use opensecond_core::{Clock, MessageId as CoreMessageId, RoomId as CoreRoomId};
@@ -39,13 +42,23 @@ pub(crate) enum OpsServiceError {
     /// Referenced message or report was not found (`404`).
     #[error("{0}")]
     NotFound(String),
-    /// Conflict such as preview digest mismatch, illegal status transition, or duplicate in flight (`409`).
+    /// Conflict such as illegal status transition or duplicate in flight (`409`).
     #[error("{code}: {message}")]
     Conflict {
         /// Machine-readable error code.
         code: &'static str,
         /// Caller-facing description.
         message: String,
+    },
+    /// Digest or version mismatch conflict (`409`) carrying strictly redacted refreshed payload.
+    #[error("{code}: {message}")]
+    ConflictWithMismatch {
+        /// Machine-readable error code (`preview_mismatch` or `version_mismatch`).
+        code: &'static str,
+        /// Caller-facing description.
+        message: String,
+        /// Strictly redacted mismatch payload for inline review.
+        mismatch: Box<OpsPreviewMismatchPayload>,
     },
     /// Internal storage or kernel failure (`500`).
     #[error("{0}")]
@@ -134,6 +147,16 @@ impl OpsReportService {
             .map(|r| RoomId::new(r.room_id.get())))
     }
 
+    pub(crate) async fn resolve_agent_display_name(&self, agent_id: &str) -> String {
+        self.host
+            .agent_display_name(agent_id)
+            .await
+            .ok()
+            .flatten()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| agent_id.to_owned())
+    }
+
     pub(crate) async fn preview(
         &self,
         message_id: MessageId,
@@ -145,7 +168,22 @@ impl OpsReportService {
             .collect_forensics(to_core_msg(message_id), MAX_CONTEXT_MESSAGES)
             .await?
             .ok_or_else(|| OpsServiceError::NotFound("Message not found.".to_owned()))?;
-        let preview_digest = compute_forensics_digest(&forensics)?;
+        let author_kind =
+            OpsDigestAuthorKind::from_source_author_kind(&forensics.source.author_kind);
+        let preview_digest = compute_ops_report_digest(&OpsReportDigestInput {
+            list_version: OPS_REPORT_DIGEST_VERSION,
+            author_kind,
+            message_id: forensics.source.message_id.get(),
+            message_excerpt: &forensics.source.excerpt,
+            note: None,
+            include_context: false,
+            context: &[],
+        });
+        let digest_fields = author_kind
+            .standard_fields()
+            .iter()
+            .map(|f| (*f).to_owned())
+            .collect();
         let existing_report = self
             .store
             .find_latest_by_source_and_target(message_id, target_api_id)
@@ -163,6 +201,8 @@ impl OpsReportService {
             linked: forensics.linked,
             context: forensics.context,
             context_count,
+            digest_version: OPS_REPORT_DIGEST_VERSION,
+            digest_fields,
             preview_digest,
             existing_report,
         })
@@ -170,13 +210,14 @@ impl OpsReportService {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "enforces offline retry dedup, preview digest check, active dedup, resolved reopen validation, opt-in context, and atomic reservation"
+        reason = "enforces offline retry dedup, required digest, active dedup before digest check, version/digest validation with redacted 409 payload, resolved reopen validation, opt-in context, and atomic reservation"
     )]
     pub(crate) async fn create_report(
         &self,
         req: CreateOpsReportRequest,
     ) -> Result<CreateOpsReportResponse, OpsServiceError> {
-        let note = sanitize_note(req.note.as_deref());
+        let raw_note = req.note.as_deref();
+        let note = sanitize_note(raw_note);
         let telemetry = sanitize_telemetry(req.telemetry.as_ref());
         let client_report_id = req
             .client_report_id
@@ -196,6 +237,18 @@ impl OpsReportService {
             return existing_to_response(&existing);
         }
 
+        // 2. Require a non-empty shared digest on every submission.
+        let Some(expected_digest) = req
+            .preview_digest
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Err(OpsServiceError::BadRequest(
+                "Update OpenSecond to send reports".to_owned(),
+            ));
+        };
+
         let target = self.resolve_required_target(req.target_room_id).await?;
         let target_api_id = RoomId::new(target.room_id.get());
 
@@ -205,24 +258,8 @@ impl OpsReportService {
             .await?
             .ok_or_else(|| OpsServiceError::NotFound("Message not found.".to_owned()))?;
 
-        // 2. Verify preview digest against the exact same pure function used by GET /preview.
-        if let Some(expected) = req
-            .preview_digest
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let actual = compute_forensics_digest(&forensics)?;
-            if actual != expected {
-                return Err(OpsServiceError::Conflict {
-                    code: "preview_mismatch",
-                    message: "The message or context changed since preview; refresh and try again."
-                        .to_owned(),
-                });
-            }
-        }
-
-        // 3. Deduplicate against any active (open / investigating) report for this message.
+        // 3. Check existing active report BEFORE digest check so already-reported messages
+        // return the existing receipt instead of asking the user to review changes.
         if let Some(active) = self
             .store
             .find_active_by_source_and_target(req.message_id, target_api_id)
@@ -232,8 +269,8 @@ impl OpsReportService {
             return existing_to_response(&active);
         }
 
-        // 4. Validate explicit "Report again" against a prior resolved report.
-        if let Some(prev_id) = req.previous_report_id {
+        // 4. Validate explicit "Report again" against a prior resolved report (also before digest check).
+        let latest_existing_receipt = if let Some(prev_id) = req.previous_report_id {
             let prev = self
                 .store
                 .find_by_id(prev_id)
@@ -253,6 +290,7 @@ impl OpsReportService {
                     message: "A new report can only replace a resolved report.".to_owned(),
                 });
             }
+            prev.decode_receipt().ok()
         } else if let Some(latest_resolved) = self
             .store
             .find_latest_by_source_and_target(req.message_id, target_api_id)
@@ -261,12 +299,118 @@ impl OpsReportService {
         {
             // Return the resolved report so the caller explicitly opts into "Report again".
             return existing_to_response(&latest_resolved);
+        } else {
+            None
+        };
+
+        // 5. Verify digest version and shared SHA-256 digest over redacted content.
+        let author_kind =
+            OpsDigestAuthorKind::from_source_author_kind(&forensics.source.author_kind);
+        let digest_fields: Vec<String> = author_kind
+            .standard_fields()
+            .iter()
+            .map(|f| (*f).to_owned())
+            .collect();
+        let ctx_for_hash: Vec<(i64, &str)> = if req.include_context {
+            forensics
+                .context
+                .iter()
+                .map(|c| (c.message_id.get(), c.excerpt.as_str()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let actual_digest = compute_ops_report_digest(&OpsReportDigestInput {
+            list_version: OPS_REPORT_DIGEST_VERSION,
+            author_kind,
+            message_id: forensics.source.message_id.get(),
+            message_excerpt: &forensics.source.excerpt,
+            note: note.as_deref(),
+            include_context: req.include_context,
+            context: &ctx_for_hash,
+        });
+
+        let version_mismatch = req
+            .digest_version
+            .is_some_and(|v| v != OPS_REPORT_DIGEST_VERSION);
+        if version_mismatch || actual_digest != expected_digest {
+            let reason = if version_mismatch {
+                OpsPreviewMismatchReason::VersionMismatch
+            } else {
+                classify_mismatch_reason(
+                    &forensics,
+                    author_kind,
+                    raw_note,
+                    note.as_deref(),
+                    req.include_context,
+                    req.excerpt_digest.as_deref(),
+                    &ctx_for_hash,
+                    expected_digest,
+                )
+            };
+            let base_preview_digest = compute_ops_report_digest(&OpsReportDigestInput {
+                list_version: OPS_REPORT_DIGEST_VERSION,
+                author_kind,
+                message_id: forensics.source.message_id.get(),
+                message_excerpt: &forensics.source.excerpt,
+                note: None,
+                include_context: false,
+                context: &[],
+            });
+            let context_count = u32::try_from(forensics.context.len()).unwrap_or(u32::MAX);
+            let mismatch_context = if req.include_context {
+                forensics.context.clone()
+            } else {
+                Vec::new()
+            };
+            let preview = OpsReportPreviewResponse {
+                target_room_id: target_api_id,
+                target_room_name: target.room_name.clone(),
+                source: forensics.source.clone(),
+                runtime: forensics.runtime.clone(),
+                linked: forensics.linked.clone(),
+                context: forensics.context,
+                context_count,
+                digest_version: OPS_REPORT_DIGEST_VERSION,
+                digest_fields: digest_fields.clone(),
+                preview_digest: base_preview_digest,
+                existing_report: latest_existing_receipt,
+            };
+            let code = if version_mismatch {
+                "version_mismatch"
+            } else {
+                "preview_mismatch"
+            };
+            return Err(OpsServiceError::ConflictWithMismatch {
+                code,
+                message: mismatch_message(reason).to_owned(),
+                mismatch: Box::new(OpsPreviewMismatchPayload {
+                    reason,
+                    digest_version: OPS_REPORT_DIGEST_VERSION,
+                    digest: actual_digest,
+                    fields: digest_fields,
+                    excerpt: forensics.source.excerpt,
+                    note,
+                    context: mismatch_context,
+                    preview,
+                }),
+            });
         }
 
-        // 5. Nearby messages are strictly opt-in (default false).
+        // 6. Nearby messages are strictly opt-in (default false).
         if !req.include_context {
             forensics.context.clear();
         }
+
+        let reported_by = self
+            .host
+            .owner_display_name()
+            .await
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .or_else(|| sanitize_telemetry_field(req.reporter_name.as_deref()));
 
         let now = self.clock.now();
         let reported_at = timestamp_to_api(now);
@@ -327,6 +471,7 @@ impl OpsReportService {
             resolved_at: None,
             resolution: None,
             note: note.clone(),
+            reported_by,
             source: forensics.source,
             runtime: forensics.runtime,
             linked: forensics.linked,
@@ -411,6 +556,10 @@ impl OpsReportService {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates forward transition, resolves owner pickedUpBy display name, updates incident and receipt blocks, and publishes updates atomically"
+    )]
     pub(crate) async fn update_status(
         &self,
         report_id: i64,
@@ -436,7 +585,23 @@ impl OpsReportService {
         let cleaned_actor = sanitize_telemetry_field(req.picked_up_by.as_deref());
         let cleaned_resolution = sanitize_resolution(req.resolution.as_deref());
 
-        let picked_up_by = existing.picked_up_by.clone().or(cleaned_actor);
+        let actor_fallback = if existing.picked_up_by.is_none() && cleaned_actor.is_none() {
+            self.host
+                .owner_display_name()
+                .await
+                .ok()
+                .flatten()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .or_else(|| Some("You".to_owned()))
+        } else {
+            None
+        };
+        let picked_up_by = existing
+            .picked_up_by
+            .clone()
+            .or(cleaned_actor)
+            .or(actor_fallback);
         let picked_up_at_ms = existing.picked_up_at_ms.or_else(|| {
             matches!(
                 req.status,
@@ -564,6 +729,7 @@ impl OpsReportService {
                 resolved_at,
                 resolution: row.resolution,
                 note: row.note,
+                reported_by: incident.reported_by.clone(),
                 incident,
             });
         }
@@ -602,24 +768,112 @@ fn to_core_msg(id: MessageId) -> CoreMessageId {
     CoreMessageId::new(id.get())
 }
 
-fn compute_forensics_digest(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "compares redacted and raw candidate digests to classify exact mismatch cause"
+)]
+fn classify_mismatch_reason(
     forensics: &CollectedMessageForensics,
-) -> Result<String, OpsServiceError> {
-    let runtime_json = serde_json::to_string(&forensics.runtime)
-        .map_err(|err| OpsServiceError::Internal(format!("serialize runtime digest: {err}")))?;
-    let linked_json = serde_json::to_string(&forensics.linked)
-        .map_err(|err| OpsServiceError::Internal(format!("serialize linked digest: {err}")))?;
-    let ctx: Vec<(i64, &str)> = forensics
-        .context
-        .iter()
-        .map(|c| (c.message_id.get(), c.excerpt.as_str()))
-        .collect();
-    Ok(compute_preview_digest(
-        &forensics.source.excerpt,
-        &runtime_json,
-        &linked_json,
-        &ctx,
-    ))
+    author_kind: OpsDigestAuthorKind,
+    raw_note: Option<&str>,
+    sanitized_note: Option<&str>,
+    include_context: bool,
+    excerpt_digest: Option<&str>,
+    redacted_ctx: &[(i64, &str)],
+    expected_digest: &str,
+) -> OpsPreviewMismatchReason {
+    let message_id = forensics.source.message_id.get();
+    let raw_note_canonical = raw_note
+        .map(|n| canonicalize_ops_text(n, MAX_REPORT_NOTE_LEN))
+        .filter(|s| !s.is_empty());
+    let raw_note_differs = raw_note_canonical.as_deref() != sanitized_note;
+    if raw_note_differs {
+        let with_raw_note = compute_ops_report_digest(&OpsReportDigestInput {
+            list_version: OPS_REPORT_DIGEST_VERSION,
+            author_kind,
+            message_id,
+            message_excerpt: &forensics.source.excerpt,
+            note: raw_note_canonical.as_deref(),
+            include_context,
+            context: redacted_ctx,
+        });
+        if with_raw_note == expected_digest {
+            return OpsPreviewMismatchReason::NoteRedacted;
+        }
+    }
+
+    let raw_msg_canonical = canonicalize_ops_text(&forensics.raw_excerpt, MAX_REPORT_EXCERPT_CHARS);
+    if raw_msg_canonical != forensics.source.excerpt {
+        let with_raw_msg = compute_ops_report_digest(&OpsReportDigestInput {
+            list_version: OPS_REPORT_DIGEST_VERSION,
+            author_kind,
+            message_id,
+            message_excerpt: &raw_msg_canonical,
+            note: sanitized_note,
+            include_context,
+            context: redacted_ctx,
+        });
+        if with_raw_msg == expected_digest {
+            return OpsPreviewMismatchReason::MessageRedacted;
+        }
+        if raw_note_differs {
+            let with_both_raw = compute_ops_report_digest(&OpsReportDigestInput {
+                list_version: OPS_REPORT_DIGEST_VERSION,
+                author_kind,
+                message_id,
+                message_excerpt: &raw_msg_canonical,
+                note: raw_note_canonical.as_deref(),
+                include_context,
+                context: redacted_ctx,
+            });
+            if with_both_raw == expected_digest {
+                return OpsPreviewMismatchReason::MessageRedacted;
+            }
+        }
+    }
+
+    if include_context {
+        let actual_excerpt_digest = compute_ops_excerpt_digest(&forensics.source.excerpt);
+        if excerpt_digest.is_some_and(|d| d.trim() == actual_excerpt_digest) {
+            return OpsPreviewMismatchReason::DetailsChanged;
+        }
+        let raw_ctx_refs: Vec<(i64, &str)> = forensics
+            .raw_context_excerpts
+            .iter()
+            .map(|(id, text)| (*id, text.as_str()))
+            .collect();
+        let with_raw_ctx = compute_ops_report_digest(&OpsReportDigestInput {
+            list_version: OPS_REPORT_DIGEST_VERSION,
+            author_kind,
+            message_id,
+            message_excerpt: &forensics.source.excerpt,
+            note: sanitized_note,
+            include_context: true,
+            context: &raw_ctx_refs,
+        });
+        if with_raw_ctx == expected_digest {
+            return OpsPreviewMismatchReason::DetailsChanged;
+        }
+    }
+
+    OpsPreviewMismatchReason::MessageChanged
+}
+
+const fn mismatch_message(reason: OpsPreviewMismatchReason) -> &'static str {
+    match reason {
+        OpsPreviewMismatchReason::MessageChanged => {
+            "The message changed. Not sent yet. Check it, then send."
+        }
+        OpsPreviewMismatchReason::NoteRedacted => {
+            "A key was hidden in your note. Not sent yet. Check the note, then send."
+        }
+        OpsPreviewMismatchReason::MessageRedacted => {
+            "A key was hidden in the message. Not sent yet. Check it, then send."
+        }
+        OpsPreviewMismatchReason::DetailsChanged | OpsPreviewMismatchReason::VersionMismatch => {
+            "The details changed. Not sent yet. Check them, then send."
+        }
+    }
 }
 
 fn config_response(configured: bool, target: Option<OpsTargetRoom>) -> OpsConfigResponse {
@@ -710,11 +964,11 @@ fn build_markdown_input(incident: &IncidentReportBlock) -> OpsIncidentMarkdownIn
             .map(|id| id.as_str().to_owned()),
         message_at: incident.source.message_at.as_str().to_owned(),
         excerpt: incident.source.excerpt.clone(),
-        run_id: incident.runtime.run_id,
-        session_id: incident.runtime.session_id.clone(),
-        model: incident.runtime.model.clone(),
-        driver: incident.runtime.driver.clone(),
-        machine: incident.runtime.machine.clone(),
+        run_id: incident.runtime.as_ref().and_then(|r| r.run_id),
+        session_id: incident.runtime.as_ref().and_then(|r| r.session_id.clone()),
+        model: incident.runtime.as_ref().and_then(|r| r.model.clone()),
+        driver: incident.runtime.as_ref().and_then(|r| r.driver.clone()),
+        machine: incident.runtime.as_ref().and_then(|r| r.machine.clone()),
         task_key: incident.linked.as_ref().and_then(|l| l.task_key.clone()),
         task_title: incident.linked.as_ref().and_then(|l| l.task_title.clone()),
         app_version: incident

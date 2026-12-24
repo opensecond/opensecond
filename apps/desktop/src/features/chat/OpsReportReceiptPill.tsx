@@ -1,15 +1,100 @@
 import type { OpsReportReceiptBlock } from "@/api/types.ts";
 import { cn } from "@/design-system/index.ts";
 import { useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import type { DesktopOpsOutboxEntry } from "./opsOutbox.ts";
 
 export interface OpsReportReceiptPillProps {
-  receipt: OpsReportReceiptBlock;
+  receipt?: OpsReportReceiptBlock | null;
+  localEntry?: DesktopOpsOutboxEntry | null;
+  serverUnreachable?: boolean;
   align?: "start" | "end";
+  onOpenReview?: () => void;
+  onRetryLocal?: () => void;
 }
 
-/** Quiet receipt pill linking a reported message directly to its tracking card inside `#ops`. */
-export function OpsReportReceiptPill({ receipt, align = "start" }: OpsReportReceiptPillProps) {
+/** Quiet receipt pill linking a reported message to its tracking card inside `#ops`, or showing local outbox state. */
+export function OpsReportReceiptPill({
+  receipt,
+  localEntry,
+  serverUnreachable = false,
+  align = "start",
+  onOpenReview,
+  onRetryLocal,
+}: OpsReportReceiptPillProps) {
   const store = useWorkspaceStoreApi();
+
+  if (localEntry) {
+    const targetName = localEntry.payload.targetRoomName || "ops";
+    let label: string;
+    let dotClass: string;
+    let testId = `ops-local-pill-${localEntry.payload.messageId}`;
+    let handleClick: (() => void) | undefined;
+    let borderClass = "border-[var(--eh-border-subtle)]";
+    let textClass = "text-[var(--eh-text-muted)]";
+
+    if (localEntry.status === "sending") {
+      label = `Sending to #${targetName}`;
+      dotClass = "bg-[var(--eh-accent)]";
+    } else if (localEntry.status === "pending") {
+      label = serverUnreachable ? "Can't reach your server. It sends when it's back." : "Will send when you're back online";
+      dotClass = "bg-[var(--eh-text-faint)]";
+    } else if (localEntry.status === "review") {
+      label = "Review before sending";
+      dotClass = "bg-[var(--eh-warn)]";
+      borderClass = "border-[var(--eh-warn)]/60";
+      textClass = "text-[var(--eh-text)]";
+      testId = `ops-review-pill-${localEntry.payload.messageId}`;
+      handleClick = onOpenReview;
+    } else {
+      label = "Didn't send. Try again";
+      dotClass = "bg-[var(--eh-danger)]";
+      borderClass = "border-[var(--eh-danger)]/60";
+      textClass = "text-[var(--eh-danger-text)]";
+      testId = `ops-failed-pill-${localEntry.payload.messageId}`;
+      handleClick = onRetryLocal;
+    }
+
+    if (handleClick) {
+      return (
+        <button
+          type="button"
+          data-testid={testId}
+          data-status={localEntry.status}
+          title={localEntry.payload.reviewMessage ?? localEntry.lastError ?? label}
+          onClick={handleClick}
+          className={cn(
+            "mt-1 inline-flex h-[22px] max-w-full items-center gap-1.5 rounded-full border bg-[var(--eh-surface-raised)]/65 px-2 text-micro font-medium transition-colors hover:border-[var(--eh-border)]",
+            borderClass,
+            textClass,
+            align === "end" ? "self-end" : "self-start",
+          )}
+        >
+          <span aria-hidden="true" className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dotClass)} />
+          <span className="truncate">{label}</span>
+        </button>
+      );
+    }
+
+    return (
+      <span
+        data-testid={testId}
+        data-status={localEntry.status}
+        title={label}
+        className={cn(
+          "mt-1 inline-flex h-[22px] max-w-full items-center gap-1.5 rounded-full border bg-[var(--eh-surface-raised)]/65 px-2 text-micro font-medium",
+          borderClass,
+          textClass,
+          align === "end" ? "self-end" : "self-start",
+        )}
+      >
+        <span aria-hidden="true" className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dotClass)} />
+        <span className="truncate">{label}</span>
+      </span>
+    );
+  }
+
+  if (!receipt) return null;
+
   const label =
     receipt.status === "resolved"
       ? `Resolved in #${receipt.targetRoomName}`
