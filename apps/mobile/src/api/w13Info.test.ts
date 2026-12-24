@@ -59,6 +59,7 @@ describe("W13 Group Info & Agent Info API endpoints", () => {
       name: "Product Launch",
       kind: "ongoing",
       spaceId: 2,
+      visibility: "private",
       archived: false,
       groupBrief: null,
       leadAgentId: "maya",
