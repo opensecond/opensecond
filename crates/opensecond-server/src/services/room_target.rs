@@ -114,6 +114,15 @@ impl RoomTargetService {
         self.inner.parts.runners.is_runner(machine)
     }
 
+    /// Reads `room`'s persisted Space id, if present.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn room_space(&self, room: RoomId) -> Result<Option<SpaceId>, DbError> {
+        self.inner.parts.rooms.space_of(room).await
+    }
+
     async fn room_chain(&self, room: RoomId) -> Result<(RoomId, Vec<RoomId>), DbError> {
         if room == RoomId::MAIN {
             return Ok((RoomId::MAIN, Vec::new()));

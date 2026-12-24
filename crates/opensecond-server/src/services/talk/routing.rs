@@ -486,14 +486,14 @@ impl TalkService {
             Some(agent) => agent.clone(),
             None => match scope_snapshot {
                 Some(snap) => snap
-                    .dm_agent(room)
+                    .primary_agent(room)
                     .unwrap_or(opensecond_core::agents::AgentId::MAIN),
                 None => match self.inner.agent_turns.get() {
                     Some(turns) => turns.scopes().snapshot().await.map_or(
                         opensecond_core::agents::AgentId::MAIN,
                         |snapshot| {
                             snapshot
-                                .dm_agent(room)
+                                .primary_agent(room)
                                 .unwrap_or(opensecond_core::agents::AgentId::MAIN)
                         },
                     ),
@@ -573,7 +573,7 @@ impl TalkService {
                     opensecond_core::agents::AgentId::MAIN,
                     |snapshot| {
                         snapshot
-                            .dm_agent(room)
+                            .primary_agent(room)
                             .unwrap_or(opensecond_core::agents::AgentId::MAIN)
                     },
                 );

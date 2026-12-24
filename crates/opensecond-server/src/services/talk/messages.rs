@@ -608,7 +608,7 @@ impl TalkService {
     async fn resolve_room_agent(&self, room: RoomId) -> opensecond_core::agents::AgentId {
         if let Some(turns) = self.inner.agent_turns.get()
             && let Ok(snapshot) = turns.scopes().snapshot().await
-            && let Some(agent) = snapshot.dm_agent(room)
+            && let Some(agent) = snapshot.primary_agent(room)
         {
             return agent;
         }

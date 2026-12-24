@@ -61,6 +61,7 @@ struct ReusableKey {
     fence_token: u64,
     endpoint: EndpointKind,
     machine: Option<String>,
+    is_guest: bool,
 }
 
 impl ReusableKey {
@@ -77,6 +78,7 @@ impl ReusableKey {
             fence_token: identity.fence_token,
             endpoint,
             machine: machine.map(str::to_owned),
+            is_guest: identity.is_guest,
         }
     }
 }
@@ -348,7 +350,7 @@ impl ExecutionTokenRegistry {
     }
 
     /// Returns an existing chat/hut token matching the full `(actor_agent_id, space_id, scope_id,
-    /// thread_id, fence_token, endpoint, machine)` tuple, or mints a fresh one.
+    /// thread_id, fence_token, endpoint, machine, is_guest)` tuple, or mints a fresh one.
     ///
     /// # Errors
     ///

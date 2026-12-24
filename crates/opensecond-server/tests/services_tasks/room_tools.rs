@@ -1412,3 +1412,170 @@ async fn rooms_tool_formats_agent_display_names_and_falls_back_for_legacy_rows()
         assert!(said.contains(expected), "missing {expected:?} in:\n{said}");
     }
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies explicit space_id, validation, inheritance, ambiguity, and room_update moves"
+)]
+async fn room_create_and_update_support_space_id_and_project_space_inheritance() {
+    use opensecond_core::SpaceId;
+    use opensecond_db::NewSpace;
+
+    let app = TestApp::new().await;
+    let db = opensecond_db::Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+    let space_a = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Workspace Alpha".to_owned(),
+                slug: None,
+                description: None,
+                accent: None,
+                default_model: None,
+            },
+            now,
+        )
+        .await
+        .unwrap()
+        .id;
+    let space_b = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Workspace Beta".to_owned(),
+                slug: None,
+                description: None,
+                accent: None,
+                default_model: None,
+            },
+            now,
+        )
+        .await
+        .unwrap()
+        .id;
+    let atlas = create_project(&db, now, "Project Atlas").await;
+    let beacon = create_project(&db, now, "Project Beacon").await;
+
+    // Invalid and nonexistent space_id values are rejected cleanly.
+    for bad in [0_i64, -1_i64, 999_999_i64] {
+        let res = app
+            .call_tool(
+                "room_create",
+                json!({ "name": "BadSpace", "space_id": bad }),
+            )
+            .await;
+        assert_eq!(res.is_error, Some(true), "space_id={bad}: {}", text(&res));
+    }
+
+    // Explicit space_id places the new room in that Space.
+    let first_atlas = app
+        .call_tool(
+            "room_create",
+            json!({
+                "name": "Atlas Core",
+                "project_id": atlas.get(),
+                "space_id": space_a.get(),
+            }),
+        )
+        .await;
+    assert_ne!(first_atlas.is_error, Some(true), "{}", text(&first_atlas));
+    let first_atlas_json = json_text(&first_atlas);
+    let first_atlas_id = RoomId::new(first_atlas_json["id"].as_i64().unwrap());
+    assert_eq!(first_atlas_json["spaceId"], space_a.get());
+    assert_eq!(
+        db.rooms().space_of(first_atlas_id).await.unwrap(),
+        Some(space_a)
+    );
+
+    // Archived room in space_b does not block inheritance from the sole active room in space_a.
+    let archived_atlas = app
+        .call_tool(
+            "room_create",
+            json!({
+                "name": "Atlas Archive",
+                "project_id": atlas.get(),
+                "space_id": space_b.get(),
+            }),
+        )
+        .await;
+    assert_ne!(
+        archived_atlas.is_error,
+        Some(true),
+        "{}",
+        text(&archived_atlas)
+    );
+    let archived_id = json_text(&archived_atlas)["id"].as_i64().unwrap();
+    let arch = app
+        .call_tool("room_archive", json!({ "room": archived_id }))
+        .await;
+    assert_ne!(arch.is_error, Some(true), "{}", text(&arch));
+
+    // Omitting space_id with project_id inherits space_a when active rooms agree on space_a.
+    let inherited = app
+        .call_tool(
+            "room_create",
+            json!({ "name": "Atlas Followup", "project_id": atlas.get() }),
+        )
+        .await;
+    assert_ne!(inherited.is_error, Some(true), "{}", text(&inherited));
+    let inherited_json = json_text(&inherited);
+    let inherited_id = RoomId::new(inherited_json["id"].as_i64().unwrap());
+    assert_eq!(inherited_json["spaceId"], space_a.get());
+    assert_eq!(
+        db.rooms().space_of(inherited_id).await.unwrap(),
+        Some(space_a)
+    );
+
+    // When active rooms for a project span multiple Spaces, omitted space_id defaults to Personal.
+    for (name, space) in [("Beacon Alpha", space_a), ("Beacon Beta", space_b)] {
+        let res = app
+            .call_tool(
+                "room_create",
+                json!({
+                    "name": name,
+                    "project_id": beacon.get(),
+                    "space_id": space.get(),
+                }),
+            )
+            .await;
+        assert_ne!(res.is_error, Some(true), "{}", text(&res));
+    }
+    let ambiguous = app
+        .call_tool(
+            "room_create",
+            json!({ "name": "Beacon General", "project_id": beacon.get() }),
+        )
+        .await;
+    assert_ne!(ambiguous.is_error, Some(true), "{}", text(&ambiguous));
+    let ambiguous_json = json_text(&ambiguous);
+    let ambiguous_id = RoomId::new(ambiguous_json["id"].as_i64().unwrap());
+    assert_eq!(ambiguous_json["spaceId"], SpaceId::PERSONAL.get());
+    assert_eq!(
+        db.rooms().space_of(ambiguous_id).await.unwrap(),
+        Some(SpaceId::PERSONAL)
+    );
+
+    // room_update rejects invalid space_id and moves a room across Spaces when valid.
+    let bad_update = app
+        .call_tool(
+            "room_update",
+            json!({ "room": inherited_id.get(), "space_id": 0 }),
+        )
+        .await;
+    assert_eq!(bad_update.is_error, Some(true), "{}", text(&bad_update));
+
+    let moved = app
+        .call_tool(
+            "room_update",
+            json!({ "room": inherited_id.get(), "space_id": space_b.get() }),
+        )
+        .await;
+    assert_ne!(moved.is_error, Some(true), "{}", text(&moved));
+    assert_eq!(json_text(&moved)["spaceId"], space_b.get());
+    assert_eq!(
+        db.rooms().space_of(inherited_id).await.unwrap(),
+        Some(space_b)
+    );
+}

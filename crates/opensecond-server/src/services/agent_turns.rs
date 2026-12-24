@@ -476,7 +476,7 @@ impl AgentTurns {
         outcome: turns::TurnOutcome,
     ) -> Result<(), AgentTurnError> {
         let snapshot = self.inner.scopes.snapshot().await?;
-        let own = agent_id(&snapshot.dm_agent(room).unwrap_or(AgentId::MAIN))?;
+        let own = agent_id(&snapshot.primary_agent(room).unwrap_or(AgentId::MAIN))?;
         let scope = scope_id(room)?;
         let (lane, finished) = {
             let mut state = self.restored().await?;
@@ -735,7 +735,7 @@ impl AgentTurns {
             .iter()
             .map(|a| (a.id.clone(), a.name.clone()))
             .collect();
-        let own = snapshot.dm_agent(room).unwrap_or(AgentId::MAIN);
+        let own = snapshot.primary_agent(room).unwrap_or(AgentId::MAIN);
         let entries = snapshot.roster(room);
         let mut roster = turns::Roster::new();
         for entry in &entries {

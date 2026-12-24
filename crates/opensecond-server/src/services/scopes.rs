@@ -62,6 +62,27 @@ impl ScopeSnapshot {
         self.dm_agents.get(&self.top_container(room)).cloned()
     }
 
+    /// The room's designated lead Agent when set, enabled, and present on its effective roster.
+    #[must_use]
+    pub fn lead_agent(&self, room: RoomId) -> Option<AgentId> {
+        let lead = self.metas.get(&room)?.lead_agent_id.as_ref()?;
+        let enabled = lead.is_main() || self.agents.get(lead).is_some_and(|a| a.enabled);
+        if !enabled {
+            return None;
+        }
+        self.roster(room)
+            .iter()
+            .any(|entry| entry.agent == *lead)
+            .then(|| lead.clone())
+    }
+
+    /// The primary Agent answering `room`'s own turn pipeline: the `direct` DM owner if any,
+    /// otherwise the room's enabled designated lead on its roster.
+    #[must_use]
+    pub fn primary_agent(&self, room: RoomId) -> Option<AgentId> {
+        self.dm_agent(room).or_else(|| self.lead_agent(room))
+    }
+
     /// `room`'s roster: the one written; for a bounded Scope, inherits its parent container's
     /// stored members (per-channel); else the DM's Agent when rooted in a `direct` DM, or `main`
     /// only within the Personal Space.
@@ -703,6 +724,93 @@ mod tests {
         );
         db.close().await.unwrap();
     }
+
+    #[test]
+    fn lead_agent_and_primary_agent_follow_dm_lead_enabled_and_roster_invariants() {
+        let lead = AgentId::parse("lead").unwrap();
+        let peer = AgentId::parse("peer").unwrap();
+        let mut lead_record = Agent::main();
+        lead_record.id = lead.clone();
+        lead_record.enabled = true;
+        let mut peer_record = Agent::main();
+        peer_record.id = peer.clone();
+        peer_record.enabled = true;
+
+        let mut dm_meta = meta(2, ScopeLifetime::Direct, None);
+        dm_meta.lead_agent_id = Some(lead.clone());
+        let mut channel_meta = meta(3, ScopeLifetime::Ongoing, None);
+        channel_meta.lead_agent_id = Some(lead.clone());
+        let no_lead_meta = meta(4, ScopeLifetime::Ongoing, None);
+
+        let entry = |agent: AgentId, mode: AgentMode| RosterEntry {
+            agent,
+            mode,
+            lane_policy: LanePolicy::PerChannel,
+            role: ScopeRole::Member,
+            share_past_messages: true,
+            history_cutoff_message_id: None,
+            added_by: None,
+            added_at: jiff::Timestamp::UNIX_EPOCH,
+        };
+
+        let snapshot = ScopeSnapshot {
+            metas: [dm_meta, channel_meta.clone(), no_lead_meta]
+                .into_iter()
+                .map(|m| (m.room, m))
+                .collect(),
+            stored: BTreeMap::from([(
+                RoomId::new(3),
+                vec![
+                    entry(lead.clone(), AgentMode::Active),
+                    entry(peer.clone(), AgentMode::Mention),
+                ],
+            )]),
+            dm_agents: BTreeMap::from([(RoomId::new(2), peer.clone())]),
+            agents: BTreeMap::from([
+                (lead.clone(), lead_record.clone()),
+                (peer.clone(), peer_record),
+            ]),
+            ..ScopeSnapshot::default()
+        };
+
+        // DM room always prefers its DM owner over any lead_agent_id.
+        assert_eq!(snapshot.primary_agent(RoomId::new(2)), Some(peer));
+        // Ongoing channel with enabled lead on roster resolves to the lead.
+        assert_eq!(snapshot.lead_agent(RoomId::new(3)), Some(lead.clone()));
+        assert_eq!(snapshot.primary_agent(RoomId::new(3)), Some(lead.clone()));
+        // Ongoing channel without lead_agent_id returns None.
+        assert_eq!(snapshot.lead_agent(RoomId::new(4)), None);
+        assert_eq!(snapshot.primary_agent(RoomId::new(4)), None);
+
+        // Disabled lead is ignored.
+        let mut disabled = snapshot.clone();
+        disabled.agents.get_mut(&lead).unwrap().enabled = false;
+        assert_eq!(disabled.lead_agent(RoomId::new(3)), None);
+        assert_eq!(disabled.primary_agent(RoomId::new(3)), None);
+
+        // Lead removed from roster is ignored.
+        let mut unrostered = snapshot.clone();
+        unrostered.stored.insert(
+            RoomId::new(3),
+            vec![entry(AgentId::MAIN, AgentMode::Active)],
+        );
+        assert_eq!(unrostered.lead_agent(RoomId::new(3)), None);
+        assert_eq!(unrostered.primary_agent(RoomId::new(3)), None);
+
+        // AgentId::MAIN as lead on roster is accepted without requiring an agents map entry.
+        let mut main_lead = snapshot;
+        main_lead
+            .metas
+            .get_mut(&RoomId::new(3))
+            .unwrap()
+            .lead_agent_id = Some(AgentId::MAIN);
+        main_lead.stored.insert(
+            RoomId::new(3),
+            vec![entry(AgentId::MAIN, AgentMode::Active)],
+        );
+        assert_eq!(main_lead.lead_agent(RoomId::new(3)), Some(AgentId::MAIN));
+        assert_eq!(main_lead.primary_agent(RoomId::new(3)), Some(AgentId::MAIN));
+    }
 }
 
 /// Why a Scope route was refused or failed.
@@ -998,6 +1106,7 @@ impl ScopeRoutes {
                 drop(self.turns.reset_cursor(room, &old.agent).await);
                 if meta.lead_agent_id.as_ref() == Some(&old.agent) {
                     drop(self.rooms.set_lead_agent(room, None).await);
+                    self.turns.forget_room(room).await;
                 }
                 if let Some(gate) = &self.execution_gate {
                     gate.on_member_removed(room, &old.agent).await;

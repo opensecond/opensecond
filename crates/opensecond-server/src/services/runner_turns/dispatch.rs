@@ -121,14 +121,31 @@ impl RunnerAssistant {
             None => None,
         };
         let permission = self.turn_permission(&machine, turn.from_owner).await?;
+        let space_id = match turn
+            .scope_snapshot
+            .as_deref()
+            .and_then(|snap| snap.metas.get(&room))
+            .map(|meta| meta.space)
+        {
+            Some(space) => space,
+            None => self
+                .parts
+                .targets
+                .room_space(room)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or(opensecond_core::SpaceId::PERSONAL),
+        };
         let identity = ExecutionTokenRegistry::chat_identity(
             turn.lane.agent().clone(),
-            opensecond_core::SpaceId::PERSONAL,
+            space_id,
             room,
             None,
             1,
             turn.lane.clone(),
-        );
+        )
+        .with_guest(turn.is_guest);
         let token = self.parts.execution_tokens.issue_or_reuse_chat(
             identity,
             opensecond_core::execution::EndpointKind::Hut,
@@ -400,7 +417,7 @@ impl RunnerAssistant {
     ) -> Result<(String, String, Applied, bool), RunnerTurnError> {
         let target = self.resolve_turn_compute(room, agent, is_event).await?;
         let Some(id) = existing_id else {
-            let system = self.room_system_prompt(room).await?;
+            let system = self.room_system_prompt(room, agent).await?;
             let (sid, tid) = self
                 .open_and_send(
                     room,
@@ -447,7 +464,7 @@ impl RunnerAssistant {
             )),
             Err(RunnerError::Refused(_)) => {
                 self.clear_room_context(room).await;
-                let system = self.room_system_prompt(room).await?;
+                let system = self.room_system_prompt(room, agent).await?;
                 let (sid, tid) = self
                     .open_and_send(
                         room,
@@ -682,13 +699,20 @@ impl RunnerAssistant {
         );
     }
 
-    async fn room_system_prompt(&self, room: RoomId) -> Result<Option<String>, DbError> {
+    async fn room_system_prompt(
+        &self,
+        room: RoomId,
+        agent: Option<&opensecond_core::agents::AgentId>,
+    ) -> Result<Option<String>, DbError> {
         let Some(weak) = self.assistant.get() else {
             return Ok(None);
         };
         let Some(assistant) = weak.upgrade() else {
             return Ok(None);
         };
-        assistant.room_prompt(room).await
+        match agent {
+            Some(agent) => assistant.room_prompt_for(room, agent).await,
+            None => assistant.room_prompt(room).await,
+        }
     }
 }

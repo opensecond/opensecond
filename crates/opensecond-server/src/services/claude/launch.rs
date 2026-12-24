@@ -328,6 +328,47 @@ impl ClaudeAssistant {
         }))
     }
 
+    /// Reads the inline system prompt for `agent` in `room`, preserving `inline_prompt` for
+    /// [`AgentId::MAIN`](opensecond_core::agents::AgentId::MAIN), building a specialist prompt
+    /// with room context for internal specialists, and preserving [`agent_room::prompt`] for
+    /// external principals.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when the agents, rooms, rules or cards could not be read.
+    pub async fn inline_prompt_for(
+        &self,
+        room: RoomId,
+        agent: &opensecond_core::agents::AgentId,
+    ) -> Result<Option<String>, DbError> {
+        if agent.is_main() {
+            return self.inline_prompt(room).await;
+        }
+        let Some(agents) = &self.agents else {
+            return self.inline_prompt(room).await;
+        };
+        let Some(record) = agents.get(agent).await? else {
+            return Ok(None);
+        };
+        if !record.enabled {
+            return Ok(None);
+        }
+        match record.principal_kind {
+            opensecond_core::agents::AgentPrincipalKind::InternalSpecialist => {
+                let mut prompt = agent_room::specialist_prompt(&record);
+                let context = self.envelope().inline_context(room).await?;
+                if !context.is_empty() {
+                    prompt.push_str("\n\n");
+                    prompt.push_str(&context);
+                }
+                Ok(Some(prompt))
+            }
+            opensecond_core::agents::AgentPrincipalKind::ExternalPrincipal => {
+                Ok(Some(agent_room::prompt(&record)))
+            }
+        }
+    }
+
     /// How the session on `lane` was last kept.
     pub(super) async fn kept(&self, lane: &ExecutionLaneKey) -> Result<KeptSession, DbError> {
         Ok(self

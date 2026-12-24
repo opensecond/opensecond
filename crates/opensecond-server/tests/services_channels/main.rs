@@ -77,6 +77,7 @@ mod fake_workers;
 mod messaging_fakes;
 
 mod awareness;
+mod channel_lead_event_wake;
 mod findings;
 mod imported_rows;
 mod intake_routing;
