@@ -85,7 +85,8 @@ mod m20261231_000004_backfill_assistant_attribution;
 mod m20261231_000005_vecs_sidecar;
 mod m20261231_000006_drop_obsolete_tables;
 mod m20261231_000007_room_space_consistency;
-mod m20261231_000008_w13_group_and_agent_info;
+mod m20261231_000008_group_and_agent_info;
+mod m20261231_000009_vecs_scope_columns;
 
 /// Every migration of the server's database.
 #[derive(Debug)]
@@ -188,7 +189,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000004_backfill_assistant_attribution::Migration),
             Box::new(m20261231_000006_drop_obsolete_tables::Migration),
             Box::new(m20261231_000007_room_space_consistency::Migration),
-            Box::new(m20261231_000008_w13_group_and_agent_info::Migration),
+            Box::new(m20261231_000008_group_and_agent_info::Migration),
         ]
     }
 }
@@ -211,7 +212,10 @@ pub(crate) struct VecsMigrator;
 #[async_trait]
 impl MigratorTrait for VecsMigrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(m20261231_000005_vecs_sidecar::Migration)]
+        vec![
+            Box::new(m20261231_000005_vecs_sidecar::Migration),
+            Box::new(m20261231_000009_vecs_scope_columns::Migration),
+        ]
     }
 }
 
@@ -710,7 +714,7 @@ mod tests {
                 "m20261231_000004_backfill_assistant_attribution",
                 "m20261231_000006_drop_obsolete_tables",
                 "m20261231_000007_room_space_consistency",
-                "m20261231_000008_w13_group_and_agent_info",
+                "m20261231_000008_group_and_agent_info",
             ]
         );
         let manager = SchemaManager::new(&conn);
@@ -2011,50 +2015,123 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn w13_group_and_agent_info_migration_is_idempotent_and_backfills_guests() {
+    async fn group_and_agent_info_migration_is_idempotent_with_foreign_keys_on() {
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        conn.execute_unprepared("PRAGMA foreign_keys = ON;")
+            .await
+            .unwrap();
         Migrator::up(&conn, None).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for (tbl, col) in [
             ("rooms", "group_brief"),
+            ("rooms", "group_brief_version"),
+            ("rooms", "group_brief_updated_by"),
             ("rooms", "lead_agent_id"),
             ("scope_agents", "share_past_messages"),
             ("scope_agents", "history_cutoff_message_id"),
             ("configured_agents", "role"),
             ("configured_agents", "notification_mode"),
+            ("execution_token_leases", "is_guest"),
         ] {
             assert!(manager.has_column(tbl, col).await.unwrap(), "{tbl}.{col}");
         }
 
-        // Seed a guest row with share_past_messages = 1, then re-run up() and confirm backfill -> 0.
+        // Seed member, thread_guest, opted-in channel_guest (share_past_messages = 1), and a
+        // FK-referencing message row.
         conn.execute_unprepared(
             "INSERT INTO scope_agents (scope_id, agent, mode, lane_policy, role, added_at, share_past_messages) \
-             VALUES (1, 'guest-check', 'mention', 'per_channel', 'thread_guest', 1, 1)",
+             VALUES (1, 'host-member', 'active', 'per_channel', 'member', 1, 1), \
+                    (1, 'guest-thread', 'mention', 'per_channel', 'thread_guest', 1, 0), \
+                    (1, 'guest-opted-in', 'mention', 'per_channel', 'channel_guest', 1, 1); \
+             INSERT INTO messages (room_id, author, text, created_at) VALUES (1, 'user', 'keep me', 1);",
         )
         .await
         .unwrap();
-        m20261231_000008_w13_group_and_agent_info::Migration
+
+        // Re-running up() MUST NOT reset host-approved share_past_messages = 1 back to 0.
+        m20261231_000008_group_and_agent_info::Migration
             .up(&manager)
             .await
             .unwrap();
         let row = conn
             .query_one_raw(sea_orm::Statement::from_string(
                 sea_orm::DatabaseBackend::Sqlite,
-                "SELECT share_past_messages FROM scope_agents WHERE scope_id = 1 AND agent = 'guest-check'"
+                "SELECT share_past_messages FROM scope_agents WHERE scope_id = 1 AND agent = 'guest-opted-in'"
                     .to_owned(),
             ))
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(row.try_get::<i32>("", "share_past_messages").unwrap(), 0);
+        assert_eq!(row.try_get::<i32>("", "share_past_messages").unwrap(), 1);
 
-        // Down then up leaves schema healthy.
+        // Down then up with PRAGMA foreign_keys = ON leaves rows intact and schema healthy.
+        let msgs_before = table_count(&conn, "messages").await;
+        let members_before = table_count(&conn, "scope_agents").await;
         Migrator::down(&conn, Some(1)).await.unwrap();
         assert!(!manager.has_column("rooms", "group_brief").await.unwrap());
-        assert!(!manager.has_column("rooms", "lead_agent_id").await.unwrap());
+        assert!(
+            !manager
+                .has_column("rooms", "group_brief_version")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !manager
+                .has_column("execution_token_leases", "is_guest")
+                .await
+                .unwrap()
+        );
+        assert_eq!(table_count(&conn, "messages").await, msgs_before);
+        assert_eq!(table_count(&conn, "scope_agents").await, members_before);
+        let mapped_role = conn
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DatabaseBackend::Sqlite,
+                "SELECT role FROM scope_agents WHERE scope_id = 1 AND agent = 'guest-opted-in'"
+                    .to_owned(),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            mapped_role.try_get::<String>("", "role").unwrap(),
+            "thread_guest"
+        );
+
         Migrator::up(&conn, None).await.unwrap();
         assert!(manager.has_column("rooms", "group_brief").await.unwrap());
-        assert!(manager.has_column("rooms", "lead_agent_id").await.unwrap());
+        assert!(
+            manager
+                .has_column("rooms", "group_brief_version")
+                .await
+                .unwrap()
+        );
+        assert!(
+            manager
+                .has_column("execution_token_leases", "is_guest")
+                .await
+                .unwrap()
+        );
+        assert_eq!(table_count(&conn, "messages").await, msgs_before);
+        assert_eq!(table_count(&conn, "scope_agents").await, members_before);
         assert_sqlite_healthy(&conn).await;
+    }
+
+    #[tokio::test]
+    async fn vecs_scope_columns_migration_is_idempotent_and_reversible() {
+        let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        VecsMigrator::up(&conn, None).await.unwrap();
+        let manager = SchemaManager::new(&conn);
+        assert!(manager.has_column("vecs", "space_id").await.unwrap());
+        assert!(manager.has_column("vecs", "room_id").await.unwrap());
+        m20261231_000009_vecs_scope_columns::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        VecsMigrator::down(&conn, Some(1)).await.unwrap();
+        assert!(!manager.has_column("vecs", "space_id").await.unwrap());
+        assert!(!manager.has_column("vecs", "room_id").await.unwrap());
+        VecsMigrator::up(&conn, None).await.unwrap();
+        assert!(manager.has_column("vecs", "space_id").await.unwrap());
+        assert!(manager.has_column("vecs", "room_id").await.unwrap());
     }
 }

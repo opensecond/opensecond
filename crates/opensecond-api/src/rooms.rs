@@ -122,6 +122,12 @@ pub struct RoomUpdateResponse {
     /// Editable group brief injected into every participating agent's context, when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_brief: Option<String>,
+    /// Monotonic version counter incremented on each group brief change.
+    #[serde(default)]
+    pub group_brief_version: u32,
+    /// Author id of the last group brief change, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_brief_updated_by: Option<String>,
     /// Optional designated group Lead agent id, when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_agent_id: Option<crate::ids::ConfiguredAgentId>,
@@ -221,9 +227,23 @@ pub struct RoomRow {
     /// Editable group brief, when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_brief: Option<String>,
+    /// Monotonic version counter incremented on each group brief change (omitted while `0`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub group_brief_version: u32,
+    /// Author id of the last group brief change, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_brief_updated_by: Option<String>,
     /// Optional designated group Lead agent id, when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_agent_id: Option<crate::ids::ConfiguredAgentId>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if requires &T"
+)]
+const fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 impl RoomRow {
@@ -326,6 +346,8 @@ mod tests {
             agents: None,
             external_connections: None,
             group_brief: None,
+            group_brief_version: 0,
+            group_brief_updated_by: None,
             lead_agent_id: None,
         }
     }
@@ -477,6 +499,8 @@ mod tests {
             kind: "ongoing".to_owned(),
             description: Some("Core platform channel".to_owned()),
             group_brief: None,
+            group_brief_version: 0,
+            group_brief_updated_by: None,
             lead_agent_id: None,
             project_id: None,
             project_name: None,
@@ -492,6 +516,7 @@ mod tests {
                 "visibility": "public",
                 "kind": "ongoing",
                 "description": "Core platform channel",
+                "groupBriefVersion": 0,
                 "archived": false,
             })
         );

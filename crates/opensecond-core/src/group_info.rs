@@ -6,9 +6,9 @@
 
 use jiff::Timestamp;
 
-use crate::agents::{Agent, AgentId};
+use crate::agents::{Agent, AgentId, EscalationPolicy};
 use crate::ids::{MessageId, RoomId};
-use crate::memory::recall::Filter;
+use crate::memory::recall::{ActorRoomMembership, Filter, HistoryCutoff, compute_readable_scope};
 use crate::message::Message;
 use crate::rebac::SpaceAccess;
 use crate::room_post::{
@@ -147,17 +147,22 @@ pub const fn default_share_past_messages(is_guest: bool) -> bool {
     !is_guest
 }
 
-/// Effective message-id cutoff enforced for a member: `Some(cutoff)` when history sharing is off,
-/// `None` when past messages are shared.
+/// Effective fail-closed history cutoff enforced for a member: `None` when past messages are
+/// shared, `Some(AfterMessage(id))` when captured on join, or `Some(AtOrAfterTimestamp(joined_at))`
+/// when `share_past_messages` is `false` and no message id cutoff was recorded.
 #[must_use]
 pub const fn effective_history_cutoff(
     share_past_messages: bool,
     history_cutoff_message_id: Option<MessageId>,
-) -> Option<MessageId> {
+    joined_at: Timestamp,
+) -> Option<HistoryCutoff> {
     if share_past_messages {
         None
     } else {
-        history_cutoff_message_id
+        match history_cutoff_message_id {
+            Some(id) => Some(HistoryCutoff::AfterMessage(id)),
+            None => Some(HistoryCutoff::AtOrAfterTimestamp(joined_at)),
+        }
     }
 }
 
@@ -185,14 +190,8 @@ pub fn filter_visible_history(
     }
 }
 
-/// Forces a recall [`Filter`] into strict cross-Space Guest confinement:
-/// ONLY post-cutoff `chat` messages in `assigned_room` and the guest's own `agent-<id>` facts
-/// may ever match — NEVER host-Space facts, shared owner facts, sibling channels, host
-/// tasks/notes/sessions/voice, or pre-join messages.
-///
-/// Note: `exclude_sensitive_facts` stays `false` because `is_external_readable_fact` rejects
-/// `agent-<id>` categories; `allowed_fact_category` already strictly rejects every owner,
-/// sensitive, `health`, `money`, and host-Space fact category.
+/// Forces a recall [`Filter`] into strict cross-Space Guest confinement by delegating to
+/// [`compute_readable_scope`] and [`crate::memory::recall::ReadableScope::apply_to_filter`].
 #[must_use]
 pub fn constrain_recall_filter_for_guest(
     requested: &Filter,
@@ -200,26 +199,145 @@ pub fn constrain_recall_filter_for_guest(
     agent_id: &AgentId,
     share_past_messages: bool,
     history_cutoff_message_id: Option<MessageId>,
+    joined_at: Timestamp,
 ) -> Filter {
-    let source = match requested.source.as_deref() {
-        None => None,
-        Some("chat") => Some("chat".to_owned()),
-        Some("fact") => Some("fact".to_owned()),
-        Some(_) => Some("__guest_denied__".to_owned()),
+    let membership = ActorRoomMembership::Guest {
+        agent_id: agent_id.clone(),
+        room: assigned_room,
+        share_past_messages,
+        history_cutoff_message_id,
+        joined_at,
     };
-    Filter {
-        source,
-        since: requested.since,
-        until: requested.until,
-        without_notes: true,
-        room: Some(assigned_room),
-        space: None,
-        exclude_sensitive_facts: false,
-        after_chat_message_id: effective_history_cutoff(
-            share_past_messages,
-            history_cutoff_message_id,
-        ),
-        allowed_fact_category: Some(agent_id.facts_category()),
+    compute_readable_scope(&membership)
+        .apply_to_filter(requested)
+        .unwrap_or_else(|| Filter {
+            source: Some("__guest_denied__".to_owned()),
+            without_notes: true,
+            room: Some(assigned_room),
+            allowed_fact_category: Some(agent_id.facts_category()),
+            ..Filter::default()
+        })
+}
+
+/// Pure eligibility rule for designating a group's Lead agent (cross-Space Guests cannot lead
+/// a host-Space group).
+///
+/// # Errors
+///
+/// Static human-readable refusal explaining why the candidate cannot be designated Lead.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "pure policy predicate mapping four independent eligibility checks"
+)]
+pub const fn validate_lead_agent_eligibility(
+    agent_exists: bool,
+    agent_enabled: bool,
+    in_roster: bool,
+    is_guest: bool,
+) -> Result<(), &'static str> {
+    if !agent_exists {
+        return Err("There is no such agent.");
+    }
+    if !agent_enabled {
+        return Err("Agent is disabled and cannot be designated group Lead.");
+    }
+    if !in_roster {
+        return Err("Agent must be a member of this group before being designated Lead.");
+    }
+    if is_guest {
+        return Err("Cross-space guests cannot be designated group Lead.");
+    }
+    Ok(())
+}
+
+/// Pure budget brake classification for Agent Info monthly limit summaries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BudgetBrakeTier {
+    /// Within healthy budget headroom (< 80% spent).
+    Ok,
+    /// Approaching monthly cap (>= 80% spent).
+    SoftWarn,
+    /// Monthly cap reached or exceeded (>= 100% spent).
+    HardBrake,
+}
+
+/// Pure computed monthly budget metrics displayed in Agent Info.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BudgetSummaryMetrics {
+    /// Remaining budget cents after spent and active reservations (`None` when unlimited).
+    pub remaining_cents: Option<u64>,
+    /// Percentage spent capped at `999` (`None` when unlimited or zero limit).
+    pub utilization_pct: Option<u32>,
+    /// Brake status tier (`Ok`, `SoftWarn` at 80%, `HardBrake` at 100%).
+    pub brake: BudgetBrakeTier,
+}
+
+/// Pure calculation of Agent Info monthly budget summary metrics and brake tier.
+#[must_use]
+pub fn compute_budget_summary(
+    limit_cents: Option<u64>,
+    spent_cents: u64,
+    reserved_cents: u64,
+) -> BudgetSummaryMetrics {
+    let remaining_cents =
+        limit_cents.map(|limit| limit.saturating_sub(spent_cents.saturating_add(reserved_cents)));
+    let utilization_pct = limit_cents.filter(|&limit| limit > 0).map(|limit| {
+        u32::try_from(((u128::from(spent_cents) * 100) / u128::from(limit)).min(999)).unwrap_or(999)
+    });
+    let brake = match limit_cents {
+        Some(limit) if limit > 0 && spent_cents >= limit => BudgetBrakeTier::HardBrake,
+        Some(limit) if limit > 0 && spent_cents.saturating_mul(10) >= limit.saturating_mul(8) => {
+            BudgetBrakeTier::SoftWarn
+        }
+        _ => BudgetBrakeTier::Ok,
+    };
+    BudgetSummaryMetrics {
+        remaining_cents,
+        utilization_pct,
+        brake,
+    }
+}
+
+/// Pure display label formatter for an agent's model/compute routing summary.
+#[must_use]
+pub fn format_model_compute_label(
+    primary_device: Option<&str>,
+    primary_instance: Option<&str>,
+    default_provider: Option<&str>,
+    default_model: Option<&str>,
+) -> String {
+    if let (Some(device), Some(instance)) = (primary_device, primary_instance) {
+        return format!("{device}:{instance}");
+    }
+    if let Some(model) = default_model.filter(|m| !m.trim().is_empty()) {
+        return format!("Auto ({model})");
+    }
+    if let Some(provider) = default_provider.filter(|p| !p.trim().is_empty()) {
+        return format!("Auto ({provider})");
+    }
+    "Auto".to_owned()
+}
+
+/// Pure display label formatter for an agent's approval policy summary.
+#[must_use]
+pub fn format_approvals_summary_label(policy_count: usize, escalation: EscalationPolicy) -> String {
+    if policy_count == 0 {
+        return match escalation {
+            EscalationPolicy::OneHop => "Ask outward".to_owned(),
+            EscalationPolicy::DirectOwner => "Ask owner".to_owned(),
+            EscalationPolicy::ManagerOnly => "Ask lead".to_owned(),
+        };
+    }
+    format!("{policy_count} custom policies")
+}
+
+/// Centered system event pill text when a group's brief is updated or cleared.
+#[must_use]
+pub fn format_brief_updated_pill(updated_by: &str, cleared: bool, version: u32) -> String {
+    if cleared {
+        format!("{updated_by} cleared group brief (v{version})")
+    } else {
+        format!("{updated_by} updated group brief (v{version})")
     }
 }
 
@@ -436,7 +554,7 @@ mod tests {
             budget_limit_cents: None,
             budget_spent_cents: 0,
             visibility_mode: crate::agents::VisibilityMode::Auto,
-            escalation_policy: crate::agents::EscalationPolicy::OneHop,
+            escalation_policy: EscalationPolicy::OneHop,
             escalation_note: None,
             max_concurrent_threads: crate::agents::DEFAULT_MAX_CONCURRENT_THREADS,
             notification_mode: crate::room_notifications::NotificationMode::All,
@@ -452,6 +570,8 @@ mod tests {
             parent: Some(RoomId::MAIN),
             task: None,
             group_brief: None,
+            group_brief_version: 0,
+            group_brief_updated_by: None,
             lead_agent_id: None,
         }
     }
@@ -628,13 +748,18 @@ mod tests {
             .len(),
             4
         );
+        let joined = Timestamp::from_second(250).unwrap();
         assert_eq!(
-            effective_history_cutoff(true, Some(MessageId::new(2))),
+            effective_history_cutoff(true, Some(MessageId::new(2)), joined),
             None
         );
         assert_eq!(
-            effective_history_cutoff(false, Some(MessageId::new(2))),
-            Some(MessageId::new(2))
+            effective_history_cutoff(false, Some(MessageId::new(2)), joined),
+            Some(HistoryCutoff::AfterMessage(MessageId::new(2)))
+        );
+        assert_eq!(
+            effective_history_cutoff(false, None, joined),
+            Some(HistoryCutoff::AtOrAfterTimestamp(joined))
         );
         let with_cutoff: Vec<i64> = filter_visible_history(
             &msgs,
@@ -658,6 +783,7 @@ mod tests {
     #[test]
     fn constrains_guest_recall_filter_against_escapes() {
         let eli = AgentId::parse("eli").unwrap();
+        let joined = Timestamp::from_second(500).unwrap();
         let attempt = Filter {
             source: Some("note".to_owned()),
             since: None,
@@ -667,6 +793,7 @@ mod tests {
             space: Some(SpaceId::new(2)),
             exclude_sensitive_facts: false,
             after_chat_message_id: None,
+            at_or_after_chat_ts: None,
             allowed_fact_category: None,
         };
         let locked = constrain_recall_filter_for_guest(
@@ -675,6 +802,7 @@ mod tests {
             &eli,
             false,
             Some(MessageId::new(10)),
+            joined,
         );
         assert_eq!(locked.source.as_deref(), Some("__guest_denied__"));
         assert_eq!(locked.room, Some(RoomId::new(20)));
@@ -682,7 +810,19 @@ mod tests {
         assert!(locked.without_notes);
         assert!(!locked.exclude_sensitive_facts);
         assert_eq!(locked.after_chat_message_id, Some(MessageId::new(10)));
+        assert_eq!(locked.at_or_after_chat_ts, None);
         assert_eq!(locked.allowed_fact_category.as_deref(), Some("agent-eli"));
+
+        // Fail-closed fallback when cutoff message id is missing and share_past_messages is false.
+        let fallback =
+            constrain_recall_filter_for_guest(&attempt, RoomId::new(20), &eli, false, None, joined);
+        assert_eq!(fallback.after_chat_message_id, None);
+        assert_eq!(fallback.at_or_after_chat_ts, Some(joined));
+        assert_eq!(
+            effective_history_cutoff(false, None, joined),
+            Some(HistoryCutoff::AtOrAfterTimestamp(joined))
+        );
+        assert_eq!(effective_history_cutoff(true, None, joined), None);
 
         let broad = Filter {
             source: None,
@@ -696,15 +836,35 @@ mod tests {
             &eli,
             true,
             Some(MessageId::new(10)),
+            joined,
         );
         assert_eq!(locked_broad.source, None);
         assert_eq!(locked_broad.after_chat_message_id, None);
+        assert_eq!(locked_broad.at_or_after_chat_ts, None);
         assert_eq!(locked_broad.room, Some(RoomId::new(20)));
         assert_eq!(locked_broad.space, None);
         assert_eq!(
             locked_broad.allowed_fact_category.as_deref(),
             Some("agent-eli")
         );
+
+        assert!(validate_lead_agent_eligibility(true, true, true, false).is_ok());
+        assert!(validate_lead_agent_eligibility(true, true, true, true).is_err());
+        assert!(validate_lead_agent_eligibility(true, true, false, false).is_err());
+        assert!(validate_lead_agent_eligibility(true, false, true, false).is_err());
+        assert!(validate_lead_agent_eligibility(false, true, true, false).is_err());
+        assert_eq!(
+            format_brief_updated_pill("owner", false, 3),
+            "owner updated group brief (v3)"
+        );
+        assert_eq!(
+            format_brief_updated_pill("owner", true, 4),
+            "owner cleared group brief (v4)"
+        );
+        let metrics = compute_budget_summary(Some(1000), 800, 50);
+        assert_eq!(metrics.remaining_cents, Some(150));
+        assert_eq!(metrics.utilization_pct, Some(80));
+        assert_eq!(metrics.brake, BudgetBrakeTier::SoftWarn);
     }
 
     #[test]

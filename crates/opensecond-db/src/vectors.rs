@@ -11,8 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use opensecond_core::memory::recall::{
-    VectorEncoding, Vectors, decode_vector_to_f32, reencode_vector_blob,
+    VectorEncoding, VectorScope, Vectors, decode_vector_to_f32, reencode_vector_blob,
 };
+use opensecond_core::{RoomId, SpaceId};
 use sea_orm::sea_query::{OnConflict, Query};
 use sea_orm::sqlx::sqlite::{SqliteJournalMode, SqliteSynchronous};
 use sea_orm::{
@@ -22,7 +23,7 @@ use sea_orm::{
 use sea_orm_migration::MigratorTrait;
 use tokio::sync::OnceCell;
 
-use crate::entity::doc_vector;
+use crate::entity::{doc_vector, sidecar_vector};
 use crate::migration::VecsMigrator;
 use crate::{DatabaseUrl, DbError, RETRY_OPEN_AFTER, Timing, begin_write, is_busy, migrate};
 
@@ -168,27 +169,55 @@ impl VecDatabase {
             .collect())
     }
 
-    /// Upserts pre-encoded `(id, blob)` rows inside one immediate write transaction.
+    /// Upserts pre-encoded `(id, blob)` rows inside one immediate write transaction (unscoped).
     ///
     /// # Errors
     ///
     /// [`DbError::Query`].
     pub async fn upsert_blobs(&self, rows: &[(i64, Vec<u8>)]) -> Result<(), DbError> {
+        let scoped: Vec<(i64, VectorScope, Vec<u8>)> = rows
+            .iter()
+            .map(|(id, blob)| (*id, VectorScope::default(), blob.clone()))
+            .collect();
+        self.upsert_scoped_blobs(&scoped).await
+    }
+
+    /// Upserts pre-encoded `(id, scope, blob)` rows carrying `(space_id, room_id)` ownership tags.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn upsert_scoped_blobs(
+        &self,
+        rows: &[(i64, VectorScope, Vec<u8>)],
+    ) -> Result<(), DbError> {
         if rows.is_empty() {
             return Ok(());
         }
         let txn = begin_write(&self.conn).await?;
-        for chunk in rows.chunks(WRITE_CHUNK) {
+        for chunk in rows.chunks(200) {
             let mut query = Query::insert();
-            query
-                .into_table(doc_vector::Entity)
-                .columns([doc_vector::Column::Id, doc_vector::Column::V]);
-            for (id, blob) in chunk {
-                query.values_panic([(*id).into(), blob.clone().into()]);
+            query.into_table(sidecar_vector::Entity).columns([
+                sidecar_vector::Column::Id,
+                sidecar_vector::Column::V,
+                sidecar_vector::Column::SpaceId,
+                sidecar_vector::Column::RoomId,
+            ]);
+            for (id, scope, blob) in chunk {
+                query.values_panic([
+                    (*id).into(),
+                    blob.clone().into(),
+                    scope.space.map(SpaceId::get).into(),
+                    scope.room.map(RoomId::get).into(),
+                ]);
             }
             query.on_conflict(
-                OnConflict::column(doc_vector::Column::Id)
-                    .update_column(doc_vector::Column::V)
+                OnConflict::column(sidecar_vector::Column::Id)
+                    .update_columns([
+                        sidecar_vector::Column::V,
+                        sidecar_vector::Column::SpaceId,
+                        sidecar_vector::Column::RoomId,
+                    ])
                     .to_owned(),
             );
             txn.execute(&query).await?;
@@ -272,14 +301,14 @@ impl VecDatabase {
         load_all_f32_from_conn(&self.conn).await
     }
 
-    /// Streams every stored vector directly into a flat quantized [`Vectors`] block without
-    /// per-row `Vec<f32>` allocations for `Int8` blobs.
+    /// Streams every stored vector directly into a flat quantized [`Vectors`] block together
+    /// with `(space_id, room_id)` ownership tags for pre-top-k filtering.
     ///
     /// # Errors
     ///
     /// [`DbError::Query`] or [`DbError::CorruptValue`].
     pub async fn load_vectors_block(&self) -> Result<Vectors, DbError> {
-        load_vectors_block_from_conn(&self.conn).await
+        load_scoped_vectors_block_from_conn(&self.conn).await
     }
 
     /// Reclaims freed pages inside the sidecar vector database.
@@ -428,6 +457,61 @@ pub(crate) async fn load_all_f32_from_conn(
         }
     }
     Ok(out)
+}
+
+pub(crate) async fn load_scoped_vectors_block_from_conn(
+    conn: &DatabaseConnection,
+) -> Result<Vectors, DbError> {
+    let total = usize::try_from(sidecar_vector::Entity::find().count(conn).await?).unwrap_or(0);
+    let mut block = Vectors::default();
+    let mut preallocated = false;
+    let mut last_id = i64::MIN;
+    let mut first = true;
+    loop {
+        let mut query = sidecar_vector::Entity::find()
+            .order_by_asc(sidecar_vector::Column::Id)
+            .limit(READ_PAGE);
+        if !first {
+            query = query.filter(sidecar_vector::Column::Id.gt(last_id));
+        }
+        let rows = query.all(conn).await?;
+        if rows.is_empty() {
+            break;
+        }
+        first = false;
+        for row in rows {
+            last_id = row.id;
+            if !preallocated && total > 0 {
+                let first_dim =
+                    match opensecond_core::memory::recall::detect_vector_encoding(&row.v) {
+                        Ok(VectorEncoding::Int8) => row.v.len().saturating_sub(8),
+                        Ok(VectorEncoding::F16) => row.v.len().saturating_sub(4) / 2,
+                        Ok(VectorEncoding::F32) => row.v.len() / 4,
+                        Err(error) => {
+                            return Err(DbError::CorruptValue {
+                                column: "vecs.v",
+                                value: format!("id {}: {error}", row.id),
+                            });
+                        }
+                    };
+                if first_dim > 0 {
+                    block = Vectors::with_capacity(total, first_dim);
+                    preallocated = true;
+                }
+            }
+            let scope = VectorScope {
+                space: row.space_id.map(SpaceId::new),
+                room: row.room_id.map(RoomId::new),
+            };
+            block
+                .push_scoped_blob(row.id, scope, &row.v)
+                .map_err(|error| DbError::CorruptValue {
+                    column: "vecs.v",
+                    value: format!("id {}: {error}", row.id),
+                })?;
+        }
+    }
+    Ok(block)
 }
 
 pub(crate) async fn load_vectors_block_from_conn(

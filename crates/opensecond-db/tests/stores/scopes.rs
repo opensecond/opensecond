@@ -457,7 +457,11 @@ async fn create_thread_and_guest_agents_in_space_track_active_thread_guests() {
 }
 
 #[tokio::test]
-async fn w13_group_brief_channel_guest_cutoff_and_clear_cursor_persist() {
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end store test covering group brief, guest cutoff, and cursor reset"
+)]
+async fn group_brief_channel_guest_cutoff_and_clear_cursor_persist() {
     let (_dir, db) = database().await;
     let space = db
         .spaces()
@@ -486,13 +490,15 @@ async fn w13_group_brief_channel_guest_cutoff_and_clear_cursor_persist() {
         .unwrap();
     let updated = db
         .rooms()
-        .set_group_brief(channel.id, Some("Ship Q2 launch assets"))
+        .set_group_brief(channel.id, Some("Ship Q2 launch assets"), Some("owner"))
         .await
         .unwrap();
     assert_eq!(
         updated.group_brief.as_deref(),
         Some("Ship Q2 launch assets")
     );
+    assert_eq!(updated.group_brief_version, 1);
+    assert_eq!(updated.group_brief_updated_by.as_deref(), Some("owner"));
     assert_eq!(
         db.scopes()
             .meta(channel.id)
@@ -576,6 +582,11 @@ async fn assert_lead_and_brief_clear(db: &Database, channel_id: RoomId, eli: &Ag
     assert_eq!(meta.lead_agent_id.as_ref(), Some(eli));
     let no_lead = db.rooms().set_lead_agent(channel_id, None).await.unwrap();
     assert_eq!(no_lead.lead_agent_id, None);
-    let cleared = db.rooms().set_group_brief(channel_id, None).await.unwrap();
+    let cleared = db
+        .rooms()
+        .set_group_brief(channel_id, None, Some("owner"))
+        .await
+        .unwrap();
     assert_eq!(cleared.group_brief, None);
+    assert_eq!(cleared.group_brief_version, 2);
 }

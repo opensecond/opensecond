@@ -175,6 +175,7 @@ impl Guard {
             files: Vec::new(),
             amount_cents: None,
             task: Some(task),
+            in_guest_room: false,
         };
         self.decide(task, &agent, hook, &ask).await
     }
@@ -301,6 +302,7 @@ impl Guard {
             files: Vec::new(),
             amount_cents: None,
             task: Some(task),
+            in_guest_room: false,
         };
         self.decide(task, &agent, hook, &ask).await
     }

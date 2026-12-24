@@ -596,6 +596,11 @@ impl AppState {
             self.rooms().store().clone(),
             Arc::clone(&self.inner.core.clock),
         )
+        .with_fencing(
+            self.messages().clone(),
+            self.execution_gate().clone(),
+            self.talk().clone(),
+        )
     }
 
     /// Group Info, cross-Space Guest joining, participation modes, event pills, and `@mention`

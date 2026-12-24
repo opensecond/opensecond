@@ -140,6 +140,7 @@ pub(crate) async fn agents_are_made_changed_and_deleted() {
                 files: Vec::new(),
                 amount_cents: None,
                 task: None,
+                in_guest_room: false,
             },
         )
         .await
@@ -234,6 +235,7 @@ pub(crate) async fn approvers_and_trusted_requesters_are_kept() {
                 files: Vec::new(),
                 amount_cents: None,
                 task: None,
+                in_guest_room: false,
             },
         )
         .await
@@ -981,7 +983,7 @@ pub(crate) async fn agent_dm_statuses() {
     reason = "end-to-end test covers all statuses and live availability transitions for Agent Info"
 )]
 #[tokio::test]
-pub(crate) async fn w13_agent_info_read_update_and_add_to_group() {
+pub(crate) async fn agent_info_read_update_and_add_to_group() {
     use opensecond_api::agents::{AgentAvailabilityStatus, AgentInfoResponse};
     use opensecond_api::error::ErrorBody;
     use opensecond_api::ids::ConfiguredAgentId;
@@ -991,8 +993,8 @@ pub(crate) async fn w13_agent_info_read_update_and_add_to_group() {
     use opensecond_core::RoomId;
 
     let app = TestApp::new().await;
-    let info_url = paths::agent_info(&ConfiguredAgentId::new("w13-bot"));
-    let groups_url = paths::agent_groups(&ConfiguredAgentId::new("w13-bot"));
+    let info_url = paths::agent_info(&ConfiguredAgentId::new("info-bot"));
+    let groups_url = paths::agent_groups(&ConfiguredAgentId::new("info-bot"));
     let bad_url = paths::agent_info(&ConfiguredAgentId::new("INVALID_ID"));
     let missing_url = paths::agent_info(&ConfiguredAgentId::new("missing-bot"));
     let missing_groups = paths::agent_groups(&ConfiguredAgentId::new("missing-bot"));
@@ -1050,8 +1052,8 @@ pub(crate) async fn w13_agent_info_read_update_and_add_to_group() {
     // Create agent and group channel.
     let created: opensecond_api::agents::AgentPage = app
         .call(Call::post(paths::AGENTS).token(&session).json(&json!({
-            "id": "w13-bot",
-            "name": "W13 Bot",
+            "id": "info-bot",
+            "name": "Info Bot",
             "principal": "owner",
             "role": "Architect",
             "persona": "Design reliable systems."
@@ -1101,7 +1103,7 @@ pub(crate) async fn w13_agent_info_read_update_and_add_to_group() {
         .call(Call::get(&info_url).token(&session))
         .await
         .read_as();
-    assert_eq!(info.id.as_str(), "w13-bot");
+    assert_eq!(info.id.as_str(), "info-bot");
     assert_eq!(info.role.as_deref(), Some("Architect"));
     assert_eq!(
         info.instructions.as_deref(),
@@ -1118,7 +1120,7 @@ pub(crate) async fn w13_agent_info_read_update_and_add_to_group() {
 
     // Live turn transitions availabilityStatus -> busy.
     let live_agent =
-        opensecond_server::services::live::LiveAgent::new("w13-bot", Some("W13 Bot".to_owned()));
+        opensecond_server::services::live::LiveAgent::new("info-bot", Some("Info Bot".to_owned()));
     let turn = app.state.live().begin_lane_turn(
         RoomId::new(group.room.get()),
         &live_agent,
@@ -1132,7 +1134,7 @@ pub(crate) async fn w13_agent_info_read_update_and_add_to_group() {
     assert_eq!(busy.availability_status, AgentAvailabilityStatus::Busy);
     app.state.live().end_lane_turn(
         RoomId::new(group.room.get()),
-        "w13-bot",
+        "info-bot",
         turn,
         opensecond_api::live::TurnEndReason::Replied,
         None,

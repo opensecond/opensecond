@@ -36,6 +36,10 @@ pub(crate) struct Model {
     pub(crate) kind: String,
     /// Editable group brief injected into every participating agent's context.
     pub(crate) group_brief: Option<String>,
+    /// Monotonic version counter incremented on each group brief update.
+    pub(crate) group_brief_version: i32,
+    /// Author id of the last group brief update.
+    pub(crate) group_brief_updated_by: Option<String>,
     /// Optional designated group Lead agent id (separate from per-member mode).
     pub(crate) lead_agent_id: Option<String>,
     /// What was said in it.

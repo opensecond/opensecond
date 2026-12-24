@@ -533,6 +533,12 @@ async fn before_turn_context_matches_facts_respects_trust_and_purges_on_forget()
         active_task_id: None,
         project: None,
         remaining_token_budget: 500,
+        actor_agent_id: None,
+        readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+            space: SpaceId::PERSONAL,
+            room_cutoff: None,
+        },
+        has_guests_in_room: false,
     };
     let hook_started = Instant::now();
     let direct_frames = state
@@ -654,6 +660,12 @@ async fn before_turn_context_matches_facts_respects_trust_and_purges_on_forget()
             active_task_id: None,
             project: None,
             remaining_token_budget: 500,
+            actor_agent_id: None,
+            readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+                space: SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+            has_guests_in_room: false,
         })
         .await;
     let joined = post_forget_frames
@@ -1738,6 +1750,12 @@ async fn before_turn_context_recalls_a_decision_from_another_room_of_the_project
         active_task_id: None,
         project: Some(lantern),
         remaining_token_budget: 2_000,
+        actor_agent_id: None,
+        readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+            space: SpaceId::PERSONAL,
+            room_cutoff: None,
+        },
+        has_guests_in_room: false,
     };
     let started = Instant::now();
     let frames = state.plugins().hooks().before_turn_context(&input).await;
@@ -2288,6 +2306,7 @@ async fn memory_and_beliefs_both_receive_perceived_grounding_packet_and_mcp_tool
         tool_count: 0,
         completed_at: "2026-12-10T09:00:00Z".parse().unwrap(),
         usage: None,
+        author_is_guest: false,
     });
     state.plugins().hooks().drain(Duration::from_secs(2)).await;
 
@@ -2737,6 +2756,12 @@ async fn memory_space_partitions_enforce_strict_isolation_across_api_mcp_and_tur
             active_task_id: None,
             project: None,
             remaining_token_budget: 2_000,
+            actor_agent_id: None,
+            readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+                space: SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+            has_guests_in_room: false,
         })
         .await;
     let pf_text = personal_frame
@@ -2763,6 +2788,12 @@ async fn memory_space_partitions_enforce_strict_isolation_across_api_mcp_and_tur
             active_task_id: None,
             project: None,
             remaining_token_budget: 2_000,
+            actor_agent_id: None,
+            readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+                space: SpaceId::new(work_id),
+                room_cutoff: None,
+            },
+            has_guests_in_room: false,
         })
         .await;
     let wf_text = work_frame
@@ -3054,6 +3085,12 @@ async fn memory_concept_graph_links_boost_recall_and_turn_context_within_space()
             active_task_id: None,
             project: None,
             remaining_token_budget: 2_000,
+            actor_agent_id: None,
+            readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+                space: SpaceId::new(work_id),
+                room_cutoff: None,
+            },
+            has_guests_in_room: false,
         })
         .await;
     let frame_text = turn_frames

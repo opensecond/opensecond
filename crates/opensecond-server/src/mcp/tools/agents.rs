@@ -58,6 +58,7 @@ impl Tool for AgentReply {
     }
 
     async fn call(&self, ctx: &ToolContext, args: AgentReplyArgs) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let agent = calling_agent(ctx).await?;
         let files = args.files.unwrap_or_default();
         let count = files.len();
@@ -121,6 +122,7 @@ impl Tool for AgentThread {
         ctx: &ToolContext,
         args: AgentThreadArgs,
     ) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let agent = calling_agent(ctx).await?;
         let messages = ctx
             .app

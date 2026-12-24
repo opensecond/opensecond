@@ -484,7 +484,11 @@ impl PerceiveService {
         &self,
         input: &TurnContextInput,
     ) -> Result<Vec<ContextFrame>, PluginError> {
-        if input.prompt_preview.trim_start().starts_with("Event:") {
+        if input.has_guests_in_room
+            || input.readable_scope.is_denied()
+            || input.readable_scope.is_guest()
+            || input.prompt_preview.trim_start().starts_with("Event:")
+        {
             return Ok(Vec::new());
         }
 
@@ -595,7 +599,9 @@ impl PerceiveService {
     /// `after_turn`: evaluates completed user turns off the critical reply path using the
     /// configured [`PerceiveBackend`] and fails open on disabled/unreachable backends.
     pub(crate) async fn after_turn(&self, event: &TurnCompletedEvent) -> Result<(), PluginError> {
-        if matches!(event.outcome, TurnOutcome::Stopped | TurnOutcome::Failed) {
+        if event.author_is_guest
+            || matches!(event.outcome, TurnOutcome::Stopped | TurnOutcome::Failed)
+        {
             return Ok(());
         }
         self.observe_turn_message(event.room, event.prompt_message_id, event.completed_at)
@@ -640,6 +646,7 @@ impl PerceiveService {
             tool_count: 0,
             completed_at,
             usage: None,
+            author_is_guest: false,
         };
 
         let Ok(ctx) = self.context() else {
@@ -1756,6 +1763,7 @@ mod tests {
             tool_count: 0,
             completed_at: jiff::Timestamp::UNIX_EPOCH,
             usage: None,
+            author_is_guest: false,
         };
         assert!(build_turn_envelope(&recent, &assistant_ev).is_none());
 

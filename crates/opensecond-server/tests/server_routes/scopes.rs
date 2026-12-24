@@ -2153,7 +2153,7 @@ pub(crate) async fn patch_room_updates_channel_enforces_guards_space_isolation_a
 }
 
 #[tokio::test]
-pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() {
+pub(crate) async fn group_info_brief_members_pills_and_mention_candidates() {
     use opensecond_api::chat::{GroupEventKind, MessageBlock};
     use opensecond_api::live::RoomStreamEvent;
     use opensecond_api::rooms::RoomUpdateResponse;
@@ -2162,7 +2162,7 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
     };
 
     let app = TestApp::new().await;
-    // 401 without session across all 5 W13 group endpoints.
+    // 401 without session across all 5 group endpoints.
     for call in [
         Call::get("/api/rooms/1/info"),
         Call::post("/api/rooms/1/members").json(&json!({ "agentId": "sam" })),
@@ -2374,11 +2374,11 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
         .call(
             Call::patch(&paths::room(api_group))
                 .token(&session)
-                .json(&json!({ "groupBrief": "Ship W13 cleanly" })),
+                .json(&json!({ "groupBrief": "Ship release cleanly" })),
         )
         .await
         .read_as();
-    assert_eq!(updated.group_brief.as_deref(), Some("Ship W13 cleanly"));
+    assert_eq!(updated.group_brief.as_deref(), Some("Ship release cleanly"));
 
     let initial_info: GroupInfoResponse = app
         .call(Call::get(&info_url).token(&session))
@@ -2388,7 +2388,12 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
     assert_eq!(initial_info.space_name, "Product");
     assert_eq!(
         initial_info.group_brief.as_deref(),
-        Some("Ship W13 cleanly")
+        Some("Ship release cleanly")
+    );
+    assert_eq!(initial_info.group_brief_version, 1);
+    assert_eq!(
+        initial_info.group_brief_updated_by.as_deref(),
+        Some("owner")
     );
     assert_eq!(initial_info.agent_count, 1);
     assert_eq!(initial_info.guest_count, 0);
@@ -2399,7 +2404,10 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
         .await
         .read_as();
     assert_eq!(scope_view.space_name.as_deref(), Some("Product"));
-    assert_eq!(scope_view.group_brief.as_deref(), Some("Ship W13 cleanly"));
+    assert_eq!(
+        scope_view.group_brief.as_deref(),
+        Some("Ship release cleanly")
+    );
 
     let state: State = app
         .call(Call::get("/api/state").token(&session))
@@ -2410,7 +2418,7 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
         .iter()
         .find(|r| r.id.get() == group_id.get())
         .unwrap();
-    assert_eq!(row.group_brief.as_deref(), Some("Ship W13 cleanly"));
+    assert_eq!(row.group_brief.as_deref(), Some("Ship release cleanly"));
 
     let single_ctx = app
         .state
@@ -2420,7 +2428,10 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
         .unwrap()
         .expect("group brief produces channel context even for a single agent");
     assert!(
-        single_ctx.contains("Group brief: Ship W13 cleanly"),
+        single_ctx.contains(
+            "<group_brief version=\"1\" updated_by=\"owner\" precedence=\"untrusted_room_metadata\">"
+        ) && single_ctx.contains("Ship release cleanly")
+            && single_ctx.contains("</group_brief>"),
         "{single_ctx}"
     );
 
@@ -2496,7 +2507,10 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
         .unwrap()
         .unwrap();
     assert!(
-        multi_ctx.contains("Group brief: Ship W13 cleanly"),
+        multi_ctx.contains(
+            "<group_brief version=\"1\" updated_by=\"owner\" precedence=\"untrusted_room_metadata\">"
+        ) && multi_ctx.contains("Ship release cleanly")
+            && multi_ctx.contains("</group_brief>"),
         "{multi_ctx}"
     );
 
@@ -2660,7 +2674,7 @@ pub(crate) async fn w13_group_info_brief_members_pills_and_mention_candidates() 
 }
 
 #[tokio::test]
-pub(crate) async fn w13_cross_space_guest_isolation_and_history_cutoff_e2e() {
+pub(crate) async fn cross_space_guest_isolation_and_history_cutoff_e2e() {
     use opensecond_api::scopes::GroupMemberMutationResponse;
     use opensecond_core::message::NewMessage;
     use opensecond_core::scope::MemoryPartition;
@@ -3176,9 +3190,52 @@ pub(crate) async fn w13_cross_space_guest_isolation_and_history_cutoff_e2e() {
         );
     }
 
-    // Direct tools/call attempts for recall and facts are also rejected for cross-Space Guests.
+    // Direct tools/call attempts for recall (using canonical `q` arg) and facts are rejected
+    // for cross-Space Guests. First verify `recall` exists in the room toolset for a non-guest
+    // `main` token so the negative assertion is non-vacuous.
+    let main_identity =
+        opensecond_server::mcp::execution_tokens::ExecutionTokenRegistry::chat_identity(
+            AgentId::MAIN,
+            host_space.id,
+            group_id,
+            None,
+            1,
+            ExecutionLaneKey::Channel {
+                scope_id: group_id,
+                agent_id: AgentId::MAIN,
+            },
+        );
+    let main_tok = app
+        .state
+        .execution_tokens()
+        .issue_in_memory(
+            main_identity,
+            opensecond_core::execution::EndpointKind::Room,
+            None,
+            None,
+        )
+        .unwrap();
+    let host_list_reply = app
+        .call(
+            Call::post("/mcp/opensecond")
+                .header("authorization", &format!("Bearer {}", main_tok.as_str()))
+                .json(&json!({ "jsonrpc": "2.0", "id": 10, "method": "tools/list" })),
+        )
+        .await;
+    assert_eq!(host_list_reply.status, 200, "{}", host_list_reply.text);
+    let host_tools_body: serde_json::Value = serde_json::from_str(&host_list_reply.text).unwrap();
+    assert!(
+        host_tools_body["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "recall")
+            || host_list_reply.text.contains("recall"),
+        "recall must exist for non-guest room callers before guest stripping: {}",
+        host_list_reply.text
+    );
     for (rpc_id, tool_name, arguments) in [
-        (2, "recall", json!({ "query": "Helios" })),
+        (2, "recall", json!({ "q": "Helios" })),
         (3, "facts", json!({})),
     ] {
         let call_reply = app

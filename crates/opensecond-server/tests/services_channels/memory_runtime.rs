@@ -181,16 +181,29 @@ async fn recall_indexes_the_tasks_their_history_and_the_voice_notes() {
         "the task and its line"
     );
     assert_eq!(recall.count_of("voice").await.unwrap(), 1);
-    let found = recall.search_words("passport", 10).await.unwrap();
+    let personal = opensecond_core::memory::recall::ReadableScope::Space {
+        space: opensecond_core::SpaceId::PERSONAL,
+        room_cutoff: None,
+    };
+    let found = recall
+        .search_words("passport", 10, &personal)
+        .await
+        .unwrap();
     assert!(
         found
             .iter()
             .any(|doc| doc.source == "task" && doc.title.contains("Renew the passport")),
         "{found:?}"
     );
-    let appointment = recall.search_words("appointment", 10).await.unwrap();
+    let appointment = recall
+        .search_words("appointment", 10, &personal)
+        .await
+        .unwrap();
     assert!(appointment.iter().any(|doc| doc.source == "task"));
-    let lanterns = recall.search_words("lanterns", 10).await.unwrap();
+    let lanterns = recall
+        .search_words("lanterns", 10, &personal)
+        .await
+        .unwrap();
     assert_eq!(lanterns.len(), 1);
     assert_eq!(
         lanterns[0].title,

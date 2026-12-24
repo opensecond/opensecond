@@ -42115,6 +42115,22 @@
               "null"
             ],
             "description": "Updated past-history sharing setting, when applicable."
+          },
+          "briefVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "New group brief version, when `kind` is `brief_updated`.",
+            "minimum": 0
+          },
+          "updatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Author id of the change (e.g., `\"owner\"`), when applicable."
           }
         }
       },
@@ -42226,6 +42242,19 @@
               "null"
             ],
             "description": "Editable group brief injected into every participating agent's context."
+          },
+          "groupBriefVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Monotonic version counter incremented on each group brief update.",
+            "minimum": 0
+          },
+          "groupBriefUpdatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Author id of the last group brief update, when known."
           },
           "leadAgentId": {
             "oneOf": [
@@ -59171,6 +59200,19 @@
             ],
             "description": "Editable group brief, when set."
           },
+          "groupBriefVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Monotonic version counter incremented on each group brief change (omitted while `0`).",
+            "minimum": 0
+          },
+          "groupBriefUpdatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Author id of the last group brief change, when known."
+          },
           "leadAgentId": {
             "oneOf": [
               {
@@ -59378,6 +59420,19 @@
               "null"
             ],
             "description": "Editable group brief injected into every participating agent's context, when set."
+          },
+          "groupBriefVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Monotonic version counter incremented on each group brief change.",
+            "minimum": 0
+          },
+          "groupBriefUpdatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Author id of the last group brief change, when known."
           },
           "leadAgentId": {
             "oneOf": [
@@ -60448,6 +60503,19 @@
               "null"
             ],
             "description": "Editable group brief injected into every participating agent's context."
+          },
+          "groupBriefVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Monotonic version counter incremented on each group brief update.",
+            "minimum": 0
+          },
+          "groupBriefUpdatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Author id of the last group brief update, when known."
           },
           "leadAgentId": {
             "oneOf": [

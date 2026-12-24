@@ -95,6 +95,8 @@ pub struct Turn {
     pub agent_token: Option<Token>,
     /// Start a fresh agent session instead of resuming the kept one.
     pub fresh_session: bool,
+    /// `true` when executed by a cross-Space or bounded-thread Guest.
+    pub is_guest: bool,
     /// The session lane it runs on (ADR 0045).
     pub lane: opensecond_core::execution::ExecutionLaneKey,
 }
@@ -355,6 +357,9 @@ pub trait Assistant: fmt::Debug + Send + Sync {
 
     /// Drops any cached in-memory runtime session for `room` on manual "Start afresh".
     fn reset_room_session(&self, _room: RoomId) {}
+
+    /// Drops any cached in-memory runtime session for `(room, agent)` when `agent` is removed.
+    fn reset_agent_lane_session(&self, _room: RoomId, _agent: &opensecond_core::agents::AgentId) {}
 
     /// Binds hut turn execution onto an assistant that routes by room target.
     fn use_runner_turns(

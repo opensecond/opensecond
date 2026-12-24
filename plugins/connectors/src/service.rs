@@ -835,6 +835,12 @@ impl JisrService {
     }
 
     pub(crate) fn before_turn_context(&self, input: &TurnContextInput) -> Vec<ContextFrame> {
+        if input.has_guests_in_room
+            || input.readable_scope.is_denied()
+            || input.readable_scope.is_guest()
+        {
+            return Vec::new();
+        }
         let config = self.current_config();
         if !config.enabled || !config.inject_turn_context {
             return Vec::new();

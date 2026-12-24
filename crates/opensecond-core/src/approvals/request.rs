@@ -97,6 +97,10 @@ fn file_name(index: usize, name: &str) -> Result<(), RequestError> {
 }
 
 /// The checks every request shares, new or imported.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shared validation helper for NewApproval and ImportedApproval"
+)]
 fn check_common(
     target: &str,
     summary: &str,
@@ -105,6 +109,7 @@ fn check_common(
     approver: &Approver,
     amount_cents: Option<u64>,
     file_names: &[&str],
+    guest_routed: bool,
 ) -> Result<(), RequestError> {
     text_field(target, "target", TARGET_MAX)?;
     text_field(summary, "summary", SUMMARY_MAX)?;
@@ -125,7 +130,11 @@ fn check_common(
     if *approver == Approver::Nobody {
         return Err(RequestError::NoApprover);
     }
-    if kind.is_fixed_core() && *approver != Approver::Owner {
+    if guest_routed {
+        if !matches!(approver, Approver::External(_) | Approver::AnyOf(_)) {
+            return Err(RequestError::FixedCore(kind));
+        }
+    } else if kind.is_fixed_core() && *approver != Approver::Owner {
         return Err(RequestError::FixedCore(kind));
     }
     if (kind == ActionKind::Payment) != amount_cents.is_some() {
@@ -158,6 +167,9 @@ pub struct NewApproval {
     pub amount_cents: Option<u64>,
     /// The task whose step asked, if one did.
     pub task: Option<TaskId>,
+    /// When `true`, this approval belongs to a cross-Space Guest and MUST route to an external
+    /// guest owner approver (`External` or `AnyOf`), never to the host server's `Approver::Owner`.
+    pub guest_routed: bool,
 }
 
 impl NewApproval {
@@ -197,6 +209,7 @@ impl NewApproval {
             &self.approver,
             self.amount_cents,
             &names,
+            self.guest_routed,
         )
     }
 }
@@ -322,6 +335,7 @@ impl ImportedApproval {
             &self.approver,
             amount,
             &names,
+            false,
         )?;
         note_field(self.state_reason.as_deref(), "state_reason")?;
         text_field(&self.source_ref, "source_ref", NOTE_MAX)?;
@@ -475,6 +489,7 @@ mod tests {
             approver: Approver::External(ApproverId::parse("example-lead").unwrap()),
             amount_cents: None,
             task: Some(TaskId::new(12)),
+            guest_routed: false,
         }
     }
 

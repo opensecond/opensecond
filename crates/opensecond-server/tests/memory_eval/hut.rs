@@ -282,7 +282,11 @@ impl Hut {
             until: until.and_then(opensecond_core::memory::recall::read_bound),
             ..Filter::default()
         };
-        self.recall.search(q, 8, &filter).await.unwrap()
+        let scope = opensecond_core::memory::recall::ReadableScope::Space {
+            space: opensecond_core::SpaceId::PERSONAL,
+            room_cutoff: None,
+        };
+        self.recall.search(q, 8, &filter, &scope).await.unwrap()
     }
 
     /// The keys of `found`'s hits, in order (a hit that is no piece of evidence: its reference).

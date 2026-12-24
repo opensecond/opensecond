@@ -78,13 +78,21 @@ impl Tool for AgentFacts {
             .into_iter()
             .map(|fact| AgentFact::of(fact, false))
             .collect();
-        let is_guest = ctx
+        let scope = ctx
             .app
             .agent_turns()
             .scopes()
-            .agent_is_guest_in(ctx.room, &agent.id)
+            .readable_scope(ctx.room, &agent.id)
             .await
-            .unwrap_or(true);
+            .unwrap_or(opensecond_core::memory::recall::ReadableScope::Denied);
+        if scope.is_denied() {
+            return Err(ToolError::refused("membership revoked for this room"));
+        }
+        let is_guest = scope.is_guest()
+            || ctx
+                .identity
+                .as_ref()
+                .is_some_and(opensecond_core::execution::ExecutionIdentity::is_guest);
         if !is_guest {
             let project = match agent.project {
                 Some(id) => ctx.app.tasks().project_name(id).await?,
@@ -149,6 +157,7 @@ impl Tool for AgentFactSet {
         ctx: &ToolContext,
         args: AgentFactSetArgs,
     ) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let agent = calling_agent(ctx).await?;
         let prefix = own_prefix(&agent);
         let id = args.id.filter(|id| !id.is_empty());
@@ -205,6 +214,7 @@ impl Tool for AgentFactDrop {
         ctx: &ToolContext,
         args: AgentFactDropArgs,
     ) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let agent = calling_agent(ctx).await?;
         let prefix = own_prefix(&agent);
         if !args.id.starts_with(&prefix) {

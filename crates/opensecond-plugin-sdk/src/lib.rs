@@ -368,7 +368,15 @@ mod tests {
         assert_eq!(reader.list_tombstones().await.unwrap(), Vec::new());
         assert_eq!(
             reader
-                .search_recall("q", 5, &opensecond_core::memory::recall::Filter::default())
+                .search_recall(
+                    "q",
+                    5,
+                    &opensecond_core::memory::recall::Filter::default(),
+                    &opensecond_core::memory::recall::ReadableScope::Space {
+                        space: opensecond_core::SpaceId::PERSONAL,
+                        room_cutoff: None,
+                    },
+                )
                 .await
                 .unwrap(),
             opensecond_core::memory::recall::Found::default()
@@ -457,6 +465,12 @@ mod tests {
             active_task_id: None,
             project: None,
             remaining_token_budget: 512,
+            actor_agent_id: None,
+            readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+            has_guests_in_room: false,
         };
         let _summary = TaskSummary {
             id: TaskId::new(1),

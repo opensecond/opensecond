@@ -15,11 +15,11 @@ use opensecond_api::scopes::{
 use opensecond_core::agents::{Agent, AgentId};
 use opensecond_core::group_info::{
     AgentAvailabilityStatus as CoreAvailability, GroupCandidateMembership, MentionCandidateItem,
-    classify_group_candidate, constrain_recall_filter_for_guest, default_group_member_mode,
-    default_share_past_messages, derive_agent_availability, effective_history_cutoff,
-    filter_and_partition_mention_candidates, format_history_sharing_changed_pill,
-    format_lead_changed_pill, format_member_added_pill, format_member_removed_pill,
-    format_mode_changed_pill, role_for_group_join,
+    classify_group_candidate, default_group_member_mode, default_share_past_messages,
+    derive_agent_availability, filter_and_partition_mention_candidates, format_brief_updated_pill,
+    format_history_sharing_changed_pill, format_lead_changed_pill, format_member_added_pill,
+    format_member_removed_pill, format_mode_changed_pill, role_for_group_join,
+    validate_lead_agent_eligibility,
 };
 use opensecond_core::memory::recall::{Filter as RecallFilter, Found as RecallFound};
 use opensecond_core::message::{Author, NewMessage};
@@ -207,6 +207,8 @@ impl GroupInfoService {
             archived,
             starred,
             group_brief: row.group_brief,
+            group_brief_version: u32::try_from(row.group_brief_version.max(0)).unwrap_or(0),
+            group_brief_updated_by: row.group_brief_updated_by,
             lead_agent_id: row
                 .lead_agent_id
                 .as_ref()
@@ -311,6 +313,8 @@ impl GroupInfoService {
                         previous_mode: None,
                         is_lead: Some(is_lead),
                         share_past_messages: Some(share),
+                        brief_version: None,
+                        updated_by: None,
                     },
                 )
                 .await?;
@@ -452,6 +456,10 @@ impl GroupInfoService {
         let Some(want_lead) = requested else {
             return Ok(None);
         };
+        if want_lead {
+            validate_lead_agent_eligibility(true, true, true, is_guest)
+                .map_err(GroupInfoError::refused)?;
+        }
         let is_currently_lead = current_lead == Some(agent_id);
         if want_lead == is_currently_lead {
             return Ok(None);
@@ -488,6 +496,8 @@ impl GroupInfoService {
                 previous_mode: None,
                 is_lead: Some(is_lead),
                 share_past_messages: None,
+                brief_version: None,
+                updated_by: None,
             },
         )
         .await
@@ -572,6 +582,8 @@ impl GroupInfoService {
                         previous_mode: Some(agent_mode_to_api(prev_mode)),
                         is_lead: None,
                         share_past_messages: None,
+                        brief_version: None,
+                        updated_by: None,
                     },
                 )
                 .await?,
@@ -591,6 +603,8 @@ impl GroupInfoService {
                         previous_mode: None,
                         is_lead: None,
                         share_past_messages: Some(next_share),
+                        brief_version: None,
+                        updated_by: None,
                     },
                 )
                 .await?,
@@ -635,6 +649,11 @@ impl GroupInfoService {
             .unwrap_or_else(|| fallback_agent_name(&agent_id));
         scopes.store().remove_agent(room, &agent_id).await?;
         self.app.agent_turns().reset_cursor(room, &agent_id).await?;
+        self.app
+            .execution_gate()
+            .on_member_removed(room, &agent_id)
+            .await;
+        self.app.talk().cancel_agent_in_room(room, &agent_id);
         if meta.lead_agent_id.as_ref() == Some(&agent_id) {
             self.app
                 .rooms()
@@ -656,6 +675,8 @@ impl GroupInfoService {
                     previous_mode: None,
                     is_lead: None,
                     share_past_messages: None,
+                    brief_version: None,
+                    updated_by: None,
                 },
             )
             .await?;
@@ -666,9 +687,80 @@ impl GroupInfoService {
         })
     }
 
+    /// Emits a `brief_updated` system event pill after `group_brief` changes on `room`.
+    ///
+    /// # Errors
+    ///
+    /// [`GroupInfoError::Database`] or [`GroupInfoError::Refused`].
+    pub async fn emit_brief_updated_event(
+        &self,
+        room: RoomId,
+        version: i32,
+        updated_by: Option<&str>,
+        cleared: bool,
+    ) -> Result<ChatMessage, GroupInfoError> {
+        let brief_version = u32::try_from(version.max(0)).unwrap_or(0);
+        let actor = updated_by.unwrap_or(OWNER_USER);
+        let event = self
+            .emit_group_event(
+                room,
+                GroupEventBlock {
+                    kind: GroupEventKind::BriefUpdated,
+                    text: format_brief_updated_pill(actor, cleared, brief_version),
+                    agent_id: None,
+                    agent_name: None,
+                    is_guest: false,
+                    mode: None,
+                    previous_mode: None,
+                    is_lead: None,
+                    share_past_messages: None,
+                    brief_version: Some(brief_version),
+                    updated_by: Some(actor.to_owned()),
+                },
+            )
+            .await?;
+        self.app.live().notify_room_changed(room);
+        Ok(event)
+    }
+
+    /// Emits a `lead_changed` pill when `lead_agent_id` changes via `PATCH /api/rooms/{id}`.
+    ///
+    /// # Errors
+    ///
+    /// [`GroupInfoError::Database`] or [`GroupInfoError::Refused`].
+    pub async fn emit_lead_changed_from_patch(
+        &self,
+        room: RoomId,
+        prev: Option<&AgentId>,
+        next: Option<&AgentId>,
+    ) -> Result<Option<ChatMessage>, GroupInfoError> {
+        if prev == next {
+            return Ok(None);
+        }
+        let scopes = self.app.agent_turns().scopes();
+        let names = scopes.agent_names().await?;
+        let (target, is_lead) = match next {
+            Some(id) => (id, true),
+            None => match prev {
+                Some(id) => (id, false),
+                None => return Ok(None),
+            },
+        };
+        let agent_name = names
+            .get(target)
+            .cloned()
+            .unwrap_or_else(|| fallback_agent_name(target));
+        let event = self
+            .emit_lead_event(room, target, &agent_name, false, is_lead)
+            .await?;
+        self.app.live().notify_room_changed(room);
+        Ok(Some(event))
+    }
+
     /// Executes a recall search scoped strictly to what `agent_id` may read while operating
     /// inside `room` (cross-Space Guests see ONLY their own `agent-<id>` facts and post-cutoff
-    /// messages inside `room`; zero host-Space memory or sibling-channel leakage).
+    /// messages inside `room`; zero host-Space memory or sibling-channel leakage; removed or
+    /// non-member actors fail closed with `membership_revoked`).
     ///
     /// # Errors
     ///
@@ -682,35 +774,28 @@ impl GroupInfoService {
         requested: &RecallFilter,
     ) -> Result<RecallFound, GroupInfoError> {
         let scopes = self.app.agent_turns().scopes();
-        let Some(meta) = scopes.store().meta(room).await? else {
+        if scopes.store().meta(room).await?.is_none() {
             return Err(GroupInfoError::NotFound("no such room"));
-        };
-        let is_guest = scopes.agent_is_guest_in(room, agent_id).await?;
-        let (share_past, cutoff) = scopes
-            .member_history_policy(room, agent_id)
-            .await?
-            .unwrap_or((!is_guest, None));
-        let effective = if is_guest {
-            constrain_recall_filter_for_guest(requested, room, agent_id, share_past, cutoff)
-        } else {
-            RecallFilter {
-                space: Some(meta.space),
-                after_chat_message_id: effective_history_cutoff(share_past, cutoff),
-                ..requested.clone()
-            }
-        };
+        }
+        let scope = scopes.readable_scope(room, agent_id).await?;
+        if scope.is_denied() {
+            return Err(GroupInfoError::refused_coded(
+                "membership revoked or access denied for this room",
+                "membership_revoked",
+            ));
+        }
         let recall = self
             .app
             .recall()
             .ok_or_else(|| GroupInfoError::refused("Memory plugin is not available."))?;
         recall
-            .search(query, limit, &effective)
+            .search(query, limit, requested, &scope)
             .await
             .map_err(|err| GroupInfoError::refused(err.to_string()))
     }
 
     /// Returns grouped `@mention` candidates for `room` (`in_group` vs `can_add`), delegating
-    /// membership and cross-Space classification directly to PR #501's `resolve_mention_target`.
+    /// membership and cross-Space classification to `resolve_mention_target`.
     ///
     /// # Errors
     ///
@@ -972,6 +1057,10 @@ fn plan_member_additions(
             .mode
             .map_or_else(default_group_member_mode, agent_mode_from_api);
         let is_lead = item.is_lead.unwrap_or(false);
+        if is_lead {
+            validate_lead_agent_eligibility(true, true, true, is_guest)
+                .map_err(GroupInfoError::refused)?;
+        }
         let share = item
             .share_past_messages
             .unwrap_or_else(|| default_share_past_messages(is_guest));

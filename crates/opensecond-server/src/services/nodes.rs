@@ -538,10 +538,16 @@ impl NodeService {
     ) -> Result<NodeReadResult, NodeError> {
         self.ensure_room(reader).await?;
         let target_room = self.ensure_room(target).await?;
+        let scope = self.inner.scopes.readable_scope(reader, actor).await?;
+        if scope.is_denied() {
+            return Err(NodeError::Refused(
+                "membership revoked or access denied for this room".to_owned(),
+            ));
+        }
         let rooms = self.inner.rooms.list().await?;
         let tree = RoomTree::from_rooms(&rooms);
         if reader != target {
-            if self.inner.scopes.agent_is_guest_in(reader, actor).await? {
+            if scope.is_guest() {
                 return Err(NodeError::Refused(
                     "cross-space guests can only read the group channel they were invited to"
                         .to_owned(),
@@ -605,13 +611,31 @@ impl NodeService {
         if let Some(entry) = &member_entry
             && !entry.share_past_messages
             && let Some(anchor_id) = around
-            && entry
-                .history_cutoff_message_id
-                .is_some_and(|cutoff| anchor_id <= cutoff)
         {
-            return Err(NodeError::Refused(
-                "message predates member join cutoff".to_owned(),
-            ));
+            match opensecond_core::group_info::effective_history_cutoff(
+                entry.share_past_messages,
+                entry.history_cutoff_message_id,
+                entry.added_at,
+            ) {
+                Some(opensecond_core::memory::recall::HistoryCutoff::AfterMessage(cutoff))
+                    if anchor_id <= cutoff =>
+                {
+                    return Err(NodeError::Refused(
+                        "message predates member join cutoff".to_owned(),
+                    ));
+                }
+                Some(opensecond_core::memory::recall::HistoryCutoff::AtOrAfterTimestamp(ts)) => {
+                    let Some(anchor) = self.inner.messages.get(anchor_id).await? else {
+                        return Err(NodeError::NotFound);
+                    };
+                    if anchor.created_at < ts {
+                        return Err(NodeError::Refused(
+                            "message predates member join cutoff".to_owned(),
+                        ));
+                    }
+                }
+                _ => {}
+            }
         }
         Ok(member_entry)
     }

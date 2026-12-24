@@ -10,7 +10,7 @@ use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use opensecond_core::memory::notes::Note;
-use opensecond_core::memory::recall::{Doc, NewDoc, Vectors};
+use opensecond_core::memory::recall::{Doc, NewDoc, ReadableScope, VectorScope, Vectors};
 use opensecond_core::messaging::voice::VoiceNote;
 use opensecond_core::task::TaskId;
 use opensecond_core::{Clock, MessageId, RoomId, SpaceId};
@@ -212,10 +212,11 @@ impl RecallStorage for KernelRecallStorage {
         &'a self,
         query: &'a str,
         limit: u64,
+        scope: &'a ReadableScope,
     ) -> BoxFuture<'a, Result<Vec<Doc>, MemoryStorageError>> {
         Box::pin(async move {
             self.store
-                .search_words(query, limit)
+                .search_words(query, limit, scope)
                 .await
                 .map_err(|err| MemoryStorageError(err.to_string()))
         })
@@ -274,11 +275,11 @@ impl RecallStorage for KernelRecallStorage {
 
     fn store_vectors<'a>(
         &'a self,
-        vectors: &'a [(i64, Vec<f32>)],
+        vectors: &'a [(i64, VectorScope, Vec<f32>)],
     ) -> BoxFuture<'a, Result<(), MemoryStorageError>> {
         Box::pin(async move {
             self.store
-                .store_vectors(vectors)
+                .store_scoped_vectors(vectors)
                 .await
                 .map_err(|err| MemoryStorageError(err.to_string()))
         })
@@ -317,19 +318,47 @@ impl RecallStorage for KernelRecallStorage {
         limit: u64,
     ) -> BoxFuture<'_, Result<Vec<SaidRecord>, MemoryStorageError>> {
         Box::pin(async move {
-            Ok(self
+            let rows = self
                 .conversation
                 .said_after(after, limit)
                 .await
-                .map_err(|err| MemoryStorageError(err.to_string()))?
+                .map_err(|err| MemoryStorageError(err.to_string()))?;
+            let mut guest_by_room: HashMap<RoomId, HashSet<String>> = HashMap::new();
+            if let Some(scopes) = &self.scopes {
+                let rooms: HashSet<RoomId> = rows
+                    .iter()
+                    .filter(|m| m.author_agent_id.is_some())
+                    .map(|m| m.room)
+                    .collect();
+                for room in rooms {
+                    let guests: HashSet<String> = scopes
+                        .roster(room)
+                        .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|e| e.role.is_guest())
+                        .map(|e| e.agent.as_str().to_owned())
+                        .collect();
+                    guest_by_room.insert(room, guests);
+                }
+            }
+            Ok(rows
                 .into_iter()
-                .map(|m| SaidRecord {
-                    id: m.id,
-                    room: m.room,
-                    room_name: m.room_name,
-                    mine: m.mine,
-                    text: m.text,
-                    at: m.at,
+                .map(|m| {
+                    let is_guest = m.author_agent_id.as_ref().is_some_and(|agent_id| {
+                        guest_by_room
+                            .get(&m.room)
+                            .is_some_and(|guests| guests.contains(agent_id.as_str()))
+                    });
+                    SaidRecord {
+                        id: m.id,
+                        room: m.room,
+                        room_name: m.room_name,
+                        mine: m.mine,
+                        is_guest,
+                        text: m.text,
+                        at: m.at,
+                    }
                 })
                 .collect())
         })

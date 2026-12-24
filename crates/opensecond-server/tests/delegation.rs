@@ -1421,6 +1421,7 @@ async fn cascade_cancel_revokes_tokens_approvals_holds_and_notifies_revoker() {
                 approver: Approver::Owner,
                 amount_cents: None,
                 task: Some(leaf_task_id),
+                guest_routed: false,
             },
             h.clock.now(),
         )

@@ -547,6 +547,12 @@ pub struct GroupEventBlock {
     /// Updated past-history sharing setting, when applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share_past_messages: Option<bool>,
+    /// New group brief version, when `kind` is `brief_updated`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_version: Option<u32>,
+    /// Author id of the change (e.g., `"owner"`), when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_by: Option<String>,
 }
 
 /// Interactive decision, approval, or runner question card attached inline to a Thread message.

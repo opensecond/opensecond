@@ -96,6 +96,11 @@ pub enum ApprovalError {
     /// The request no longer takes this: decided, withdrawn, used or expired.
     #[error("the request is no longer open: it was decided, withdrawn or used, or has expired")]
     Closed,
+    /// A cross-Space guest outward action requires an external guest owner approver.
+    #[error(
+        "cross-space guest outward actions require a configured external guest owner approver (guest_owner_approver_required)"
+    )]
+    GuestOwnerRequired,
     /// A signed link that no longer works, or never did.
     #[error("this link has expired or was already used")]
     Gone,
@@ -153,6 +158,8 @@ pub struct StepAsk {
     pub amount_cents: Option<u64>,
     /// The task whose step asks, if one does.
     pub task: Option<TaskId>,
+    /// `true` when executed inside a room where the agent participates as a cross-Space guest.
+    pub in_guest_room: bool,
 }
 
 /// A request asked for: made now or found pending, and how its approver hears of it.
@@ -523,11 +530,32 @@ impl ApprovalService {
             return Err(ApprovalError::Disabled(agent.id));
         }
         let kind = raise(ask.kind, ask.text.as_deref(), &ask.summary);
-        let approver = agents.approver_for(&agent.id, kind).await?;
+        let approver = if ask.in_guest_room {
+            let policy = agents.policy(&agent.id, kind).await?;
+            let guest_owner = match policy
+                .as_ref()
+                .filter(|a| matches!(a, Approver::External(_) | Approver::AnyOf(_)))
+            {
+                Some(a) => Some(a.clone()),
+                None => agents.policies(&agent.id).await?.into_iter().find_map(|p| {
+                    matches!(p.approver, Approver::External(_) | Approver::AnyOf(_))
+                        .then_some(p.approver)
+                }),
+            };
+            opensecond_core::approvals::fixed_core::effective_approver_for_guest(
+                kind,
+                policy.as_ref(),
+                guest_owner.as_ref(),
+            )
+            .map_err(|_| ApprovalError::GuestOwnerRequired)?
+        } else {
+            agents.approver_for(&agent.id, kind).await?
+        };
         if approver == Approver::Nobody {
             return Ok(Prepared::NotNeeded(kind));
         }
-        if !kind.is_fixed_core()
+        if !ask.in_guest_room
+            && !kind.is_fixed_core()
             && !agent.id.is_main()
             && let Some(task_id) = ask.task
             && let Some(requester) = self.trusted_verified_requester(&agent.id, task_id).await?
@@ -546,6 +574,7 @@ impl ApprovalService {
             approver,
             amount_cents: ask.amount_cents,
             task: ask.task,
+            guest_routed: ask.in_guest_room,
         };
         new.validate()?;
         if let Some(amount) = new.amount_cents {

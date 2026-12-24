@@ -640,35 +640,30 @@ mod agent_info_helpers {
     use opensecond_api::agents::{AgentMonthlyLimitSummary, BudgetBrakeStatus, Policy};
     use opensecond_api::compute::AgentBrainView;
     use opensecond_core::agents::EscalationPolicy;
+    use opensecond_core::group_info::{
+        BudgetBrakeTier, compute_budget_summary, format_approvals_summary_label,
+        format_model_compute_label,
+    };
     use opensecond_db::StoredBudgetSnapshot;
 
     pub(super) fn budget_summary(snap: StoredBudgetSnapshot) -> AgentMonthlyLimitSummary {
-        let spent = snap.agent_spent_cents;
-        let reserved = snap.agent_active_reserved_cents;
-        let remaining = snap
-            .agent_limit_cents
-            .map(|limit| limit.saturating_sub(spent.saturating_add(reserved)));
-        let utilization_pct = snap
-            .agent_limit_cents
-            .filter(|&limit| limit > 0)
-            .map(|limit| {
-                u32::try_from(((u128::from(spent) * 100) / u128::from(limit)).min(999))
-                    .unwrap_or(999)
-            });
-        let brake = match snap.agent_limit_cents {
-            Some(limit) if limit > 0 && spent >= limit => BudgetBrakeStatus::HardBrake,
-            Some(limit) if limit > 0 && spent.saturating_mul(10) >= limit.saturating_mul(8) => {
-                BudgetBrakeStatus::SoftWarn
-            }
-            _ => BudgetBrakeStatus::Ok,
+        let metrics = compute_budget_summary(
+            snap.agent_limit_cents,
+            snap.agent_spent_cents,
+            snap.agent_active_reserved_cents,
+        );
+        let brake = match metrics.brake {
+            BudgetBrakeTier::Ok => BudgetBrakeStatus::Ok,
+            BudgetBrakeTier::SoftWarn => BudgetBrakeStatus::SoftWarn,
+            BudgetBrakeTier::HardBrake => BudgetBrakeStatus::HardBrake,
         };
         AgentMonthlyLimitSummary {
             period_month: snap.period_month,
             limit_cents: snap.agent_limit_cents,
-            spent_cents: spent,
-            reserved_cents: reserved,
-            remaining_cents: remaining,
-            utilization_pct,
+            spent_cents: snap.agent_spent_cents,
+            reserved_cents: snap.agent_active_reserved_cents,
+            remaining_cents: metrics.remaining_cents,
+            utilization_pct: metrics.utilization_pct,
             brake,
         }
     }
@@ -678,29 +673,19 @@ mod agent_info_helpers {
         default_provider: Option<&str>,
         default_model: Option<&str>,
     ) -> String {
-        if let Some(primary) = brain.and_then(|b| b.primary.as_ref()) {
-            return format!("{}:{}", primary.device, primary.instance_id);
-        }
-        if let Some(model) = default_model.filter(|m| !m.trim().is_empty()) {
-            return format!("Auto ({model})");
-        }
-        if let Some(provider) = default_provider.filter(|p| !p.trim().is_empty()) {
-            return format!("Auto ({provider})");
-        }
-        "Auto".to_owned()
+        let primary = brain.and_then(|b| b.primary.as_ref());
+        format_model_compute_label(
+            primary.map(|p| p.device.as_str()),
+            primary.map(|p| p.instance_id.as_str()),
+            default_provider,
+            default_model,
+        )
     }
 
     pub(super) fn approvals_summary_label(
         policies: &[Policy],
         escalation: EscalationPolicy,
     ) -> String {
-        if policies.is_empty() {
-            return match escalation {
-                EscalationPolicy::OneHop => "Ask outward".to_owned(),
-                EscalationPolicy::DirectOwner => "Ask owner".to_owned(),
-                EscalationPolicy::ManagerOnly => "Ask lead".to_owned(),
-            };
-        }
-        format!("{} custom policies", policies.len())
+        format_approvals_summary_label(policies.len(), escalation)
     }
 }

@@ -789,6 +789,9 @@ impl MemoryService {
             .clone();
         if !config.turn_context_enabled
             || input.remaining_token_budget == 0
+            || input.has_guests_in_room
+            || input.readable_scope.is_denied()
+            || input.readable_scope.is_guest()
             || input.prompt_preview.trim_start().starts_with("Event:")
         {
             return Vec::new();
@@ -854,12 +857,22 @@ impl MemoryService {
     /// The pieces of past conversations to give the turn: searched for within
     /// [`EPISODE_BUDGET`] (none past it), strictly filtered to `room_space`, without the room's
     /// latest messages, judged and chosen by [`select_episodes`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "coordinates guest/scope guards, timeout-bounded episode search, and Space partition verification"
+    )]
     async fn recall_episodes(
         &self,
         input: &TurnContextInput,
         project_name: Option<&str>,
         room_space: i64,
     ) -> Vec<PushedEpisode> {
+        if input.has_guests_in_room
+            || input.readable_scope.is_denied()
+            || input.readable_scope.is_guest()
+        {
+            return Vec::new();
+        }
         let Some(ctx) = self.inner.ctx.get() else {
             return Vec::new();
         };
@@ -878,6 +891,7 @@ impl MemoryService {
                 .collect(),
             budget: EPISODE_BUDGET,
             embed_budget: EPISODE_EMBED_BUDGET,
+            scope: input.readable_scope.clone(),
         };
         let recent = async {
             match ctx.turn_reader() {
@@ -965,6 +979,9 @@ impl MemoryService {
     }
 
     pub(crate) async fn after_turn(&self, event: &TurnCompletedEvent) -> Result<(), PluginError> {
+        if event.author_is_guest {
+            return Ok(());
+        }
         self.inner
             .stats
             .turns_observed
@@ -1387,15 +1404,20 @@ impl MemoryService {
             })?),
             None => None,
         };
+        let scope = opensecond_core::memory::recall::ReadableScope::Space {
+            space: SpaceId::new(req.space_id.unwrap_or(PERSONAL_SPACE_ID)),
+            room_cutoff: None,
+        };
         let filter = Filter {
             source: req.source.map(|s| s.trim().to_owned()),
             since,
             until,
             without_notes: req.without_notes.unwrap_or(false),
             room: req.room_id.map(RoomId::new),
-            space: req.space_id.map(SpaceId::new),
+            space: Some(SpaceId::new(req.space_id.unwrap_or(PERSONAL_SPACE_ID))),
             exclude_sensitive_facts: false,
             after_chat_message_id: None,
+            at_or_after_chat_ts: None,
             allowed_fact_category: None,
         };
         let allow_graph_facts = filter
@@ -1407,7 +1429,7 @@ impl MemoryService {
         let started = Instant::now();
         let found = ctx
             .memory_reader()?
-            .search_recall(query_text, candidate_limit, &filter)
+            .search_recall(query_text, candidate_limit, &filter, &scope)
             .await?;
         let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let mut resp = format_search_response(query_text, found, latency_ms);

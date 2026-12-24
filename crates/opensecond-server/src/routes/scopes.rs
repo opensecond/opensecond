@@ -146,6 +146,10 @@ pub(super) async fn get(
         (status = 404, description = "No such room", body = ErrorBody),
     )
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "parses patch fields, updates room, emits brief/lead event pills, and returns RoomUpdateResponse"
+)]
 pub(super) async fn update_room(
     State(app): State<AppState>,
     device: Result<SignedIn, ApiError>,
@@ -203,10 +207,36 @@ pub(super) async fn update_room(
         target: RoomTargetPatch::Keep,
         archived: req.archived,
     };
+    let before_room = app.rooms().store().get(room).await.ok().flatten();
     let managed = match app.rooms().update_by_id(room, room_patch).await {
         Ok(managed) => managed,
         Err(error) => return update_failure(error),
     };
+    if before_room.as_ref().and_then(|r| r.group_brief.as_deref()) != managed.group_brief.as_deref()
+        && let Err(error) = app
+            .group_info()
+            .emit_brief_updated_event(
+                room,
+                managed.group_brief_version,
+                managed.group_brief_updated_by.as_deref(),
+                managed.group_brief.is_none(),
+            )
+            .await
+    {
+        tracing::warn!(%error, room = %managed.room.id, "failed to emit brief_updated event pill");
+    }
+    if before_room.as_ref().and_then(|r| r.lead_agent_id.as_ref()) != managed.lead_agent_id.as_ref()
+        && let Err(error) = app
+            .group_info()
+            .emit_lead_changed_from_patch(
+                room,
+                before_room.as_ref().and_then(|r| r.lead_agent_id.as_ref()),
+                managed.lead_agent_id.as_ref(),
+            )
+            .await
+    {
+        tracing::warn!(%error, room = %managed.room.id, "failed to emit lead_changed event pill");
+    }
     if let Err(error) = app
         .activity()
         .note(format!(
@@ -225,6 +255,8 @@ pub(super) async fn update_room(
         kind: managed.kind,
         description: managed.description,
         group_brief: managed.group_brief,
+        group_brief_version: u32::try_from(managed.group_brief_version.max(0)).unwrap_or(0),
+        group_brief_updated_by: managed.group_brief_updated_by,
         lead_agent_id: managed
             .lead_agent_id
             .as_ref()

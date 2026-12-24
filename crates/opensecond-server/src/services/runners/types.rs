@@ -253,6 +253,7 @@ pub(crate) struct RunnerThreads {
     pub(crate) settings: SettingStore,
     pub(crate) live: LiveHub,
     pub(crate) private: PrivatePaths,
+    pub(crate) scopes: opensecond_db::ScopeStore,
 }
 
 #[derive(Clone, Debug)]

@@ -53,6 +53,7 @@ fn owner_turn(room: RoomId, said: opensecond_core::message::Message, text: &str)
         interrupt: CancellationToken::new(),
         agent_token: None,
         fresh_session: false,
+        is_guest: false,
         lane: crate::services::agent_turns::direct_dm_lane(room, AgentId::MAIN),
     }
 }

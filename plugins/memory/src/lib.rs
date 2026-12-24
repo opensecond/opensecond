@@ -39,9 +39,9 @@ use crate::cognition::{FactCognitionOutcome, FactGroundingInfo};
 pub use crate::fact_service::{FOLDER, FactError, FactService, FactWriteOutcome, write_whole};
 use crate::hooks::MemoryHooks;
 pub use crate::host::{
-    DefaultMemoryToolHost, FactEventSink, GuestRecallConstraint, LearningStorage,
-    MemoryExportNotesReader, MemoryStorageError, MemoryToolHost, MemoryTurnStart, NoFactEvents,
-    ProjectNameLookup, RecallIndexBatch, RecallStorage, RecallTaskLineRecord, RecallTaskRecord,
+    DefaultMemoryToolHost, FactEventSink, LearningStorage, MemoryExportNotesReader,
+    MemoryStorageError, MemoryToolHost, MemoryTurnStart, NoFactEvents, ProjectNameLookup,
+    RecallIndexBatch, RecallStorage, RecallTaskLineRecord, RecallTaskRecord,
     RecallTranscriptOffset, SaidRecord,
 };
 pub use crate::learning_service::LearningService;
@@ -414,6 +414,12 @@ mod tests {
             active_task_id: None,
             project: None,
             remaining_token_budget: 400,
+            actor_agent_id: None,
+            readable_scope: opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+            has_guests_in_room: false,
         };
         let frames = plugin.service.before_turn_context(&input).await;
         assert_eq!(frames.len(), 1);

@@ -242,6 +242,8 @@ pub struct EpisodeQuery {
     pub budget: Duration,
     /// The embedding model's time, within `budget`.
     pub embed_budget: Duration,
+    /// Mandatory fail-closed readable scope enforced before top-k ranking and word limits.
+    pub scope: opensecond_core::memory::recall::ReadableScope,
 }
 
 /// A piece an [`EpisodeQuery`] found, with how and how well.
@@ -302,6 +304,7 @@ pub trait MemoryReader: Send + Sync + fmt::Debug {
         _query: &'a str,
         _limit: usize,
         _filter: &'a Filter,
+        _scope: &'a opensecond_core::memory::recall::ReadableScope,
     ) -> BoxFuture<'a, Result<Found, PluginError>> {
         Box::pin(async {
             Ok(Found {

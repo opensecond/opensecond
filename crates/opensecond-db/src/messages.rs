@@ -648,6 +648,23 @@ impl MessageStore {
         })
     }
 
+    /// Returns the newest message id in `room`, if any.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn latest_id_in(&self, room: RoomId) -> Result<Option<MessageId>, DbError> {
+        let id = message::Entity::find()
+            .select_only()
+            .column(message::Column::Id)
+            .filter(message::Column::RoomId.eq(room.get()))
+            .order_by_desc(message::Column::Id)
+            .into_tuple::<i64>()
+            .one(&self.conn)
+            .await?;
+        Ok(id.map(MessageId::new))
+    }
+
     /// Returns up to `limit` newest messages of `room`, oldest first.
     ///
     /// # Errors

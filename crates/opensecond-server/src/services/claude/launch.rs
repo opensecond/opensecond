@@ -298,9 +298,9 @@ impl ClaudeAssistant {
     /// # Errors
     ///
     /// [`DbError`] when the agents or the ember's name could not be read.
-    pub async fn default_prefix(&self, _room: RoomId) -> Result<Option<StaticPrefix>, DbError> {
+    pub async fn default_prefix(&self, room: RoomId) -> Result<Option<StaticPrefix>, DbError> {
         let agent = self
-            .lane_agent(&opensecond_core::agents::AgentId::MAIN)
+            .lane_agent(&opensecond_core::agents::AgentId::MAIN, room, false)
             .await?;
         if !matches!(agent, agent_room::AgentLaunchSpec::Main) {
             return Ok(None);

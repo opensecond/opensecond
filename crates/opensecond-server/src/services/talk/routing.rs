@@ -204,7 +204,7 @@ impl TalkService {
         turns: &crate::services::agent_turns::AgentTurns,
         start: &crate::services::agent_turns::LaneStart,
         run_plugin_context: bool,
-    ) -> Turn {
+    ) -> (Turn, bool) {
         let room = start.room;
         let prompt = self.lane_prompt(turns, start).await;
         let is_guest = turns
@@ -213,8 +213,14 @@ impl TalkService {
             .await
             .unwrap_or(true);
         let prompt = if run_plugin_context && !is_guest {
-            self.with_plugin_context(room, start.trigger.id, start.trigger.text.clone(), prompt)
-                .await
+            self.with_plugin_context(
+                room,
+                start.trigger.id,
+                start.trigger.text.clone(),
+                prompt,
+                Some(&start.agent),
+            )
+            .await
         } else {
             prompt
         };
@@ -238,7 +244,7 @@ impl TalkService {
                 None,
             )
             .ok();
-        Turn {
+        let turn = Turn {
             room,
             said: start.trigger.clone(),
             history: Vec::new(),
@@ -251,8 +257,10 @@ impl TalkService {
             interrupt: CancellationToken::new(),
             agent_token,
             fresh_session: false,
+            is_guest,
             lane: start.lane.clone(),
-        }
+        };
+        (turn, is_guest)
     }
 
     async fn lane_turn(
@@ -266,9 +274,11 @@ impl TalkService {
             return;
         };
         let room = start.room;
-        let turn = self
+        let (turn, is_guest) = self
             .build_lane_turn(&turns, &start, run_plugin_context)
             .await;
+        let _cancel_guard =
+            self.register_lane_cancel(room, start.agent.clone(), turn.interrupt.clone());
         let agent = self.live_agent(room, Some(&start.agent)).await;
         let lane_turn = self.inner.live.begin_lane_turn(
             room,
@@ -297,7 +307,7 @@ impl TalkService {
         self.inner
             .live
             .end_lane_turn(room, &agent.id, lane_turn, reason, replied);
-        if run_plugin_context {
+        if run_plugin_context && !is_guest {
             self.emit_lane_after_turn(room, start.trigger.id, reply_meta, outcome);
         }
         match turns.finish(&start.key, outcome).await {

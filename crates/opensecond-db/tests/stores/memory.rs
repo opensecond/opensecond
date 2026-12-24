@@ -196,7 +196,23 @@ fn doc(source: &str, reference: &str, text: &str) -> NewDoc {
 )]
 async fn the_index_finds_words_and_keeps_its_pieces_in_step() {
     let (_dir, db) = database().await;
+    db.messages()
+        .append(
+            NewMessage {
+                room: RoomId::MAIN,
+                author: Author::User,
+                text: "The roof tiles arrive on Monday".to_owned(),
+                reply_to: None,
+            },
+            at(1),
+        )
+        .await
+        .unwrap();
     let recall = db.recall();
+    let scope = opensecond_core::memory::recall::ReadableScope::Space {
+        space: opensecond_core::SpaceId::PERSONAL,
+        room_cutoff: None,
+    };
     let batch = IndexBatch {
         docs: vec![
             doc("chat", "chat:1", "The roof tiles arrive on Monday"),
@@ -215,7 +231,7 @@ async fn the_index_finds_words_and_keeps_its_pieces_in_step() {
 
     // docs_fts: the words, stemmed ("tile" finds "tiles").
     let found = recall
-        .search_words("\"tile\" OR \"nothing\"", 10)
+        .search_words("\"tile\" OR \"nothing\"", 10, &scope)
         .await
         .unwrap();
     assert_eq!(found.len(), 1);
@@ -230,7 +246,7 @@ async fn the_index_finds_words_and_keeps_its_pieces_in_step() {
     recall.index(&pieces).await.unwrap();
     assert_eq!(recall.count_of("note").await.unwrap(), 2);
     assert_eq!(
-        recall.search_words("\"omega\"", 10).await.unwrap()[0].reference,
+        recall.search_words("\"omega\"", 10, &scope).await.unwrap()[0].reference,
         "note:a#1"
     );
     let shorter = IndexBatch {
@@ -240,7 +256,7 @@ async fn the_index_finds_words_and_keeps_its_pieces_in_step() {
     recall.index(&shorter).await.unwrap();
     assert_eq!(recall.count_of("note").await.unwrap(), 1);
     assert_eq!(
-        recall.search_words("\"omega\"", 10).await.unwrap(),
+        recall.search_words("\"omega\"", 10, &scope).await.unwrap(),
         [] as [opensecond_core::memory::recall::Doc; 0]
     );
 
@@ -253,7 +269,7 @@ async fn the_index_finds_words_and_keeps_its_pieces_in_step() {
         .map(|d| d.id)
         .collect();
     assert_eq!(ids.len(), 3);
-    let fact = recall.search_words("\"roofer\"", 1).await.unwrap()[0].id;
+    let fact = recall.search_words("\"roofer\"", 1, &scope).await.unwrap()[0].id;
     assert_eq!(ids[0], fact, "the facts first");
     recall
         .store_vectors(
@@ -278,12 +294,16 @@ async fn the_index_finds_words_and_keeps_its_pieces_in_step() {
     recall.index(&changed).await.unwrap();
     assert_eq!(recall.vector_ids().await.unwrap().len(), 2);
     assert_eq!(
-        recall.search_words("\"tuesday\"", 10).await.unwrap()[0].reference,
+        recall
+            .search_words("\"tuesday\"", 10, &scope)
+            .await
+            .unwrap()[0]
+            .reference,
         "chat:1",
         "the update trigger indexed the new words"
     );
     assert_eq!(
-        recall.search_words("\"monday\"", 10).await.unwrap(),
+        recall.search_words("\"monday\"", 10, &scope).await.unwrap(),
         [] as [opensecond_core::memory::recall::Doc; 0],
         "and dropped the old ones"
     );
@@ -297,7 +317,7 @@ async fn the_index_finds_words_and_keeps_its_pieces_in_step() {
     );
     assert_eq!(recall.vector_ids().await.unwrap().len(), 1);
     assert_eq!(
-        recall.search_words("\"roofer\"", 1).await.unwrap(),
+        recall.search_words("\"roofer\"", 1, &scope).await.unwrap(),
         [] as [opensecond_core::memory::recall::Doc; 0]
     );
     let known = recall.docs(&[ids[0], ids[1], ids[2]]).await.unwrap();
@@ -444,10 +464,14 @@ async fn sidecar_reads_mixed_f32_f16_int8_and_sets_pragmas() {
     }
 
     // Verify flat quantized block load and nearest() ranking across mixed blobs.
+    let scope = opensecond_core::memory::recall::ReadableScope::Space {
+        space: opensecond_core::SpaceId::PERSONAL,
+        room_cutoff: None,
+    };
     let block = recall.load_vectors_block().await.unwrap();
     assert_eq!(block.len(), 3);
-    assert_eq!(block.nearest(&v2, 1)[0].0, ids[1]);
-    assert_eq!(block.nearest(&v3, 1)[0].0, ids[2]);
+    assert_eq!(block.nearest(&v2, 1, &scope)[0].0, ids[1]);
+    assert_eq!(block.nearest(&v3, 1, &scope)[0].0, ids[2]);
 
     // Verify main.vecs remains empty while vecs.db holds WAL, secure_delete, and idx_vecs_id.
     let main_url =
@@ -639,8 +663,17 @@ async fn in_memory_recall_store_roundtrips_without_disk_files() {
         .await
         .unwrap();
     assert_eq!(store.vector_ids().await.unwrap().len(), 2);
+    let scope = opensecond_core::memory::recall::ReadableScope::Space {
+        space: opensecond_core::SpaceId::PERSONAL,
+        room_cutoff: None,
+    };
     assert_eq!(
-        store.load_vectors_block().await.unwrap().nearest(&v1, 1)[0].0,
+        store
+            .load_vectors_block()
+            .await
+            .unwrap()
+            .nearest(&v1, 1, &scope)[0]
+            .0,
         ids[0]
     );
     store.delete_pieces(&[ids[0]]).await.unwrap();
@@ -989,7 +1022,14 @@ async fn live_clone_vecs_benchmark() {
             .collect();
 
         let t_q = Instant::now();
-        let i8_top_all = block_before.nearest(q_vec, 200);
+        let i8_top_all = block_before.nearest(
+            q_vec,
+            200,
+            &opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+        );
         query_before_total += t_q.elapsed();
         let i8_top: HashSet<i64> = i8_top_all
             .into_iter()
@@ -1067,7 +1107,14 @@ async fn live_clone_vecs_benchmark() {
     for (q, gold_tied) in gold_tied_sets.iter().enumerate() {
         let (q_id, ref q_vec) = raw_f32[q * step];
         let t_q = Instant::now();
-        let after_all = block_after.nearest(q_vec, 200);
+        let after_all = block_after.nearest(
+            q_vec,
+            200,
+            &opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+        );
         query_after_total += t_q.elapsed();
         let after_top: HashSet<i64> = after_all
             .into_iter()

@@ -277,7 +277,12 @@ impl HealthPluginService {
 
     /// Zero-I/O in-memory `before_turn_context` hook (strictly sub-millisecond).
     pub(crate) fn before_turn_context_sync(&self, input: &TurnContextInput) -> Vec<ContextFrame> {
-        if input.remaining_token_budget == 0 || !prompt_mentions_health(&input.prompt_preview) {
+        if input.has_guests_in_room
+            || input.readable_scope.is_denied()
+            || input.readable_scope.is_guest()
+            || input.remaining_token_budget == 0
+            || !prompt_mentions_health(&input.prompt_preview)
+        {
             return Vec::new();
         }
         let guard = self

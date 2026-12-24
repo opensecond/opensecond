@@ -1854,6 +1854,18 @@ async fn upsert_scope_agent(
         .one(txn)
         .await?;
     if existing.is_none() {
+        let cutoff = if role.is_guest() {
+            message::Entity::find()
+                .select_only()
+                .column(message::Column::Id)
+                .filter(message::Column::RoomId.eq(scope_id.get()))
+                .order_by_desc(message::Column::Id)
+                .into_tuple::<i64>()
+                .one(txn)
+                .await?
+        } else {
+            None
+        };
         scope_agent::ActiveModel {
             scope_id: Set(scope_id.get()),
             agent: Set(agent_id.as_str().to_owned()),
@@ -1863,7 +1875,7 @@ async fn upsert_scope_agent(
             added_by: Set(Some("assistant".to_owned())),
             added_at: Set(ts),
             share_past_messages: Set(!role.is_guest()),
-            history_cutoff_message_id: Set(None),
+            history_cutoff_message_id: Set(cutoff),
         }
         .insert(txn)
         .await?;

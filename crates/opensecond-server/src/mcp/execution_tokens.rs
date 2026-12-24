@@ -246,7 +246,7 @@ impl ExecutionTokenRegistry {
                         lane,
                         fence_token: rec.fence_token,
                         delegation: None,
-                        is_guest: false,
+                        is_guest: rec.is_guest,
                     },
                     allowed_endpoint: rec.allowed_endpoint,
                     issued_at_ms: rec.issued_at_ms,
@@ -300,6 +300,7 @@ impl ExecutionTokenRegistry {
                 fence_token: identity.fence_token,
                 issued_at_ms,
                 expires_at_ms,
+                is_guest: identity.is_guest(),
             };
             self.leases.insert(&record).await?;
         }
@@ -559,6 +560,37 @@ impl ExecutionTokenRegistry {
                 }
             }
         }
+    }
+
+    /// Immediately revokes every token belonging to `agent_id` inside `scope_id` in memory
+    /// (including reusable chat-turn entries) and SQLite. Returns the count of in-memory grants
+    /// removed.
+    pub async fn revoke_agent_in_scope(&self, scope_id: RoomId, agent_id: &AgentId) -> usize {
+        let count = {
+            let mut state = self.lock();
+            let victims = state.by_scope.get(&scope_id).map_or_else(Vec::new, |set| {
+                set.iter()
+                    .copied()
+                    .filter(|h| {
+                        state
+                            .by_hash
+                            .get(h)
+                            .is_some_and(|g| g.grant.identity.actor_agent_id == *agent_id)
+                    })
+                    .collect()
+            });
+            let count = victims.len();
+            state.remove_all(victims);
+            count
+        };
+        if let Err(error) = self
+            .leases
+            .revoke_for_agent_in_scope(scope_id, agent_id, self.now_ms())
+            .await
+        {
+            tracing::warn!(scope = %scope_id, agent = %agent_id, %error, "failed to revoke durable leases for removed member");
+        }
+        count
     }
 
     /// Immediately revokes every token belonging to `agent_id` in memory and SQLite.

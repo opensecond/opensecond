@@ -150,6 +150,30 @@ pub fn effective_approver(
     }
 }
 
+/// Resolves who approves an outward action triggered by a cross-Space Guest: NEVER routes to the
+/// host server's [`Approver::Owner`]. Requires an explicit external guest owner/approver (returning
+/// `Err("guest_owner_approver_required")` when none is configured).
+///
+/// # Errors
+///
+/// `"guest_owner_approver_required"` when no external guest owner approver is configured.
+pub fn effective_approver_for_guest(
+    kind: ActionKind,
+    policy: Option<&Approver>,
+    guest_owner_approver: Option<&Approver>,
+) -> Result<Approver, &'static str> {
+    let external_owner = guest_owner_approver
+        .filter(|a| matches!(a, Approver::External(_) | Approver::AnyOf(_)))
+        .cloned();
+    if kind.is_fixed_core() {
+        return external_owner.ok_or("guest_owner_approver_required");
+    }
+    match policy {
+        Some(a @ (Approver::External(_) | Approver::AnyOf(_) | Approver::Nobody)) => Ok(a.clone()),
+        Some(Approver::Owner) | None => external_owner.ok_or("guest_owner_approver_required"),
+    }
+}
+
 /// One row of an agent's policies: who approves one kind of action.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Policy {
@@ -511,6 +535,31 @@ mod tests {
                 }],
             ),
             Err(PolicyError::FixedCore(ActionKind::Payment))
+        );
+        assert_eq!(
+            effective_approver_for_guest(ActionKind::Post, None, None),
+            Err("guest_owner_approver_required")
+        );
+        assert_eq!(
+            effective_approver_for_guest(
+                ActionKind::Payment,
+                Some(&Approver::Owner),
+                Some(&Approver::Owner)
+            ),
+            Err("guest_owner_approver_required")
+        );
+        let guest_owner = external();
+        assert_eq!(
+            effective_approver_for_guest(
+                ActionKind::Payment,
+                Some(&Approver::Owner),
+                Some(&guest_owner)
+            ),
+            Ok(guest_owner.clone())
+        );
+        assert_eq!(
+            effective_approver_for_guest(ActionKind::Post, None, Some(&guest_owner)),
+            Ok(guest_owner)
         );
     }
 }

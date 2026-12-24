@@ -267,39 +267,24 @@ impl opensecond_plugin_memory::MemoryToolHost for KernelMemoryToolHost {
         })
     }
 
-    fn guest_constraint(
+    fn readable_scope(
         &self,
         room: opensecond_core::RoomId,
         agent: Option<&opensecond_core::agents::AgentId>,
-    ) -> futures_util::future::BoxFuture<'_, Option<opensecond_plugin_memory::GuestRecallConstraint>>
-    {
+    ) -> futures_util::future::BoxFuture<'_, opensecond_core::memory::recall::ReadableScope> {
         let agent = agent.cloned();
         Box::pin(async move {
-            let actor = agent?;
-            let Some(app) = self.app() else {
-                return Some(opensecond_plugin_memory::GuestRecallConstraint {
-                    assigned_room: room,
-                    agent_id: actor,
-                    share_past_messages: false,
-                    history_cutoff_message_id: None,
-                });
+            let Some(actor) = agent else {
+                return opensecond_core::memory::recall::ReadableScope::Denied;
             };
-            let scopes = app.agent_turns().scopes();
-            if !scopes.agent_is_guest_in(room, &actor).await.unwrap_or(true) {
-                return None;
-            }
-            let (share_past_messages, history_cutoff_message_id) = scopes
-                .member_history_policy(room, &actor)
+            let Some(app) = self.app() else {
+                return opensecond_core::memory::recall::ReadableScope::Denied;
+            };
+            app.agent_turns()
+                .scopes()
+                .readable_scope(room, &actor)
                 .await
-                .ok()
-                .flatten()
-                .unwrap_or((false, None));
-            Some(opensecond_plugin_memory::GuestRecallConstraint {
-                assigned_room: room,
-                agent_id: actor,
-                share_past_messages,
-                history_cutoff_message_id,
-            })
+                .unwrap_or(opensecond_core::memory::recall::ReadableScope::Denied)
         })
     }
 }

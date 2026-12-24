@@ -338,6 +338,8 @@ impl AgentTurns {
         let meta = snapshot.metas.get(&room);
         let is_ongoing_channel = meta.is_some_and(ScopeMeta::is_ongoing);
         let group_brief = meta.and_then(|m| m.group_brief.clone());
+        let group_brief_version = meta.map_or(0, |m| m.group_brief_version);
+        let group_brief_updated_by = meta.and_then(|m| m.group_brief_updated_by.clone());
         let lead_agent_id = meta.and_then(|m| m.lead_agent_id.as_ref());
         let mut seen = BTreeSet::new();
         let mut members = Vec::new();
@@ -365,6 +367,8 @@ impl AgentTurns {
             self_agent: self_agent.clone(),
             members,
             group_brief,
+            group_brief_version,
+            group_brief_updated_by,
         }))
     }
 
@@ -871,13 +875,24 @@ impl AgentTurns {
                     } else {
                         ScopeRole::Member
                     };
+                    let history_cutoff_message_id = if role.is_guest() {
+                        self.inner
+                            .messages
+                            .latest_id_in(room)
+                            .await
+                            .ok()
+                            .flatten()
+                            .or(Some(trigger.id))
+                    } else {
+                        None
+                    };
                     let entry = RosterEntry {
                         agent,
                         mode: AgentMode::Mention,
                         lane_policy: LanePolicy::PerChannel,
                         role,
                         share_past_messages: !role.is_guest(),
-                        history_cutoff_message_id: None,
+                        history_cutoff_message_id,
                         added_by: Some(OWNER_PERSON.to_owned()),
                         added_at: self.inner.clock.now(),
                     };
@@ -1828,6 +1843,8 @@ mod tests {
                 parent: None,
                 task: None,
                 group_brief: None,
+                group_brief_version: 0,
+                group_brief_updated_by: None,
                 lead_agent_id: None,
             },
         };

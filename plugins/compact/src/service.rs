@@ -284,6 +284,12 @@ impl CompactService {
         &self,
         input: &TurnContextInput,
     ) -> Result<SessionCompactAction, PluginError> {
+        if input.has_guests_in_room
+            || input.readable_scope.is_denied()
+            || input.readable_scope.is_guest()
+        {
+            return Ok(SessionCompactAction::Keep);
+        }
         let settings = self.settings();
         if settings.mode == CompactMode::Off {
             return Ok(SessionCompactAction::Keep);

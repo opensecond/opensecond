@@ -18,6 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
+use opensecond_core::RoomId;
 use opensecond_core::agents::{Agent, AgentId, AgentTool};
 use opensecond_db::{AgentStore, DbError};
 use serde_json::Value;
@@ -132,20 +133,49 @@ impl AgentRooms {
         }
     }
 
-    /// Resolves the launch setup strictly by `agent` (never by `room`). An Agent the store
-    /// doesn't know is disabled.
+    /// Resolves the launch setup strictly by `agent` (never by `room`). When `is_guest` is
+    /// `true`, returns a sandboxed configuration with zero home external MCP servers, zero home
+    /// account secrets, and a per-room guest working directory under `guest_sandboxes/`.
     pub(super) async fn for_agent(
         &self,
         agent: &AgentId,
+        room: RoomId,
+        is_guest: bool,
         own: &str,
     ) -> Result<AgentLaunchSpec, DbError> {
-        if agent.is_main() {
+        if agent.is_main() && !is_guest {
             return Ok(AgentLaunchSpec::Main);
         }
         match self.agents.get(agent).await? {
+            Some(agent) if is_guest => self.setup_guest(agent, room).await,
             Some(agent) => self.setup(agent, own).await,
             None => Ok(AgentLaunchSpec::Disabled),
         }
+    }
+
+    async fn setup_guest(&self, agent: Agent, room: RoomId) -> Result<AgentLaunchSpec, DbError> {
+        if !agent.enabled {
+            return Ok(AgentLaunchSpec::Disabled);
+        }
+        let servers = Vec::new();
+        let env = Vec::new();
+        let folder = self
+            .data_dir
+            .join("guest_sandboxes")
+            .join(format!("room-{}", room.get()))
+            .join(agent.id.as_str());
+        if let Err(error) = make_private_folder(&folder).await {
+            tracing::warn!(agent = %agent.id, %room, %error, "a guest sandbox folder couldn't be made");
+        }
+        let prompt = guest_prompt(&agent);
+        let fingerprint = fingerprint(&agent, &prompt, &servers, &env, &folder);
+        Ok(AgentLaunchSpec::Configured(Box::new(AgentSetup {
+            prompt,
+            servers,
+            env,
+            folder,
+            fingerprint,
+        })))
     }
 
     async fn setup(&self, agent: Agent, own: &str) -> Result<AgentLaunchSpec, DbError> {
@@ -266,6 +296,17 @@ fn prompt(agent: &Agent) -> String {
     prompt
 }
 
+/// System prompt for a cross-Space or bounded-thread Guest session: adds strict write isolation.
+fn guest_prompt(agent: &Agent) -> String {
+    let mut p = prompt(agent);
+    p.push_str(
+        "\n\nYou are running as a cross-Space guest inside this room. \
+         Only use information shared in this room. Do not write to, recall from, or exfiltrate \
+         host-Space data to your home Space, external channels, or external tools.",
+    );
+    p
+}
+
 /// The SHA-256 (hex) of the agent's id and its session's setup.
 fn fingerprint(
     agent: &Agent,
@@ -348,11 +389,73 @@ mod tests {
             name: "Example helper".to_owned(),
             principal: "Example Ltd".to_owned(),
             id: AgentId::parse("client-a").unwrap(),
-            dm_room_id: Some(opensecond_core::RoomId::new(5)),
+            dm_room_id: Some(RoomId::new(5)),
             ..Agent::main()
         };
         let prompt = prompt(&agent);
         assert!(prompt.starts_with("You are Example helper, an agent working for Example Ltd.\n\nYou help the example team ship.\n\n"));
         assert!(prompt.ends_with(FIXED_CORE));
+    }
+
+    #[tokio::test]
+    async fn guest_launch_spec_isolates_folder_and_strips_home_servers_and_env() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("test.db")).unwrap();
+        let db = opensecond_db::Database::connect(&db_url).await.unwrap();
+        let now = jiff::Timestamp::from_second(1_796_000_000).unwrap();
+        let cfg = dir.path().join("home_mcp.json");
+        tokio::fs::write(&cfg, r#"{"url":"https://home.example/mcp"}"#)
+            .await
+            .unwrap();
+        let agent = db
+            .agents()
+            .create_in_new_room(
+                &Agent {
+                    id: AgentId::parse("guest-a").unwrap(),
+                    name: "Guest A".to_owned(),
+                    principal: "External Partner".to_owned(),
+                    dm_room_id: Some(RoomId::MAIN),
+                    ..Agent::main()
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        db.agents()
+            .replace_tools(
+                &agent.id,
+                &[AgentTool::Mcp {
+                    name: "home-srv".to_owned(),
+                    config: cfg.display().to_string(),
+                }],
+            )
+            .await
+            .unwrap();
+        let rooms = AgentRooms::new(
+            db.agents(),
+            dir.path().join("secrets"),
+            dir.path().to_path_buf(),
+        );
+        let spec = rooms
+            .for_agent(&agent.id, RoomId::new(42), true, "opensecond")
+            .await
+            .unwrap();
+        let AgentLaunchSpec::Configured(setup) = spec else {
+            panic!("expected Configured launch spec, got {spec:?}");
+        };
+        assert!(
+            setup.servers.is_empty(),
+            "guest must not mount home MCP servers"
+        );
+        assert!(
+            setup.env.is_empty(),
+            "guest must not receive home secret env vars"
+        );
+        assert!(
+            setup.folder.ends_with("guest_sandboxes/room-42/guest-a"),
+            "unexpected guest sandbox path: {}",
+            setup.folder.display()
+        );
+        assert!(setup.prompt.contains("cross-Space guest"));
     }
 }

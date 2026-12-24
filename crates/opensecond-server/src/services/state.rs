@@ -1071,6 +1071,8 @@ impl StateService {
             agents: None,
             external_connections: None,
             group_brief: room.group_brief.clone(),
+            group_brief_version: u32::try_from(room.group_brief_version.max(0)).unwrap_or(0),
+            group_brief_updated_by: room.group_brief_updated_by.clone(),
             lead_agent_id: room
                 .lead_agent_id
                 .as_ref()
@@ -1335,6 +1337,8 @@ mod tests {
             agents: None,
             external_connections: None,
             group_brief: None,
+            group_brief_version: 0,
+            group_brief_updated_by: None,
             lead_agent_id: None,
         }
     }

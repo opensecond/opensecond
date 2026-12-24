@@ -103,6 +103,12 @@ pub struct ScopeView {
     /// Editable group brief injected into every participating agent's context.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_brief: Option<String>,
+    /// Monotonic version counter incremented on each group brief update.
+    #[serde(default)]
+    pub group_brief_version: u32,
+    /// Author id of the last group brief update, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_brief_updated_by: Option<String>,
     /// Optional designated group Lead agent id (separate from per-member mode).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_agent_id: Option<ConfiguredAgentId>,
@@ -281,6 +287,12 @@ pub struct GroupInfoResponse {
     /// Editable group brief injected into every participating agent's context.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_brief: Option<String>,
+    /// Monotonic version counter incremented on each group brief update.
+    #[serde(default)]
+    pub group_brief_version: u32,
+    /// Author id of the last group brief update, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_brief_updated_by: Option<String>,
     /// Optional designated group Lead agent id (separate from per-member mode).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_agent_id: Option<ConfiguredAgentId>,

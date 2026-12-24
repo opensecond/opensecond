@@ -616,14 +616,250 @@ pub fn reencode_vector_blob(
     Ok(encode_vector_blob(&decode_vector_to_f32(blob)?, target))
 }
 
+/// Identifies the Space and Room that own a stored embedding vector for pre-top-k filtering.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VectorScope {
+    /// Owning Space (`None` only for globally shared owner facts or legacy unscoped vectors).
+    pub space: Option<crate::SpaceId>,
+    /// Owning Room (present for chat messages and room-bound tasks; `None` otherwise).
+    pub room: Option<crate::RoomId>,
+}
+
+/// Fail-closed lower bound enforced on `chat` history when `share_past_messages` is `false`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryCutoff {
+    /// Only chat messages strictly after this message id (`id > cutoff`).
+    AfterMessage(crate::MessageId),
+    /// Fallback when no message id was captured on join: only chat messages at or after `joined_at`.
+    AtOrAfterTimestamp(Timestamp),
+}
+
+/// Canonical membership state fed into [`compute_readable_scope`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActorRoomMembership {
+    /// Owner/internal caller scoped to an entire Space (no guest confinement).
+    OwnerSpace {
+        /// Space being queried.
+        space: crate::SpaceId,
+    },
+    /// Same-Space roster member of `room`.
+    Member {
+        /// Actor agent id.
+        agent_id: crate::agents::AgentId,
+        /// Assigned room id.
+        room: crate::RoomId,
+        /// Owning Space of `room`.
+        room_space: crate::SpaceId,
+        /// Whether messages predating join are visible.
+        share_past_messages: bool,
+        /// Captured join message id cutoff when `share_past_messages` is `false`.
+        history_cutoff_message_id: Option<crate::MessageId>,
+        /// Timestamp when the member joined `room`.
+        joined_at: Timestamp,
+    },
+    /// Cross-Space or bounded-thread Guest in `room`.
+    Guest {
+        /// Guest agent id.
+        agent_id: crate::agents::AgentId,
+        /// Only room the guest may access.
+        room: crate::RoomId,
+        /// Whether messages predating join are visible.
+        share_past_messages: bool,
+        /// Captured join message id cutoff when `share_past_messages` is `false`.
+        history_cutoff_message_id: Option<crate::MessageId>,
+        /// Timestamp when the guest joined `room`.
+        joined_at: Timestamp,
+    },
+    /// Actor is not a member of the room (e.g., removed guest or unknown agent): fail closed.
+    NotMember,
+}
+
+/// Mandatory non-optional readable scope computed by [`compute_readable_scope`] and passed into
+/// every memory, fact, search, episode, and vector query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadableScope {
+    /// Fail-closed refusal: zero facts, messages, episodes, or vectors may be read.
+    Denied,
+    /// Full access within `space` (plus globally shared items), optionally applying a cutoff to
+    /// `room` chat messages when `share_past_messages` is `false`.
+    Space {
+        /// Permitted Space id.
+        space: crate::SpaceId,
+        /// Optional join cutoff scoped to one room inside `space`.
+        room_cutoff: Option<(crate::RoomId, HistoryCutoff)>,
+    },
+    /// Strict cross-Space / bounded-thread Guest confinement: ONLY `agent-<id>` facts and
+    /// post-cutoff chat messages inside `room`.
+    GuestRoom {
+        /// Only room the guest may read.
+        room: crate::RoomId,
+        /// Guest agent id (only its own `agent-<id>/` facts are allowed).
+        agent_id: crate::agents::AgentId,
+        /// Optional join cutoff (`Some(...)` whenever `share_past_messages` is `false`).
+        cutoff: Option<HistoryCutoff>,
+    },
+}
+
+/// Pure single source of truth computing the mandatory [`ReadableScope`] for `(actor, room, membership)`.
+///
+/// Guarantees fail-closed semantics:
+/// - [`ActorRoomMembership::NotMember`] always yields [`ReadableScope::Denied`].
+/// - `share_past_messages == false` with `history_cutoff_message_id == None` ALWAYS falls back
+///   to [`HistoryCutoff::AtOrAfterTimestamp`] (never unrestricted `None`).
+#[must_use]
+pub fn compute_readable_scope(membership: &ActorRoomMembership) -> ReadableScope {
+    match membership {
+        ActorRoomMembership::OwnerSpace { space } => ReadableScope::Space {
+            space: *space,
+            room_cutoff: None,
+        },
+        ActorRoomMembership::Member {
+            room,
+            room_space,
+            share_past_messages,
+            history_cutoff_message_id,
+            joined_at,
+            ..
+        } => {
+            let room_cutoff = if *share_past_messages {
+                None
+            } else {
+                Some((
+                    *room,
+                    history_cutoff_message_id.map_or(
+                        HistoryCutoff::AtOrAfterTimestamp(*joined_at),
+                        HistoryCutoff::AfterMessage,
+                    ),
+                ))
+            };
+            ReadableScope::Space {
+                space: *room_space,
+                room_cutoff,
+            }
+        }
+        ActorRoomMembership::Guest {
+            agent_id,
+            room,
+            share_past_messages,
+            history_cutoff_message_id,
+            joined_at,
+        } => {
+            let cutoff = if *share_past_messages {
+                None
+            } else {
+                Some(history_cutoff_message_id.map_or(
+                    HistoryCutoff::AtOrAfterTimestamp(*joined_at),
+                    HistoryCutoff::AfterMessage,
+                ))
+            };
+            ReadableScope::GuestRoom {
+                room: *room,
+                agent_id: agent_id.clone(),
+                cutoff,
+            }
+        }
+        ActorRoomMembership::NotMember => ReadableScope::Denied,
+    }
+}
+
+impl ReadableScope {
+    /// Whether this scope is [`ReadableScope::Denied`].
+    #[must_use]
+    pub const fn is_denied(&self) -> bool {
+        matches!(self, Self::Denied)
+    }
+
+    /// Whether this scope confines the actor to a single guest room.
+    #[must_use]
+    pub const fn is_guest(&self) -> bool {
+        matches!(self, Self::GuestRoom { .. })
+    }
+
+    /// Pre-top-k predicate checked on every vector BEFORE dot-product scoring or ranking.
+    #[must_use]
+    pub fn allows_vector_scope(&self, scope: VectorScope) -> bool {
+        match self {
+            Self::Denied => false,
+            Self::GuestRoom { room, .. } => scope.room == Some(*room),
+            Self::Space { space, .. } => scope.space.is_none_or(|s| s == *space),
+        }
+    }
+
+    /// Applies this mandatory scope onto `requested`, returning `None` for [`Self::Denied`].
+    #[must_use]
+    pub fn apply_to_filter(&self, requested: &Filter) -> Option<Filter> {
+        match self {
+            Self::Denied => None,
+            Self::GuestRoom {
+                room,
+                agent_id,
+                cutoff,
+            } => {
+                let source = match requested.source.as_deref() {
+                    None => None,
+                    Some("chat") => Some("chat".to_owned()),
+                    Some("fact") => Some("fact".to_owned()),
+                    Some(_) => Some("__guest_denied__".to_owned()),
+                };
+                let (after_chat_message_id, at_or_after_chat_ts) = match cutoff {
+                    None => (None, None),
+                    Some(HistoryCutoff::AfterMessage(id)) => (Some(*id), None),
+                    Some(HistoryCutoff::AtOrAfterTimestamp(ts)) => (None, Some(*ts)),
+                };
+                Some(Filter {
+                    source,
+                    since: requested.since,
+                    until: requested.until,
+                    without_notes: true,
+                    room: Some(*room),
+                    space: None,
+                    exclude_sensitive_facts: false,
+                    after_chat_message_id,
+                    at_or_after_chat_ts,
+                    allowed_fact_category: Some(agent_id.facts_category()),
+                })
+            }
+            Self::Space { space, room_cutoff } => {
+                let (after_chat_message_id, at_or_after_chat_ts) = match room_cutoff {
+                    None => (
+                        requested.after_chat_message_id,
+                        requested.at_or_after_chat_ts,
+                    ),
+                    Some((cutoff_room, cutoff)) => {
+                        if requested.room.is_some_and(|r| r != *cutoff_room) {
+                            (
+                                requested.after_chat_message_id,
+                                requested.at_or_after_chat_ts,
+                            )
+                        } else {
+                            match cutoff {
+                                HistoryCutoff::AfterMessage(id) => (Some(*id), None),
+                                HistoryCutoff::AtOrAfterTimestamp(ts) => (None, Some(*ts)),
+                            }
+                        }
+                    }
+                };
+                Some(Filter {
+                    space: Some(*space),
+                    after_chat_message_id,
+                    at_or_after_chat_ts,
+                    ..requested.clone()
+                })
+            }
+        }
+    }
+}
+
 /// Every piece's vector in one block, each held as `i8`s with a scale of its own (a quarter of
-/// the room `f32`s take), for scoring a query against all of them. A snapshot: a change makes a
-/// new one ([`Vectors::with`], [`Vectors::retaining`]), so a search scores one that nothing
-/// changes under it.
+/// the room `f32`s take), together with `(space_id, room_id)` scope tags for mandatory pre-top-k
+/// filtering. A snapshot: a change makes a new one ([`Vectors::with`], [`Vectors::with_scoped`],
+/// [`Vectors::retaining`]), so a search scores one that nothing changes under it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Vectors {
     dimension: usize,
     ids: Vec<i64>,
+    spaces: Vec<Option<crate::SpaceId>>,
+    rooms: Vec<Option<crate::RoomId>>,
     scales: Vec<f32>,
     parts: Vec<i8>,
 }
@@ -635,6 +871,8 @@ impl Vectors {
         Self {
             dimension,
             ids: Vec::with_capacity(count),
+            spaces: Vec::with_capacity(count),
+            rooms: Vec::with_capacity(count),
             scales: Vec::with_capacity(count),
             parts: Vec::with_capacity(count.saturating_mul(dimension)),
         }
@@ -645,7 +883,19 @@ impl Vectors {
     pub fn from_pairs(pairs: impl IntoIterator<Item = (i64, Vec<f32>)>) -> Self {
         let mut vectors = Self::default();
         for (id, vector) in pairs {
-            vectors.push(id, &vector);
+            vectors.push_scoped(id, VectorScope::default(), &vector);
+        }
+        vectors
+    }
+
+    /// Builds a block from scoped vectors carrying `(space_id, room_id)` ownership tags.
+    #[must_use]
+    pub fn from_scoped_pairs(
+        pairs: impl IntoIterator<Item = (i64, VectorScope, Vec<f32>)>,
+    ) -> Self {
+        let mut vectors = Self::default();
+        for (id, scope, vector) in pairs {
+            vectors.push_scoped(id, scope, &vector);
         }
         vectors
     }
@@ -656,14 +906,23 @@ impl Vectors {
     pub fn from_quantized(pairs: impl IntoIterator<Item = (i64, QuantizedVector)>) -> Self {
         let mut vectors = Self::default();
         for (id, quantized) in pairs {
-            vectors.push_quantized(id, quantized.scale, &quantized.parts);
+            vectors.push_scoped_quantized(
+                id,
+                VectorScope::default(),
+                quantized.scale,
+                &quantized.parts,
+            );
         }
         vectors
     }
 
-    /// Appends a quantized vector directly without re-quantizing. Empty vectors or vectors whose
-    /// length differs from the block's dimension are skipped.
+    /// Appends a quantized vector directly with an unscoped [`VectorScope`].
     pub fn push_quantized(&mut self, id: i64, scale: f32, parts: &[i8]) {
+        self.push_scoped_quantized(id, VectorScope::default(), scale, parts);
+    }
+
+    /// Appends a quantized vector directly with explicit `(space_id, room_id)` scope metadata.
+    pub fn push_scoped_quantized(&mut self, id: i64, scope: VectorScope, scale: f32, parts: &[i8]) {
         if parts.is_empty() || !scale.is_finite() || scale <= 0.0 {
             return;
         }
@@ -674,17 +933,32 @@ impl Vectors {
             return;
         }
         self.ids.push(id);
+        self.spaces.push(scope.space);
+        self.rooms.push(scope.room);
         self.scales.push(scale);
         self.parts.extend_from_slice(parts);
     }
 
-    /// Decodes a stored vector blob and appends it directly into the block. For
-    /// [`VectorEncoding::Int8`] blobs this avoids per-row intermediate allocations and float math.
+    /// Decodes a stored vector blob and appends it directly with an unscoped [`VectorScope`].
     ///
     /// # Errors
     ///
     /// [`VectorDecodeError`] when `blob` is truncated, corrupt, or has an invalid scale.
     pub fn push_encoded_blob(&mut self, id: i64, blob: &[u8]) -> Result<(), VectorDecodeError> {
+        self.push_scoped_blob(id, VectorScope::default(), blob)
+    }
+
+    /// Decodes a stored vector blob and appends it directly with explicit [`VectorScope`] tags.
+    ///
+    /// # Errors
+    ///
+    /// [`VectorDecodeError`] when `blob` is truncated, corrupt, or has an invalid scale.
+    pub fn push_scoped_blob(
+        &mut self,
+        id: i64,
+        scope: VectorScope,
+        blob: &[u8],
+    ) -> Result<(), VectorDecodeError> {
         match detect_vector_encoding(blob)? {
             VectorEncoding::Int8 => {
                 let scale = f32::from_le_bytes([blob[4], blob[5], blob[6], blob[7]]);
@@ -699,6 +973,8 @@ impl Vectors {
                     return Ok(());
                 }
                 self.ids.push(id);
+                self.spaces.push(scope.space);
+                self.rooms.push(scope.room);
                 self.scales.push(scale);
                 self.parts
                     .extend(raw.iter().map(|&byte| byte.cast_signed()));
@@ -726,6 +1002,8 @@ impl Vectors {
                     1.0
                 };
                 self.ids.push(id);
+                self.spaces.push(scope.space);
+                self.rooms.push(scope.room);
                 self.scales.push(scale);
                 self.parts.extend(chunks.iter().map(|&pair| {
                     #[expect(
@@ -741,18 +1019,18 @@ impl Vectors {
             }
             VectorEncoding::F32 => {
                 let quantized = decode_vector_to_quantized(blob)?;
-                self.push_quantized(id, quantized.scale, &quantized.parts);
+                self.push_scoped_quantized(id, scope, quantized.scale, &quantized.parts);
                 Ok(())
             }
         }
     }
 
-    fn push(&mut self, id: i64, vector: &[f32]) {
+    fn push_scoped(&mut self, id: i64, scope: VectorScope, vector: &[f32]) {
         if vector.is_empty() {
             return;
         }
         let quantized = QuantizedVector::from_f32(vector);
-        self.push_quantized(id, quantized.scale, &quantized.parts);
+        self.push_scoped_quantized(id, scope, quantized.scale, &quantized.parts);
     }
 
     /// How many vectors it holds.
@@ -773,13 +1051,24 @@ impl Vectors {
         self.dimension
     }
 
-    /// A copy with `added` in it, each in place of the vector its piece had.
+    /// A copy with `added` in it (unscoped), each in place of the vector its piece had.
     #[must_use]
     pub fn with(&self, added: &[(i64, Vec<f32>)]) -> Self {
         let replaced: HashSet<i64> = added.iter().map(|(id, _)| *id).collect();
         let mut next = self.retaining(|id| !replaced.contains(&id));
         for (id, vector) in added {
-            next.push(*id, vector);
+            next.push_scoped(*id, VectorScope::default(), vector);
+        }
+        next
+    }
+
+    /// A copy with `added` (carrying `(space_id, room_id)` ownership tags) replacing matching ids.
+    #[must_use]
+    pub fn with_scoped(&self, added: &[(i64, VectorScope, Vec<f32>)]) -> Self {
+        let replaced: HashSet<i64> = added.iter().map(|(id, _, _)| *id).collect();
+        let mut next = self.retaining(|id| !replaced.contains(&id));
+        for (id, scope, vector) in added {
+            next.push_scoped(*id, *scope, vector);
         }
         next
     }
@@ -794,6 +1083,8 @@ impl Vectors {
         for (n, id) in self.ids.iter().enumerate() {
             if keep(*id) {
                 next.ids.push(*id);
+                next.spaces.push(self.spaces[n]);
+                next.rooms.push(self.rooms[n]);
                 next.scales.push(self.scales[n]);
                 next.parts
                     .extend_from_slice(&self.parts[n * self.dimension..(n + 1) * self.dimension]);
@@ -823,14 +1114,20 @@ impl Vectors {
             .collect()
     }
 
-    /// The `n` pieces closest to `query`, closest first. Uses quantized `i8 * i8 -> i32` dot
-    /// products and splits large vector blocks across up to 8 threads.
+    /// The `n` pieces closest to `query` permitted by `scope`, closest first. Applies
+    /// [`ReadableScope::allows_vector_scope`] strictly BEFORE dot-product scoring and top-k
+    /// selection so out-of-scope vectors never enter or crowd out top-k.
     #[must_use]
-    pub fn nearest(&self, query: &[f32], n: usize) -> Vec<(i64, f32)> {
+    pub fn nearest(&self, query: &[f32], n: usize, scope: &ReadableScope) -> Vec<(i64, f32)> {
         const PARALLEL_THRESHOLD: usize = 16_384;
         const MAX_THREADS: usize = 8;
 
-        if query.len() != self.dimension || self.dimension == 0 || n == 0 || self.ids.is_empty() {
+        if scope.is_denied()
+            || query.len() != self.dimension
+            || self.dimension == 0
+            || n == 0
+            || self.ids.is_empty()
+        {
             return Vec::new();
         }
 
@@ -840,12 +1137,19 @@ impl Vectors {
 
         let scan_range = |start: usize, end: usize| -> Vec<(i64, f32)> {
             let mut local: Vec<(i64, f32)> = (start..end)
-                .map(|idx| {
+                .filter_map(|idx| {
+                    let v_scope = VectorScope {
+                        space: self.spaces[idx],
+                        room: self.rooms[idx],
+                    };
+                    if !scope.allows_vector_scope(v_scope) {
+                        return None;
+                    }
                     let parts = &self.parts[idx * dim..(idx + 1) * dim];
-                    (
+                    Some((
                         self.ids[idx],
                         quantized_score(parts, &q_parts, q_scale, self.scales[idx]),
-                    )
+                    ))
                 })
                 .collect();
             if n < local.len() {
@@ -863,7 +1167,7 @@ impl Vectors {
                 .clamp(1, MAX_THREADS);
             let chunk = self.ids.len().div_ceil(threads);
             let mut merged = Vec::with_capacity(n.saturating_mul(threads));
-            std::thread::scope(|scope| {
+            std::thread::scope(|thread_scope| {
                 let handles: Vec<_> = (0..threads)
                     .filter_map(|t| {
                         let start = t * chunk;
@@ -871,7 +1175,7 @@ impl Vectors {
                             return None;
                         }
                         let end = (start + chunk).min(self.ids.len());
-                        Some(scope.spawn(move || scan_range(start, end)))
+                        Some(thread_scope.spawn(move || scan_range(start, end)))
                     })
                     .collect();
                 for handle in handles {
@@ -952,9 +1256,13 @@ pub struct Filter {
     /// When set, `chat` docs must have a numeric `chat:<id>` strictly greater than this cutoff
     /// (malformed chat references fail closed).
     pub after_chat_message_id: Option<crate::MessageId>,
+    /// Fallback when `share_past_messages` is `false` and no message id cutoff was recorded:
+    /// `chat` docs must have `doc.at >= ts` (missing `doc.at` fails closed).
+    pub at_or_after_chat_ts: Option<Timestamp>,
     /// When set (cross-Space Guest confinement), only `fact` docs under `"<category>/"` and
-    /// `chat` docs matching [`Self::room`] (and [`Self::after_chat_message_id`]) are allowed; all
-    /// other sources (`note`, `task`, `voice`, `session`, `summary`) are strictly rejected.
+    /// `chat` docs matching [`Self::room`] (and [`Self::after_chat_message_id`] /
+    /// [`Self::at_or_after_chat_ts`]) are allowed; all other sources (`note`, `task`, `voice`,
+    /// `session`, `summary`) are strictly rejected.
     pub allowed_fact_category: Option<String>,
 }
 
@@ -1000,6 +1308,12 @@ impl Filter {
             if msg_id.is_none_or(|id| id <= cutoff.get()) {
                 return false;
             }
+        }
+        if let Some(min_ts) = self.at_or_after_chat_ts
+            && doc.source == source::CHAT
+            && doc.at.is_none_or(|at| at < min_ts)
+        {
+            return false;
         }
         let source = self.source.as_deref().is_none_or(|wanted| {
             doc.source == wanted || (wanted == source::SESSION && doc.source == source::SUMMARY)
@@ -1058,6 +1372,7 @@ pub fn trust(doc: &Doc) -> &'static str {
         source::FACT if doc.title.starts_with(UNCONFIRMED) => "unconfirmed",
         source::FACT => "fact",
         source::CHAT if doc.title.starts_with("User") => "owner",
+        source::CHAT if doc.title.starts_with("Guest") => "guest",
         source::SESSION if doc.title.starts_with("user") => "owner",
         source::NOTE if doc.title.starts_with("Quick note") => "owner",
         source::CHAT | source::SESSION | source::SUMMARY | source::NOTE => "assistant",
@@ -1232,8 +1547,12 @@ mod tests {
             (4, unit(vec![1.0, 0.0])), // another model's: left out
         ]);
         assert_eq!((block.len(), block.dimension()), (3, 3));
+        let scope = ReadableScope::Space {
+            space: crate::SpaceId::PERSONAL,
+            room_cutoff: None,
+        };
         let query = unit(vec![1.0, 0.1, 0.0]);
-        let near = block.nearest(&query, 2);
+        let near = block.nearest(&query, 2, &scope);
         assert_eq!(
             near.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
             vec![1, 2]
@@ -1244,21 +1563,24 @@ mod tests {
             "int8 is close to f32"
         );
         assert!(
-            block.nearest(&[1.0, 0.0], 2).is_empty(),
+            block.nearest(&[1.0, 0.0], 2, &scope).is_empty(),
             "a query of another length"
         );
 
         // Piece 3 changed to say what the query asks; piece 5 is new.
         let changed = block.with(&[(3, query.clone()), (5, unit(vec![0.0, 1.0, 0.0]))]);
         assert_eq!(changed.len(), 4);
-        assert_eq!(changed.nearest(&query, 1)[0].0, 3);
-        assert_eq!(changed.nearest(&unit(vec![0.0, 1.0, 0.0]), 1)[0].0, 5);
+        assert_eq!(changed.nearest(&query, 1, &scope)[0].0, 3);
+        assert_eq!(
+            changed.nearest(&unit(vec![0.0, 1.0, 0.0]), 1, &scope)[0].0,
+            5
+        );
         let fewer = changed.retaining(|id| id != 3);
-        assert_eq!(fewer.nearest(&query, 1)[0].0, 1);
+        assert_eq!(fewer.nearest(&query, 1, &scope)[0].0, 1);
         assert_eq!(block.len(), 3, "a snapshot is not changed by its copies");
 
         // All-zero query produces finite 0.0 scores (no NaN).
-        let zeros = block.nearest(&[0.0, 0.0, 0.0], 2);
+        let zeros = block.nearest(&[0.0, 0.0, 0.0], 2, &scope);
         assert_eq!(zeros.len(), 2);
         assert!(zeros.iter().all(|(_, s)| s.is_finite() && *s == 0.0));
     }
@@ -1431,7 +1753,14 @@ mod tests {
             let gold: HashSet<i64> = exact.iter().take(10).map(|(id, _)| *id).collect();
 
             let i8_top: HashSet<i64> = int8_block
-                .nearest(q_vec, 11)
+                .nearest(
+                    q_vec,
+                    11,
+                    &ReadableScope::Space {
+                        space: crate::SpaceId::PERSONAL,
+                        room_cutoff: None,
+                    },
+                )
                 .into_iter()
                 .map(|(id, _)| id)
                 .filter(|id| *id != q_id)
@@ -1472,7 +1801,14 @@ mod tests {
         let mut q = vec![0.05_f32; dim];
         q[3] = 1.0;
         let q = normalised(q);
-        let par = block.nearest(&q, 10);
+        let par = block.nearest(
+            &q,
+            10,
+            &ReadableScope::Space {
+                space: crate::SpaceId::PERSONAL,
+                room_cutoff: None,
+            },
+        );
         let mut seq = block.scores(&q);
         seq.sort_by(|a, b| b.1.total_cmp(&a.1));
         seq.truncate(10);

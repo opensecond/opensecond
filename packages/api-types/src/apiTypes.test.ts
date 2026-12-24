@@ -93,7 +93,7 @@ describe("@opensecond/api-types", () => {
     expectTypeOf<ThreadPhase["label"]>().toBeString();
   });
 
-  it("exposes W13 Group Info, Guest isolation, event pill, mention, and Agent Info types", () => {
+  it("exposes Group Info, Guest isolation, event pill, mention, and Agent Info types", () => {
     expectTypeOf<AgentMode>().toEqualTypeOf<"active" | "listen" | "mention">();
     expectTypeOf<AgentAvailabilityStatus>().toEqualTypeOf<"active" | "busy" | "idle" | "offline">();
     expectTypeOf<GroupInfoResponse["spaceName"]>().toBeString();

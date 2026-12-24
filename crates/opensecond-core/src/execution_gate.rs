@@ -46,10 +46,21 @@ pub const GUEST_STRIPPED_TOOLS: &[&str] = &[
     "lesson_drop",
     "trial_drop",
     "tasks",
+    "task_create",
     "projects",
     "plan",
     "tell_owner",
     "agent_dm",
+    "agent_reply",
+    "agent_thread",
+    "thread_delegate",
+    "thread_assign",
+    "thread_ask",
+    "thread_read",
+    "node_read",
+    "card_set",
+    "link_set",
+    "link_drop",
 ];
 
 /// Baseline tools permitted by `(ExecutionPolicy, RuntimeKind)`.

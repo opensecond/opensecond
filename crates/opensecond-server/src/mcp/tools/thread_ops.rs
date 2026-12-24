@@ -218,6 +218,15 @@ async fn resolve_default_thread(ctx: &ToolContext) -> Result<(RoomId, TaskId), T
 }
 
 async fn check_write_scope(ctx: &ToolContext, target: TaskId) -> Result<(), ToolError> {
+    if ctx
+        .identity
+        .as_ref()
+        .is_some_and(opensecond_core::execution::ExecutionIdentity::is_guest)
+    {
+        return Err(ToolError::refused(
+            "cross-space guests cannot modify host threads",
+        ));
+    }
     if let Some(own) = ctx.worker {
         if !may_write(ctx, own, target).await? {
             return Err(ToolError::refused(
@@ -958,6 +967,7 @@ impl Tool for ThreadAsk {
     }
 
     async fn call(&self, ctx: &ToolContext, a: ThreadAskArgs) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let (room_id, task_id) = resolve_thread(ctx, a.thread.as_ref(), true).await?;
         let caller = super::agent_set::calling_agent(ctx).await?;
         if !caller.id.is_main() {
@@ -1449,6 +1459,7 @@ impl Tool for ThreadRead {
     }
 
     async fn call(&self, ctx: &ToolContext, a: ThreadReadArgs) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let (room_id, task_id) = resolve_thread(ctx, a.thread.as_ref(), false).await?;
         let tasks = ctx.app.tasks();
         let detail = tasks.detail(task_id).await?;
@@ -1516,12 +1527,19 @@ async fn load_thread_read_messages(
         .map_or(&opensecond_core::agents::AgentId::MAIN, |id| {
             &id.actor_agent_id
         });
-    let node = ctx
+    let node = match ctx
         .app
         .nodes()
         .node_read_for_agent(ctx.room, actor, room_id, around, limit)
         .await
-        .ok();
+    {
+        Ok(res) => Some(res),
+        Err(crate::services::nodes::NodeError::Refused(msg)) => {
+            return Err(ToolError::refused(msg));
+        }
+        Err(crate::services::nodes::NodeError::NotFound) => None,
+        Err(err) => return Err(ToolError::failed(err)),
+    };
     let msg_ids: Vec<MessageId> = node
         .as_ref()
         .map_or_default(|n| n.page.messages.iter().map(|m| m.id).collect());
@@ -1845,6 +1863,7 @@ impl Tool for ThreadAssign {
 
     async fn call(&self, ctx: &ToolContext, a: ThreadAssignArgs) -> Result<ToolOutput, ToolError> {
         use opensecond_api::canonical_threads::{AssignThreadRequest, ThreadAssigneeKind};
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let (room_id, _) = resolve_thread(ctx, Some(&a.thread), false).await?;
         let assignee_kind = match a.assignee_kind.trim().to_ascii_lowercase().as_str() {
             "human" => ThreadAssigneeKind::Human,

@@ -384,6 +384,10 @@ pub struct ManagedRoom {
     pub description: Option<String>,
     /// Editable group brief text, when set.
     pub group_brief: Option<String>,
+    /// Monotonic revision counter for `group_brief`.
+    pub group_brief_version: i32,
+    /// Author of the most recent `group_brief` update, when set.
+    pub group_brief_updated_by: Option<String>,
     /// Optional designated group Lead agent id, when set.
     pub lead_agent_id: Option<AgentId>,
     /// Name of the linked project, when linked.
@@ -911,7 +915,9 @@ impl RoomsService {
             DescriptionPatch::Clear => {
                 let changed = updated.group_brief.is_some();
                 let saved = if changed {
-                    self.rooms.set_group_brief(updated.id, None).await?
+                    self.rooms
+                        .set_group_brief(updated.id, None, Some(opensecond_core::scope::OWNER_USER))
+                        .await?
                 } else {
                     updated
                 };
@@ -920,7 +926,13 @@ impl RoomsService {
             DescriptionPatch::Set(brief) => {
                 let changed = updated.group_brief.as_deref() != Some(brief.as_str());
                 let saved = if changed {
-                    self.rooms.set_group_brief(updated.id, Some(&brief)).await?
+                    self.rooms
+                        .set_group_brief(
+                            updated.id,
+                            Some(&brief),
+                            Some(opensecond_core::scope::OWNER_USER),
+                        )
+                        .await?
                 } else {
                     updated
                 };
@@ -1380,6 +1392,8 @@ impl RoomsService {
             },
         );
         let group_brief = room.group_brief.clone();
+        let group_brief_version = room.group_brief_version;
+        let group_brief_updated_by = room.group_brief_updated_by.clone();
         let lead_agent_id = room.lead_agent_id.clone();
         Ok(ManagedRoom {
             room,
@@ -1388,6 +1402,8 @@ impl RoomsService {
             kind,
             description,
             group_brief,
+            group_brief_version,
+            group_brief_updated_by,
             lead_agent_id,
             project_name,
             target,
@@ -1420,26 +1436,22 @@ impl RoomsService {
                 }
             }
         };
-        if !enabled {
-            return Err(RoomManageError::Refused(format!(
-                "Agent '{agent_id}' is disabled and cannot be designated group Lead."
-            )));
-        }
         let Some(scopes_store) = &self.scopes else {
             return Err(RoomManageError::Refused(
                 "Scope roster lookup is unavailable.".to_owned(),
             ));
         };
-        let in_roster = scopes_store
+        let roster_entry = scopes_store
             .roster(room.id)
             .await?
             .into_iter()
-            .any(|entry| entry.agent == *agent_id);
-        if !in_roster {
-            return Err(RoomManageError::Refused(format!(
-                "Agent '{agent_id}' must be a member of this group before being designated Lead."
-            )));
-        }
+            .find(|entry| entry.agent == *agent_id);
+        let in_roster = roster_entry.is_some();
+        let is_guest = roster_entry.is_some_and(|entry| entry.role.is_guest());
+        opensecond_core::group_info::validate_lead_agent_eligibility(
+            true, enabled, in_roster, is_guest,
+        )
+        .map_err(|msg| RoomManageError::Refused(msg.to_owned()))?;
         Ok(())
     }
 

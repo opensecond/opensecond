@@ -356,6 +356,14 @@ impl AcpAssistant {
         state.invalid_argument_sessions.remove(&room);
     }
 
+    /// Drops any open in-memory ACP session belonging to `(room, agent)`.
+    pub fn reset_agent_lane_session(&self, room: RoomId, agent: &opensecond_core::agents::AgentId) {
+        let mut state = self.state();
+        state
+            .open
+            .retain(|lane, _| !(lane.room() == Some(room) && lane.agent() == agent));
+    }
+
     /// Overrides the directory scanned for local ACP subagent transcripts.
     #[must_use]
     pub fn with_transcripts_dir(mut self, dir: Option<PathBuf>) -> Self {

@@ -814,6 +814,8 @@ pub(crate) fn meta_of(row: &room::Model) -> Result<ScopeMeta, DbError> {
         parent: row.parent.map(RoomId::new),
         task: row.task.map(TaskId::new),
         group_brief: row.group_brief.clone(),
+        group_brief_version: row.group_brief_version,
+        group_brief_updated_by: row.group_brief_updated_by.clone(),
         lead_agent_id: row
             .lead_agent_id
             .as_deref()

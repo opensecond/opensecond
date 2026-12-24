@@ -308,6 +308,10 @@ pub struct ScopeMeta {
     pub task: Option<TaskId>,
     /// Editable group brief injected into every member's shared context.
     pub group_brief: Option<String>,
+    /// Monotonic version counter incremented on each group brief update.
+    pub group_brief_version: i32,
+    /// Author id of the last group brief update.
+    pub group_brief_updated_by: Option<String>,
     /// Optional designated group Lead agent id (separate from per-member [`AgentMode`]).
     pub lead_agent_id: Option<AgentId>,
 }
@@ -1022,6 +1026,8 @@ mod tests {
                 parent: (id != 1).then_some(RoomId::MAIN),
                 task: None,
                 group_brief: None,
+                group_brief_version: 0,
+                group_brief_updated_by: None,
                 lead_agent_id: None,
             },
             participants: agents
@@ -1041,6 +1047,8 @@ mod tests {
                 parent: Some(RoomId::new(parent)),
                 task: Some(TaskId::new(id)),
                 group_brief: None,
+                group_brief_version: 0,
+                group_brief_updated_by: None,
                 lead_agent_id: None,
             },
             participants,
@@ -1487,6 +1495,8 @@ mod tests {
                 parent: None,
                 task: None,
                 group_brief: None,
+                group_brief_version: 0,
+                group_brief_updated_by: None,
                 lead_agent_id: None,
             },
             participants: vec![
@@ -1632,6 +1642,8 @@ mod tests {
                 parent: Some(RoomId::MAIN),
                 task: None,
                 group_brief: Some("Launch assets".to_owned()),
+                group_brief_version: 0,
+                group_brief_updated_by: None,
                 lead_agent_id: None,
             },
             participants: vec![

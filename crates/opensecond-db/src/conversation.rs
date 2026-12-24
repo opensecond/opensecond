@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use jiff::Timestamp;
+use opensecond_core::agents::AgentId;
 use opensecond_core::{MessageId, RoomId};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
@@ -23,6 +24,8 @@ pub struct Said {
     pub room_name: String,
     /// The user said it (else the assistant did).
     pub mine: bool,
+    /// Optional agent id when authored by an agent (`author_agent_id`).
+    pub author_agent_id: Option<AgentId>,
     /// What was said (never empty).
     pub text: String,
     /// When.
@@ -134,6 +137,10 @@ impl ConversationStore {
                     room: RoomId::new(row.room_id),
                     room_name: names.get(&row.room_id).cloned().unwrap_or_default(),
                     mine: row.author == Author::User,
+                    author_agent_id: row
+                        .author_agent_id
+                        .as_deref()
+                        .and_then(|s| AgentId::parse(s).ok()),
                     at: instant(row.created_at)?,
                     text: row.text,
                 })

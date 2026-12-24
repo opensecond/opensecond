@@ -295,7 +295,9 @@ impl Assistant for ClaudeAssistant {
         live: LiveSink,
     ) -> BoxFuture<'_, Result<Option<String>, AssistantError>> {
         Box::pin(async move {
-            let agent = self.lane_agent(turn.lane.agent()).await;
+            let agent = self
+                .lane_agent(turn.lane.agent(), turn.room, turn.is_guest)
+                .await;
             match agent {
                 Ok(agent_room::AgentLaunchSpec::Disabled) => {
                     tracing::info!(room = %turn.room, agent = %turn.lane.agent(), "a disabled agent takes no turns");
@@ -368,6 +370,10 @@ impl Assistant for ClaudeAssistant {
 
     fn reset_room_session(&self, room: RoomId) {
         Self::reset_room_session(self, room);
+    }
+
+    fn reset_agent_lane_session(&self, room: RoomId, agent: &opensecond_core::agents::AgentId) {
+        Self::reset_agent_lane_session(self, room, agent);
     }
 
     /// The static prompt with the room's context inline ([`ClaudeAssistant::inline_prompt`]):

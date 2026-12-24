@@ -165,11 +165,13 @@ pub fn build_fact_doc(fact: Fact) -> NewDoc {
     }
 }
 
-/// Builds a recall [`NewDoc`] representing a chat message.
+/// Builds a recall [`NewDoc`] representing a chat message (tagging guest replies with explicit
+/// `"Guest agent"` provenance so [`opensecond_core::memory::recall::trust`] returns `"guest"`).
 #[must_use]
 pub fn build_chat_doc(
     message_id: i64,
     mine: bool,
+    is_guest: bool,
     room: RoomId,
     room_name: &str,
     at: Timestamp,
@@ -177,6 +179,8 @@ pub fn build_chat_doc(
 ) -> NewDoc {
     let who = if mine {
         "User to assistant"
+    } else if is_guest {
+        "Guest agent in room"
     } else {
         "Assistant to user"
     };

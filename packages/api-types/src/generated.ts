@@ -12827,6 +12827,11 @@ export interface components {
             agentId?: components["schemas"]["ConfiguredAgentId"] | null;
             /** @description Affected agent display name, when applicable. */
             agentName?: string | null;
+            /**
+             * Format: int32
+             * @description New group brief version, when `kind` is `brief_updated`.
+             */
+            briefVersion?: number | null;
             /** @description Whether the affected agent is a cross-Space Guest. */
             isGuest?: boolean;
             /** @description Updated Lead flag, when applicable. */
@@ -12839,6 +12844,8 @@ export interface components {
             sharePastMessages?: boolean | null;
             /** @description Pre-formatted single-line display text for the centered pill. */
             text: string;
+            /** @description Author id of the change (e.g., `"owner"`), when applicable. */
+            updatedBy?: string | null;
         };
         /**
          * @description Kind of centered in-chat system event pill emitted on group channel changes.
@@ -12883,6 +12890,13 @@ export interface components {
             externalConnections?: components["schemas"]["ExternalConnection"][];
             /** @description Editable group brief injected into every participating agent's context. */
             groupBrief?: string | null;
+            /** @description Author id of the last group brief update, when known. */
+            groupBriefUpdatedBy?: string | null;
+            /**
+             * Format: int32
+             * @description Monotonic version counter incremented on each group brief update.
+             */
+            groupBriefVersion?: number;
             /**
              * Format: int32
              * @description Count of Guest agent members in the group.
@@ -19832,6 +19846,13 @@ export interface components {
             goal?: components["schemas"]["GoalId"] | null;
             /** @description Editable group brief, when set. */
             groupBrief?: string | null;
+            /** @description Author id of the last group brief change, when known. */
+            groupBriefUpdatedBy?: string | null;
+            /**
+             * Format: int32
+             * @description Monotonic version counter incremented on each group brief change (omitted while `0`).
+             */
+            groupBriefVersion?: number;
             /** @description The room. */
             id: components["schemas"]["RoomId"];
             /** @description `ongoing` (a Channel) or `bounded` (a Thread or a Task). */
@@ -19978,6 +19999,13 @@ export interface components {
             description?: string | null;
             /** @description Editable group brief injected into every participating agent's context, when set. */
             groupBrief?: string | null;
+            /** @description Author id of the last group brief change, when known. */
+            groupBriefUpdatedBy?: string | null;
+            /**
+             * Format: int32
+             * @description Monotonic version counter incremented on each group brief change.
+             */
+            groupBriefVersion?: number;
             /** @description The updated room's id. */
             id: components["schemas"]["RoomId"];
             /** @description `ongoing` (a Channel), `direct` (a private 1:1 Agent DM), or `bounded` (a Thread or a Task). */
@@ -20379,6 +20407,13 @@ export interface components {
             externalConnections: components["schemas"]["ExternalConnection"][];
             /** @description Editable group brief injected into every participating agent's context. */
             groupBrief?: string | null;
+            /** @description Author id of the last group brief update, when known. */
+            groupBriefUpdatedBy?: string | null;
+            /**
+             * Format: int32
+             * @description Monotonic version counter incremented on each group brief update.
+             */
+            groupBriefVersion?: number;
             /** @description `ongoing` (a Channel), `direct` (a private 1:1 Agent DM), or `bounded` (a Thread or a Task). */
             kind: string;
             leadAgentId?: components["schemas"]["ConfiguredAgentId"] | null;

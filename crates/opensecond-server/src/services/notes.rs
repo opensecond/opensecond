@@ -149,8 +149,12 @@ impl NoteRecallBridge for KernelNoteRecall {
                 source: Some(source::NOTE.to_owned()),
                 ..Filter::default()
             };
+            let scope = opensecond_core::memory::recall::ReadableScope::Space {
+                space: opensecond_core::SpaceId::PERSONAL,
+                room_cutoff: None,
+            };
             self.recall
-                .search(query, limit, &filter)
+                .search(query, limit, &filter, &scope)
                 .await
                 .map_err(|err| NoteStorageError(err.to_string()))
         })

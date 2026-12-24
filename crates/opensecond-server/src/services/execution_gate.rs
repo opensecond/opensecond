@@ -27,6 +27,14 @@ pub trait LeaseRevoker: Send + Sync + std::fmt::Debug {
     fn revoke_for_agent(&self, agent_id: &AgentId) -> BoxFuture<'_, ()>;
     /// Revokes or sleeps leases bound to `thread_id`.
     fn revoke_for_thread(&self, thread_id: RoomId) -> BoxFuture<'_, ()>;
+    /// Revokes or sleeps leases bound to `agent_id` inside `scope_id`.
+    fn revoke_for_agent_in_scope(
+        &self,
+        _scope_id: RoomId,
+        _agent_id: &AgentId,
+    ) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// Errors returned by [`ExecutionGateService::check_request`].
@@ -228,6 +236,22 @@ impl ExecutionGateService {
         let revokers = self.revokers().clone();
         for revoker in revokers {
             revoker.revoke_for_thread(thread_id).await;
+        }
+    }
+
+    /// Immediately fences a member removed from `room`: revokes all tokens bound to
+    /// `(room, agent_id)` (including reusable chat tokens and durable leases), bumps the room's
+    /// fence token when persisted, and notifies all registered [`LeaseRevoker`]s.
+    pub async fn on_member_removed(&self, room: RoomId, agent_id: &AgentId) {
+        self.tokens.revoke_agent_in_scope(room, agent_id).await;
+        if let Ok(Some(new_fence)) = self.tasks.bump_fence_token(room).await {
+            self.tokens
+                .revoke_thread_fence(room, new_fence.saturating_sub(1))
+                .await;
+        }
+        let revokers = self.revokers().clone();
+        for revoker in revokers {
+            revoker.revoke_for_agent_in_scope(room, agent_id).await;
         }
     }
 }

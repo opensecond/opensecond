@@ -52,6 +52,8 @@ pub struct TokenLeaseRecord {
     pub issued_at_ms: i64,
     /// Optional expiry timestamp (epoch ms).
     pub expires_at_ms: Option<i64>,
+    /// Whether this lease executes under cross-Space or bounded-thread guest confinement.
+    pub is_guest: bool,
 }
 
 /// Reads and writes durable `execution_token_leases` rows.
@@ -85,6 +87,7 @@ impl ExecutionTokenLeaseStore {
             fence_token: Set(i64::try_from(lease.fence_token).unwrap_or(i64::MAX)),
             issued_at_ms: Set(lease.issued_at_ms),
             expires_at_ms: Set(lease.expires_at_ms),
+            is_guest: Set(i32::from(lease.is_guest)),
             revoked_at_ms: Set(None),
         }
         .insert(&self.conn)
@@ -186,6 +189,30 @@ impl ExecutionTokenLeaseStore {
                 execution_token_lease::Column::RevokedAtMs,
                 Expr::value(now_ms),
             )
+            .filter(execution_token_lease::Column::ActorAgentId.eq(agent_id.as_str()))
+            .filter(execution_token_lease::Column::RevokedAtMs.is_null())
+            .exec(&self.conn)
+            .await?;
+        Ok(res.rows_affected)
+    }
+
+    /// Revokes every active lease bound to `agent_id` inside `scope_id`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] on query failure.
+    pub async fn revoke_for_agent_in_scope(
+        &self,
+        scope_id: RoomId,
+        agent_id: &AgentId,
+        now_ms: i64,
+    ) -> Result<u64, DbError> {
+        let res = execution_token_lease::Entity::update_many()
+            .col_expr(
+                execution_token_lease::Column::RevokedAtMs,
+                Expr::value(now_ms),
+            )
+            .filter(execution_token_lease::Column::ScopeId.eq(scope_id.get()))
             .filter(execution_token_lease::Column::ActorAgentId.eq(agent_id.as_str()))
             .filter(execution_token_lease::Column::RevokedAtMs.is_null())
             .exec(&self.conn)
@@ -318,5 +345,6 @@ fn from_row(row: execution_token_lease::Model) -> Result<TokenLeaseRecord, DbErr
         fence_token,
         issued_at_ms: row.issued_at_ms,
         expires_at_ms: row.expires_at_ms,
+        is_guest: row.is_guest != 0,
     })
 }

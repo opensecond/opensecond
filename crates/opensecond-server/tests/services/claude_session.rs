@@ -264,6 +264,7 @@ async fn the_session_is_kept_between_turns_and_resumed_after_a_restart() {
         interrupt: tokio_util::sync::CancellationToken::new(),
         agent_token: None,
         fresh_session: false,
+        is_guest: false,
         lane: opensecond_server::services::agent_turns::direct_dm_lane(
             RoomId::MAIN,
             opensecond_core::agents::AgentId::MAIN,

@@ -231,14 +231,23 @@ impl TalkService {
         };
         let (base_prompt, is_multi_agent) =
             self.own_prompt(room, &said, &actor_agent_id, start).await;
+        let is_guest = match self.inner.agent_turns.get() {
+            Some(turns) => turns
+                .scopes()
+                .agent_is_guest_in(room, &actor_agent_id)
+                .await
+                .unwrap_or(true),
+            None => false,
+        };
         let identity = ExecutionTokenRegistry::chat_identity(
-            actor_agent_id,
+            actor_agent_id.clone(),
             space_id,
             room,
             thread_id,
             fence_token,
             lane.clone(),
-        );
+        )
+        .with_guest(is_guest);
         let agent_token = match self.inner.tokens.issue_or_reuse_chat(
             identity,
             opensecond_core::execution::EndpointKind::Room,
@@ -258,10 +267,22 @@ impl TalkService {
             (prompt, Vec::new())
         };
         let (prompt, fresh_session) = self
-            .with_compact_gate(room, prompt_message_id, prompt_preview.clone(), prompt)
+            .with_compact_gate(
+                room,
+                prompt_message_id,
+                prompt_preview.clone(),
+                prompt,
+                Some(&actor_agent_id),
+            )
             .await;
         let prompt = self
-            .with_plugin_context(room, prompt_message_id, prompt_preview, prompt)
+            .with_plugin_context(
+                room,
+                prompt_message_id,
+                prompt_preview,
+                prompt,
+                Some(&actor_agent_id),
+            )
             .await;
         let turn = Turn {
             room,
@@ -276,6 +297,7 @@ impl TalkService {
             interrupt,
             agent_token,
             fresh_session,
+            is_guest,
             lane,
         };
         BuiltTurn { turn, taken }
@@ -378,8 +400,28 @@ impl TalkService {
         room: RoomId,
         message_id: MessageId,
         prompt_preview: String,
+        actor: Option<&opensecond_core::agents::AgentId>,
     ) -> opensecond_plugin_sdk::TurnContextInput {
         let room_row = self.inner.rooms.get(room).await.ok().flatten();
+        let (readable_scope, has_guests_in_room) = match self.inner.agent_turns.get() {
+            Some(turns) => {
+                let scopes = turns.scopes();
+                let has_guests = scopes.room_has_guests(room).await.unwrap_or(true);
+                let principal = actor.unwrap_or(&opensecond_core::agents::AgentId::MAIN);
+                let scope = scopes
+                    .readable_scope(room, principal)
+                    .await
+                    .unwrap_or(opensecond_core::memory::recall::ReadableScope::Denied);
+                (scope, has_guests)
+            }
+            None => (
+                opensecond_core::memory::recall::ReadableScope::Space {
+                    space: opensecond_core::SpaceId::PERSONAL,
+                    room_cutoff: None,
+                },
+                false,
+            ),
+        };
         opensecond_plugin_sdk::TurnContextInput {
             room,
             message_id,
@@ -387,6 +429,9 @@ impl TalkService {
             active_task_id: room_row.as_ref().and_then(|room_row| room_row.task),
             project: room_row.and_then(|room_row| room_row.project),
             remaining_token_budget: 2_000,
+            actor_agent_id: actor.cloned(),
+            readable_scope,
+            has_guests_in_room,
         }
     }
 
@@ -396,6 +441,7 @@ impl TalkService {
         message_id: MessageId,
         prompt_preview: String,
         prompt: String,
+        actor: Option<&opensecond_core::agents::AgentId>,
     ) -> (String, bool) {
         let Some(hooks) = self.inner.hooks.get() else {
             return (prompt, false);
@@ -404,8 +450,14 @@ impl TalkService {
             return (prompt, false);
         }
         let input = self
-            .turn_context_input(room, message_id, prompt_preview)
+            .turn_context_input(room, message_id, prompt_preview, actor)
             .await;
+        if input.has_guests_in_room
+            || input.readable_scope.is_denied()
+            || input.readable_scope.is_guest()
+        {
+            return (prompt, false);
+        }
         match hooks.before_turn_compact(&input).await {
             opensecond_plugin_sdk::SessionCompactAction::FreshSession { checkpoint }
                 if !checkpoint.trim().is_empty() =>
@@ -426,6 +478,7 @@ impl TalkService {
         message_id: MessageId,
         prompt_preview: String,
         prompt: String,
+        actor: Option<&opensecond_core::agents::AgentId>,
     ) -> String {
         let Some(hooks) = self.inner.hooks.get() else {
             return prompt;
@@ -434,8 +487,14 @@ impl TalkService {
             return prompt;
         }
         let input = self
-            .turn_context_input(room, message_id, prompt_preview)
+            .turn_context_input(room, message_id, prompt_preview, actor)
             .await;
+        if input.has_guests_in_room
+            || input.readable_scope.is_denied()
+            || input.readable_scope.is_guest()
+        {
+            return prompt;
+        }
         let mut frames = hooks.before_turn_context(&input).await;
         if !self.space_memory_allowed(room).await {
             frames
@@ -690,6 +749,7 @@ impl TalkService {
             tool_count,
             completed_at: self.inner.clock.now(),
             usage,
+            author_is_guest: false,
         });
     }
 

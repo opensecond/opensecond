@@ -49,6 +49,7 @@ fn post(agent: &Agent, approver: &Approver, text: &str) -> NewApproval {
         approver: approver.clone(),
         amount_cents: None,
         task: None,
+        guest_routed: false,
     }
 }
 

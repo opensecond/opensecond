@@ -1676,6 +1676,7 @@ async fn gate_registry_approval(
                     files: Vec::new(),
                     amount_cents: None,
                     task: None,
+                    in_guest_room: false,
                 },
             )
             .await

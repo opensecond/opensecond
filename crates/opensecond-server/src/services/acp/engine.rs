@@ -352,6 +352,13 @@ impl Assistant for EngineSwitch {
         }
     }
 
+    fn reset_agent_lane_session(&self, room: RoomId, agent: &opensecond_core::agents::AgentId) {
+        self.cli.reset_agent_lane_session(room, agent);
+        if let Some(acp) = &self.acp {
+            acp.reset_agent_lane_session(room, agent);
+        }
+    }
+
     fn use_runner_turns(&self, runner_turns: Arc<RunnerAssistant>, targets: RoomTargetService) {
         if let Some(ctx) = self.room_context.get() {
             runner_turns.use_room_context(ctx.clone());

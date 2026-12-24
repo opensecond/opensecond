@@ -155,6 +155,7 @@ fn step_ask(kind: ActionKind, summary: &str, text: Option<&str>, task: TaskId) -
         files: Vec::new(),
         amount_cents: (kind == ActionKind::Payment).then_some(500),
         task: Some(task),
+        in_guest_room: false,
     }
 }
 

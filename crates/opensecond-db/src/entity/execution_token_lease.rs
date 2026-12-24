@@ -38,6 +38,8 @@ pub(crate) struct Model {
     pub(crate) issued_at_ms: i64,
     /// Optional expiry timestamp (epoch ms).
     pub(crate) expires_at_ms: Option<i64>,
+    /// Whether the leased token executes under cross-Space or bounded-thread guest confinement.
+    pub(crate) is_guest: i32,
     /// Revocation timestamp (epoch ms), or `None` while active.
     pub(crate) revoked_at_ms: Option<i64>,
 }

@@ -499,6 +499,7 @@ async fn a_room_s_turn_ends_the_activity_its_phone_shows() {
         tool_count: 0,
         completed_at: app.clock_now(),
         usage: None,
+        author_is_guest: false,
     };
     live.turn_completed(&turn(TurnOutcome::Replied, Some("Hi")))
         .await;
