@@ -92,10 +92,14 @@ export interface RoomSyncState {
   roomReconnectSeq: Record<number, number>;
   /** Bumped per room when opening a room from a notification or unread row should reveal the newest message. */
   revealNewestSeq: Record<number, number>;
+  /** Pending scroll-to-message request queued from pushed screens (such as Context's pinned chips). */
+  jumpTargetByRoom: Record<number, { id: number; seq: number }>;
   setSsePaused: (paused: boolean) => void;
   bumpReconnectAll: () => void;
   bumpRoomReconnect: (room: number) => void;
   bumpRevealNewest: (room: number) => void;
+  requestJumpToMessage: (room: number, id: number) => void;
+  clearJumpToMessage: (room: number, seq: number) => void;
   reset: () => void;
 }
 
@@ -106,6 +110,7 @@ export function createRoomSyncStore() {
     reconnectSeq: 0,
     roomReconnectSeq: {},
     revealNewestSeq: {},
+    jumpTargetByRoom: {},
     setSsePaused(paused) {
       set((s) => (s.ssePaused === paused ? s : { ssePaused: paused }));
     },
@@ -122,8 +127,25 @@ export function createRoomSyncStore() {
         revealNewestSeq: { ...s.revealNewestSeq, [room]: (s.revealNewestSeq[room] ?? 0) + 1 },
       }));
     },
+    requestJumpToMessage(room, id) {
+      set((s) => ({
+        jumpTargetByRoom: {
+          ...s.jumpTargetByRoom,
+          [room]: { id, seq: (s.jumpTargetByRoom[room]?.seq ?? 0) + 1 },
+        },
+      }));
+    },
+    clearJumpToMessage(room, seq) {
+      set((s) => {
+        const cur = s.jumpTargetByRoom[room];
+        if (!cur || cur.seq !== seq) return s;
+        const next = { ...s.jumpTargetByRoom };
+        delete next[room];
+        return { jumpTargetByRoom: next };
+      });
+    },
     reset() {
-      set({ ssePaused: false, reconnectSeq: 0, roomReconnectSeq: {}, revealNewestSeq: {} });
+      set({ ssePaused: false, reconnectSeq: 0, roomReconnectSeq: {}, revealNewestSeq: {}, jumpTargetByRoom: {} });
     },
   }));
 }

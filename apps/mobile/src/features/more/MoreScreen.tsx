@@ -6,7 +6,7 @@ import { handoffLine } from "@/features/browser/browser";
 import { useBrowserDevice } from "@/features/browser/browserDevice";
 import { FloatingPage, useFloatingChrome } from "@/features/settings/FloatingPage";
 import { todayLists } from "@/features/tasks/model";
-import type { TabScreenProps } from "@/navigation/types";
+import type { RootScreenProps } from "@/navigation/types";
 import { prefsStore } from "@/services";
 import { offlineReason } from "@/state/connection";
 import { useActions, useConnection, usePrefs } from "@/state/hooks";
@@ -24,7 +24,7 @@ import { homeLabel, homeState, spacesLine } from "./model";
  * (Today, Tasks, Diary), Settings and the account; and, floating at the foot, your home computer and how it stands, a tap
  * to where OpenSecond lives.
  */
-export function MoreScreen({ navigation }: TabScreenProps<"More">) {
+export function MoreScreen({ navigation }: RootScreenProps<"More">) {
   const { colors, scheme, warm } = useTheme();
   useFloatingChrome(navigation);
   const insets = useSafeAreaInsets();
@@ -51,7 +51,11 @@ export function MoreScreen({ navigation }: TabScreenProps<"More">) {
     <FloatingPage
       testID="profile"
       title="Profile"
-      onBack={() => navigation.navigate("Home")}
+      onBack={() =>
+        typeof navigation.canGoBack === "function" && navigation.canGoBack()
+          ? navigation.goBack()
+          : navigation.navigate("Tabs", { screen: "Home" })
+      }
       right={
         <GlassCircle testID="profile-settings" icon="options-outline" label="Settings" onPress={() => navigation.navigate("Settings")} />
       }

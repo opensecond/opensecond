@@ -630,7 +630,7 @@ describe("FileScreen image viewer integration", () => {
     goBack: vi.fn(),
   } as unknown as Parameters<typeof FileScreen>[0]["navigation"];
 
-  it("renders ZoomableImage inside dark neutral viewer framing and keeps Share / Done header actions working", async () => {
+  it("renders ZoomableImage inside dark neutral viewer framing and keeps native back with Share on the right", async () => {
     let headerOptions: Record<string, unknown> | null = null;
     const setOptions = vi.fn((opts: Record<string, unknown>) => {
       headerOptions = opts;
@@ -658,23 +658,19 @@ describe("FileScreen image viewer integration", () => {
     expect(images).toHaveLength(1);
     expect(images[0]!.props.accessibilityLabel).toBe("diagram.HEIC");
 
-    // Trigger FileScreen's header setup and verify Share and Done actions.
+    // Trigger FileScreen's header setup: leave headerLeft unset so iOS keeps the native back button and swipe-back.
     for (const effect of mocks.captured.layoutEffects) effect();
     expect(setOptions).toHaveBeenCalledTimes(1);
-    const headerLeft = headerOptions!.headerLeft as () => React.ReactElement;
+    expect(headerOptions!.headerLeft).toBeUndefined();
     const headerRight = headerOptions!.headerRight as () => React.ReactElement;
     resetCaptured();
-    renderToStaticMarkup(headerLeft());
     renderToStaticMarkup(headerRight());
     const pressables = findElements("Pressable");
-    expect(pressables).toHaveLength(2);
+    expect(pressables).toHaveLength(1);
     expect(pressables[0]!.props.accessibilityLabel).toBe("Share diagram.HEIC");
-    expect(pressables[1]!.props.accessibilityLabel).toBe("Done");
 
     await (pressables[0]!.props.onPress as () => Promise<void> | void)();
     expect(mocks.shareCalls).toEqual([{ path: "/uploads/diagram.HEIC", name: "diagram.HEIC" }]);
-    (pressables[1]!.props.onPress as () => void)();
-    expect(goBack).toHaveBeenCalledTimes(1);
   });
 
   it("renders EmptyState instead of ZoomableImage for non-server paths or non-image files", () => {

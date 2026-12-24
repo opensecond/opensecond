@@ -41,6 +41,9 @@ vi.mock("@/theme", () => ({
 }));
 vi.mock("@/ui", () => ({
   Icon: ({ name }: { name: string }) => <i data-icon={name} />,
+  LeftEdgeSwipeBack: ({ children, enabled }: { children?: ReactNode; enabled?: boolean; onBack?: () => void }) => (
+    <div data-edge-swipe={String(enabled !== false)}>{children}</div>
+  ),
   Text: ({ children, testID }: { children?: ReactNode; testID?: string }) => <span data-testid={testID}>{children}</span>,
 }));
 
@@ -122,11 +125,17 @@ describe("a task's media gallery", () => {
     expect(out).toContain("2 / 3");
     const viewer = elements(v.node).find((e) => e.type === MediaViewer)!;
     const tree = MediaViewer(viewer.props as Parameters<typeof MediaViewer>[0]);
+    const swipeBack = elements(tree).find((e) => typeof e.props.onBack === "function")!;
+    expect(swipeBack.props.enabled).toBe(true);
+    expect(swipeBack.props.scrim).toBe(true);
+    (swipeBack.props.onBack as () => void)();
+    expect(v.onClose).toHaveBeenCalledTimes(1);
+    v.onClose.mockClear();
     const list = elements(tree).find((e) => typeof e.props.onMomentumScrollEnd === "function")!;
     (list.props.onMomentumScrollEnd as (e: unknown) => void)({ nativeEvent: { contentOffset: { x: 780 } } });
     expect(v.onIndex).toHaveBeenCalledWith(2);
     (find(tree, "accessibilityLabel", "Close")!.props.onPress as () => void)();
-    expect(v.onClose).toHaveBeenCalled();
+    expect(v.onClose).toHaveBeenCalledTimes(1);
   });
 });
 

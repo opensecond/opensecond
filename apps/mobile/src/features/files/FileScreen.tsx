@@ -29,8 +29,8 @@ export function FileScreen({ route, navigation }: RootScreenProps<"File">) {
   );
   const setTitle = useCallback((title: string) => navigation.setOptions({ title }), [navigation]);
 
-  // A sheet, as iOS shows a document: Done where iOS puts it (top right, whatever the report's own direction), Share on
-  // the left, the title on one line cut in the middle. A swipe down, or Android's back, closes it too.
+  // Pushed viewer: keep the native back button and interactive left-edge swipe-back, with Share on the right and the
+  // title truncated in the middle.
   useLayoutEffect(() => {
     navigation.setOptions({
       headerTitle: ({ children }) => (
@@ -38,16 +38,9 @@ export function FileScreen({ route, navigation }: RootScreenProps<"File">) {
           {children}
         </Text>
       ),
-      headerLeft: () => (
+      headerRight: () => (
         <Pressable onPress={run(share)} accessibilityRole="button" accessibilityLabel={`Share ${name}`} hitSlop={12}>
           <Icon name="share-outline" color={colors.accent} />
-        </Pressable>
-      ),
-      headerRight: () => (
-        <Pressable onPress={() => navigation.goBack()} accessibilityRole="button" accessibilityLabel="Done" hitSlop={12}>
-          <Text weight="600" style={{ color: colors.accent }}>
-            Done
-          </Text>
         </Pressable>
       ),
     });

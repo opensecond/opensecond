@@ -22,7 +22,17 @@ import { liteStore, sessionStore } from "@/services";
 import type { PairRole } from "@/state/session";
 import { useSession } from "@/state/hooks";
 import { useTheme } from "@/theme";
-import { FloatingTopBar, GlassCircle, Icon, KeyboardAvoider, TeammateAvatar, Text, WarmGlow, floatingTopInset } from "@/ui";
+import {
+  FloatingTopBar,
+  GlassCircle,
+  Icon,
+  KeyboardAvoider,
+  LeftEdgeSwipeBack,
+  TeammateAvatar,
+  Text,
+  WarmGlow,
+  floatingTopInset,
+} from "@/ui";
 import { codeLength, formatCode, isComplete } from "./code";
 import { Scanner } from "./Scanner";
 import {
@@ -270,187 +280,189 @@ function PairingScreen({ role, onPaired, onBack, sheet = false }: PairingScreenP
   const back = onBack ?? (backToWelcome ? () => onboardingSkipStore.getState().reset() : undefined);
   const otherWays = signIn && (accountConfig !== null || !onPaired);
   return (
-    <View testID="pairing" style={[styles.fill, { backgroundColor: surfaces.paper }]}>
-      <KeyboardAvoider>
-        <ScrollView
-          contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: insets.bottom + 24, paddingHorizontal: 22 }}
-          scrollIndicatorInsets={{ top }}
-          keyboardShouldPersistTaps="handled"
-        >
-          <Text accessibilityRole="header" style={[styles.h1, { color: colors.text }]}>
-            {signIn && onPaired ? "Link a computer" : headings[role].title}
-          </Text>
-          <Text style={[styles.sub, { color: colors.textSecondary }]}>
-            {signIn && onPaired
-              ? "Pair this phone with your Home computer: scan its pairing QR code, paste a pairing link from it, or type its address and a code."
-              : headings[role].detail}
-          </Text>
-          {signIn && pin ? <Pinned name={pin.name} /> : null}
-          {signIn && startError ? <Unreadable reason={startError} onRetry={retry} /> : null}
-          <View style={styles.scanRow}>
-            <View style={styles.fill}>
-              <OutlinePill
-                testID="pair-scan"
-                label="Scan QR code"
-                icon="qr-code-outline"
-                height={46}
-                onPress={() => setScanning(true)}
-                loading={pairing}
-              />
+    <LeftEdgeSwipeBack enabled={!sheet && backToWelcome} onBack={() => onboardingSkipStore.getState().reset()} scrim>
+      <View testID="pairing" style={[styles.fill, { backgroundColor: surfaces.paper }]}>
+        <KeyboardAvoider>
+          <ScrollView
+            contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: insets.bottom + 24, paddingHorizontal: 22 }}
+            scrollIndicatorInsets={{ top }}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Text accessibilityRole="header" style={[styles.h1, { color: colors.text }]}>
+              {signIn && onPaired ? "Link a computer" : headings[role].title}
+            </Text>
+            <Text style={[styles.sub, { color: colors.textSecondary }]}>
+              {signIn && onPaired
+                ? "Pair this phone with your Home computer: scan its pairing QR code, paste a pairing link from it, or type its address and a code."
+                : headings[role].detail}
+            </Text>
+            {signIn && pin ? <Pinned name={pin.name} /> : null}
+            {signIn && startError ? <Unreadable reason={startError} onRetry={retry} /> : null}
+            <View style={styles.scanRow}>
+              <View style={styles.fill}>
+                <OutlinePill
+                  testID="pair-scan"
+                  label="Scan QR code"
+                  icon="qr-code-outline"
+                  height={46}
+                  onPress={() => setScanning(true)}
+                  loading={pairing}
+                />
+              </View>
+              <View style={styles.fill}>
+                <OutlinePill
+                  testID="pair-paste"
+                  label="Paste link"
+                  icon="clipboard-outline"
+                  height={46}
+                  accessibilityLabel="Paste a pairing link"
+                  onPress={() => inBackground(paste(), "SignInScreen: paste")}
+                  disabled={pairing}
+                />
+              </View>
             </View>
-            <View style={styles.fill}>
-              <OutlinePill
-                testID="pair-paste"
-                label="Paste link"
-                icon="clipboard-outline"
-                height={46}
-                accessibilityLabel="Paste a pairing link"
-                onPress={() => inBackground(paste(), "SignInScreen: paste")}
-                disabled={pairing}
-              />
+            {linkError ? (
+              <Text variant="callout" tone="danger" accessibilityLiveRegion="polite" style={styles.said}>
+                {linkError}
+              </Text>
+            ) : null}
+            <FieldLabel>Server address</FieldLabel>
+            <SandField
+              ref={serverField}
+              testID="pair-server"
+              icon="server-outline"
+              mono
+              value={server}
+              onChangeText={typeServer}
+              placeholder="https://my-server:18990"
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              textContentType="URL"
+              accessibilityLabel="Server address"
+            />
+            {address.ok && address.plain ? (
+              <Text variant="footnote" tone="warning" accessibilityLiveRegion="polite" style={styles.said}>
+                Not encrypted: plain http, so the code and the sign-in cross the network as they are. Only on your own network or VPN.
+              </Text>
+            ) : null}
+            <FieldLabel>Pairing code</FieldLabel>
+            <SandField
+              testID="pair-code"
+              icon="lock-closed-outline"
+              mono
+              value={code}
+              onChangeText={(typed) => setCode(formatCode(typed))}
+              placeholder="ABCD-EFGH"
+              autoCapitalize="characters"
+              autoCorrect={false}
+              autoComplete="one-time-code"
+              maxLength={codeLength + 1}
+              returnKeyType="go"
+              onSubmitEditing={ready ? pair : undefined}
+              accessibilityLabel="Pairing code"
+              style={styles.code}
+            />
+            <FieldLabel>This phone’s name</FieldLabel>
+            <SandField
+              testID="pair-name"
+              icon="phone-portrait-outline"
+              value={name}
+              onChangeText={setName}
+              placeholder={deviceName}
+              accessibilityLabel="This phone's name in OpenSecond"
+              maxLength={60}
+            />
+            <Text style={[styles.hint, { color: colors.textTertiary }]}>A code reads like ABCD-EFGH and works once, for 10 minutes.</Text>
+            {error ? (
+              <Text variant="callout" tone="danger" accessibilityLiveRegion="polite" style={styles.said}>
+                {error === unreachable
+                  ? `${unreachable} at ${server.trim()}. Is the address right, and is this phone on its network?`
+                  : error}
+              </Text>
+            ) : null}
+            {offNetwork ? <OffNetwork name={serverLabel(pin?.name, kept)} /> : null}
+            <View style={styles.grow} />
+            <View style={styles.bottom}>
+              {tryAgain ? (
+                <InkPill testID="pair-try-again" label="Try again" onPress={retry} />
+              ) : (
+                <InkPill testID="pair-submit" label="Pair" onPress={pair} disabled={!ready} loading={pairing} />
+              )}
+              {offNetwork ? <TextLink testID="pair-another-server" label="Use another server" onPress={anotherServer} /> : null}
+              {!signIn || required || kept === null ? null : <TextLink testID="pair-later" label="Not now" onPress={later} />}
             </View>
-          </View>
-          {linkError ? (
-            <Text variant="callout" tone="danger" accessibilityLiveRegion="polite" style={styles.said}>
-              {linkError}
-            </Text>
-          ) : null}
-          <FieldLabel>Server address</FieldLabel>
-          <SandField
-            ref={serverField}
-            testID="pair-server"
-            icon="server-outline"
-            mono
-            value={server}
-            onChangeText={typeServer}
-            placeholder="https://my-server:18990"
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            textContentType="URL"
-            accessibilityLabel="Server address"
-          />
-          {address.ok && address.plain ? (
-            <Text variant="footnote" tone="warning" accessibilityLiveRegion="polite" style={styles.said}>
-              Not encrypted: plain http, so the code and the sign-in cross the network as they are. Only on your own network or VPN.
-            </Text>
-          ) : null}
-          <FieldLabel>Pairing code</FieldLabel>
-          <SandField
-            testID="pair-code"
-            icon="lock-closed-outline"
-            mono
-            value={code}
-            onChangeText={(typed) => setCode(formatCode(typed))}
-            placeholder="ABCD-EFGH"
-            autoCapitalize="characters"
-            autoCorrect={false}
-            autoComplete="one-time-code"
-            maxLength={codeLength + 1}
-            returnKeyType="go"
-            onSubmitEditing={ready ? pair : undefined}
-            accessibilityLabel="Pairing code"
-            style={styles.code}
-          />
-          <FieldLabel>This phone’s name</FieldLabel>
-          <SandField
-            testID="pair-name"
-            icon="phone-portrait-outline"
-            value={name}
-            onChangeText={setName}
-            placeholder={deviceName}
-            accessibilityLabel="This phone's name in OpenSecond"
-            maxLength={60}
-          />
-          <Text style={[styles.hint, { color: colors.textTertiary }]}>A code reads like ABCD-EFGH and works once, for 10 minutes.</Text>
-          {error ? (
-            <Text variant="callout" tone="danger" accessibilityLiveRegion="polite" style={styles.said}>
-              {error === unreachable
-                ? `${unreachable} at ${server.trim()}. Is the address right, and is this phone on its network?`
-                : error}
-            </Text>
-          ) : null}
-          {offNetwork ? <OffNetwork name={serverLabel(pin?.name, kept)} /> : null}
-          <View style={styles.grow} />
-          <View style={styles.bottom}>
-            {tryAgain ? (
-              <InkPill testID="pair-try-again" label="Try again" onPress={retry} />
-            ) : (
-              <InkPill testID="pair-submit" label="Pair" onPress={pair} disabled={!ready} loading={pairing} />
-            )}
-            {offNetwork ? <TextLink testID="pair-another-server" label="Use another server" onPress={anotherServer} /> : null}
-            {!signIn || required || kept === null ? null : <TextLink testID="pair-later" label="Not now" onPress={later} />}
-          </View>
-          {otherWays ? (
-            <>
-              <FieldLabel>Other ways in</FieldLabel>
-              <GroupCard testID="pair-other-ways">
-                {accountConfig ? (
-                  accountAuth.isSignedIn ? (
-                    <ChoiceRow
-                      first
-                      icon="person-circle-outline"
-                      title="Connect with your account"
-                      subtitle="Your Home computers, with no code"
-                      action="Open"
-                      onPress={() => navigation.navigate("Account")}
-                    />
-                  ) : (
-                    <>
+            {otherWays ? (
+              <>
+                <FieldLabel>Other ways in</FieldLabel>
+                <GroupCard testID="pair-other-ways">
+                  {accountConfig ? (
+                    accountAuth.isSignedIn ? (
                       <ChoiceRow
                         first
                         icon="person-circle-outline"
-                        title="Sign in or create account"
-                        subtitle="Apple, Google, GitHub, or email"
-                        action="Sign in"
+                        title="Connect with your account"
+                        subtitle="Your Home computers, with no code"
+                        action="Open"
                         onPress={() => navigation.navigate("Account")}
                       />
-                      <ChoiceRow
-                        icon="cloud-outline"
-                        title="Set up an environment"
-                        subtitle="Sign in required"
-                        action="Set up"
-                        onPress={openEnvironmentSetup}
-                      />
-                    </>
-                  )
-                ) : null}
-                {!onPaired && accountConfig ? (
-                  <ChoiceRow
-                    icon="sparkles-outline"
-                    title="Start on this phone"
-                    subtitle="Ember Lite: notes and tasks now, a computer later"
-                    action="Start"
-                    onPress={startMobileLite}
-                  />
-                ) : null}
-                {!onPaired ? (
-                  <ChoiceRow
-                    first={!accountConfig}
-                    icon="download-outline"
-                    title="Get OpenSecond for your computer"
-                    subtitle="Mac, Windows, or Linux"
-                    onPress={openDownloadUrl}
-                  />
-                ) : null}
-              </GroupCard>
-            </>
-          ) : null}
-          {signIn ? (
-            <View style={styles.foot}>
-              <FootNote>{privacyNote}</FootNote>
-            </View>
-          ) : null}
-        </ScrollView>
-      </KeyboardAvoider>
-      <FloatingTopBar
-        ground={surfaces.paper}
-        insetTop={insetTop}
-        left={back ? <GlassCircle testID="pair-back" icon="chevron-back" label="Back" onPress={back} /> : null}
-        right={<PageLightSwitch testID="pair-light" />}
-      />
-      <Scanner visible={scanning} onLink={pairLink} onClose={() => setScanning(false)} />
-    </View>
+                    ) : (
+                      <>
+                        <ChoiceRow
+                          first
+                          icon="person-circle-outline"
+                          title="Sign in or create account"
+                          subtitle="Apple, Google, GitHub, or email"
+                          action="Sign in"
+                          onPress={() => navigation.navigate("Account")}
+                        />
+                        <ChoiceRow
+                          icon="cloud-outline"
+                          title="Set up an environment"
+                          subtitle="Sign in required"
+                          action="Set up"
+                          onPress={openEnvironmentSetup}
+                        />
+                      </>
+                    )
+                  ) : null}
+                  {!onPaired && accountConfig ? (
+                    <ChoiceRow
+                      icon="sparkles-outline"
+                      title="Start on this phone"
+                      subtitle="Ember Lite: notes and tasks now, a computer later"
+                      action="Start"
+                      onPress={startMobileLite}
+                    />
+                  ) : null}
+                  {!onPaired ? (
+                    <ChoiceRow
+                      first={!accountConfig}
+                      icon="download-outline"
+                      title="Get OpenSecond for your computer"
+                      subtitle="Mac, Windows, or Linux"
+                      onPress={openDownloadUrl}
+                    />
+                  ) : null}
+                </GroupCard>
+              </>
+            ) : null}
+            {signIn ? (
+              <View style={styles.foot}>
+                <FootNote>{privacyNote}</FootNote>
+              </View>
+            ) : null}
+          </ScrollView>
+        </KeyboardAvoider>
+        <FloatingTopBar
+          ground={surfaces.paper}
+          insetTop={insetTop}
+          left={back ? <GlassCircle testID="pair-back" icon="chevron-back" label="Back" onPress={back} /> : null}
+          right={<PageLightSwitch testID="pair-light" />}
+        />
+        <Scanner visible={scanning} onLink={pairLink} onClose={() => setScanning(false)} />
+      </View>
+    </LeftEdgeSwipeBack>
   );
 }
 

@@ -53,12 +53,12 @@ const VEIL_BELOW = 12;
 export function ThreadsView({ visible, onClose, ...page }: ThreadsViewProps) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <ThreadsPage onClose={onClose} {...page} />
+      <ThreadsPage onClose={onClose} animateEnter {...page} />
     </Modal>
   );
 }
 
-function ThreadsPage({
+export function ThreadsPage({
   onClose,
   threads,
   onOpenThread,
@@ -66,8 +66,9 @@ function ThreadsPage({
   initialQuery,
   initialScrollY = 0,
   now = new Date(),
+  animateEnter = false,
   ...context
-}: Omit<ThreadsViewProps, "visible">) {
+}: Omit<ThreadsViewProps, "visible"> & { animateEnter?: boolean }) {
   const { colors, spacing } = useTheme();
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
@@ -111,13 +112,8 @@ function ThreadsPage({
       <PageTitle {...titled} />
     </View>
   );
-  return (
-    <Animated.View
-      testID="threads-view"
-      entering={reduced ? undefined : SlideInRight.duration(260)}
-      accessibilityViewIsModal
-      style={[styles.page, { backgroundColor: colors.background }]}
-    >
+  const body = (
+    <>
       {listing ? (
         <SectionList
           testID="threads-list"
@@ -174,7 +170,24 @@ function ThreadsPage({
           ) : undefined
         }
       />
-    </Animated.View>
+    </>
+  );
+  if (animateEnter) {
+    return (
+      <Animated.View
+        testID="threads-view"
+        entering={reduced ? undefined : SlideInRight.duration(260)}
+        accessibilityViewIsModal
+        style={[styles.page, { backgroundColor: colors.background }]}
+      >
+        {body}
+      </Animated.View>
+    );
+  }
+  return (
+    <View testID="threads-view" style={[styles.page, { backgroundColor: colors.background }]}>
+      {body}
+    </View>
   );
 }
 

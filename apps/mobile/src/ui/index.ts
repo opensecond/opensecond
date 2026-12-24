@@ -33,6 +33,7 @@ export { SolidHeader, TranslucentBars, useBarInsets, useSeeThrough } from "./bar
 export { Glass, reduceTransparencyStore, useReduceTransparency, type GlassProps } from "./Glass";
 export { Icon, type IconName, type IconProps, type IconWeight } from "./Icon";
 export { KeyboardAvoider, type KeyboardAvoiderProps } from "./KeyboardAvoider";
+export { LeftEdgeSwipeBack, type LeftEdgeSwipeBackProps } from "./LeftEdgeSwipeBack";
 export { ListRow, type ListRowProps } from "./ListRow";
 export { Markdown, type MarkdownProps } from "./Markdown";
 export { StreamingMarkdown, type StreamingMarkdownProps } from "./StreamingMarkdown";
