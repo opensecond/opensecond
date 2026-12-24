@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type Ref } from "react";
 import type { BusySendMode } from "@/api/types.ts";
 import {
   BotIconMark,
@@ -20,6 +20,7 @@ import { getDesktopBridge } from "@/platform/bridge.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import type { ComposerAttachment, ReplyTarget } from "@/state/workspaceStore.ts";
 import { ContextIndicator } from "./ContextIndicator.tsx";
+import { ComposerImageLightbox, type PreviewableComposerImage } from "./ComposerImageLightbox.tsx";
 import { QuoteCard } from "./QuoteCard.tsx";
 import { hasQuoteComment } from "./quoteTargets.ts";
 import { RuntimeCapsule } from "./RuntimeCapsule.tsx";
@@ -109,9 +110,22 @@ function nonImageAttachmentIcon(att: ComposerAttachment) {
   return <Icon name={name} weight={weight} className={cn("h-3.5 w-3.5", extraClass)} aria-hidden="true" />;
 }
 
-function ComposerAttachmentItem({ attachment, onRemove }: { attachment: ComposerAttachment; onRemove: () => void }) {
+function resolveImageThumbSrc(attachment: ComposerAttachment): string | null {
+  if (attachment.kind !== "image") return null;
   const isHeic = isHeicFile(attachment.name, attachment.mimeType);
-  const thumbSrc = attachment.kind === "image" ? attachment.previewUrl || (!isHeic ? attachment.uploaded?.url : null) || null : null;
+  return attachment.previewUrl || (!isHeic ? attachment.uploaded?.url : null) || null;
+}
+
+function ComposerAttachmentItem({
+  attachment,
+  onRemove,
+  onPreview,
+}: {
+  attachment: ComposerAttachment;
+  onRemove: () => void;
+  onPreview?: () => void;
+}) {
+  const thumbSrc = resolveImageThumbSrc(attachment);
   const [imgError, setImgError] = useState(false);
 
   useEffect(() => {
@@ -128,10 +142,14 @@ function ComposerAttachmentItem({ attachment, onRemove }: { attachment: Composer
     return (
       <Tooltip content={tooltipText}>
         <div data-testid="composer-attachment-image" className="relative h-[68px] w-[68px] shrink-0">
-          <div
+          <button
+            type="button"
+            data-testid="composer-attachment-preview-trigger"
+            aria-label={`Preview ${attachment.name}`}
+            onClick={onPreview}
             className={cn(
-              "relative h-full w-full overflow-hidden rounded-[10px] border bg-[var(--eh-surface-raised)] shadow-[var(--eh-shadow-xs)] transition-colors duration-150",
-              attachment.error ? "border-[var(--eh-danger)]" : "border-[var(--eh-border)]",
+              "relative block h-full w-full cursor-zoom-in overflow-hidden rounded-[10px] border bg-[var(--eh-surface-raised)] shadow-[var(--eh-shadow-xs)] transition-colors duration-150",
+              attachment.error ? "border-[var(--eh-danger)]" : "border-[var(--eh-border)] hover:border-[var(--eh-border-heavy)]",
             )}
           >
             <img
@@ -144,7 +162,7 @@ function ComposerAttachmentItem({ attachment, onRemove }: { attachment: Composer
             {attachment.uploading && (
               <div
                 data-testid="attachment-uploading-overlay"
-                className="absolute inset-0 flex items-center justify-center bg-[var(--eh-overlay)]"
+                className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[var(--eh-overlay)]"
               >
                 <Icon name="loader" className="h-4 w-4 animate-spin text-white" aria-hidden="true" />
                 <span className="sr-only">Uploading {attachment.name}</span>
@@ -153,13 +171,13 @@ function ComposerAttachmentItem({ attachment, onRemove }: { attachment: Composer
             {!attachment.uploading && attachment.error && (
               <div
                 data-testid="attachment-error-badge"
-                className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-0.5 bg-[var(--eh-danger)] px-1 py-0.5 text-micro font-semibold leading-none text-[var(--eh-on-status)]"
+                className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-0.5 bg-[var(--eh-danger)] px-1 py-0.5 text-micro font-semibold leading-none text-[var(--eh-on-status)]"
               >
                 <Icon name="alert-circle" className="h-2.5 w-2.5" aria-hidden="true" />
                 <span>Failed</span>
               </div>
             )}
-          </div>
+          </button>
           <button
             type="button"
             aria-label={`Remove ${attachment.name}`}
@@ -267,6 +285,21 @@ export function Composer({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const [previewAttachmentId, setPreviewAttachmentId] = useState<string | null>(null);
+  const previewableImages = useMemo<PreviewableComposerImage[]>(() => {
+    const list: PreviewableComposerImage[] = [];
+    for (const att of attachments) {
+      const src = resolveImageThumbSrc(att);
+      if (src) list.push({ id: att.id, name: att.name, src, uploading: att.uploading, error: att.error ?? undefined });
+    }
+    return list;
+  }, [attachments]);
+  const activePreviewId =
+    previewAttachmentId && previewableImages.some((img) => img.id === previewAttachmentId) ? previewAttachmentId : null;
+  useEffect(() => {
+    if (previewAttachmentId !== null && activePreviewId === null) setPreviewAttachmentId(null);
+  }, [previewAttachmentId, activePreviewId]);
 
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
@@ -854,7 +887,12 @@ export function Composer({
         {attachments.length > 0 && (
           <div data-testid="composer-attachments-strip" className="flex flex-wrap items-center gap-2 px-3.5 pt-2.5 pb-1">
             {attachments.map((att) => (
-              <ComposerAttachmentItem key={att.id} attachment={att} onRemove={() => removeAttachment(att.id)} />
+              <ComposerAttachmentItem
+                key={att.id}
+                attachment={att}
+                onRemove={() => removeAttachment(att.id)}
+                onPreview={() => setPreviewAttachmentId(att.id)}
+              />
             ))}
           </div>
         )}
@@ -908,6 +946,18 @@ export function Composer({
         )}
       </div>
       {mentions.dialogs}
+      {activePreviewId !== null && (
+        <ComposerImageLightbox
+          images={previewableImages}
+          activeId={activePreviewId}
+          onSelect={setPreviewAttachmentId}
+          onClose={() => setPreviewAttachmentId(null)}
+          onRemove={(id) => {
+            removeAttachment(id);
+            setPreviewAttachmentId(null);
+          }}
+        />
+      )}
     </div>
   );
 }

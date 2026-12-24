@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Image,
   PanResponder,
   Platform,
   Pressable,
@@ -7,6 +8,7 @@ import {
   StyleSheet,
   View,
   type GestureResponderEvent,
+  type ImageLoadEvent,
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -49,12 +51,21 @@ import {
 
 export * from "./zoomMath";
 
-export interface ZoomableImageProps {
-  /** A server path (/uploads/…, /api/artifacts/<id>) or an https address. */
-  path: string;
+export type ZoomableImageProps = (
+  | {
+      /** A server path (/uploads/…, /api/artifacts/<id>) or an https address. */
+      path: string;
+      localUri?: never;
+    }
+  | {
+      /** A local device image URI (file://, content://, ph://) for draft attachment previews. */
+      localUri: string;
+      path?: never;
+    }
+) & {
   accessibilityLabel?: string;
   style?: StyleProp<ViewStyle>;
-}
+};
 
 const REST_TRANSFORM: ZoomTransform = { scale: MIN_ZOOM_SCALE, translateX: 0, translateY: 0 };
 const DOUBLE_TAP_DURATION_MS = 220;
@@ -85,19 +96,21 @@ function touchPoint(touch: NativeTouchEvent): Point {
  * Full-screen image container with pinch-to-zoom (`1x`–`5x`), double-tap zoom toggle (`1x` <-> `2.5x`),
  * and bounded panning when zoomed.
  */
-export function ZoomableImage({ path, accessibilityLabel, style }: ZoomableImageProps) {
+export function ZoomableImage({ path, localUri, accessibilityLabel, style }: ZoomableImageProps) {
   const reducedMotion = useReducedMotion();
+  const sourceProps = localUri !== undefined ? { localUri } : { path };
   if (Platform.OS === "ios") {
-    return <IosZoomableImage path={path} accessibilityLabel={accessibilityLabel} style={style} reducedMotion={reducedMotion} />;
+    return <IosZoomableImage {...sourceProps} accessibilityLabel={accessibilityLabel} style={style} reducedMotion={reducedMotion} />;
   }
-  return <AndroidZoomableImage path={path} accessibilityLabel={accessibilityLabel} style={style} reducedMotion={reducedMotion} />;
+  return <AndroidZoomableImage {...sourceProps} accessibilityLabel={accessibilityLabel} style={style} reducedMotion={reducedMotion} />;
 }
 
-interface PlatformZoomProps extends ZoomableImageProps {
+type PlatformZoomProps = ZoomableImageProps & {
   reducedMotion: boolean;
-}
+};
 
-function IosZoomableImage({ path, accessibilityLabel, style, reducedMotion }: PlatformZoomProps) {
+function IosZoomableImage({ path, localUri, accessibilityLabel, style, reducedMotion }: PlatformZoomProps) {
+  const sourceKey = localUri ?? path;
   const scrollRef = useRef<ScrollViewInstance>(null);
   const viewportRef = useRef<Size>({ width: 0, height: 0 });
   const [viewport, setViewport] = useState<Size>({ width: 0, height: 0 });
@@ -120,7 +133,7 @@ function IosZoomableImage({ path, accessibilityLabel, style, reducedMotion }: Pl
     if (vp.width > 0 && vp.height > 0) {
       zoomTo(resetZoomRect(vp), false);
     }
-  }, [path, zoomTo]);
+  }, [sourceKey, zoomTo]);
 
   const handleLayout = useCallback((e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
@@ -184,7 +197,21 @@ function IosZoomableImage({ path, accessibilityLabel, style, reducedMotion }: Pl
         onMomentumScrollEnd={syncZoomScale}
       >
         <Pressable onPress={handlePress} style={contentStyle} accessibilityRole="image" accessibilityLabel={accessibilityLabel}>
-          <ServerImage path={path} resizeMode="contain" style={[styles.fill, styles.transparent]} accessibilityLabel={accessibilityLabel} />
+          {localUri !== undefined ? (
+            <Image
+              source={{ uri: localUri }}
+              resizeMode="contain"
+              style={[styles.fill, styles.transparent]}
+              accessibilityLabel={accessibilityLabel}
+            />
+          ) : (
+            <ServerImage
+              path={path}
+              resizeMode="contain"
+              style={[styles.fill, styles.transparent]}
+              accessibilityLabel={accessibilityLabel}
+            />
+          )}
         </Pressable>
       </ScrollView>
     </View>
@@ -405,7 +432,8 @@ function createAndroidZoomController(
   };
 }
 
-function AndroidZoomableImage({ path, accessibilityLabel, style, reducedMotion }: PlatformZoomProps) {
+function AndroidZoomableImage({ path, localUri, accessibilityLabel, style, reducedMotion }: PlatformZoomProps) {
+  const sourceKey = localUri ?? path;
   const scale = useSharedValue(MIN_ZOOM_SCALE);
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
@@ -415,13 +443,23 @@ function AndroidZoomableImage({ path, accessibilityLabel, style, reducedMotion }
     transform: [{ translateX: translateX.value }, { translateY: translateY.value }, { scale: scale.value }],
   }));
 
+  const handleLocalLoad = useCallback(
+    (e: ImageLoadEvent) => {
+      const size = e?.nativeEvent?.source;
+      if (size && size.width > 0 && size.height > 0) {
+        controller.onImageSize({ width: size.width, height: size.height });
+      }
+    },
+    [controller],
+  );
+
   useEffect(() => {
     controller.setReducedMotion(reducedMotion);
   }, [controller, reducedMotion]);
 
   useEffect(() => {
     controller.reset();
-  }, [controller, path]);
+  }, [controller, sourceKey]);
 
   return (
     <View
@@ -434,7 +472,11 @@ function AndroidZoomableImage({ path, accessibilityLabel, style, reducedMotion }
     >
       {/* Keep pointerEvents="none" so PanResponder touch coordinates always stay in unscaled viewport space. */}
       <Animated.View pointerEvents="none" style={[styles.fill, animatedStyle]}>
-        <ServerImage path={path} resizeMode="contain" style={[styles.fill, styles.transparent]} onImageSize={controller.onImageSize} />
+        {localUri !== undefined ? (
+          <Image source={{ uri: localUri }} resizeMode="contain" style={[styles.fill, styles.transparent]} onLoad={handleLocalLoad} />
+        ) : (
+          <ServerImage path={path} resizeMode="contain" style={[styles.fill, styles.transparent]} onImageSize={controller.onImageSize} />
+        )}
       </Animated.View>
     </View>
   );

@@ -367,6 +367,38 @@ describe("ZoomableImage", () => {
 
       expect(mocks.scrollZoomCalls).toEqual([{ rect: { x: 0, y: 0, width: 400, height: 800, animated: true }, animated: true }]);
     });
+
+    it("renders localUri images directly inside the zoomable ScrollView and supports double-tap zoom", () => {
+      const nowSpy = vi.spyOn(Date, "now");
+      renderToStaticMarkup(React.createElement(ZoomableImage, { localUri: "file:///tmp/photo.jpg", accessibilityLabel: "photo.jpg" }));
+
+      const scrollViews = findElements("ScrollView");
+      expect(scrollViews).toHaveLength(1);
+      expect(scrollViews[0]!.props.maximumZoomScale).toBe(5);
+      expect(scrollViews[0]!.props.pinchGestureEnabled).toBe(true);
+
+      const images = findElements("Image");
+      expect(images).toHaveLength(1);
+      expect(images[0]!.props.source).toEqual({ uri: "file:///tmp/photo.jpg" });
+      expect(images[0]!.props.resizeMode).toBe("contain");
+      expect(images[0]!.props.accessibilityLabel).toBe("photo.jpg");
+
+      (findElements("View")[0]!.props.onLayout as (e: { nativeEvent: { layout: { width: number; height: number } } }) => void)({
+        nativeEvent: { layout: { width: 400, height: 800 } },
+      });
+      const onPress = findElements("Pressable")[0]!.props.onPress as (e: { nativeEvent: { locationX: number; locationY: number } }) => void;
+      nowSpy.mockReturnValue(1000);
+      onPress({ nativeEvent: { locationX: 200, locationY: 400 } });
+      nowSpy.mockReturnValue(1160);
+      onPress({ nativeEvent: { locationX: 200, locationY: 400 } });
+      expect(mocks.scrollZoomCalls).toEqual([{ rect: { x: 120, y: 240, width: 160, height: 320, animated: true }, animated: true }]);
+
+      nowSpy.mockReturnValue(2000);
+      onPress({ nativeEvent: { locationX: 200, locationY: 400 } });
+      nowSpy.mockReturnValue(2160);
+      onPress({ nativeEvent: { locationX: 200, locationY: 400 } });
+      expect(mocks.scrollZoomCalls[1]).toEqual({ rect: { x: 0, y: 0, width: 400, height: 800, animated: true }, animated: true });
+    });
   });
 
   describe("Android", () => {
@@ -665,5 +697,58 @@ describe("FileScreen image viewer integration", () => {
     expect(findElements("ScrollView")).toHaveLength(0);
     expect(mocks.captured.screenProps?.edges).toEqual(["bottom"]);
     expect(mocks.captured.emptyStateProps?.title).toBe("archive.zip");
+  });
+});
+
+describe("ZoomableImage localUri on Android", () => {
+  beforeEach(() => {
+    resetCaptured();
+    mocks.platformState.os = "android";
+  });
+
+  it("renders localUri Image inside PanResponder viewport, handles onLoad dimensions, and pinches to zoom", () => {
+    renderToStaticMarkup(React.createElement(ZoomableImage, { localUri: "file:///tmp/photo.jpg", accessibilityLabel: "photo.jpg" }));
+
+    const outerView = findElements("View")[0]!;
+    expect(outerView.props.accessibilityLabel).toBe("photo.jpg");
+
+    const img = findElements("Image")[0]!;
+    expect(img.props.source).toEqual({ uri: "file:///tmp/photo.jpg" });
+    expect(img.props.resizeMode).toBe("contain");
+
+    (outerView.props.onLayout as (e: { nativeEvent: { layout: { width: number; height: number } } }) => void)({
+      nativeEvent: { layout: { width: 400, height: 800 } },
+    });
+    (img.props.onLoad as (e: { nativeEvent: { source: { width: number; height: number; uri: string } } }) => void)({
+      nativeEvent: { source: { width: 1600, height: 800, uri: "file:///tmp/photo.jpg" } },
+    });
+
+    const pan = mocks.captured.panConfig!;
+    const [scale, translateX, translateY] = mocks.sharedValues;
+    pan.onPanResponderGrant?.(
+      {
+        nativeEvent: {
+          touches: [
+            { locationX: 150, locationY: 400 },
+            { locationX: 250, locationY: 400 },
+          ],
+        },
+      },
+      { numberActiveTouches: 2 },
+    );
+    pan.onPanResponderMove?.(
+      {
+        nativeEvent: {
+          touches: [
+            { locationX: 100, locationY: 400 },
+            { locationX: 300, locationY: 400 },
+          ],
+        },
+      },
+      { numberActiveTouches: 2 },
+    );
+    expect(scale!.value).toBeCloseTo(2, 4);
+    expect(translateX!.value).toBeCloseTo(0, 4);
+    expect(translateY!.value).toBeCloseTo(0, 4);
   });
 });
