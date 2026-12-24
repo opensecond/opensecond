@@ -607,6 +607,8 @@ fn build_ui_services(db: &Database, f: &Foundation, deps: &mut Dependencies) -> 
     f.core.tasks.use_nodes(node_service.clone());
     f.core.tasks.use_hooks(f.plugins.hooks().clone());
     f.core.tasks.use_live(f.live.clone());
+    f.core.tasks.use_push(dp.push.clone());
+    f.approvals.use_push(dp.push.clone());
     let live_activities = LiveActivityService::new(
         db,
         f.core.tasks.clone(),

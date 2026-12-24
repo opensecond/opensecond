@@ -62,6 +62,9 @@ pub struct AnchorThread {
     /// Canonical live execution activity indicator. Left out by older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_activity: Option<crate::execution::ExecutionActivity>,
+    /// Extended quiet thread phase metadata (`Running`, `Waiting for you`, `In CI · n/m`, `Merging…`, `Blocked`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<crate::execution::ThreadPhase>,
 }
 
 impl AnchorThread {

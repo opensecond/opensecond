@@ -245,6 +245,9 @@ pub struct ThreadSummary {
     pub status_label: String,
     /// Single-line canonical status summary.
     pub status_summary: String,
+    /// Extended quiet thread phase metadata (`Running`, `Waiting for you`, `In CI · n/m`, `Merging…`, `Blocked`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<crate::execution::ThreadPhase>,
     /// Owning configured agent id, when not the default coordinator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,

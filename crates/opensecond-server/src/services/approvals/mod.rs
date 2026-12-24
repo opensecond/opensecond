@@ -27,7 +27,7 @@ mod view;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -264,6 +264,8 @@ struct Inner {
     in_flight: Mutex<HashSet<ApprovalId>>,
     /// Exponential backoff state per request for failed Slack DM deliveries.
     retries: Mutex<HashMap<ApprovalId, RetryState>>,
+    /// Push notification service bound after construction for urgency-tier routing.
+    push: OnceLock<crate::services::push::PushService>,
 }
 
 /// A request ready to be made: its agent, the request, and its files as read.
@@ -320,8 +322,15 @@ impl ApprovalService {
                 followups: TaskTracker::new(),
                 in_flight: Mutex::new(HashSet::new()),
                 retries: Mutex::new(HashMap::new()),
+                push: OnceLock::new(),
             }),
         }
+    }
+
+    /// Binds [`PushService`](crate::services::push::PushService) so owner-facing approvals route
+    /// notifications according to their urgency tier.
+    pub fn use_push(&self, push: crate::services::push::PushService) {
+        drop(self.inner.push.set(push));
     }
 
     pub(super) fn try_claim_delivery(&self, id: ApprovalId) -> Option<InFlightGuard> {
@@ -585,6 +594,51 @@ impl ApprovalService {
             .await?
             .unwrap_or(request);
         self.publish(&request).await;
+        if request.approver == Approver::Owner
+            && let Some(push) = self.inner.push.get()
+        {
+            let now = self.now();
+            let tier = opensecond_core::needs_you::classify_approval_urgency(
+                request.kind,
+                request.expires_at(),
+                request.amount_cents,
+                now,
+            );
+            match opensecond_core::needs_you::initial_notification_plan(
+                tier,
+                &ready.agent.name,
+                Some("approve"),
+            ) {
+                opensecond_core::needs_you::NotificationPlan::BadgeOnly => {}
+                opensecond_core::needs_you::NotificationPlan::QuietPush {
+                    priority,
+                    sound,
+                    summary,
+                    ..
+                }
+                | opensecond_core::needs_you::NotificationPlan::UrgentPush {
+                    priority,
+                    sound,
+                    summary,
+                    ..
+                } => {
+                    let body = opensecond_core::approvals::shown::shown_summary(&request);
+                    let room = match request.task {
+                        Some(tid) => self
+                            .inner
+                            .tasks
+                            .room_of(tid)
+                            .await
+                            .ok()
+                            .flatten()
+                            .unwrap_or(opensecond_core::RoomId::MAIN),
+                        None => opensecond_core::RoomId::MAIN,
+                    };
+                    push.notify_needs_you(room, &summary, &body, priority, sound)
+                        .await;
+                }
+            }
+        }
         Ok(Requested {
             request,
             made,

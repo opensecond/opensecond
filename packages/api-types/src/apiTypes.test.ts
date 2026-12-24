@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
+  LIVE_STREAM_V5,
   isDelegationTerminal,
   isProvisionEventClosing,
   isTerminalMigrationPhase,
@@ -9,10 +10,17 @@ import {
   type ChatMessage,
   type Choice,
   type DecisionChoice,
+  type LiveDeliveryMode,
+  type LiveTypingEvent,
+  type NeedsYouDigestBlock,
   type OpenSecondState,
   type ProviderField,
+  type RoomStreamEvent,
   type State,
+  type TaskLiveEvent,
+  type ThreadPhase,
   type ThreadSummary,
+  type UrgencyTier,
 } from "./index";
 
 describe("@opensecond/api-types", () => {
@@ -62,5 +70,18 @@ describe("@opensecond/api-types", () => {
     expect(isTerminalMigrationPhase("failed")).toBe(true);
     expect(isTerminalMigrationPhase("rolled_back")).toBe(true);
     expect(isTerminalMigrationPhase("transferring")).toBe(false);
+  });
+
+  it("exposes buffered typing events, urgency tiers, digest blocks, and quiet thread phases", () => {
+    expect(LIVE_STREAM_V5).toBe(5);
+    expectTypeOf<LiveDeliveryMode>().toEqualTypeOf<"streaming" | "buffered">();
+    expectTypeOf<LiveTypingEvent["startedAt"]>().toBeString();
+    expectTypeOf<LiveTypingEvent["agentId"]>().toBeString();
+    expectTypeOf<Extract<RoomStreamEvent, { kind: "typing" }>["payload"]>().toEqualTypeOf<LiveTypingEvent>();
+    expectTypeOf<Approval["urgency"]>().toEqualTypeOf<UrgencyTier | null | undefined>();
+    expectTypeOf<NonNullable<NeedsYouDigestBlock["items"]>[number]["waitingLabel"]>().toBeString();
+    expectTypeOf<ThreadSummary["phase"]>().toEqualTypeOf<ThreadPhase | null | undefined>();
+    expectTypeOf<TaskLiveEvent["phase"]>().toEqualTypeOf<ThreadPhase | null | undefined>();
+    expectTypeOf<ThreadPhase["label"]>().toBeString();
   });
 });

@@ -129,6 +129,9 @@ pub struct TaskLiveEvent {
     /// Canonical single-line status summary. Left out by older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_summary: Option<String>,
+    /// Extended quiet thread phase metadata (`Running`, `Waiting for you`, `In CI · n/m`, `Merging…`, `Blocked`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<crate::execution::ThreadPhase>,
 }
 
 /// What is happening on a task. The fields after `alarm` are sent only when they say something.
@@ -214,6 +217,9 @@ pub struct TaskLive {
     /// Canonical live execution activity indicator. Left out by older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_activity: Option<crate::execution::ExecutionActivity>,
+    /// Extended quiet thread phase metadata (`Running`, `Waiting for you`, `In CI · n/m`, `Merging…`, `Blocked`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<crate::execution::ThreadPhase>,
 }
 
 /// The run open on a task.

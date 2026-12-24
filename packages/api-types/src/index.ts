@@ -78,5 +78,6 @@ export type {
   WorkRow,
 } from "./aliases";
 export type * from "./sse";
+export { LIVE_STREAM_V5 } from "./sse";
 export type * from "./runner";
 export * from "./queries";

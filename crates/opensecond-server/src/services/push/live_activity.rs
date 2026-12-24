@@ -551,9 +551,45 @@ impl LiveActivityService {
             .as_ref()
             .filter(|plan| plan.total > 0)
             .map(|plan| (plan.done, plan.total));
+        let urgency = issue
+            .decision
+            .as_ref()
+            .and_then(|d| d.urgency.as_ref())
+            .and_then(|u| opensecond_core::needs_you::UrgencyTier::parse(u.as_str()))
+            .unwrap_or_else(|| {
+                opensecond_core::needs_you::classify_ask_urgency(
+                    opensecond_core::needs_you::AskUrgencyInput {
+                        kind: issue
+                            .decision
+                            .as_ref()
+                            .and_then(|d| d.kind.as_ref())
+                            .map(opensecond_api::tasks::AskKind::as_str),
+                        priority: issue.priority,
+                        hard_deadline: issue.hard_deadline,
+                        decide_by_days: None,
+                        blocks_active_work: issue.owner
+                            == opensecond_core::task::Owner::Assistant.as_str(),
+                        paused: false,
+                    },
+                )
+            });
+        let step = status.and_then(|status| {
+            step_of(&issue, status).or_else(|| {
+                (status == LiveActivityStatus::Waiting).then(|| {
+                    opensecond_core::needs_you::format_lock_screen_summary(
+                        &agent_name,
+                        issue
+                            .decision
+                            .as_ref()
+                            .and_then(|d| d.kind.as_ref())
+                            .map(opensecond_api::tasks::AskKind::as_str),
+                    )
+                })
+            })
+        });
         let state = LiveActivityState {
             title: short(&issue.title),
-            step: status.and_then(|status| step_of(&issue, status)),
+            step,
             status: status.unwrap_or(LiveActivityStatus::Done),
             steps,
         };
@@ -561,8 +597,11 @@ impl LiveActivityService {
             .live
             .as_ref()
             .is_some_and(|live| live.state == LiveState::Running);
+        let quiet_waiting = status == Some(LiveActivityStatus::Waiting)
+            && urgency == opensecond_core::needs_you::UrgencyTier::Quiet;
         Ok(Some(View {
             may_start: allowed
+                && !quiet_waiting
                 && (steps.is_some() || running || status != Some(LiveActivityStatus::Working)),
             over: match status {
                 Some(LiveActivityStatus::Done) => Some(DONE_STAYS),

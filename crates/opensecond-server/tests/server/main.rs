@@ -91,6 +91,7 @@ mod mcp;
     reason = "shared harness across server, server_routes, and services test binaries"
 )]
 mod messaging_fakes;
+mod needs_you_digest;
 mod openapi;
 mod openapi_common;
 mod plugins;

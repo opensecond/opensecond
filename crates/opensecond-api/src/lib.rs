@@ -88,6 +88,7 @@ pub mod live_screen;
 pub mod mac;
 pub mod machines;
 pub mod mcp;
+pub mod needs_you;
 pub mod node;
 pub mod notes;
 pub mod onboarding;

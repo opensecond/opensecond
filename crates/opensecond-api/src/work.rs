@@ -136,6 +136,7 @@ fn waiting_fields() -> utoipa::openapi::schema::Object {
             "hardBy",
             ObjectBuilder::new().schema_type(Type::Boolean).build(),
         )
+        .property("urgency", or_null("UrgencyTier"))
         .description(Some(
             "What waiting on the person costs: on a row that waits, `need`, `asked` and \
              `checked` (a task's row adds `decideBy` and `hardBy`); none on the others.",
@@ -159,6 +160,9 @@ pub struct Waiting {
     /// When it has to be decided by: a task's row only.
     #[serde(flatten)]
     pub deadline: Option<WaitingDeadline>,
+    /// Calm urgency tier (`quiet`, `soon`, `now`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub urgency: Option<crate::needs_you::UrgencyTier>,
 }
 
 /// The waiting group's fields as they come, each optional, so that a missing one is told apart
@@ -177,6 +181,8 @@ struct WaitingFields {
     decide_by: Option<Day>,
     #[serde(default, deserialize_with = "not_null")]
     hard_by: Option<bool>,
+    #[serde(default)]
+    urgency: Option<crate::needs_you::UrgencyTier>,
 }
 
 impl WaitingFields {
@@ -190,6 +196,7 @@ impl WaitingFields {
             asked: self.asked,
             checked: self.checked,
             deadline,
+            urgency: self.urgency,
         })
     }
 }

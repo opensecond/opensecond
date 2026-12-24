@@ -80,6 +80,7 @@ pub(crate) fn live(l: Live) -> api::task_live::TaskLive {
         status_summary: None,
         thread_status: None,
         execution_activity: None,
+        phase: None,
     }
 }
 
@@ -161,10 +162,25 @@ pub(crate) struct Extras {
 
 /// A task as the contract writes it.
 pub(crate) fn issue(t: &Task, extras: Extras) -> api::tasks::Issue {
-    let decision = t
+    let mut decision = t
         .decision
         .as_deref()
         .and_then(|d| serde_json::from_str::<api::tasks::Decision>(d).ok());
+    if let Some(d) = decision.as_mut()
+        && d.urgency.is_none()
+    {
+        let tier = opensecond_core::needs_you::classify_ask_urgency(
+            opensecond_core::needs_you::AskUrgencyInput {
+                kind: d.kind.as_ref().map(api::tasks::AskKind::as_str),
+                priority: t.priority,
+                hard_deadline: t.hard,
+                decide_by_days: None,
+                blocks_active_work: t.owner == opensecond_core::task::Owner::Assistant,
+                paused: false,
+            },
+        );
+        d.urgency = Some(crate::services::needs_you_digest::urgency_to_api(tier));
+    }
     let mut issue = api::tasks::Issue {
         id: task_to_api(t.id),
         key: t.key(),

@@ -428,6 +428,8 @@ pub struct TaskService {
     room_live: Arc<OnceLock<crate::services::live::LiveHub>>,
     /// State versioner bumped whenever task live events emit.
     versioner: Arc<OnceLock<crate::services::state_version::StateVersioner>>,
+    /// Push notification service bound after construction for urgency-tier routing.
+    push: Arc<OnceLock<crate::services::push::PushService>>,
 }
 
 /// The records of the sessions read for one answer, by machine and session.
@@ -504,6 +506,7 @@ fn bare_task_live(state: api::task_live::LiveState) -> api::task_live::TaskLive 
         status_summary: None,
         thread_status: None,
         execution_activity: None,
+        phase: None,
     }
 }
 
@@ -628,7 +631,24 @@ impl TaskService {
             hooks: Arc::default(),
             room_live: Arc::default(),
             versioner: Arc::default(),
+            push: Arc::default(),
         }
+    }
+
+    /// Attaches the [`PushService`](crate::services::push::PushService) used for urgency-tier
+    /// Needs You notifications.
+    pub fn use_push(&self, push: crate::services::push::PushService) {
+        drop(self.push.set(push));
+    }
+
+    /// Settings store handle used by companion Needs You digest scheduling.
+    pub(crate) fn settings(&self) -> &SettingStore {
+        &self.settings
+    }
+
+    /// Clock handle reused by companion Needs You digest scheduling.
+    pub(crate) fn clock_arc(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.clock)
     }
 
     /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) bumped on
@@ -682,6 +702,7 @@ impl TaskService {
             drawer_lead: None,
             status_label: None,
             status_summary: None,
+            phase: None,
         }));
     }
 
@@ -724,6 +745,7 @@ impl TaskService {
             drawer_lead: live_ref.and_then(|live| live.drawer_lead.clone()),
             status_label: live_ref.and_then(|live| live.status_label.clone()),
             status_summary: live_ref.and_then(|live| live.status_summary.clone()),
+            phase: live_ref.and_then(|live| live.phase.clone()),
         }));
     }
 

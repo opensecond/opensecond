@@ -60,6 +60,7 @@ pub mod machines;
 pub mod meeting_prep;
 pub mod message_blocks;
 pub mod messaging;
+pub mod needs_you_digest;
 pub mod nightly;
 pub mod nodes;
 pub mod notes;

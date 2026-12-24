@@ -225,6 +225,8 @@ pub enum MessageBlock {
     Decision(Box<DecisionCardBlock>),
     /// Inline delegation fan-out rollup card rendered inside a parent Thread timeline.
     DelegationGroup(Box<crate::delegation::DelegationGroupBlock>),
+    /// Inline 1-hour Needs You channel digest rollup card.
+    NeedsYouDigest(Box<crate::needs_you::NeedsYouDigestBlock>),
     /// Forward-compatible fallback for block kinds unknown to this client version.
     Unknown {
         /// Wire kind discriminator.
@@ -249,6 +251,7 @@ impl MessageBlock {
             Self::AccountPicker(_) => "account_picker",
             Self::Decision(_) => "decision",
             Self::DelegationGroup(_) => "delegation_group",
+            Self::NeedsYouDigest(_) => "needs_you_digest",
             Self::Unknown { kind, .. } => kind.as_str(),
         }
     }
@@ -270,6 +273,7 @@ impl MessageBlock {
             Self::AccountPicker(payload) => serde_json::to_string(payload),
             Self::Decision(payload) => serde_json::to_string(payload),
             Self::DelegationGroup(payload) => serde_json::to_string(payload),
+            Self::NeedsYouDigest(payload) => serde_json::to_string(payload),
             Self::Unknown { payload, .. } => serde_json::to_string(payload),
         }
     }
@@ -307,6 +311,7 @@ impl MessageBlock {
             "account_picker" => Ok(Self::AccountPicker(serde_json::from_value(payload)?)),
             "decision" => Ok(Self::Decision(serde_json::from_value(payload)?)),
             "delegation_group" => Ok(Self::DelegationGroup(serde_json::from_value(payload)?)),
+            "needs_you_digest" => Ok(Self::NeedsYouDigest(serde_json::from_value(payload)?)),
             _ => Ok(Self::Unknown { kind, payload }),
         }
     }
@@ -368,6 +373,11 @@ impl Serialize for MessageBlock {
             .serialize(serializer),
             Self::DelegationGroup(payload) => Envelope {
                 kind: "delegation_group",
+                payload,
+            }
+            .serialize(serializer),
+            Self::NeedsYouDigest(payload) => Envelope {
+                kind: "needs_you_digest",
                 payload,
             }
             .serialize(serializer),
@@ -434,6 +444,7 @@ impl utoipa::PartialSchema for MessageBlock {
                 .item(typed_variant("account_picker", "AccountPickerBlock"))
                 .item(typed_variant("decision", "DecisionCardBlock"))
                 .item(typed_variant("delegation_group", "DelegationGroupBlock"))
+                .item(typed_variant("needs_you_digest", "NeedsYouDigestBlock"))
                 .item(unknown_variant)
                 .description(Some(
                     "Typed interactive card attached to a chat message (plus unknown fallback)",
@@ -471,6 +482,7 @@ impl utoipa::ToSchema for MessageBlock {
         push::<crate::connections::AccountPickerBlock>(schemas);
         push::<DecisionCardBlock>(schemas);
         push::<crate::delegation::DelegationGroupBlock>(schemas);
+        push::<crate::needs_you::NeedsYouDigestBlock>(schemas);
     }
 }
 
@@ -514,6 +526,9 @@ pub struct DecisionCardBlock {
     /// Whether multiple options may be picked together.
     #[serde(default, skip_serializing_if = "is_false")]
     pub multi_select: bool,
+    /// Calm urgency tier (`quiet`, `soon`, `now`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub urgency: Option<crate::needs_you::UrgencyTier>,
 }
 
 /// A one-tap answer the assistant offers under its reply: a short chip that sends a message.

@@ -147,6 +147,7 @@ fn build_runner_question_block(
         chat: None,
         kind: Some(kind),
         multi_select,
+        urgency: None,
     };
     Some((markdown, block))
 }

@@ -175,6 +175,7 @@ fn sample_decision_block() -> opensecond_api::chat::DecisionCardBlock {
         chat: None,
         kind: Some(opensecond_api::tasks::AskKind::Approve),
         multi_select: false,
+        urgency: None,
     }
 }
 

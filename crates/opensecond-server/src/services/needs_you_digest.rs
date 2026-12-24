@@ -1,0 +1,379 @@
+//! Periodic Needs You urgency nudge & 1-hour `#general` digest rollup service.
+//!
+//! - Sends at most one follow-up reminder at 30 minutes for unresolved `Now`-tier items.
+//! - Posts one calm channel digest rollup card on the hour only when at least one Needs You item
+//!   is waiting (zero noise when empty).
+//! - Persists small JSON state inside [`SettingStore`] so restarts preserve cooldowns and never
+//!   require a schema migration.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use jiff::Timestamp;
+use opensecond_api::chat::MessageBlock;
+use opensecond_api::needs_you::{
+    NeedsYouDigestBlock, NeedsYouDigestItem, UrgencyTier as ApiUrgencyTier,
+};
+use opensecond_core::message::{Author, NewMessage};
+use opensecond_core::needs_you::{
+    AskUrgencyInput, DigestItem, NotificationPlan, UrgencyTier, build_digest_rollup,
+    classify_approval_urgency, classify_ask_urgency, initial_notification_plan, should_post_digest,
+    should_send_nudge,
+};
+use opensecond_core::task::Owner;
+use opensecond_core::{Clock, RoomId};
+use opensecond_db::{
+    DbError, MessageBlockStore, MessageStore, RoomStore, SettingKey, SettingStore,
+};
+use tokio_util::sync::CancellationToken;
+
+use crate::app::AppState;
+use crate::convert::{room_to_api, task_to_api, timestamp_to_api};
+use crate::services::approvals::ApprovalService;
+use crate::services::live::LiveHub;
+use crate::services::push::PushService;
+use crate::services::tasks::TaskService;
+
+/// Default tick interval for checking 30-minute nudges and hourly digests.
+pub const DIGEST_TICK: Duration = Duration::from_mins(1);
+
+const LAST_POSTED_KEY: SettingKey<String> = SettingKey::new("needs_you.digest.last_posted_at");
+const NUDGED_KEY: SettingKey<BTreeMap<String, u8>> = SettingKey::new("needs_you.nudged");
+
+/// Summary of one [`NeedsYouDigestService::tick`] pass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DigestTickReport {
+    /// Number of 30-minute `Now` nudges sent.
+    pub nudges_sent: usize,
+    /// Whether a 1-hour digest rollup card was posted.
+    pub digest_posted: bool,
+}
+
+/// Evaluates Needs You 30-minute `Now` nudges and 1-hour `#general` rollup cards.
+#[derive(Clone)]
+pub struct NeedsYouDigestService {
+    tasks: TaskService,
+    approvals: ApprovalService,
+    push: PushService,
+    live: LiveHub,
+    messages: MessageStore,
+    blocks: MessageBlockStore,
+    rooms: RoomStore,
+    settings: SettingStore,
+    clock: Arc<dyn Clock>,
+}
+
+impl std::fmt::Debug for NeedsYouDigestService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NeedsYouDigestService")
+            .finish_non_exhaustive()
+    }
+}
+
+impl NeedsYouDigestService {
+    /// Constructs a digest service reusing existing services from `state`.
+    #[must_use]
+    pub fn from_state(state: &AppState) -> Self {
+        Self {
+            tasks: state.tasks().clone(),
+            approvals: state.approvals().clone(),
+            push: state.push().clone(),
+            live: state.live().clone(),
+            messages: state.messages().clone(),
+            blocks: state.tasks().message_blocks().clone(),
+            rooms: state.rooms().store().clone(),
+            settings: state.tasks().settings().clone(),
+            clock: state.tasks().clock_arc(),
+        }
+    }
+
+    /// Overrides the clock (used by deterministic tests with [`opensecond_core::ManualClock`]).
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// Runs one nudge + hourly rollup evaluation pass.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] if reading or writing digest state fails.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "coordinates 30-minute nudges and hourly digest posting with persisted state"
+    )]
+    pub async fn tick(&self) -> Result<DigestTickReport, DbError> {
+        let now = self.clock.now();
+        let items = self.collect_items(now).await;
+        let mut nudged: BTreeMap<String, u8> =
+            self.settings.get(&NUDGED_KEY).await?.unwrap_or_default();
+        let active_keys: BTreeSet<&str> = items.iter().map(|i| i.key.as_str()).collect();
+        let prev_len = nudged.len();
+        nudged.retain(|k, _| active_keys.contains(k.as_str()));
+        let mut dirty = nudged.len() != prev_len;
+        let mut report = DigestTickReport::default();
+
+        for item in &items {
+            let sent = nudged.get(&item.key).copied().unwrap_or(0);
+            if should_send_nudge(item.urgency, item.waiting_since, sent, now)
+                && let NotificationPlan::UrgentPush {
+                    priority,
+                    sound,
+                    summary,
+                    ..
+                } = initial_notification_plan(
+                    item.urgency,
+                    &item.agent_name,
+                    item.ask_kind.as_deref(),
+                )
+            {
+                let room = item.room_id.unwrap_or(RoomId::MAIN);
+                let reminder_body = format!("Reminder: {}", item.title);
+                self.push
+                    .notify_needs_you(room, &summary, &reminder_body, priority, sound)
+                    .await;
+                nudged.insert(item.key.clone(), sent.saturating_add(1));
+                report.nudges_sent += 1;
+                dirty = true;
+            }
+        }
+        if dirty {
+            self.settings.set(&NUDGED_KEY, &nudged).await?;
+        }
+
+        let last_posted_at = self
+            .settings
+            .get(&LAST_POSTED_KEY)
+            .await?
+            .and_then(|raw| raw.parse::<Timestamp>().ok());
+        if should_post_digest(&items, last_posted_at, now)
+            && let Some(rollup) = build_digest_rollup(&items, now)
+        {
+            let target_room = self.digest_room().await?;
+            let msg = self
+                .messages
+                .append_attributed(
+                    NewMessage {
+                        room: target_room,
+                        author: Author::Assistant,
+                        text: rollup.markdown,
+                        reply_to: None,
+                    },
+                    Some(&opensecond_core::agents::AgentId::MAIN),
+                    0,
+                    None,
+                    now,
+                )
+                .await?;
+            let block = MessageBlock::NeedsYouDigest(Box::new(NeedsYouDigestBlock {
+                title: rollup.header,
+                generated_at: timestamp_to_api(now),
+                items: rollup
+                    .items
+                    .into_iter()
+                    .map(|row| NeedsYouDigestItem {
+                        key: row.key,
+                        urgency: urgency_to_api(row.urgency),
+                        agent_name: row.agent_name,
+                        title: row.title,
+                        waiting_since: timestamp_to_api(row.waiting_since),
+                        waiting_label: row.waiting_label,
+                        task_id: row.task_id.map(task_to_api),
+                        approval_id: row
+                            .approval_id
+                            .map(|id| opensecond_api::ids::ApprovalId::new(id.get())),
+                        room_id: row.room_id.map(room_to_api),
+                        action_label: row.action_label,
+                    })
+                    .collect(),
+            }));
+            if let Err(error) = crate::services::message_blocks::keep(
+                &self.blocks,
+                msg.id,
+                std::slice::from_ref(&block),
+                now,
+            )
+            .await
+            {
+                tracing::warn!(%error, "needs-you digest block could not be saved");
+            }
+            let chat_msg =
+                crate::services::runners::chat_message_from_stored(&msg, now, vec![block]);
+            self.live.push_message(target_room, None, chat_msg);
+            self.settings
+                .set(&LAST_POSTED_KEY, &now.to_string())
+                .await?;
+            report.digest_posted = true;
+        }
+        Ok(report)
+    }
+
+    /// Runs [`Self::tick`] every `every` until `stop` is cancelled.
+    pub async fn keep_ticking(self, every: Duration, stop: CancellationToken) {
+        let mut ticks = tokio::time::interval(every);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                () = stop.cancelled() => return,
+                _ = ticks.tick() => {}
+            }
+            if let Err(error) = self.tick().await {
+                tracing::warn!(%error, "needs-you digest tick failed");
+            }
+        }
+    }
+
+    async fn digest_room(&self) -> Result<RoomId, DbError> {
+        let rooms = self.rooms.list().await?;
+        Ok(rooms
+            .into_iter()
+            .find(|r| {
+                r.task.is_none()
+                    && r.archived_at.is_none()
+                    && matches!(
+                        r.name.trim().to_ascii_lowercase().as_str(),
+                        "general" | "#general"
+                    )
+            })
+            .map_or(RoomId::MAIN, |r| r.id))
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "gathers pending owner approvals and waiting owner tasks into one digest list"
+    )]
+    async fn collect_items(&self, now: Timestamp) -> Vec<DigestItem> {
+        let mut items = Vec::new();
+        if let Ok(approvals) = self.approvals.pending().await {
+            for approval in approvals {
+                if !approval.waits_on_owner {
+                    continue;
+                }
+                let expires_at = approval
+                    .expires_at
+                    .as_ref()
+                    .and_then(|t| t.as_str().parse::<Timestamp>().ok());
+                let kind = opensecond_core::approvals::ActionKind::parse(approval.kind.as_str())
+                    .unwrap_or(opensecond_core::approvals::ActionKind::Other);
+                let urgency =
+                    classify_approval_urgency(kind, expires_at, approval.amount_cents, now);
+                let waiting_since = approval
+                    .created_at
+                    .as_str()
+                    .parse::<Timestamp>()
+                    .unwrap_or(now);
+                let room_id = match approval.task {
+                    Some(tid) => self
+                        .tasks
+                        .alert_room(opensecond_core::task::TaskId::new(tid.get()))
+                        .await
+                        .ok(),
+                    None => Some(RoomId::MAIN),
+                };
+                items.push(DigestItem {
+                    key: format!("approval:{}", approval.id.get()),
+                    urgency,
+                    agent_name: approval
+                        .agent_name
+                        .unwrap_or_else(|| approval.agent.as_str().to_owned()),
+                    title: approval.summary,
+                    waiting_since,
+                    task_id: approval
+                        .task
+                        .map(|t| opensecond_core::task::TaskId::new(t.get())),
+                    approval_id: Some(opensecond_core::ApprovalId::new(approval.id.get())),
+                    room_id,
+                    action_label: "Review".to_owned(),
+                    ask_kind: Some("approve".to_owned()),
+                });
+            }
+        }
+        let default_agent_name = crate::services::ember_name::custom_name(&self.settings)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "Assistant".to_owned());
+        let today = now.to_zoned_datetime(self.tasks.zone().clone()).date();
+        if let Ok(plan) = self.tasks.plan_state_for(true).await {
+            for issue in plan.issues {
+                if issue.status != opensecond_api::tasks::TaskStatus::Waiting
+                    || issue.agent.is_some()
+                    || issue.kind.as_deref() == Some("finding")
+                {
+                    continue;
+                }
+                let paused = issue
+                    .live
+                    .as_ref()
+                    .is_some_and(|l| l.state == opensecond_api::task_live::LiveState::Parked);
+                let decide_by_days = issue
+                    .decide_by
+                    .as_ref()
+                    .or(issue.deadline.as_ref())
+                    .and_then(|d| d.as_str().get(..10)?.parse::<jiff::civil::Date>().ok())
+                    .map(|d| i64::from((d - today).get_days()));
+                let urgency = issue
+                    .decision
+                    .as_ref()
+                    .and_then(|d| d.urgency.as_ref())
+                    .and_then(|u| UrgencyTier::parse(u.as_str()))
+                    .unwrap_or_else(|| {
+                        classify_ask_urgency(AskUrgencyInput {
+                            kind: issue
+                                .decision
+                                .as_ref()
+                                .and_then(|d| d.kind.as_ref())
+                                .map(opensecond_api::tasks::AskKind::as_str),
+                            priority: issue.priority,
+                            hard_deadline: issue.hard_deadline,
+                            decide_by_days,
+                            blocks_active_work: issue.owner == Owner::Assistant.as_str(),
+                            paused,
+                        })
+                    });
+                let waiting_since = issue
+                    .decision
+                    .as_ref()
+                    .and_then(|d| d.asked.as_ref())
+                    .or(Some(&issue.updated))
+                    .and_then(|t| t.as_str().parse::<Timestamp>().ok())
+                    .unwrap_or(now);
+                let title = issue
+                    .action
+                    .clone()
+                    .or_else(|| issue.decision.as_ref().map(|d| d.question.clone()))
+                    .unwrap_or(issue.title);
+                let room_id = issue
+                    .thread_room
+                    .or(issue.channel_id)
+                    .map(|r| RoomId::new(r.get()))
+                    .or(Some(RoomId::MAIN));
+                items.push(DigestItem {
+                    key: format!("task:{}", issue.id.get()),
+                    urgency,
+                    agent_name: issue.agent.unwrap_or_else(|| default_agent_name.clone()),
+                    title,
+                    waiting_since,
+                    task_id: Some(opensecond_core::task::TaskId::new(issue.id.get())),
+                    approval_id: None,
+                    room_id,
+                    action_label: "Open".to_owned(),
+                    ask_kind: issue
+                        .decision
+                        .as_ref()
+                        .and_then(|d| d.kind.as_ref())
+                        .map(|k| k.as_str().to_owned()),
+                });
+            }
+        }
+        items
+    }
+}
+
+/// Converts a core [`UrgencyTier`] into its API wire representation.
+#[must_use]
+pub(crate) fn urgency_to_api(tier: UrgencyTier) -> ApiUrgencyTier {
+    ApiUrgencyTier::from(tier.as_str())
+}
