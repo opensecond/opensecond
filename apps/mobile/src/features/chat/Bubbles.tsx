@@ -16,7 +16,7 @@ import { avatarTileBg } from "@/features/agents/spaceTeammates";
 import { ServerImage } from "@/features/files/ServerImage";
 import { useTheme, type CastRole } from "@/theme";
 import { Face, Icon, Markdown, TeammateAvatar, Text, type MentionMeta } from "@/ui";
-import { parseBlocks, type Block } from "@/ui/markdownParse";
+import { buildMarkdownCacheKey, getCachedBlocks, type Block } from "@/ui/markdownParse";
 import { AnchorThreadLine } from "./AnchorThreadLine";
 import { Attachments } from "./Attachments";
 import { userBubbleSurface } from "./agentSurfaces";
@@ -30,6 +30,9 @@ import { TraceRow } from "./TraceRow";
 import { useWarmChat } from "./warmChat";
 
 export interface BubbleProps {
+  messageId?: number;
+  at?: string | null;
+  updatedAt?: string | null;
   text: string;
   files?: readonly ChatFile[] | null;
   reply?: ChatQuote | null;
@@ -136,6 +139,9 @@ function BubbleQuotesStrip({
  * warm sand with its tail corner at the bottom right, up to 80% of the column (70% in the theme's own look).
  */
 export const UserBubble = memo(function UserBubble({
+  messageId,
+  at,
+  updatedAt,
   text,
   files,
   reply,
@@ -156,7 +162,8 @@ export const UserBubble = memo(function UserBubble({
   const words = text.trim() !== "";
   const quoteItems = useMemo(() => messageQuotesOf({ reply, quotes }), [reply, quotes]);
   const hasQuotes = quoteItems.length > 0;
-  const parsedBlocks = useMemo(() => (words ? parseBlocks(text, { breaks: true }) : EMPTY_BLOCKS), [words, text]);
+  const cacheKey = buildMarkdownCacheKey(messageId, updatedAt ?? at);
+  const parsedBlocks = useMemo(() => (words ? getCachedBlocks(text, cacheKey, { breaks: true }) : EMPTY_BLOCKS), [words, text, cacheKey]);
   const rich = useMemo(() => parsedBlocks.some((block) => block.kind !== "para"), [parsedBlocks]);
   const attachmentOnly = !words && !hasQuotes && files && files.length > 0;
   return (
@@ -213,7 +220,6 @@ export const UserBubble = memo(function UserBubble({
 });
 
 export interface AssistantBubbleProps extends BubbleProps {
-  messageId?: number;
   trace?: TraceSummary | null;
   refs?: readonly MessageRef[] | null;
   rollup?: RollupMeta | null;
@@ -228,7 +234,6 @@ export interface AssistantBubbleProps extends BubbleProps {
   blocks?: readonly MessageBlock[] | null;
   agents?: readonly AgentRow[];
   onCancelDelegation?: (parentThreadId: number) => void | Promise<void>;
-  at?: string | null;
   /** Who `@mention`ed the Agent this reply answers ("you"), for its `replying to @…` line. */
   replyingTo?: string | null;
 }
@@ -253,6 +258,8 @@ function rollupToneColor(trigger: RollupMeta["trigger"], colors: ReturnType<type
  */
 export const AssistantBubble = memo(function AssistantBubble({
   messageId,
+  at,
+  updatedAt,
   text,
   files,
   reply,
@@ -278,14 +285,14 @@ export const AssistantBubble = memo(function AssistantBubble({
   blocks,
   agents,
   onCancelDelegation,
-  at,
   replyingTo,
 }: AssistantBubbleProps) {
   const theme = useTheme();
   const { colors, radius, spacing, scheme } = theme;
   const words = text.trim() !== "";
   const quoteItems = useMemo(() => messageQuotesOf({ reply, quotes }), [reply, quotes]);
-  const parsedBlocks = useMemo(() => (words ? parseBlocks(text, { split: true }) : EMPTY_BLOCKS), [words, text]);
+  const cacheKey = buildMarkdownCacheKey(messageId, updatedAt ?? at);
+  const parsedBlocks = useMemo(() => (words ? getCachedBlocks(text, cacheKey, { split: true }) : EMPTY_BLOCKS), [words, text, cacheKey]);
   const rich = useMemo(() => parsedBlocks.some((block) => block.kind !== "para"), [parsedBlocks]);
   const hasTrace = messageId !== undefined && trace !== null && trace !== undefined && trace.steps > 0;
   const badgeColor = rollup ? rollupToneColor(rollup.trigger, colors) : colors.accent;

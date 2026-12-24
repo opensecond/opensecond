@@ -39,6 +39,7 @@ import { createExpoSqliteAdapter } from "@/mirror/expoSqliteAdapter";
 import { expoPush } from "@/push/native";
 import { createPushStore } from "@/push/registration";
 import { createDeviceKeyStore } from "@/connect/deviceKey";
+import { initExpoNativeCrypto } from "@/connect/expoNativeCrypto";
 import { createExpoNetworkMonitorSource } from "@/connect/expoNetworkMonitor";
 import { createMobileTransport } from "@/connect/mobileTransport";
 import { createNetworkMonitor } from "@/connect/networkMonitor";
@@ -114,6 +115,7 @@ const fallbackAuth = new AuthSession({
   prefix: slotPrefix.fallback,
 });
 export const connectionStore = createConnectionStore();
+initExpoNativeCrypto();
 const deviceKeyStore = createDeviceKeyStore(storage, (size) => Crypto.getRandomBytes(size));
 const relayStore = createRelayStore(storage, slotPrefix.server);
 export const mobileTransport = createMobileTransport({

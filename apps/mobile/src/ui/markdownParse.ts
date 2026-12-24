@@ -397,3 +397,180 @@ export function copyText(markdown: string): string {
     )
     .replace(/^#{1,6}\s+/gm, "");
 }
+
+/** Default maximum number of cached entries per AST tier (blocks and inline spans). */
+export const MARKDOWN_CACHE_MAX_ENTRIES = 500;
+
+interface LruEntry<T> {
+  text: string;
+  value: T;
+}
+
+class BoundedLruCache<T> {
+  private readonly entries = new Map<string, LruEntry<T>>();
+  private readonly maxEntries: number;
+  hits = 0;
+  misses = 0;
+
+  constructor(maxEntries: number) {
+    this.maxEntries = Math.max(1, Math.floor(maxEntries));
+  }
+
+  get(key: string, text: string): T | undefined {
+    const entry = this.entries.get(key);
+    if (entry === undefined) {
+      this.misses += 1;
+      return undefined;
+    }
+    if (entry.text !== text) {
+      this.entries.delete(key);
+      this.misses += 1;
+      return undefined;
+    }
+    // Promote to most-recently-used position in O(1).
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    this.hits += 1;
+    return entry.value;
+  }
+
+  set(key: string, text: string, value: T): void {
+    if (this.entries.has(key)) {
+      this.entries.delete(key);
+    }
+    this.entries.set(key, { text, value });
+    while (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  clear(): void {
+    this.entries.clear();
+    this.hits = 0;
+    this.misses = 0;
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+}
+
+function fnv1a64Hex(text: string): string {
+  let hash = 0xcbf29ce484222325n;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= BigInt(text.charCodeAt(i));
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash.toString(16).padStart(16, "0");
+}
+
+function makeCacheKey(mode: string, text: string, cacheKey?: string): string {
+  if (cacheKey !== undefined && cacheKey !== "") {
+    return `k:${mode}:${cacheKey}`;
+  }
+  if (text.length <= 256) {
+    return `c:${mode}:${text}`;
+  }
+  return `c:${mode}:${text.length}:${fnv1a64Hex(text)}:${text.slice(0, 64)}:${text.slice(-64)}`;
+}
+
+/** Builds a stable cache key from message identity and optional timestamp/version. */
+export function buildMarkdownCacheKey(messageId?: number, version?: string | null): string | undefined {
+  if (messageId === undefined) return undefined;
+  return version ? `${messageId}:${version}` : String(messageId);
+}
+
+export interface MarkdownCacheStats {
+  blockSize: number;
+  inlineSize: number;
+  blockHits: number;
+  blockMisses: number;
+  inlineHits: number;
+  inlineMisses: number;
+  maxEntries: number;
+}
+
+export interface MarkdownCacheConfig {
+  maxEntries?: number;
+  parseBlocksFn?: typeof parseBlocks;
+  parseInlineFn?: typeof parseInline;
+}
+
+export interface MarkdownCache {
+  getCachedBlocks(text: string, cacheKey?: string, options?: BlockOptions): readonly Block[];
+  getCachedInline(text: string, cacheKey?: string, options?: InlineOptions): readonly Span[];
+  clear(): void;
+  stats(): MarkdownCacheStats;
+}
+
+/** Creates an isolated bounded LRU cache for parsed Markdown blocks and inline spans. */
+export function createMarkdownCache(config: MarkdownCacheConfig = {}): MarkdownCache {
+  const maxEntries = Math.max(1, Math.floor(config.maxEntries ?? MARKDOWN_CACHE_MAX_ENTRIES));
+  const blocksFn = config.parseBlocksFn ?? parseBlocks;
+  const inlineFn = config.parseInlineFn ?? parseInline;
+  const blocks = new BoundedLruCache<readonly Block[]>(maxEntries);
+  const inline = new BoundedLruCache<readonly Span[]>(maxEntries);
+
+  return {
+    getCachedBlocks(text: string, cacheKey?: string, options: BlockOptions = {}): readonly Block[] {
+      const mode = `${options.split ? 1 : 0}${options.breaks ? 1 : 0}`;
+      const key = makeCacheKey(mode, text, cacheKey);
+      const cached = blocks.get(key, text);
+      if (cached !== undefined) return cached;
+      const parsed = blocksFn(text, options);
+      blocks.set(key, text, parsed);
+      return parsed;
+    },
+
+    getCachedInline(text: string, cacheKey?: string, options: InlineOptions = {}): readonly Span[] {
+      const mode = `${options.taskRefs ? 1 : 0}`;
+      const key = makeCacheKey(mode, text, cacheKey);
+      const cached = inline.get(key, text);
+      if (cached !== undefined) return cached;
+      const parsed = inlineFn(text, options);
+      inline.set(key, text, parsed);
+      return parsed;
+    },
+
+    clear(): void {
+      blocks.clear();
+      inline.clear();
+    },
+
+    stats(): MarkdownCacheStats {
+      return {
+        blockSize: blocks.size,
+        inlineSize: inline.size,
+        blockHits: blocks.hits,
+        blockMisses: blocks.misses,
+        inlineHits: inline.hits,
+        inlineMisses: inline.misses,
+        maxEntries,
+      };
+    },
+  };
+}
+
+const defaultMarkdownCache = createMarkdownCache({ maxEntries: MARKDOWN_CACHE_MAX_ENTRIES });
+
+/** Returns cached parsed blocks for `text`, keyed by stable `(messageId, updatedAt)` or bounded content hash. */
+export function getCachedBlocks(text: string, cacheKey?: string, options: BlockOptions = {}): readonly Block[] {
+  return defaultMarkdownCache.getCachedBlocks(text, cacheKey, options);
+}
+
+/** Returns cached parsed inline spans for `text`, keyed by stable `cacheKey` or bounded content hash. */
+export function getCachedInline(text: string, cacheKey?: string, options: InlineOptions = {}): readonly Span[] {
+  return defaultMarkdownCache.getCachedInline(text, cacheKey, options);
+}
+
+/** Clears the shared Markdown AST LRU cache (primarily for tests or memory pressure relief). */
+export function clearMarkdownCache(): void {
+  defaultMarkdownCache.clear();
+}
+
+/** Returns current hit/miss/size metrics for the shared Markdown AST LRU cache. */
+export function getMarkdownCacheStats(): MarkdownCacheStats {
+  return defaultMarkdownCache.stats();
+}

@@ -1,7 +1,7 @@
+import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from "react";
 import {
-  FlatList,
   Platform,
   Pressable,
   StyleSheet,
@@ -50,8 +50,32 @@ import { MAIN_AGENT_ID } from "./liveAgents";
 import { LiveTurns, TurnOutcomeRow } from "./WorkingGroup";
 import { splitLiveTurns, type WorkingTurn } from "./workingTurns";
 
-type Item = Row | { kind: "pending"; key: "pending" } | { kind: "working"; key: "working" } | { kind: "outcome"; key: "outcome" };
+export type MessageListItem =
+  Row | { kind: "pending"; key: "pending" } | { kind: "working"; key: "working" } | { kind: "outcome"; key: "outcome" };
 
+export type MessageListItemType = "user" | "assistant" | "media" | "group_event" | "event_batch" | "pending" | "working" | "outcome";
+
+/** Classifies each chat row into a dedicated FlashList recycling pool. */
+export function getMessageListItemType(item: MessageListItem): MessageListItemType {
+  switch (item.kind) {
+    case "pending":
+      return "pending";
+    case "working":
+      return "working";
+    case "outcome":
+      return "outcome";
+    case "groupEvent":
+      return "group_event";
+    case "events":
+      return "event_batch";
+    case "message":
+      if ((item.msg.files?.length ?? 0) > 0) return "media";
+      return item.msg.mine ? "user" : "assistant";
+  }
+}
+
+const FLASH_MVCP = { disabled: false } as const;
+const DRAW_DISTANCE_PX = 600;
 const NO_LANES: readonly Live[] = [];
 const NO_STEPS: readonly LiveStep[] = [];
 const NO_GROUPS: readonly LiveActivityGroup[] = [];
@@ -186,7 +210,7 @@ export function MessageList(props: MessageListProps) {
   const { colors, spacing } = useTheme();
   const reduced = useReducedMotion();
   const warmLook = useWarmChat();
-  const list = useRef<FlatList<Item>>(null);
+  const list = useRef<FlashListRef<MessageListItem>>(null);
   const [away, setAway] = useState(false);
   const [holdingPosition, setHoldingPosition] = useState(false);
   const [unseen, setUnseen] = useState(false);
@@ -197,7 +221,6 @@ export function MessageList(props: MessageListProps) {
   const [scrollRequest, setScrollRequest] = useState<{ id: number; index: number; seq: number } | null>(null);
   const [handledJumpSeq, setHandledJumpSeq] = useState<number | null>(null);
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const retryScrollTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pagingJump = useRef(false);
   const [seenChat, setSeenChat] = useState<{ room: number; skipIds: Set<number> | null }>(() => ({
     room,
@@ -333,7 +356,6 @@ export function MessageList(props: MessageListProps) {
   useEffect(() => {
     return () => {
       clearTimeout(highlightTimer.current);
-      clearTimeout(retryScrollTimer.current);
     };
   }, []);
 
@@ -411,8 +433,8 @@ export function MessageList(props: MessageListProps) {
     startedAt,
     liveText,
   ]);
-  const { items, ephemeralHeadCount } = useMemo<{ items: Item[]; ephemeralHeadCount: number }>(() => {
-    const top: Item[] = [];
+  const { items, ephemeralHeadCount } = useMemo<{ items: MessageListItem[]; ephemeralHeadCount: number }>(() => {
+    const top: MessageListItem[] = [];
     const active = working || hasStreamText || lanes.length > 0 || (pending && !delivered && pending.note === null && !pending.failed);
     if (active) top.push({ kind: "working", key: "working" });
     else if (props.lastOutcome) top.push({ kind: "outcome", key: "outcome" });
@@ -516,7 +538,12 @@ export function MessageList(props: MessageListProps) {
   useEffect(() => {
     if (!scrollRequest) return;
     applyAction(getPin().cancelPin());
-    list.current?.scrollToIndex({ index: scrollRequest.index, viewPosition: 0.5, animated: true });
+    if (list.current) {
+      inBackground(
+        list.current.scrollToIndex({ index: scrollRequest.index, viewPosition: 0.5, animated: true }).catch(() => undefined),
+        "MessageList: scrollToIndex",
+      );
+    }
     const targetId = scrollRequest.id;
     clearTimeout(highlightTimer.current);
     highlightTimer.current = setTimeout(() => {
@@ -542,7 +569,7 @@ export function MessageList(props: MessageListProps) {
   }, [pendingJump, jumpIndexOf, hasEarlier, onLoadEarlier]);
 
   const handleOpenMenu = useCallback((m: ChatMsg) => setMenu(m), []);
-  const keyExtractor = useCallback((item: Item) => item.key, []);
+  const keyExtractor = useCallback((item: MessageListItem) => item.key, []);
   const {
     agents: propsAgents,
     roomRow: propsRoomRow,
@@ -560,7 +587,7 @@ export function MessageList(props: MessageListProps) {
   } = props;
 
   const renderItem = useCallback(
-    ({ item }: { item: Item }) => {
+    ({ item }: { item: MessageListItem }) => {
       switch (item.kind) {
         case "working":
           return <LiveTurns turns={liveSplit} onLink={onLink} />;
@@ -657,21 +684,27 @@ export function MessageList(props: MessageListProps) {
     ],
   );
 
+  // Keep `renderScrollComponent` referentially stable so FlashList never remounts KeyboardChatScrollView.
+  const scrollerStateRef = useRef({ keyboardOffset, applyAction, getPin });
+  useIsomorphicLayoutEffect(() => {
+    scrollerStateRef.current = { keyboardOffset, applyAction, getPin };
+  }, [keyboardOffset, applyAction, getPin]);
   // The keyboard lifts the newest messages with the message box, and a drag down the list takes it away, finger-led.
   const scroller = useCallback(
     (scroll: ScrollViewProps) => (
       <KeyboardChatScrollView
         {...scroll}
         inverted
-        offset={keyboardOffset}
+        offset={scrollerStateRef.current.keyboardOffset}
         onContentInsetChange={(inset) => {
           const prev = keyboardInset.current;
           keyboardInset.current = inset.top;
-          applyAction(getPin().onContentInsetChange(Platform.OS, prev, inset.top));
+          const { applyAction: apply, getPin: pinFn } = scrollerStateRef.current;
+          apply(pinFn().onContentInsetChange(Platform.OS, prev, inset.top));
         }}
       />
     ),
-    [keyboardOffset, applyAction, getPin],
+    [],
   );
 
   const actions: SheetAction[] = menu
@@ -703,50 +736,91 @@ export function MessageList(props: MessageListProps) {
 
   const listExtra = useMemo(() => ({ pinnedIds, highlightedId, quickId, liveSplit }), [pinnedIds, highlightedId, quickId, liveSplit]);
   const minIndexForVisible = visibleContentAnchor(holdingPosition, ephemeralHeadCount, opening ? 0 : items.length).minIndexForVisible;
-  const maintainVisibleContentPosition = useMemo(() => ({ minIndexForVisible }), [minIndexForVisible]);
+  const nativeMaintainVisibleContentPosition = useMemo(() => ({ minIndexForVisible }), [minIndexForVisible]);
+  const scrollOverrideProps = useMemo(
+    () => ({ maintainVisibleContentPosition: nativeMaintainVisibleContentPosition }),
+    [nativeMaintainVisibleContentPosition],
+  );
+  const rowGap = spacing.sm + 2;
+  const rowSeparator = useMemo(() => {
+    function MessageRowSeparator() {
+      return <View style={{ height: rowGap }} />;
+    }
+    return MessageRowSeparator;
+  }, [rowGap]);
+  const contentContainerStyle = useMemo(
+    () => [
+      {
+        paddingHorizontal: spacing.lg,
+        paddingTop: spacing.md + insets.bottom,
+        paddingBottom: spacing.lg + insets.top,
+      },
+      opening && styles.grow,
+    ],
+    [spacing.lg, spacing.md, insets.bottom, insets.top, opening],
+  );
+  const scrollIndicatorInsets = useMemo(() => ({ top: insets.bottom, bottom: insets.top }), [insets.bottom, insets.top]);
+  const listHeader = useMemo(
+    () =>
+      props.liveDelegations && props.liveDelegations.length > 0 ? (
+        <View style={{ gap: spacing.sm, paddingTop: spacing.xs }}>
+          {props.liveDelegations.map((block) => (
+            <DelegationGroupCard
+              key={block.groupId}
+              block={block}
+              agents={props.agents}
+              onOpenThread={props.onOpenThread}
+              onCancelGroup={props.onCancelDelegation}
+            />
+          ))}
+        </View>
+      ) : undefined,
+    [props.liveDelegations, props.agents, props.onOpenThread, props.onCancelDelegation, spacing.sm, spacing.xs],
+  );
+  const listEmpty = useMemo(
+    () => (
+      // One View: the inverted list flips it back upright through its style; a bare element, a Fragment or a component
+      // that takes no style (Welcome) would show upside down.
+      <View style={styles.fill}>
+        {opening ? (props.waiting ?? <Loading label="Opening the chat" />) : <Welcome onStarter={props.onStarter} />}
+      </View>
+    ),
+    [opening, props.waiting, props.onStarter],
+  );
+  const listFooter = useMemo(
+    () =>
+      !opening && hasEarlier && rows.length > 0 ? (
+        <View style={styles.earlier}>
+          <Button
+            label="Show earlier messages"
+            variant="plain"
+            loading={loading}
+            onPress={() => inBackground(earlier(), "MessageList: earlier")}
+          />
+        </View>
+      ) : undefined,
+    [opening, hasEarlier, rows.length, loading, earlier],
+  );
 
   return (
     <View style={styles.fill}>
       {/* Upside down, the list would get iOS 26's scroll-edge fade over all of it: the Chat tab's stack screen turns
           the effect off for it (scrollEdgeEffects, Tabs.tsx). */}
-      <FlatList
+      <FlashList
         ref={list}
         inverted
         renderScrollComponent={scroller}
         data={opening ? [] : items}
         extraData={listExtra}
         keyExtractor={keyExtractor}
+        getItemType={getMessageListItemType}
         renderItem={renderItem}
-        initialNumToRender={15}
-        maxToRenderPerBatch={10}
-        windowSize={9}
-        removeClippedSubviews={Platform.OS === "android"}
-        ListHeaderComponent={
-          props.liveDelegations && props.liveDelegations.length > 0 ? (
-            <View style={{ gap: spacing.sm, paddingTop: spacing.xs }}>
-              {props.liveDelegations.map((block) => (
-                <DelegationGroupCard
-                  key={block.groupId}
-                  block={block}
-                  agents={props.agents}
-                  onOpenThread={props.onOpenThread}
-                  onCancelGroup={props.onCancelDelegation}
-                />
-              ))}
-            </View>
-          ) : undefined
-        }
+        ItemSeparatorComponent={rowSeparator}
+        drawDistance={DRAW_DISTANCE_PX}
+        ListHeaderComponent={listHeader}
         // Inverted: the content's top is the screen's bottom.
-        contentContainerStyle={[
-          {
-            paddingHorizontal: spacing.lg,
-            paddingTop: spacing.md + insets.bottom,
-            paddingBottom: spacing.lg + insets.top,
-            gap: spacing.sm + 2,
-          },
-          opening && styles.grow,
-        ]}
-        scrollIndicatorInsets={{ top: insets.bottom, bottom: insets.top }}
+        contentContainerStyle={contentContainerStyle}
+        scrollIndicatorInsets={scrollIndicatorInsets}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         onScroll={onScroll}
@@ -756,43 +830,13 @@ export function MessageList(props: MessageListProps) {
         onMomentumScrollEnd={onMomentumScrollEnd}
         onContentSizeChange={onContentSizeChange}
         scrollEventThrottle={16}
-        onScrollToIndexFailed={(info) => {
-          list.current?.scrollToOffset({
-            offset: info.averageItemLength * info.index,
-            animated: false,
-          });
-          clearTimeout(retryScrollTimer.current);
-          retryScrollTimer.current = setTimeout(() => {
-            list.current?.scrollToIndex({
-              index: info.index,
-              viewPosition: 0.5,
-              animated: true,
-            });
-          }, 120);
-        }}
         // Always mounted so Fabric never toggles `collapsableChildren` mid-scroll and there is zero lag window when
         // scrolling up. While holding position above the newest edge, skips ephemeral head rows (`working`/`pending`)
         // so handoff unmounts cannot break anchoring; while pinned at newest, keeps index 0 for smooth streaming.
-        maintainVisibleContentPosition={maintainVisibleContentPosition}
-        ListEmptyComponent={
-          // One View: the inverted list flips it back upright through its style; a bare element, a Fragment or a component
-          // that takes no style (Welcome) would show upside down.
-          <View style={styles.fill}>
-            {opening ? (props.waiting ?? <Loading label="Opening the chat" />) : <Welcome onStarter={props.onStarter} />}
-          </View>
-        }
-        ListFooterComponent={
-          !opening && hasEarlier && rows.length > 0 ? (
-            <View style={styles.earlier}>
-              <Button
-                label="Show earlier messages"
-                variant="plain"
-                loading={loading}
-                onPress={() => inBackground(earlier(), "MessageList: earlier")}
-              />
-            </View>
-          ) : undefined
-        }
+        maintainVisibleContentPosition={FLASH_MVCP}
+        overrideProps={scrollOverrideProps}
+        ListEmptyComponent={listEmpty}
+        ListFooterComponent={listFooter}
       />
       {away && (
         <Pressable
@@ -894,8 +938,14 @@ const MessageRow = memo(function MessageRow({
           }),
     [msg, agents, roomRow, noticer, isDirectDm, replyLine, warmLook],
   );
+  const rowContainerStyle = useMemo(
+    () => [{ gap: spacingXs }, msg.mine && !warmLook && { paddingBottom: Math.max(0, USER_TURN_GAP - (spacingSm + 2)) }],
+    [spacingXs, spacingSm, msg.mine, warmLook],
+  );
   const bubble = msg.mine ? (
     <UserBubble
+      messageId={msg.id}
+      at={msg.at}
       text={msg.text}
       files={msg.files}
       reply={msg.reply}
@@ -945,9 +995,9 @@ const MessageRow = memo(function MessageRow({
   const baseEnter = isEntering ? makeUpwardSettle(msg.mine ? MOTION.base : MOTION.settle, reduced) : undefined;
   return (
     <Animated.View entering={baseEnter}>
-      <View style={[{ gap: spacingXs }, msg.mine && !warmLook && { paddingBottom: Math.max(0, USER_TURN_GAP - (spacingSm + 2)) }]}>
+      <View style={rowContainerStyle}>
         {stamp && <Stamp date={stamp} />}
-        <SwipeReplyRow enabled={canSwipeReplyMessage(msg)} onReply={handleReply} reducedMotion={reduced}>
+        <SwipeReplyRow recycleKey={msg.id} enabled={canSwipeReplyMessage(msg)} onReply={handleReply} reducedMotion={reduced}>
           {bubble}
         </SwipeReplyRow>
         {!msg.mine && msg.proposals && msg.proposals.length > 0 ? (

@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { PanResponder, Platform, StyleSheet, View } from "react-native";
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { inBackground } from "@/log";
@@ -17,11 +17,15 @@ import {
 } from "./swipeReply";
 
 export interface SwipeReplyRowProps {
+  /** Stable identifier for the current row item; when a recycled FlashList cell changes ID, swipe state resets immediately. */
+  recycleKey?: string | number;
   enabled: boolean;
   onReply: () => void;
   reducedMotion: boolean;
   children: ReactNode;
 }
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 interface SwipeControllerConfig {
   enabled: boolean;
@@ -92,8 +96,17 @@ export function createSwipeController(callbacks: {
     onPanResponderTerminate: reset,
   });
 
+  const resetImmediate = () => {
+    touchStartX = null;
+    swipeState = INITIAL_SWIPE_REPLY_STATE;
+    callbacks.onGrant();
+    callbacks.onArmedChange(false);
+    callbacks.onOffset(0, false, true);
+  };
+
   return {
     panHandlers: panResponder.panHandlers,
+    resetImmediate,
     sync: (next: SwipeControllerConfig) => {
       config = next;
     },
@@ -101,10 +114,11 @@ export function createSwipeController(callbacks: {
 }
 
 /** Wraps a chat bubble row with a right-swipe gesture that triggers reply with a threshold haptic tick. */
-export function SwipeReplyRow({ enabled, onReply, reducedMotion, children }: SwipeReplyRowProps) {
+export const SwipeReplyRow = memo(function SwipeReplyRow({ recycleKey, enabled, onReply, reducedMotion, children }: SwipeReplyRowProps) {
   const { colors } = useTheme();
   const offset = useSharedValue(0);
   const [armed, setArmed] = useState(false);
+  const lastRecycleKey = useRef(recycleKey);
 
   const [controller] = useState(() =>
     createSwipeController({
@@ -116,6 +130,13 @@ export function SwipeReplyRow({ enabled, onReply, reducedMotion, children }: Swi
       onHaptic: triggerReplyHaptic,
     }),
   );
+
+  useIsomorphicLayoutEffect(() => {
+    if (lastRecycleKey.current !== recycleKey) {
+      lastRecycleKey.current = recycleKey;
+      controller.resetImmediate();
+    }
+  }, [controller, recycleKey]);
 
   useEffect(() => {
     controller.sync({ enabled, onReply, reducedMotion });
@@ -159,7 +180,7 @@ export function SwipeReplyRow({ enabled, onReply, reducedMotion, children }: Swi
       <Animated.View style={rowStyle}>{children}</Animated.View>
     </View>
   );
-}
+});
 
 const badgeSize = 34;
 

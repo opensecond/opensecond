@@ -4,7 +4,7 @@ import { Linking, Text as NativeText, Pressable, ScrollView, StyleSheet, View, t
 import { inBackground } from "@/log";
 import { monoFont, useTheme, type TypeVariant } from "@/theme";
 import { formatInlineMathText } from "./latexAst";
-import { parseBlocks, parseInline, isRightToLeft, type Block, type Span } from "./markdownParse";
+import { getCachedBlocks, getCachedInline, isRightToLeft, type Block, type Span } from "./markdownParse";
 import { InlineMath, MathBlock } from "./MathView";
 import { AgentMentionChip, type MentionMeta } from "./AgentMentionChip";
 import { castRoleFor } from "./cast";
@@ -12,6 +12,8 @@ import { Text } from "./Text";
 
 export interface MarkdownProps {
   text: string;
+  /** Optional stable cache key (for example `<messageId>:<updatedAt>`) for the bounded AST cache. */
+  cacheKey?: string;
   /** Optional pre-parsed blocks so callers checking block structure avoid parsing twice. */
   blocks?: readonly Block[];
   variant?: TypeVariant;
@@ -39,6 +41,7 @@ export interface MarkdownProps {
 /** Markdown as the chat shows it: blocks with air between them, quotes with their own Copy, tables as small cards. */
 export const Markdown = memo(function Markdown({
   text,
+  cacheKey,
   blocks: preParsedBlocks,
   variant = "body",
   color,
@@ -53,7 +56,10 @@ export const Markdown = memo(function Markdown({
   selectable = false,
 }: MarkdownProps) {
   const theme = useTheme();
-  const blocks = useMemo(() => preParsedBlocks ?? parseBlocks(text, { split, breaks }), [preParsedBlocks, text, split, breaks]);
+  const blocks = useMemo(
+    () => preParsedBlocks ?? getCachedBlocks(text, cacheKey, { split, breaks }),
+    [preParsedBlocks, text, cacheKey, split, breaks],
+  );
   const ink = color ?? theme.colors.text;
   // On your own bubble links keep the bubble's ink, underlined; elsewhere the accent.
   const linkColor = color ?? theme.colors.accent;
@@ -148,11 +154,12 @@ export function BlockView({
 // A quote is a draft you may send as your own: its own Copy, the words only.
 function Quote({ text, inline }: { text: string; inline: (text: string, style?: TextStyle) => ReactNode }) {
   const { colors, spacing } = useTheme();
-  const [copied, setCopied] = useState(false);
+  const [copiedForText, setCopiedForText] = useState<string | null>(null);
+  const copied = copiedForText === text;
   const copy = () => {
     inBackground(Clipboard.setStringAsync(text), "Markdown: setStringAsync");
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2_000);
+    setCopiedForText(text);
+    setTimeout(() => setCopiedForText((cur) => (cur === text ? null : cur)), 2_000);
   };
   return (
     <View style={{ gap: spacing.xs, paddingLeft: spacing.md, borderLeftWidth: 3, borderLeftColor: colors.border }}>
@@ -187,7 +194,7 @@ function Table({ rows, inline }: { rows: string[][]; inline: (text: string, styl
           {row.slice(1).map((cell, c) => {
             if (cell === "") return null;
             const label = head[c + 1]
-              ? parseInline(head[c + 1]!)
+              ? getCachedInline(head[c + 1]!)
                   .map((s) => (s.math ? formatInlineMathText(s.text) : s.text))
                   .join("")
               : "";
@@ -227,7 +234,7 @@ export function Inline({
   style,
 }: InlineProps) {
   const theme = useTheme();
-  const spans = useMemo(() => parseInline(text, { taskRefs }), [text, taskRefs]);
+  const spans = useMemo(() => getCachedInline(text, undefined, { taskRefs }), [text, taskRefs]);
   const hasDisplayMath = spans.some((s) => s.math && s.display);
   const renderSpan = (span: Span, i: number) => (
     <SpanText

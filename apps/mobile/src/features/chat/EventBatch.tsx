@@ -12,13 +12,14 @@ import { eventLines, eventSummary, noticedLine } from "./rows";
 export function EventBatch({ text, noticer }: { text: string; noticer: string }) {
   const theme = useTheme();
   const { colors, spacing } = theme;
-  const [open, setOpen] = useState(false);
+  const [openForText, setOpenForText] = useState<string | null>(null);
+  const open = openForText === text;
   const lines = eventLines(text);
   const summary = lines.length > 0 ? eventSummary(lines) : text;
   return (
     <View style={[styles.center, { gap: spacing.sm }]}>
       <Pressable
-        onPress={() => setOpen((o) => !o)}
+        onPress={() => setOpenForText((cur) => (cur === text ? null : text))}
         disabled={lines.length === 0}
         accessibilityRole="button"
         accessibilityLabel={`${noticer} noticed: ${summary}`}

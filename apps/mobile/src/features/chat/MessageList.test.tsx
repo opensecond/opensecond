@@ -11,24 +11,38 @@ type Props = Record<string, unknown>;
 type ListItem = { kind: string; key: string; msg?: ChatMsg };
 
 const captured = vi.hoisted(() => ({
-  flatListProps: null as Props | null,
+  flashListProps: null as Props | null,
+  swipeProps: [] as Props[],
+  callbackDeps: new Map<unknown, readonly unknown[] | undefined>(),
+  scrollViewProps: null as Props | null,
   scrollToOffset: vi.fn(),
+  scrollToIndex: vi.fn(async () => undefined),
 }));
+
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  return {
+    ...actual,
+    useCallback: <T extends (...args: never[]) => unknown>(fn: T, deps: readonly unknown[]): T => {
+      captured.callbackDeps.set(fn, deps);
+      return actual.useCallback(fn, deps);
+    },
+  };
+});
 
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => undefined) }));
 
-vi.mock("react-native", () => ({
-  Platform: { OS: "ios" },
-  StyleSheet: { create: <T,>(s: T) => s, hairlineWidth: 0.5 },
-  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  Pressable: ({ children }: { children?: ReactNode }) => <button type="button">{children}</button>,
-  FlatList: (props: Props & { data: ListItem[]; renderItem: (info: { item: ListItem }) => ReactNode }) => {
-    captured.flatListProps = props;
+vi.mock("@shopify/flash-list", () => ({
+  FlashList: (props: Props & { data: ListItem[]; renderItem: (info: { item: ListItem }) => ReactNode }) => {
+    captured.flashListProps = props;
     if (props.ref && typeof props.ref === "object" && "current" in props.ref) {
-      (props.ref as { current: unknown }).current = { scrollToOffset: captured.scrollToOffset };
+      (props.ref as { current: unknown }).current = {
+        scrollToOffset: captured.scrollToOffset,
+        scrollToIndex: captured.scrollToIndex,
+      };
     }
     return (
-      <div data-testid="flat-list">
+      <div data-testid="flash-list">
         {props.data.map((item) => (
           <div key={item.key} data-key={item.key}>
             {props.renderItem({ item })}
@@ -39,8 +53,18 @@ vi.mock("react-native", () => ({
   },
 }));
 
+vi.mock("react-native", () => ({
+  Platform: { OS: "ios" },
+  StyleSheet: { create: <T,>(s: T) => s, hairlineWidth: 0.5 },
+  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  Pressable: ({ children }: { children?: ReactNode }) => <button type="button">{children}</button>,
+}));
+
 vi.mock("react-native-keyboard-controller", () => ({
-  KeyboardChatScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  KeyboardChatScrollView: ({ children, ...rest }: { children?: ReactNode } & Props) => {
+    captured.scrollViewProps = rest;
+    return <div>{children}</div>;
+  },
   KeyboardEvents: { addListener: () => ({ remove: vi.fn() }) },
 }));
 
@@ -83,7 +107,12 @@ vi.mock("./QuickReplies", () => ({
     <div data-testid="quick-replies">{replies.map((r) => r.label).join(",")}</div>
   ),
 }));
-vi.mock("./SwipeReplyRow", () => ({ SwipeReplyRow: ({ children }: { children?: ReactNode }) => <div>{children}</div> }));
+vi.mock("./SwipeReplyRow", () => ({
+  SwipeReplyRow: ({ children, ...rest }: { children?: ReactNode } & Props) => {
+    captured.swipeProps.push(rest);
+    return <div>{children}</div>;
+  },
+}));
 vi.mock("./warmChat", () => ({ useWarmChat: () => false }));
 vi.mock("./Welcome", () => ({ Welcome: () => <div data-testid="welcome" /> }));
 vi.mock("./WorkingGroup", () => ({
@@ -91,7 +120,7 @@ vi.mock("./WorkingGroup", () => ({
   TurnOutcomeRow: () => <div data-testid="turn-outcome" />,
 }));
 
-const { MessageList } = await import("./MessageList");
+const { MessageList, getMessageListItemType } = await import("./MessageList");
 
 const msg = (id: number, mine: boolean, text: string, extra: Partial<ChatMsg> = {}): ChatMsg => ({
   id,
@@ -129,47 +158,57 @@ function renderList(overrides: Partial<Parameters<typeof MessageList>[0]> = {}) 
     ...overrides,
   };
   const html = renderToStaticMarkup(<MessageList {...props} />);
-  return { html, flatList: captured.flatListProps! };
+  return { html, flashList: captured.flashListProps! };
 }
 
-describe("MessageList scroll wiring", () => {
+describe("MessageList FlashList wiring", () => {
   beforeEach(() => {
-    captured.flatListProps = null;
+    captured.flashListProps = null;
+    captured.swipeProps.length = 0;
+    captured.callbackDeps.clear();
+    captured.scrollViewProps = null;
     captured.scrollToOffset.mockClear();
+    captured.scrollToIndex.mockClear();
   });
 
   it("keeps maintainVisibleContentPosition always mounted with frame-accurate scroll throttling", () => {
-    const { flatList } = renderList();
-    expect(flatList.inverted).toBe(true);
-    expect(flatList.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 0 });
-    expect(flatList.scrollEventThrottle).toBe(16);
-    expect(typeof flatList.onScroll).toBe("function");
-    expect(typeof flatList.onScrollBeginDrag).toBe("function");
-    expect(typeof flatList.onScrollEndDrag).toBe("function");
-    expect(typeof flatList.onMomentumScrollBegin).toBe("function");
-    expect(typeof flatList.onMomentumScrollEnd).toBe("function");
-    expect(typeof flatList.onContentSizeChange).toBe("function");
+    const { flashList } = renderList();
+    expect(flashList.inverted).toBe(true);
+    expect(flashList.maintainVisibleContentPosition).toEqual({ disabled: false });
+    expect(flashList.overrideProps).toEqual({ maintainVisibleContentPosition: { minIndexForVisible: 0 } });
+    expect(flashList.scrollEventThrottle).toBe(16);
+    expect(typeof flashList.getItemType).toBe("function");
+    expect(typeof flashList.ItemSeparatorComponent).toBe("function");
+    expect(typeof flashList.onScroll).toBe("function");
+    expect(typeof flashList.onScrollBeginDrag).toBe("function");
+    expect(typeof flashList.onScrollEndDrag).toBe("function");
+    expect(typeof flashList.onMomentumScrollBegin).toBe("function");
+    expect(typeof flashList.onMomentumScrollEnd).toBe("function");
+    expect(typeof flashList.onContentSizeChange).toBe("function");
   });
 
   it("places the newest assistant message at index 0 with quick replies rendered on it", () => {
-    const { html, flatList } = renderList();
-    const data = flatList.data as ListItem[];
+    const { html, flashList } = renderList();
+    const data = flashList.data as ListItem[];
     expect(data.map((item) => item.key)).toEqual(["3", "2", "1"]);
+    const keyExtractor = flashList.keyExtractor as (item: ListItem) => string;
+    expect(data.map(keyExtractor)).toEqual(["3", "2", "1"]);
+    expect(captured.swipeProps.map((p) => p.recycleKey)).toEqual([3, 2, 1]);
     expect(html).toContain('data-testid="quick-replies">Sounds good</div>');
   });
 
   it("keeps index 0 anchored while working and pinned so streaming updates do not jitter", () => {
-    const { flatList } = renderList({ working: true, doing: "Checking" });
-    const data = flatList.data as ListItem[];
+    const { flashList } = renderList({ working: true, doing: "Checking" });
+    const data = flashList.data as ListItem[];
     expect(data.map((item) => item.key)).toEqual(["working", "3", "2", "1"]);
-    expect(flatList.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 0 });
+    expect(flashList.overrideProps).toEqual({ maintainVisibleContentPosition: { minIndexForVisible: 0 } });
   });
 
   it("does not scroll back to newest during the endDrag-to-momentumBegin gap on an upward flick", () => {
-    const { flatList } = renderList();
-    const onScrollBeginDrag = flatList.onScrollBeginDrag as () => void;
-    const onScrollEndDrag = flatList.onScrollEndDrag as (e: unknown) => void;
-    const onContentSizeChange = flatList.onContentSizeChange as (w: number, h: number) => void;
+    const { flashList } = renderList();
+    const onScrollBeginDrag = flashList.onScrollBeginDrag as () => void;
+    const onScrollEndDrag = flashList.onScrollEndDrag as (e: unknown) => void;
+    const onContentSizeChange = flashList.onContentSizeChange as (w: number, h: number) => void;
 
     onScrollBeginDrag();
     onScrollEndDrag({
@@ -186,10 +225,10 @@ describe("MessageList scroll wiring", () => {
   });
 
   it("does not scroll back to newest when content grows after a small upward drag within NEAR_NEWEST", () => {
-    const { flatList } = renderList();
-    const onScrollBeginDrag = flatList.onScrollBeginDrag as () => void;
-    const onScrollEndDrag = flatList.onScrollEndDrag as (e: unknown) => void;
-    const onContentSizeChange = flatList.onContentSizeChange as (w: number, h: number) => void;
+    const { flashList } = renderList();
+    const onScrollBeginDrag = flashList.onScrollBeginDrag as () => void;
+    const onScrollEndDrag = flashList.onScrollEndDrag as (e: unknown) => void;
+    const onContentSizeChange = flashList.onContentSizeChange as (w: number, h: number) => void;
 
     onScrollBeginDrag();
     onScrollEndDrag({
@@ -205,14 +244,56 @@ describe("MessageList scroll wiring", () => {
     expect(captured.scrollToOffset).not.toHaveBeenCalled();
   });
 
-  it("includes liveSplit in FlatList extraData so streaming updates re-render the working row", () => {
-    const first = renderList({ working: true, doing: "Thinking", liveText: "Hello" }).flatList.extraData as {
+  it("includes liveSplit in FlashList extraData so streaming updates re-render the working row", () => {
+    const first = renderList({ working: true, doing: "Thinking", liveText: "Hello" }).flashList.extraData as {
       liveSplit: unknown;
     };
-    const second = renderList({ working: true, doing: "Thinking", liveText: "Hello world" }).flatList.extraData as {
+    const second = renderList({ working: true, doing: "Thinking", liveText: "Hello world" }).flashList.extraData as {
       liveSplit: unknown;
     };
     expect(first.liveSplit).toBeDefined();
     expect(second.liveSplit).not.toEqual(first.liveSplit);
+  });
+
+  it("classifies all eight FlashList recycling buckets cleanly", () => {
+    expect(getMessageListItemType({ kind: "pending", key: "pending" })).toBe("pending");
+    expect(getMessageListItemType({ kind: "working", key: "working" })).toBe("working");
+    expect(getMessageListItemType({ kind: "outcome", key: "outcome" })).toBe("outcome");
+    expect(getMessageListItemType({ kind: "events", key: "10", text: "ev", ids: [10], stamp: null })).toBe("event_batch");
+    expect(
+      getMessageListItemType({
+        kind: "groupEvent",
+        key: "11",
+        msg: msg(11, false, "Joined"),
+        block: { kind: "member_added", text: "Joined" },
+        stamp: null,
+      }),
+    ).toBe("group_event");
+    expect(getMessageListItemType({ kind: "message", key: "1", msg: msg(1, true, "Hi"), stamp: null })).toBe("user");
+    expect(getMessageListItemType({ kind: "message", key: "2", msg: msg(2, false, "Hello"), stamp: null })).toBe("assistant");
+    expect(
+      getMessageListItemType({
+        kind: "message",
+        key: "3",
+        msg: msg(3, false, "Photo", { files: [{ id: 1, kind: "image", name: "a.png", url: "/uploads/a.png" } as never] }),
+        stamp: null,
+      }),
+    ).toBe("media");
+  });
+
+  it("keeps renderScrollComponent referentially stable across keyboardOffset and message updates", () => {
+    const first = renderList({ keyboardOffset: 0 }).flashList.renderScrollComponent as (props: Props) => ReactElement;
+    expect(typeof first).toBe("function");
+    expect(captured.callbackDeps.get(first)).toEqual([]);
+    renderToStaticMarkup(first({}));
+    expect(captured.scrollViewProps).toMatchObject({ inverted: true, offset: 0 });
+
+    const second = renderList({
+      keyboardOffset: 44,
+      chat: [msg(1, true, "First"), msg(2, false, "Second")],
+    }).flashList.renderScrollComponent as (props: Props) => ReactElement;
+    expect(captured.callbackDeps.get(second)).toEqual([]);
+    renderToStaticMarkup(second({}));
+    expect(captured.scrollViewProps).toMatchObject({ inverted: true, offset: 44 });
   });
 });
