@@ -46,6 +46,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
     liveStore,
     client: null,
     failoverCtrl: null,
+    netCleanup: null,
     sseAbort: null,
     connSseAbort: null,
     reportAbort: null,

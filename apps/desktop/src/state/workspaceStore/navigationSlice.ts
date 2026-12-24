@@ -208,6 +208,8 @@ export function createNavigationSlice(
 
     enablePreviewDemo: (demoMode = null) => {
       sync.stopStreams();
+      rt.netCleanup?.();
+      rt.netCleanup = null;
       rt.failoverCtrl?.stop();
       rt.failoverCtrl = null;
       rt.client = null;

@@ -21,7 +21,7 @@ import { inBackground } from "@/log";
 import { openTask, resolveThreadRoom } from "@/navigation/openTask";
 import { needsUiStore, prefsStore } from "@/services";
 import { selectActionGone } from "@/state/actions";
-import { offlineReason } from "@/state/connection";
+import { connectionDiagnosis, offlineReason } from "@/state/connection";
 import { useActions, useConnection, useNeedsUi, usePrefs } from "@/state/hooks";
 import { selectNeedsGrouping, selectSetNeedsGrouping } from "@/state/prefs";
 import { useOpenSecondState, useHasServer } from "@/state/queries";
@@ -92,6 +92,9 @@ export function NeedsYouScreen() {
   const homeName = usePrefs((s) => s.homeDeviceName) ?? "Home";
   const pull = usePullRefresh(state.refetch);
   const gone = useActions(selectActionGone);
+  const diagnosis = useConnection(connectionDiagnosis);
+  const noInternet = diagnosis === "offline_no_internet";
+  const serverAsleep = diagnosis === "server_unreachable";
   const offline = useConnection(offlineReason);
   const grouping = usePrefs(selectNeedsGrouping);
   const setGrouping = usePrefs(selectSetNeedsGrouping);
@@ -187,18 +190,20 @@ export function NeedsYouScreen() {
   );
 
   if (!state.data) {
-    if (!hasServer || offline !== null) {
+    if (noInternet || !hasServer || serverAsleep) {
       return (
         <WaitingShell top={top} onBack={navigation.goBack}>
           <ConnectionPill onRetry={hasServer ? () => inBackground(state.refetch(), "NeedsYouScreen: refetch") : undefined} />
           <View style={[styles.fill, { paddingBottom: dotsBand }]}>
             <EmptyState
-              icon="checkmark-circle-outline"
-              title={!hasServer ? "Nothing waiting yet" : `${homeName} is asleep`}
+              icon={noInternet ? "cloud-offline-outline" : "checkmark-circle-outline"}
+              title={noInternet ? "No internet connection" : !hasServer ? "Nothing waiting yet" : `${homeName} is asleep`}
               message={
-                !hasServer
-                  ? "Link a computer when you're ready so approvals and tasks needing your decision arrive here."
-                  : `Approvals and decisions from ${homeName} appear here once it wakes up.`
+                noInternet
+                  ? "Your phone appears to be offline. Approvals and decisions appear automatically once internet returns."
+                  : !hasServer
+                    ? "Link a computer when you're ready so approvals and tasks needing your decision arrive here."
+                    : `Approvals and decisions from ${homeName} appear here once it wakes up.`
               }
             />
           </View>

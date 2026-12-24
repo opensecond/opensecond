@@ -306,6 +306,7 @@ vi.mock("@/features/connection/ConnectionPill", () => ({
 
 vi.mock("@/state/connection", () => ({
   offlineReason: () => null,
+  connectionDiagnosis: () => "online",
 }));
 
 vi.mock("@/state/queries", () => ({

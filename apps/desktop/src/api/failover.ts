@@ -1,8 +1,15 @@
-import { OpenSecondApiClient } from "./client.ts";
+import { isLoopbackUrl } from "@opensecond/connect/reachability";
+import { ApiError, OpenSecondApiClient } from "./client.ts";
 import type { AuthHandler } from "./sessionKeeper.ts";
 
 export type FailoverRole = "primary" | "fallback";
-export type FailoverHealth = "healthy" | "degraded" | "offline";
+export type FailoverHealth = "healthy" | "degraded" | "offline" | "no_internet";
+
+export const NO_INTERNET_ERROR = "No internet connection";
+
+export function isTransportFailure(err: unknown): boolean {
+  return !(err instanceof ApiError) || err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504;
+}
 
 export interface FailoverEndpoint {
   baseUrl: string;
@@ -29,8 +36,13 @@ export interface FailoverOptions {
   everyMs?: number;
   failureThreshold?: number;
   initialRole?: FailoverRole;
+  isOsOnline?: () => boolean;
+  probeInternet?: () => Promise<boolean>;
   onChange?: (snapshot: FailoverSnapshot) => void;
 }
+
+const defaultIsOsOnline = (): boolean =>
+  typeof navigator === "undefined" || typeof navigator.onLine !== "boolean" ? true : navigator.onLine;
 
 /**
  * Primary/fallback server health controller.
@@ -42,6 +54,9 @@ export class FailoverController {
   private readonly fallbackClient: OpenSecondApiClient | null;
   private readonly everyMs: number;
   private readonly failureThreshold: number;
+  private readonly primaryIsLoopback: boolean;
+  private readonly isOsOnline: () => boolean;
+  private readonly probeInternet?: () => Promise<boolean>;
   private readonly onChange?: (snapshot: FailoverSnapshot) => void;
 
   private role: FailoverRole;
@@ -69,6 +84,9 @@ export class FailoverController {
       : null;
     this.everyMs = options.everyMs ?? 15_000;
     this.failureThreshold = options.failureThreshold ?? 3;
+    this.primaryIsLoopback = isLoopbackUrl(options.primary.baseUrl);
+    this.isOsOnline = options.isOsOnline ?? defaultIsOsOnline;
+    this.probeInternet = options.probeInternet;
     this.role = options.initialRole === "fallback" && this.fallbackClient ? "fallback" : "primary";
     this.onChange = options.onChange;
   }
@@ -109,11 +127,31 @@ export class FailoverController {
     }
   }
 
+  /** Updates OS online/offline status for non-loopback servers; re-probes immediately on reconnect. */
+  setOsOnline(online: boolean): void {
+    if (this.stopped || this.primaryIsLoopback) return;
+    if (!online) {
+      this.health = "no_internet";
+      this.lastError = NO_INTERNET_ERROR;
+      this.emit();
+      return;
+    }
+    if (this.health === "no_internet") {
+      this.checkOnce().catch(() => undefined);
+    }
+  }
+
   /** Probes whichever endpoint is currently serving and switches to fallback after repeated primary failures. */
   async checkOnce(): Promise<FailoverSnapshot> {
     if (this.stopped) return this.getSnapshot();
     const target = this.getActiveClient();
     this.checkedAt = Date.now();
+    if (!this.primaryIsLoopback && !this.isOsOnline()) {
+      this.health = "no_internet";
+      this.lastError = NO_INTERNET_ERROR;
+      this.emit();
+      return this.getSnapshot();
+    }
     try {
       await target.health();
       this.consecutiveFailures = 0;
@@ -124,6 +162,23 @@ export class FailoverController {
     } catch (err) {
       this.consecutiveFailures += 1;
       this.lastError = err instanceof Error ? err.message : "Health probe failed";
+      if (!this.primaryIsLoopback && isTransportFailure(err)) {
+        if (!this.isOsOnline()) {
+          this.health = "no_internet";
+          this.lastError = NO_INTERNET_ERROR;
+          this.emit();
+          return this.getSnapshot();
+        }
+        if (this.probeInternet) {
+          const hasInternet = await this.probeInternet().catch(() => false);
+          if (!hasInternet) {
+            this.health = "no_internet";
+            this.lastError = NO_INTERNET_ERROR;
+            this.emit();
+            return this.getSnapshot();
+          }
+        }
+      }
       this.health = this.consecutiveFailures >= this.failureThreshold ? "offline" : "degraded";
       if (this.role === "primary" && this.fallbackClient && this.consecutiveFailures >= this.failureThreshold) {
         try {

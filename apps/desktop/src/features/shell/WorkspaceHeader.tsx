@@ -185,13 +185,15 @@ export function WorkspaceHeader({
   const isLinuxElectron = Boolean(platform?.isElectron && platform.platform === "linux");
 
   const degradedBadge =
-    connectionMode === "offline"
-      ? { label: "Offline", tone: "danger" as const }
-      : connectionMode === "reconnecting"
-        ? { label: "Reconnecting…", tone: "warn" as const }
-        : connectionMode === "fallback"
-          ? { label: "Fallback", tone: "warn" as const }
-          : null;
+    connectionMode === "no_internet"
+      ? { label: "No internet", tone: "warn" as const }
+      : connectionMode === "offline"
+        ? { label: "Offline", tone: "danger" as const }
+        : connectionMode === "reconnecting"
+          ? { label: "Reconnecting…", tone: "warn" as const }
+          : connectionMode === "fallback"
+            ? { label: "Fallback", tone: "warn" as const }
+            : null;
 
   const deletable = isRoom && canDeleteChannel(room, { mainId: mainRoomId, agents: state?.agents });
   const channelMenuItems: MenuEntry[] = [

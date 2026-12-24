@@ -34,16 +34,23 @@ export interface HomeRow {
   space: number | null;
 }
 
-/** What Home has to show: your team, or why not (still reaching it, no computer linked, or yours out of reach). */
-export type HomeStage = "ready" | "loading" | "noServer" | "offline";
+/** What Home has to show: your team, or why not (still reaching it, no internet, no computer linked, or yours out of reach). */
+export type HomeStage = "ready" | "loading" | "noInternet" | "noServer" | "offline";
 
 /**
- * Which of them it is. With no server the state is never asked for, so waiting on it would never end; what was read
- * before stays on screen while your computer sleeps.
+ * Which of them it is. With no internet the phone says so instead of blaming your computer. With no server the state is
+ * never asked for, so waiting on it would never end; what was read before stays on screen while your computer sleeps.
  */
-export function homeStage(s: { hasState: boolean; starting: boolean; hasServer: boolean; offline: boolean }): HomeStage {
+export function homeStage(s: {
+  hasState: boolean;
+  starting: boolean;
+  hasServer: boolean;
+  offline: boolean;
+  noInternet?: boolean;
+}): HomeStage {
   if (s.hasState) return "ready";
   if (s.starting) return "loading";
+  if (s.noInternet) return "noInternet";
   if (!s.hasServer) return "noServer";
   return s.offline ? "offline" : "loading";
 }

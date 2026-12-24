@@ -25,6 +25,11 @@ function sameSnapshot(a: NetworkSnapshot, b: NetworkSnapshot): boolean {
   return a.connected === b.connected && a.internetReachable === b.internetReachable && a.kind === b.kind;
 }
 
+/** Returns true when an OS network snapshot reports an active link without explicit offline reachability. */
+export function isNetworkSnapshotOnline(snapshot: NetworkSnapshot): boolean {
+  return snapshot.connected && snapshot.internetReachable !== false;
+}
+
 /**
  * Tracks OS network transitions (Wi-Fi <-> cellular, offline <-> online) and triggers transport
  * reset and sync catch-up exactly when meaningful state changes occur.
@@ -42,8 +47,10 @@ export function createNetworkMonitor(options: NetworkMonitorOptions) {
     if (!prev || prev.kind !== next.kind) {
       options.onLinkKindChanged?.(next.kind, prev?.kind ?? null);
     }
-    if (!prev || prev.connected !== next.connected) {
-      options.onConnectivityChanged?.(next.connected, prev?.connected ?? null);
+    const prevOnline = prev ? isNetworkSnapshotOnline(prev) : null;
+    const nextOnline = isNetworkSnapshotOnline(next);
+    if (prevOnline === null || prevOnline !== nextOnline) {
+      options.onConnectivityChanged?.(nextOnline, prevOnline);
     }
     // Notify networkChanged on real transitions after initial state (or when coming online).
     if (
@@ -80,7 +87,7 @@ export function createNetworkMonitor(options: NetworkMonitorOptions) {
     stop,
     getSnapshot: () => current,
     isCellular: () => current?.kind === "cellular",
-    isOnline: () => current === null || (current.connected && current.internetReachable !== false),
+    isOnline: () => current === null || isNetworkSnapshotOnline(current),
   };
 }
 

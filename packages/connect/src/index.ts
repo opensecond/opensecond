@@ -7,6 +7,7 @@ export * from "./http1";
 export * from "./machineId";
 export * from "./pairingLink";
 export * from "./probe";
+export * from "./reachability";
 export * from "./relay/protocol";
 export * from "./relay/transport";
 export * from "./relay/webtransport";

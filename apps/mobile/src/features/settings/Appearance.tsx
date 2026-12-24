@@ -12,7 +12,7 @@ import { inBackground } from "@/log";
 import { openChat } from "@/navigation/openChat";
 import type { RootStackParamList } from "@/navigation/types";
 import { prefsStore, themeStore } from "@/services";
-import { offlineReason } from "@/state/connection";
+import { connectionDiagnosis, offlineReason } from "@/state/connection";
 import { useConnection, usePrefs, useThemeStore } from "@/state/hooks";
 import type { AgentsPlace } from "@/state/prefs";
 import { useOpenSecondState } from "@/state/queries";
@@ -481,6 +481,7 @@ export function SessionsLook() {
 // A hex of your own, previewed by the server as you type (its contrast, and what it had to change), saved on Apply.
 function CustomAccent({ page }: { page: ThemePage }) {
   const { colors, radius, spacing, scheme } = useTheme();
+  const noInternet = useConnection((s) => connectionDiagnosis(s) === "offline_no_internet");
   const offline = useConnection(offlineReason);
   const [applying, setApplying] = useState(false);
   const saved = page.choice.accent;
@@ -512,13 +513,15 @@ function CustomAccent({ page }: { page: ThemePage }) {
     if (saved !== null) inBackground(themeStore.getState().choose({ accent: null }), "Appearance: choose");
   };
 
-  const note = offline
-    ? "A custom colour needs OpenSecond's server, which can't be reached now."
-    : typed !== "" && hex === null
-      ? "A hex colour like #3366FF or #36F."
-      : preview.error
-        ? `No preview: ${preview.error.message}`
-        : null;
+  const note = noInternet
+    ? "A custom colour needs an internet connection."
+    : offline
+      ? "A custom colour needs OpenSecond's server, which can't be reached now."
+      : typed !== "" && hex === null
+        ? "A hex colour like #3366FF or #36F."
+        : preview.error
+          ? `No preview: ${preview.error.message}`
+          : null;
   return (
     <View style={{ gap: spacing.sm, padding: spacing.md }}>
       <ControlLabel icon="eyedrop-outline" label="Custom colour" />

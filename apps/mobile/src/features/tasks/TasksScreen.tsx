@@ -8,7 +8,7 @@ import type { RootScreenProps } from "@/navigation/types";
 import { syncQueueStore } from "@/services";
 import { selectActionGone } from "@/state/actions";
 import { useActions, useConnection, useLite, usePrefs, useSession, useSyncQueue } from "@/state/hooks";
-import { offlineReason } from "@/state/connection";
+import { connectionDiagnosis } from "@/state/connection";
 import { useOpenSecondState, useTasks } from "@/state/queries";
 import type { QueuedCaptureItem } from "@/state/syncQueue";
 import { useTheme } from "@/theme";
@@ -27,13 +27,15 @@ export function TasksScreen({ navigation }: RootScreenProps<"TaskList">) {
   const { colors, spacing } = useTheme();
   const state = useOpenSecondState();
   const pull = usePullRefresh(state.refetch);
-  const offline = useConnection(offlineReason);
+  const diagnosis = useConnection(connectionDiagnosis);
+  const noInternet = diagnosis === "offline_no_internet";
+  const serverAsleep = diagnosis === "server_unreachable";
   const hasServer = useSession((s) => s.serverUrl !== null);
   const mobileFirstLite = useLite((s) => s.mobileFirstMode);
   const homeName = usePrefs((s) => s.homeDeviceName) ?? "Home";
   const queueItems = useSyncQueue((s) => s.items);
   const queuedTasks = useMemo(() => queueItems.filter((item) => item.kind === "task"), [queueItems]);
-  const queueMode = !hasServer || offline !== null;
+  const queueMode = !hasServer || noInternet || serverAsleep;
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const search = useDebounced(query.trim(), 300);
@@ -60,7 +62,7 @@ export function TasksScreen({ navigation }: RootScreenProps<"TaskList">) {
   }, [navigation, colors.text, spacing.lg]);
 
   if (!state.data) {
-    if (mobileFirstLite || !hasServer || offline !== null) {
+    if (noInternet || mobileFirstLite || !hasServer || serverAsleep) {
       return (
         <Screen scroll {...pull}>
           <ConnectionPill onRetry={hasServer ? () => inBackground(state.refetch(), "TasksScreen: refetch") : undefined} />
@@ -68,15 +70,17 @@ export function TasksScreen({ navigation }: RootScreenProps<"TaskList">) {
           {queuedTasks.length > 0 ? <QueuedTasksSection items={queuedTasks} hasServer={hasServer} homeName={homeName} /> : null}
           {queuedTasks.length === 0 ? (
             <EmptyState
-              icon="checkbox-outline"
-              title={!hasServer ? "Capture tasks on your phone" : `${homeName} is asleep`}
+              icon={noInternet ? "cloud-offline-outline" : "checkbox-outline"}
+              title={noInternet ? "No internet connection" : !hasServer ? "Capture tasks on your phone" : `${homeName} is asleep`}
               message={
-                !hasServer
-                  ? "Add tasks anytime. They stay saved on this phone and sync automatically once you link a computer."
-                  : `Add tasks while ${homeName} sleeps. They sync automatically the moment ${homeName} wakes up.`
+                noInternet
+                  ? "Your phone appears to be offline. Tasks you add stay saved here and sync automatically once internet returns."
+                  : !hasServer
+                    ? "Add tasks anytime. They stay saved on this phone and sync automatically once you link a computer."
+                    : `Add tasks while ${homeName} sleeps. They sync automatically the moment ${homeName} wakes up.`
               }
               action={
-                !hasServer ? (
+                !hasServer && !noInternet ? (
                   <View style={{ gap: spacing.sm, width: "100%" }}>
                     <Button
                       label="Link a computer"
@@ -100,8 +104,11 @@ export function TasksScreen({ navigation }: RootScreenProps<"TaskList">) {
     }
     return (
       <Screen>
-        {state.isError && offline ? (
-          <ErrorState message={offline} onRetry={() => inBackground(state.refetch(), "TasksScreen: refetch")} />
+        {state.isError && (noInternet || serverAsleep) ? (
+          <ErrorState
+            message={noInternet ? "No internet connection" : `Can't reach ${homeName}`}
+            onRetry={() => inBackground(state.refetch(), "TasksScreen: refetch")}
+          />
         ) : (
           <Loading label="Reaching OpenSecond" />
         )}

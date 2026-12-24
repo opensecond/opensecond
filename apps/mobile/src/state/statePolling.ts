@@ -27,7 +27,9 @@ export function effectiveStatePollMs(now: {
   following: boolean;
   homeFollowing?: boolean;
   answeredAgo?: number;
+  osOffline?: boolean;
 }): number | false {
+  if (now.osOffline === true) return false;
   if (!now.failing && now.homeFollowing === true) return false;
   return statePollMs(now);
 }

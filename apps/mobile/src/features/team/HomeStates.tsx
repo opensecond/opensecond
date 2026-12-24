@@ -31,6 +31,17 @@ export function HomeStandIn({ stage, homeName, top, bottom, onRetry, onLite, onL
     >
       {stage === "loading" ? (
         <Loading label="Reaching OpenSecond" />
+      ) : stage === "noInternet" ? (
+        <EmptyState
+          icon="cloud-offline-outline"
+          title="No internet connection"
+          message="Your phone appears to be offline. Your team appears here automatically once internet returns."
+          action={
+            <View style={[styles.actions, { gap: spacing.sm }]}>
+              <Button label="Try again" icon="refresh-outline" onPress={onRetry} block />
+            </View>
+          }
+        />
       ) : stage === "noServer" ? (
         <EmptyState
           icon="people-outline"

@@ -47,11 +47,12 @@ import {
   liteStore,
   liveStore,
   prefsStore,
+  probeInternetConnectivity,
   roomSyncStore,
   syncEngine,
   talkStore,
 } from "@/services";
-import { offlineReason } from "@/state/connection";
+import { connectionDiagnosis, offlineReason } from "@/state/connection";
 import { selectDraftAttachments, selectDraftQuotes, selectDraftText } from "@/state/drafts";
 import {
   useActiveAgentIds,
@@ -168,13 +169,16 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
 
   const state = useOpenSecondState(room);
   useRoomLive(room);
+  const diagnosis = useConnection(connectionDiagnosis);
+  const noInternet = diagnosis === "offline_no_internet";
+  const serverAsleep = diagnosis === "server_unreachable";
   const offline = useConnection(offlineReason);
   const onFallback = useFallback((s) => s.using === "fallback");
   const hasServer = useSession((s) => s.serverUrl !== null);
   const mobileFirstLite = useLite((s) => s.mobileFirstMode);
   const liteSending = useLite((s) => s.sending);
   const homeName = usePrefs((s) => s.homeDeviceName) ?? "Home";
-  const emberLiteActive = mobileFirstLite || !hasServer || (offline !== null && !onFallback);
+  const emberLiteActive = !noInternet && (mobileFirstLite || !hasServer || (serverAsleep && !onFallback));
   const data = state.data;
   // Just switched, the state on hand is the last room's until the next answer.
   const here = data !== undefined && (data.room === null || data.room === undefined || data.room === room);
@@ -304,8 +308,8 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const contextPercent =
     (data?.showContextIndicator ?? true) && hasDisplayableContext(roomContext) ? clampContextPercent(roomContext.percent) : null;
   const status = useMemo(
-    () => opensecondStatus(data, working, offline !== null, activeRuntime, undefined, { active: emberLiteActive }),
-    [data, working, offline, activeRuntime, emberLiteActive],
+    () => opensecondStatus(data, working, offline !== null, activeRuntime, undefined, { active: emberLiteActive, noInternet }),
+    [data, working, offline, activeRuntime, emberLiteActive, noInternet],
   );
   const openSettings = useCallback(() => setSettingsOpen(true), []);
   const openThreads = useCallback(
@@ -872,7 +876,15 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   // newest one then lands above it instead of moving up once the box is measured.
   const waiting =
     !emberLiteActive && data === undefined && chat === undefined ? (
-      state.isError && offline ? (
+      noInternet ? (
+        <ErrorState
+          message="No internet connection"
+          onRetry={() => {
+            inBackground(probeInternetConnectivity(true), "ChatScreen: probe internet");
+            inBackground(state.refetch(), "ChatScreen: refetch");
+          }}
+        />
+      ) : state.isError && offline ? (
         <ErrorState message={offline} onRetry={() => inBackground(state.refetch(), "ChatScreen: refetch")} />
       ) : (
         <Loading label="Reaching OpenSecond" />

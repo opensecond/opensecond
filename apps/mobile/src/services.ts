@@ -9,6 +9,7 @@ import { AppState, Platform } from "react-native";
 import { getAccountBearerToken, getDirectoryBearerToken } from "@/account/accountStatus";
 import { createLiteTokenForwarder } from "@/account/liteToken";
 import {
+  ApiError,
   AuthSession,
   createApi,
   createHealthCheck,
@@ -38,16 +39,17 @@ import { createMirrorDb, deriveServerId } from "@/mirror";
 import { createExpoSqliteAdapter } from "@/mirror/expoSqliteAdapter";
 import { expoPush } from "@/push/native";
 import { createPushStore } from "@/push/registration";
+import { buildReachabilityProbeTargets, createInternetProbeController, isLoopbackUrl, isRelayRoute } from "@opensecond/connect";
 import { createDeviceKeyStore } from "@/connect/deviceKey";
 import { initExpoNativeCrypto } from "@/connect/expoNativeCrypto";
 import { createExpoNetworkMonitorSource } from "@/connect/expoNetworkMonitor";
 import { createMobileTransport } from "@/connect/mobileTransport";
-import { createNetworkMonitor } from "@/connect/networkMonitor";
+import { createNetworkMonitor, isNetworkSnapshotOnline } from "@/connect/networkMonitor";
 import { createRelayStore } from "@/connect/relayStore";
 import { createServerImageLoader } from "@/features/files/serverImageLoader";
 import { createActionsStore } from "@/state/actions";
 import { createChatStore } from "@/state/chat";
-import { createConnectionStore, offlineReason } from "@/state/connection";
+import { connectionDiagnosis, createConnectionStore, isNoInternet } from "@/state/connection";
 import { createSqliteDraftStore } from "@/state/drafts";
 import { createFallbackStore } from "@/state/fallback";
 import { createLiteStore } from "@/state/lite";
@@ -217,23 +219,71 @@ export const syncEngine = createSyncEngine({
   },
   imageLoader: serverImageLoader,
   legacySnapshot: legacySnapshotStorage,
-  canNetwork: () => sessionStore.getState().status === "signedIn" && offlineReason(connectionStore.getState()) === null,
+  isDeviceOffline: () => isNoInternet(connectionStore.getState()),
+  canNetwork: () => sessionStore.getState().status === "signedIn" && !isNoInternet(connectionStore.getState()),
+  onNetworkFailure: (err) => {
+    connectionStore.getState().noteFailure(err instanceof ApiError && !err.unreachable ? err.message : "Can't reach OpenSecond");
+  },
   isForeground: () => AppState.currentState === "active",
   isRoomLiveFollowing: (roomId) => liveStore.getState().following[roomId] === true,
   randomBytes: (size) => Crypto.getRandomBytes(size),
 });
+
+const extraLiteUrl =
+  typeof Constants.expoConfig?.extra?.opensecondLiteUrl === "string" ? Constants.expoConfig.extra.opensecondLiteUrl : undefined;
+const configuredLiteUrl = resolveLiteUrl({
+  publicUrl: process.env.EXPO_PUBLIC_OPENSECOND_LITE_URL,
+  liteUrl: process.env.OPENSECOND_LITE_URL,
+  extraUrl: extraLiteUrl,
+});
+
+const internetProbeController = createInternetProbeController({
+  getTargets: () =>
+    buildReachabilityProbeTargets({
+      relayUrls: relayStore
+        .getState()
+        .routes.filter(isRelayRoute)
+        .map((r) => r.url),
+      directoryUrl: accountConfig?.directoryUrl,
+      liteUrl: configuredLiteUrl,
+    }),
+  fetchImpl: (url, init) => nativeFetch(url, init ?? {}),
+  onStart: () => connectionStore.getState().setProbingInternet(true),
+  onResult: (reachable) => connectionStore.getState().setInternetProbe(reachable ? "online" : "offline"),
+});
+
+/** Probes relay/cloud endpoints to confirm whether the device has internet access. */
+export function probeInternetConnectivity(force = false): Promise<boolean> {
+  if (!connectionStore.getState().osOnline && !force) return Promise.resolve(false);
+  return internetProbeController.probe({ force });
+}
 
 export const networkMonitor = createNetworkMonitor({
   source: createExpoNetworkMonitorSource(),
   onLinkKindChanged: (kind) => {
     mobileTransport.setNetworkKind(kind);
   },
-  onNetworkChanged: (next) => {
-    if (next.connected) {
+  onConnectivityChanged: (online) => {
+    internetProbeController.reset();
+    connectionStore.getState().setOsOnline(online);
+  },
+  onNetworkChanged: (next, prev) => {
+    const nextOnline = isNetworkSnapshotOnline(next);
+    const prevOnline = prev ? isNetworkSnapshotOnline(prev) : true;
+    internetProbeController.reset();
+    connectionStore.getState().setOsOnline(nextOnline);
+    if (nextOnline) {
       inBackground(mobileTransport.networkChanged(next.kind), "services: network transport reset");
+      roomSyncStore.getState().bumpReconnectAll();
       syncEngine.onNetworkChanged();
+      if (!prevOnline && sessionStore.getState().status === "signedIn") {
+        inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allStates }), "services: refetch after network restored");
+        sendWaitingNotes();
+        flushWaitingCaptures();
+      }
     } else {
       syncEngine.stopHomeStream();
+      syncEngine.onConnectivityChanged();
     }
   },
 });
@@ -331,6 +381,7 @@ function serverChanged(): void {
 export const fallbackStore = createFallbackStore({
   session: sessionStore,
   health: createHealthCheck(nativeFetch),
+  canCheck: () => !isNoInternet(connectionStore.getState()),
   onSwitch: () => {
     serverChanged();
     liveActivities.reset();
@@ -399,6 +450,7 @@ export const healthStore = createHealthStore({
 export const talkStore = createTalkStore({
   api,
   chat: (room) => chatStore.getState().chats[room] ?? [],
+  isDeviceOffline: () => isNoInternet(connectionStore.getState()),
   onSent: (room) => {
     // When the room's live stream is connected, SSE delivers the committed message without an extra /api/state refetch.
     if (!liveStore.getState().following[room]) {
@@ -414,13 +466,6 @@ export const actionsStore = createActionsStore(api, {
 // The diary and the quick note: kept on this phone with what the server hasn't taken yet (src/features/diary/store.ts).
 export const diaryStore = createDiaryStore({ notes: api.notes, storage: AsyncStorage, newId: Crypto.randomUUID });
 
-const extraLiteUrl =
-  typeof Constants.expoConfig?.extra?.opensecondLiteUrl === "string" ? Constants.expoConfig.extra.opensecondLiteUrl : undefined;
-const configuredLiteUrl = resolveLiteUrl({
-  publicUrl: process.env.EXPO_PUBLIC_OPENSECOND_LITE_URL,
-  liteUrl: process.env.OPENSECOND_LITE_URL,
-  extraUrl: extraLiteUrl,
-});
 const liteClient = createLiteClient({
   url: configuredLiteUrl,
   fetch: nativeFetch,
@@ -432,7 +477,7 @@ export const liteStore = createLiteStore({
   newId: Crypto.randomUUID,
 });
 
-const canFlushQueue = () => sessionStore.getState().status === "signedIn" && offlineReason(connectionStore.getState()) === null;
+const canFlushQueue = () => sessionStore.getState().status === "signedIn" && connectionDiagnosis(connectionStore.getState()) === "online";
 export const syncQueueStore = createSyncQueueStore({
   storage: AsyncStorage,
   newId: Crypto.randomUUID,
@@ -461,12 +506,24 @@ const flushWaitingCaptures = () => {
 diaryStore.persist.onFinishHydration(sendWaitingNotes);
 syncQueueStore.persist.onFinishHydration(flushWaitingCaptures);
 connectionStore.subscribe((now, before) => {
-  if (before.failingSince !== null && now.failingSince === null && sessionStore.getState().status === "signedIn") {
+  if (now.lastFailure !== before.lastFailure && now.failingSince !== null && now.osOnline && !now.serverIsLoopback) {
+    inBackground(probeInternetConnectivity(), "services: internet probe");
+  }
+  const nowDiagnosis = connectionDiagnosis(now);
+  const beforeDiagnosis = connectionDiagnosis(before);
+  if (nowDiagnosis !== beforeDiagnosis) {
+    syncEngine.onConnectivityChanged();
+  }
+  const recoveredOnline =
+    (beforeDiagnosis !== "online" && nowDiagnosis === "online") || (before.failingSince !== null && now.failingSince === null);
+  if (recoveredOnline && sessionStore.getState().status === "signedIn") {
     sendWaitingNotes();
     flushWaitingCaptures();
+    syncEngine.onNetworkChanged();
   }
 });
 sessionStore.subscribe((now, before) => {
+  connectionStore.getState().setServerIsLoopback(isLoopbackUrl(now.serverUrl));
   if (before.status !== "signedIn" && now.status === "signedIn") {
     liteStore.getState().exitLiteMode();
     if (before.pin?.name) {

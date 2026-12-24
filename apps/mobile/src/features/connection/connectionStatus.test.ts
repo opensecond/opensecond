@@ -41,9 +41,48 @@ describe("resolveConnectionStatus", () => {
     });
   });
 
-  it("shows calm Home-asleep Ember Lite status with always-on Devices tip when primary computer is offline", () => {
+  it("shows no-internet pill without asleep or Ember Lite wording even when unpaired or on fallback", () => {
     const status = resolveConnectionStatus(
       baseInput({
+        diagnosis: "offline_no_internet",
+        offline: "No internet connection",
+        homeName: "Studio Mac",
+        queuedCount: 2,
+      }),
+    );
+    expect(status?.kind).toBe("noInternet");
+    expect(status?.tone).toBe("warning");
+    expect(status?.pillText).toBe("No internet connection · 2 queued");
+    expect(status?.pillText).not.toContain("asleep");
+    expect(status?.pillText).not.toContain("Ember Lite");
+    expect(status?.title).toBe("No internet connection");
+    expect(status?.detail).not.toContain("Ember Lite");
+    expect(status?.actions).toEqual({ showRetry: true });
+    expect(isUnreachable(status)).toBe(true);
+
+    const unpairedOffline = resolveConnectionStatus(
+      baseInput({
+        hasServer: false,
+        mobileFirstLite: true,
+        diagnosis: "offline_no_internet",
+      }),
+    );
+    expect(unpairedOffline?.kind).toBe("noInternet");
+    expect(unpairedOffline?.pillText).toBe("No internet connection");
+
+    const fallbackOffline = resolveConnectionStatus(
+      baseInput({
+        onFallback: true,
+        diagnosis: "offline_no_internet",
+      }),
+    );
+    expect(fallbackOffline?.kind).toBe("noInternet");
+  });
+
+  it("shows calm Home-asleep Ember Lite status only when server is unreachable with internet", () => {
+    const status = resolveConnectionStatus(
+      baseInput({
+        diagnosis: "server_unreachable",
         offline: "Reaching Ember…",
         homeName: "Studio Mac",
         queuedCount: 2,

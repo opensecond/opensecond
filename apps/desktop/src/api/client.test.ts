@@ -315,6 +315,81 @@ describe("FailoverController", () => {
     fallbackUp = false;
     ctrl.stop();
   });
+
+  it("separates no_internet from primary server failure and skips fallback without internet", async () => {
+    let osOnline = false;
+    let internetReachable = false;
+    let primaryUp = false;
+    let fallbackChecks = 0;
+
+    const ctrl = new FailoverController({
+      primary: { baseUrl: "https://home.example.com" },
+      fallback: { baseUrl: "https://backup.example.com" },
+      failureThreshold: 1,
+      isOsOnline: () => osOnline,
+      probeInternet: () => Promise.resolve(internetReachable),
+      fetchImpl: (input) => {
+        const url = urlString(input);
+        if (url.startsWith("https://home.example.com")) {
+          return primaryUp ? Promise.resolve(jsonResponse(200, { ok: true })) : Promise.reject(new TypeError("Failed to fetch"));
+        }
+        fallbackChecks += 1;
+        return Promise.resolve(jsonResponse(200, { ok: true }));
+      },
+    });
+
+    // 1. OS offline -> no_internet, never falls over.
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().health).toBe("no_internet");
+    expect(ctrl.getSnapshot().role).toBe("primary");
+    expect(fallbackChecks).toBe(0);
+
+    // 2. OS connected, both Home and internet probe fail -> no_internet, never falls over.
+    osOnline = true;
+    internetReachable = false;
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().health).toBe("no_internet");
+    expect(ctrl.getSnapshot().role).toBe("primary");
+    expect(fallbackChecks).toBe(0);
+
+    // 3. OS connected, internet probe succeeds while Home fails -> switches to fallback.
+    internetReachable = true;
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().role).toBe("fallback");
+    expect(ctrl.getSnapshot().health).toBe("healthy");
+    expect(fallbackChecks).toBe(1);
+
+    // 4. Reconnect via setOsOnline(true) restores healthy state once primary answers.
+    const recoverCtrl = new FailoverController({
+      primary: { baseUrl: "https://home.example.com" },
+      isOsOnline: () => osOnline,
+      probeInternet: () => Promise.resolve(internetReachable),
+      fetchImpl: () => (primaryUp ? Promise.resolve(jsonResponse(200, { ok: true })) : Promise.reject(new TypeError("offline"))),
+    });
+    osOnline = false;
+    recoverCtrl.setOsOnline(false);
+    expect(recoverCtrl.getSnapshot().health).toBe("no_internet");
+    osOnline = true;
+    primaryUp = true;
+    recoverCtrl.setOsOnline(true);
+    await vi.waitFor(() => {
+      expect(recoverCtrl.getSnapshot().health).toBe("healthy");
+    });
+
+    // Loopback servers ignore OS offline state.
+    const localCtrl = new FailoverController({
+      primary: { baseUrl: "http://127.0.0.1:18990" },
+      isOsOnline: () => false,
+      probeInternet: () => Promise.resolve(false),
+      fetchImpl: () => Promise.resolve(jsonResponse(200, { ok: true })),
+    });
+    await localCtrl.checkOnce();
+    expect(localCtrl.getSnapshot().health).toBe("healthy");
+
+    ctrl.stop();
+    recoverCtrl.stop();
+    localCtrl.stop();
+  });
 });
 
 describe("OpenSecondApiClient per-room notifications & SSE live sync", () => {

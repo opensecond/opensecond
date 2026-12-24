@@ -35,6 +35,8 @@ export interface FallbackDeps {
   health: HealthCheck;
   /** Called after the server in use changed: what was fetched from the other one is dropped there. */
   onSwitch?: (using: Slot) => void;
+  /** Optional guard skipping background health checks when the device has no internet. */
+  canCheck?: () => boolean;
   sleep?: (ms: number) => Promise<void>;
   timers?: { setInterval: typeof setInterval; clearInterval: typeof clearInterval };
 }
@@ -51,7 +53,7 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
  * requests go to the fallback server, with its own session. The app never goes back by itself: Try again checks the
  * server and goes back only if it answers. A launch always starts on the server.
  */
-export function createFallbackStore({ session, health, onSwitch, sleep = wait, timers = globalThis }: FallbackDeps) {
+export function createFallbackStore({ session, health, onSwitch, canCheck = () => true, sleep = wait, timers = globalThis }: FallbackDeps) {
   let timer: ReturnType<typeof setInterval> | null = null;
   // One check at a time: a slow one (a server that doesn't answer takes the whole timeout) isn't overtaken.
   let busy = false;
@@ -86,21 +88,23 @@ export function createFallbackStore({ session, health, onSwitch, sleep = wait, t
 
     launch: () =>
       exclusive(async (url) => {
+        if (!canCheck()) return;
         for (let attempt = 0; attempt <= launchRetries; attempt++) {
           if (await health(url)) {
             set({ failures: 0 });
             return;
           }
-          if (!stillOn(url)) return;
+          if (!stillOn(url) || !canCheck()) return;
           if (attempt < launchRetries) await sleep(launchRetryMs);
         }
-        if (stillOn(url)) switchTo("fallback");
+        if (stillOn(url) && canCheck()) switchTo("fallback");
       }),
 
     check: () =>
       exclusive(async (url) => {
+        if (!canCheck()) return;
         const answered = await health(url);
-        if (!stillOn(url)) return;
+        if (!stillOn(url) || !canCheck()) return;
         if (answered) {
           if (get().failures !== 0) set({ failures: 0 });
           return;

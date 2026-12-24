@@ -367,7 +367,11 @@ export function MessageList({
         <EmptyState
           icon={<EmberMark variant="compact" size={28} state="idle" />}
           title={roomName}
-          description={`Start a conversation below, drop files to attach, or press ${isMac ? "⌘K" : "Ctrl+K"} to search.`}
+          description={
+            connectionMode === "no_internet"
+              ? "No internet connection. Check your connection and try again."
+              : `Start a conversation below, drop files to attach, or press ${isMac ? "⌘K" : "Ctrl+K"} to search.`
+          }
           action={
             connectionMode === "offline" ? (
               <Button variant="secondary" size="sm" onClick={onConnectHut}>

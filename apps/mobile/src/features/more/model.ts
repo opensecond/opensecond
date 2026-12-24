@@ -5,16 +5,18 @@ export function spacesLine(names: readonly string[]): string | null {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-/** How the home computer stands, from what the phone knows: polls failing, a first answer still awaited, or online. */
-export type HomeState = "online" | "offline" | "connecting";
+/** How the home computer stands, from what the phone knows: no internet, polls failing, a first answer still awaited, or online. */
+export type HomeState = "online" | "offline" | "connecting" | "noInternet";
 
-export function homeState(offline: boolean, answered: boolean): HomeState {
+export function homeState(offline: boolean, answered: boolean, noInternet = false): HomeState {
+  if (noInternet) return "noInternet";
   if (offline) return "offline";
   return answered ? "online" : "connecting";
 }
 
 /** The floating capsule's words: the home computer's name (or "Your computer") and how it stands. */
 export function homeLabel(name: string | null, state: HomeState): string {
+  if (state === "noInternet") return "No internet";
   return `${name?.trim() || "Your computer"} · ${state}`;
 }
 

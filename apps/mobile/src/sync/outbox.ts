@@ -71,6 +71,8 @@ export interface OutboxProcessorOptions {
     roomId: number,
   ) => Promise<{ groupBrief: string | null; groupBriefVersion: number; updatedBy: string | null } | null>;
   canSend?: () => boolean;
+  isDeviceOffline?: () => boolean;
+  onNetworkFailure?: (error: unknown) => void;
   onConflict?: (conflict: GroupBriefConflict) => void;
   onReconciled?: (serverId: string, roomId: number, clientId: string, serverMessage: MirrorChatMsg) => void;
   onSendEnqueued?: (serverId: string, roomId: number, clientId: string) => void;
@@ -94,6 +96,8 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
     execute,
     refreshRoomOnConflict,
     canSend = () => true,
+    isDeviceOffline = () => false,
+    onNetworkFailure,
     onConflict,
     onReconciled,
     onSendEnqueued,
@@ -210,7 +214,7 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
       resetDone.add(serverId);
     }
 
-    while (!stopped && canSend()) {
+    while (!stopped && canSend() && !isDeviceOffline()) {
       const nowMs = now();
       const nowIso = new Date(nowMs).toISOString();
       const item = mirror.getNextReadyOutbox(serverId, nowIso);
@@ -284,6 +288,26 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
           continue;
         }
 
+        const unreachable = !(error instanceof ApiError) || error.unreachable;
+        if (unreachable) {
+          onNetworkFailure?.(error);
+        }
+
+        if (isRetryableError(error) && (isDeviceOffline() || !canSend())) {
+          // Pause without burning retry attempts while the device has no internet.
+          mirror.enqueueOutbox(serverId, {
+            clientId: item.clientId,
+            kind: item.kind,
+            roomId: item.roomId,
+            targetId: item.targetId,
+            payload: item.payloadJson,
+            createdAt: item.createdAt,
+            nextRetryAt: null,
+          });
+          onChanged?.(serverId);
+          return;
+        }
+
         const nextAttempts = item.attempts + 1;
         const message = error instanceof Error ? error.message : "Request failed";
         if (isRetryableError(error) && nextAttempts < maxAttempts) {
@@ -310,8 +334,25 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
     }
   }
 
-  function drain(serverId: string): Promise<void> {
-    if (stopped || !canSend()) return Promise.resolve();
+  function drain(serverId: string, opts?: { resetBackoff?: boolean }): Promise<void> {
+    if (stopped || !canSend() || isDeviceOffline()) return Promise.resolve();
+    if (opts?.resetBackoff) {
+      clearRetryTimer(serverId);
+      for (const item of mirror.listOutbox(serverId, ["pending"])) {
+        if (item.nextRetryAt !== null) {
+          mirror.enqueueOutbox(serverId, {
+            clientId: item.clientId,
+            kind: item.kind,
+            roomId: item.roomId,
+            targetId: item.targetId,
+            payload: item.payloadJson,
+            createdAt: item.createdAt,
+            nextRetryAt: null,
+          });
+        }
+      }
+      onChanged?.(serverId);
+    }
     const existing = draining.get(serverId);
     if (existing) return existing;
     const task = runDrain(serverId).finally(() => {

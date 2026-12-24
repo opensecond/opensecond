@@ -47,4 +47,11 @@ describe("opensecondStatus", () => {
       tone: "secondary",
     });
   });
+
+  it("shows No internet instead of Ember Lite when the device has no internet", () => {
+    expect(opensecondStatus(undefined, false, true, null, Date.now(), { active: true, noInternet: true })).toEqual({
+      text: "No internet",
+      tone: "warning",
+    });
+  });
 });

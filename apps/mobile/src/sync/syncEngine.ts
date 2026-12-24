@@ -93,6 +93,8 @@ export interface SyncEngineDeps {
   imageLoader?: PrefetchImageLoader;
   legacySnapshot?: LegacySnapshotAdapter;
   canNetwork?: () => boolean;
+  isDeviceOffline?: () => boolean;
+  onNetworkFailure?: (error: unknown) => void;
   isForeground?: () => boolean;
   isRoomLiveFollowing?: (roomId: number) => boolean;
   gapGraceMs?: number;
@@ -194,6 +196,8 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     imageLoader,
     legacySnapshot,
     canNetwork = () => true,
+    isDeviceOffline = () => false,
+    onNetworkFailure,
     isForeground = () => true,
     isRoomLiveFollowing = () => false,
     gapGraceMs = DEFAULT_GAP_GRACE_MS,
@@ -282,11 +286,19 @@ export function createSyncEngine(deps: SyncEngineDeps) {
         }
       }
 
+      const deviceOffline = isDeviceOffline();
       let failed = false;
       let note: string | null = null;
       if (outboxItem?.status === "failed") {
         failed = true;
-        note = outboxItem.lastError ? `Not sent: ${outboxItem.lastError}` : "Not sent · tap to send again";
+        note = deviceOffline
+          ? "Waiting for internet…"
+          : outboxItem.lastError
+            ? `Not sent: ${outboxItem.lastError}`
+            : "Not sent · tap to send again";
+      } else if (deviceOffline && outboxItem?.status === "pending") {
+        failed = false;
+        note = "Waiting for internet…";
       } else if (outboxItem?.status === "pending" && outboxItem.attempts > 0) {
         failed = false;
         note = outboxItem.lastError ? `Retrying… (${outboxItem.lastError})` : "Retrying…";
@@ -537,6 +549,8 @@ export function createSyncEngine(deps: SyncEngineDeps) {
   const outbox = createOutboxProcessor({
     mirror,
     canSend: canNetwork,
+    isDeviceOffline,
+    onNetworkFailure,
     baseBackoffMs: outboxBaseBackoffMs,
     maxBackoffMs: outboxMaxBackoffMs,
     now,
@@ -1086,9 +1100,18 @@ export function createSyncEngine(deps: SyncEngineDeps) {
 
   function onNetworkChanged(): void {
     if (!activeServerId || !foreground) return;
+    refreshPendingFromMirror(activeServerId);
     startHomeStream(activeServerId);
-    outbox.drain(activeServerId).catch(() => undefined);
+    outbox.drain(activeServerId, { resetBackoff: true }).catch(() => undefined);
     syncNow(activeServerId, { activeRoomId, triggerPrefetch: false }).catch(() => undefined);
+  }
+
+  function onConnectivityChanged(): void {
+    if (!activeServerId) return;
+    refreshPendingFromMirror(activeServerId);
+    if (!isDeviceOffline() && foreground && canNetwork()) {
+      outbox.drain(activeServerId, { resetBackoff: true }).catch(() => undefined);
+    }
   }
 
   function handleSseEntityEvent(serverId: string, event: SyncSseEvent): void {
@@ -1225,6 +1248,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     stopHomeStream,
     setForeground,
     onNetworkChanged,
+    onConnectivityChanged,
     handleSseEntityEvent,
     migrateLegacySnapshotIfPresent,
     wipeServer,
