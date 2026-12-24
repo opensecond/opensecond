@@ -170,6 +170,38 @@ describe("probeInternetReachability", () => {
     expect(res).toEqual({ reachable: false, respondedUrl: null, status: null });
   });
 
+  it("uses CORS-safelisted simple requests without custom headers for both probe modes", async () => {
+    const calls: { url: string; init: RequestInit | undefined }[] = [];
+    const res = await probeInternetReachability({
+      targets: [
+        { url: "https://relay.example.com/ping", mode: "relay_ping" },
+        { url: "https://lite.example.com/v1/chat/completions", mode: "http_origin" },
+      ],
+      fetchImpl: (url, init) => {
+        calls.push({ url, init });
+        return Promise.resolve(new Response(null, { status: 503 }));
+      },
+    });
+    expect(res.reachable).toBe(false);
+    expect(calls).toHaveLength(2);
+    const relayCall = calls.find((c) => c.url.includes("relay"));
+    const originCall = calls.find((c) => c.url.includes("lite"));
+    expect(relayCall?.init).toMatchObject({
+      method: "GET",
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "manual",
+    });
+    expect(relayCall?.init?.headers).toBeUndefined();
+    expect(originCall?.init).toMatchObject({
+      method: "HEAD",
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "manual",
+    });
+    expect(originCall?.init?.headers).toBeUndefined();
+  });
+
   it("accepts non-HTML 401/403/405 for http_origin HEAD probes and rejects 5xx", async () => {
     const headOk = await probeInternetReachability({
       targets: [{ url: "https://lite.example.com/v1/chat/completions", mode: "http_origin" }],

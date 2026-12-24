@@ -21,7 +21,11 @@ export interface InternetProbeResult {
   status: number | null;
 }
 
-export type ReachabilityFetch = (url: string, init?: RequestInit) => Promise<Response>;
+export interface ReachabilityRequestInit extends RequestInit {
+  cache?: "no-store";
+}
+
+export type ReachabilityFetch = (url: string, init?: ReachabilityRequestInit) => Promise<Response>;
 
 export interface ProbeTargetsInput {
   relayUrls?: readonly (string | null | undefined)[];
@@ -186,7 +190,8 @@ export async function probeInternetReachability(options: ProbeInternetOptions): 
           pending = Promise.resolve(
             fetchImpl(target.url, {
               method,
-              headers: { "Cache-Control": "no-store", Pragma: "no-cache" },
+              cache: "no-store",
+              credentials: "omit",
               redirect: "manual",
               signal: controller.signal,
             }),

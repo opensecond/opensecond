@@ -390,6 +390,52 @@ describe("FailoverController", () => {
     recoverCtrl.stop();
     localCtrl.stop();
   });
+
+  it("preserves consecutiveFailures budget while offline so the first post-reconnect blip only degrades", async () => {
+    let osOnline = false;
+    let internetReachable = false;
+    let fallbackChecks = 0;
+
+    const ctrl = new FailoverController({
+      primary: { baseUrl: "https://home.example.com" },
+      fallback: { baseUrl: "https://backup.example.com" },
+      failureThreshold: 3,
+      isOsOnline: () => osOnline,
+      probeInternet: () => Promise.resolve(internetReachable),
+      fetchImpl: (input) => {
+        const url = urlString(input);
+        if (url.startsWith("https://home.example.com")) {
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        fallbackChecks += 1;
+        return Promise.resolve(jsonResponse(200, { ok: true }));
+      },
+    });
+
+    // 1. OS offline check keeps consecutiveFailures at 0.
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().health).toBe("no_internet");
+    expect(ctrl.getSnapshot().consecutiveFailures).toBe(0);
+
+    // 2. Two more checks with OS online but internet probe failing keep consecutiveFailures at 0.
+    osOnline = true;
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().health).toBe("no_internet");
+    expect(ctrl.getSnapshot().consecutiveFailures).toBe(0);
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().health).toBe("no_internet");
+    expect(ctrl.getSnapshot().consecutiveFailures).toBe(0);
+
+    // 3. First failure after internet probe succeeds only moves to degraded (1/3) and skips fallback.
+    internetReachable = true;
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().health).toBe("degraded");
+    expect(ctrl.getSnapshot().consecutiveFailures).toBe(1);
+    expect(ctrl.getSnapshot().role).toBe("primary");
+    expect(fallbackChecks).toBe(0);
+
+    ctrl.stop();
+  });
 });
 
 describe("OpenSecondApiClient per-room notifications & SSE live sync", () => {

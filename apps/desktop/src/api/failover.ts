@@ -131,6 +131,7 @@ export class FailoverController {
   setOsOnline(online: boolean): void {
     if (this.stopped || this.primaryIsLoopback) return;
     if (!online) {
+      this.consecutiveFailures = 0;
       this.health = "no_internet";
       this.lastError = NO_INTERNET_ERROR;
       this.emit();
@@ -147,6 +148,7 @@ export class FailoverController {
     const target = this.getActiveClient();
     this.checkedAt = Date.now();
     if (!this.primaryIsLoopback && !this.isOsOnline()) {
+      this.consecutiveFailures = 0;
       this.health = "no_internet";
       this.lastError = NO_INTERNET_ERROR;
       this.emit();
@@ -160,10 +162,9 @@ export class FailoverController {
       this.emit();
       return this.getSnapshot();
     } catch (err) {
-      this.consecutiveFailures += 1;
-      this.lastError = err instanceof Error ? err.message : "Health probe failed";
       if (!this.primaryIsLoopback && isTransportFailure(err)) {
         if (!this.isOsOnline()) {
+          this.consecutiveFailures = 0;
           this.health = "no_internet";
           this.lastError = NO_INTERNET_ERROR;
           this.emit();
@@ -172,6 +173,7 @@ export class FailoverController {
         if (this.probeInternet) {
           const hasInternet = await this.probeInternet().catch(() => false);
           if (!hasInternet) {
+            this.consecutiveFailures = 0;
             this.health = "no_internet";
             this.lastError = NO_INTERNET_ERROR;
             this.emit();
@@ -179,6 +181,8 @@ export class FailoverController {
           }
         }
       }
+      this.consecutiveFailures += 1;
+      this.lastError = err instanceof Error ? err.message : "Health probe failed";
       this.health = this.consecutiveFailures >= this.failureThreshold ? "offline" : "degraded";
       if (this.role === "primary" && this.fallbackClient && this.consecutiveFailures >= this.failureThreshold) {
         try {
