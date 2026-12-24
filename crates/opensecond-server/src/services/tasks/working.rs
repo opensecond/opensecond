@@ -35,6 +35,9 @@ fn state_word(state: &WorkState) -> String {
 /// Whether an issue's idle diagnostic represents an owner-actionable hard failure.
 #[must_use]
 pub(crate) fn is_actionable_failure(issue: &Issue) -> bool {
+    if matches!(issue.status, TaskStatus::Done | TaskStatus::Canceled) {
+        return false;
+    }
     issue
         .live
         .as_ref()
@@ -79,6 +82,9 @@ pub fn working_at(
 ) -> Vec<WorkRow> {
     let mut rows = Vec::new();
     for t in issues {
+        if matches!(t.status, TaskStatus::Done | TaskStatus::Canceled) {
+            continue;
+        }
         let assistant = t.owner == opensecond_core::task::wire::ASSISTANT;
         let queued_work = t.status == TaskStatus::Todo
             && assistant

@@ -414,6 +414,38 @@ pub fn validate_host_placement(
     })
 }
 
+/// Inputs for [`is_start_deadline_eligible`]: checks whether a task may be evaluated by the
+/// 2-minute start-deadline sweeper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StartDeadlineEligibility {
+    /// Whether the task is already closed (`done` or `canceled`).
+    pub is_closed: bool,
+    /// Timestamp when the task was created.
+    pub created_at: Timestamp,
+    /// Most recent explicit active dispatch/kickoff timestamp recorded for the task, if any.
+    pub dispatched_at: Option<Timestamp>,
+    /// Persistent sweeper baseline/cutoff timestamp, if initialized.
+    pub sweeper_baseline: Option<Timestamp>,
+}
+
+/// Returns `true` when a task is eligible for the 2-minute start-deadline check:
+/// - Closed (`done`/`canceled`) tasks are never eligible.
+/// - With a sweeper baseline, only tasks created at/after the baseline or explicitly
+///   dispatched at/after the baseline qualify (no retroactive triggers for pre-existing tasks).
+/// - Without a baseline, only tasks with an explicit active dispatch timestamp qualify.
+#[must_use]
+pub fn is_start_deadline_eligible(input: StartDeadlineEligibility) -> bool {
+    if input.is_closed {
+        return false;
+    }
+    match (input.sweeper_baseline, input.dispatched_at) {
+        (Some(baseline), Some(dispatched)) => dispatched >= baseline,
+        (Some(baseline), None) => input.created_at >= baseline,
+        (None, Some(_)) => true,
+        (None, None) => false,
+    }
+}
+
 /// Action emitted by [`evaluate_start_deadline`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartDeadlineAction {
@@ -656,5 +688,65 @@ mod tests {
             evaluate_start_deadline(&scheduled, None, true, ts(240)),
             StartDeadlineAction::NoAction
         );
+    }
+
+    #[test]
+    fn start_deadline_eligibility_enforces_baseline_cutoff_dispatch_and_closed_guard() {
+        let baseline = ts(1_000);
+        assert!(!is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: false,
+            created_at: ts(999),
+            dispatched_at: None,
+            sweeper_baseline: Some(baseline),
+        }));
+        assert!(is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: false,
+            created_at: ts(1_000),
+            dispatched_at: None,
+            sweeper_baseline: Some(baseline),
+        }));
+        assert!(is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: false,
+            created_at: ts(1_500),
+            dispatched_at: None,
+            sweeper_baseline: Some(baseline),
+        }));
+        assert!(is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: false,
+            created_at: ts(500),
+            dispatched_at: Some(ts(1_000)),
+            sweeper_baseline: Some(baseline),
+        }));
+        assert!(!is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: false,
+            created_at: ts(500),
+            dispatched_at: Some(ts(999)),
+            sweeper_baseline: Some(baseline),
+        }));
+        assert!(!is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: false,
+            created_at: ts(1_500),
+            dispatched_at: None,
+            sweeper_baseline: None,
+        }));
+        assert!(is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: false,
+            created_at: ts(500),
+            dispatched_at: Some(ts(600)),
+            sweeper_baseline: None,
+        }));
+        // Closed tasks are never eligible even when created and dispatched after baseline.
+        assert!(!is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: true,
+            created_at: ts(1_500),
+            dispatched_at: Some(ts(1_600)),
+            sweeper_baseline: Some(baseline),
+        }));
+        assert!(!is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: true,
+            created_at: ts(500),
+            dispatched_at: Some(ts(600)),
+            sweeper_baseline: None,
+        }));
     }
 }

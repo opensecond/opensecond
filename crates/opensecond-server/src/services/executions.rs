@@ -182,7 +182,11 @@ fn bounded_task_input<'a>(
         },
         archived: room.archived_at.is_some() || issue.section == Some(TaskState::Archived),
         parked: is_issue_parked(issue, now),
-        has_pending_approval: flags.has_pending_approval,
+        has_pending_approval: flags.has_pending_approval
+            && !matches!(
+                issue.status,
+                api::tasks::TaskStatus::Done | api::tasks::TaskStatus::Canceled
+            ),
         room_busy: flags.room_busy,
         has_tool_step: flags.has_tool_step,
         assistant: issue.owner == ASSISTANT,

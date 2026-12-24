@@ -17,7 +17,9 @@ use opensecond_core::needs_you::{named_task_key, normalize_ask_text};
 /// T-12") while that one still waits; `None` when it is a legacy system start-failure escalation
 /// or stands for an ask that no longer waits.
 pub(crate) fn ask_of<'a>(task: &'a Issue, issues: &'a [Issue]) -> Option<&'a Issue> {
-    if super::working::is_system_start_failure_issue(task) {
+    if matches!(task.status, TaskStatus::Done | TaskStatus::Canceled)
+        || super::working::is_system_start_failure_issue(task)
+    {
         return None;
     }
     if task.decision.is_some() {
@@ -344,6 +346,48 @@ mod tests {
                 approvals: 1,
                 later: 0,
             }
+        );
+    }
+
+    #[test]
+    fn closed_tasks_never_produce_asks_or_actionable_failures() {
+        let today: Date = "2026-11-28".parse().unwrap();
+        let issues = vec![
+            issue(
+                1,
+                &serde_json::json!({
+                    "status": "done",
+                    "decision": { "question": "Still open?", "options": [] },
+                    "live": {
+                        "state": "stalled",
+                        "idle": { "code": "placement_failed", "message": "No runner" }
+                    }
+                }),
+            ),
+            issue(
+                2,
+                &serde_json::json!({
+                    "status": "canceled",
+                    "decision": { "question": "Canceled ask?", "options": [] },
+                    "live": {
+                        "state": "stalled",
+                        "idle": { "code": "placement_failed", "message": "No runner" }
+                    }
+                }),
+            ),
+        ];
+        assert!(ask_of(&issues[0], &issues).is_none());
+        assert!(ask_of(&issues[1], &issues).is_none());
+        assert!(!super::super::working::is_actionable_failure(&issues[0]));
+        assert!(!super::super::working::is_actionable_failure(&issues[1]));
+
+        let working = [
+            row("t1", "task", Some(1), &serde_json::json!({})),
+            row("t2", "task", Some(2), &serde_json::json!({})),
+        ];
+        assert_eq!(
+            needs_count(&working, &issues, &[], today),
+            NeedsCount::default()
         );
     }
 }

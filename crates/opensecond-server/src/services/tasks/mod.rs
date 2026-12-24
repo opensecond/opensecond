@@ -66,7 +66,7 @@ pub use rooms::RoomTask;
 pub use session_tasks::{SessionMove, SessionMoveError, SessionTask};
 pub use sessions::SessionTurn;
 pub use stale::{StaleReport, StaleRun, StaleRuns, Workers};
-pub use stalls::START_DEADLINE_SWEEP_EVERY;
+pub use stalls::{START_DEADLINE_BASELINE_KEY, START_DEADLINE_SWEEP_EVERY};
 
 /// `GET /api/tasks`'s query, read leniently: every value is
 /// text, and one that isn't what it should be narrows nothing.
@@ -240,6 +240,10 @@ pub trait TaskWorkers: fmt::Debug + Send + Sync {
         _cause: opensecond_core::task::lifecycle::TaskFailureCause,
     ) {
     }
+    /// Timestamp of the most recent explicit dispatch/kickoff attempt for `task`, if any.
+    fn dispatched_at(&self, _task: TaskId) -> Option<Timestamp> {
+        None
+    }
 }
 
 /// A worker running now, as tasks see it.
@@ -403,6 +407,8 @@ pub struct TaskService {
     activity: ActivityLog,
     plan: PlanService,
     clock: Arc<dyn Clock>,
+    /// When this service started (default baseline for start-deadline sweeping if none is stored).
+    started_at: Timestamp,
     zone: TimeZone,
     files: ArtifactFiles,
     workers: Arc<dyn TaskWorkers>,
@@ -618,6 +624,8 @@ impl TaskService {
             stale: StaleRuns::new(&db),
             activity,
             plan,
+            started_at: Timestamp::from_millisecond(clock.now().as_millisecond())
+                .unwrap_or_else(|_| clock.now()),
             clock,
             zone,
             files,

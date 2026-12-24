@@ -1092,3 +1092,196 @@ async fn deduplicates_repeated_asks_and_excludes_closed_or_resolved_items() {
     let needs = state.needs.as_ref().unwrap();
     assert_eq!((needs.approvals, needs.tasks, needs.total), (1, 2, 3));
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies baseline cutoff, closed-task guards, and explicit post-cutoff dispatch"
+)]
+async fn sweeper_cutoff_skips_preexisting_tasks_and_finished_tasks_never_surface() {
+    let app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| Dependencies {
+        workers: None,
+        ..deps
+    })
+    .await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let general = app
+        .state
+        .rooms()
+        .store()
+        .create("general", app.clock.now())
+        .await
+        .unwrap();
+    let digest = NeedsYouDigestService::from_state(&app.state);
+
+    // 1. Pre-existing task created before the sweeper baseline must not trigger retroactively.
+    let preexisting = app
+        .state
+        .tasks()
+        .create(
+            NewTask {
+                title: "Pre-existing queued job".to_owned(),
+                body: Some("Created before cutoff.".to_owned()),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Assistant,
+        )
+        .await
+        .unwrap();
+    app.clock.advance(SignedDuration::from_mins(10));
+    let cutoff = app.clock.now();
+    db.settings()
+        .set(
+            &opensecond_server::services::tasks::START_DEADLINE_BASELINE_KEY,
+            &cutoff.to_string(),
+        )
+        .await
+        .unwrap();
+    app.clock.advance(SignedDuration::from_mins(5));
+    assert_eq!(app.state.tasks().sweep_start_deadlines().await.unwrap(), 0);
+    assert!(
+        !db.events()
+            .exists(&format!("start_deadline_main:{}", preexisting.id.get()))
+            .await
+            .unwrap()
+    );
+
+    // 2. Closed tasks created after baseline never trigger start-deadline/stall events or Needs You.
+    let done_task = app
+        .state
+        .tasks()
+        .create(
+            NewTask {
+                title: "Finished job".to_owned(),
+                body: Some("Already done.".to_owned()),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Assistant,
+        )
+        .await
+        .unwrap();
+    app.state
+        .tasks()
+        .ask_with_id(
+            done_task.id,
+            AskInput {
+                question: "Old question before completion?".to_owned(),
+                kind: Some("choose".to_owned()),
+                options: vec![
+                    OptionIn::Plain("Yes".to_owned()),
+                    OptionIn::Plain("No".to_owned()),
+                ],
+                ..AskInput::default()
+            },
+            Who::Assistant,
+        )
+        .await
+        .unwrap();
+    app.state
+        .tasks()
+        .update(
+            done_task.id,
+            TaskChange::status(Status::Done),
+            Who::Person,
+            None,
+        )
+        .await
+        .unwrap();
+
+    let canceled_task = app
+        .state
+        .tasks()
+        .create(
+            NewTask {
+                title: "Canceled job".to_owned(),
+                body: Some("No longer needed.".to_owned()),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Assistant,
+        )
+        .await
+        .unwrap();
+    app.state
+        .tasks()
+        .update(
+            canceled_task.id,
+            TaskChange::status(Status::Canceled),
+            Who::Person,
+            None,
+        )
+        .await
+        .unwrap();
+
+    app.clock.advance(SignedDuration::from_mins(5));
+    assert_eq!(app.state.tasks().sweep_start_deadlines().await.unwrap(), 0);
+    assert_eq!(app.state.tasks().wake_stalled().await.unwrap(), 0);
+    for tid in [done_task.id, canceled_task.id] {
+        assert!(
+            !db.events()
+                .exists(&format!("start_deadline_main:{}", tid.get()))
+                .await
+                .unwrap()
+        );
+    }
+    let report = digest.tick().await.unwrap();
+    assert!(!report.digest_posted);
+    assert_eq!(
+        app.state
+            .messages()
+            .page(general.id, HistoryQuery::default())
+            .await
+            .unwrap()
+            .len(),
+        0
+    );
+    let state: State = app
+        .call(Call::get(paths::STATE).token(&session))
+        .await
+        .read_as();
+    // Only the open pre-existing task's PlacementFailed diagnostic remains; neither closed task counts.
+    assert_eq!(state.needs.as_ref().map(|n| n.total), Some(1));
+    assert_eq!(state.needs.as_ref().map(|n| n.tasks), Some(1));
+    assert!(state.issues.iter().any(|i| {
+        i.id.get() == preexisting.id.get()
+            && i.live
+                .as_ref()
+                .and_then(|l| l.idle.as_ref())
+                .is_some_and(|idle| {
+                    idle.code == opensecond_api::task_live::IdleCode::PlacementFailed
+                })
+    }));
+    assert!(!state.working.iter().any(|row| {
+        matches!(
+            row.task.map(opensecond_api::ids::TaskId::get),
+            Some(id) if id == done_task.id.get() || id == canceled_task.id.get()
+        )
+    }));
+    for tid in [done_task.id, canceled_task.id] {
+        assert!(
+            !state
+                .issues
+                .iter()
+                .any(|i| i.id.get() == tid.get() && i.section == Some(TaskState::NeedsYou))
+        );
+    }
+
+    // 3. Explicit active dispatch after cutoff makes the pre-existing task eligible, routing only to Main.
+    let _outcome = app.state.tasks().workers().kickoff(preexisting.id).await;
+    assert_eq!(app.state.tasks().sweep_start_deadlines().await.unwrap(), 1);
+    assert!(
+        db.events()
+            .exists(&format!("start_deadline_main:{}", preexisting.id.get()))
+            .await
+            .unwrap()
+    );
+    assert_ne!(
+        app.state.tasks().status_of(preexisting.id).await.unwrap(),
+        Some(Status::Waiting)
+    );
+    let report_after_dispatch = digest.tick().await.unwrap();
+    assert!(!report_after_dispatch.digest_posted);
+}
