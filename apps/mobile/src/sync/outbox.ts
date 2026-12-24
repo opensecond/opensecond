@@ -1,0 +1,377 @@
+import { ApiError } from "@/api/errors";
+import type { ChatFile, ChatQuote } from "@/api/types";
+import type { MirrorChatMsg, MirrorDb, MirrorOutboxRecord } from "@/mirror";
+import type { GroupBriefConflict } from "./types";
+
+export type OutboxKind =
+  | "send_message"
+  | "seen"
+  | "patch_room"
+  | "update_agent_info"
+  | "update_group_member"
+  | "add_group_members"
+  | "remove_group_member"
+  | "patch_room_notifications"
+  | "apply_settings";
+
+export interface SendMessageOutboxPayload {
+  roomId: number;
+  text: string;
+  files: ChatFile[];
+  reply?: ChatQuote | null;
+  quotes: ChatQuote[];
+  isThread?: boolean;
+}
+
+export interface PatchRoomOutboxPayload {
+  roomId: number;
+  patch: Record<string, unknown>;
+  expectedGroupBriefVersion?: number;
+}
+
+export interface SeenOutboxPayload {
+  roomId: number;
+  latestMessageId?: number | null;
+}
+
+export interface OutboxExecutionResult {
+  serverMessage?: MirrorChatMsg | null;
+  /** Server queued or did not immediately create a message bubble; remove both outbox row and temp `id < 0` row. */
+  discardOptimistic?: boolean;
+}
+
+/** Generates a sortable UUIDv7 identifier suitable for idempotent optimistic message `client_id`s. */
+export function generateClientId(nowMs: number = Date.now(), randomBytes?: (size: number) => Uint8Array): string {
+  const bytes = randomBytes ? randomBytes(16) : Uint8Array.from({ length: 16 }, () => Math.floor(Math.random() * 256));
+  const ts = BigInt(Math.max(0, Math.floor(nowMs)));
+  bytes[0] = Number((ts >> 40n) & 0xffn);
+  bytes[1] = Number((ts >> 32n) & 0xffn);
+  bytes[2] = Number((ts >> 24n) & 0xffn);
+  bytes[3] = Number((ts >> 16n) & 0xffn);
+  bytes[4] = Number((ts >> 8n) & 0xffn);
+  bytes[5] = Number(ts & 0xffn);
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x70;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+function isRetryableError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.status === 0 || error.status === 429 || error.status >= 500;
+  }
+  return true;
+}
+
+export interface OutboxProcessorOptions {
+  mirror: MirrorDb;
+  execute: (serverId: string, item: MirrorOutboxRecord) => Promise<OutboxExecutionResult | void>;
+  refreshRoomOnConflict?: (
+    serverId: string,
+    roomId: number,
+  ) => Promise<{ groupBrief: string | null; groupBriefVersion: number; updatedBy: string | null } | null>;
+  canSend?: () => boolean;
+  onConflict?: (conflict: GroupBriefConflict) => void;
+  onReconciled?: (serverId: string, roomId: number, clientId: string, serverMessage: MirrorChatMsg) => void;
+  onSendEnqueued?: (serverId: string, roomId: number, clientId: string) => void;
+  onSendSettled?: (serverId: string, roomId: number, clientId: string, outcome: "reconciled" | "discarded" | "awaiting_echo") => void;
+  onChanged?: (serverId: string) => void;
+  baseBackoffMs?: number;
+  maxBackoffMs?: number;
+  maxAttempts?: number;
+  now?: () => number;
+  randomBytes?: (size: number) => Uint8Array;
+  timers?: Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
+}
+
+/**
+ * Durable FIFO SQLite outbox processor with exponential backoff, atomic optimistic send handoff,
+ * coalesced `seen` markers, `(server_id, client_id)` reconciliation, and `group_brief_version` 409 handling.
+ */
+export function createOutboxProcessor(options: OutboxProcessorOptions) {
+  const {
+    mirror,
+    execute,
+    refreshRoomOnConflict,
+    canSend = () => true,
+    onConflict,
+    onReconciled,
+    onSendEnqueued,
+    onSendSettled,
+    onChanged,
+    baseBackoffMs = 1_000,
+    maxBackoffMs = 60_000,
+    maxAttempts = 8,
+    now = () => Date.now(),
+    randomBytes,
+    timers = globalThis,
+  } = options;
+
+  const draining = new Map<string, Promise<void>>();
+  const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const resetDone = new Set<string>();
+  let stopped = false;
+
+  function clearRetryTimer(serverId: string): void {
+    const existing = retryTimers.get(serverId);
+    if (existing !== undefined) {
+      timers.clearTimeout(existing);
+      retryTimers.delete(serverId);
+    }
+  }
+
+  function scheduleRetry(serverId: string, delayMs: number): void {
+    if (stopped) return;
+    clearRetryTimer(serverId);
+    const handle = timers.setTimeout(() => {
+      retryTimers.delete(serverId);
+      if (!stopped && canSend()) {
+        drain(serverId).catch(() => undefined);
+      }
+    }, delayMs);
+    retryTimers.set(serverId, handle);
+  }
+
+  function enqueueSendMessage(
+    serverId: string,
+    input: SendMessageOutboxPayload & { clientId?: string },
+  ): { clientId: string; optimisticMessage: MirrorChatMsg } {
+    const nowMs = now();
+    const nowIso = new Date(nowMs).toISOString();
+    const clientId = input.clientId ?? generateClientId(nowMs, randomBytes);
+    const optimistic = mirror.enqueueSendMessageAtomic(serverId, {
+      roomId: input.roomId,
+      clientId,
+      nowIso,
+      optimisticMsg: {
+        text: input.text,
+        mine: true,
+        at: nowIso,
+        time: "now",
+        files: input.files,
+        quotes: input.quotes.length > 0 ? input.quotes : undefined,
+        reply: input.reply ?? input.quotes[0] ?? null,
+        senderKind: "owner",
+        senderId: "owner",
+      },
+      payload: {
+        ...input,
+        clientId,
+      },
+    });
+    onSendEnqueued?.(serverId, input.roomId, clientId);
+    onChanged?.(serverId);
+    if (!stopped && canSend()) {
+      drain(serverId).catch(() => undefined);
+    }
+    return { clientId, optimisticMessage: optimistic.optimisticMessage };
+  }
+
+  function enqueueSeen(serverId: string, roomId: number, latestMessageId?: number | null): MirrorOutboxRecord {
+    const nowIso = new Date(now()).toISOString();
+    mirror.updateRoomUnread(serverId, roomId, 0);
+    const record = mirror.enqueueOutbox(serverId, {
+      clientId: `seen:${roomId}`,
+      kind: "seen",
+      roomId,
+      payload: { roomId, latestMessageId: latestMessageId ?? null } satisfies SeenOutboxPayload,
+      createdAt: nowIso,
+    });
+    onChanged?.(serverId);
+    if (!stopped && canSend()) {
+      drain(serverId).catch(() => undefined);
+    }
+    return record;
+  }
+
+  function enqueueMutation(
+    serverId: string,
+    input: { kind: OutboxKind; roomId?: number | null; targetId?: string | null; payload: unknown; clientId?: string },
+  ): MirrorOutboxRecord {
+    const nowMs = now();
+    const record = mirror.enqueueOutbox(serverId, {
+      clientId: input.clientId ?? generateClientId(nowMs, randomBytes),
+      kind: input.kind,
+      roomId: input.roomId ?? null,
+      targetId: input.targetId ?? null,
+      payload: input.payload,
+      createdAt: new Date(nowMs).toISOString(),
+    });
+    onChanged?.(serverId);
+    if (!stopped && canSend()) {
+      drain(serverId).catch(() => undefined);
+    }
+    return record;
+  }
+
+  async function runDrain(serverId: string): Promise<void> {
+    if (!resetDone.has(serverId)) {
+      mirror.resetSendingOutbox(serverId);
+      resetDone.add(serverId);
+    }
+
+    while (!stopped && canSend()) {
+      const nowMs = now();
+      const nowIso = new Date(nowMs).toISOString();
+      const item = mirror.getNextReadyOutbox(serverId, nowIso);
+      if (!item) {
+        const pending = mirror.listOutbox(serverId, ["pending"]);
+        const nextDue = pending
+          .map((p) => (p.nextRetryAt ? Date.parse(p.nextRetryAt) : Number.NaN))
+          .filter((t) => Number.isFinite(t))
+          .sort((a, b) => a - b)[0];
+        if (nextDue !== undefined) {
+          scheduleRetry(serverId, Math.max(50, nextDue - nowMs));
+        }
+        return;
+      }
+
+      mirror.markOutboxSending(serverId, item.clientId, nowIso);
+      onChanged?.(serverId);
+
+      try {
+        const result = await execute(serverId, item);
+        if (item.kind === "send_message" && item.roomId !== null) {
+          if (result?.serverMessage) {
+            mirror.reconcileOptimisticMessage(serverId, item.roomId, item.clientId, result.serverMessage);
+            onReconciled?.(serverId, item.roomId, item.clientId, result.serverMessage);
+            onChanged?.(serverId);
+            onSendSettled?.(serverId, item.roomId, item.clientId, "reconciled");
+          } else if (result?.discardOptimistic) {
+            mirror.discardOptimisticSend(serverId, item.roomId, item.clientId);
+            onChanged?.(serverId);
+            onSendSettled?.(serverId, item.roomId, item.clientId, "discarded");
+          } else {
+            mirror.removeOutbox(serverId, item.clientId);
+            onChanged?.(serverId);
+            onSendSettled?.(serverId, item.roomId, item.clientId, "awaiting_echo");
+          }
+        } else {
+          mirror.removeOutbox(serverId, item.clientId);
+          onChanged?.(serverId);
+        }
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          // Pause queue until auth recovers without discarding or failing the item.
+          mirror.enqueueOutbox(serverId, {
+            clientId: item.clientId,
+            kind: item.kind,
+            roomId: item.roomId,
+            targetId: item.targetId,
+            payload: item.payloadJson,
+            createdAt: item.createdAt,
+          });
+          onChanged?.(serverId);
+          return;
+        }
+
+        if (error instanceof ApiError && error.status === 409 && item.kind === "patch_room" && item.roomId !== null) {
+          mirror.removeOutbox(serverId, item.clientId);
+          const payload = JSON.parse(item.payloadJson) as Partial<PatchRoomOutboxPayload>;
+          const refreshed = await refreshRoomOnConflict?.(serverId, item.roomId).catch(() => null);
+          const conflict: GroupBriefConflict = {
+            serverId,
+            roomId: item.roomId,
+            localBrief: typeof payload.patch?.groupBrief === "string" ? payload.patch.groupBrief : null,
+            serverBrief: refreshed?.groupBrief ?? null,
+            serverVersion: refreshed?.groupBriefVersion ?? 0,
+            updatedBy: refreshed?.updatedBy ?? null,
+            message: "Group brief was updated elsewhere. Showing the latest version.",
+            at: new Date(now()).toISOString(),
+          };
+          onConflict?.(conflict);
+          onChanged?.(serverId);
+          continue;
+        }
+
+        const nextAttempts = item.attempts + 1;
+        const message = error instanceof Error ? error.message : "Request failed";
+        if (isRetryableError(error) && nextAttempts < maxAttempts) {
+          const delayMs = Math.min(baseBackoffMs * 2 ** (nextAttempts - 1), maxBackoffMs);
+          const nextRetryAt = new Date(now() + delayMs).toISOString();
+          mirror.markOutboxRetry(serverId, item.clientId, {
+            error: message,
+            nextRetryAt,
+            failed: false,
+          });
+          onChanged?.(serverId);
+          scheduleRetry(serverId, delayMs);
+          // Preserve strict FIFO ordering by pausing behind a failing head-of-line item.
+          return;
+        }
+
+        mirror.markOutboxRetry(serverId, item.clientId, {
+          error: message,
+          nextRetryAt: null,
+          failed: true,
+        });
+        onChanged?.(serverId);
+      }
+    }
+  }
+
+  function drain(serverId: string): Promise<void> {
+    if (stopped || !canSend()) return Promise.resolve();
+    const existing = draining.get(serverId);
+    if (existing) return existing;
+    const task = runDrain(serverId).finally(() => {
+      draining.delete(serverId);
+    });
+    draining.set(serverId, task);
+    return task;
+  }
+
+  function retryItem(serverId: string, clientId: string): void {
+    const existing = mirror.listOutbox(serverId).find((item) => item.clientId === clientId);
+    if (!existing) return;
+    mirror.enqueueOutbox(serverId, {
+      clientId: existing.clientId,
+      kind: existing.kind,
+      roomId: existing.roomId,
+      targetId: existing.targetId,
+      payload: existing.payloadJson,
+      createdAt: existing.createdAt,
+      nextRetryAt: null,
+    });
+    onChanged?.(serverId);
+    if (!stopped && canSend()) {
+      drain(serverId).catch(() => undefined);
+    }
+  }
+
+  function discardItem(serverId: string, clientId: string): void {
+    const existing = mirror.listOutbox(serverId).find((item) => item.clientId === clientId);
+    if (existing?.kind === "send_message" && existing.roomId !== null) {
+      mirror.discardOptimisticSend(serverId, existing.roomId, clientId);
+      onChanged?.(serverId);
+      return;
+    }
+    mirror.removeOutbox(serverId, clientId);
+    onChanged?.(serverId);
+  }
+
+  function stop(serverId?: string): void {
+    if (serverId !== undefined) {
+      clearRetryTimer(serverId);
+      resetDone.delete(serverId);
+      return;
+    }
+    stopped = true;
+    for (const timer of retryTimers.values()) {
+      timers.clearTimeout(timer);
+    }
+    retryTimers.clear();
+  }
+
+  return {
+    enqueueSendMessage,
+    enqueueSeen,
+    enqueueMutation,
+    drain,
+    retryItem,
+    discardItem,
+    stop,
+  };
+}
+
+export type OutboxProcessor = ReturnType<typeof createOutboxProcessor>;

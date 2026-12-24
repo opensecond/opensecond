@@ -29,6 +29,16 @@ describe("join", () => {
   it("leaves the held chat alone for an empty page", () => {
     expect(ids(join([msg(1)], []))).toEqual([1]);
   });
+
+  it("ignores non-positive optimistic ids in both held and page without duplicating history", () => {
+    const held = [msg(500), msg(501)];
+    const page = [msg(500), msg(501), msg(-1, "optimistic")];
+    expect(ids(join(held, page))).toEqual([500, 501]);
+
+    const dirtyHeld = [msg(-2, "stale"), msg(0, "zero"), msg(10), msg(11)];
+    expect(ids(join(dirtyHeld, [msg(11), msg(12), msg(-1, "pending")]))).toEqual([10, 11, 12]);
+    expect(ids(join([msg(10), msg(11)], [msg(-1, "only optimistic")]))).toEqual([10, 11]);
+  });
 });
 
 describe("chat store", () => {

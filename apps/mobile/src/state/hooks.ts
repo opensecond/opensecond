@@ -7,6 +7,7 @@ import type { HealthState } from "@/health/sharing";
 import type { PushState } from "@/push/registration";
 import {
   actionsStore,
+  activeServerId,
   chatStore,
   connectionStore,
   diaryStore,
@@ -22,10 +23,12 @@ import {
   roomSyncStore,
   serverKey,
   sessionStore,
+  syncEngine,
   syncQueueStore,
   talkStore,
   themeStore,
 } from "@/services";
+import type { MirrorStoreState } from "@/sync";
 import type { ActionsState } from "./actions";
 import type { ChatState } from "./chat";
 import type { ConnectionState } from "./connection";
@@ -82,9 +85,12 @@ export const useDraftStore = <T>(select: (s: DraftState) => T): T => useStore(dr
 export function useServerKey(): string | null {
   const session = useSession((s) => s);
   const using = useFallback((s) => s.using);
+  if (activeServerId) return activeServerId(session, using);
   if (using === "fallback") return session.fallback?.signedIn ? `fallback ${session.fallback.url}` : null;
   return serverKey(session);
 }
 export const useNeedsUi = <T>(select: (s: NeedsUiState) => T): T => useStore(needsUiStore, select);
 export const useLite = <T>(select: (s: LiteState) => T): T => useStore(liteStore, select);
 export const useSyncQueue = <T>(select: (s: SyncQueueState) => T): T => useStore(syncQueueStore, select);
+export const useMirror = <T>(select: (s: MirrorStoreState) => T): T => useStore(syncEngine.mirrorStore, select);
+export const useGroupBriefConflict = () => useMirror((s) => s.groupBriefConflict);

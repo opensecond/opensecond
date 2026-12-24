@@ -74,6 +74,7 @@ import {
   serverKey,
   sessionStore,
   stateSnapshot,
+  syncEngine,
   talkStore,
   themeStore,
 } from "@/services";
@@ -82,7 +83,7 @@ import { clearPolledRoomLive, reconcilePolledState } from "./live";
 import { usePrefs, useRoomSync, useServerInUse, useSession } from "./hooks";
 import { normalizeAcpRegistryQuery, normalizeFailoverHistoryQuery, queryClient, queryKeys } from "./query";
 import { isRoomChatStale, staleRoomIdsFromState, type RoomPreviewLike } from "./roomSync";
-import { coalesced, statePollMs } from "./statePolling";
+import { coalesced, effectiveStatePollMs } from "./statePolling";
 import { applyRoomNotificationsToState } from "./roomNotifications";
 import { METADATA_GC_TIME_MS, METADATA_STALE_TIME_MS } from "./metadataCache";
 import { spaceKeys } from "./spaces";
@@ -150,17 +151,20 @@ export function useOpenSecondState(asked?: number) {
     queryKey: queryKeys.state(room),
     enabled: ready,
     retry: false,
-    initialData: () => stateSnapshot.seed(room)?.state,
+    initialData: () => syncEngine?.seedState?.(room)?.state ?? stateSnapshot?.seed?.(room)?.state,
     initialDataUpdatedAt: () => {
-      const seed = stateSnapshot.seed(room);
+      const mirrored = syncEngine?.seedState?.(room);
+      if (mirrored) return mirrored.at;
+      const seed = stateSnapshot?.seed?.(room);
       return !seed || seed.stale ? 0 : seed.at;
     },
-    placeholderData: () => stateSnapshot.around(),
+    placeholderData: () => syncEngine?.aroundState?.() ?? stateSnapshot?.around?.(),
     refetchInterval: (query) => {
       const answered = answeredAt.get(room);
-      return statePollMs({
+      return effectiveStatePollMs({
         failing: query.state.status === "error",
         following: liveStore.getState().following[room] === true,
+        homeFollowing: syncEngine?.isHomeFollowing?.() ?? false,
         answeredAgo: answered === undefined ? undefined : Date.now() - answered,
       });
     },
@@ -176,7 +180,11 @@ export function useOpenSecondState(asked?: number) {
           return state;
         }
         answeredAt.set(room, Date.now());
-        if (from !== null && from === serverKey()) stateSnapshot.note(from, room, raw, api.state.tagOf(room));
+        if (from !== null && from === serverKey()) {
+          stateSnapshot?.note?.(from, room, raw, api.state.tagOf(room));
+          const sid = syncEngine?.getActiveServerId?.();
+          if (sid) syncEngine.ingestLegacyState(sid, room, raw, api.state.tagOf(room));
+        }
         connectionStore.getState().noteSuccess();
         chatStore.getState().hold(room, state.chat);
         chatStore.getState().syncPinned(room, new Set((state.pinned ?? []).map((entry) => entry.id)));
@@ -295,7 +303,17 @@ export function useThreads(query: ThreadListQuery = {}, enabled = true) {
   return useQuery({
     queryKey: queryKeys.threads(query),
     enabled,
-    queryFn: ({ signal }) => api.threads.list(query, signal),
+    initialData: () => {
+      if (Object.keys(query).length > 0) return undefined;
+      const seeded = syncEngine?.seedThreads?.();
+      return seeded ? { threads: seeded, total: seeded.length } : undefined;
+    },
+    queryFn: async ({ signal }) => {
+      const page = await api.threads.list(query, signal);
+      const sid = syncEngine?.getActiveServerId?.();
+      if (sid && page?.threads) syncEngine.ingestThreads(sid, page.threads);
+      return page;
+    },
   });
 }
 
@@ -329,7 +347,17 @@ export function useThread(roomId: number | null | undefined, taskId: number | nu
   return useQuery<ThreadQueryResult>({
     queryKey: queryKeys.thread(keyId),
     enabled: ref != null,
-    queryFn: ({ signal }): Promise<ThreadQueryResult> => fetchThreadDetail(roomId, taskId, signal),
+    initialData: () => {
+      if (roomId == null) return undefined;
+      const detail = syncEngine?.seedThreadDetail?.(roomId);
+      return detail ? { detail, taskPage: threadDetailToTaskPage(detail) } : undefined;
+    },
+    queryFn: async ({ signal }): Promise<ThreadQueryResult> => {
+      const result = await fetchThreadDetail(roomId, taskId, signal);
+      const sid = syncEngine?.getActiveServerId?.();
+      if (sid && result.detail) syncEngine.ingestThreadDetail(sid, result.detail);
+      return result;
+    },
     refetchInterval: live && ref != null ? 4_000 : false,
   });
 }
@@ -1347,7 +1375,13 @@ export function useApproval(id: number) {
 export function useAgents(enabled = true) {
   return useQuery({
     queryKey: queryKeys.agents,
-    queryFn: ({ signal }) => api.agents.list(signal),
+    initialData: () => syncEngine?.seedAgents?.() as unknown as Awaited<ReturnType<typeof api.agents.list>> | undefined,
+    queryFn: async ({ signal }) => {
+      const agents = await api.agents.list(signal);
+      const sid = syncEngine?.getActiveServerId?.();
+      if (sid) syncEngine.ingestAgents(sid, agents);
+      return agents;
+    },
     staleTime: 60_000,
     gcTime: METADATA_GC_TIME_MS,
     enabled,
@@ -1683,6 +1717,14 @@ export function useRoomLive(room: number) {
         },
         {
           signal: controller.signal,
+          getLastEventId: () => {
+            const seq = syncEngine?.gapTracker?.getAppliedSeq?.() ?? 0;
+            return seq > 0 ? seq : null;
+          },
+          onEntityEvent: (event) => {
+            const sid = syncEngine?.getActiveServerId?.();
+            if (sid) syncEngine.handleSseEntityEvent(sid, event);
+          },
           onConnection: (connected) => {
             liveStore.getState().setFollowing(room, connected);
             if (controller.signal.aborted) return;

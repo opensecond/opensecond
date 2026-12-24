@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import * as Device from "expo-device";
-import { File, Directory as FsDirectory, Paths, UploadType } from "expo-file-system";
+import { File, Paths, UploadType } from "expo-file-system";
 import { fetch } from "expo/fetch";
 import * as SecureStore from "expo-secure-store";
 import { AppState, Platform } from "react-native";
@@ -26,22 +26,28 @@ import { accountConfig } from "@/config/account";
 import { resolveLiteUrl } from "@/config/lite";
 import { hasUnsent } from "@/features/diary/book";
 import { createDiaryStore } from "@/features/diary/store";
+import { createExpoMediaFs } from "@/features/files/expoMediaFs";
+import { createMediaCache } from "@/features/files/mediaCache";
 import { resolveHomeDeviceName } from "@/features/machines/huts";
 import { createNeedsUiStore } from "@/features/needsYou/store";
 import { appleHealth } from "@/health/native";
 import { createHealthStore, type HealthKept } from "@/health/sharing";
 import { createLiteClient } from "@/lite/client";
 import { inBackground, logError } from "@/log";
+import { createMirrorDb, deriveServerId } from "@/mirror";
+import { createExpoSqliteAdapter } from "@/mirror/expoSqliteAdapter";
 import { expoPush } from "@/push/native";
 import { createPushStore } from "@/push/registration";
 import { createDeviceKeyStore } from "@/connect/deviceKey";
+import { createExpoNetworkMonitorSource } from "@/connect/expoNetworkMonitor";
 import { createMobileTransport } from "@/connect/mobileTransport";
+import { createNetworkMonitor } from "@/connect/networkMonitor";
 import { createRelayStore } from "@/connect/relayStore";
 import { createServerImageLoader } from "@/features/files/serverImageLoader";
 import { createActionsStore } from "@/state/actions";
 import { createChatStore } from "@/state/chat";
 import { createConnectionStore, offlineReason } from "@/state/connection";
-import { createDraftStore } from "@/state/drafts";
+import { createSqliteDraftStore } from "@/state/drafts";
 import { createFallbackStore } from "@/state/fallback";
 import { createLiteStore } from "@/state/lite";
 import { createLiveStore } from "@/state/live";
@@ -57,6 +63,7 @@ import { createStateSnapshot } from "@/state/stateSnapshot";
 import { createSyncQueueStore } from "@/state/syncQueue";
 import { createTalkStore } from "@/state/talk";
 import { createThemeStore } from "@/state/theme";
+import { createSyncEngine } from "@/sync";
 
 // The app's one set of services, built from the native pieces. Tests build their own from the same factories.
 
@@ -144,37 +151,15 @@ export const liteTokenForwarder = createLiteTokenForwarder({
 });
 export const api = createApi(http.inUse, { liteToken: () => liteTokenForwarder.peekToken() });
 
-function imageCacheFile(key: string, contentType?: string | null): File {
-  const dir = new FsDirectory(Paths.cache, "opensecond-images");
-  if (!dir.exists) dir.create({ intermediates: true });
-  const ext = contentType?.includes("webp")
-    ? ".webp"
-    : contentType?.includes("png")
-      ? ".png"
-      : contentType?.includes("gif")
-        ? ".gif"
-        : ".img";
-  const safe = key.replace(/[^A-Za-z0-9]/g, "_").slice(-120);
-  return new File(dir, `${safe}${ext}`);
-}
+const expoMediaFs = createExpoMediaFs();
+export const mirrorDb = createMirrorDb(createExpoSqliteAdapter(), {
+  onRemoveMediaDir: (hash) => expoMediaFs.deleteDir(expoMediaFs.mediaDirFor(hash)),
+});
+export const mediaCache = createMediaCache({ mirror: mirrorDb, fs: expoMediaFs });
 
 export const serverImageLoader = createServerImageLoader({
   fetchResponse: (path, signal) => api.http.send(path, { timeoutMs: 30_000, signal }),
-  diskCache: {
-    get: async (key) => {
-      for (const mime of [null, "image/webp", "image/png", "image/gif"]) {
-        const candidate = imageCacheFile(key, mime);
-        if (candidate.exists && candidate.size > 0) return candidate.uri;
-      }
-      return null;
-    },
-    put: async (key, bytes, contentType) => {
-      const file = imageCacheFile(key, contentType);
-      file.create({ overwrite: true });
-      await file.write(bytes);
-      return file.uri;
-    },
-  },
+  diskCache: mediaCache.asDiskCache(() => activeServerId()),
 });
 
 export const sessionStore = createSessionStore({
@@ -190,7 +175,7 @@ export const sessionStore = createSessionStore({
   onSignOut: () => mobileTransport.reset(),
 });
 export const prefsStore = createPrefsStore(AsyncStorage);
-export const draftStore = createDraftStore(AsyncStorage);
+export const draftStore = createSqliteDraftStore({ mirror: mirrorDb, legacyStorage: AsyncStorage });
 export const themeStore = createThemeStore(api, prefsStore);
 export const chatStore = createChatStore(api);
 export const liveStore = createLiveStore();
@@ -199,31 +184,80 @@ export const roomSyncStore = createRoomSyncStore();
 export const needsUiStore = createNeedsUiStore();
 export const metadataCache = createMetadataCache({ storage: AsyncStorage });
 
-// The last state the server answered, to open on (src/state/stateSnapshot.ts). In the cache folder: it is only a copy, is
-// kept out of the phone's backups, and is past what AsyncStorage holds in one entry on Android.
+// Legacy JSON snapshot storage kept only for one-time migration and cleanup of the retired 4 MB cache file.
 const snapshotFile = () => new File(Paths.cache, "opensecond-state.json");
-export const stateSnapshot = createStateSnapshot({
-  storage: {
-    read: async () => {
-      const file = snapshotFile();
-      return file.exists ? file.text() : null;
-    },
-    write: async (text) => {
-      const file = snapshotFile();
-      file.create({ overwrite: true });
-      await file.write(text);
-    },
-    remove: async () => {
-      const file = snapshotFile();
-      if (file.exists) file.delete();
-    },
+const legacySnapshotStorage = {
+  read: async () => {
+    const file = snapshotFile();
+    return file.exists ? file.text() : null;
+  },
+  write: async (text: string) => {
+    const file = snapshotFile();
+    file.create({ overwrite: true });
+    await file.write(text);
+  },
+  remove: async () => {
+    const file = snapshotFile();
+    if (file.exists) file.delete();
+  },
+};
+export const stateSnapshot = createStateSnapshot({ storage: legacySnapshotStorage });
+
+export const syncEngine = createSyncEngine({
+  mirror: mirrorDb,
+  api,
+  queryClient,
+  chatStore,
+  draftStore: {
+    hydrateServer: (sid) => draftStore.hydrateServer(sid),
+    clearDraft: (sid, roomId) => draftStore.getState().clearDraft(sid, roomId),
+    clearServerDrafts: (sid) => draftStore.getState().clearServerDrafts(sid),
+  },
+  imageLoader: serverImageLoader,
+  legacySnapshot: legacySnapshotStorage,
+  canNetwork: () => sessionStore.getState().status === "signedIn" && offlineReason(connectionStore.getState()) === null,
+  isForeground: () => AppState.currentState === "active",
+  isRoomLiveFollowing: (roomId) => liveStore.getState().following[roomId] === true,
+  randomBytes: (size) => Crypto.getRandomBytes(size),
+});
+
+export const networkMonitor = createNetworkMonitor({
+  source: createExpoNetworkMonitorSource(),
+  onLinkKindChanged: (kind) => {
+    mobileTransport.setNetworkKind(kind);
+  },
+  onNetworkChanged: (next) => {
+    if (next.connected) {
+      inBackground(mobileTransport.networkChanged(next.kind), "services: network transport reset");
+      syncEngine.onNetworkChanged();
+    } else {
+      syncEngine.stopHomeStream();
+    }
   },
 });
 
-// Preload snapshot, metadata cache, and relay routes in parallel with Keychain hydration so launch skips serial waits.
-stateSnapshot.preload();
+// Preload metadata cache and relay routes in parallel with Keychain hydration; SQLite mirror hydrates synchronously.
 metadataCache.preload();
 inBackground(relayStore.load(), "services: preload relayStore");
+
+/** The canonical SQLite tenant partition key (`server_id`) for the active server, or null when signed out. */
+export function activeServerId(session = sessionStore.getState(), using = fallbackStore.getState().using): string | null {
+  if (using === "fallback") {
+    return session.fallback?.signedIn
+      ? deriveServerId({
+          machineId: session.fallback.machineId,
+          serverUrl: session.fallback.url,
+          slot: "fallback",
+        })
+      : null;
+  }
+  if (session.status !== "signedIn") return null;
+  return deriveServerId({
+    machineId: session.machineId,
+    serverUrl: session.serverUrl,
+    slot: "server",
+  });
+}
 
 /** The server in use and this phone's sign-in on it: whose a kept state is. Null when signed in nowhere. */
 export function serverKey({ status, serverUrl, device, fallback } = sessionStore.getState()): string | null {
@@ -233,16 +267,29 @@ export function serverKey({ status, serverUrl, device, fallback } = sessionStore
 
 metadataCache.attach(queryClient, () => serverKey());
 
-/** Opens the app on the last state and metadata kept for this server; called once, as the kept sign-in is read. */
+/**
+ * Hydrates the SQLite mirror synchronously on launch (15-30 ms cold paint), migrates any legacy
+ * Phase 1A AsyncStorage drafts / 4 MB JSON snapshot once in background, and starts the Sync Engine.
+ */
 async function restoreState(): Promise<void> {
+  const sid = activeServerId();
   const key = serverKey();
-  const [kept] = await Promise.all([stateSnapshot.restore(key), metadataCache.hydrate(key, queryClient)]);
-  if (kept === null) return;
-  for (const entry of kept.roomStates) {
-    api.state.keep(entry.room, entry.etag, entry.state);
+  const room = prefsStore.getState().room;
+  if (sid !== null) {
+    syncEngine.hydrateSync(sid, room);
   }
-  if (kept.etag !== null) api.state.keep(kept.state.room, kept.etag, kept.state);
-  for (const [room, chat] of kept.chats) chatStore.getState().hold(room, chat);
+  stateSnapshot.ready.setState({ ready: true });
+
+  if (sid !== null) {
+    inBackground(
+      draftStore.migrateLegacyAsyncStorage(() => sid),
+      "services: migrate legacy drafts",
+    );
+    inBackground(syncEngine.migrateLegacySnapshotIfPresent(sid, room), "services: migrate legacy snapshot");
+    syncEngine.start(sid, room);
+  }
+
+  await metadataCache.hydrate(key, queryClient);
 }
 
 /** Marks cached state stale, optionally reconnects SSE and reveals the newest message, then forces an active refetch. */
@@ -273,6 +320,10 @@ function serverChanged(): void {
   roomSyncStore.getState().reset();
   needsUiStore.getState().reset();
   inBackground(queryClient.resetQueries(), "services: resetQueries");
+  const sid = activeServerId();
+  if (sid !== null) {
+    syncEngine.start(sid, prefsStore.getState().room);
+  }
 }
 
 export const fallbackStore = createFallbackStore({
@@ -283,9 +334,13 @@ export const fallbackStore = createFallbackStore({
     liveActivities.reset();
   },
 });
-// Another server, or another sign-in on the same one, before the first answer: nothing of the last one is shown for it.
+// Another server, or another sign-in on the same one: atomically wipe the departed server's SQLite mirror and media dir.
 sessionStore.subscribe((now, before) => {
   if (before.status === "signedIn" && serverKey(now) !== serverKey(before)) {
+    const oldSid = activeServerId(before, fallbackStore.getState().using);
+    if (oldSid !== null) {
+      inBackground(syncEngine.wipeServer(oldSid), "services: wipe departed server mirror");
+    }
     serverImageLoader.clearMemoryCache();
     inBackground(stateSnapshot.clear(), "services: clear state snapshot");
     inBackground(metadataCache.clear(), "services: clear metadata cache");
@@ -418,6 +473,10 @@ sessionStore.subscribe((now, before) => {
       const host = resolveHomeDeviceName(undefined, { serverHost: now.serverUrl });
       if (host !== "Home") prefsStore.getState().setHomeDeviceName(host);
     }
+    const sid = activeServerId(now, fallbackStore.getState().using);
+    if (sid !== null && before.status === "signedOut") {
+      syncEngine.start(sid, prefsStore.getState().room);
+    }
     sendWaitingNotes();
     flushWaitingCaptures();
   }
@@ -427,8 +486,10 @@ AppState.addEventListener("change", (state) => {
     inBackground(stateSnapshot.flush(), "services: write state snapshot");
     inBackground(draftStore.flush(), "services: flush drafts");
     inBackground(metadataCache.flush(), "services: flush metadata cache");
+    syncEngine.setForeground(false);
   }
   if (state !== "active") return;
+  syncEngine.setForeground(true);
   sendWaitingNotes();
   flushWaitingCaptures();
 });
@@ -436,14 +497,18 @@ AppState.addEventListener("change", (state) => {
 // What the server held for a session that left belongs to nobody now.
 sessionStore.subscribe((now, before) => {
   if (before.status === "signedIn" && now.status === "signedOut") {
+    const oldSid = activeServerId(before, fallbackStore.getState().using);
     liveStore.setState({ byRoom: {}, following: {}, doingSeq: {}, thinkingHeading: {}, handedOffId: {}, lastEndedTurn: {} });
     roomNotificationsStore.getState().reset();
     roomSyncStore.getState().reset();
     needsUiStore.getState().reset();
     chatStore.setState({ chats: {}, complete: {} });
-    draftStore.getState().clearServerDrafts(serverKey(before));
+    draftStore.getState().clearServerDrafts(oldSid ?? serverKey(before));
     serverImageLoader.clearMemoryCache();
     inBackground(metadataCache.clear(), "services: clear metadata cache");
+    if (oldSid !== null) {
+      inBackground(syncEngine.wipeServer(oldSid), "services: wipe server mirror on signOut");
+    }
     queryClient.clear();
     diaryStore.getState().forgetServer();
   }

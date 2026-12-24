@@ -16,14 +16,15 @@ import { foregroundEvery } from "@/health/sharing";
 import {
   actionsStore,
   fallbackStore,
-  forceRefreshRoom,
   healthStore,
   liveActivities,
   mobileTransport,
+  networkMonitor,
   pushStore,
   roomSyncStore,
   sessionStore,
   stateSnapshot,
+  syncEngine,
 } from "@/services";
 import { followAppFocus } from "@/state/appFocus";
 import { usePrefs, useSession } from "@/state/hooks";
@@ -34,6 +35,7 @@ import { currentTheme, shownTheme } from "@/state/theme";
 import { reduceTransparencyStore } from "@/ui";
 
 followAppFocus();
+inBackground(networkMonitor.start(), "App: network monitor");
 inBackground(sessionStore.getState().start(), "App: start");
 // With Share Health on, Health's changes are listened for from launch: Health wakes the app in the background for them.
 inBackground(healthStore.getState().start(), "App: health");
@@ -47,11 +49,12 @@ const handleAppResume = createAppResumeHandler({
   initiallyBackgrounded: AppState.currentState === "background",
   onBackground: () => {
     roomSyncStore.getState().setSsePaused(true);
+    syncEngine.setForeground(false);
   },
   onResumeFromBackground: () => {
     roomSyncStore.getState().setSsePaused(false);
     roomSyncStore.getState().bumpReconnectAll();
-    forceRefreshRoom(undefined, { reconnectLive: false });
+    syncEngine.setForeground(true);
   },
   onActive: () => {
     if (!pushStore.getState().registered) inBackground(pushStore.getState().sync(), "App: sync");

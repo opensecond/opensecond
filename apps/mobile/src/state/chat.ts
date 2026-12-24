@@ -10,11 +10,13 @@ export const pageSize = 60;
  * starts over. What's held after the page stays: the server's chat only grows.
  */
 export function join(held: readonly ChatMsg[], page: readonly ChatMsg[]): ChatMsg[] {
-  const first = page[0]?.id;
-  const last = page[page.length - 1]?.id;
-  if (first === undefined || last === undefined) return [...held];
-  const touches = page.length < pageSize || held.some((m) => m.id >= first);
-  return [...(touches ? held.filter((m) => m.id < first) : []), ...page, ...held.filter((m) => m.id > last)];
+  const cleanHeld = held.filter((m) => m.id > 0);
+  const cleanPage = page.filter((m) => m.id > 0);
+  const first = cleanPage[0]?.id;
+  const last = cleanPage[cleanPage.length - 1]?.id;
+  if (first === undefined || last === undefined) return cleanHeld;
+  const touches = cleanPage.length < pageSize || cleanHeld.some((m) => m.id >= first);
+  return [...(touches ? cleanHeld.filter((m) => m.id < first) : []), ...cleanPage, ...cleanHeld.filter((m) => m.id > last)];
 }
 
 export interface ChatState {

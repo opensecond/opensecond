@@ -155,6 +155,7 @@ export function createExpoConfig(config: ConfigContext["config"], env: Record<st
     },
     plugins: [
       "expo-secure-store",
+      "expo-sqlite",
       // The native tab bar: Material 3's bottom navigation on Android wants a Material 3 app theme.
       ["react-native-bottom-tabs", { theme: "material3" }],
       // The server's pushes name this channel (its name on the wire); FCM uses it too for any that arrive before

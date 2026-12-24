@@ -127,8 +127,11 @@ export {
   type Author,
 } from "./wire";
 export {
+  AGENT_UPDATED_EVENT,
+  APPROVAL_UPDATED_EVENT,
   APPROVALS_EVENT,
   DELTA_EVENT,
+  GROUP_INFO_UPDATED_EVENT,
   LIVE_DELIVERY_BUFFERED,
   LIVE_STREAM_V2,
   LIVE_STREAM_V3,
@@ -137,17 +140,21 @@ export {
   PLAN_EVENT,
   ROOM_CONTEXT_EVENT,
   ROOM_NOTIFICATIONS_EVENT,
+  ROOM_UPDATED_EVENT,
   ROOMS_EVENT,
   SNAPSHOT_EVENT,
+  SPACE_UPDATED_EVENT,
   STEP_EVENT,
   SUBAGENT_EVENT,
   TASK_LIVE_EVENT,
   THINK_EVENT,
+  THREAD_UPDATED_EVENT,
   TURN_END_EVENT,
   TYPING_EVENT,
   decodeRoomStreamEvent,
   followRoomLive,
   followSession,
+  type RoomEntityStreamEvent,
   type RoomLiveOptions,
 } from "./live";
 export * from "./types";

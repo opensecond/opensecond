@@ -18,6 +18,20 @@ export function statePollMs(now: { failing: boolean; following: boolean; answere
   return Math.max(retryMs, pace - Math.max(0, now.answeredAgo ?? 0));
 }
 
+/**
+ * Suspends the 3 s `HomeScreen` polling interval while Global Home SSE (`scope=home`) is connected
+ * and healthy; gracefully falls back to `statePollMs` when offline or unsupported.
+ */
+export function effectiveStatePollMs(now: {
+  failing: boolean;
+  following: boolean;
+  homeFollowing?: boolean;
+  answeredAgo?: number;
+}): number | false {
+  if (!now.failing && now.homeFollowing === true) return false;
+  return statePollMs(now);
+}
+
 /** Runs `refresh` once for the calls of the next `afterMs`: each one alone would cut off the download the last began. */
 export function coalesced(
   refresh: () => void,

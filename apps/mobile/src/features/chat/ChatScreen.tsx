@@ -31,9 +31,9 @@ import { inBackground } from "@/log";
 import { useOpenLink } from "@/navigation/links";
 import { resolveChatBack } from "@/navigation/openChat";
 import type { ChatTeammateContext, RootScreenProps } from "@/navigation/types";
-import { api, chatStore, draftStore, liteStore, liveStore, prefsStore, talkStore } from "@/services";
+import { api, chatStore, draftStore, liteStore, liveStore, prefsStore, syncEngine, talkStore } from "@/services";
 import { offlineReason } from "@/state/connection";
-import { selectDraftQuotes, selectDraftText } from "@/state/drafts";
+import { selectDraftAttachments, selectDraftQuotes, selectDraftText } from "@/state/drafts";
 import {
   useActiveAgentIds,
   useLiveTurns,
@@ -43,6 +43,7 @@ import {
   useFallback,
   useLite,
   useLive,
+  useMirror,
   usePrefs,
   useRoomNotificationsStore,
   useRoomSync,
@@ -184,8 +185,11 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   );
   const queued = useMemo(() => (here ? (data?.queued ?? []) : []), [here, data?.queued]);
   const busySendMode = data?.busySendMode ?? "queue";
-  const pending = useTalk((s) => s.pending[room]);
-  const sent = pending !== undefined && chat !== undefined && delivered(pending, chat);
+  const outboxPending = useMirror((s) => s.pendingByRoom[room]);
+  const outboxPendingClientId = useMirror((s) => s.pendingClientIdByRoom[room]);
+  const talkPending = useTalk((s) => s.pending[room]);
+  const pending = outboxPending ?? talkPending;
+  const sent = outboxPending !== undefined ? false : talkPending !== undefined && chat !== undefined && delivered(talkPending, chat);
   const latest = useMemo(() => chat?.findLast((m) => !m.mine && !m.event)?.id, [chat]);
   useSeen(room, here && data?.unread === true, latest);
 
@@ -671,6 +675,20 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     });
   }, [room]);
   const activeQuotes = useDraftStore(useMemo(() => selectDraftQuotes(activeServerKey, room), [activeServerKey, room]));
+  const activeAttachments = useDraftStore(useMemo(() => selectDraftAttachments(activeServerKey, room), [activeServerKey, room]));
+  const setDraftAttachments = useCallback(
+    (files: readonly ChatFile[]) => draftStore.getState().setDraftAttachments(activeServerKey, room, files),
+    [activeServerKey, room],
+  );
+  // Flush debounced SQLite drafts immediately on room blur, switch, or unmount.
+  useEffect(() => {
+    if (!focused) {
+      inBackground(draftStore.flush(), "ChatScreen: flush draft on blur");
+    }
+    return () => {
+      inBackground(draftStore.flush(), "ChatScreen: flush draft on unmount");
+    };
+  }, [focused, room]);
   const removeQuote = useCallback(
     (index: number) => draftStore.getState().removeDraftQuote(activeServerKey, room, index),
     [activeServerKey, room],
@@ -688,6 +706,20 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     (words: string, files: ChatFile[]) => {
       if (emberLiteActive) {
         inBackground(liteStore.getState().send(words), "ChatScreen: send lite");
+        draftStore.getState().clearDraft(activeServerKey, room);
+        return;
+      }
+      const sid = syncEngine?.getActiveServerId?.();
+      if (sid && syncEngine?.outbox) {
+        // Atomic handoff: SQLite inserts optimistic message + outbox entry and clears draft in one transaction.
+        syncEngine.outbox.enqueueSendMessage(sid, {
+          roomId: room,
+          text: words,
+          files,
+          reply: activeQuotes[0] ?? null,
+          quotes: [...activeQuotes],
+          isThread: thread !== null,
+        });
         draftStore.getState().clearDraft(activeServerKey, room);
         return;
       }
@@ -833,7 +865,14 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
 
   const listInsets = useMemo(() => ({ top: topInset, bottom: bottomInset }), [topInset, bottomInset]);
   const handleLoadEarlier = useCallback(() => chatStore.getState().loadEarlier(room), [room]);
-  const handleRetrySend = useCallback(() => inBackground(talkStore.getState().retry(room), "ChatScreen: retry"), [room]);
+  const handleRetrySend = useCallback(() => {
+    const sid = syncEngine?.getActiveServerId?.();
+    if (sid && outboxPendingClientId && syncEngine?.outbox) {
+      syncEngine.outbox.retryItem(sid, outboxPendingClientId);
+      return;
+    }
+    inBackground(talkStore.getState().retry(room), "ChatScreen: retry");
+  }, [outboxPendingClientId, room]);
   const handlePin = useCallback((m: ChatMsg) => pin.mutate(m), [pin]);
   const handleUnpin = useCallback((m: ChatMsg) => unpin.mutate(m.id), [unpin]);
   const handleQuickReply = useCallback((words: string) => send(words, []), [send]);
@@ -1126,6 +1165,8 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             quotes={activeQuotes}
             onRemoveQuote={removeQuote}
             onClearQuotes={clearQuotes}
+            draftAttachments={activeAttachments}
+            onDraftAttachmentsChange={setDraftAttachments}
             dictation={data?.voice === true}
             working={emberLiteActive ? liteSending : working}
             busySendMode={busySendMode}

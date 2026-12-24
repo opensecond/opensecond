@@ -18,6 +18,7 @@ import {
 import { isTimeoutAbort, type Fetch, type UploadFile } from "@/api/fetch";
 import type { ServerAddress } from "@/api/server";
 import type { DeviceKeyStore } from "./deviceKey";
+import type { NetworkLinkKind } from "./networkMonitor";
 import type { RelayStore } from "./relayStore";
 
 export interface SealedPairFlowOptions {
@@ -66,6 +67,8 @@ export interface MobileTransportOptions {
   onSignedOut?: () => void;
   /** Optional Directory lookup to discover an updated regional gateway URL after a relay failure. */
   resolveRelayUrl?: (machineId: string) => Promise<string | null>;
+  /** Optional callback reporting whether the OS is currently on a cellular link. */
+  isCellular?: () => boolean;
   log?: (where: string, cause: unknown) => void;
 }
 
@@ -80,7 +83,9 @@ export interface MobileTransport {
   foreground(active: boolean): void;
   onForeground(): Promise<boolean>;
   probeLiveness(timeoutMs?: number): Promise<boolean>;
-  networkChanged(): Promise<boolean>;
+  setNetworkKind(kind: NetworkLinkKind): void;
+  isCellular(): boolean;
+  networkChanged(kind?: NetworkLinkKind): Promise<boolean>;
   getRouteKind(): ActiveRouteKind | null;
   isRelayPrimary(): boolean;
   reset(): Promise<void>;
@@ -190,6 +195,9 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
   let activeManagerKey: string | null = null;
   let lastRelayLookupAt = 0;
   let isForeground = false;
+  let networkKind: NetworkLinkKind = "unknown";
+
+  const cellularNow = (): boolean => networkKind === "cellular" || Boolean(options.isCellular?.());
 
   const probeFetch: ProbeFetch = async (url, init) => {
     const res = await options.nativeFetch(url, { method: "GET", signal: init?.signal });
@@ -234,7 +242,7 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
       webSocketFactory: options.webSocketFactory,
       now,
       random,
-      directHeadStartMs: options.directHeadStartMs,
+      directHeadStartMs: cellularNow() ? 0 : options.directHeadStartMs,
       probeTimeoutMs: options.probeTimeoutMs,
       moveBackPollMs: options.moveBackPollMs,
       onRouteChange: (kind, url) => {
@@ -538,10 +546,30 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     return probeLiveness();
   }
 
-  async function networkChanged(): Promise<boolean> {
+  function setNetworkKind(kind: NetworkLinkKind): void {
+    networkKind = kind;
+  }
+
+  function isCellular(): boolean {
+    return cellularNow();
+  }
+
+  async function networkChanged(kind?: NetworkLinkKind): Promise<boolean> {
+    if (kind !== undefined) {
+      networkKind = kind;
+    }
     await options.relayStore.load();
     const mgr = ensureManager();
     if (mgr === null) return false;
+    // Moving onto cellular invalidates direct LAN routes immediately so requests dial relay at t = 0.
+    if (cellularNow()) {
+      const active = mgr.getActiveRoute();
+      if (active?.type === "direct") {
+        const next = await mgr.reportDirectFailure(active.route.url);
+        return next?.type === "relay";
+      }
+      return mgr.networkChanged();
+    }
     return mgr.networkChanged();
   }
 
@@ -573,6 +601,8 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     foreground,
     onForeground,
     probeLiveness,
+    setNetworkKind,
+    isCellular,
     networkChanged,
     getRouteKind,
     isRelayPrimary,

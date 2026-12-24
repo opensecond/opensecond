@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Image, StyleSheet, View, type ImageLoadEvent, type ImageStyle, type StyleProp } from "react-native";
 import { isServerPath } from "@/api";
-import { api, mobileTransport, serverImageLoader } from "@/services";
+import { api, serverImageLoader } from "@/services";
 import { useTheme } from "@/theme";
 import { Icon } from "@/ui";
 import { withThumbWidth } from "./serverImageLoader";
@@ -26,14 +26,10 @@ export function ServerImage({ path, thumbWidth, style, resizeMode = "cover", acc
   const { colors } = useTheme();
   const isHttps = /^https:\/\//.test(path);
   const serverPath = isServerPath(path);
-  const requestPath = serverPath ? withThumbWidth(path, thumbWidth) : path;
-  const preferTransport =
-    serverPath &&
-    serverImageLoader !== undefined &&
-    (mobileTransport?.getRouteKind?.() === "relay" || mobileTransport?.isRelayPrimary?.() === true);
-  const [fallbackPath, setFallbackPath] = useState<string | null>(null);
-  const fallbackToTransport = fallbackPath === requestPath;
-  const useTransport = serverPath && serverImageLoader !== undefined && (preferTransport || fallbackToTransport);
+  const thumbFormat = thumbWidth ? "webp" : undefined;
+  const requestPath = serverPath ? withThumbWidth(path, thumbWidth, thumbFormat) : path;
+  // Route server images through the SQLite-indexed media LRU cache (and sealed tunnel when on relay).
+  const useTransport = serverPath && serverImageLoader !== undefined;
   const cachedUri = useTransport && serverImageLoader ? serverImageLoader.getCachedUri(requestPath) : null;
   const [transportState, setTransportState] = useState<{ key: string; uri: string | null; failed: boolean } | null>(null);
   const resolvedTransportUri = cachedUri ?? (transportState?.key === requestPath ? transportState.uri : null);
@@ -44,7 +40,7 @@ export function ServerImage({ path, thumbWidth, style, resizeMode = "cover", acc
     const controller = new AbortController();
     let cancelled = false;
     serverImageLoader
-      .load(path, { thumbWidth, signal: controller.signal })
+      .load(path, { thumbWidth, thumbFormat, signal: controller.signal })
       .then((uri) => {
         if (!cancelled) setTransportState({ key: requestPath, uri, failed: false });
       })
@@ -55,7 +51,7 @@ export function ServerImage({ path, thumbWidth, style, resizeMode = "cover", acc
       cancelled = true;
       controller.abort();
     };
-  }, [useTransport, cachedUri, path, requestPath, thumbWidth]);
+  }, [useTransport, cachedUri, path, requestPath, thumbWidth, thumbFormat]);
 
   // An https picture loads as itself, without the session; OpenSecond's own paths go through transport on relay or headers on LAN.
   const source = isHttps
@@ -79,10 +75,6 @@ export function ServerImage({ path, thumbWidth, style, resizeMode = "cover", acc
     }
   };
   const handleError = () => {
-    if (!useTransport && serverPath && serverImageLoader !== undefined && !fallbackToTransport) {
-      setFallbackPath(requestPath);
-      return;
-    }
     setImgState({ key: requestPath, status: "failed" });
   };
 

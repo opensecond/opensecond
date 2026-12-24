@@ -5,7 +5,13 @@ import type { OpenSecondHttp } from "./http";
 import { parseSse, type SseMessage } from "./sse";
 import {
   LIVE_STREAM_V5,
+  type Agent,
+  type AgentInfoResponse,
+  type AgentRow,
+  type Approval,
   type ApprovalsEvent,
+  type GroupInfoResponse,
+  type GroupMemberView,
   type Live,
   type LiveDelta,
   type LiveMessageEvent,
@@ -20,16 +26,23 @@ import {
   type RoomContextEvent,
   type RoomContextUsage,
   type RoomNotificationsEvent,
+  type RoomPatchResponse,
+  type RoomRow,
   type RoomsEvent,
   type RoomStreamEvent,
   type SessionLiveEvent,
+  type SpaceView,
   type TaskLiveEvent,
+  type ThreadDetail,
+  type ThreadSummary,
 } from "./types";
 
 export interface StreamOptions {
   signal: AbortSignal;
   /** No bytes for this long (the server pings every 15 s): the connection is dead, open a new one. */
   idleMs?: number;
+  /** Optional `Last-Event-ID` header sent on reconnect so buffered streams resume cleanly. */
+  lastEventId?: string | number | null;
 }
 
 /** One connection to a server-sent event stream, its messages until it ends or goes quiet. */
@@ -44,7 +57,11 @@ async function* openStream(http: OpenSecondHttp, path: string, query: Query, opt
   };
   try {
     alive();
-    const response = await http.send(path, { query, timeoutMs: 0, signal: idle.signal, headers: { Accept: "text/event-stream" } });
+    const headers: Record<string, string> = { Accept: "text/event-stream" };
+    if (options.lastEventId !== undefined && options.lastEventId !== null && String(options.lastEventId) !== "") {
+      headers["Last-Event-ID"] = String(options.lastEventId);
+    }
+    const response = await http.send(path, { query, timeoutMs: 0, signal: idle.signal, headers });
     if (!response.ok || response.body === null) throw new ApiError(response.status, `HTTP ${response.status}`);
     for await (const message of parseSse(response.body, { onChunk: alive, signal: idle.signal })) yield message;
   } finally {
@@ -125,6 +142,76 @@ export const ROOMS_EVENT = "rooms";
 /** The room stream's event when a task's live state updates (`task_live` event). */
 export const TASK_LIVE_EVENT = "task_live";
 
+/** Typed SSE `v=5` entity events shared by room streams and the global home stream. */
+export const AGENT_UPDATED_EVENT = "agent_updated";
+export const ROOM_UPDATED_EVENT = "room_updated";
+export const GROUP_INFO_UPDATED_EVENT = "group_info_updated";
+export const THREAD_UPDATED_EVENT = "thread_updated";
+export const APPROVAL_UPDATED_EVENT = "approval_updated";
+export const SPACE_UPDATED_EVENT = "space_updated";
+
+export type RoomEntityStreamEvent =
+  | {
+      kind: "chat_message";
+      seq: number | null;
+      roomId: number;
+      turn?: number | null;
+      agentId?: string | null;
+      clientId?: string | null;
+      message: LiveMessageEvent["message"] & {
+        clientId?: string | null;
+        isGuestAuthored?: boolean | null;
+        senderKind?: string | null;
+        senderId?: string | null;
+        authorName?: string | null;
+        updatedAt?: string | null;
+      };
+    }
+  | {
+      kind: "agent_updated";
+      seq: number | null;
+      agentId: string;
+      deleted?: boolean;
+      agent?: Agent | AgentInfoResponse | AgentRow;
+    }
+  | {
+      kind: "room_updated";
+      seq: number | null;
+      roomId: number;
+      deleted?: boolean;
+      room?: RoomRow | RoomPatchResponse;
+    }
+  | {
+      kind: "group_info_updated";
+      seq: number | null;
+      roomId: number;
+      groupInfo?: GroupInfoResponse;
+      members?: GroupMemberView[];
+      member?: GroupMemberView;
+      removedAgentId?: string;
+    }
+  | {
+      kind: "thread_updated";
+      seq: number | null;
+      threadId: number;
+      deleted?: boolean;
+      thread?: ThreadSummary | ThreadDetail;
+    }
+  | {
+      kind: "approval_updated";
+      seq: number | null;
+      approvalId: number;
+      deleted?: boolean;
+      approval?: Approval;
+    }
+  | {
+      kind: "space_updated";
+      seq: number | null;
+      spaceId: number;
+      deleted?: boolean;
+      space?: SpaceView;
+    };
+
 export interface RoomLiveOptions extends FollowOptions {
   /** An approval request changed (an `approvals` event): what shows approvals should be fetched again. */
   onApprovals?: (event: ApprovalsEvent) => void;
@@ -138,6 +225,107 @@ export interface RoomLiveOptions extends FollowOptions {
   onTaskLive?: (event: TaskLiveEvent) => void;
   /** A typed v2 live stream event (`snapshot`, `delta`, `think`, `step`, `chat_message`, `turn_end`, `queue`). */
   onStreamEvent?: (event: RoomStreamEvent) => void;
+  /** A typed SSE `v=5` entity event carrying optional monotonic `seq` for mirror patching. */
+  onEntityEvent?: (event: RoomEntityStreamEvent) => void;
+  /** Supplies the last applied monotonic `seq` for the `Last-Event-ID` reconnect header. */
+  getLastEventId?: () => string | number | null;
+}
+
+function parseSeq(idHeader?: string | null, bodySeq?: unknown): number | null {
+  if (typeof bodySeq === "number" && Number.isInteger(bodySeq) && bodySeq > 0) return bodySeq;
+  if (typeof idHeader === "string" && idHeader.trim() !== "") {
+    const n = Number(idHeader.trim());
+    if (Number.isInteger(n) && n > 0) return n;
+  }
+  return null;
+}
+
+function decodeEntityEvent(message: SseMessage, fallbackRoomId: number): RoomEntityStreamEvent | undefined {
+  const payload = parseJson<Record<string, unknown>>(message.data);
+  if (!payload || typeof payload !== "object") return undefined;
+  const seq = parseSeq(message.id, payload.seq);
+  const roomIdFrom = (obj: Record<string, unknown>, fb?: number): number =>
+    typeof obj.roomId === "number" ? obj.roomId : typeof obj.room === "number" ? obj.room : (fb ?? fallbackRoomId);
+
+  switch (message.event) {
+    case MESSAGE_EVENT: {
+      type EntityMsg = Extract<RoomEntityStreamEvent, { kind: "chat_message" }>["message"];
+      const msg = payload.message as EntityMsg | undefined;
+      if (!msg || typeof msg !== "object") return undefined;
+      const clientId = typeof payload.clientId === "string" ? payload.clientId : typeof msg.clientId === "string" ? msg.clientId : null;
+      const isGuestAuthored =
+        typeof payload.isGuestAuthored === "boolean"
+          ? payload.isGuestAuthored
+          : typeof msg.isGuestAuthored === "boolean"
+            ? msg.isGuestAuthored
+            : undefined;
+      return {
+        kind: "chat_message",
+        seq,
+        roomId: roomIdFrom(payload, fallbackRoomId),
+        turn: typeof payload.turn === "number" ? payload.turn : null,
+        agentId: typeof payload.agentId === "string" ? payload.agentId : null,
+        clientId,
+        message: {
+          ...msg,
+          ...(clientId !== null ? { clientId } : {}),
+          ...(isGuestAuthored !== undefined ? { isGuestAuthored } : {}),
+        },
+      };
+    }
+    case AGENT_UPDATED_EVENT: {
+      const agent =
+        typeof payload.agent === "object" && payload.agent !== null ? (payload.agent as Agent | AgentInfoResponse | AgentRow) : undefined;
+      const agentId = typeof payload.agentId === "string" ? payload.agentId : agent?.id;
+      if (!agentId) return undefined;
+      return { kind: "agent_updated", seq, agentId, deleted: payload.deleted === true, agent };
+    }
+    case ROOM_UPDATED_EVENT: {
+      const room = typeof payload.room === "object" && payload.room !== null ? (payload.room as RoomRow | RoomPatchResponse) : undefined;
+      return {
+        kind: "room_updated",
+        seq,
+        roomId: roomIdFrom(payload, room?.id ?? fallbackRoomId),
+        deleted: payload.deleted === true,
+        room,
+      };
+    }
+    case GROUP_INFO_UPDATED_EVENT: {
+      const groupInfo =
+        typeof payload.groupInfo === "object" && payload.groupInfo !== null ? (payload.groupInfo as GroupInfoResponse) : undefined;
+      return {
+        kind: "group_info_updated",
+        seq,
+        roomId: roomIdFrom(payload, groupInfo?.room ?? fallbackRoomId),
+        groupInfo,
+        members: Array.isArray(payload.members) ? (payload.members as GroupMemberView[]) : undefined,
+        member: typeof payload.member === "object" && payload.member !== null ? (payload.member as GroupMemberView) : undefined,
+        removedAgentId: typeof payload.removedAgentId === "string" ? payload.removedAgentId : undefined,
+      };
+    }
+    case THREAD_UPDATED_EVENT: {
+      const thread =
+        typeof payload.thread === "object" && payload.thread !== null ? (payload.thread as ThreadSummary | ThreadDetail) : undefined;
+      const threadId = typeof payload.threadId === "number" ? payload.threadId : typeof payload.id === "number" ? payload.id : thread?.id;
+      if (threadId === undefined) return undefined;
+      return { kind: "thread_updated", seq, threadId, deleted: payload.deleted === true, thread };
+    }
+    case APPROVAL_UPDATED_EVENT: {
+      const approval = typeof payload.approval === "object" && payload.approval !== null ? (payload.approval as Approval) : undefined;
+      const approvalId =
+        typeof payload.approvalId === "number" ? payload.approvalId : typeof payload.id === "number" ? payload.id : approval?.id;
+      if (approvalId === undefined) return undefined;
+      return { kind: "approval_updated", seq, approvalId, deleted: payload.deleted === true, approval };
+    }
+    case SPACE_UPDATED_EVENT: {
+      const space = typeof payload.space === "object" && payload.space !== null ? (payload.space as SpaceView) : undefined;
+      const spaceId = typeof payload.spaceId === "number" ? payload.spaceId : typeof payload.id === "number" ? payload.id : space?.id;
+      if (spaceId === undefined) return undefined;
+      return { kind: "space_updated", seq, spaceId, deleted: payload.deleted === true, space };
+    }
+    default:
+      return undefined;
+  }
 }
 
 function isRoomContextUsage(value: unknown): value is RoomContextUsage {
@@ -228,7 +416,12 @@ export function followRoomLive(
 ): Promise<void> {
   return follow(
     (signal) =>
-      openStream(http, "/api/live", { room, v: LIVE_STREAM_V5, delivery: LIVE_DELIVERY_BUFFERED }, { signal, idleMs: options.idleMs }),
+      openStream(
+        http,
+        "/api/live",
+        { room, v: LIVE_STREAM_V5, delivery: LIVE_DELIVERY_BUFFERED },
+        { signal, idleMs: options.idleMs, lastEventId: options.getLastEventId?.() ?? null },
+      ),
     (message) => {
       if (message.event === APPROVALS_EVENT) {
         const event = parseJson<ApprovalsEvent>(message.data);
@@ -277,6 +470,16 @@ export function followRoomLive(
           options.onTaskLive?.(event);
         }
         return;
+      }
+      if (options.onEntityEvent) {
+        const entityEvent = decodeEntityEvent(message, room);
+        if (entityEvent !== undefined && entityEvent.kind !== "chat_message") {
+          options.onEntityEvent(entityEvent);
+          return;
+        }
+        if (entityEvent !== undefined && entityEvent.kind === "chat_message") {
+          options.onEntityEvent(entityEvent);
+        }
       }
       const streamEvent = decodeRoomStreamEvent(http, message.event, message.data);
       if (streamEvent !== undefined) {

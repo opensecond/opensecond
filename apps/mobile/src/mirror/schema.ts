@@ -1,0 +1,363 @@
+import type { SqliteAdapter } from "./sqlite";
+
+/** Current local SQLite mirror schema version tracked in `sync_meta.schema_version`. */
+export const MIRROR_SCHEMA_VERSION = 1;
+
+/** All 11 normalized tables defined by the local-first mirror schema. */
+export const MIRROR_TABLES = [
+  "sync_meta",
+  "spaces",
+  "rooms",
+  "agents",
+  "room_members",
+  "messages",
+  "threads",
+  "entities_cache",
+  "drafts",
+  "outbox",
+  "media_cache",
+] as const;
+
+export type MirrorTableName = (typeof MIRROR_TABLES)[number];
+
+/** Server-synced tables dropped and rebuilt on incompatible schema upgrades or `reset: true`. */
+export const SERVER_SYNCED_TABLES = ["spaces", "rooms", "agents", "room_members", "messages", "threads", "entities_cache"] as const;
+
+export type ServerSyncedTableName = (typeof SERVER_SYNCED_TABLES)[number];
+
+/** Connection pragmas applied whenever the mirror database opens. */
+export const MIRROR_PRAGMAS = `
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA foreign_keys = ON;
+`;
+
+const SYNC_META_DDL = `
+CREATE TABLE IF NOT EXISTS sync_meta (
+  server_id           TEXT PRIMARY KEY,
+  last_seq            INTEGER NOT NULL DEFAULT 0,
+  bootstrap_at        TEXT,
+  schema_version      INTEGER NOT NULL,
+  server_schema_epoch TEXT,
+  etag                TEXT,
+  updated_at          TEXT NOT NULL
+);`;
+
+const SPACES_DDL = `
+CREATE TABLE IF NOT EXISTS spaces (
+  server_id   TEXT NOT NULL,
+  id          INTEGER NOT NULL,
+  name        TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  icon        TEXT,
+  is_personal INTEGER NOT NULL DEFAULT 0,
+  sort_order  INTEGER NOT NULL DEFAULT 0,
+  archived    INTEGER NOT NULL DEFAULT 0,
+  data_json   TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  deleted_at  TEXT,
+  PRIMARY KEY (server_id, id)
+);`;
+
+const ROOMS_DDL = `
+CREATE TABLE IF NOT EXISTS rooms (
+  server_id              TEXT NOT NULL,
+  id                     INTEGER NOT NULL,
+  space_id               INTEGER NOT NULL,
+  parent_id              INTEGER,
+  task_id                INTEGER,
+  name                   TEXT NOT NULL,
+  kind                   TEXT NOT NULL,
+  visibility             TEXT NOT NULL,
+  archived               INTEGER NOT NULL DEFAULT 0,
+  starred                INTEGER NOT NULL DEFAULT 0,
+  unread_count           INTEGER NOT NULL DEFAULT 0,
+  needs_count            INTEGER NOT NULL DEFAULT 0,
+  last_message_id        INTEGER,
+  last_message_preview   TEXT,
+  last_message_at        TEXT,
+  last_mine              INTEGER NOT NULL DEFAULT 0,
+  lead_agent_id          TEXT,
+  group_brief            TEXT,
+  group_brief_version    INTEGER NOT NULL DEFAULT 0,
+  group_brief_updated_by TEXT,
+  notification_mode      TEXT,
+  oldest_loaded_msg_id   INTEGER,
+  newest_loaded_msg_id   INTEGER,
+  has_earlier            INTEGER NOT NULL DEFAULT 1,
+  data_json              TEXT NOT NULL,
+  updated_at             TEXT NOT NULL,
+  deleted_at             TEXT,
+  PRIMARY KEY (server_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_rooms_space_activity
+  ON rooms (server_id, archived, space_id, last_message_at DESC);`;
+
+const AGENTS_DDL = `
+CREATE TABLE IF NOT EXISTS agents (
+  server_id           TEXT NOT NULL,
+  id                  TEXT NOT NULL,
+  name                TEXT NOT NULL,
+  role                TEXT,
+  persona_summary     TEXT,
+  instructions        TEXT,
+  avatar              TEXT,
+  home_space_id       INTEGER NOT NULL,
+  principal_kind      TEXT NOT NULL,
+  active              INTEGER NOT NULL DEFAULT 1,
+  availability_status TEXT NOT NULL DEFAULT 'available',
+  dm_room_id          INTEGER,
+  brain_model         TEXT,
+  brain_provider      TEXT,
+  brain_json          TEXT,
+  spaces_json         TEXT NOT NULL DEFAULT '[]',
+  notification_mode   TEXT,
+  monthly_limit_cents INTEGER,
+  budget_spent_cents  INTEGER NOT NULL DEFAULT 0,
+  data_json           TEXT NOT NULL,
+  etag                TEXT,
+  updated_at          TEXT NOT NULL,
+  deleted_at          TEXT,
+  PRIMARY KEY (server_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_agents_space
+  ON agents (server_id, home_space_id, active);`;
+
+const ROOM_MEMBERS_DDL = `
+CREATE TABLE IF NOT EXISTS room_members (
+  server_id                 TEXT NOT NULL,
+  room_id                   INTEGER NOT NULL,
+  agent_id                  TEXT NOT NULL,
+  mode                      TEXT NOT NULL CHECK (mode IN ('active', 'listen', 'mention')),
+  is_lead                   INTEGER NOT NULL DEFAULT 0,
+  is_guest                  INTEGER NOT NULL DEFAULT 0,
+  share_past_messages       INTEGER NOT NULL DEFAULT 1,
+  history_cutoff_message_id INTEGER,
+  joined_at                 TEXT NOT NULL,
+  availability_status       TEXT NOT NULL DEFAULT 'available',
+  data_json                 TEXT NOT NULL,
+  updated_at                TEXT NOT NULL,
+  PRIMARY KEY (server_id, room_id, agent_id)
+);
+CREATE INDEX IF NOT EXISTS idx_room_members_agent
+  ON room_members (server_id, agent_id);`;
+
+const MESSAGES_DDL = `
+CREATE TABLE IF NOT EXISTS messages (
+  server_id         TEXT NOT NULL,
+  room_id           INTEGER NOT NULL,
+  id                INTEGER NOT NULL,
+  client_id         TEXT,
+  sender_kind       TEXT NOT NULL,
+  sender_id         TEXT,
+  agent_id          TEXT,
+  author_name       TEXT,
+  body_text         TEXT NOT NULL DEFAULT '',
+  blocks_json       TEXT NOT NULL DEFAULT '[]',
+  reply_to_id       INTEGER,
+  is_guest_authored INTEGER NOT NULL DEFAULT 0,
+  created_at        TEXT NOT NULL,
+  updated_at        TEXT NOT NULL,
+  deleted_at        TEXT,
+  PRIMARY KEY (server_id, room_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_messages_room_page
+  ON messages (server_id, room_id, id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_id
+  ON messages (server_id, client_id)
+  WHERE client_id IS NOT NULL;`;
+
+const THREADS_DDL = `
+CREATE TABLE IF NOT EXISTS threads (
+  server_id         TEXT NOT NULL,
+  id                INTEGER NOT NULL,
+  room_id           INTEGER,
+  space_id          INTEGER,
+  parent_room_id    INTEGER,
+  task_id           INTEGER,
+  title             TEXT NOT NULL,
+  status            TEXT NOT NULL,
+  phase             TEXT,
+  urgency_tier      TEXT,
+  assignee_agent_id TEXT,
+  needs_you         INTEGER NOT NULL DEFAULT 0,
+  summary_json      TEXT NOT NULL,
+  detail_json       TEXT,
+  etag              TEXT,
+  detail_fetched_at TEXT,
+  updated_at        TEXT NOT NULL,
+  deleted_at        TEXT,
+  PRIMARY KEY (server_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_threads_needs_updated
+  ON threads (server_id, needs_you DESC, updated_at DESC);`;
+
+const ENTITIES_CACHE_DDL = `
+CREATE TABLE IF NOT EXISTS entities_cache (
+  server_id    TEXT NOT NULL,
+  kind         TEXT NOT NULL,
+  entity_key   TEXT NOT NULL,
+  room_id      INTEGER,
+  payload_json TEXT NOT NULL,
+  etag         TEXT,
+  sync_seq     INTEGER NOT NULL DEFAULT 0,
+  updated_at   TEXT NOT NULL,
+  expires_at   TEXT,
+  PRIMARY KEY (server_id, kind, entity_key)
+);
+CREATE INDEX IF NOT EXISTS idx_entities_cache_room
+  ON entities_cache (server_id, room_id, kind);`;
+
+const DRAFTS_DDL = `
+CREATE TABLE IF NOT EXISTS drafts (
+  server_id        TEXT NOT NULL,
+  room_id          INTEGER NOT NULL,
+  text             TEXT NOT NULL DEFAULT '',
+  quotes_json      TEXT NOT NULL DEFAULT '[]',
+  attachments_json TEXT NOT NULL DEFAULT '[]',
+  updated_at       TEXT NOT NULL,
+  PRIMARY KEY (server_id, room_id)
+);`;
+
+const OUTBOX_DDL = `
+CREATE TABLE IF NOT EXISTS outbox (
+  server_id     TEXT NOT NULL,
+  client_id     TEXT NOT NULL,
+  kind          TEXT NOT NULL,
+  room_id       INTEGER,
+  target_id     TEXT,
+  payload_json  TEXT NOT NULL,
+  status        TEXT NOT NULL CHECK (status IN ('pending', 'sending', 'failed')),
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TEXT,
+  last_error    TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  PRIMARY KEY (server_id, client_id)
+);
+CREATE INDEX IF NOT EXISTS idx_outbox_pending
+  ON outbox (server_id, status, next_retry_at ASC, created_at ASC);`;
+
+const MEDIA_CACHE_DDL = `
+CREATE TABLE IF NOT EXISTS media_cache (
+  server_id        TEXT NOT NULL,
+  media_key        TEXT NOT NULL,
+  local_path       TEXT NOT NULL,
+  mime_type        TEXT NOT NULL,
+  width            INTEGER,
+  height           INTEGER,
+  byte_size        INTEGER NOT NULL,
+  etag             TEXT,
+  last_accessed_at TEXT NOT NULL,
+  created_at       TEXT NOT NULL,
+  PRIMARY KEY (server_id, media_key)
+);
+CREATE INDEX IF NOT EXISTS idx_media_cache_lru
+  ON media_cache (server_id, last_accessed_at ASC);`;
+
+const ALL_DDL_STATEMENTS: readonly string[] = [
+  SYNC_META_DDL,
+  SPACES_DDL,
+  ROOMS_DDL,
+  AGENTS_DDL,
+  ROOM_MEMBERS_DDL,
+  MESSAGES_DDL,
+  THREADS_DDL,
+  ENTITIES_CACHE_DDL,
+  DRAFTS_DDL,
+  OUTBOX_DDL,
+  MEDIA_CACHE_DDL,
+];
+
+const SERVER_SYNCED_DDL_STATEMENTS: readonly string[] = [
+  SPACES_DDL,
+  ROOMS_DDL,
+  AGENTS_DDL,
+  ROOM_MEMBERS_DDL,
+  MESSAGES_DDL,
+  THREADS_DDL,
+  ENTITIES_CACHE_DDL,
+];
+
+export interface MigrationResult {
+  upgraded: boolean;
+  rebootstrapRequired: boolean;
+  previousVersions: number[];
+  schemaVersion: number;
+}
+
+export interface InitializeSchemaOptions {
+  targetVersion?: number;
+  now?: () => string;
+}
+
+/**
+ * Applies connection pragmas and initializes or migrates all 11 mirror tables.
+ * On an incompatible `sync_meta.schema_version`, drops and recreates only server-synced tables
+ * and resets `last_seq = 0`, preserving local `drafts`, pending `outbox`, and `media_cache` intact.
+ */
+export function initializeMirrorSchema(db: SqliteAdapter, options: InitializeSchemaOptions = {}): MigrationResult {
+  const targetVersion = options.targetVersion ?? MIRROR_SCHEMA_VERSION;
+  const nowIso = (options.now ?? (() => new Date().toISOString()))();
+
+  db.execSync(MIRROR_PRAGMAS);
+
+  const hasSyncMeta =
+    db.getFirstSync<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sync_meta'") !== null;
+
+  let previousVersions: number[] = [];
+  if (hasSyncMeta) {
+    const rows = db.getAllSync<{ schema_version: number }>("SELECT DISTINCT schema_version FROM sync_meta");
+    previousVersions = rows.map((row) => Number(row.schema_version));
+  }
+
+  const incompatible = previousVersions.some((version) => version !== targetVersion);
+
+  return db.withTransactionSync<MigrationResult>(() => {
+    if (incompatible) {
+      for (const table of SERVER_SYNCED_DDL_NAMES_DROP_ORDER) {
+        db.execSync(`DROP TABLE IF EXISTS ${table}`);
+      }
+      for (const ddl of SERVER_SYNCED_DDL_STATEMENTS) {
+        db.execSync(ddl);
+      }
+      // Ensure local-only tables remain intact and exist even if migrating from a partial older schema.
+      db.execSync(SYNC_META_DDL);
+      db.execSync(DRAFTS_DDL);
+      db.execSync(OUTBOX_DDL);
+      db.execSync(MEDIA_CACHE_DDL);
+      db.runSync(
+        `UPDATE sync_meta
+         SET last_seq = 0, bootstrap_at = NULL, etag = NULL, schema_version = ?, updated_at = ?`,
+        [targetVersion, nowIso],
+      );
+      return {
+        upgraded: true,
+        rebootstrapRequired: true,
+        previousVersions,
+        schemaVersion: targetVersion,
+      };
+    }
+
+    for (const ddl of ALL_DDL_STATEMENTS) {
+      db.execSync(ddl);
+    }
+
+    return {
+      upgraded: false,
+      rebootstrapRequired: false,
+      previousVersions,
+      schemaVersion: targetVersion,
+    };
+  });
+}
+
+const SERVER_SYNCED_DDL_NAMES_DROP_ORDER: readonly ServerSyncedTableName[] = [
+  "messages",
+  "room_members",
+  "threads",
+  "entities_cache",
+  "rooms",
+  "agents",
+  "spaces",
+];

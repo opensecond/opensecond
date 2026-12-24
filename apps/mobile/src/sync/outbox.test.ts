@@ -1,0 +1,222 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/api/errors";
+import { createMirrorDb } from "@/mirror";
+import { createNodeSqliteAdapter } from "@/mirror/nodeSqliteAdapter";
+import { createOutboxProcessor, generateClientId } from "./outbox";
+import type { GroupBriefConflict } from "./types";
+
+describe("outbox processor (real node:sqlite)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("enqueues optimistic message, clears draft atomically, drains FIFO, and reconciles by (server_id, client_id)", async () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const mirror = createMirrorDb(adapter);
+    const sid = "machine:outbox";
+    mirror.upsertRooms(sid, [
+      { id: 5, name: "Chat", active: true, busy: false, needs: 0, project: null, unread: 3, space: 1, kind: "ongoing" },
+    ]);
+    mirror.upsertDraft(sid, 5, { text: "Hello outbox", quotes: [], attachments: [] });
+
+    const order: string[] = [];
+    const reconciled: number[] = [];
+
+    const outbox = createOutboxProcessor({
+      mirror,
+      canSend: () => false, // queue first, then drain deterministically
+      execute: (_s, item) => {
+        order.push(`${item.kind}:${item.clientId}`);
+        if (item.kind === "send_message") {
+          return Promise.resolve({
+            serverMessage: {
+              id: 500,
+              text: "Hello outbox",
+              mine: true,
+              at: "2026-12-24T10:00:00Z",
+              time: "now",
+              clientId: item.clientId,
+            },
+          });
+        }
+        return Promise.resolve();
+      },
+      onReconciled: (_s, _room, _cid, msg) => reconciled.push(msg.id),
+    });
+
+    const sent = outbox.enqueueSendMessage(sid, {
+      roomId: 5,
+      text: "Hello outbox",
+      files: [],
+      quotes: [],
+    });
+
+    // Draft cleared atomically, optimistic temp negative-id message stored, outbox queued.
+    expect(mirror.getDraft(sid, 5)).toBeNull();
+    expect(sent.optimisticMessage.id).toBeLessThan(0);
+    expect(mirror.listMessages(sid, 5)).toHaveLength(1);
+    expect(mirror.listOutbox(sid)).toHaveLength(1);
+
+    // Coalesced seen markers collapse to one entry and immediately zero unread count.
+    outbox.enqueueSeen(sid, 5, 499);
+    outbox.enqueueSeen(sid, 5, 500);
+    expect(mirror.getRoom(sid, 5)?.unreadCount).toBe(0);
+    expect(mirror.listOutbox(sid).filter((o) => o.kind === "seen")).toHaveLength(1);
+
+    // Re-enable sending with a fresh processor to drain strictly FIFO.
+    outbox.stop();
+    const drainer = createOutboxProcessor({
+      mirror,
+      canSend: () => true,
+      execute: (_s, item) => {
+        order.push(`${item.kind}:${item.clientId}`);
+        if (item.kind === "send_message") {
+          return Promise.resolve({
+            serverMessage: {
+              id: 500,
+              text: "Hello outbox",
+              mine: true,
+              at: "2026-12-24T10:00:00Z",
+              time: "now",
+              clientId: item.clientId,
+            },
+          });
+        }
+        return Promise.resolve();
+      },
+      onReconciled: (_s, _room, _cid, msg) => reconciled.push(msg.id),
+    });
+
+    await drainer.drain(sid);
+    expect(order).toEqual([`send_message:${sent.clientId}`, "seen:seen:5"]);
+    expect(reconciled).toEqual([500]);
+    expect(mirror.listOutbox(sid)).toEqual([]);
+    // Temp negative row swapped atomically with authoritative id 500 (zero duplicates).
+    expect(mirror.listMessages(sid, 5).map((m) => m.id)).toEqual([500]);
+    expect(mirror.listMessages(sid, 5)[0]?.clientId).toBe(sent.clientId);
+
+    // Optimistic negative-id messages sort AFTER positive messages and reconcile on legacy echoes without clientId.
+    drainer.stop();
+    const second = drainer.enqueueSendMessage(sid, { roomId: 5, text: "Legacy echo", files: [], quotes: [] });
+    expect(second.optimisticMessage.id).toBeLessThan(0);
+    const pendingList = mirror.listMessages(sid, 5);
+    expect(pendingList.map((m) => m.id)).toEqual([500, second.optimisticMessage.id]);
+    mirror.upsertMessages(sid, 5, [{ id: 501, text: "Legacy echo", mine: true, at: "2026-12-24T10:01:00Z", time: "now" }]);
+    expect(mirror.listMessages(sid, 5).map((m) => m.id)).toEqual([500, 501]);
+
+    // Verify UUIDv7 format.
+    expect(generateClientId(1735034400000)).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+
+    adapter.closeSync();
+  });
+
+  it("retries with exponential backoff on transient failures and marks failed after maxAttempts", async () => {
+    vi.useFakeTimers();
+    let clock = 1_735_034_400_000;
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const mirror = createMirrorDb(adapter);
+    const sid = "machine:backoff";
+
+    let attempts = 0;
+    const outbox = createOutboxProcessor({
+      mirror,
+      now: () => clock,
+      baseBackoffMs: 1_000,
+      maxBackoffMs: 4_000,
+      maxAttempts: 3,
+      execute: () => {
+        attempts += 1;
+        return Promise.reject(new ApiError(503, "temporarily unavailable"));
+      },
+    });
+
+    const item = outbox.enqueueMutation(sid, { kind: "apply_settings", payload: { on: true } });
+    await outbox.drain(sid);
+    expect(attempts).toBe(1);
+    expect(mirror.listOutbox(sid)[0]?.status).toBe("pending");
+    expect(Date.parse(mirror.listOutbox(sid)[0]!.nextRetryAt!) - clock).toBe(1_000);
+
+    clock += 1_000;
+    await outbox.drain(sid);
+    expect(attempts).toBe(2);
+    expect(Date.parse(mirror.listOutbox(sid)[0]!.nextRetryAt!) - clock).toBe(2_000);
+
+    clock += 2_000;
+    await outbox.drain(sid);
+    expect(attempts).toBe(3);
+    expect(mirror.listOutbox(sid)[0]?.status).toBe("failed");
+    expect(mirror.listOutbox(sid)[0]?.clientId).toBe(item.clientId);
+
+    outbox.stop();
+    adapter.closeSync();
+  });
+
+  it("handles group_brief 409 Conflict by refreshing authoritative metadata and emitting conflict notice without overwriting", async () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const mirror = createMirrorDb(adapter);
+    const sid = "machine:conflict";
+    mirror.upsertRooms(sid, [
+      {
+        id: 9,
+        name: "Roadmap",
+        active: true,
+        busy: false,
+        needs: 0,
+        project: null,
+        unread: 0,
+        space: 1,
+        kind: "ongoing",
+        groupBrief: "v1",
+        groupBriefVersion: 1,
+      },
+    ]);
+
+    const conflicts: GroupBriefConflict[] = [];
+    const outbox = createOutboxProcessor({
+      mirror,
+      execute: () => Promise.reject(new ApiError(409, "group_brief_version mismatch")),
+      refreshRoomOnConflict: (_s, roomId) => {
+        mirror.upsertRooms(sid, [
+          {
+            id: roomId,
+            name: "Roadmap",
+            active: true,
+            busy: false,
+            needs: 0,
+            project: null,
+            unread: 0,
+            space: 1,
+            kind: "ongoing",
+            groupBrief: "Server v2 brief",
+            groupBriefVersion: 2,
+            groupBriefUpdatedBy: "teammate",
+          },
+        ]);
+        return Promise.resolve({ groupBrief: "Server v2 brief", groupBriefVersion: 2, updatedBy: "teammate" });
+      },
+      onConflict: (c) => conflicts.push(c),
+    });
+
+    outbox.enqueueMutation(sid, {
+      kind: "patch_room",
+      roomId: 9,
+      payload: { roomId: 9, patch: { groupBrief: "Stale local edit" }, expectedGroupBriefVersion: 1 },
+    });
+    await outbox.drain(sid);
+
+    expect(mirror.listOutbox(sid)).toEqual([]);
+    expect(mirror.getRoom(sid, 9)?.groupBrief).toBe("Server v2 brief");
+    expect(mirror.getRoom(sid, 9)?.groupBriefVersion).toBe(2);
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]).toMatchObject({
+      roomId: 9,
+      localBrief: "Stale local edit",
+      serverBrief: "Server v2 brief",
+      serverVersion: 2,
+      updatedBy: "teammate",
+    });
+
+    outbox.stop();
+    adapter.closeSync();
+  });
+});

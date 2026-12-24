@@ -9,7 +9,13 @@ const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/serve
 };
 
 type Props = Record<string, unknown>;
-const shown = vi.hoisted(() => ({ props: new Map<string, Record<string, unknown>>(), state: undefined as unknown }));
+const shown = vi.hoisted(() => ({
+  props: new Map<string, Record<string, unknown>>(),
+  state: undefined as unknown,
+  mirror: { pendingByRoom: {} as Record<number, unknown>, pendingClientIdByRoom: {} as Record<number, string | undefined> },
+  retryItem: vi.fn(),
+  activeServerId: "machine:test" as string | null,
+}));
 
 /** A piece of the room that isn't under test: it only notes that it was drawn, and with what. */
 function piece(name: string) {
@@ -69,6 +75,7 @@ vi.mock("@/state/hooks", async () => {
     useFallback: holding({ using: "primary" }),
     useLite: holding({ mobileFirstMode: false, sending: false }),
     useLive: (select: (s: unknown) => unknown) => select(live.getState()),
+    useMirror: (select: (s: unknown) => unknown) => select(shown.mirror),
     usePrefs: holding({ room: 40, look: "warm", homeDeviceName: null }),
     useRoomNotificationsStore: () => ({}),
     useRoomSync: (select: (s: unknown) => unknown) => select({ revealNewestSeq: {} }),
@@ -119,6 +126,10 @@ vi.mock("@/services", () => ({
     }),
   },
   liteStore: {},
+  syncEngine: {
+    getActiveServerId: () => shown.activeServerId,
+    outbox: { retryItem: shown.retryItem },
+  },
   talkStore: {},
   prefsStore: { getState: () => ({ room: 40, setRoom: vi.fn() }) },
 }));
@@ -215,6 +226,8 @@ const UNDER_BAR = 59 + 4 + 44 + 4;
 describe("an open thread's conversation", () => {
   beforeEach(() => {
     shown.props.clear();
+    shown.mirror = { pendingByRoom: {}, pendingClientIdByRoom: {} };
+    shown.retryItem.mockClear();
     navigate.mockClear();
     goBack.mockClear();
   });
@@ -345,5 +358,30 @@ describe("an open thread's conversation", () => {
     topBar().onBack();
     expect(goBack).not.toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledWith("Tabs", { screen: "Home" });
+  });
+
+  it("renders optimistic outbox pending sends and routes Retry to syncEngine.outbox.retryItem", () => {
+    shown.mirror = {
+      pendingByRoom: {
+        40: {
+          text: "Queued offline",
+          files: [],
+          reply: null,
+          quotes: [],
+          after: 10,
+          note: "Not sent: offline",
+          failed: true,
+        },
+      },
+      pendingClientIdByRoom: { 40: "cid-40" },
+    };
+    open({ threadValue: null });
+    const list = drawn<{ pending?: { text: string; failed: boolean; note: string | null }; delivered: boolean; onRetry: () => void }>(
+      "MessageList",
+    );
+    expect(list.pending).toMatchObject({ text: "Queued offline", failed: true, note: "Not sent: offline" });
+    expect(list.delivered).toBe(false);
+    list.onRetry();
+    expect(shown.retryItem).toHaveBeenCalledWith("machine:test", "cid-40");
   });
 });
