@@ -12,10 +12,10 @@ accepted ADR are allowed; a changed decision still needs a new ADR. Format:
 | [0003](0003-monorepo-layout.md) | Monorepo layout: Rust, mobile, web and shared packages | Accepted |
 | [0005](0005-releases-and-updates.md) | Releases and updates: semver and build, signed on the Mac, a private feed | Proposed; superseded in part by 0032 |
 | [0006](0006-report-webview.md) | Reports in a web view: gpui-webview, on macOS only | Superseded by 0040 |
-| [0007](0007-connectivity.md) | Connectivity: direct routes first, our relay last, and account sign-in | Accepted |
-| [0008](0008-end-to-end-encryption.md) | End-to-end encryption: sealed sessions between devices and machines | Proposed |
+| [0007](0007-connectivity.md) | Connectivity: direct routes first, our relay last, and account sign-in | Accepted; superseded in part by 0048 |
+| [0008](0008-end-to-end-encryption.md) | End-to-end encryption: sealed sessions between devices and machines | Proposed; superseded in part by 0048 |
 | [0009](0009-mcp-settings-and-state-groundwork.md) | The MCP endpoint, the settings actions and the state's sections: one registry each | Proposed |
-| [0010](0010-chat-files-history-and-health.md) | The chat's files, history pages, and the server's health | Proposed |
+| [0010](0010-chat-files-history-and-health.md) | The chat's files, history pages, and the server's health | Proposed; superseded in part by 0048 |
 | [0011](0011-push-sign-in-status-and-secret-links.md) | Push, the sign-in status and secret links; no Sign in with Apple | Proposed |
 | [0012](0012-mac-helper-backup-and-builds.md) | The Mac helper, the backup and the newest builds; no Sparkle feed | Proposed |
 | [0013](0013-coding-thread-app.md) | The coding-thread app: followed over MCP, polled into the threads table | Proposed |
@@ -51,3 +51,4 @@ accepted ADR are allowed; a changed decision still needs a new ADR. Format:
 | [0045](0045-spaces-scopes-agents-and-turns.md) | Spaces, Scopes, Agents and turns: one ontology, `opensecond-scope` and `opensecond-agent-turn`, a static prompt prefix, and Slack-style Channels | Proposed |
 | [0046](0046-connections-architecture.md) | Connections: connectors own integrations, the runtime owns authority, the server composes | Proposed |
 | [0047](0047-compute-routing-and-space-scoped-agents.md) | Compute routing and Space-scoped Agents: Team Leads, unified Task Workers, opensecond-compute and quota-aware swarming | Proposed |
+| [0048](0048-local-first-mirror-and-5g-transport.md) | Local-First Client Mirror, Cursor Delta Sync, and 5G Transport Architecture | Proposed |
