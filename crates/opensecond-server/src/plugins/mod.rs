@@ -9,6 +9,7 @@ pub mod event_bus;
 pub mod external;
 pub mod health;
 pub mod hook_bus;
+pub mod ops_host;
 pub mod readers;
 pub mod tool_registry;
 
@@ -26,9 +27,10 @@ use opensecond_core::Clock;
 use opensecond_db::{Database, PluginMigrationInput, SettingKey};
 use opensecond_plugin_sdk::{
     AskResolver, CalendarReader, Capability, DarkStatusReader, HealthReader, HookRegistrar,
-    MemoryReader, OnboardingHost, OpenSecondPlugin, PluginContext, PluginError, PluginHealth,
-    PluginHealthStatus, PluginManifest, PluginRouter, PluginSlotKind, PluginStoreHandle,
-    PluginToolRegistrar, WorkspaceReadinessReader, is_valid_plugin_id, table_prefix,
+    MemoryReader, OnboardingHost, OpenSecondPlugin, OpsReportHost, PluginContext, PluginError,
+    PluginHealth, PluginHealthStatus, PluginManifest, PluginRouter, PluginSlotKind,
+    PluginStoreHandle, PluginToolRegistrar, WorkspaceReadinessReader, is_valid_plugin_id,
+    table_prefix,
 };
 use utoipa_axum::router::OpenApiRouter;
 
@@ -44,6 +46,7 @@ pub use hook_bus::{
     BEFORE_TURN_PER_PLUGIN_TIMEOUT, BEFORE_TURN_TOTAL_TIMEOUT, HookBus, HookBusConfig,
     WAKE_GATE_TIMEOUT, combine_wake_gates, format_context_frames, pack_context_frames,
 };
+pub use ops_host::{EmptyOpsReportHost, KernelOpsHost};
 pub use readers::{
     DbPluginStorage, KernelCalendarReader, KernelDarkStatusReader, KernelHealthReader,
     KernelMemoryReader, KernelOnboardingHost, KernelRoomReader, KernelTaskReader, KernelTurnReader,
@@ -121,6 +124,7 @@ fn builtin_plugins_around(
         Arc::new(opensecond_plugin_wake::WakePlugin::new()),
         Arc::new(opensecond_plugin_compact::CompactPlugin::new()),
         Arc::new(opensecond_plugin_onboarding::OnboardingPlugin::new()),
+        Arc::new(opensecond_plugin_ops::OpsPlugin::new()),
         Arc::new(opensecond_plugin_calendar::CalendarPlugin::new()),
         Arc::new(opensecond_plugin_voice::VoicePlugin::new()),
         Arc::new(opensecond_plugin_routines::RoutinesPlugin::new()),
@@ -186,6 +190,7 @@ pub struct PluginRegistry {
     dark_status_reader: Arc<OnceLock<Arc<dyn DarkStatusReader>>>,
     workspace_readiness_reader: Arc<OnceLock<Arc<dyn WorkspaceReadinessReader>>>,
     onboarding_host: Arc<OnceLock<Arc<dyn OnboardingHost>>>,
+    ops_host: Arc<OnceLock<Arc<dyn OpsReportHost>>>,
     ask_resolver: Arc<OnceLock<Arc<dyn AskResolver>>>,
     plugins: Arc<Vec<Arc<dyn OpenSecondPlugin>>>,
     registered: Arc<RwLock<Vec<RegisteredPlugin>>>,
@@ -263,6 +268,7 @@ impl PluginRegistry {
             dark_status_reader: Arc::new(OnceLock::new()),
             workspace_readiness_reader: Arc::new(OnceLock::new()),
             onboarding_host: Arc::new(OnceLock::new()),
+            ops_host: Arc::new(OnceLock::new()),
             ask_resolver: Arc::new(OnceLock::new()),
             plugins: Arc::new(plugins),
             registered: Arc::default(),
@@ -310,6 +316,11 @@ impl PluginRegistry {
     /// Binds the narrow [`OnboardingHost`] bridge for guided turns and pairing codes.
     pub fn use_onboarding_host(&self, host: Arc<dyn OnboardingHost>) {
         drop(self.onboarding_host.set(host));
+    }
+
+    /// Binds the narrow [`OpsReportHost`] bridge for Report to Ops forensics and posting.
+    pub fn use_ops_host(&self, host: Arc<dyn OpsReportHost>) {
+        drop(self.ops_host.set(host));
     }
 
     /// Binds the [`AskResolver`] for plugins declaring [`Capability::ResolveAsks`].
@@ -782,6 +793,14 @@ impl PluginRegistry {
             .cloned()
             .unwrap_or_else(|| Arc::new(readers::EmptyOnboardingHost));
         builder = builder.with_onboarding_host(onboarding_host);
+        if manifest.has_capability(Capability::ReportIncidents) {
+            let ops_host = self
+                .ops_host
+                .get()
+                .cloned()
+                .unwrap_or_else(|| Arc::new(EmptyOpsReportHost));
+            builder = builder.with_ops_host(ops_host);
+        }
         builder.build()
     }
 

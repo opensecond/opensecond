@@ -14,9 +14,9 @@ const BUDGETS = {
   entryJsGzipBytes: 230_000,
   entryCssRawBytes: 120_000,
   entryCssGzipBytes: 20_500,
-  // W3–W8 pages, lazy Cloud VM Live Screen viewer chunk, composer image preview lightbox, calm waiting/Thinking sheet motion, inline decision cards, and W12.6 Hair Bot thinking animation.
-  totalRendererRawBytes: 3_716_000,
-  totalRendererGzipBytes: 1_344_000,
+  // W3–W8 pages, lazy Cloud VM Live Screen viewer chunk, composer image preview lightbox, calm waiting/Thinking sheet motion, inline decision cards, Hair Bot thinking animation, and lazy Report to Ops dialog/cards.
+  totalRendererRawBytes: 3_738_000,
+  totalRendererGzipBytes: 1_348_000,
   mainRawBytes: 140_000,
   preloadRawBytes: 16_000,
 };

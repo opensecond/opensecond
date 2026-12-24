@@ -49,6 +49,8 @@ import {
   type ThreadToolStepView,
 } from "./threadModel.ts";
 import { formatWaitingSince, hasOpenInlineDecision, isLegacyRecheckMessage } from "../decisionCards.ts";
+import { OpsReportReceiptPill } from "../OpsReportReceiptPill.tsx";
+import { getOpsReportReceiptBlock, hasIncidentReportBlock } from "../opsBlocks.ts";
 import { collectThreadOutputs, fallbackCloudVmSnapshot, resolveDesktopLiveScreen } from "./threadPaneHelpers.ts";
 
 const LazyThreadOutputsPanel = lazy(() => import("./ThreadOutputsPanel.tsx").then((m) => ({ default: m.ThreadOutputsPanel })));
@@ -56,6 +58,7 @@ const LazyLiveScreenModal = lazy(() => import("@/features/cloudVm/LiveScreenModa
 const LazyMessageBlocks = lazy(() => import("../MessageBlocks.tsx").then((m) => ({ default: m.MessageBlocks })));
 const LazyDelegationGroupCard = lazy(() => import("../DelegationGroupCard.tsx").then((m) => ({ default: m.DelegationGroupCard })));
 const LazyAssignThreadPopover = lazy(() => import("./AssignThreadPopover.tsx").then((m) => ({ default: m.AssignThreadPopover })));
+const LazyReportToOpsDialog = lazy(() => import("../ReportToOpsDialog.tsx").then((m) => ({ default: m.ReportToOpsDialog })));
 
 const PANEL_CARD_CLS =
   "flex flex-col gap-3 rounded-[var(--eh-radius-card)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/40 p-4";
@@ -346,12 +349,59 @@ function MilestoneRow({ milestone }: { milestone: ThreadMilestoneView }) {
 }
 
 /** Your message in a thread: a warm bubble on the right. */
-function UserBubble({ text, onOpenLink }: { text: string; onOpenLink: (url: string) => void }) {
+function UserBubble({
+  message,
+  text,
+  canReport,
+  onReport,
+  roomId,
+  onNavigate,
+  onOpenLink,
+}: {
+  message?: ThreadMessageView;
+  text: string;
+  canReport?: boolean;
+  onReport?: (msg: ThreadMessageView) => void;
+  roomId?: number;
+  onNavigate?: (route: DesktopRoute) => void;
+  onOpenLink: (url: string) => void;
+}) {
+  const receipt = getOpsReportReceiptBlock(message?.blocks);
+  const isIncident = hasIncidentReportBlock(message?.blocks);
+  const reportable = Boolean(canReport && onReport && message?.messageId && message.messageId > 0 && !isIncident);
   return (
-    <div className="flex flex-col items-end">
-      <div className="max-w-[420px] rounded-[18px] bg-[var(--eh-bubble-mine)] px-4 py-[11px] text-chat leading-[1.5] text-[var(--eh-text)]">
-        <Markdown source={text} onOpenLink={onOpenLink} />
-      </div>
+    <div className="group flex flex-col items-end gap-1">
+      {isIncident && message?.blocks?.length && roomId != null && onNavigate ? (
+        <div className="w-full max-w-[460px]">
+          <Suspense fallback={null}>
+            <LazyMessageBlocks
+              blocks={message.blocks}
+              roomId={roomId}
+              messageText={text}
+              onNavigate={onNavigate}
+              onOpenExternal={onOpenLink}
+            />
+          </Suspense>
+        </div>
+      ) : (
+        <div className="max-w-[420px] rounded-[18px] bg-[var(--eh-bubble-mine)] px-4 py-[11px] text-chat leading-[1.5] text-[var(--eh-text)]">
+          <Markdown source={text} onOpenLink={onOpenLink} />
+        </div>
+      )}
+      {receipt && <OpsReportReceiptPill receipt={receipt} align="end" />}
+      {reportable && (
+        <div className="flex h-6 items-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
+          <IconButton
+            size="sm"
+            variant="ghost"
+            data-testid={`thread-report-ops-btn-${message!.messageId}`}
+            aria-label="Report to Ops"
+            tooltip="Report to Ops"
+            icon={<Icon name="alert-circle" className="h-3.5 w-3.5" />}
+            onClick={() => onReport!(message!)}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -362,6 +412,8 @@ function ThreadTurn({
   teammate,
   action,
   roomId,
+  canReport,
+  onReport,
   onNavigate,
   onOpenLink,
   onDecisionAnswered,
@@ -371,14 +423,19 @@ function ThreadTurn({
   teammate?: string | null;
   action?: ReactNode;
   roomId?: number;
+  canReport?: boolean;
+  onReport?: (msg: ThreadMessageView) => void;
   onNavigate?: (route: DesktopRoute) => void;
   onOpenLink: (url: string) => void;
   onDecisionAnswered?: () => void;
   children?: ReactNode;
 }) {
   const meta = [message.role, message.place, message.time].filter((part) => Boolean(part && part.trim())).join(" · ");
+  const receipt = getOpsReportReceiptBlock(message.blocks);
+  const isIncident = hasIncidentReportBlock(message.blocks);
+  const reportable = Boolean(canReport && onReport && message.messageId && message.messageId > 0 && !isIncident);
   return (
-    <div className="flex gap-[13px]" data-author-agent-id={message.authorAgentId ?? undefined}>
+    <div className="group flex gap-[13px]" data-author-agent-id={message.authorAgentId ?? undefined}>
       <TurnAvatar name={teammate ?? message.authorAgentId ?? message.author} isLead={message.role === "Lead"} />
       <div className="min-w-0 flex-1">
         <div className="flex items-start gap-2">
@@ -427,6 +484,20 @@ function ThreadTurn({
                 onOpenExternal={onOpenLink}
               />
             </Suspense>
+          </div>
+        )}
+        {receipt && <OpsReportReceiptPill receipt={receipt} align="start" />}
+        {reportable && (
+          <div className="mt-0.5 flex h-6 items-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
+            <IconButton
+              size="sm"
+              variant="ghost"
+              data-testid={`thread-report-ops-btn-${message.messageId}`}
+              aria-label="Report to Ops"
+              tooltip="Report to Ops"
+              icon={<Icon name="alert-circle" className="h-3.5 w-3.5" />}
+              onClick={() => onReport!(message)}
+            />
           </div>
         )}
         {children}
@@ -655,6 +726,7 @@ export function ThreadPane({
   const [planFocusTick, setPlanFocusTick] = useState(0);
   const [liveScreenVm, setLiveScreenVm] = useState<CloudVmSnapshot | null>(null);
   const [liveScreenOpen, setLiveScreenOpen] = useState(false);
+  const [reportingMessage, setReportingMessage] = useState<ChatMsg | null>(null);
   const [draft, setDraft] = useState("");
   const [pendingFiles, setPendingFiles] = useState<ChatFile[]>([]);
   const [sending, setSending] = useState(false);
@@ -870,6 +942,7 @@ export function ThreadPane({
             const matched = m.authorAgentId ? state?.agents?.find((a) => a.id === m.authorAgentId) : undefined;
             return {
               id: String(m.id),
+              messageId: m.id,
               mine: m.mine,
               author: m.mine ? "You" : (matched?.name ?? m.authorAgentId ?? thread.workerName ?? "OpenSecond"),
               authorAgentId: m.authorAgentId ?? null,
@@ -901,6 +974,23 @@ export function ThreadPane({
   const threadAssignRef = canonicalThreadRef({ threadRoomId, taskId: thread.taskId, sessionId: activeSessionId }) ?? thread.id;
   const threadSpaceId = fetchedDetail?.spaceId ?? state?.rooms?.find((r) => r.id === roomId)?.space ?? 1;
   const navigateRoute = (route: DesktopRoute) => store.getState().navigate(route);
+  const canReportInThread = Boolean(
+    state?.rooms?.find((r) => r.id === (threadRoomId ?? roomId))?.canReport ?? state?.rooms?.find((r) => r.id === roomId)?.canReport,
+  );
+  const openReportForThreadMessage = (view: ThreadMessageView) => {
+    if (!view.messageId || view.messageId <= 0) return;
+    const match = fetchedMsgs?.find((m) => m.id === view.messageId);
+    setReportingMessage(
+      match ?? {
+        id: view.messageId,
+        mine: view.mine,
+        text: view.text,
+        time: view.time,
+        at: new Date().toISOString(),
+        blocks: view.blocks ? [...view.blocks] : undefined,
+      },
+    );
+  };
 
   const inlineGroupIds = useMemo(() => {
     const ids = new Set<string>();
@@ -1537,11 +1627,21 @@ export function ThreadPane({
             <>
               {openingDiscussionMsg &&
                 (openingDiscussionMsg.mine ? (
-                  <UserBubble text={openingDiscussionMsg.text} onOpenLink={onOpenExternal} />
+                  <UserBubble
+                    message={openingDiscussionMsg}
+                    text={openingDiscussionMsg.text}
+                    canReport={canReportInThread}
+                    onReport={openReportForThreadMessage}
+                    roomId={threadRoomId ?? roomId}
+                    onNavigate={navigateRoute}
+                    onOpenLink={onOpenExternal}
+                  />
                 ) : (
                   <ThreadTurn
                     message={openingDiscussionMsg}
                     roomId={threadRoomId ?? roomId}
+                    canReport={canReportInThread}
+                    onReport={openReportForThreadMessage}
                     onDecisionAnswered={() => {
                       refreshThreadDetail().catch(() => undefined);
                     }}
@@ -1558,12 +1658,23 @@ export function ThreadPane({
 
               {discussionReplies.map((reply) =>
                 reply.mine ? (
-                  <UserBubble key={reply.id} text={reply.text} onOpenLink={onOpenExternal} />
+                  <UserBubble
+                    key={reply.id}
+                    message={reply}
+                    text={reply.text}
+                    canReport={canReportInThread}
+                    onReport={openReportForThreadMessage}
+                    roomId={threadRoomId ?? roomId}
+                    onNavigate={navigateRoute}
+                    onOpenLink={onOpenExternal}
+                  />
                 ) : (
                   <ThreadTurn
                     key={reply.id}
                     message={reply}
                     roomId={threadRoomId ?? roomId}
+                    canReport={canReportInThread}
+                    onReport={openReportForThreadMessage}
                     onDecisionAnswered={() => {
                       refreshThreadDetail().catch(() => undefined);
                     }}
@@ -1575,7 +1686,17 @@ export function ThreadPane({
             </>
           ) : (
             <>
-              {firstUserMsg && <UserBubble text={firstUserMsg.text} onOpenLink={onOpenExternal} />}
+              {firstUserMsg && (
+                <UserBubble
+                  message={firstUserMsg}
+                  text={firstUserMsg.text}
+                  canReport={canReportInThread}
+                  onReport={openReportForThreadMessage}
+                  roomId={threadRoomId ?? roomId}
+                  onNavigate={navigateRoute}
+                  onOpenLink={onOpenExternal}
+                />
+              )}
 
               {isWorking && hasWorkerActivity && (
                 <ThreadTurn
@@ -1591,6 +1712,8 @@ export function ThreadPane({
                   }
                   teammate={thread.teammate ?? thread.workerName}
                   roomId={threadRoomId ?? roomId}
+                  canReport={canReportInThread}
+                  onReport={openReportForThreadMessage}
                   onDecisionAnswered={() => {
                     refreshThreadDetail().catch(() => undefined);
                   }}
@@ -1652,6 +1775,8 @@ export function ThreadPane({
                   message={msg}
                   teammate={msg.authorAgentId ?? thread.teammate ?? msg.author}
                   roomId={threadRoomId ?? roomId}
+                  canReport={canReportInThread}
+                  onReport={openReportForThreadMessage}
                   onDecisionAnswered={() => {
                     refreshThreadDetail().catch(() => undefined);
                   }}
@@ -1676,7 +1801,16 @@ export function ThreadPane({
               {messages
                 .filter((m) => m.mine && m.id !== firstUserMsg?.id)
                 .map((msg) => (
-                  <UserBubble key={msg.id} text={msg.text} onOpenLink={onOpenExternal} />
+                  <UserBubble
+                    key={msg.id}
+                    message={msg}
+                    text={msg.text}
+                    canReport={canReportInThread}
+                    onReport={openReportForThreadMessage}
+                    roomId={threadRoomId ?? roomId}
+                    onNavigate={navigateRoute}
+                    onOpenLink={onOpenExternal}
+                  />
                 ))}
 
               {isWaiting && decision && (!hasInlineDecision || Boolean(matchingApproval)) && (
@@ -1877,6 +2011,11 @@ export function ThreadPane({
               if (!open) setLiveScreenVm(null);
             }}
           />
+        </Suspense>
+      )}
+      {reportingMessage && (
+        <Suspense fallback={null}>
+          <LazyReportToOpsDialog message={reportingMessage} onClose={() => setReportingMessage(null)} />
         </Suspense>
       )}
     </div>

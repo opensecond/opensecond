@@ -98,6 +98,7 @@ pub(super) struct Foundation {
     pub(super) delegation: crate::services::delegation::DelegationService,
     pub(super) readiness_reader: Arc<KernelWorkspaceReadinessReader>,
     pub(super) onboarding_host: Arc<KernelOnboardingHost>,
+    pub(super) ops_host: Arc<crate::plugins::KernelOpsHost>,
 }
 
 pub(super) struct UiServices {
@@ -218,6 +219,7 @@ impl AppState {
         });
         let readiness_reader = Arc::clone(&foundation.readiness_reader);
         let onboarding_host = Arc::clone(&foundation.onboarding_host);
+        let ops_host = Arc::clone(&foundation.ops_host);
         let connections_host = Arc::clone(&msg_compute.connections_host);
         let workspace_transfer_hooks = Arc::clone(&state_backups.workspace_transfer_hooks);
         let memory_tool_host = Arc::clone(&talk_mem.memory_tool_host);
@@ -237,6 +239,7 @@ impl AppState {
         );
         readiness_reader.bind(Arc::downgrade(&inner));
         onboarding_host.bind(Arc::downgrade(&inner));
+        ops_host.bind(Arc::downgrade(&inner));
         connections_host.bind(Arc::downgrade(&inner));
         workspace_transfer_hooks.bind(Arc::downgrade(&inner));
         memory_tool_host.bind(Arc::downgrade(&inner));
@@ -476,8 +479,10 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
     );
     let readiness_reader = Arc::new(KernelWorkspaceReadinessReader::new(db.clone()));
     let onboarding_host = Arc::new(KernelOnboardingHost::new(db.clone()));
+    let ops_host = Arc::new(crate::plugins::KernelOpsHost::new(db.clone()));
     plugins.use_workspace_readiness_reader(Arc::clone(&readiness_reader) as _);
     plugins.use_onboarding_host(Arc::clone(&onboarding_host) as _);
+    plugins.use_ops_host(Arc::clone(&ops_host) as _);
     Foundation {
         core,
         approvals,
@@ -492,6 +497,7 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         delegation,
         readiness_reader,
         onboarding_host,
+        ops_host,
     }
 }
 

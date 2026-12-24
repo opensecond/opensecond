@@ -229,6 +229,10 @@ pub enum MessageBlock {
     NeedsYouDigest(Box<crate::needs_you::NeedsYouDigestBlock>),
     /// Centered in-chat system event pill for group membership and participation updates.
     GroupEvent(Box<GroupEventBlock>),
+    /// Structured incident report card posted into the `#ops` channel.
+    IncidentReport(Box<crate::ops::IncidentReportBlock>),
+    /// Quiet receipt pill attached to a message that was reported to `#ops`.
+    OpsReportReceipt(Box<crate::ops::OpsReportReceiptBlock>),
     /// Forward-compatible fallback for block kinds unknown to this client version.
     Unknown {
         /// Wire kind discriminator.
@@ -255,6 +259,8 @@ impl MessageBlock {
             Self::DelegationGroup(_) => "delegation_group",
             Self::NeedsYouDigest(_) => "needs_you_digest",
             Self::GroupEvent(_) => "group_event",
+            Self::IncidentReport(_) => "incident_report",
+            Self::OpsReportReceipt(_) => "ops_report_receipt",
             Self::Unknown { kind, .. } => kind.as_str(),
         }
     }
@@ -278,6 +284,8 @@ impl MessageBlock {
             Self::DelegationGroup(payload) => serde_json::to_string(payload),
             Self::NeedsYouDigest(payload) => serde_json::to_string(payload),
             Self::GroupEvent(payload) => serde_json::to_string(payload),
+            Self::IncidentReport(payload) => serde_json::to_string(payload),
+            Self::OpsReportReceipt(payload) => serde_json::to_string(payload),
             Self::Unknown { payload, .. } => serde_json::to_string(payload),
         }
     }
@@ -317,6 +325,8 @@ impl MessageBlock {
             "delegation_group" => Ok(Self::DelegationGroup(serde_json::from_value(payload)?)),
             "needs_you_digest" => Ok(Self::NeedsYouDigest(serde_json::from_value(payload)?)),
             "group_event" => Ok(Self::GroupEvent(serde_json::from_value(payload)?)),
+            "incident_report" => Ok(Self::IncidentReport(serde_json::from_value(payload)?)),
+            "ops_report_receipt" => Ok(Self::OpsReportReceipt(serde_json::from_value(payload)?)),
             _ => Ok(Self::Unknown { kind, payload }),
         }
     }
@@ -391,6 +401,16 @@ impl Serialize for MessageBlock {
                 payload,
             }
             .serialize(serializer),
+            Self::IncidentReport(payload) => Envelope {
+                kind: "incident_report",
+                payload,
+            }
+            .serialize(serializer),
+            Self::OpsReportReceipt(payload) => Envelope {
+                kind: "ops_report_receipt",
+                payload,
+            }
+            .serialize(serializer),
             Self::Unknown { kind, payload } => Envelope { kind, payload }.serialize(serializer),
         }
     }
@@ -456,6 +476,8 @@ impl utoipa::PartialSchema for MessageBlock {
                 .item(typed_variant("delegation_group", "DelegationGroupBlock"))
                 .item(typed_variant("needs_you_digest", "NeedsYouDigestBlock"))
                 .item(typed_variant("group_event", "GroupEventBlock"))
+                .item(typed_variant("incident_report", "IncidentReportBlock"))
+                .item(typed_variant("ops_report_receipt", "OpsReportReceiptBlock"))
                 .item(unknown_variant)
                 .description(Some(
                     "Typed interactive card attached to a chat message (plus unknown fallback)",
@@ -496,6 +518,14 @@ impl utoipa::ToSchema for MessageBlock {
         push::<crate::delegation::DelegationGroupBlock>(schemas);
         push::<crate::needs_you::NeedsYouDigestBlock>(schemas);
         push::<GroupEventBlock>(schemas);
+        push::<crate::ops::OpsReportStatus>(schemas);
+        push::<crate::ops::OpsClientTelemetry>(schemas);
+        push::<crate::ops::IncidentSourceMeta>(schemas);
+        push::<crate::ops::IncidentRuntimeMeta>(schemas);
+        push::<crate::ops::IncidentLinkedWork>(schemas);
+        push::<crate::ops::IncidentContextMessage>(schemas);
+        push::<crate::ops::IncidentReportBlock>(schemas);
+        push::<crate::ops::OpsReportReceiptBlock>(schemas);
     }
 }
 

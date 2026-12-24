@@ -21,6 +21,7 @@ pub mod grounding;
 pub mod hooks;
 pub mod mac;
 pub mod manifest;
+pub mod ops;
 pub mod plugin;
 pub mod readers;
 pub mod router;
@@ -50,6 +51,10 @@ pub use mac::{MacError, MacHealth, RecorderCommand};
 pub use manifest::{
     Capability, HookKind, MAX_PLUGIN_ID_LEN, MigrationMeta, PluginHealth, PluginHealthStatus,
     PluginManifest, PluginMigration, PluginSlotKind, UiSlotDecl, is_valid_plugin_id, table_prefix,
+};
+pub use ops::{
+    CollectedMessageForensics, OpsHostError, OpsReportHost, OpsTargetRoom, PostIncidentRequest,
+    PostedIncidentResult, UpdateIncidentStatusRequest,
 };
 pub use plugin::OpenSecondPlugin;
 pub use readers::{

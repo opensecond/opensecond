@@ -14,7 +14,7 @@ pub(crate) async fn plugins_route_lists_registered_plugins_and_requires_sign_in(
     let reply = app.call(Call::get(paths::PLUGINS).token(&session)).await;
     assert_eq!(reply.status, 200);
     let page: PluginsPage = reply.read_as();
-    assert_eq!(page.plugins.len(), 25);
+    assert_eq!(page.plugins.len(), 26);
     for (id, prefix) in [
         ("focus", Some("/api/plugins/focus")),
         ("briefings", Some("/api/plugins/briefings")),
@@ -26,6 +26,7 @@ pub(crate) async fn plugins_route_lists_registered_plugins_and_requires_sign_in(
         ("beliefs", Some("/api/plugins/beliefs")),
         ("wake", Some("/api/plugins/wake")),
         ("compact", Some("/api/plugins/compact")),
+        ("ops", Some("/api/plugins/ops")),
         ("onboarding", Some("/api/onboarding")),
         ("calendar", Some("/api/calendar")),
         ("voice", Some("/api/voice")),

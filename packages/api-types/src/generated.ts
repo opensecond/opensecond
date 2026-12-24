@@ -3468,6 +3468,79 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/plugins/ops/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns the configured or auto-discovered `#ops` channel target. */
+        get: operations["get_config__get_api_plugins_ops_config"];
+        /** Sets or clears the explicit `#ops` destination room id. */
+        put: operations["put_config__put_api_plugins_ops_config"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/ops/preview/{message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Previews the exact server-redacted payload that will be attached when reporting `message_id`. */
+        get: operations["preview_report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/ops/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists previously submitted incident reports, newest first. */
+        get: operations["list_reports"];
+        put?: never;
+        /** Submits a message to `#ops` with server-side forensics and attaches a quiet receipt pill. */
+        post: operations["create_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/ops/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Transitions an incident report forward (`open -> investigating -> resolved`), atomically
+         *     updating both the `#ops` card and the source message receipt pill.
+         */
+        patch: operations["update_report_status"];
+        trace?: never;
+    };
     "/api/plugins/perceive/analyze": {
         parameters: {
             query?: never;
@@ -10302,6 +10375,53 @@ export interface components {
             /** @description Persistent volume encryption expectation. */
             volumeEncryption: components["schemas"]["CloudVmVolumeEncryption"];
         };
+        /** @description `POST /api/plugins/ops/reports` request body. */
+        CreateOpsReportRequest: {
+            clientReportedAt?: components["schemas"]["Timestamp"] | null;
+            /** @description Client-generated idempotency key for safe offline retries. */
+            clientReportId?: string | null;
+            /** @description Whether to attach the 2-3 preceding same-room context messages (opt-in, default `false`). */
+            includeContext?: boolean;
+            /** @description Message id to report to Ops. */
+            messageId: components["schemas"]["MessageId"];
+            /** @description Optional owner note describing what went wrong (max 1000 chars). */
+            note?: string | null;
+            /** @description Digest returned by `GET /api/plugins/ops/preview/{message_id}` ensuring exact payload match. */
+            previewDigest?: string | null;
+            /**
+             * Format: int64
+             * @description Prior resolved report id when explicitly filing "Report again".
+             */
+            previousReportId?: number | null;
+            targetRoomId?: components["schemas"]["RoomId"] | null;
+            telemetry?: components["schemas"]["OpsClientTelemetry"] | null;
+        };
+        /** @description `POST /api/plugins/ops/reports` response body. */
+        CreateOpsReportResponse: {
+            /** @description `true` when matched by `clientReportId`, active report dedup, or un-reopened resolved report. */
+            alreadyReported: boolean;
+            /** @description Incident card attached to the `#ops` message. */
+            incident: components["schemas"]["IncidentReportBlock"];
+            /** @description Always `true` when accepted or deduplicated cleanly. */
+            ok: boolean;
+            /** @description Receipt attached to the source message. */
+            receipt: components["schemas"]["OpsReportReceiptBlock"];
+            /**
+             * Format: int64
+             * @description Stored Ops report identifier.
+             */
+            reportId: number;
+            /** @description Posted incident message id inside `#ops`. */
+            reportMessageId: components["schemas"]["MessageId"];
+            /** @description Original reported message id. */
+            sourceMessageId: components["schemas"]["MessageId"];
+            /** @description Original reported message's room id. */
+            sourceRoomId: components["schemas"]["RoomId"];
+            /** @description Destination `#ops` room id. */
+            targetRoomId: components["schemas"]["RoomId"];
+            /** @description Destination `#ops` room display name. */
+            targetRoomName: string;
+        };
         /** @description `POST /api/provisioning/runs`: request to create and bootstrap a cloud server. */
         CreateProvisionRunRequest: {
             /** @description Provider API token (used transiently for this run; never logged or persisted). */
@@ -13622,6 +13742,127 @@ export interface components {
             /** @description It became a turn in the agent's room. */
             turn: boolean;
         };
+        /** @description One masked preceding message captured from the same source room. */
+        IncidentContextMessage: {
+            /** @description When the preceding message was created. */
+            at: components["schemas"]["Timestamp"];
+            authorAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
+            /** @description Author kind (`"owner"`, `"assistant"`, `"event"`). */
+            authorKind: string;
+            /** @description Human-readable author label. */
+            authorLabel: string;
+            /** @description Masked, truncated message text excerpt. */
+            excerpt: string;
+            /** @description Preceding message id. */
+            messageId: components["schemas"]["MessageId"];
+        };
+        /** @description Linked thread or task metadata attached to an incident report. */
+        IncidentLinkedWork: {
+            parentRoomId?: components["schemas"]["RoomId"] | null;
+            /** @description Parent room display name, when available. */
+            parentRoomName?: string | null;
+            taskId?: components["schemas"]["TaskId"] | null;
+            /** @description Linked task display key (e.g. `"TASK-42"`), when available. */
+            taskKey?: string | null;
+            /** @description Linked task status word, when available. */
+            taskStatus?: string | null;
+            /** @description Linked task title, when available. */
+            taskTitle?: string | null;
+            threadRoomId?: components["schemas"]["RoomId"] | null;
+        };
+        /**
+         * @description Structured incident card attached to the message posted into `#ops`
+         *     ([`crate::chat::MessageBlock::IncidentReport`]).
+         */
+        IncidentReportBlock: {
+            clientReportedAt?: components["schemas"]["Timestamp"] | null;
+            /** @description Up to 3 preceding messages from the same source room (empty unless opted in). */
+            context?: components["schemas"]["IncidentContextMessage"][];
+            linked?: components["schemas"]["IncidentLinkedWork"] | null;
+            /** @description Optional masked owner note. */
+            note?: string | null;
+            pickedUpAt?: components["schemas"]["Timestamp"] | null;
+            /** @description Who picked up the incident for investigation, when known. */
+            pickedUpBy?: string | null;
+            /**
+             * Format: int64
+             * @description Prior resolved report id when filed via "Report again".
+             */
+            previousReportId?: number | null;
+            /** @description Timestamp when the server received the report (authoritative ordering). */
+            reportedAt: components["schemas"]["Timestamp"];
+            /**
+             * Format: int64
+             * @description Report identifier assigned by the Ops plugin.
+             */
+            reportId: number;
+            /** @description Optional one-line resolution summary. */
+            resolution?: string | null;
+            resolvedAt?: components["schemas"]["Timestamp"] | null;
+            /** @description Captured turn runtime metadata (without account names/emails). */
+            runtime: components["schemas"]["IncidentRuntimeMeta"];
+            /** @description Captured source message and Space/room provenance. */
+            source: components["schemas"]["IncidentSourceMeta"];
+            /** @description Current lifecycle status. */
+            status: components["schemas"]["OpsReportStatus"];
+            telemetry?: components["schemas"]["OpsClientTelemetry"] | null;
+        };
+        /**
+         * @description Runtime forensics captured server-side for the reported message's turn.
+         *
+         *     Omits account identifiers so account names/emails are never echoed on incident cards.
+         */
+        IncidentRuntimeMeta: {
+            /** @description Active driver/runtime kind (e.g. `"claude"`, `"acp"`), when known. */
+            driver?: string | null;
+            /** @description Machine or runner name that executed the turn, when known. */
+            machine?: string | null;
+            /** @description Active model identifier at that turn, when known. */
+            model?: string | null;
+            /**
+             * Format: int64
+             * @description Run row id linked to the message, when available.
+             */
+            runId?: number | null;
+            /** @description Runtime session id (from `message_traces`, `room_turn_usage`, or `runs`). */
+            sessionId?: string | null;
+            /**
+             * Format: int32
+             * @description Number of tool steps recorded in the message's trace, when present.
+             */
+            traceSteps?: number | null;
+        };
+        /** @description Source message metadata captured server-side for an incident report. */
+        IncidentSourceMeta: {
+            authorAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
+            /** @description Whether the reported message was authored by a guest participant. */
+            authorIsGuest?: boolean;
+            /** @description Author kind (`"owner"`, `"assistant"`, `"event"`). */
+            authorKind: string;
+            /** @description Human-readable author label. */
+            authorLabel: string;
+            /** @description Client deep link jumping back to the reported message. */
+            deepLink: string;
+            /** @description Masked, truncated message text excerpt (exact text previewed and sent). */
+            excerpt: string;
+            /** @description Timestamp when the reported message was created. */
+            messageAt: components["schemas"]["Timestamp"];
+            /** @description Reported message id. */
+            messageId: components["schemas"]["MessageId"];
+            /** @description Source room or bounded thread room id. */
+            roomId: components["schemas"]["RoomId"];
+            /** @description Source room kind (`"direct"`, `"ongoing"`, `"bounded"`). */
+            roomKind: string;
+            /** @description Source room display name. */
+            roomName: string;
+            /**
+             * Format: int64
+             * @description Owning Space id.
+             */
+            spaceId: number;
+            /** @description Owning Space display name. */
+            spaceName: string;
+        };
         /** @description Request body of `POST /api/plugins/external/install`. */
         InstallExternalPluginRequest: {
             /** @description Loopback HTTP(S) base URL of the external plugin host (`127.0.0.1`, `[::1]`, or `localhost`). */
@@ -16675,6 +16916,14 @@ export interface components {
             kind: "group_event";
             payload: components["schemas"]["GroupEventBlock"];
         } | {
+            /** @enum {string} */
+            kind: "incident_report";
+            payload: components["schemas"]["IncidentReportBlock"];
+        } | {
+            /** @enum {string} */
+            kind: "ops_report_receipt";
+            payload: components["schemas"]["OpsReportReceiptBlock"];
+        } | {
             kind: string;
             payload: unknown;
         };
@@ -17416,6 +17665,145 @@ export interface components {
             /** @description Pillar heading. */
             title: string;
         };
+        /** @description Optional client-side runtime telemetry attached at report time. */
+        OpsClientTelemetry: {
+            /** @description Client app version (e.g. `"0.1.0-alpha.21"`). */
+            appVersion?: string | null;
+            /** @description Observed network state captured at tap time (`"online"`, `"no_internet"`, `"offline"`, `"degraded"`). */
+            networkState?: string | null;
+            /** @description Client platform (e.g. `"ios"`, `"android"`, `"darwin"`, `"linux"`, `"win32"`). */
+            platform?: string | null;
+            /** @description Active transport (`"direct"`, `"relay"`, `"fallback"`, etc.). */
+            transport?: string | null;
+        };
+        /** @description `GET /api/plugins/ops/config` and `PUT /api/plugins/ops/config` response. */
+        OpsConfigResponse: {
+            /** @description Whether a target Ops channel is currently explicitly configured in plugin storage. */
+            configured: boolean;
+            leadAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
+            targetRoomId?: components["schemas"]["RoomId"] | null;
+            /** @description Display name of the resolved target Ops channel. */
+            targetRoomName?: string | null;
+            /**
+             * Format: int64
+             * @description Space id owning the resolved target Ops channel.
+             */
+            targetSpaceId?: number | null;
+            /** @description Display name of the Space owning the resolved target Ops channel. */
+            targetSpaceName?: string | null;
+        };
+        /** @description `PUT /api/plugins/ops/config` request body. */
+        OpsConfigUpdateRequest: {
+            targetRoomId?: components["schemas"]["RoomId"] | null;
+        };
+        /** @description Summary record returned by `GET /api/plugins/ops/reports`. */
+        OpsReportListItem: {
+            clientReportedAt?: components["schemas"]["Timestamp"] | null;
+            /** @description Full structured incident payload. */
+            incident: components["schemas"]["IncidentReportBlock"];
+            /** @description Optional owner note. */
+            note?: string | null;
+            pickedUpAt?: components["schemas"]["Timestamp"] | null;
+            /** @description Who picked up the incident, when known. */
+            pickedUpBy?: string | null;
+            /**
+             * Format: int64
+             * @description Prior resolved report id when filed via "Report again".
+             */
+            previousReportId?: number | null;
+            /** @description Timestamp when reported (server-received). */
+            reportedAt: components["schemas"]["Timestamp"];
+            /**
+             * Format: int64
+             * @description Report identifier.
+             */
+            reportId: number;
+            /** @description Incident message id inside `#ops`. */
+            reportMessageId: components["schemas"]["MessageId"];
+            /** @description Optional one-line resolution summary. */
+            resolution?: string | null;
+            resolvedAt?: components["schemas"]["Timestamp"] | null;
+            /** @description Source message id. */
+            sourceMessageId: components["schemas"]["MessageId"];
+            /** @description Source room id. */
+            sourceRoomId: components["schemas"]["RoomId"];
+            /** @description Current lifecycle status. */
+            status: components["schemas"]["OpsReportStatus"];
+            /** @description Destination `#ops` room id. */
+            targetRoomId: components["schemas"]["RoomId"];
+            /** @description Destination `#ops` room display name. */
+            targetRoomName: string;
+        };
+        /** @description `GET /api/plugins/ops/reports` response body. */
+        OpsReportListResponse: {
+            /** @description Matching incident reports, newest first. */
+            reports?: components["schemas"]["OpsReportListItem"][];
+        };
+        /**
+         * @description `GET /api/plugins/ops/preview/{message_id}` response showing the exact redacted payload
+         *     that will be sent before confirmation.
+         */
+        OpsReportPreviewResponse: {
+            /** @description Exact server-redacted nearby messages attached only if `includeContext` is enabled. */
+            context?: components["schemas"]["IncidentContextMessage"][];
+            /**
+             * Format: int32
+             * @description Count of preceding context messages available to attach (0..=3).
+             */
+            contextCount: number;
+            existingReport?: components["schemas"]["OpsReportReceiptBlock"] | null;
+            linked?: components["schemas"]["IncidentLinkedWork"] | null;
+            /** @description Deterministic SHA-256 digest of the previewed redacted payload to verify on send. */
+            previewDigest: string;
+            /** @description Captured runtime metadata (without account names/emails). */
+            runtime: components["schemas"]["IncidentRuntimeMeta"];
+            /** @description Captured source message metadata with server-redacted `excerpt`. */
+            source: components["schemas"]["IncidentSourceMeta"];
+            /** @description Resolved target `#ops` room id. */
+            targetRoomId: components["schemas"]["RoomId"];
+            /** @description Resolved target `#ops` room display name. */
+            targetRoomName: string;
+        };
+        /**
+         * @description Quiet receipt pill attached to the original reported message
+         *     ([`crate::chat::MessageBlock::OpsReportReceipt`]).
+         */
+        OpsReportReceiptBlock: {
+            clientReportedAt?: components["schemas"]["Timestamp"] | null;
+            pickedUpAt?: components["schemas"]["Timestamp"] | null;
+            /** @description Who picked up the incident for investigation, when known. */
+            pickedUpBy?: string | null;
+            /**
+             * Format: int64
+             * @description Prior resolved report id when filed via "Report again".
+             */
+            previousReportId?: number | null;
+            /** @description Timestamp when the server received the report. */
+            reportedAt: components["schemas"]["Timestamp"];
+            /**
+             * Format: int64
+             * @description Report identifier assigned by the Ops plugin.
+             */
+            reportId: number;
+            /** @description Message id of the incident card posted inside `#ops`. */
+            reportMessageId: components["schemas"]["MessageId"];
+            /** @description Optional one-line resolution summary. */
+            resolution?: string | null;
+            resolvedAt?: components["schemas"]["Timestamp"] | null;
+            /** @description Current lifecycle status. */
+            status: components["schemas"]["OpsReportStatus"];
+            /** @description Destination `#ops` room id. */
+            targetRoomId: components["schemas"]["RoomId"];
+            /** @description Destination `#ops` room display name. */
+            targetRoomName: string;
+        };
+        /**
+         * @description One of: open, investigating, resolved. A newer server may send another word; clients keep it as it is.
+         * @example open
+         * @example investigating
+         * @example resolved
+         */
+        OpsReportStatus: string;
         /**
          * @description One of: select, boolean. A newer server may send another word; clients keep it as it is.
          * @example select
@@ -19982,6 +20370,8 @@ export interface components {
             askId?: components["schemas"]["TaskId"] | null;
             /** @description The assistant is working there now. */
             busy: boolean;
+            /** @description Whether the owner can report messages in this room to the configured `#ops` channel. */
+            canReport?: boolean;
             /** @description What it is doing, one line, while busy. */
             doing?: string | null;
             /** @description The people from outside its Space let into it. */
@@ -23367,6 +23757,31 @@ export interface components {
             mode?: components["schemas"]["AgentMode"] | null;
             /** @description Updated past-history sharing setting. */
             sharePastMessages?: boolean | null;
+        };
+        /** @description `PATCH /api/plugins/ops/reports/{report_id}` request body. */
+        UpdateOpsReportStatusRequest: {
+            /** @description Who picked up the incident (e.g. `"ops"`, `"owner"`, `"architect"`). */
+            pickedUpBy?: string | null;
+            /** @description Optional one-line resolution summary (max 280 chars). */
+            resolution?: string | null;
+            /** @description Next forward-only lifecycle status (`open -> investigating -> resolved`). */
+            status: components["schemas"]["OpsReportStatus"];
+        };
+        /** @description `PATCH /api/plugins/ops/reports/{report_id}` response body. */
+        UpdateOpsReportStatusResponse: {
+            /** @description Updated incident block inside `#ops`. */
+            incident: components["schemas"]["IncidentReportBlock"];
+            /** @description Always `true` when the transition committed. */
+            ok: boolean;
+            /** @description Updated receipt block on the source message. */
+            receipt: components["schemas"]["OpsReportReceiptBlock"];
+            /**
+             * Format: int64
+             * @description Updated report identifier.
+             */
+            reportId: number;
+            /** @description New lifecycle status. */
+            status: components["schemas"]["OpsReportStatus"];
         };
         /** @description Request body for `PATCH /api/threads/{id}`. */
         UpdateThreadRequest: {
@@ -34374,6 +34789,338 @@ export interface operations {
             };
             /** @description Sign-in is enforced and there is no session */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_config__get_api_plugins_ops_config: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Resolved Ops channel configuration */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsConfigResponse"];
+                };
+            };
+            /** @description Owner device session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Execution tokens are forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_config__put_api_plugins_ops_config: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpsConfigUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated Ops channel configuration */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsConfigResponse"];
+                };
+            };
+            /** @description Invalid or archived target room */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Owner device session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Family rooms or execution tokens are forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Message id to inspect */
+                message_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exact redacted forensics preview and digest */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsReportPreviewResponse"];
+                };
+            };
+            /** @description Invalid message id, missing Ops channel, or incident card recursion */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Owner device session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Family/dark rooms or execution tokens are forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Message not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_reports: {
+        parameters: {
+            query?: {
+                /** @description Maximum rows to return (default 50, capped at 200). */
+                limit?: number;
+                /** @description Optional filter matching a single source `messageId`. */
+                messageId?: components["schemas"]["MessageId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stored incident reports */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsReportListResponse"];
+                };
+            };
+            /** @description Owner device session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Execution tokens are forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOpsReportRequest"];
+            };
+        };
+        responses: {
+            /** @description Created or deduplicated incident report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateOpsReportResponse"];
+                };
+            };
+            /** @description Invalid payload, missing Ops channel, or incident card recursion */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Owner device session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Family/dark rooms or execution tokens are forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Message not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Preview digest mismatch, duplicate in progress, or unresolved previousReportId */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_report_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Incident report id */
+                report_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateOpsReportStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated incident report and receipt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateOpsReportStatusResponse"];
+                };
+            };
+            /** @description Invalid report id or payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Owner device session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Execution tokens are forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Incident report not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid backwards or duplicate status transition */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

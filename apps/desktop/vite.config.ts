@@ -209,17 +209,22 @@ export default defineConfig({
         // chunk, and skip hoisting a lazy chunk's transitive imports into the entry.
         experimentalMinChunkSize: 16_000,
         hoistTransitiveImports: false,
+        onlyExplicitManualChunks: true,
         manualChunks(id) {
           if (id.includes("node_modules/@phosphor-icons/") || id.includes("virtual:phosphor-path")) return "vendor-icons";
           if (id.includes("node_modules/katex/")) return "vendor-katex";
           if (id.includes("node_modules/marked/")) return "vendor-markdown";
           if (
+            id.includes("commonjsHelpers") ||
             id.includes("node_modules/react/") ||
             id.includes("node_modules/react-dom/") ||
             id.includes("node_modules/scheduler/") ||
             id.includes("node_modules/zustand/")
           ) {
             return "vendor-react";
+          }
+          if (/[\\/]src[\\/]features[\\/]chat[\\/](?:ReportToOpsDialog\.tsx|opsTelemetry\.ts)$/.test(id)) {
+            return "ops-report-dialog";
           }
           return undefined;
         },

@@ -38,6 +38,7 @@ opensecond-plugin-memory = { path = "plugins/memory" }
 opensecond-plugin-messaging = { path = "plugins/messaging" }
 opensecond-plugin-notes = { path = "plugins/notes" }
 opensecond-plugin-onboarding = { path = "plugins/onboarding" }
+opensecond-plugin-ops = { path = "plugins/ops" }
 opensecond-plugin-perceive = { path = "plugins/perceive" }
 opensecond-plugin-provisioning = { path = "plugins/provisioning" }
 opensecond-plugin-routines = { path = "plugins/routines" }

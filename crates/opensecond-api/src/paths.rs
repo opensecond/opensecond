@@ -1216,6 +1216,27 @@ pub const THREAD_DELEGATIONS: &str = "/api/threads/{id}/delegations";
 /// `POST`: cancel delegated work under `{id}` (`single` or `cascade`).
 pub const THREAD_CANCEL_DELEGATION: &str = "/api/threads/{id}/delegation/cancel";
 
+/// `GET` / `PUT`: resolved and configured target channel for **Report to Ops**.
+pub const OPS_CONFIG: &str = "/api/plugins/ops/config";
+/// `POST` / `GET`: submit or list structured incident reports.
+pub const OPS_REPORTS: &str = "/api/plugins/ops/reports";
+/// `PATCH`: transition an incident report's status (`open -> investigating -> resolved`).
+pub const OPS_REPORT_STATUS: &str = "/api/plugins/ops/reports/{report_id}";
+/// `GET`: preview auto-attached forensics for reporting `{message_id}` to Ops.
+pub const OPS_REPORT_PREVIEW: &str = "/api/plugins/ops/preview/{message_id}";
+
+/// [`OPS_REPORT_STATUS`] for report `id`.
+#[must_use]
+pub fn ops_report_status(id: i64) -> String {
+    format!("/api/plugins/ops/reports/{id}")
+}
+
+/// [`OPS_REPORT_PREVIEW`] for message `id`.
+#[must_use]
+pub fn ops_report_preview(id: crate::ids::MessageId) -> String {
+    format!("/api/plugins/ops/preview/{id}")
+}
+
 /// [`THREAD_DELEGATE`] for thread reference `id`.
 #[must_use]
 pub fn thread_delegate(id: &str) -> String {

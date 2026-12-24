@@ -151,7 +151,7 @@ impl HistoryService {
             },
             async {
                 match &self.blocks {
-                    Some(store) => store.of_messages(&non_mine_ids).await,
+                    Some(store) => store.of_messages(&all_ids).await,
                     None => Ok(std::collections::BTreeMap::new()),
                 }
             },

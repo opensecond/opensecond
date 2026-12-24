@@ -343,9 +343,16 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
               const msg = evt.payload.message;
               ls.handOff(room, evt.payload.turn, msg.id, evt.payload.agentId);
               const cur = get();
+              const alreadyInRoom = (cur.roomMessages[room] ?? []).some((m) => m.id === msg.id);
               const isInactiveWindow = typeof document !== "undefined" && (document.hidden || !document.hasFocus());
               const isOtherRoom = cur.route.kind !== "room" || cur.activeRoom !== room;
-              if (!msg.mine && cur.connectionMode !== "preview" && (isInactiveWindow || isOtherRoom) && !rt.notifiedMsgIds.has(msg.id)) {
+              if (
+                !msg.mine &&
+                !alreadyInRoom &&
+                cur.connectionMode !== "preview" &&
+                (isInactiveWindow || isOtherRoom) &&
+                !rt.notifiedMsgIds.has(msg.id)
+              ) {
                 rt.notifiedMsgIds.add(msg.id);
                 const excerpt = msg.text.replace(/\s+/g, " ").trim().slice(0, 200);
                 notifyRoomOs({

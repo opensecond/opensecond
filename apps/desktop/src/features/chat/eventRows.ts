@@ -1,6 +1,7 @@
 import type { ChatMsg, GroupEventBlock } from "@/api/types.ts";
 import { isLegacyRecheckMessage } from "./decisionCards.ts";
 import { getGroupEventBlock } from "./groupInfoModel.ts";
+import { hasIncidentReportBlock } from "./opsBlocks.ts";
 
 /**
  * Chat timeline row: standalone messages (including structured thread roll-ups),
@@ -20,7 +21,7 @@ const GAP_MS = 15 * 60_000;
 
 /** Whether an event message is a structured child thread roll-up (kept standalone, never batched). */
 export function isRollup(m: ChatMsg): boolean {
-  return m.rollup != null || Boolean(m.refs?.some((r) => r.kind === "thread"));
+  return m.rollup != null || Boolean(m.refs?.some((r) => r.kind === "thread")) || hasIncidentReportBlock(m.blocks);
 }
 
 /** Folds consecutive non-rollup `message.event` rows into collapsible event batches and computes 15m timestamps. */

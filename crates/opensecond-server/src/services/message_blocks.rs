@@ -134,17 +134,13 @@ pub async fn keep(
     store.set(message, &entries, now).await
 }
 
-/// Hydrates each assistant line's [`ChatMessage::blocks`] from `store`.
+/// Hydrates each chat line's [`ChatMessage::blocks`] from `store`.
 ///
 /// # Errors
 ///
 /// [`DbError`] when reading blocks fails.
 pub async fn fill(store: &MessageBlockStore, lines: &mut [ChatMessage]) -> Result<(), DbError> {
-    let ids: Vec<MessageId> = lines
-        .iter()
-        .filter(|line| !line.mine)
-        .map(|line| message_from_api(line.id))
-        .collect();
+    let ids: Vec<MessageId> = lines.iter().map(|line| message_from_api(line.id)).collect();
     let kept = store.of_messages(&ids).await?;
     apply(kept, lines);
     Ok(())

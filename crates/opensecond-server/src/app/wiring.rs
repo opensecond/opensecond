@@ -350,6 +350,7 @@ fn build_state_service(
             talk: tm.talk.clone(),
             cloud_vm: wr.cloud_vm.clone(),
             live_screen: wr.live_screen.clone(),
+            ops_host: Arc::clone(&f.ops_host),
         },
     )
     .with_push(ui.push.clone())
