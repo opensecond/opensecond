@@ -591,17 +591,18 @@ impl RoomsService {
     /// [`DbError`].
     pub async fn find_for_agent(&self, agent: &Agent, name: &str) -> Result<Option<Room>, DbError> {
         let trimmed = name.trim();
-        let trimmed = trimmed
+        let trimmed_id = trimmed
             .strip_prefix("thread-")
             .or_else(|| trimmed.strip_prefix("THREAD-"))
             .unwrap_or(trimmed);
-        if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit()) {
-            return match trimmed.parse::<i64>() {
+        if !trimmed_id.is_empty() && trimmed_id.chars().all(|c| c.is_ascii_digit()) {
+            return match trimmed_id.parse::<i64>() {
                 Ok(id) => self.rooms.get(RoomId::new(id)).await,
                 Err(_) => Ok(None),
             };
         }
-        let raw_key = trimmed.to_lowercase();
+        let no_hash = trimmed.strip_prefix('#').unwrap_or(trimmed).trim();
+        let raw_key = no_hash.to_lowercase();
         let mut key = raw_key.clone();
         for ending in ["'s room", " room"] {
             if let Some(cut) = key.strip_suffix(ending) {
@@ -615,21 +616,22 @@ impl RoomsService {
             return self.rooms.get(RoomId::MAIN).await;
         }
         let all = self.rooms.list().await?;
-        let mut visible = Vec::new();
-        for room in all {
-            let member = if let Some(scopes) = &self.scopes {
-                scopes
-                    .roster(room.id)
-                    .await?
-                    .iter()
-                    .any(|e| e.agent == agent.id)
-            } else {
-                false
-            };
-            if member || agent.dm_room_id == Some(room.id) {
-                visible.push(room);
+        let rosters = match &self.scopes {
+            Some(scopes) => {
+                let ids: Vec<RoomId> = all.iter().map(|room| room.id).collect();
+                scopes.rosters_of(&ids).await?
             }
-        }
+            None => BTreeMap::new(),
+        };
+        let visible: Vec<Room> = all
+            .into_iter()
+            .filter(|room| {
+                let on_roster = rosters
+                    .get(&room.id)
+                    .is_some_and(|entries| entries.iter().any(|entry| entry.agent == agent.id));
+                on_roster || agent.dm_room_id == Some(room.id)
+            })
+            .collect();
         Ok(pick_room(&visible, &raw_key, &key).cloned())
     }
 
@@ -1865,24 +1867,34 @@ async fn resolve_runner_machine(
 }
 
 fn pick_room<'a>(rooms: &'a [Room], raw_key: &str, key: &str) -> Option<&'a Room> {
+    let matches_exact = |name: &str, target: &str| {
+        let lower = name.to_lowercase();
+        let stripped = lower.strip_prefix('#').unwrap_or(&lower);
+        lower == target || stripped == target
+    };
+    let matches_prefix = |name: &str, target: &str| {
+        let lower = name.to_lowercase();
+        let stripped = lower.strip_prefix('#').unwrap_or(&lower);
+        lower.starts_with(target) || stripped.starts_with(target)
+    };
     for want_archived in [false, true] {
         if let Some(found) = rooms
             .iter()
-            .find(|room| room.is_archived() == want_archived && room.name.to_lowercase() == raw_key)
+            .find(|room| room.is_archived() == want_archived && matches_exact(&room.name, raw_key))
         {
             return Some(found);
         }
         if !key.is_empty()
             && let Some(found) = rooms
                 .iter()
-                .find(|room| room.is_archived() == want_archived && room.name.to_lowercase() == key)
+                .find(|room| room.is_archived() == want_archived && matches_exact(&room.name, key))
         {
             return Some(found);
         }
         if !key.is_empty()
-            && let Some(found) = rooms.iter().find(|room| {
-                room.is_archived() == want_archived && room.name.to_lowercase().starts_with(key)
-            })
+            && let Some(found) = rooms
+                .iter()
+                .find(|room| room.is_archived() == want_archived && matches_prefix(&room.name, key))
         {
             return Some(found);
         }

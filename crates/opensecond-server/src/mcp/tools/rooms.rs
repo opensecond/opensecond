@@ -84,11 +84,10 @@ impl Tool for RoomSend {
     }
 
     fn description(&self) -> &'static str {
-        "Hand something to another room (Main, or a project's room by its name): it lands \
-         there as a note and wakes that room's session, which carries it on. For work or news \
-         that belongs to that room, or (from a project room) something Main should bring up in \
-         a brief. Say what it needs to know and do, in a few lines. Work the owner asked for \
-         carries their request with it: that room does it end to end."
+        "Post something into a room/channel you are a member of (or, for Main, any owner room): \
+         it lands there as a note and wakes that room's session. Rooms keep strict membership \
+         and Space boundaries. To message another agent directly (without joining its private \
+         DM room), use `agent_send` with its agent id instead."
     }
 
     async fn call(&self, ctx: &ToolContext, args: RoomSendArgs) -> Result<ToolOutput, ToolError> {
@@ -237,6 +236,40 @@ async fn check_agent_post_policy(
     );
     match decision {
         opensecond_core::room_post::RoomPostDecision::Deny { code, reason } => {
+            if code == "not_room_member"
+                && let Some(target_agent) = ctx
+                    .app
+                    .agent_conversations()
+                    .agent_for_dm_room(target_room_id)
+                    .await
+                    .map_err(ToolError::failed)?
+            {
+                let sender_is_guest = ctx
+                    .identity
+                    .as_ref()
+                    .is_some_and(opensecond_core::execution::ExecutionIdentity::is_guest);
+                if matches!(
+                    opensecond_core::agent_message::evaluate_agent_message_access(
+                        &opensecond_core::agent_message::AgentMessageAccessInput {
+                            sender_id: caller.id.clone(),
+                            sender_principal_kind: caller.principal_kind,
+                            sender_home_space: caller.home_space,
+                            sender_enabled: caller.enabled,
+                            sender_is_guest,
+                            target_id: target_agent.id.clone(),
+                            target_principal_kind: target_agent.principal_kind,
+                            target_home_space: target_agent.home_space,
+                            target_enabled: target_agent.enabled,
+                        },
+                    ),
+                    opensecond_core::agent_message::AgentMessageDecision::AllowDirect
+                ) {
+                    return Ok(Some(ToolOutput::error(format!(
+                        "{code}: {reason} Agents are not rooms—use agent_send(agent=\"{}\", text=...) to message {} directly without joining their private DM room.",
+                        target_agent.id, target_agent.name
+                    ))));
+                }
+            }
             Ok(Some(ToolOutput::error(format!("{code}: {reason}"))))
         }
         opensecond_core::room_post::RoomPostDecision::RequireApproval { reason } => Ok(Some(

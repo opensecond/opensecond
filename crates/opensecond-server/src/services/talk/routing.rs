@@ -84,8 +84,13 @@ impl TalkService {
     pub async fn dispatch_agent_post(&self, room: RoomId, said: &Message) -> bool {
         self.push_chat_message(room, None, said, &[], &[], Vec::new(), None)
             .await;
-        let routed = self.route(room, said).await;
+        let mut routed = self.route(room, said).await;
         let own = routed.own_answers;
+        if routed.own_answers {
+            let own_slice = routed.own_slice.take();
+            let scope_snapshot = routed.scope_snapshot.take();
+            self.wake_own(room, said, own_slice, scope_snapshot);
+        }
         self.after_routing(room, said, routed);
         own
     }

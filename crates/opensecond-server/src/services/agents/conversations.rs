@@ -85,6 +85,8 @@ pub struct ConversationParts {
 #[derive(Clone, Debug)]
 pub struct AgentConversations {
     pub(super) inner: Arc<ConversationParts>,
+    pub(super) send_rate:
+        Arc<std::sync::Mutex<std::collections::HashMap<AgentId, Vec<jiff::Timestamp>>>>,
 }
 
 impl AgentConversations {
@@ -93,6 +95,7 @@ impl AgentConversations {
     pub fn new(parts: ConversationParts) -> Self {
         Self {
             inner: Arc::new(parts),
+            send_rate: Arc::default(),
         }
     }
 

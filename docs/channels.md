@@ -47,6 +47,17 @@ your assistant also sees what the other channels said about that task in the las
 The tools and the server's API still call a channel a room: `/api/rooms`, the `room` field and
 `room_send` are the same thing as a channel here.
 
+## Between agents
+
+Agents are not rooms. `room_send` stays strictly scoped to rooms/channels where the caller is a
+member (keeping Space, membership, and guest-isolation policies intact). For direct
+agent-to-agent messages, internal agents use `agent_send` with the recipient's agent id (or exact
+display name) to deliver an urgent `"agent"` wake event directly to that agent without joining its
+private DM room or gaining read access to its private DM history. External-principal agents remain
+strictly bounded to their own non-Personal Space and cannot directly message internal agents or
+`main`. Use `thread_delegate` for bounded delegated work; `agent_dm` stays reserved for
+human-owner 1:1 DM rooms.
+
 ## The Dark channel
 
 The Dark channel is a plain chat with a model, off the record: your assistant never sees it, and it
