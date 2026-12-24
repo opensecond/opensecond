@@ -63,6 +63,41 @@ describe("SSE parser and v3 event decoder", () => {
     expect(decodeRoomStreamEvent("unknown", "{}")).toBeUndefined();
   });
 
+  it("decodes v5 typing events carrying server thinkingSteps and rejects malformed frames", () => {
+    const typing = decodeRoomStreamEvent(
+      "typing",
+      JSON.stringify({
+        turn: 9,
+        seq: 3,
+        agentId: "main",
+        agentName: "Maya",
+        state: "thinking",
+        startedAt: "2026-12-24T12:00:00Z",
+        thinkingSteps: [
+          { id: "s1", label: "Reviewed launch brief", state: "done" },
+          { id: "s2", label: "Comparing options", state: "doing" },
+        ],
+      }),
+    );
+    expect(typing).toEqual({
+      kind: "typing",
+      payload: {
+        turn: 9,
+        seq: 3,
+        agentId: "main",
+        agentName: "Maya",
+        state: "thinking",
+        startedAt: "2026-12-24T12:00:00Z",
+        thinkingSteps: [
+          { id: "s1", label: "Reviewed launch brief", state: "done" },
+          { id: "s2", label: "Comparing options", state: "doing" },
+        ],
+      },
+    });
+    expect(decodeRoomStreamEvent("typing", JSON.stringify({ turn: 9 }))).toBeUndefined();
+    expect(decodeRoomStreamEvent("typing", "{bad")).toBeUndefined();
+  });
+
   it("decodes room_notifications SSE payloads for badge and image icons and rejects invalid frames", () => {
     const badgeEvt = decodeRoomNotificationsEvent(
       JSON.stringify({

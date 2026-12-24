@@ -277,7 +277,7 @@ export function WorkspaceHeader({
   // Pages that draw their own header (W3–W8: Work, Tasks, Tools, Settings, Apps) skip this bar; Linux keeps it for its window buttons.
   if (!isLinuxElectron && OWN_HEADER_ROUTES.has(route.kind)) return null;
 
-  const subtitle = isRoom ? teammatesLine(teammates.length) : routeSubtitle(route.kind, needsCount);
+  const subtitle = isRoom ? (isDirectDm ? null : teammatesLine(teammates.length)) : routeSubtitle(route.kind, needsCount);
 
   const title = <h2 className="truncate text-header font-semibold tracking-[-0.015em] text-[var(--eh-text)]">{titleText}</h2>;
 

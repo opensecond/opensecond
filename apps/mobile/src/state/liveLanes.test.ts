@@ -157,4 +157,57 @@ describe("live lanes", () => {
     expect(store.getState().lanes[ROOM]?.designer).toBeUndefined();
     expect(store.getState().byRoom[ROOM]?.agentId).toBe("main");
   });
+
+  it("tracks server thinkingSteps across typing updates, omits on heartbeat, plans, and clears on idle", () => {
+    const store = createLiveStore();
+    store.getState().setFollowing(ROOM, true);
+    const steps = [
+      { id: "s1", label: "Reviewed launch brief", state: "done" as const },
+      { id: "s2", label: "Comparing venue options", state: "doing" as const },
+    ];
+    store.getState().applyTyping(ROOM, {
+      turn: 20,
+      seq: 1,
+      agentId: "main",
+      agentName: "Main",
+      state: "thinking",
+      startedAt: "2026-12-24T10:00:00Z",
+      thinkingSteps: steps,
+    });
+    expect(store.getState().byRoom[ROOM]?.thinkingSteps).toEqual(steps);
+
+    // Repeating identical heartbeat without thinkingSteps preserves prior steps & referential identity.
+    const beforeHeartbeat = store.getState();
+    store.getState().applyTyping(ROOM, {
+      turn: 20,
+      seq: 2,
+      agentId: "main",
+      agentName: "Main",
+      state: "thinking",
+      startedAt: "2026-12-24T10:00:00Z",
+    });
+    expect(store.getState()).toBe(beforeHeartbeat);
+    expect(store.getState().byRoom[ROOM]?.thinkingSteps).toEqual(steps);
+
+    // Plan events carrying updated thinkingSteps refresh the sheet feed.
+    const updated = [{ id: "s1", label: "Reviewed launch brief", state: "done" as const }];
+    store.getState().applyPlan(ROOM, {
+      turn: 20,
+      seq: 3,
+      items: [{ id: "s1", title: "Reviewed launch brief", status: "done" }],
+      thinkingSteps: updated,
+    });
+    expect(store.getState().byRoom[ROOM]?.thinkingSteps).toEqual(updated);
+
+    // Idle typing clears the active turn and its thinkingSteps.
+    store.getState().applyTyping(ROOM, {
+      turn: 20,
+      seq: 4,
+      agentId: "main",
+      agentName: "Main",
+      state: "idle",
+      startedAt: "2026-12-24T10:00:00Z",
+    });
+    expect(store.getState().byRoom[ROOM]).toBeNull();
+  });
 });

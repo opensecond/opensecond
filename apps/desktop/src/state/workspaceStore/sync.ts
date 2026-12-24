@@ -326,6 +326,9 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
             case "subagent":
               ls.applySubagent(room, evt.payload);
               break;
+            case "typing":
+              ls.applyTyping(room, evt.payload);
+              break;
             case "queue": {
               const nextQueued = evt.payload.queued;
               set((prev) => ({

@@ -12,10 +12,10 @@ const PRELOAD_BUNDLE = path.join(DIST_DIR, "preload", "index.cjs");
 const BUDGETS = {
   entryJsRawBytes: 768_000,
   entryJsGzipBytes: 230_000,
-  entryCssRawBytes: 116_000,
-  entryCssGzipBytes: 20_000,
-  // W3–W8 pages, lazy Cloud VM Live Screen viewer chunk, and composer image preview lightbox.
-  totalRendererRawBytes: 3_678_000,
+  entryCssRawBytes: 120_000,
+  entryCssGzipBytes: 20_500,
+  // W3–W8 pages, lazy Cloud VM Live Screen viewer chunk, composer image preview lightbox, and calm waiting/Thinking sheet motion.
+  totalRendererRawBytes: 3_688_000,
   totalRendererGzipBytes: 1_338_000,
   mainRawBytes: 140_000,
   preloadRawBytes: 16_000,

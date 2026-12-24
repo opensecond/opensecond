@@ -12,7 +12,7 @@ use opensecond_api::ids::MessageId as ApiMessageId;
 use opensecond_api::live::{
     Live, LiveActivityGroup, LiveDelta, LiveMessageEvent, LivePlanEvent, LivePlanItem,
     LiveQueueEvent, LiveSnapshot, LiveStep, LiveStepEvent, LiveSubagent, LiveSubagentEvent,
-    LiveThink, LiveTurnEnd, RoomStreamEvent, TurnEndReason,
+    LiveThink, LiveTurnEnd, RoomStreamEvent, ThinkingStep, ThinkingStepState, TurnEndReason,
 };
 use opensecond_api::onboarding::OnboardingChangedEvent;
 use opensecond_api::plugins::PluginLiveEvent;
@@ -650,6 +650,52 @@ impl LiveHub {
         self.push_plan_in(room, None, source, items);
     }
 
+    /// Replaces `room`'s live turn checklist ONLY while the room's own turn is currently running,
+    /// so updating a persisted task/thread plan never flips an idle room into working.
+    pub fn push_plan_if_working(
+        &self,
+        room: RoomId,
+        source: Option<String>,
+        items: &[LivePlanItem],
+    ) {
+        let thinking_steps = live_plan_to_thinking_steps(items);
+        let changed = {
+            let mut rooms = self.channels();
+            let Some(entry) = rooms.get_mut(&room) else {
+                return;
+            };
+            if entry.watch.borrow().is_none() {
+                return;
+            }
+            entry.edit(
+                None,
+                |live, _| {
+                    if live.plan == items && live.thinking_steps == thinking_steps {
+                        return false;
+                    }
+                    live.plan = items.to_vec();
+                    live.thinking_steps.clone_from(&thinking_steps);
+                    true
+                },
+                |live, turn, seq| {
+                    let (agent_id, agent_name) = attribution(Some(live));
+                    RoomStreamEvent::Plan(LivePlanEvent {
+                        turn,
+                        seq,
+                        source,
+                        items: live.plan.clone(),
+                        thinking_steps: live.thinking_steps.clone(),
+                        agent_id,
+                        agent_name,
+                    })
+                },
+            )
+        };
+        if changed {
+            self.bump_room(room);
+        }
+    }
+
     /// Replaces the live checklist of the turn on `lane` (none: the room's own).
     pub fn push_plan_in(
         &self,
@@ -658,14 +704,16 @@ impl LiveHub {
         source: Option<String>,
         items: &[LivePlanItem],
     ) {
+        let thinking_steps = live_plan_to_thinking_steps(items);
         self.edit(
             room,
             lane,
             |live, _| {
-                if live.plan == items {
+                if live.plan == items && live.thinking_steps == thinking_steps {
                     return false;
                 }
                 live.plan = items.to_vec();
+                live.thinking_steps.clone_from(&thinking_steps);
                 true
             },
             |live, turn, seq| {
@@ -675,6 +723,7 @@ impl LiveHub {
                     seq,
                     source,
                     items: live.plan.clone(),
+                    thinking_steps: live.thinking_steps.clone(),
                     agent_id,
                     agent_name,
                 })
@@ -932,6 +981,31 @@ fn attribution(live: Option<&Live>) -> (Option<String>, Option<String>) {
     live.map_or((None, None), |live| {
         (live.agent_id.clone(), live.agent_name.clone())
     })
+}
+
+/// Derives sanitized plain human-readable [`ThinkingStep`] lines strictly from explicit
+/// [`LivePlanItem`] checklist entries (never from tool events or raw filenames).
+#[must_use]
+pub(crate) fn live_plan_to_thinking_steps(items: &[LivePlanItem]) -> Vec<ThinkingStep> {
+    let tuples: Vec<(&str, &str, Option<&str>, &str)> = items
+        .iter()
+        .map(|item| {
+            (
+                item.id.as_str(),
+                item.title.as_str(),
+                item.active_label.as_deref(),
+                item.status.as_str(),
+            )
+        })
+        .collect();
+    opensecond_core::live_delivery::thinking_steps_from_live_plan(&tuples)
+        .into_iter()
+        .map(|step| ThinkingStep {
+            id: step.id,
+            label: step.label,
+            state: ThinkingStepState::from(step.state.as_str()),
+        })
+        .collect()
 }
 
 /// The `step` event of a changed live value.

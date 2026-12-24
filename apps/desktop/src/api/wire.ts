@@ -6,6 +6,8 @@ export const LINK_SCHEME = "opensecond://";
 export const LIVE_STREAM_V3 = 3;
 /** `?v=4`: v3 plus every other Agent's live turn in the room, each on its own lane. */
 export const LIVE_STREAM_V4 = 4;
+/** `?v=5&delivery=buffered`: calm typing events with server-sanitized thinking steps. */
+export const LIVE_DELIVERY_BUFFERED = "buffered";
 export const HISTORY_PAGE_SIZE = 60;
 export const REPLY_QUOTE_MAX = 1000;
 export const MAX_REPLY_QUOTES = 8;
@@ -24,6 +26,7 @@ export const SSE_EVENTS = {
   STEP: "step",
   PLAN: "plan",
   SUBAGENT: "subagent",
+  TYPING: "typing",
   CHAT_MESSAGE: "chat_message",
   TURN_END: "turn_end",
   QUEUE: "queue",

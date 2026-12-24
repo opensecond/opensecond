@@ -87,6 +87,14 @@ pub struct Live {
     /// Live turn checklist (`update_steps`, ACP `plan`, or `TodoWrite`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plan: Vec<LivePlanItem>,
+    /// Plain human-readable step lines derived strictly from explicit plan steps for the
+    /// Tap-to-Peek Thinking sheet (never raw tool calls, filenames, or JSON).
+    #[serde(
+        rename = "thinkingSteps",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub thinking_steps: Vec<ThinkingStep>,
     /// Purposeful grouped work summaries folded from [`Self::steps`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<LiveActivityGroup>,
@@ -554,6 +562,9 @@ pub struct LivePlanEvent {
     /// Current ordered checklist items.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<LivePlanItem>,
+    /// Plain human-readable step lines derived strictly from explicit plan steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thinking_steps: Vec<ThinkingStep>,
     /// The Agent whose turn this is (`main` for the owner's assistant), when the server knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
@@ -694,6 +705,31 @@ open_enum! {
     }
 }
 
+open_enum! {
+    /// State of a plain human-readable [`ThinkingStep`] shown in the Tap-to-Peek Thinking sheet.
+    pub enum ThinkingStepState {
+        /// Completed step.
+        Done = "done",
+        /// Active step in progress.
+        Doing = "doing",
+        /// Pending step not yet started.
+        Todo = "todo",
+    }
+}
+
+/// One plain human-readable step derived strictly from explicit task or turn plan steps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ThinkingStep {
+    /// Stable identifier within the thinking feed.
+    pub id: String,
+    /// Plain human-readable step line (never raw tool calls, filenames, or JSON).
+    pub label: String,
+    /// Step progress state (`done`, `doing`, `todo`).
+    pub state: ThinkingStepState,
+}
+
 /// Compact checklist progress attached to a [`LiveTypingEvent`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -728,6 +764,9 @@ pub struct LiveTypingEvent {
     /// Optional compact plan checklist progress.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<LiveTypingPlan>,
+    /// Plain human-readable step lines derived strictly from explicit plan steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thinking_steps: Vec<ThinkingStep>,
 }
 
 /// One typed event of the sequenced room live stream (`GET /api/live?v=2..=5`).
@@ -974,11 +1013,17 @@ mod tests {
                 status: LivePlanStatus::InProgress,
                 active_label: Some("Inspecting live handler".to_owned()),
             }],
+            thinking_steps: vec![ThinkingStep {
+                id: "1".to_owned(),
+                label: "Inspecting live handler".to_owned(),
+                state: ThinkingStepState::Doing,
+            }],
             agent_id: None,
             agent_name: None,
         };
         let plan_json = serde_json::to_string(&plan).unwrap();
         assert!(plan_json.contains("activeLabel"), "{plan_json}");
+        assert!(plan_json.contains("thinkingSteps"), "{plan_json}");
         assert_eq!(
             serde_json::from_str::<LivePlanEvent>(&plan_json).unwrap(),
             plan
@@ -1097,6 +1142,18 @@ mod tests {
             hint: Some("Checking layout".to_owned()),
             started_at: Timestamp::from("2026-12-23T12:00:00Z".to_owned()),
             plan: Some(LiveTypingPlan { done: 2, total: 4 }),
+            thinking_steps: vec![
+                ThinkingStep {
+                    id: "s1".to_owned(),
+                    label: "Reviewed launch brief".to_owned(),
+                    state: ThinkingStepState::Done,
+                },
+                ThinkingStep {
+                    id: "s2".to_owned(),
+                    label: "Comparing venue options".to_owned(),
+                    state: ThinkingStepState::Doing,
+                },
+            ],
         };
         let json = serde_json::to_string(&typing).unwrap();
         assert!(json.contains(r#""agentId":"designer""#), "{json}");
@@ -1106,9 +1163,26 @@ mod tests {
             "{json}"
         );
         assert!(json.contains(r#""plan":{"done":2,"total":4}"#), "{json}");
+        assert!(json.contains(r#""thinkingSteps":[{"#), "{json}");
         assert_eq!(
             serde_json::from_str::<LiveTypingEvent>(&json).unwrap(),
             typing
+        );
+
+        let empty_live = Live::default();
+        assert!(
+            !serde_json::to_string(&empty_live)
+                .unwrap()
+                .contains("thinkingSteps")
+        );
+        let empty_typing = LiveTypingEvent {
+            thinking_steps: Vec::new(),
+            ..typing
+        };
+        assert!(
+            !serde_json::to_string(&empty_typing)
+                .unwrap()
+                .contains("thinkingSteps")
         );
     }
 }

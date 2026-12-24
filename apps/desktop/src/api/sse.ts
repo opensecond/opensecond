@@ -11,6 +11,7 @@ import type {
   LiveSubagentEvent,
   LiveThink,
   LiveTurnEnd,
+  LiveTypingEvent,
   OnboardingChangedEvent,
   PluginLiveEvent,
   ProvisionProgressEvent,
@@ -132,6 +133,12 @@ export function decodeRoomStreamEvent(event: string, data: string): RoomStreamEv
     case SSE_EVENTS.SUBAGENT: {
       const p = parsed as Partial<LiveSubagentEvent>;
       return typeof p.turn === "number" && Array.isArray(p.subagents) ? { kind: "subagent", payload: p as LiveSubagentEvent } : undefined;
+    }
+    case SSE_EVENTS.TYPING: {
+      const p = parsed as Partial<LiveTypingEvent>;
+      return typeof p.turn === "number" && typeof p.agentId === "string" && typeof p.state === "string"
+        ? { kind: "typing", payload: p as LiveTypingEvent }
+        : undefined;
     }
     case SSE_EVENTS.CHAT_MESSAGE: {
       const p = parsed as Partial<LiveMessageEvent>;

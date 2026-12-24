@@ -43,8 +43,8 @@ export function facePlacement(role: CastRole, size: number, x: number, y: number
   return { left: x + middle.x * unit - size / 2, top: y + middle.y * unit - size / 2 };
 }
 
-/** What a face shows: at rest, at work, waiting on you (a sun dot beside it), or asleep (its eyes shut). */
-export type CastState = "idle" | "working" | "waiting" | "sleep";
+/** What a face shows: at rest, at work, waiting on you (a sun dot beside it), pleased, or asleep (its eyes shut). */
+export type CastState = "idle" | "working" | "waiting" | "happy" | "sleep";
 
 /**
  * Which member of the cast a teammate is drawn as: your own assistant is always the lead; matching roles, design roles,
@@ -66,6 +66,8 @@ export function castLabel(name: string, state: CastState): string {
       return `${name}, working`;
     case "waiting":
       return `${name}, waiting on you`;
+    case "happy":
+      return `${name}, done`;
     case "sleep":
       return `${name}, asleep`;
     default:

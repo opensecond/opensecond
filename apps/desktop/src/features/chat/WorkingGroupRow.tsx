@@ -1,78 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
-import { Icon, cn } from "@/design-system/index.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Icon, cn, useTheme } from "@/design-system/index.ts";
+import { castRoleFor } from "@/features/shell/castRole.ts";
+import { MAIN_AGENT_ID } from "@/features/shell/sidebarRooms.ts";
 import type { TurnOutcome } from "@/state/liveStore.ts";
-import { helperIdentity, helperStatusWord, phaseWord } from "./agent/agentSurfaces.ts";
 import { AgentEmblem } from "./agent/AgentEmblem.tsx";
-import { LiveGroupIcon } from "./agent/LiveGroupIcon.tsx";
-import { HelperChip } from "./agent/ThreadMarks.tsx";
-import {
-  LONG_TURN_MS,
-  TOOL_HINT_DELAY_MS,
-  TYPING_DEBOUNCE_MS,
-  liveDetails,
-  stackFaces,
-  toolHintFor,
-  typingCaption,
-  type WorkingTurn,
-} from "./agent/workingGroup.ts";
-import { formatElapsedSince } from "./pacer.ts";
+import { TYPING_DEBOUNCE_MS, stackFaces, typingCaption, type WorkingTurn } from "./agent/workingGroup.ts";
+import { LivingHairBot } from "./LivingHairBot.tsx";
+import { ThinkingSheet } from "./ThinkingSheet.tsx";
 
-/** Three quiet WhatsApp-style typing dots (1200ms wave, 140ms stagger; static stepped opacities under reduced motion). */
-export function TypingDots() {
-  return (
-    <span aria-hidden="true" data-testid="working-group-dots" className="inline-flex shrink-0 items-center gap-[4px]">
-      <span className="eh-typing-dot h-[6px] w-[6px] rounded-full bg-[var(--eh-text-muted)]" />
-      <span className="eh-typing-dot h-[6px] w-[6px] rounded-full bg-[var(--eh-text-muted)]" />
-      <span className="eh-typing-dot h-[6px] w-[6px] rounded-full bg-[var(--eh-text-muted)]" />
-    </span>
-  );
-}
-
-/** One working Agent in the open drawer: its emblem, `Name · phase`, thinking, activity and helpers. */
-function WorkingAgentDetail({ live, agent }: WorkingTurn) {
-  const details = liveDetails(live);
-  const subagents = live.subagents ?? [];
-  return (
-    <div data-testid={`working-agent-${agent.id}`} className="flex min-w-0 flex-col gap-1.5">
-      <div className="flex min-w-0 items-center gap-2">
-        <AgentEmblem id={agent.id} name={agent.name} size={18} />
-        <span className="max-w-[16rem] truncate text-body font-medium text-[var(--eh-text-muted)]">{agent.name}</span>
-        <span aria-hidden="true" className="text-body text-[var(--eh-text-faint)]">
-          ·
-        </span>
-        <span data-testid={`working-agent-phase-${agent.id}`} className="min-w-0 truncate text-body text-[var(--eh-text-muted)]">
-          {phaseWord(live)}
-        </span>
-      </div>
-      {(details.hasDetails || subagents.length > 0) && (
-        <div className="flex min-w-0 flex-col gap-1.5 pl-[26px] text-body text-[var(--eh-text-faint)]">
-          {details.thinking && <p className="line-clamp-3 whitespace-pre-wrap">{details.thinking}</p>}
-          {details.groups.length > 0
-            ? details.groups.map((g) => (
-                <div key={g.id} className="flex min-w-0 items-center gap-2">
-                  <LiveGroupIcon kind={g.kind} />
-                  <span className="truncate">{g.summary}</span>
-                  {g.count > 1 && <span className="shrink-0 text-caption tabular-nums">{g.count}</span>}
-                </div>
-              ))
-            : details.steps.map((step) => (
-                <div key={step.id} className={cn("truncate", step.status !== "done" && "text-[var(--eh-text-muted)]")}>
-                  {step.label}
-                </div>
-              ))}
-          {subagents.length > 0 && (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-0.5">
-              {subagents.map((sub) => {
-                const id = helperIdentity(sub.id);
-                return <HelperChip key={sub.id} name={sub.role} hue={id.hue} glyph={id.glyph} status={helperStatusWord(sub)} />;
-              })}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
+export const SETTLE_HAPPY_MS = 360;
+export const SETTLE_FADE_MS = 180;
+export const SETTLE_TOTAL_MS = 545;
 
 function earliestStartMs(turns: readonly WorkingTurn[]): number | null {
   let min = Infinity;
@@ -84,21 +22,62 @@ function earliestStartMs(turns: readonly WorkingTurn[]): number | null {
   return Number.isFinite(min) ? min : null;
 }
 
-/**
- * WhatsApp-group style typing bubble for every active Agent turn (Phase 1 client-buffered):
- * - 150ms debounce from `startedAt` prevents flicker on instant ack replies.
- * - Single avatar (26px) or overlapping 24px Eclipse-Cut stack (multi-agent).
- * - Plain muted tool hint after >3s (no shimmer wipe).
- * - Tabular-nums elapsed timestamp + "Working in background — safe to leave" after >20s.
- * - Compact expandable steps/plan disclosure.
- */
-export function WorkingGroupRow({ turns }: { turns: readonly WorkingTurn[] }) {
-  const [open, setOpen] = useState(false);
+/** Calm W12.4/W12.5 inline waiting row with official Hair Bots, text-free shimmer pill, and tap-to-peek sheet. */
+export function WorkingGroupRow({
+  turns,
+  handedOffId = null,
+  defaultPeekOpen = false,
+}: {
+  turns: readonly WorkingTurn[];
+  handedOffId?: number | null;
+  defaultPeekOpen?: boolean;
+}) {
+  const { reducedMotion } = useTheme();
+  const [peekOpen, setPeekOpen] = useState(defaultPeekOpen);
+  const [cachedTurns, setCachedTurns] = useState<readonly WorkingTurn[]>(turns);
+  const [settling, setSettling] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const prevHandedRef = useRef<number | null>(handedOffId);
+  const prevLenRef = useRef(turns.length);
+
   const startMs = useMemo(() => earliestStartMs(turns), [turns]);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [visible, setVisible] = useState(() => startMs === null || Math.max(0, nowMs - startMs) >= TYPING_DEBOUNCE_MS);
 
-  const initialElapsed = startMs === null ? TYPING_DEBOUNCE_MS : Math.max(0, nowMs - startMs);
-  const [visible, setVisible] = useState(() => initialElapsed >= TYPING_DEBOUNCE_MS);
+  useEffect(() => {
+    if (turns.length > 0) {
+      setCachedTurns(turns);
+      setSettling(false);
+      setLeaving(false);
+    }
+  }, [turns]);
+
+  useEffect(() => {
+    const handoffChanged = handedOffId !== null && handedOffId !== prevHandedRef.current;
+    const becameEmpty = prevLenRef.current > 0 && turns.length === 0;
+    prevHandedRef.current = handedOffId;
+    prevLenRef.current = turns.length;
+    if (!(handoffChanged && turns.length === 0) && !becameEmpty) return undefined;
+    setPeekOpen(false);
+    if (reducedMotion || cachedTurns.length === 0) {
+      setSettling(false);
+      setLeaving(false);
+      setCachedTurns([]);
+      return undefined;
+    }
+    setSettling(true);
+    setLeaving(false);
+    const fadeTimer = setTimeout(() => setLeaving(true), SETTLE_HAPPY_MS);
+    const doneTimer = setTimeout(() => {
+      setSettling(false);
+      setLeaving(false);
+      setCachedTurns([]);
+    }, SETTLE_TOTAL_MS);
+    return () => {
+      clearTimeout(fadeTimer);
+      clearTimeout(doneTimer);
+    };
+  }, [cachedTurns.length, handedOffId, reducedMotion, turns.length]);
 
   useEffect(() => {
     if (turns.length === 0) return undefined;
@@ -119,122 +98,84 @@ export function WorkingGroupRow({ turns }: { turns: readonly WorkingTurn[] }) {
     return () => clearTimeout(timer);
   }, [startMs, turns.length]);
 
-  const isLong = startMs !== null && nowMs >= startMs + LONG_TURN_MS;
-  useEffect(() => {
-    if (turns.length === 0 || startMs === null) return undefined;
-    const elapsed = Math.max(0, Date.now() - startMs);
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    if (elapsed < TOOL_HINT_DELAY_MS) {
-      timers.push(setTimeout(() => setNowMs(Date.now()), TOOL_HINT_DELAY_MS - elapsed + 20));
-    }
-    if (elapsed < LONG_TURN_MS) {
-      timers.push(setTimeout(() => setNowMs(Date.now()), LONG_TURN_MS - elapsed + 20));
-    }
-    const interval = isLong ? setInterval(() => setNowMs(Date.now()), 1000) : null;
-    return () => {
-      timers.forEach(clearTimeout);
-      if (interval) clearInterval(interval);
-    };
-  }, [startMs, turns.length, isLong]);
+  const displayTurns = turns.length > 0 ? turns : settling ? cachedTurns : [];
+  if (displayTurns.length === 0 || (!visible && !settling)) return null;
 
-  if (turns.length === 0 || !visible) return null;
-
-  const agents = turns.map((t) => t.agent);
+  const agents = displayTurns.map((t) => t.agent);
   const { shown, more } = stackFaces(agents);
+  const botSize = shown.length >= 3 ? 36 : 38;
+  const orbSize = shown.length >= 3 ? 40 : 42;
   const caption = typingCaption(agents.map((a) => a.name));
-  const elapsedMs = startMs === null ? 0 : Math.max(0, nowMs - startMs);
-  const showToolHint = elapsedMs >= TOOL_HINT_DELAY_MS;
-  const showLongCue = elapsedMs >= LONG_TURN_MS;
-  const firstHint = showToolHint ? (turns.map((t) => toolHintFor(t.live)).find((h): h is string => Boolean(h)) ?? null) : null;
-  const elapsedLabel = showLongCue && startMs !== null ? formatElapsedSince(new Date(startMs).toISOString(), nowMs) : null;
 
-  const steps = turns.reduce((n, t) => n + liveDetails(t.live).count, 0);
-  const planDone = turns.reduce((n, t) => n + (t.live.plan?.filter((p) => p.status === "done").length ?? 0), 0);
-  const planTotal = turns.reduce((n, t) => n + (t.live.plan?.length ?? 0), 0);
-  const hasDrawerContent = turns.some(
-    (t) => liveDetails(t.live).hasDetails || (t.live.subagents?.length ?? 0) > 0 || (t.live.plan?.length ?? 0) > 0,
-  );
-  const isSingle = turns.length === 1;
+  const togglePeek = () => {
+    if (settling) return;
+    setPeekOpen((was) => !was);
+  };
 
   return (
     <div
       data-testid="working-group"
-      data-count={turns.length}
-      className="eh-msg-send flex max-w-full flex-col items-start gap-2 self-start"
+      data-count={displayTurns.length}
+      className={cn(
+        "flex max-w-full items-center self-start py-1 transition-all duration-200 ease-out",
+        leaving && "pointer-events-none translate-y-1 scale-95 opacity-0",
+      )}
     >
       <span role="status" aria-live="polite" className="sr-only">
         {caption}
       </span>
-      <div className="flex max-w-full items-end gap-2">
-        <span data-testid="working-group-faces" className="flex shrink-0 -space-x-1 pb-0.5 pl-0.5">
-          {shown.map((a) => (
-            <AgentEmblem key={a.id} id={a.id} name={a.name} size={isSingle ? 26 : 24} cutout />
+      <div className="inline-flex min-h-11 items-center gap-2.5">
+        <button
+          type="button"
+          data-testid="waiting-char-trigger"
+          aria-label="Peek at thinking steps"
+          onClick={togglePeek}
+          className={cn(
+            "inline-flex min-h-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--eh-focus-ring)]",
+            shown.length >= 3 ? "gap-1.5" : "gap-2",
+          )}
+        >
+          {shown.map((a, i) => (
+            <LivingHairBot
+              key={a.id}
+              role={castRoleFor(a.id === MAIN_AGENT_ID ? { id: a.id, name: a.name, principal: "owner" } : a)}
+              name={a.name}
+              size={botSize}
+              orbSize={orbSize}
+              index={i}
+              happy={settling}
+              data-testid={`waiting-bot-${a.id}`}
+            />
           ))}
           {more > 0 && (
             <span
-              data-testid="working-group-more"
-              className="relative inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full bg-[var(--eh-control-fill)] text-micro leading-none font-semibold text-[var(--eh-text-muted)] tabular-nums ring-2 ring-[var(--eh-bg)]"
+              data-testid="waiting-overflow-badge"
+              className="inline-flex h-6 min-w-6 items-center justify-center rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-1.5 text-kbd font-semibold text-[var(--eh-text-muted)] tabular-nums"
             >
               +{more}
             </span>
           )}
-        </span>
-
-        <div className="flex min-w-0 flex-col items-start gap-1">
-          <div className="inline-flex min-h-[36px] max-w-full flex-col justify-center gap-0.5 rounded-[18px] rounded-bl-[6px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-3.5 py-2">
-            <div className="flex items-center gap-2.5">
-              <TypingDots />
-              {hasDrawerContent && (
-                <button
-                  type="button"
-                  data-testid="working-group-pill"
-                  aria-expanded={open}
-                  aria-label={`${open ? "Hide" : "Show"} steps for ${caption}`}
-                  onClick={() => setOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-caption text-[var(--eh-text-faint)] transition-colors hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)]"
-                >
-                  <span data-testid="working-group-steps" className="tabular-nums">
-                    {planTotal > 0 ? `View ${planDone}/${planTotal} steps` : `${steps} ${steps === 1 ? "step" : "steps"}`}
-                  </span>
-                  <Icon
-                    name="chevron-down"
-                    aria-hidden="true"
-                    className={cn("h-3 w-3 shrink-0 transition-transform duration-[180ms]", open && "rotate-180")}
-                  />
-                </button>
-              )}
-            </div>
-            {firstHint && (
-              <div
-                data-testid="working-group-hint"
-                className="truncate text-caption text-[var(--eh-text-muted)] transition-opacity duration-[140ms]"
-              >
-                {firstHint}
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 px-1 text-caption text-[var(--eh-text-faint)]">
-            <span data-testid="working-group-label">{caption}</span>
-            {elapsedLabel && (
-              <span data-testid="working-group-long-cue" className="tabular-nums">
-                · {elapsedLabel} · Working in background — safe to leave
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {open && hasDrawerContent && (
-        <div
-          data-testid="working-group-drawer"
-          className="ml-[13px] flex min-w-0 flex-col gap-3 border-l border-[var(--eh-border)] py-0.5 pl-[18px]"
+        </button>
+        <button
+          type="button"
+          data-testid="waiting-pill-trigger"
+          aria-label="Peek at thinking steps"
+          onClick={togglePeek}
+          className="inline-flex min-h-11 items-center justify-center rounded-full transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--eh-focus-ring)]"
         >
-          {turns.map((t) => (
-            <WorkingAgentDetail key={t.agent.id} live={t.live} agent={t.agent} />
-          ))}
-        </div>
-      )}
+          <span
+            data-testid="waiting-shimmer-pill"
+            className="eh-pill-shimmer inline-flex h-8 w-12 items-center justify-center rounded-2xl border border-[var(--eh-sun)]/40"
+          >
+            <span aria-hidden="true" className="inline-flex h-3 items-center gap-1">
+              <span className="eh-softdot block h-1 w-1 rounded-full" />
+              <span className="eh-softdot block h-1 w-1 rounded-full" />
+              <span className="eh-softdot block h-1 w-1 rounded-full" />
+            </span>
+          </span>
+        </button>
+      </div>
+      <ThinkingSheet open={peekOpen && !settling} onClose={() => setPeekOpen(false)} turns={displayTurns} />
     </div>
   );
 }
@@ -264,7 +205,7 @@ export function TurnOutcomeRow({ outcome, onRetry, onDismiss }: { outcome: TurnO
         {showDraft && hasDraft && (
           <pre
             data-testid="partial-draft-content"
-            className="max-w-full whitespace-pre-wrap rounded-[12px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-3.5 py-2.5 text-left font-sans text-caption text-[var(--eh-text-muted)]"
+            className="max-w-full rounded-[12px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-3.5 py-2.5 text-left font-sans text-caption whitespace-pre-wrap text-[var(--eh-text-muted)]"
           >
             {outcome.partialText}
           </pre>

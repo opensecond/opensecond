@@ -17,7 +17,7 @@ use opensecond_api::live::{
     LiveSnapshot, LiveStepEvent, LiveStepStatus, LiveSubagentStatus, LiveThink, LiveTypingEvent,
     LiveTypingPlan, LiveTypingState, MESSAGE_EVENT, PING_INTERVAL_SECS, PLAN_EVENT, QUEUE_EVENT,
     RoomQuery, RoomStreamEvent, SNAPSHOT_EVENT, STEP_EVENT, SUBAGENT_EVENT, THINK_EVENT,
-    TURN_END_EVENT, TYPING_EVENT,
+    TURN_END_EVENT, TYPING_EVENT, ThinkingStep, ThinkingStepState,
 };
 use opensecond_api::onboarding::ONBOARDING_CHANGED_EVENT;
 use opensecond_api::provisioning::PROVISIONING_EVENT;
@@ -26,8 +26,8 @@ use opensecond_api::room_notifications::{ROOM_NOTIFICATIONS_EVENT, RoomNotificat
 use opensecond_api::rooms::{ROOMS_EVENT, RoomsEvent};
 use opensecond_api::task_live::{TASK_LIVE_EVENT, TaskLiveEvent};
 use opensecond_core::live_delivery::{
-    BufferedRelayTracker, DeliveryMode, SeedTurn, TypingFrame, TypingPlanProgress,
-    resolve_live_stream,
+    BufferedRelayTracker, DeliveryMode, SeedTurn, ThinkingStepFrame, ThinkingStepPhase,
+    TypingFrame, TypingPlanProgress, resolve_live_stream,
 };
 use opensecond_core::{Clock as _, RoomId};
 use serde::Deserialize;
@@ -38,7 +38,7 @@ use crate::app::AppState;
 use crate::convert::room_to_api;
 use crate::error::ApiError;
 use crate::extract::{RoomParam, Viewer};
-use crate::services::live::{LiveHub, Streamed};
+use crate::services::live::{LiveHub, Streamed, live_plan_to_thinking_steps};
 
 /// Asks proxies (nginx) not to buffer the stream.
 const NO_BUFFERING: (HeaderName, &str) = (HeaderName::from_static("x-accel-buffering"), "no");
@@ -128,33 +128,7 @@ pub(super) async fn live(
     params: LiveStreamParams,
 ) -> Result<impl IntoResponse, ApiError> {
     let room = app.state().resolve(asked).await?;
-    let live_stream: std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> =
-        match resolve_live_stream(params.v, params.delivery) {
-            Some(resolved) if resolved.buffered => {
-                let default_agent_name = app
-                    .ember_name()
-                    .name()
-                    .await
-                    .ok()
-                    .map(|page| page.name)
-                    .filter(|name| !name.trim().is_empty())
-                    .unwrap_or_else(|| "OpenSecond".to_owned());
-                Box::pin(events_buffered(
-                    app.live().clone(),
-                    room,
-                    app.stopping().clone(),
-                    StreamVersion(resolved.version),
-                    default_agent_name,
-                ))
-            }
-            Some(resolved) => Box::pin(events_sequenced(
-                app.live().clone(),
-                room,
-                app.stopping().clone(),
-                StreamVersion(resolved.version),
-            )),
-            None => Box::pin(events(app.live().subscribe(room), app.stopping().clone())),
-        };
+    let live_stream = build_live_stream(&app, room, params).await;
     let live_and_approvals = futures_util::stream::select(
         live_stream,
         // Approvals are a signed-in device's to hear of, never report mode's pass.
@@ -227,6 +201,42 @@ pub(super) async fn live(
     Ok(([NO_BUFFERING], Sse::new(events).keep_alive(keep_alive)))
 }
 
+async fn build_live_stream(
+    app: &AppState,
+    room: RoomId,
+    params: LiveStreamParams,
+) -> std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> {
+    let initial_task_steps = app.tasks().thinking_steps_for_room(room).await;
+    match resolve_live_stream(params.v, params.delivery) {
+        Some(resolved) if resolved.buffered => {
+            let default_agent_name = app
+                .ember_name()
+                .name()
+                .await
+                .ok()
+                .map(|page| page.name)
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| "OpenSecond".to_owned());
+            Box::pin(events_buffered(
+                app.live().clone(),
+                room,
+                app.stopping().clone(),
+                StreamVersion(resolved.version),
+                default_agent_name,
+                initial_task_steps,
+            ))
+        }
+        Some(resolved) => Box::pin(events_sequenced_with_steps(
+            app.live().clone(),
+            room,
+            app.stopping().clone(),
+            StreamVersion(resolved.version),
+            &initial_task_steps,
+        )),
+        None => Box::pin(events(app.live().subscribe(room), app.stopping().clone())),
+    }
+}
+
 /// What a sequenced stream's version carries.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct StreamVersion(pub(super) u8);
@@ -258,18 +268,37 @@ enum Coalesced {
 
 /// Sequenced v2/v3/v4 room events with ~30 ms coalescing for consecutive `delta`/`think` chunks and
 /// automatic snapshot recovery on broadcast lag.
+#[cfg(test)]
 pub(super) fn events_sequenced(
     hub: LiveHub,
     room: RoomId,
     stopping: CancellationToken,
     version: StreamVersion,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
+    events_sequenced_with_steps(hub, room, stopping, version, &[])
+}
+
+fn events_sequenced_with_steps(
+    hub: LiveHub,
+    room: RoomId,
+    stopping: CancellationToken,
+    version: StreamVersion,
+    initial_task_steps: &[ThinkingStep],
+) -> impl Stream<Item = Result<Event, Infallible>> + use<> {
     let (tx, rx) = mpsc::channel::<Event>(128);
     // Subscribe before the response goes out, never inside the spawned relay: an event published
     // between the reply and the relay's first poll would otherwise be lost to this stream.
-    let subscribed = hub.subscribe_v2(room);
+    let (mut initial, bcast) = hub.subscribe_v2(room);
+    if let Some(live) = initial.live.as_mut() {
+        hydrate_thinking_steps(live, initial_task_steps);
+    }
     tokio::spawn(relay_sequenced(
-        hub, room, stopping, tx, version, subscribed,
+        hub,
+        room,
+        stopping,
+        tx,
+        version,
+        (initial, bcast),
     ));
     futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|event| (Ok(event), rx))
@@ -455,6 +484,7 @@ pub(super) fn events_buffered(
     stopping: CancellationToken,
     version: StreamVersion,
     default_agent_name: String,
+    initial_task_steps: Vec<ThinkingStep>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     let (tx, rx) = mpsc::channel::<Event>(128);
     let subscribed = hub.subscribe_v2(room);
@@ -465,11 +495,36 @@ pub(super) fn events_buffered(
         tx,
         version,
         default_agent_name,
+        initial_task_steps,
         subscribed,
     ));
     futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|event| (Ok(event), rx))
     })
+}
+
+fn api_thinking_steps_to_frames(steps: &[ThinkingStep]) -> Vec<ThinkingStepFrame> {
+    steps
+        .iter()
+        .map(|step| ThinkingStepFrame {
+            id: step.id.clone(),
+            label: step.label.clone(),
+            state: match step.state.as_str() {
+                "done" => ThinkingStepPhase::Done,
+                "doing" => ThinkingStepPhase::Doing,
+                _ => ThinkingStepPhase::Todo,
+            },
+        })
+        .collect()
+}
+
+fn hydrate_thinking_steps(live: &mut Live, fallback_task_steps: &[ThinkingStep]) {
+    if live.thinking_steps.is_empty() && !live.plan.is_empty() {
+        live.thinking_steps = live_plan_to_thinking_steps(&live.plan);
+    }
+    if live.thinking_steps.is_empty() && !fallback_task_steps.is_empty() {
+        live.thinking_steps = fallback_task_steps.to_vec();
+    }
 }
 
 fn typing_frame_to_api(frame: TypingFrame) -> LiveTypingEvent {
@@ -485,6 +540,15 @@ fn typing_frame_to_api(frame: TypingFrame) -> LiveTypingEvent {
             done: p.done,
             total: p.total,
         }),
+        thinking_steps: frame
+            .thinking_steps
+            .into_iter()
+            .map(|step| ThinkingStep {
+                id: step.id,
+                label: step.label,
+                state: ThinkingStepState::from(step.state.as_str()),
+            })
+            .collect(),
     }
 }
 
@@ -505,8 +569,11 @@ fn plan_progress(items: &[opensecond_api::live::LivePlanItem]) -> Option<TypingP
 
 fn scrub_live_for_buffered(live: &mut Live) {
     live.text.clear();
+    live.doing = opensecond_core::live_delivery::sanitize_typing_hint(live.doing.as_deref());
     live.thinking = None;
     live.thinking_heading = None;
+    live.steps.clear();
+    live.groups.clear();
 }
 
 fn scrub_snapshot_and_seed(
@@ -514,10 +581,17 @@ fn scrub_snapshot_and_seed(
     version: StreamVersion,
     tracker: &mut BufferedRelayTracker,
     fallback_started_at: &str,
+    fallback_task_steps: &[ThinkingStep],
     now_ms: u64,
 ) -> (LiveSnapshot, Vec<TypingFrame>) {
     if !version.lanes() {
         snap.lanes.clear();
+    }
+    if let Some(live) = snap.live.as_mut() {
+        hydrate_thinking_steps(live, fallback_task_steps);
+    }
+    for lane in &mut snap.lanes {
+        hydrate_thinking_steps(lane, &[]);
     }
     let mut seeds = Vec::new();
     let seq = snap.seq;
@@ -545,6 +619,7 @@ fn scrub_snapshot_and_seed(
             has_text: !live.text.is_empty(),
             has_running_tool,
             plan: plan_progress(&live.plan),
+            thinking_steps: api_thinking_steps_to_frames(&live.thinking_steps),
         });
     }
     for lane in &snap.lanes {
@@ -570,6 +645,7 @@ fn scrub_snapshot_and_seed(
                 has_text: !lane.text.is_empty(),
                 has_running_tool,
                 plan: plan_progress(&lane.plan),
+                thinking_steps: api_thinking_steps_to_frames(&lane.thinking_steps),
             });
         }
     }
@@ -595,6 +671,10 @@ fn elapsed_ms(origin: tokio::time::Instant) -> u64 {
     u64::try_from(origin.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "buffered relay loop task owns hub subscription, stream version, and initial task steps"
+)]
 async fn relay_buffered(
     hub: LiveHub,
     room: RoomId,
@@ -602,14 +682,21 @@ async fn relay_buffered(
     tx: mpsc::Sender<Event>,
     version: StreamVersion,
     default_agent_name: String,
+    initial_task_steps: Vec<ThinkingStep>,
     (initial, mut bcast): (LiveSnapshot, broadcast::Receiver<Streamed>),
 ) {
     let origin = tokio::time::Instant::now();
     let mut tracker = BufferedRelayTracker::new("main", default_agent_name);
     let mut pending_steps = std::collections::BTreeMap::<u64, LiveStepEvent>::new();
     let initial_started_at = opensecond_core::SystemClock.now().to_string();
-    let (snap, typing_frames) =
-        scrub_snapshot_and_seed(initial, version, &mut tracker, &initial_started_at, 0);
+    let (snap, typing_frames) = scrub_snapshot_and_seed(
+        initial,
+        version,
+        &mut tracker,
+        &initial_started_at,
+        &initial_task_steps,
+        0,
+    );
     if tx
         .send(stream_event(&RoomStreamEvent::Snapshot(Box::new(snap))))
         .await
@@ -664,6 +751,7 @@ async fn relay_buffered(
                     &mut pending_steps,
                     &mut bcast,
                     version,
+                    &initial_task_steps,
                     now_ms,
                 )
                 .await
@@ -689,6 +777,7 @@ async fn handle_buffered_recv(
     pending_steps: &mut std::collections::BTreeMap<u64, LiveStepEvent>,
     bcast: &mut broadcast::Receiver<Streamed>,
     version: StreamVersion,
+    fallback_task_steps: &[ThinkingStep],
     now_ms: u64,
 ) -> bool {
     let fallback_started_at = opensecond_core::SystemClock.now().to_string();
@@ -699,8 +788,14 @@ async fn handle_buffered_recv(
             pending_steps.clear();
             let (snap, fresh) = hub.subscribe_v2(room);
             *bcast = fresh;
-            let (scrubbed, frames) =
-                scrub_snapshot_and_seed(snap, version, tracker, &fallback_started_at, now_ms);
+            let (scrubbed, frames) = scrub_snapshot_and_seed(
+                snap,
+                version,
+                tracker,
+                &fallback_started_at,
+                fallback_task_steps,
+                now_ms,
+            );
             if tx
                 .send(stream_event(&RoomStreamEvent::Snapshot(Box::new(scrubbed))))
                 .await
@@ -725,8 +820,14 @@ async fn handle_buffered_recv(
     match event {
         RoomStreamEvent::Snapshot(snap) => {
             pending_steps.clear();
-            let (scrubbed, frames) =
-                scrub_snapshot_and_seed(*snap, version, tracker, &fallback_started_at, now_ms);
+            let (scrubbed, frames) = scrub_snapshot_and_seed(
+                *snap,
+                version,
+                tracker,
+                &fallback_started_at,
+                fallback_task_steps,
+                now_ms,
+            );
             if tx
                 .send(stream_event(&RoomStreamEvent::Snapshot(Box::new(scrubbed))))
                 .await
@@ -788,16 +889,25 @@ async fn handle_buffered_recv(
             }
             true
         }
-        RoomStreamEvent::Plan(plan) => {
-            tracker.on_plan(
+        RoomStreamEvent::Plan(mut plan) => {
+            if plan.thinking_steps.is_empty() && !plan.items.is_empty() {
+                plan.thinking_steps = live_plan_to_thinking_steps(&plan.items);
+            }
+            let frame = tracker.on_plan(
                 plan.turn,
                 plan.seq,
                 plan.agent_id.as_deref(),
                 plan.agent_name.as_deref(),
                 plan_progress(&plan.items),
+                api_thinking_steps_to_frames(&plan.thinking_steps),
                 &fallback_started_at,
                 now_ms,
             );
+            if let Some(frame) = frame
+                && !emit_typing(tx, frame).await
+            {
+                return false;
+            }
             if version.v3() {
                 tx.send(stream_event(&RoomStreamEvent::Plan(plan)))
                     .await
@@ -1062,6 +1172,7 @@ mod tests {
             tx,
             StreamVersion(opensecond_api::live::LIVE_STREAM_V5),
             "Lead".to_owned(),
+            Vec::new(),
             subscribed,
         ));
 

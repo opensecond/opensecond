@@ -46977,6 +46977,13 @@
             },
             "description": "Live turn checklist (`update_steps`, ACP `plan`, or `TodoWrite`)."
           },
+          "thinkingSteps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ThinkingStep"
+            },
+            "description": "Plain human-readable step lines derived strictly from explicit plan steps for the\nTap-to-Peek Thinking sheet (never raw tool calls, filenames, or JSON)."
+          },
           "groups": {
             "type": "array",
             "items": {
@@ -47237,6 +47244,13 @@
                   "$ref": "#/components/schemas/LivePlanItem"
                 },
                 "description": "Live turn checklist (`update_steps`, ACP `plan`, or `TodoWrite`)."
+              },
+              "thinkingSteps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ThinkingStep"
+                },
+                "description": "Plain human-readable step lines derived strictly from explicit plan steps for the\nTap-to-Peek Thinking sheet (never raw tool calls, filenames, or JSON)."
               },
               "groups": {
                 "type": "array",
@@ -47746,6 +47760,13 @@
                 "type": "null"
               }
             ]
+          },
+          "thinkingSteps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ThinkingStep"
+            },
+            "description": "Plain human-readable step lines derived strictly from explicit plan steps."
           }
         }
       },
@@ -65566,6 +65587,38 @@
           }
         ],
         "description": "`POST /api/theme`'s answer: `{ ok: true }` and the page as it is now (or would be, with\n`preview`). A bad value is refused with 400 and an `ErrorBody`."
+      },
+      "ThinkingStep": {
+        "type": "object",
+        "description": "One plain human-readable step derived strictly from explicit task or turn plan steps.",
+        "required": [
+          "id",
+          "label",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable identifier within the thinking feed."
+          },
+          "label": {
+            "type": "string",
+            "description": "Plain human-readable step line (never raw tool calls, filenames, or JSON)."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ThinkingStepState",
+            "description": "Step progress state (`done`, `doing`, `todo`)."
+          }
+        }
+      },
+      "ThinkingStepState": {
+        "type": "string",
+        "description": "One of: done, doing, todo. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "done",
+          "doing",
+          "todo"
+        ]
       },
       "ThreadActivity": {
         "type": "object",

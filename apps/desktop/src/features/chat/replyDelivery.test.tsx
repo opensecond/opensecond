@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@/design-system/index.ts";
 import { createLiveStore } from "@/state/liveStore.ts";
@@ -12,31 +12,34 @@ afterEach(() => {
 const maya = { id: "maya", name: "Maya" };
 const designer = { id: "designer", name: "Designer" };
 
-describe("P0.2 WhatsApp-style Reply Delivery (Desktop)", () => {
-  it("debounces typing bubble for 150ms on brand-new turns, shows plain tool hint after >3s, and >20s cue", () => {
+describe("Calm Hair Bot waiting row & Thinking sheet (Desktop)", () => {
+  it("debounces for 150ms, strips legacy waiting noise, opens Liquid Glass Thinking sheet on click, and settles happy", () => {
     vi.useFakeTimers();
     const base = new Date("2026-12-23T14:00:00.000Z");
     vi.setSystemTime(base);
 
-    render(
+    const turns = [
+      {
+        agent: maya,
+        live: {
+          turn: 1,
+          doing: "reading fact_set.json",
+          thinking: "Raw trace inspecting fact_set.json",
+          steps: [{ id: "raw1", kind: "tool" as const, label: "reading fact_set.json", status: "running" as const }],
+          text: "Buffering reply for New York offsite",
+          startedAt: base.toISOString(),
+          thinkingSteps: [
+            { id: "p1", label: "Shortlisted venues", state: "done" as const },
+            { id: "p2", label: "Comparing venue hold windows", state: "doing" as const },
+            { id: "p3", label: "Preparing summary", state: "todo" as const },
+          ],
+        },
+      },
+    ];
+
+    const { rerender } = render(
       <ThemeProvider initialReducedMotion={false}>
-        <WorkingGroupRow
-          turns={[
-            {
-              agent: maya,
-              live: {
-                turn: 1,
-                doing: "Checking Toronto venue quotes",
-                text: "Buffering reply for New York offsite",
-                startedAt: base.toISOString(),
-                plan: [
-                  { id: "p1", title: "Shortlist venues", status: "done" },
-                  { id: "p2", title: "Compare USD pricing", status: "in_progress" },
-                ],
-              },
-            },
-          ]}
-        />
+        <WorkingGroupRow turns={turns} handedOffId={null} />
       </ThemeProvider>,
     );
 
@@ -46,23 +49,41 @@ describe("P0.2 WhatsApp-style Reply Delivery (Desktop)", () => {
     act(() => {
       vi.advanceTimersByTime(160);
     });
-    expect(screen.getByTestId("working-group-label")).toHaveTextContent("Maya is typing…");
+    expect(screen.getByTestId("waiting-char-trigger")).toBeInTheDocument();
+    expect(screen.getByTestId("waiting-pill-trigger")).toBeInTheDocument();
+    expect(screen.getByTestId("waiting-shimmer-pill")).toHaveTextContent("");
+    expect(screen.getByTestId("waiting-bot-maya").querySelector("svg")).toHaveAttribute("viewBox", "-52 -61 104 104");
     expect(screen.queryByTestId("working-group-hint")).not.toBeInTheDocument();
     expect(screen.queryByTestId("working-group-long-cue")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("streaming-bubble")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("working-group-steps")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("working-group-drawer")).not.toBeInTheDocument();
+    expect(screen.getByTestId("working-group")).not.toHaveTextContent("fact_set.json");
 
-    act(() => {
-      vi.advanceTimersByTime(3_000);
-    });
-    const hint = screen.getByTestId("working-group-hint");
-    expect(hint).toHaveTextContent("checking Toronto venue quotes…");
-    expect(hint).not.toHaveClass("eh-phase-shimmer");
+    // Tap shimmer pill opens Thinking sheet with strictly plain server thinkingSteps.
+    fireEvent.click(screen.getByTestId("waiting-pill-trigger"));
+    const sheet = within(screen.getByTestId("thinking-sheet"));
+    expect(sheet.getByRole("heading", { name: "Thinking" })).toBeInTheDocument();
+    expect(sheet.getByText("Shortlisted venues")).toBeInTheDocument();
+    expect(sheet.getByText("Comparing venue hold windows")).toBeInTheDocument();
+    expect(sheet.getByText("Preparing summary")).toBeInTheDocument();
+    expect(screen.getByTestId("thinking-sheet")).not.toHaveTextContent("fact_set.json");
+    expect(screen.getByTestId("thinking-sheet")).not.toHaveTextContent("Raw trace");
 
+    // Escape closes Thinking sheet.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("thinking-sheet")).not.toBeInTheDocument();
+
+    // Handoff switches to happy ^ ^ eyes during settle before unmount.
+    rerender(
+      <ThemeProvider initialReducedMotion={false}>
+        <WorkingGroupRow turns={[]} handedOffId={42} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("waiting-bot-maya").querySelector("path[data-part='eyes-happy']")).not.toBeNull();
     act(() => {
-      vi.advanceTimersByTime(17_500);
+      vi.advanceTimersByTime(560);
     });
-    expect(screen.getByTestId("working-group-long-cue")).toHaveTextContent("Working in background — safe to leave");
-    expect(screen.getByTestId("working-group-steps")).toHaveTextContent("View 1/2 steps");
+    expect(screen.queryByTestId("working-group")).not.toBeInTheDocument();
   });
 
   it("renders Stopped (with Show partial draft toggle when >40 chars) and Error/Timeout with Retry", () => {

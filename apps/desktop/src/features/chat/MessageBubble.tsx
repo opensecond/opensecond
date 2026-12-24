@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import type { AnchorThread, ChatFile, ChatMsg, MessageRef } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
 import {
@@ -77,6 +77,8 @@ export interface MessageBubbleProps {
   authorTitle?: string | null;
   /** True in a private 1:1 Agent DM to keep turn headers quiet without repeating role badges. */
   isDirectDm?: boolean;
+  /** True right after this reply hands off so the character settles with happy `^ ^` eyes. */
+  justArrived?: boolean;
 }
 
 /** A chat turn: the assistant's 14/22 prose under a quiet mark · name · time header (with its "Worked for" recap inline), an r18 bubble for the user. */
@@ -103,11 +105,22 @@ export function MessageBubble({
   authorRole = "lead",
   authorTitle,
   isDirectDm = false,
+  justArrived = false,
 }: MessageBubbleProps) {
   const store = useWorkspaceStoreApi();
   const issues = useWorkspace((s) => s.state?.issues);
   const { pushToast } = useToast();
   const [copied, setCopied] = useState(false);
+  const [happy, setHappy] = useState(Boolean(justArrived));
+  useEffect(() => {
+    if (!justArrived) {
+      setHappy(false);
+      return undefined;
+    }
+    setHappy(true);
+    const timer = setTimeout(() => setHappy(false), 1200);
+    return () => clearTimeout(timer);
+  }, [justArrived]);
   const resolveTaskTitle = useCallback((taskId: number) => issues?.find((issue) => issue.id === taskId)?.title, [issues]);
   const rooms = useWorkspace((s) => s.state?.rooms);
   const agents = useWorkspace((s) => s.state?.agents);
@@ -538,7 +551,13 @@ export function MessageBubble({
           isHighlighted && "bg-[var(--eh-selected-bg)] px-2.5 ring-2 ring-[var(--eh-text)]",
         )}
       >
-        <CastTile role={resolvedAuthor.role} size={34} radius={10} data-testid={`assistant-turn-face-${message.id}`} />
+        <CastTile
+          role={resolvedAuthor.role}
+          state={happy ? "happy" : "idle"}
+          size={34}
+          radius={10}
+          data-testid={`assistant-turn-face-${message.id}`}
+        />
         <div className="relative flex min-w-0 flex-1 flex-col items-start gap-0.5">
           {message.trace ? (
             <WorkedRecap lead={turnHead} label={recapLabel(workedMs ?? null, message.trace.steps)}>

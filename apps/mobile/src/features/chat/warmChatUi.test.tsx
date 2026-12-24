@@ -259,7 +259,7 @@ describe("the room's floating top bar", () => {
     expect(onMenuOpen).toHaveBeenCalledWith(true);
   });
 
-  it("puts a working room's face in its working state, and draws a channel with its own icon", () => {
+  it("keeps a working room's title capsule calm with no working dot, and draws a channel with its own icon", () => {
     const working = renderToStaticMarkup(
       <ChatTitle
         name="Billing PR"
@@ -269,7 +269,7 @@ describe("the room's floating top bar", () => {
         onPress={noop}
       />,
     );
-    expect(working).toContain('data-state="working"');
+    expect(working).toContain('data-state="idle"');
     const channel = renderToStaticMarkup(
       <ChatTitle
         name="Northstar"

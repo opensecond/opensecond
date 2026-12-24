@@ -107,7 +107,7 @@ describe("Native DOM text-selection quoting", () => {
 });
 
 describe("Flagship Chat UI surfaces", () => {
-  it("renders one phase word, helper chips, the step trail, and the collapsible Plan Dock", () => {
+  it("renders calm Hair Bot waiting row, Liquid Glass Thinking sheet with plain steps, and the collapsible Plan Dock", () => {
     render(
       <ThemeProvider initialReducedMotion={true}>
         <div>
@@ -115,12 +115,16 @@ describe("Flagship Chat UI surfaces", () => {
             onOpenLink={vi.fn()}
             live={{
               turn: 5,
-              doing: "Thinking…",
+              doing: "reading openapi.json",
               thinkingHeading: "Verifying SSE handoff",
               thinking: "Reviewing authoritative handoff across rooms.",
               text: "All invariants verified cleanly.",
               startedAt: new Date(Date.now() - 10_000).toISOString(),
               groups: [{ id: "g1", kind: "read", summary: "Read 2 files", status: "done", count: 2 }],
+              thinkingSteps: [
+                { id: "ts1", label: "Reviewed launch notes", state: "done" },
+                { id: "ts2", label: "Verifying handoff", state: "doing" },
+              ],
               subagents: [
                 {
                   id: "s1",
@@ -143,20 +147,24 @@ describe("Flagship Chat UI surfaces", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByTestId("working-group-label")).toHaveTextContent("Assistant is typing…");
-    expect(screen.getByTestId("working-group-hint")).toHaveTextContent("verifying SSE handoff…");
+    expect(screen.getByTestId("waiting-char-trigger")).toBeInTheDocument();
+    expect(screen.getByTestId("waiting-shimmer-pill")).toHaveTextContent("");
+    expect(screen.queryByTestId("working-group-label")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("working-group-hint")).not.toBeInTheDocument();
     expect(screen.queryByTestId("streaming-bubble")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("working-group-pill"));
-    expect(screen.getByTestId("working-group-drawer")).toBeInTheDocument();
-    expect(screen.getByText("Read 2 files")).toBeInTheDocument();
-    expect(screen.getByTestId("helper-chip")).toHaveTextContent("API Reviewer");
+    fireEvent.click(screen.getByTestId("waiting-pill-trigger"));
+    expect(screen.getByTestId("thinking-sheet")).toBeInTheDocument();
+    expect(screen.getByText("Reviewed launch notes")).toBeInTheDocument();
+    expect(screen.getByText("Verifying handoff")).toBeInTheDocument();
+    expect(screen.getByTestId("thinking-sheet")).not.toHaveTextContent("openapi.json");
+    expect(screen.queryByTestId("working-group-drawer")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Turn plan: 1 of 2 done/i }));
     expect(screen.getByText("Wire API client")).toBeInTheDocument();
   });
 
-  it("renders a plain muted tool hint after >3s and no shimmer wipe or mid-word streaming bubble", () => {
+  it("strips raw tool hints and mid-word streaming text from the calm waiting row", () => {
     render(
       <ThemeProvider initialReducedMotion={false}>
         <LiveTurnView
@@ -171,12 +179,13 @@ describe("Flagship Chat UI surfaces", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByTestId("working-group-label")).toHaveTextContent("Assistant is typing…");
-    const hint = screen.getByTestId("working-group-hint");
-    expect(hint).toHaveTextContent("running: vitest…");
-    expect(hint).not.toHaveClass("eh-phase-shimmer");
+    expect(screen.getByTestId("waiting-shimmer-pill")).toHaveTextContent("");
+    expect(screen.queryByTestId("working-group-label")).toBeNull();
+    expect(screen.queryByTestId("working-group-hint")).toBeNull();
     expect(screen.queryByTestId("streaming-bubble")).toBeNull();
     expect(screen.queryByTestId("working-group-long-cue")).toBeNull();
+    expect(screen.getByTestId("working-group")).not.toHaveTextContent("vitest");
+    expect(screen.getByTestId("working-group")).not.toHaveTextContent("Partial streamed reply");
   });
 
   it("supports QueuedMessagesTray Run now / Cancel and Composer Queue-vs-Interrupt toggle", async () => {

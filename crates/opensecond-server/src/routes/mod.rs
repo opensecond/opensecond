@@ -94,6 +94,8 @@ const BEARER: &str = "bearer";
         opensecond_api::live::LiveDeliveryMode,
         opensecond_api::live::LiveTypingState,
         opensecond_api::live::LiveTypingPlan,
+        opensecond_api::live::ThinkingStepState,
+        opensecond_api::live::ThinkingStep,
         opensecond_api::live::LiveTypingEvent,
         opensecond_api::chat::GroupEventKind,
         opensecond_api::chat::GroupEventBlock,
