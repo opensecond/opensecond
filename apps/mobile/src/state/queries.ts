@@ -1755,3 +1755,15 @@ export function useRoomLive(room: number) {
     };
   }, [client, room, ready, server, ssePaused, reconnectSeq, roomReconnectSeq]);
 }
+
+export {
+  useAddAgentToGroup,
+  useAddGroupMembers,
+  useAgentInfo,
+  useGroupInfo,
+  useMentionCandidates,
+  usePatchRoom,
+  useRemoveGroupMember,
+  useUpdateAgentInfo,
+  useUpdateGroupMember,
+} from "./w13Queries";

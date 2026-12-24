@@ -31,6 +31,8 @@ const RoomNotificationModal = lazy(() =>
 );
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import {
+  openRoomSidebarAgentInfo,
+  openRoomSidebarGroupInfo,
   openRoomSidebarTab,
   setRoomSidebarOpen,
   useRoomSidebar,
@@ -193,6 +195,26 @@ export function WorkspaceHeader({
 
   const deletable = isRoom && canDeleteChannel(room, { mainId: mainRoomId, agents: state?.agents });
   const channelMenuItems: MenuEntry[] = [
+    ...(room && !isDirectDm
+      ? [
+          {
+            id: "group-info",
+            label: "Group info",
+            icon: <Icon name="users" className="h-3.5 w-3.5" />,
+            onSelect: () => openRoomSidebarGroupInfo(activeRoom),
+          },
+        ]
+      : []),
+    ...(room && isDirectDm && dmAgent
+      ? [
+          {
+            id: "agent-info",
+            label: `Agent info (${dmAgent.name})`,
+            icon: <Icon name="user" className="h-3.5 w-3.5" />,
+            onSelect: () => openRoomSidebarAgentInfo(activeRoom, dmAgent.id),
+          },
+        ]
+      : []),
     ...(room
       ? [
           {

@@ -1,7 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import type { Issue, RunnerSession, ThreadSummary } from "@/api/types.ts";
 import { Icon, IconButton, cn } from "@/design-system/index.ts";
 import { clampFixedPaneWidth } from "@/design-system/primitives/splitPaneMath.ts";
+import { isDirectDmRoom, roomAgent } from "@/features/shell/sidebarRooms.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { ContextTabView } from "./ContextTabView.tsx";
 import { demoThreadsForRoom } from "./demoData.ts";
@@ -10,6 +22,7 @@ import {
   SIDEBAR_MIN_CHAT_PX,
   SIDEBAR_MIN_PX,
   SIDEBAR_THREAD_DEFAULT_PX,
+  clearRoomSidebarInspectAgent,
   closeRoomSidebarThread,
   isRightSidebarDemo,
   openRoomSidebarThread,
@@ -26,6 +39,9 @@ import { TeamRoutinesPanel } from "./TeamRoutinesPanel.tsx";
 import { ThreadsListView } from "./ThreadsListView.tsx";
 import { tryThreadRoute } from "./sendToThread.ts";
 import { collectChannelThreads, filterAndGroupThreads, synthesizeActiveThread } from "./threadModel.ts";
+
+const LazyGroupInfoInspector = lazy(() => import("./GroupInfoInspector.tsx").then((m) => ({ default: m.GroupInfoInspector })));
+const LazyAgentInfoInspector = lazy(() => import("./AgentInfoInspector.tsx").then((m) => ({ default: m.AgentInfoInspector })));
 
 const EMPTY_ISSUES: readonly Issue[] = [];
 const EMPTY_SESSIONS: readonly RunnerSession[] = [];
@@ -116,7 +132,26 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
   const isPreview = connectionMode === "preview";
   const isDemo = isPreview && isRightSidebarDemo(demoVariant);
   const { state, threads: collectedThreads } = useRoomCollectedThreads(roomId, extraTasks, extraSessions, canonicalThreads, edits);
-  const roomName = state?.rooms?.find((r) => r.id === roomId)?.name ?? (roomId === 1 ? "OpenSecond" : `Channel ${roomId}`);
+  const currentRoom = state?.rooms?.find((r) => r.id === roomId);
+  const isDirectDm = isDirectDmRoom(currentRoom, state?.agents);
+  const dmAgent = roomAgent(roomId, state?.rooms ?? [], state?.agents);
+  const roomName = currentRoom?.name ?? (roomId === 1 ? "OpenSecond" : `Channel ${roomId}`);
+
+  const infoPanel =
+    roomState.inspectAgentId || (isDirectDm && dmAgent) ? (
+      <Suspense fallback={<div className="p-5 text-caption text-[var(--eh-text-faint)]">Loading…</div>}>
+        <LazyAgentInfoInspector
+          roomId={roomId}
+          agentId={roomState.inspectAgentId ?? dmAgent!.id}
+          canReturnToGroup={!isDirectDm && roomState.inspectAgentId !== null}
+          onBackToGroup={() => clearRoomSidebarInspectAgent(roomId)}
+        />
+      </Suspense>
+    ) : (
+      <Suspense fallback={<div className="p-5 text-caption text-[var(--eh-text-faint)]">Loading…</div>}>
+        <LazyGroupInfoInspector roomId={roomId} roomName={roomName} />
+      </Suspense>
+    );
 
   useEffect(() => {
     const node = containerRef.current;
@@ -343,14 +378,26 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
             data-testid="room-right-sidebar"
             data-mode={roomState.tab}
             data-width-px={clampedWidth}
-            aria-label={roomState.tab === "team" ? "What they own and routines" : roomState.tab === "context" ? "Context" : "Threads"}
+            aria-label={
+              roomState.tab === "info"
+                ? isDirectDm || roomState.inspectAgentId
+                  ? "Agent info"
+                  : "Group info"
+                : roomState.tab === "team"
+                  ? "What they own and routines"
+                  : roomState.tab === "context"
+                    ? "Context"
+                    : "Threads"
+            }
             style={{ width: `${clampedWidth}px` }}
             className={cn(
               "flex h-full min-h-0 shrink-0 flex-col overflow-hidden bg-[var(--eh-bg)]",
               !dragging && "transition-[width] duration-200 ease-[var(--eh-ease)]",
             )}
           >
-            {roomState.tab === "context" ? (
+            {roomState.tab === "info" ? (
+              infoPanel
+            ) : roomState.tab === "context" ? (
               <ContextTabView roomId={roomId} roomName={roomName} threads={threads} onOpenExternal={onOpenExternal} layout="w1" />
             ) : roomState.tab === "team" ? (
               <TeamRoutinesPanel roomId={roomId} onClose={() => setRoomSidebarOpen(false)} />
@@ -493,7 +540,9 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
               </div>
             </header>
 
-            {roomState.tab === "context" ? (
+            {roomState.tab === "info" ? (
+              infoPanel
+            ) : roomState.tab === "context" ? (
               <ContextTabView roomId={roomId} roomName={roomName} threads={threads} onOpenExternal={onOpenExternal} />
             ) : roomState.tab === "team" ? (
               <TeamRoutinesPanel roomId={roomId} onClose={() => setRoomSidebarOpen(false)} />

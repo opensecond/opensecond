@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ComponentRef, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useState, type ComponentRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import * as Haptics from "expo-haptics";
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import type { BusySendMode, ChatFile, ChatQuote } from "@/api";
@@ -57,6 +57,8 @@ export interface ComposerProps {
   onQuickNote?: () => void;
   /** The `@` typeahead's names for what follows the `@` being typed; none: no typeahead. */
   mentionables?: (query: string) => readonly MentionCandidate[];
+  /** Notified whenever the active `@` query changes (null when closed), for live `/mention-candidates` fetching. */
+  onMentionQueryChange?: (query: string | null) => void;
   /** A name picked from outside the Scope (one of the Space's other Agents): asked about before it's added. */
   onMentionOutside?: (candidate: MentionCandidate) => void;
   /** In a Thread or Task: `Invite someone outside…` closes the typeahead's list. */
@@ -98,6 +100,7 @@ export function Composer({
   slash = [],
   onQuickNote,
   mentionables,
+  onMentionQueryChange,
   onMentionOutside,
   onInviteOutside,
 }: ComposerProps) {
@@ -115,6 +118,10 @@ export function Composer({
   // A turn runs and something is typed: the round button gives way to Stop, Queue and Send now under the box.
   const shortcuts = slashMatches(text, slash);
   const typing = mentionables ? mentionAt(text) : null;
+  const typingQuery = typing?.query ?? null;
+  useEffect(() => {
+    onMentionQueryChange?.(typingQuery);
+  }, [onMentionQueryChange, typingQuery]);
   const mentions = typing && mentionables ? mentionables(typing.query) : [];
   const allCandidates = useMemo(() => (mentionables ? mentionables("") : []), [mentionables]);
   const mentionedCandidates = useMemo(() => extractMentions(text, allCandidates), [text, allCandidates]);

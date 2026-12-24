@@ -99,6 +99,8 @@ vi.mock("@/state/queries", () => {
     useThreadDelegations: () => ({ data: undefined, isLoading: false, refetch: vi.fn() }),
     useCancelDelegation: () => ({ mutate: vi.fn(), isPending: false }),
     useOpenAgentDm: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useMentionCandidates: () => ({ data: undefined, isPending: false }),
+    useAddGroupMembers: () => ({ mutateAsync: vi.fn(), isPending: false }),
   };
 });
 vi.mock("@/services", () => ({

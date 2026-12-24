@@ -1,11 +1,13 @@
-import type { ChatMsg } from "@/api/types.ts";
+import type { ChatMsg, GroupEventBlock } from "@/api/types.ts";
+import { getGroupEventBlock } from "./groupInfoModel.ts";
 
 /**
- * Chat timeline row: standalone messages (including structured thread roll-ups)
- * or folded runs of consecutive server event notifications.
+ * Chat timeline row: standalone messages (including structured thread roll-ups),
+ * standalone centered GroupEvent pills, or folded runs of consecutive server event notifications.
  */
 export type Row =
   | { kind: "message"; key: string; msg: ChatMsg; stamp: Date | null }
+  | { kind: "groupEvent"; key: string; msg: ChatMsg; block: GroupEventBlock; stamp: Date | null }
   | { kind: "events"; key: string; text: string; ids: number[]; stamp: Date | null };
 
 export interface EventLine {
@@ -27,11 +29,17 @@ export function buildRows(chat: readonly ChatMsg[]): Row[] {
   for (const m of chat) {
     const at = m.at ? Date.parse(m.at) : NaN;
     const prev = out.at(-1);
+    const stamp = Number.isNaN(at) || (last !== null && at - last <= GAP_MS) ? null : new Date(at);
+    const groupBlock = getGroupEventBlock(m);
+    if (groupBlock) {
+      out.push({ kind: "groupEvent", key: String(m.id), msg: m, block: groupBlock, stamp });
+      if (!Number.isNaN(at)) last = at;
+      continue;
+    }
     const eventRow = Boolean(m.event) && !isRollup(m);
     if (eventRow && prev?.kind === "events") {
       out[out.length - 1] = { ...prev, text: `${prev.text}\n${m.text}`, ids: [...prev.ids, m.id] };
     } else {
-      const stamp = Number.isNaN(at) || (last !== null && at - last <= GAP_MS) ? null : new Date(at);
       out.push(
         eventRow
           ? { kind: "events", key: String(m.id), text: m.text, ids: [m.id], stamp }

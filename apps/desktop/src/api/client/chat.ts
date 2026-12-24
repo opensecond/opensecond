@@ -1,9 +1,13 @@
 import type {
+  AddGroupMembersRequest,
   BranchTaskReply,
   BranchTaskRequest,
   ChatFile,
   ChatPage,
   DropNodeLinkReply,
+  GroupInfoResponse,
+  GroupMemberMutationResponse,
+  MentionCandidatesResponse,
   MessageTrace,
   NewChannel,
   NewExternalConnection,
@@ -14,6 +18,8 @@ import type {
   PinMessageReply,
   ProposalReply,
   Reply,
+  RoomPatchRequest,
+  RoomPatchResponse,
   RosterChange,
   ScopeView,
   SetNodeCardRequest,
@@ -23,10 +29,11 @@ import type {
   TalkResult,
   ThreadSteerReply,
   ThreadSteerRequest,
+  UpdateGroupMemberRequest,
 } from "../types.ts";
 import { ApiError } from "./errors.ts";
 import type { ApiTransport } from "./transport.ts";
-import { T30, T60, filesFor } from "./types.ts";
+import { T30, T60, enc, filesFor } from "./types.ts";
 
 export function createChatEndpoints(t: ApiTransport) {
   return {
@@ -141,6 +148,37 @@ export function createChatEndpoints(t: ApiTransport) {
     /** Permanently deletes a channel and its bounded child task threads (`DELETE /api/rooms/{id}`). */
     deleteRoom(room: number): Promise<Reply> {
       return t.del<Reply>(`rooms/${room}`);
+    },
+
+    /** Updates a room's metadata including editable `groupBrief` and `leadAgentId` (`PATCH /api/rooms/{id}`). */
+    patchRoom(room: number, patch: RoomPatchRequest): Promise<RoomPatchResponse> {
+      return t.patch<RoomPatchResponse>(`rooms/${room}`, patch);
+    },
+
+    /** Complete Group Info payload for a channel (`GET /api/rooms/{id}/info`). */
+    getGroupInfo(room: number, signal?: AbortSignal): Promise<GroupInfoResponse> {
+      return t.get<GroupInfoResponse>(`rooms/${room}/info`, undefined, { signal });
+    },
+
+    /** Adds one or more agents (same-Space or isolated cross-Space Guests) to a group (`POST /api/rooms/{id}/members`). */
+    addGroupMembers(room: number, request: AddGroupMembersRequest): Promise<GroupMemberMutationResponse> {
+      return t.post<GroupMemberMutationResponse>(`rooms/${room}/members`, request);
+    },
+
+    /** Updates a group member's canonical mode, Lead flag, and/or history sharing (`PATCH /api/rooms/{id}/members/{agent_id}`). */
+    updateGroupMember(room: number, agentId: string, request: UpdateGroupMemberRequest): Promise<GroupMemberMutationResponse> {
+      return t.patch<GroupMemberMutationResponse>(`rooms/${room}/members/${enc(agentId)}`, request);
+    },
+
+    /** Removes an agent member from a group channel (`DELETE /api/rooms/{id}/members/{agent_id}`). */
+    removeGroupMember(room: number, agentId: string): Promise<GroupMemberMutationResponse> {
+      return t.del<GroupMemberMutationResponse>(`rooms/${room}/members/${enc(agentId)}`);
+    },
+
+    /** Grouped `@mention` candidates for a group channel (`GET /api/rooms/{id}/mention-candidates`). */
+    getMentionCandidates(room: number, q?: string, signal?: AbortSignal): Promise<MentionCandidatesResponse> {
+      const trimmed = q?.trim();
+      return t.get<MentionCandidatesResponse>(`rooms/${room}/mention-candidates`, trimmed ? { q: trimmed } : undefined, { signal });
     },
 
     async uploadFile(data: Blob | Uint8Array | ArrayBuffer, name: string, contentType = "application/octet-stream"): Promise<ChatFile> {

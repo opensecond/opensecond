@@ -1,8 +1,11 @@
 import type {
+  AddAgentToGroupRequest,
   Agent,
   AgentChange,
   AgentDmRequest,
   AgentDmResponse,
+  AgentInfoResponse,
+  AgentInfoUpdateRequest,
   AgentPage,
   AgentPermissions,
   AgentPermissionsRequest,
@@ -138,6 +141,21 @@ export function createAgentsEndpoints(t: ApiTransport) {
 
     setAgentPermissions(request: AgentPermissionsRequest): Promise<AgentPermissions> {
       return t.put<AgentPermissions>("agent/permissions", request);
+    },
+
+    /** Complete Agent Info payload (`GET /api/agents/{id}/info`). */
+    getAgentInfo(id: string, signal?: AbortSignal): Promise<AgentInfoResponse> {
+      return t.get<AgentInfoResponse>(`agents/${enc(id)}/info`, undefined, { signal });
+    },
+
+    /** Partial update for Agent Info controls (`PATCH /api/agents/{id}/info`). */
+    updateAgentInfo(id: string, request: AgentInfoUpdateRequest): Promise<AgentInfoResponse> {
+      return t.patch<AgentInfoResponse>(`agents/${enc(id)}/info`, request);
+    },
+
+    /** Adds an agent to a group channel from Agent Info (`POST /api/agents/{id}/groups`). */
+    addAgentToGroup(id: string, request: AddAgentToGroupRequest): Promise<AgentInfoResponse> {
+      return t.post<AgentInfoResponse>(`agents/${enc(id)}/groups`, request);
     },
   };
 }

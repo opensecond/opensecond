@@ -3,8 +3,8 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { ChatFile, Fact, NodeCard, NodeLink, Note, RoomTarget } from "@/api/types.ts";
 
-/** Threads, Context, or (W1.5) what a channel's teammates own and their routines. */
-export type RightSidebarTab = "threads" | "context" | "team";
+/** Threads, Context, (W1.5) routines, or (W13) Group / Agent Info inspector. */
+export type RightSidebarTab = "threads" | "context" | "team" | "info";
 export type ThreadFilterMode = "all" | "waiting" | "working" | "idle" | "resolved";
 
 export const SIDEBAR_LIST_DEFAULT_PX = 440;
@@ -57,6 +57,7 @@ export interface RoomPreviewEdits {
 export interface RoomSidebarRoomState {
   tab: RightSidebarTab;
   activeThreadId: string | null;
+  inspectAgentId: string | null;
   searchQuery: string;
   filterMode: ThreadFilterMode;
 }
@@ -74,6 +75,7 @@ export interface RoomSidebarState {
 const DEFAULT_ROOM_STATE: RoomSidebarRoomState = {
   tab: "threads",
   activeThreadId: null,
+  inspectAgentId: null,
   searchQuery: "",
   filterMode: "all",
 };
@@ -246,6 +248,37 @@ export function openRoomSidebarThread(roomId: number, threadId: string): void {
       [roomId]: { ...(s.rooms[roomId] ?? DEFAULT_ROOM_STATE), tab: "threads", activeThreadId: threadId },
     },
   }));
+}
+
+/** Opens the W13 Group Info inspector in the right sidebar (`W13.5`). */
+export function openRoomSidebarGroupInfo(roomId: number): void {
+  writeStorage(OPEN_KEY, "true");
+  roomSidebarStore.setState((s) => ({
+    open: true,
+    expanded: false,
+    rooms: {
+      ...s.rooms,
+      [roomId]: { ...(s.rooms[roomId] ?? DEFAULT_ROOM_STATE), tab: "info", activeThreadId: null, inspectAgentId: null },
+    },
+  }));
+}
+
+/** Opens the W13 Agent Info inspector in the right sidebar (`W13.8`, or drilling in from a group member). */
+export function openRoomSidebarAgentInfo(roomId: number, agentId: string): void {
+  writeStorage(OPEN_KEY, "true");
+  roomSidebarStore.setState((s) => ({
+    open: true,
+    expanded: false,
+    rooms: {
+      ...s.rooms,
+      [roomId]: { ...(s.rooms[roomId] ?? DEFAULT_ROOM_STATE), tab: "info", activeThreadId: null, inspectAgentId: agentId },
+    },
+  }));
+}
+
+/** Returns from a group member's Agent Info back to the Group Info inspector. */
+export function clearRoomSidebarInspectAgent(roomId: number): void {
+  patchRoom(roomId, { inspectAgentId: null });
 }
 
 export function closeRoomSidebarThread(roomId: number): void {

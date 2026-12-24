@@ -21,6 +21,7 @@ import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx
 import { AgentEmblem } from "./agent/AgentEmblem.tsx";
 import { phaseWord } from "./agent/agentSurfaces.ts";
 import { useChannelLiveAgents } from "./agent/useLiveAgents.ts";
+import { openRoomSidebarGroupInfo } from "./sidebar/roomSidebarStore.ts";
 
 const MODES = (["active", "listen", "mention"] as const).map((m) => ({
   value: m,
@@ -316,6 +317,18 @@ export function AgentRosterPopover({ roomId, renderTrigger, onShowRoutines }: Ag
                   What they own &amp; routines
                 </button>
               )}
+              <button
+                type="button"
+                data-testid="roster-group-info"
+                onClick={() => {
+                  close();
+                  openRoomSidebarGroupInfo(roomId);
+                }}
+                className="flex h-8 w-full items-center gap-2 rounded-[var(--eh-radius-row)] px-2 text-list text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
+              >
+                <Icon name="info" className="h-3.5 w-3.5" />
+                Group info &amp; settings…
+              </button>
               <button
                 type="button"
                 data-testid="roster-all-teammates"

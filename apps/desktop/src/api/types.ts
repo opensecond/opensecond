@@ -1,4 +1,5 @@
 export * from "@opensecond/api-types";
+export * from "./w13Info.ts";
 
 /** Desktop-only response wrapper carrying a browser Blob. */
 export interface WorkspaceExportResult {

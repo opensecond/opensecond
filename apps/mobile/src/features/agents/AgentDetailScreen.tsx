@@ -337,6 +337,32 @@ export function AgentDetailScreen({ route, navigation }: RootScreenProps<"AgentD
           onOpenLimit={() => setSheet("limit")}
           onOpenAdvanced={() => setSheet("advanced")}
         />
+        <Pressable
+          testID="teammate-open-agent-info"
+          onPress={() => navigation.navigate("AgentInfo", { id: page.agent.id, name: page.agent.name })}
+          accessibilityRole="button"
+          style={({ pressed }) => [
+            {
+              marginTop: 12,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              paddingHorizontal: 16,
+              paddingVertical: 14,
+              borderRadius: 16,
+              backgroundColor: scheme === "dark" ? colors.surfaceL1 : colors.surface,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: colors.borderDefault,
+              opacity: pressed ? 0.75 : 1,
+            },
+          ]}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <Icon name="people-outline" size={18} color={colors.textSecondary} />
+            <Text weight="500">Groups in common &amp; full profile</Text>
+          </View>
+          <Icon name="chevron-forward" size={16} color={colors.textTertiary} />
+        </Pressable>
       </ScrollView>
 
       <ApprovalsSheet

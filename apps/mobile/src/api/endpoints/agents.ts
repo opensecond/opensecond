@@ -1,11 +1,14 @@
 import type { OpenSecondHttp } from "../http";
 import type {
+  AddAgentToGroupRequest,
   Agent,
   AgentBrainView,
   AgentBrainWrite,
   AgentChange,
   AgentDmRequest,
   AgentDmResponse,
+  AgentInfoResponse,
+  AgentInfoUpdateRequest,
   AgentPage,
   AgentSupervisionActionRequest,
   AgentSupervisionActionResponse,
@@ -101,6 +104,18 @@ export function agentEndpoints(http: OpenSecondHttp) {
     /** PUT /api/trusted-requesters: replaces the trusted requesters list. */
     replaceTrustedRequesters(request: TrustedRequestersPage): Promise<TrustedRequestersPage> {
       return http.put<TrustedRequestersPage>("/api/trusted-requesters", request);
+    },
+    /** GET /api/agents/{id}/info: complete Agent Info payload. */
+    info(id: string, signal?: AbortSignal): Promise<AgentInfoResponse> {
+      return http.get<AgentInfoResponse>(`/api/agents/${encodeURIComponent(id)}/info`, undefined, { signal });
+    },
+    /** PATCH /api/agents/{id}/info: partial update for Agent Info controls. */
+    updateInfo(id: string, request: AgentInfoUpdateRequest): Promise<AgentInfoResponse> {
+      return http.patch<AgentInfoResponse>(`/api/agents/${encodeURIComponent(id)}/info`, request);
+    },
+    /** POST /api/agents/{id}/groups: add an agent to a group channel from Agent Info. */
+    addToGroup(id: string, request: AddAgentToGroupRequest): Promise<AgentInfoResponse> {
+      return http.post<AgentInfoResponse>(`/api/agents/${encodeURIComponent(id)}/groups`, request);
     },
   };
 }

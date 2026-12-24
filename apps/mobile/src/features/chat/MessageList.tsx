@@ -23,6 +23,7 @@ import { USER_TURN_GAP, workedDurationMs } from "./agentSurfaces";
 import { AssistantBubble, Stamp, UserBubble } from "./Bubbles";
 import { SCROLL_TO_BOTTOM_GAP } from "./composerSurface";
 import { EventBatch } from "./EventBatch";
+import { GroupEventPill } from "./GroupEventPill";
 import { isMessagePinned } from "./pinnedMessages";
 import {
   createPinController,
@@ -473,7 +474,13 @@ export function MessageList(props: MessageListProps) {
   }, [onLoadEarlier]);
 
   const jumpIndexOf = useCallback(
-    (id: number) => items.findIndex((it) => (it.kind === "message" && it.msg.id === id) || (it.kind === "events" && it.ids.includes(id))),
+    (id: number) =>
+      items.findIndex(
+        (it) =>
+          (it.kind === "message" && it.msg.id === id) ||
+          (it.kind === "groupEvent" && it.msg.id === id) ||
+          (it.kind === "events" && it.ids.includes(id)),
+      ),
     [items],
   );
 
@@ -544,6 +551,13 @@ export function MessageList(props: MessageListProps) {
         ) : null;
       case "pending":
         return pending ? <PendingRow pending={pending} onRetry={props.onRetry} onLink={onLink} onQuote={jump} /> : null;
+      case "groupEvent":
+        return (
+          <View>
+            {item.stamp && <Stamp date={item.stamp} />}
+            <GroupEventPill block={item.block} fallbackText={item.msg.text} />
+          </View>
+        );
       case "events":
         return (
           <View>
