@@ -256,4 +256,69 @@ describe("RouteManager & network policies", () => {
     expect(dialed).toEqual([defaultUrl, euUrl]);
     mgr.close();
   });
+
+  it("dials relay at t=0 on cold start, holds down aborted blackholed LAN routes, and gives recently healthy direct a 50 ms head start", async () => {
+    const nowMs = Date.now();
+    const machineKey = generateEd25519Key();
+    const deviceKey = generateEd25519Key();
+    const machineId = machineIdOf(machineKey.publicKey);
+    const lanUrl = "http://192.168.1.10:18990";
+    const relayUrl = `wss://relay.example/v1/sealed/${machineId}`;
+    const events: string[] = [];
+
+    const mgr = new RouteManager({
+      machineId,
+      pinnedKey: machineKey.publicKey,
+      initialRoutes: routeEntriesFromUrls([lanUrl, relayUrl], true),
+      explicitDirectUrls: [lanUrl],
+      now: () => nowMs,
+      probeTimeoutMs: 5_000,
+      getStaticKey: () => generateStaticKey(deviceKey.seed, "device", nowMs),
+      probeFetch: (_url, init) => {
+        events.push("direct");
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      },
+      webSocketFactory: createRelayFactory(machineKey.seed, machineId, "relay.example", () => {
+        events.push("relay");
+      }),
+    });
+
+    const winner = await mgr.resolveRoute();
+    expect(winner?.type).toBe("relay");
+    expect(events).toEqual(["direct", "relay"]);
+    // Blackholed LAN route aborted when relay won must be held down.
+    expect(mgr.known.isHeldDown(lanUrl, nowMs)).toBe(true);
+    expect(await mgr.probeLiveness(100)).toBe(true);
+
+    // A recently healthy direct route gets a 50 ms head start so it wins without dialing relay.
+    events.length = 0;
+    const healthyMgr = new RouteManager({
+      machineId,
+      pinnedKey: machineKey.publicKey,
+      initialRoutes: routeEntriesFromUrls([lanUrl, relayUrl], true),
+      explicitDirectUrls: [lanUrl],
+      now: () => nowMs,
+      getStaticKey: () => generateStaticKey(deviceKey.seed, "device", nowMs),
+      probeFetch: (url) => {
+        events.push("direct");
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve(buildSignedProbeAnswer(machineKey.seed, machineKey.publicKey, url, lanUrl)),
+        });
+      },
+      webSocketFactory: createRelayFactory(machineKey.seed, machineId, "relay.example", () => {
+        events.push("relay");
+      }),
+    });
+    healthyMgr.known.markSucceeded(lanUrl, nowMs);
+    const directWinner = await healthyMgr.resolveRoute();
+    expect(directWinner?.type).toBe("direct");
+    expect(events).toEqual(["direct"]);
+    expect(await healthyMgr.probeLiveness(100)).toBe(true);
+    mgr.close();
+    healthyMgr.close();
+  });
 });

@@ -1,5 +1,5 @@
 import * as Clipboard from "expo-clipboard";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from "react";
 import {
   FlatList,
   Platform,
@@ -541,113 +541,121 @@ export function MessageList(props: MessageListProps) {
     );
   }, [pendingJump, jumpIndexOf, hasEarlier, onLoadEarlier]);
 
-  const renderItem = ({ item }: { item: Item }) => {
-    switch (item.kind) {
-      case "working":
-        return <LiveTurns turns={liveSplit} onLink={onLink} />;
-      case "outcome":
-        return props.lastOutcome ? (
-          <TurnOutcomeRow outcome={props.lastOutcome} onRetry={props.onRetryOutcome} onDismiss={props.onDismissOutcome} />
-        ) : null;
-      case "pending":
-        return pending ? <PendingRow pending={pending} onRetry={props.onRetry} onLink={onLink} onQuote={jump} /> : null;
-      case "groupEvent":
-        return (
-          <View>
-            {item.stamp && <Stamp date={item.stamp} />}
-            <GroupEventPill block={item.block} fallbackText={item.msg.text} />
-          </View>
-        );
-      case "events":
-        return (
-          <View>
-            {item.stamp && <Stamp date={item.stamp} />}
-            <EventBatch text={item.text} noticer={noticer} />
-          </View>
-        );
-      case "message": {
-        const m = item.msg;
-        const replyLine = replyingById.get(m.id) ?? null;
-        const resolvedAuthor = m.mine
-          ? null
-          : resolveMobileMessageAuthor({
-              message: m,
-              agents: props.agents,
-              room: props.roomRow,
-              fallbackAuthor: noticer,
-              isDirectDm: props.isDirectDm,
-              replyingTo: replyLine,
-              warmLook,
-            });
-        const bubble = m.mine ? (
-          <UserBubble
-            text={m.text}
-            files={m.files}
-            reply={m.reply}
-            quotes={m.quotes}
-            threads={m.threads}
-            onOpenThread={props.onOpenThread}
-            onLink={onLink}
-            onMenu={() => setMenu(m)}
-            onQuote={jump}
-            pinned={isMessagePinned(m, pinnedIds)}
-            highlighted={highlightedId === m.id}
-            mentions={props.mentions}
-            onMentionPress={props.onMentionPress}
-          />
-        ) : (
-          <AssistantBubble
-            messageId={m.id}
-            text={m.text}
-            files={m.files}
-            reply={m.reply}
-            quotes={m.quotes}
-            trace={m.trace}
-            workedMs={workedById.get(m.id) ?? null}
-            author={resolvedAuthor?.authorName ?? noticer}
-            authorAgentId={resolvedAuthor?.agentId ?? null}
-            authorRole={resolvedAuthor?.role}
-            showAuthorHeader={resolvedAuthor?.showAuthorHeader}
-            blocks={m.blocks}
-            agents={props.agents}
-            onCancelDelegation={props.onCancelDelegation}
-            at={m.at}
-            replyingTo={replyLine}
-            refs={m.refs}
-            rollup={m.rollup}
-            threads={m.threads}
-            onOpenThread={props.onOpenThread}
-            onLink={onLink}
-            onMenu={() => setMenu(m)}
-            onQuote={jump}
-            taskStatus={taskStatus}
-            pinned={isMessagePinned(m, pinnedIds)}
-            highlighted={highlightedId === m.id}
-            mentions={props.mentions}
-            onMentionPress={props.onMentionPress}
-          />
-        );
-        // A generous 40pt after your turns (the list's own gap counts toward it); the warm frames keep one even rhythm.
-        const content = (
-          <View style={[{ gap: spacing.xs }, m.mine && !warmLook && { paddingBottom: Math.max(0, USER_TURN_GAP - (spacing.sm + 2)) }]}>
-            {item.stamp && <Stamp date={item.stamp} />}
-            <SwipeReplyRow enabled={canSwipeReplyMessage(m)} onReply={() => props.onReply(m)} reducedMotion={reduced}>
-              {bubble}
-            </SwipeReplyRow>
-            {!m.mine && m.proposals && m.proposals.length > 0 ? (
-              <ProposalCards room={room} proposals={m.proposals} onOpenThread={props.onOpenThread} />
-            ) : null}
-            {props.onQuickReply && m.id === quickId && m.suggestedReplies ? (
-              <QuickReplies replies={m.suggestedReplies} onPick={props.onQuickReply} />
-            ) : null}
-          </View>
-        );
-        const isEntering = seenChat.room === room && seenChat.skipIds !== null && !seenChat.skipIds.has(m.id);
-        const baseEnter = isEntering ? makeUpwardSettle(m.mine ? MOTION.base : MOTION.settle, reduced) : undefined;
-        return <Animated.View entering={baseEnter}>{content}</Animated.View>;
+  const handleOpenMenu = useCallback((m: ChatMsg) => setMenu(m), []);
+  const keyExtractor = useCallback((item: Item) => item.key, []);
+  const {
+    agents: propsAgents,
+    roomRow: propsRoomRow,
+    isDirectDm: propsIsDirectDm,
+    onOpenThread: propsOnOpenThread,
+    onCancelDelegation: propsOnCancelDelegation,
+    mentions: propsMentions,
+    onMentionPress: propsOnMentionPress,
+    onReply: propsOnReply,
+    onQuickReply: propsOnQuickReply,
+    onRetry: propsOnRetry,
+    lastOutcome: propsLastOutcome,
+    onRetryOutcome: propsOnRetryOutcome,
+    onDismissOutcome: propsOnDismissOutcome,
+  } = props;
+
+  const renderItem = useCallback(
+    ({ item }: { item: Item }) => {
+      switch (item.kind) {
+        case "working":
+          return <LiveTurns turns={liveSplit} onLink={onLink} />;
+        case "outcome":
+          return propsLastOutcome ? (
+            <TurnOutcomeRow outcome={propsLastOutcome} onRetry={propsOnRetryOutcome} onDismiss={propsOnDismissOutcome} />
+          ) : null;
+        case "pending":
+          return pending ? <PendingRow pending={pending} onRetry={propsOnRetry} onLink={onLink} onQuote={jump} /> : null;
+        case "groupEvent":
+          return (
+            <View>
+              {item.stamp && <Stamp date={item.stamp} />}
+              <GroupEventPill block={item.block} fallbackText={item.msg.text} />
+            </View>
+          );
+        case "events":
+          return (
+            <View>
+              {item.stamp && <Stamp date={item.stamp} />}
+              <EventBatch text={item.text} noticer={noticer} />
+            </View>
+          );
+        case "message": {
+          const m = item.msg;
+          const isEntering = seenChat.room === room && seenChat.skipIds !== null && !seenChat.skipIds.has(m.id);
+          return (
+            <MessageRow
+              msg={m}
+              stamp={item.stamp}
+              room={room}
+              noticer={noticer}
+              warmLook={warmLook}
+              reduced={reduced}
+              isEntering={isEntering}
+              replyLine={replyingById.get(m.id) ?? null}
+              workedMs={workedById.get(m.id) ?? null}
+              pinned={isMessagePinned(m, pinnedIds)}
+              highlighted={highlightedId === m.id}
+              showQuickReplies={Boolean(propsOnQuickReply && m.id === quickId && m.suggestedReplies)}
+              spacingXs={spacing.xs}
+              spacingSm={spacing.sm}
+              agents={propsAgents}
+              roomRow={propsRoomRow}
+              isDirectDm={propsIsDirectDm}
+              mentions={propsMentions}
+              onMentionPress={propsOnMentionPress}
+              onOpenThread={propsOnOpenThread}
+              onCancelDelegation={propsOnCancelDelegation}
+              onLink={onLink}
+              onOpenMenu={handleOpenMenu}
+              onQuote={jump}
+              onReply={propsOnReply}
+              onQuickReply={propsOnQuickReply}
+              taskStatus={taskStatus}
+            />
+          );
+        }
       }
-    }
-  };
+    },
+    [
+      liveSplit,
+      onLink,
+      propsLastOutcome,
+      propsOnRetryOutcome,
+      propsOnDismissOutcome,
+      pending,
+      propsOnRetry,
+      jump,
+      noticer,
+      seenChat.room,
+      seenChat.skipIds,
+      room,
+      warmLook,
+      reduced,
+      replyingById,
+      workedById,
+      pinnedIds,
+      highlightedId,
+      propsOnQuickReply,
+      quickId,
+      spacing.xs,
+      spacing.sm,
+      propsAgents,
+      propsRoomRow,
+      propsIsDirectDm,
+      propsMentions,
+      propsOnMentionPress,
+      propsOnOpenThread,
+      propsOnCancelDelegation,
+      handleOpenMenu,
+      propsOnReply,
+      taskStatus,
+    ],
+  );
 
   // The keyboard lifts the newest messages with the message box, and a drag down the list takes it away, finger-led.
   const scroller = useCallback(
@@ -707,8 +715,12 @@ export function MessageList(props: MessageListProps) {
         renderScrollComponent={scroller}
         data={opening ? [] : items}
         extraData={listExtra}
-        keyExtractor={(item) => item.key}
+        keyExtractor={keyExtractor}
         renderItem={renderItem}
+        initialNumToRender={15}
+        maxToRenderPerBatch={10}
+        windowSize={9}
+        removeClippedSubviews={Platform.OS === "android"}
         ListHeaderComponent={
           props.liveDelegations && props.liveDelegations.length > 0 ? (
             <View style={{ gap: spacing.sm, paddingTop: spacing.xs }}>
@@ -806,6 +818,148 @@ export function MessageList(props: MessageListProps) {
     </View>
   );
 }
+
+// Memoized chat row wrapper so inline closures never defeat React.memo on UserBubble/AssistantBubble.
+const MessageRow = memo(function MessageRow({
+  msg,
+  stamp,
+  room,
+  noticer,
+  warmLook,
+  reduced,
+  isEntering,
+  replyLine,
+  workedMs,
+  pinned,
+  highlighted,
+  showQuickReplies,
+  spacingXs,
+  spacingSm,
+  agents,
+  roomRow,
+  isDirectDm,
+  mentions,
+  onMentionPress,
+  onOpenThread,
+  onCancelDelegation,
+  onLink,
+  onOpenMenu,
+  onQuote,
+  onReply,
+  onQuickReply,
+  taskStatus,
+}: {
+  msg: ChatMsg;
+  stamp?: Date | null;
+  room: number;
+  noticer: string;
+  warmLook: boolean;
+  reduced: boolean;
+  isEntering: boolean;
+  replyLine: string | null;
+  workedMs: number | null;
+  pinned: boolean;
+  highlighted: boolean;
+  showQuickReplies: boolean;
+  spacingXs: number;
+  spacingSm: number;
+  agents?: readonly AgentRow[];
+  roomRow?: Pick<RoomRow, "id" | "kind" | "agents">;
+  isDirectDm?: boolean;
+  mentions?: readonly MentionMeta[];
+  onMentionPress?: (meta: MentionMeta) => void;
+  onOpenThread?: (room: number) => void;
+  onCancelDelegation?: (parentThreadId: number) => void | Promise<void>;
+  onLink: (url: string) => void;
+  onOpenMenu: (m: ChatMsg) => void;
+  onQuote: (id: number) => void;
+  onReply: (m: ChatMsg) => void;
+  onQuickReply?: (text: string) => void;
+  taskStatus: (id: number) => TaskStatus | undefined;
+}) {
+  const handleMenu = useCallback(() => onOpenMenu(msg), [onOpenMenu, msg]);
+  const handleReply = useCallback(() => onReply(msg), [onReply, msg]);
+  const resolvedAuthor = useMemo(
+    () =>
+      msg.mine
+        ? null
+        : resolveMobileMessageAuthor({
+            message: msg,
+            agents,
+            room: roomRow,
+            fallbackAuthor: noticer,
+            isDirectDm,
+            replyingTo: replyLine,
+            warmLook,
+          }),
+    [msg, agents, roomRow, noticer, isDirectDm, replyLine, warmLook],
+  );
+  const bubble = msg.mine ? (
+    <UserBubble
+      text={msg.text}
+      files={msg.files}
+      reply={msg.reply}
+      quotes={msg.quotes}
+      threads={msg.threads}
+      onOpenThread={onOpenThread}
+      onLink={onLink}
+      onMenu={handleMenu}
+      onQuote={onQuote}
+      pinned={pinned}
+      highlighted={highlighted}
+      mentions={mentions}
+      onMentionPress={onMentionPress}
+    />
+  ) : (
+    <AssistantBubble
+      messageId={msg.id}
+      text={msg.text}
+      files={msg.files}
+      reply={msg.reply}
+      quotes={msg.quotes}
+      trace={msg.trace}
+      workedMs={workedMs}
+      author={resolvedAuthor?.authorName ?? noticer}
+      authorAgentId={resolvedAuthor?.agentId ?? null}
+      authorRole={resolvedAuthor?.role}
+      showAuthorHeader={resolvedAuthor?.showAuthorHeader}
+      blocks={msg.blocks}
+      agents={agents}
+      onCancelDelegation={onCancelDelegation}
+      at={msg.at}
+      replyingTo={replyLine}
+      refs={msg.refs}
+      rollup={msg.rollup}
+      threads={msg.threads}
+      onOpenThread={onOpenThread}
+      onLink={onLink}
+      onMenu={handleMenu}
+      onQuote={onQuote}
+      taskStatus={taskStatus}
+      pinned={pinned}
+      highlighted={highlighted}
+      mentions={mentions}
+      onMentionPress={onMentionPress}
+    />
+  );
+  const baseEnter = isEntering ? makeUpwardSettle(msg.mine ? MOTION.base : MOTION.settle, reduced) : undefined;
+  return (
+    <Animated.View entering={baseEnter}>
+      <View style={[{ gap: spacingXs }, msg.mine && !warmLook && { paddingBottom: Math.max(0, USER_TURN_GAP - (spacingSm + 2)) }]}>
+        {stamp && <Stamp date={stamp} />}
+        <SwipeReplyRow enabled={canSwipeReplyMessage(msg)} onReply={handleReply} reducedMotion={reduced}>
+          {bubble}
+        </SwipeReplyRow>
+        {!msg.mine && msg.proposals && msg.proposals.length > 0 ? (
+          <ProposalCards room={room} proposals={msg.proposals} onOpenThread={onOpenThread} />
+        ) : null}
+        {showQuickReplies && onQuickReply && msg.suggestedReplies ? (
+          <QuickReplies replies={msg.suggestedReplies} onPick={onQuickReply} />
+        ) : null}
+      </View>
+    </Animated.View>
+  );
+});
 
 // Your message on its way, with the line under it: why it wasn't sent (a tap sends it again), or what happens next.
 function PendingRow({

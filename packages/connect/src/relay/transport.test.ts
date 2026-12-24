@@ -1,5 +1,5 @@
 import { gzipSync } from "fflate/browser";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { concatBytes, utf8Decode, utf8Encode } from "../bytes";
 import { decodeBase64Url, encodeBase64Url } from "../encoding";
 import { executeHttp1OverStream } from "../http1";
@@ -69,11 +69,16 @@ function wireMachineServer(options: {
   nowMs: number;
   acceptKind?: "device" | "pairing";
   ticket?: RelayTicket | null;
+  deferDecide?: boolean;
+  dropPings?: boolean;
   onTextControl?: (text: string) => void;
+  onEarlyData?: (bytes: Uint8Array) => void;
   onHttp?: (reqText: string, stream: YamuxStream, sessionInfo: { pairing: boolean }) => Promise<void>;
 }) {
   const sockets: MockWebSocket[] = [];
   const ticketsSeen: string[] = [];
+  const pendingDecides: (() => void)[] = [];
+  let pingsSeen = 0;
 
   const factory = () => {
     const machineStatic = generateStaticKey(options.machineSeed, "machine", options.nowMs);
@@ -84,6 +89,7 @@ function wireMachineServer(options: {
       speaks: [1],
     });
     let decidedPairing = options.acceptKind === "pairing";
+    let accepted = false;
     let firstFrame = true;
     const yamux = new YamuxSession({
       side: "server",
@@ -109,6 +115,26 @@ function wireMachineServer(options: {
       },
     });
 
+    const decideNow = () => {
+      decidedPairing = options.acceptKind === "pairing";
+      machine.decide({
+        type: "accept",
+        kind: decidedPairing ? "pairing" : "device",
+        ticket: options.ticket ?? null,
+      });
+      accepted = true;
+      const out = machine.takeOutput();
+      if (out.length > 0) ws.deliverFromServer(out);
+      while (true) {
+        const ev = machine.pollEvent();
+        if (!ev) break;
+        if (ev.type === "data") {
+          options.onEarlyData?.(ev.data);
+          yamux.receive(ev.data);
+        }
+      }
+    };
+
     const ws = new MockWebSocket(
       (_sock, data) => {
         if (typeof data === "string") {
@@ -124,20 +150,27 @@ function wireMachineServer(options: {
         machine
           .receive(bytes, options.nowMs)
           .then(() => {
-            const hsOut = machine.takeOutput();
-            if (hsOut.length > 0) ws.deliverFromServer(hsOut);
+            if (options.dropPings) {
+              const rawOut = machine.takeOutput();
+              // Suppress pong outputs only once session is open so handshake succeeds.
+              if (rawOut.length > 0 && !accepted) {
+                ws.deliverFromServer(rawOut);
+              } else if (rawOut.length > 0) {
+                pingsSeen += 1;
+              }
+            } else {
+              const hsOut = machine.takeOutput();
+              if (hsOut.length > 0) ws.deliverFromServer(hsOut);
+            }
             while (true) {
               const ev = machine.pollEvent();
               if (!ev) break;
               if (ev.type === "hello") {
-                decidedPairing = options.acceptKind === "pairing";
-                machine.decide({
-                  type: "accept",
-                  kind: decidedPairing ? "pairing" : "device",
-                  ticket: options.ticket ?? null,
-                });
-                const out = machine.takeOutput();
-                if (out.length > 0) ws.deliverFromServer(out);
+                if (options.deferDecide) {
+                  pendingDecides.push(decideNow);
+                } else {
+                  decideNow();
+                }
               } else if (ev.type === "data") {
                 yamux.receive(ev.data);
               }
@@ -153,7 +186,15 @@ function wireMachineServer(options: {
     return ws;
   };
 
-  return { factory, sockets, ticketsSeen };
+  return {
+    factory,
+    sockets,
+    ticketsSeen,
+    flushDecides: () => {
+      while (pendingDecides.length > 0) pendingDecides.shift()!();
+    },
+    getPingsDropped: () => pingsSeen,
+  };
 }
 
 describe("SealedSessionClient relay transport", () => {
@@ -296,6 +337,178 @@ describe("SealedSessionClient relay transport", () => {
     });
 
     await expect(client.connect()).rejects.toThrow(/Expected device session/);
+    client.close();
+  });
+
+  it("tracks keepalive pongs and tears down a zombie link on pong timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      let nowMs = 1_795_561_073_000;
+      const machineKey = generateEd25519Key();
+      const deviceKey = generateEd25519Key();
+      const machineId = machineIdOf(machineKey.publicKey);
+      const statuses: boolean[] = [];
+      const aliveServer = wireMachineServer({
+        machineSeed: machineKey.seed,
+        machineId,
+        relayDomain: "relay.example",
+        nowMs,
+      });
+
+      const aliveClient = new SealedSessionClient({
+        relayUrl: `wss://relay.example/v1/sealed/${machineId}`,
+        getStaticKey: () => generateStaticKey(deviceKey.seed, "device", nowMs),
+        pinnedKey: machineKey.publicKey,
+        webSocketFactory: aliveServer.factory,
+        now: () => nowMs,
+        keepaliveMs: 100,
+        pongTimeoutMs: 50,
+        onStatusChange: (connected) => statuses.push(connected),
+      });
+
+      await aliveClient.connect();
+      const initialPong = aliveClient.getLastPongAt();
+      expect(await aliveClient.probeLiveness(100)).toBe(true);
+      nowMs += 120;
+      await vi.advanceTimersByTimeAsync(120);
+      expect(aliveClient.isConnected()).toBe(true);
+      expect(aliveClient.getLastPongAt()).toBeGreaterThanOrEqual(initialPong);
+      aliveClient.close();
+
+      const zombieStatuses: boolean[] = [];
+      const zombieServer = wireMachineServer({
+        machineSeed: machineKey.seed,
+        machineId,
+        relayDomain: "relay.example",
+        nowMs,
+        dropPings: true,
+      });
+      const zombieClient = new SealedSessionClient({
+        relayUrl: `wss://relay.example/v1/sealed/${machineId}`,
+        getStaticKey: () => generateStaticKey(deviceKey.seed, "device", nowMs),
+        pinnedKey: machineKey.publicKey,
+        webSocketFactory: zombieServer.factory,
+        now: () => nowMs,
+        keepaliveMs: 100,
+        pongTimeoutMs: 50,
+        onStatusChange: (connected) => zombieStatuses.push(connected),
+      });
+      await zombieClient.connect();
+      expect(zombieClient.isConnected()).toBe(true);
+      nowMs += 110;
+      await vi.advanceTimersByTimeAsync(110);
+      expect(zombieClient.isConnected()).toBe(true);
+      nowMs += 60;
+      await vi.advanceTimersByTimeAsync(60);
+      expect(zombieClient.isConnected()).toBe(false);
+      expect(zombieStatuses).toContain(false);
+      zombieClient.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("probeLiveness tears down a dead socket and starts immediate reconnect", async () => {
+    const nowMs = 1_795_561_073_000;
+    const machineKey = generateEd25519Key();
+    const deviceKey = generateEd25519Key();
+    const machineId = machineIdOf(machineKey.publicKey);
+    const server = wireMachineServer({
+      machineSeed: machineKey.seed,
+      machineId,
+      relayDomain: "relay.example",
+      nowMs,
+      dropPings: true,
+    });
+    const client = new SealedSessionClient({
+      relayUrl: `wss://relay.example/v1/sealed/${machineId}`,
+      getStaticKey: () => generateStaticKey(deviceKey.seed, "device", nowMs),
+      pinnedKey: machineKey.publicKey,
+      webSocketFactory: server.factory,
+      now: () => nowMs,
+    });
+    await client.connect();
+    expect(server.sockets).toHaveLength(1);
+    const alive = await client.probeLiveness(40);
+    expect(alive).toBe(false);
+    expect(server.sockets[0]!.readyState).toBe(3);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(server.sockets.length).toBeGreaterThanOrEqual(2);
+    client.close();
+  });
+
+  it("sends HTTP requests in Noise XX EARLY_DATA before accept arrives and saves the ticket on accept", async () => {
+    const nowMs = 1_795_561_073_000;
+    const machineKey = generateEd25519Key();
+    const deviceKey = generateEd25519Key();
+    const machineId = machineIdOf(machineKey.publicKey);
+    const relayDomain = "relay.example";
+    const ticket = makeTicket(machineKey.seed, machineId, relayDomain, nowMs);
+    const ticketStore = new MemoryTicketStore();
+    const earlyChunks: Uint8Array[] = [];
+
+    const server = wireMachineServer({
+      machineSeed: machineKey.seed,
+      machineId,
+      relayDomain,
+      nowMs,
+      ticket,
+      deferDecide: true,
+      onEarlyData: (bytes) => earlyChunks.push(bytes),
+    });
+
+    const client = new SealedSessionClient({
+      relayUrl: `wss://${relayDomain}/v1/sealed/${machineId}`,
+      getStaticKey: () => generateStaticKey(deviceKey.seed, "device", nowMs),
+      pinnedKey: machineKey.publicKey,
+      ticketStore,
+      webSocketFactory: server.factory,
+      now: () => nowMs,
+    });
+
+    // fetch() proceeds as soon as msg3 is sent, without blocking on server accept.
+    const resPromise = client.fetch("/api/early");
+    for (let i = 0; i < 50 && earlyChunks.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    expect(earlyChunks.length).toBe(0); // Not delivered until server decides accept.
+    expect(client.isConnected()).toBe(true);
+
+    // Server now accepts and replays buffered early data into yamux.
+    server.flushDecides();
+    const res = await resPromise;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, path: "/api/early" });
+    expect(earlyChunks.length).toBeGreaterThan(0);
+    expect(ticketStore.get(machineId, relayDomain, nowMs)).toEqual(ticket);
+    client.close();
+  });
+
+  it("rejects in-flight early-data fetch cleanly if server accepts pairing instead of device", async () => {
+    const nowMs = 1_795_561_073_000;
+    const machineKey = generateEd25519Key();
+    const deviceKey = generateEd25519Key();
+    const machineId = machineIdOf(machineKey.publicKey);
+    const server = wireMachineServer({
+      machineSeed: machineKey.seed,
+      machineId,
+      relayDomain: "relay.example",
+      nowMs,
+      acceptKind: "pairing",
+      deferDecide: true,
+    });
+    const client = new SealedSessionClient({
+      relayUrl: `wss://relay.example/v1/sealed/${machineId}`,
+      getStaticKey: () => generateStaticKey(deviceKey.seed, "device", nowMs),
+      pinnedKey: machineKey.publicKey,
+      webSocketFactory: server.factory,
+      now: () => nowMs,
+    });
+    const resPromise = client.fetch("/api/early-rejected");
+    await new Promise((r) => setTimeout(r, 20));
+    server.flushDecides();
+    await expect(resPromise).rejects.toThrow();
+    expect(client.isConnected()).toBe(false);
     client.close();
   });
 

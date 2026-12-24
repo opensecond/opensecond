@@ -21,7 +21,6 @@ import {
   liveActivities,
   mobileTransport,
   pushStore,
-  refreshConnectRoutes,
   roomSyncStore,
   sessionStore,
   stateSnapshot,
@@ -57,16 +56,16 @@ const handleAppResume = createAppResumeHandler({
   onActive: () => {
     if (!pushStore.getState().registered) inBackground(pushStore.getState().sync(), "App: sync");
     inBackground(healthStore.getState().sync(foregroundEvery), "App: health sync");
-    inBackground(refreshConnectRoutes(), "App: refreshConnectRoutes");
+    inBackground(mobileTransport.onForeground(), "App: foreground liveness");
   },
 });
 // Leaving the app sends a held action at once instead of after its undo window; backgrounding pauses SSE so iOS never
-// leaves a half-open socket pretending to be connected; coming back reconnects SSE and refreshes active room state.
+// leaves a half-open socket pretending to be connected; coming back probes transport liveness, reconnects SSE and refreshes active room state.
 AppState.addEventListener("change", (state) => {
   const active = state === "active";
   fallbackStore.getState().foreground(active);
-  mobileTransport.foreground(active);
   if (!active) {
+    mobileTransport.foreground(false);
     actionsStore.getState().flush();
   }
   handleAppResume(state);

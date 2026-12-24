@@ -16,7 +16,7 @@ import {
 } from "@opensecond/connect";
 import { describe, expect, it, vi } from "vitest";
 import { AuthSession, type SecureStorage } from "@/api/auth";
-import type { Fetch, UploadFile } from "@/api/fetch";
+import { timeoutSignal, type Fetch, type UploadFile } from "@/api/fetch";
 import { createServerAddress } from "@/api/server";
 import { createConnectionStore } from "@/state/connection";
 import { createSessionStore } from "@/state/session";
@@ -484,6 +484,59 @@ describe("mobileTransport", () => {
     const failoverRes = await transport.fetch("https://relay.example/api/state", { method: "GET" });
     expect(failoverRes.status).toBe(200);
     expect(dialed).toContain(euUrl);
+    await transport.reset();
+  });
+
+  it("never probes https://<relay-host> as a direct route and distinguishes timeout aborts from user cancellations", async () => {
+    const storage = createMemoryStorage();
+    const machineKey = generateEd25519Key();
+    const machineId = machineIdOf(machineKey.publicKey);
+    const serverAddress = createServerAddress(storage);
+    const relayUrl = `wss://relay.example/v1/sealed/${machineId}`;
+    await serverAddress.save("https://relay.example");
+
+    const relayStore = createRelayStore(storage);
+    await relayStore.saveRelayPin(machineId, machineKey.publicKey, relayUrl, []);
+    const coldRelayStore = createRelayStore(storage);
+
+    const nativeUrls: string[] = [];
+    const relayFactory = createRelayMockFactory({
+      machineSeed: machineKey.seed,
+      machineId,
+      relayDomain: "relay.example",
+      machinePublicKey: machineKey.publicKey,
+    });
+    const transport = createMobileTransport({
+      serverAddress,
+      nativeFetch: (url) => {
+        nativeUrls.push(url);
+        return Promise.reject(new Error("direct should not be probed"));
+      },
+      nativeUploadFile: () => Promise.reject(new Error("unused")),
+      deviceKeyStore: createDeviceKeyStore(storage),
+      relayStore: coldRelayStore,
+      webSocketFactory: relayFactory,
+    });
+
+    expect(transport.isRelayPrimary()).toBe(false); // before load
+    const okRes = await transport.fetch("https://relay.example/api/state", { method: "GET" });
+    expect(okRes.status).toBe(200);
+    expect(transport.isRelayPrimary()).toBe(true);
+    expect(nativeUrls).toEqual([]);
+    expect(await transport.onForeground()).toBe(true);
+
+    // Explicit caller abort keeps the relay route connected.
+    const userAbort = new AbortController();
+    userAbort.abort();
+    await expect(transport.fetch("https://relay.example/api/state", { signal: userAbort.signal })).rejects.toThrow();
+    expect(transport.getRouteKind()).toBe("relay");
+
+    // Timeout abort reports relay failure instead of leaving a zombie socket marked connected.
+    const limit = timeoutSignal(1);
+    await new Promise((r) => setTimeout(r, 10));
+    await expect(transport.fetch("https://relay.example/api/state", { signal: limit.signal })).rejects.toThrow();
+    limit.done();
+    expect(transport.getRouteKind()).toBeNull();
     await transport.reset();
   });
 

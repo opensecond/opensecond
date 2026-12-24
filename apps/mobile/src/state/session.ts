@@ -235,10 +235,12 @@ export function createSessionStore({
     async start() {
       set({ startError: null });
       try {
-        set({ serverUrl: await address.load() });
-        if (address.url !== null) await auth.load();
-        if (fallback !== undefined && (await fallback.address.load()) !== null) await fallback.auth.load();
-        set({ fallback: fallbackNow() });
+        const [loadedUrl] = await Promise.all([
+          address.load(),
+          auth.load(),
+          fallback !== undefined ? Promise.all([fallback.address.load(), fallback.auth.load()]) : Promise.resolve(),
+        ]);
+        set({ serverUrl: loadedUrl, fallback: fallbackNow() });
       } catch {
         // The Keychain before the first unlock, a Keystore entry it can't decrypt: sign-in shows why, and Try again reads
         // again (nothing is deleted: a locked Keychain opens later, and pairing replaces whatever is unreadable).

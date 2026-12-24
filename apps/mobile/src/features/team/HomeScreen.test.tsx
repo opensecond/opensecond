@@ -41,7 +41,9 @@ vi.mock("@/state/connection", () => ({ offlineReason: () => world.offline }));
 vi.mock("@/state/hooks", () => ({
   useActions: (pick: () => unknown) => pick(),
   useConnection: (pick: () => unknown) => pick(),
+  useDraftStore: (pick: (s: unknown) => unknown) => pick({ byServer: {} }),
   usePrefs: (pick: (s: unknown) => unknown) => pick({ space: null, homeDeviceName: "Studio" }),
+  useServerKey: () => "server https://home.example.com 1",
   useSession: (pick: (s: unknown) => unknown) => pick(world.session),
 }));
 vi.mock("@/state/queries", () => ({ useOpenSecondState: () => ({ data: world.state, refetch: world.refetch }) }));

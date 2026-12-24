@@ -77,7 +77,36 @@ describe("followRoomLive", () => {
     expect(seen).toEqual([{ text: "", doing: "Checking the Mac" }, null, { text: "", doing: "Again" }]);
     expect(connections).toEqual([true, false, true, false]);
     expect(server.to("/api/live")[0]!.url.searchParams.get("room")).toBe("3");
-    expect(server.to("/api/live")[0]!.url.searchParams.get("v")).toBe("4");
+    expect(server.to("/api/live")[0]!.url.searchParams.get("v")).toBe("5");
+    expect(server.to("/api/live")[0]!.url.searchParams.get("delivery")).toBe("buffered");
+  });
+
+  it("decodes v5 typing heartbeat events", async () => {
+    const { server, http } = fakeApi();
+    const streams: ReturnType<typeof streamBody>[] = [];
+    server.on("GET", "/api/live", () => {
+      const s = streamBody();
+      streams.push(s);
+      return sse(s.body);
+    });
+    const events: unknown[] = [];
+    const controller = new AbortController();
+    const done = followRoomLive(http, 3, () => undefined, {
+      signal: controller.signal,
+      retryMs: 5,
+      onStreamEvent: (e) => events.push(e),
+    });
+    await until(() => streams.length === 1);
+    streams[0]!.write(
+      'event: typing\ndata: {"turn":9,"seq":12,"agentId":"main","agentName":"Assistant","state":"tooling","hint":"Reading files","startedAt":"2026-12-24T10:00:00Z"}\n\n',
+    );
+    await until(() => events.length === 1);
+    controller.abort();
+    await done;
+    expect(events[0]).toMatchObject({
+      kind: "typing",
+      payload: { turn: 9, seq: 12, agentId: "main", state: "tooling", hint: "Reading files" },
+    });
   });
 
   it("decodes v3 plan, subagent, and grouped step stream events", async () => {

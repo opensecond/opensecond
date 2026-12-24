@@ -1,27 +1,29 @@
 import { agentEvent } from "./agentSteps";
 import { ApiError } from "./errors";
-import type { Query } from "./fetch";
+import { markTimeoutAbort, type Query } from "./fetch";
 import type { OpenSecondHttp } from "./http";
 import { parseSse, type SseMessage } from "./sse";
-import type {
-  ApprovalsEvent,
-  Live,
-  LiveDelta,
-  LiveMessageEvent,
-  LivePlanEvent,
-  LiveQueueEvent,
-  LiveSnapshot,
-  LiveStepEvent,
-  LiveSubagentEvent,
-  LiveThink,
-  LiveTurnEnd,
-  RoomContextEvent,
-  RoomContextUsage,
-  RoomNotificationsEvent,
-  RoomsEvent,
-  RoomStreamEvent,
-  SessionLiveEvent,
-  TaskLiveEvent,
+import {
+  LIVE_STREAM_V5,
+  type ApprovalsEvent,
+  type Live,
+  type LiveDelta,
+  type LiveMessageEvent,
+  type LivePlanEvent,
+  type LiveQueueEvent,
+  type LiveSnapshot,
+  type LiveStepEvent,
+  type LiveSubagentEvent,
+  type LiveThink,
+  type LiveTurnEnd,
+  type LiveTypingEvent,
+  type RoomContextEvent,
+  type RoomContextUsage,
+  type RoomNotificationsEvent,
+  type RoomsEvent,
+  type RoomStreamEvent,
+  type SessionLiveEvent,
+  type TaskLiveEvent,
 } from "./types";
 
 export interface StreamOptions {
@@ -33,12 +35,12 @@ export interface StreamOptions {
 /** One connection to a server-sent event stream, its messages until it ends or goes quiet. */
 async function* openStream(http: OpenSecondHttp, path: string, query: Query, options: StreamOptions): AsyncGenerator<SseMessage> {
   const idle = new AbortController();
-  const abort = () => idle.abort();
+  const abort = () => idle.abort(options.signal.reason);
   options.signal.addEventListener("abort", abort);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const alive = () => {
     clearTimeout(timer);
-    timer = setTimeout(abort, options.idleMs ?? 45_000);
+    timer = setTimeout(() => markTimeoutAbort(idle, "Live stream idle timeout"), options.idleMs ?? 45_000);
   };
   try {
     alive();
@@ -93,14 +95,17 @@ export const LIVE_STREAM_V2 = 2;
 export const LIVE_STREAM_V3 = 3;
 /** Query version (`v=4`): v3 plus every other Agent's live turn in the room, each on its own lane. */
 export const LIVE_STREAM_V4 = 4;
+/** Delivery query value (`?delivery=buffered`) for server-buffered typing heartbeats on v5 live streams. */
+export const LIVE_DELIVERY_BUFFERED = "buffered";
 
-/** SSE `event:` names for the v2/v3 room live stream. */
+/** SSE `event:` names for the v2/v3/v5 room live stream. */
 export const SNAPSHOT_EVENT = "snapshot";
 export const DELTA_EVENT = "delta";
 export const THINK_EVENT = "think";
 export const STEP_EVENT = "step";
 export const PLAN_EVENT = "plan";
 export const SUBAGENT_EVENT = "subagent";
+export const TYPING_EVENT = "typing";
 export const MESSAGE_EVENT = "chat_message";
 export const TURN_END_EVENT = "turn_end";
 export const QUEUE_EVENT = "queue";
@@ -181,6 +186,16 @@ export function decodeRoomStreamEvent(http: OpenSecondHttp, event: string, data:
         ? { kind: "subagent", payload }
         : undefined;
     }
+    case TYPING_EVENT: {
+      const payload = parseJson<LiveTypingEvent>(data);
+      return payload &&
+        typeof payload === "object" &&
+        typeof payload.turn === "number" &&
+        typeof payload.agentId === "string" &&
+        typeof payload.state === "string"
+        ? { kind: "typing", payload }
+        : undefined;
+    }
     case MESSAGE_EVENT: {
       const payload = parseJson<LiveMessageEvent>(data);
       return payload && typeof payload === "object" && payload.message ? { kind: "chat_message", payload } : undefined;
@@ -201,9 +216,9 @@ export function decodeRoomStreamEvent(http: OpenSecondHttp, event: string, data:
 }
 
 /**
- * A room's live stream while OpenSecond works (GET /api/live?v=4): handles v2/v3 incremental events
- * (`snapshot`, `delta`, `think`, `step`, `plan`, `subagent`, `chat_message`, `turn_end`), legacy
- * unnamed v1 `LiveEvent` frames, and `approvals` updates.
+ * A room's live stream while OpenSecond works (GET /api/live?v=5&delivery=buffered): handles buffered
+ * `typing` heartbeats, debounced `step`/`plan`/`subagent` updates, `chat_message`, `turn_end`,
+ * `queue`, legacy unnamed v1 `LiveEvent` frames, and room metadata events.
  */
 export function followRoomLive(
   http: OpenSecondHttp,
@@ -212,7 +227,8 @@ export function followRoomLive(
   options: RoomLiveOptions,
 ): Promise<void> {
   return follow(
-    (signal) => openStream(http, "/api/live", { room, v: LIVE_STREAM_V4 }, { signal, idleMs: options.idleMs }),
+    (signal) =>
+      openStream(http, "/api/live", { room, v: LIVE_STREAM_V5, delivery: LIVE_DELIVERY_BUFFERED }, { signal, idleMs: options.idleMs }),
     (message) => {
       if (message.event === APPROVALS_EVENT) {
         const event = parseJson<ApprovalsEvent>(message.data);

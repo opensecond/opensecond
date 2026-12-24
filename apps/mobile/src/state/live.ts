@@ -11,6 +11,7 @@ import type {
   LiveSubagent,
   LiveSubagentEvent,
   LiveThink,
+  LiveTypingEvent,
   RoomContextUsage,
 } from "@/api";
 
@@ -52,6 +53,7 @@ export interface LiveState {
   applyStep: (room: number, step: LiveStepEvent) => void;
   applyPlan: (room: number, plan: LivePlanEvent) => void;
   applySubagent: (room: number, event: LiveSubagentEvent) => void;
+  applyTyping: (room: number, event: LiveTypingEvent) => void;
   handOff: (room: number, turn: number | null | undefined, messageId: number, agentId?: string | null) => boolean;
   endTurn: (room: number, turn: number, agentId?: string | null, reason?: string | null) => void;
 }
@@ -258,6 +260,62 @@ export function createLiveStore() {
         const base = mergeTurnBase(s.byRoom[room], event.turn);
         const next: Live = { ...base, turn: event.turn, subagents: event.subagents };
         return { byRoom: { ...s.byRoom, [room]: next } };
+      }),
+    applyTyping: (room, typing) =>
+      set((s) => {
+        const typingKey = typing.agentId.trim() || OWN_LIVE_KEY;
+        const own = s.byRoom[room] ?? null;
+        const existingLane = laneFor(s, room, typing.agentId);
+        const matchesOwn =
+          own !== null && ((own.agentId != null && liveAgentKey(own) === typingKey) || (own.agentId == null && own.turn === typing.turn));
+        if (typing.state === "idle") {
+          if (existingLane && (existingLane.turn == null || existingLane.turn === typing.turn)) {
+            return withLane(s, room, liveAgentKey(existingLane), null);
+          }
+          if (matchesOwn && (own.turn == null || own.turn === typing.turn)) {
+            return {
+              byRoom: { ...s.byRoom, [room]: null },
+              thinkingHeading: { ...s.thinkingHeading, [room]: null },
+            };
+          }
+          return s;
+        }
+
+        const hint = typing.hint?.trim() || null;
+        const fallbackDoing = typing.state === "thinking" ? "Thinking" : typing.state === "tooling" ? "Working" : null;
+        const nextDoing = hint ?? fallbackDoing;
+
+        const applyToTurn = (prev: Live | null | undefined): Live => {
+          const base = mergeTurnBase(prev, typing.turn);
+          return {
+            ...base,
+            turn: typing.turn,
+            agentId: typing.agentId,
+            agentName: typing.agentName,
+            doing: nextDoing,
+            startedAt: typing.startedAt || base.startedAt,
+          };
+        };
+
+        if (existingLane || (own !== null && !matchesOwn)) {
+          const prevLane = existingLane ?? null;
+          const nextLane = applyToTurn(prevLane);
+          if (sameLive(prevLane, nextLane)) return s;
+          return {
+            ...withLane(s, room, typingKey, nextLane),
+            ...(s.lastOutcomeByRoom[room] ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : {}),
+          };
+        }
+
+        const nextOwn = applyToTurn(own);
+        if (sameLive(own, nextOwn)) return s;
+        const doingChanged = (own?.doing ?? null) !== (nextOwn.doing ?? null);
+        const seq = s.doingSeq[room] ?? 1;
+        return {
+          byRoom: { ...s.byRoom, [room]: nextOwn },
+          ...(doingChanged ? { doingSeq: { ...s.doingSeq, [room]: seq + 1 } } : {}),
+          ...(s.lastOutcomeByRoom[room] ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : {}),
+        };
       }),
     handOff: (room, turn, messageId, agentId) => {
       let handedOff = false;

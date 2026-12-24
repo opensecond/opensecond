@@ -9,7 +9,8 @@ import { inBackground } from "@/log";
 import { prefsStore, roomSyncStore } from "@/services";
 import { selectActionGone } from "@/state/actions";
 import { offlineReason } from "@/state/connection";
-import { useActions, useConnection, usePrefs, useSession } from "@/state/hooks";
+import { formatDraftPreview, selectServerDrafts } from "@/state/drafts";
+import { useActions, useConnection, useDraftStore, usePrefs, useServerKey, useSession } from "@/state/hooks";
 import { useOpenSecondState } from "@/state/queries";
 import { useSpaces } from "@/state/spaces";
 import { useTheme } from "@/theme";
@@ -45,6 +46,8 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const pull = usePullRefresh(() => Promise.all([state.refetch(), spaces.refetch()]));
   const gone = useActions(selectActionGone);
   const space = usePrefs((s) => s.space);
+  const activeServerKey = useServerKey();
+  const serverDrafts = useDraftStore(useMemo(() => selectServerDrafts(activeServerKey), [activeServerKey]));
   const starting = useSession((s) => s.status === "starting");
   const hasServer = useSession((s) => s.serverUrl !== null);
   const offline = useConnection(offlineReason) !== null;
@@ -111,6 +114,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
           renderItem={({ item }) => (
             <HomeRowView
               row={item}
+              draftPreview={formatDraftPreview(serverDrafts[item.room]?.text ?? "")}
               onPress={() => {
                 if (item.unread > 0) roomSyncStore.getState().bumpRevealNewest(item.room);
                 navigation.navigate("Chat", { room: item.room });

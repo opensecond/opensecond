@@ -170,6 +170,11 @@ vi.mock("@/services", () => ({
       source: (path: string) => ({ uri: `https://example.com${path}`, headers: { Authorization: "Bearer tok" } }),
     },
   },
+  mobileTransport: {
+    getRouteKind: () => null,
+    isRelayPrimary: () => false,
+  },
+  serverImageLoader: undefined,
 }));
 
 vi.mock("@/theme", () => ({

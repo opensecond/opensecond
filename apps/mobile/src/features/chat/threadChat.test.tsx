@@ -72,6 +72,8 @@ vi.mock("@/state/hooks", async () => {
     usePrefs: holding({ room: 40, look: "warm", homeDeviceName: null }),
     useRoomNotificationsStore: () => ({}),
     useRoomSync: (select: (s: unknown) => unknown) => select({ revealNewestSeq: {} }),
+    useServerKey: () => "https://opensecond.example",
+    useDraftStore: holding({ byServer: {} }),
     useSession: holding({ serverUrl: "https://opensecond.example" }),
     useTalk: holding({ pending: {} }),
   };
@@ -106,6 +108,16 @@ vi.mock("@/state/queries", () => {
 vi.mock("@/services", () => ({
   api: {},
   chatStore: {},
+  draftStore: {
+    getState: () => ({
+      setDraftText: vi.fn(),
+      setDraftQuotes: vi.fn(),
+      addDraftQuote: vi.fn(),
+      removeDraftQuote: vi.fn(),
+      clearDraft: vi.fn(),
+      clearServerDrafts: vi.fn(),
+    }),
+  },
   liteStore: {},
   talkStore: {},
   prefsStore: { getState: () => ({ room: 40, setRoom: vi.fn() }) },

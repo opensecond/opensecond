@@ -91,17 +91,20 @@ export function TeamDrawerPill({
  * A row of the home list: a teammate's face (or a channel's own icon), its name and when it last spoke, then its last
  * line (or what it waits on) and, at the right, a sun dot while it waits on you. No dividers: the faces hold the rhythm.
  */
-export function HomeRowView({ row, onPress }: { row: HomeRow; onPress: () => void }) {
+export function HomeRowView({ row, draftPreview, onPress }: { row: HomeRow; draftPreview?: string | null; onPress: () => void }) {
   const { colors, warm } = useTheme();
   const ago = shortAgo(row.lastAt);
   const waiting = row.waiting > 0;
+  const hasDraft = Boolean(draftPreview);
   const line = waiting ? (row.waitingPreview ?? (row.waiting === 1 ? "Waiting on you" : `${row.waiting} waiting on you`)) : row.preview;
   return (
     <Pressable
       testID={`home-row-${row.room}`}
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={[row.name, waiting ? `waiting on you: ${line}` : row.preview].filter(Boolean).join(", ")}
+      accessibilityLabel={[row.name, hasDraft ? `draft: ${draftPreview}` : waiting ? `waiting on you: ${line}` : row.preview]
+        .filter(Boolean)
+        .join(", ")}
       style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.surfaceL3 : "transparent" }]}
     >
       {row.role === null ? (
@@ -123,7 +126,14 @@ export function HomeRowView({ row, onPress }: { row: HomeRow; onPress: () => voi
           {ago ? <Text style={[styles.time, { color: colors.textTertiary }]}>{ago}</Text> : null}
         </View>
         <View style={styles.line}>
-          {line ? (
+          {hasDraft ? (
+            <Text testID={`home-row-draft-${row.room}`} numberOfLines={1} style={[styles.preview, { color: colors.textSecondary }]}>
+              <Text weight="600" style={{ color: colors.text }}>
+                {"Draft: "}
+              </Text>
+              {draftPreview}
+            </Text>
+          ) : line ? (
             <Text numberOfLines={1} style={[styles.preview, { color: colors.textSecondary }]}>
               {line}
             </Text>

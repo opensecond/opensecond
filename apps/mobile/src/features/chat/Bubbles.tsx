@@ -16,7 +16,7 @@ import { avatarTileBg } from "@/features/agents/spaceTeammates";
 import { ServerImage } from "@/features/files/ServerImage";
 import { useTheme, type CastRole } from "@/theme";
 import { Face, Icon, Markdown, TeammateAvatar, Text, type MentionMeta } from "@/ui";
-import { parseBlocks } from "@/ui/markdownParse";
+import { parseBlocks, type Block } from "@/ui/markdownParse";
 import { AnchorThreadLine } from "./AnchorThreadLine";
 import { Attachments } from "./Attachments";
 import { userBubbleSurface } from "./agentSurfaces";
@@ -62,8 +62,10 @@ function PinBadge() {
   );
 }
 
+const EMPTY_BLOCKS: readonly Block[] = [];
+
 function inlineImage(url: string, alt: string): ReactNode {
-  return <ServerImage path={url} style={styles.inlineImage} resizeMode="contain" accessibilityLabel={alt || "Picture"} />;
+  return <ServerImage path={url} thumbWidth={480} style={styles.inlineImage} resizeMode="contain" accessibilityLabel={alt || "Picture"} />;
 }
 
 function BubbleQuotesStrip({
@@ -154,7 +156,8 @@ export const UserBubble = memo(function UserBubble({
   const words = text.trim() !== "";
   const quoteItems = useMemo(() => messageQuotesOf({ reply, quotes }), [reply, quotes]);
   const hasQuotes = quoteItems.length > 0;
-  const rich = useMemo(() => parseBlocks(text).some((block) => block.kind !== "para"), [text]);
+  const parsedBlocks = useMemo(() => (words ? parseBlocks(text, { breaks: true }) : EMPTY_BLOCKS), [words, text]);
+  const rich = useMemo(() => parsedBlocks.some((block) => block.kind !== "para"), [parsedBlocks]);
   const attachmentOnly = !words && !hasQuotes && files && files.length > 0;
   return (
     <View
@@ -188,6 +191,7 @@ export const UserBubble = memo(function UserBubble({
           {words && (
             <Markdown
               text={text}
+              blocks={parsedBlocks}
               variant="chat"
               color={colors.onBubbleMine}
               breaks
@@ -281,7 +285,8 @@ export const AssistantBubble = memo(function AssistantBubble({
   const { colors, radius, spacing, scheme } = theme;
   const words = text.trim() !== "";
   const quoteItems = useMemo(() => messageQuotesOf({ reply, quotes }), [reply, quotes]);
-  const rich = useMemo(() => parseBlocks(text).some((block) => block.kind !== "para"), [text]);
+  const parsedBlocks = useMemo(() => (words ? parseBlocks(text, { split: true }) : EMPTY_BLOCKS), [words, text]);
+  const rich = useMemo(() => parsedBlocks.some((block) => block.kind !== "para"), [parsedBlocks]);
   const hasTrace = messageId !== undefined && trace !== null && trace !== undefined && trace.steps > 0;
   const badgeColor = rollup ? rollupToneColor(rollup.trigger, colors) : colors.accent;
   const attachmentOnly = !words && quoteItems.length === 0 && files && files.length > 0;
@@ -351,6 +356,7 @@ export const AssistantBubble = memo(function AssistantBubble({
         >
           <Markdown
             text={text}
+            blocks={parsedBlocks}
             variant="chat"
             split
             taskRefs

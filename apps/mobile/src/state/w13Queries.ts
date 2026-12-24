@@ -14,6 +14,7 @@ import type {
 import { inBackground } from "@/log";
 import { api, chatStore } from "@/services";
 import { useSession } from "./hooks";
+import { METADATA_GC_TIME_MS, METADATA_STALE_TIME_MS } from "./metadataCache";
 import { queryKeys } from "./query";
 
 function foldMutationEvents(room: number, events: readonly ChatMsg[] | undefined) {
@@ -28,6 +29,8 @@ export function useGroupInfo(room: number | null | undefined, enabled = true) {
     queryKey: queryKeys.groupInfo(room ?? -1),
     enabled: ready && enabled && room != null && room > 0,
     queryFn: ({ signal }) => api.scopes.groupInfo(room!, signal),
+    staleTime: METADATA_STALE_TIME_MS,
+    gcTime: METADATA_GC_TIME_MS,
   });
 }
 
@@ -124,6 +127,8 @@ export function useAgentInfo(id: string | null | undefined, enabled = true) {
     queryKey: queryKeys.agentInfo(id ?? ""),
     enabled: ready && enabled && Boolean(id),
     queryFn: ({ signal }) => api.agents.info(id!, signal),
+    staleTime: METADATA_STALE_TIME_MS,
+    gcTime: METADATA_GC_TIME_MS,
   });
 }
 

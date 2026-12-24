@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { InboundMemoryConfig, OpenSecondApi, PrivacyIntake, TeammateImport } from "@/api";
 import { api } from "@/services";
+import { METADATA_GC_TIME_MS } from "./metadataCache";
 import { queryKeys } from "./query";
 
 /** The keys of what the Spaces switcher, the Apps screen and the privacy switches read. */
@@ -21,6 +22,7 @@ export const spaceQueries = {
     queryKey: spaceKeys.spaces,
     queryFn: ({ signal }: { signal?: AbortSignal }) => endpoints.list(signal),
     staleTime: 60_000,
+    gcTime: METADATA_GC_TIME_MS,
   }),
   connections: (endpoints: Spaces, space: number | null) => ({
     queryKey: spaceKeys.connections(space),

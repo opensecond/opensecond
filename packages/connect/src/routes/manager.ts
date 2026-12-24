@@ -207,10 +207,18 @@ export class RouteManager {
       relays = this.eligibleRelayRoutes(true);
     }
 
+    const defaultHeadStartMs = this.known.hasRecentlyHealthyDirect(
+      directs.map((r) => r.url),
+      this.now(),
+    )
+      ? RACE_TIMINGS.DIRECT_RECENT_HEALTHY_HEAD_START_MS
+      : RACE_TIMINGS.DIRECT_HEAD_START_MS;
+    const failedDirects = new Set<string>();
+
     const winner = await raceRoutes<SealedSessionClient>({
       directRoutes: directs,
       relayRoutes: relays,
-      directHeadStartMs: this.options.directHeadStartMs ?? RACE_TIMINGS.DIRECT_HEAD_START_MS,
+      directHeadStartMs: this.options.directHeadStartMs ?? defaultHeadStartMs,
       probeDirect: async (route, signal) => {
         const outcome = await probeDirectRoute(route, {
           fetchFn: this.options.probeFetch,
@@ -221,8 +229,9 @@ export class RouteManager {
           signal,
         });
         if (outcome.ok) {
-          this.known.markSucceeded(route.url);
+          this.known.markSucceeded(route.url, this.now());
         } else if (!signal.aborted) {
+          failedDirects.add(route.url);
           this.known.markFailed(route.url, this.now());
         }
         return outcome;
@@ -230,9 +239,9 @@ export class RouteManager {
       connectRelay: async (route, signal) => {
         if (signal.aborted) throw new Error("Aborted");
         const client = this.getOrCreateRelayClient(route.url);
-        await client.connect();
+        await client.connect({ waitForAccept: false });
         if (signal.aborted) throw new Error("Aborted");
-        this.known.markSucceeded(route.url);
+        this.known.markSucceeded(route.url, this.now());
         return client;
       },
     });
@@ -248,6 +257,13 @@ export class RouteManager {
       return next;
     }
     if (winner.type === "relay") {
+      // Aborted direct probes lose the race without returning early; hold them down so blackholed LAN IPs don't repeat.
+      const failedAt = this.now();
+      for (const direct of directs) {
+        if (!failedDirects.has(direct.url)) {
+          this.known.markFailed(direct.url, failedAt);
+        }
+      }
       const next: ActiveRoute = { type: "relay", route: winner.route, session: winner.connection };
       this.setActive(next);
       return next;
@@ -299,7 +315,7 @@ export class RouteManager {
         connectRelay: () => Promise.reject(new Error("unused")),
       });
       if (winner.type === "direct") {
-        this.known.markSucceeded(winner.route.url);
+        this.known.markSucceeded(winner.route.url, this.now());
         this.setActive({ type: "direct", route: winner.route });
         return true;
       }
@@ -309,6 +325,13 @@ export class RouteManager {
     });
 
     return this.inFlightMoveBack;
+  }
+
+  /** Probes the active relay session's liveness via a fast sealed ping/pong; returns true when direct or healthy. */
+  async probeLiveness(timeoutMs?: number): Promise<boolean> {
+    if (this.disposed) return false;
+    if (this.active?.type !== "relay") return true;
+    return this.active.session.probeLiveness(timeoutMs);
   }
 
   /** Called on OS network / Wi-Fi transitions to clear hold-downs and immediately test direct LAN switchback. */

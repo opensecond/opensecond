@@ -15,7 +15,7 @@ import { Alert, Linking, Pressable, StyleSheet, View, type LayoutChangeEvent, ty
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import { type ChatFile, type ChatMsg, type ChatQuote, type DelegationGroupBlock, type Live, type TaskArtifact } from "@/api";
+import { type ChatFile, type ChatMsg, type DelegationGroupBlock, type Live, type TaskArtifact } from "@/api";
 import { agentsByRoom, agentWaitingOnYou, visible } from "@/features/approvals/model";
 import { handoffLine } from "@/features/browser/browser";
 import { useBrowserDevice } from "@/features/browser/browserDevice";
@@ -31,19 +31,22 @@ import { inBackground } from "@/log";
 import { useOpenLink } from "@/navigation/links";
 import { resolveChatBack } from "@/navigation/openChat";
 import type { ChatTeammateContext, RootScreenProps } from "@/navigation/types";
-import { api, chatStore, liteStore, liveStore, prefsStore, talkStore } from "@/services";
+import { api, chatStore, draftStore, liteStore, liveStore, prefsStore, talkStore } from "@/services";
 import { offlineReason } from "@/state/connection";
+import { selectDraftQuotes, selectDraftText } from "@/state/drafts";
 import {
   useActiveAgentIds,
   useLiveTurns,
   useChat,
   useConnection,
+  useDraftStore,
   useFallback,
   useLite,
   useLive,
   usePrefs,
   useRoomNotificationsStore,
   useRoomSync,
+  useServerKey,
   useSession,
   useTalk,
 } from "@/state/hooks";
@@ -110,7 +113,6 @@ import { ContextDetailSheet } from "./ContextDetailSheet";
 import { chatFiles, discussion, pinnedChips } from "./threadsContext";
 import { clampContextPercent, hasDisplayableContext } from "./contextFormat";
 import { computeChatBottomInset } from "./composerSurface";
-import { setDraft } from "./composerText";
 import { LivePlanDock } from "./LivePlanDock";
 import { MessageList } from "./MessageList";
 import { NeedsYouInline } from "./NeedsYouInline";
@@ -120,7 +122,6 @@ import { PinnedMessagesBar } from "./PinnedMessagesBar";
 import { PinnedMessagesSheet } from "./PinnedMessagesSheet";
 import { QueuedTray } from "./QueuedTray";
 import { QuoteSelectionSheet } from "./QuoteSelectionSheet";
-import { appendChatQuote, removeChatQuote } from "./quoteSelection";
 import { quoteExcerptOf, quoteOf } from "./rows";
 import { listedThreads, threadsTone, type RoomThread } from "./roomThreads";
 import { opensecondStatus } from "./status";
@@ -131,8 +132,6 @@ import { buildThreadPillSummary } from "./threadSecondScreen";
 import { ThreadsView } from "./ThreadsView";
 import { useSeen } from "./useSeen";
 import { WarmChat } from "./warmChat";
-
-const EMPTY_QUOTES: readonly ChatQuote[] = [];
 
 /** Main or a project's room: its conversation, OpenSecond's step while it works, and the message box. */
 export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
@@ -259,9 +258,15 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       : "Reply to this thread…"
     : composerPrompt(agent ? visible(agent.name) : undefined, current?.project ? current.name : undefined, emberCalled(data));
   const target = here ? data?.roomTarget : null;
-  const picker = usePicker(room);
-  const providers = useProviders();
-  const pools = usePools();
+  // The room's runtime (target, model, account/usage), its context & node details, each opened from the room menu.
+  const [runtimeOpen, setRuntimeOpen] = useState(false);
+  const [pickingTarget, setPickingTarget] = useState(false);
+  const [contextSheetOpen, setContextSheetOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const loadRuntimeMeta = settingsOpen || runtimeOpen || pickingTarget;
+  const picker = usePicker(room, loadRuntimeMeta);
+  const providers = useProviders(loadRuntimeMeta);
+  const pools = usePools(loadRuntimeMeta);
   const activeRuntime = useMemo(
     () => resolveActiveRuntime(picker.data, providers.data, pools.data, target),
     [picker.data, providers.data, pools.data, target],
@@ -278,11 +283,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     () => opensecondStatus(data, working, offline !== null, activeRuntime, undefined, { active: emberLiteActive }),
     [data, working, offline, activeRuntime, emberLiteActive],
   );
-  // The room's runtime (target, model, account/usage), its context & node details, each opened from the room menu.
-  const [runtimeOpen, setRuntimeOpen] = useState(false);
-  const [pickingTarget, setPickingTarget] = useState(false);
-  const [contextSheetOpen, setContextSheetOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const openSettings = useCallback(() => setSettingsOpen(true), []);
   const [threadsOpen, setThreadsOpen] = useState(false);
   const openThreads = useCallback(() => setThreadsOpen(true), []);
@@ -629,20 +629,25 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     ],
   );
 
-  // A draft per room: what's half typed in one room stays there when you switch, and isn't sent to the next.
-  const [drafts, setDrafts] = useState<Record<number, string>>({});
-  const text = drafts[room] ?? "";
-  const setText = useCallback<Dispatch<SetStateAction<string>>>((change) => setDrafts((all) => setDraft(all, room, change)), [room]);
+  // Persisted draft text and quotes per server + room so switching agents or restarting never drops half-typed text.
+  const activeServerKey = useServerKey();
+  const text = useDraftStore(useMemo(() => selectDraftText(activeServerKey, room), [activeServerKey, room]));
+  const setText = useCallback<Dispatch<SetStateAction<string>>>(
+    (change) => draftStore.getState().setDraftText(activeServerKey, room, change),
+    [activeServerKey, room],
+  );
   // A draft handed over (Talk on a task) fills the box once, then leaves the route so the next Talk fills it again.
   const draft = route.params?.draft;
-  const [taken, setTaken] = useState<string | undefined>(undefined);
-  if (draft !== taken) {
-    setTaken(draft);
-    if (draft !== undefined) setText(draft);
-  }
+  const takenDraftRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (draft !== undefined) navigation.setParams({ draft: undefined });
-  }, [draft, navigation]);
+    if (draft !== undefined && draft !== takenDraftRef.current) {
+      takenDraftRef.current = draft;
+      setText(draft);
+      navigation.setParams({ draft: undefined });
+    } else if (draft === undefined) {
+      takenDraftRef.current = undefined;
+    }
+  }, [draft, navigation, setText]);
   // A teammate adjustment/creation context chip carried from Teammates into the Chief of Staff's chat (W11.3).
   const [teammateContexts, setTeammateContexts] = useState<Record<number, ChatTeammateContext | undefined>>({});
   const activeTeammateContext = teammateContexts[room] ?? null;
@@ -665,32 +670,12 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       return next;
     });
   }, [room]);
-  // Quotes belong to the room you picked them in: another room starts with none.
-  const [quotedByRoom, setQuotedByRoom] = useState<Record<number, ChatQuote[]>>({});
-  const activeQuotes = quotedByRoom[room] ?? EMPTY_QUOTES;
+  const activeQuotes = useDraftStore(useMemo(() => selectDraftQuotes(activeServerKey, room), [activeServerKey, room]));
   const removeQuote = useCallback(
-    (index: number) =>
-      setQuotedByRoom((all) => {
-        const nextList = removeChatQuote(all[room] ?? [], index);
-        if (nextList.length === 0) {
-          const next = { ...all };
-          delete next[room];
-          return next;
-        }
-        return { ...all, [room]: nextList };
-      }),
-    [room],
+    (index: number) => draftStore.getState().removeDraftQuote(activeServerKey, room, index),
+    [activeServerKey, room],
   );
-  const clearQuotes = useCallback(
-    () =>
-      setQuotedByRoom((all) => {
-        if (!(room in all)) return all;
-        const next = { ...all };
-        delete next[room];
-        return next;
-      }),
-    [room],
-  );
+  const clearQuotes = useCallback(() => draftStore.getState().setDraftQuotes(activeServerKey, room, []), [activeServerKey, room]);
   const openLink = useOpenLink();
   const browserInput = useBrowserInput();
   const client = useQueryClient();
@@ -703,7 +688,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     (words: string, files: ChatFile[]) => {
       if (emberLiteActive) {
         inBackground(liteStore.getState().send(words), "ChatScreen: send lite");
-        clearQuotes();
+        draftStore.getState().clearDraft(activeServerKey, room);
         return;
       }
       inBackground(
@@ -712,9 +697,9 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
           .send(room, { text: words, files, reply: activeQuotes[0] ?? null, quotes: activeQuotes, isThread: thread !== null }),
         "ChatScreen: send",
       );
-      clearQuotes();
+      draftStore.getState().clearDraft(activeServerKey, room);
     },
-    [emberLiteActive, room, activeQuotes, clearQuotes, thread],
+    [activeServerKey, emberLiteActive, room, activeQuotes, thread],
   );
   const explain = useCallback(
     (m: ChatMsg) => {
@@ -783,11 +768,10 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   }, []);
   const handleReply = useCallback(
     (m: ChatMsg) => {
-      const next = quoteOf(m);
-      setQuotedByRoom((all) => ({ ...all, [room]: appendChatQuote(all[room] ?? [], next) }));
+      draftStore.getState().addDraftQuote(activeServerKey, room, quoteOf(m));
       requestAnimationFrame(() => composerInputRef.current?.focus());
     },
-    [room],
+    [activeServerKey, room],
   );
   const onDockLayout = useCallback((e: LayoutChangeEvent) => {
     const next = Math.ceil(e.nativeEvent.layout.height);
@@ -847,6 +831,30 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       )
     ) : undefined;
 
+  const listInsets = useMemo(() => ({ top: topInset, bottom: bottomInset }), [topInset, bottomInset]);
+  const handleLoadEarlier = useCallback(() => chatStore.getState().loadEarlier(room), [room]);
+  const handleRetrySend = useCallback(() => inBackground(talkStore.getState().retry(room), "ChatScreen: retry"), [room]);
+  const handlePin = useCallback((m: ChatMsg) => pin.mutate(m), [pin]);
+  const handleUnpin = useCallback((m: ChatMsg) => unpin.mutate(m.id), [unpin]);
+  const handleQuickReply = useCallback((words: string) => send(words, []), [send]);
+  const handleDismissOutcome = useCallback(() => liveStore.getState().clearOutcome(room), [room]);
+  const handleRetryOutcome = useCallback(() => {
+    const lastUser = [...(chat ?? [])].reverse().find((m) => m.mine && !m.event && m.text.trim());
+    liveStore.getState().clearOutcome(room);
+    if (lastUser) send(lastUser.text, []);
+  }, [chat, room, send]);
+  const handleCancelDelegation = useCallback(
+    (parentThreadId: number) => {
+      cancelDelegation.mutate(
+        { threadId: parentThreadId, request: { mode: "cascade" } },
+        {
+          onError: (err) => Alert.alert("Couldn't cancel delegation", err instanceof Error ? err.message : "Try again."),
+        },
+      );
+    },
+    [cancelDelegation],
+  );
+
   const onBack = useCallback(() => {
     const navState = typeof navigation.getState === "function" ? navigation.getState() : undefined;
     const previousRoute = navState && navState.index > 0 ? navState.routes[navState.index - 1] : undefined;
@@ -903,24 +911,24 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             lanes={laneTurns}
             laneAgent={laneAgent}
             hasEarlier={here && data?.earlier === true && !complete}
-            onLoadEarlier={() => chatStore.getState().loadEarlier(room)}
+            onLoadEarlier={handleLoadEarlier}
             onReply={handleReply}
             onQuoteText={setQuoteMsg}
-            onRetry={() => inBackground(talkStore.getState().retry(room), "ChatScreen: retry")}
+            onRetry={handleRetrySend}
             onLink={openLink}
             onExplain={explain}
             onBranch={setBranchMsg}
             onOpenThread={pushThreadRoom}
             pinnedIds={pinnedIds}
-            onPin={(m) => pin.mutate(m)}
-            onUnpin={(m) => unpin.mutate(m.id)}
+            onPin={handlePin}
+            onUnpin={handleUnpin}
             jumpTarget={jumpTarget}
             revealNewestSeq={revealNewestSeq}
             onStarter={setText}
-            onQuickReply={(words) => send(words, [])}
+            onQuickReply={handleQuickReply}
             taskStatus={taskStatus}
             keyboardOffset={keyboardLift}
-            insets={{ top: topInset, bottom: bottomInset }}
+            insets={listInsets}
             waiting={waiting}
             mentionHandles={mentionHandles}
             mentions={mentionProfiles}
@@ -930,20 +938,9 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             isDirectDm={isDirectDm}
             liveDelegations={liveDelegations}
             lastOutcome={lastOutcome}
-            onDismissOutcome={() => liveStore.getState().clearOutcome(room)}
-            onRetryOutcome={() => {
-              const lastUser = [...(chat ?? [])].reverse().find((m) => m.mine && !m.event && m.text.trim());
-              liveStore.getState().clearOutcome(room);
-              if (lastUser) send(lastUser.text, []);
-            }}
-            onCancelDelegation={(parentThreadId) => {
-              cancelDelegation.mutate(
-                { threadId: parentThreadId, request: { mode: "cascade" } },
-                {
-                  onError: (err) => Alert.alert("Couldn't cancel delegation", err instanceof Error ? err.message : "Try again."),
-                },
-              );
-            }}
+            onDismissOutcome={handleDismissOutcome}
+            onRetryOutcome={handleRetryOutcome}
+            onCancelDelegation={handleCancelDelegation}
           />
         )}
         {/* The floating top bar and its veil over the list (it stacks at 30); the bars pinned under it (a computer
@@ -1243,7 +1240,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
           onQuote={(msg, excerpt) => {
             const next = quoteExcerptOf(msg, excerpt);
             if (next) {
-              setQuotedByRoom((all) => ({ ...all, [room]: appendChatQuote(all[room] ?? [], next) }));
+              draftStore.getState().addDraftQuote(activeServerKey, room, next);
               setQuoteMsg(null);
               requestAnimationFrame(() => composerInputRef.current?.focus());
             }
