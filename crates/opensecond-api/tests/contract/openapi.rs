@@ -31,7 +31,7 @@ use opensecond_api::facts::FactsPage;
 use opensecond_api::health::{Health, LoopReport};
 use opensecond_api::live::{
     LiveDeliveryMode, LiveEvent, LivePlanEvent, LiveSubagentEvent, LiveTypingEvent, LiveTypingPlan,
-    LiveTypingState,
+    LiveTypingState, ThinkingStep, ThinkingStepState,
 };
 use opensecond_api::live_screen::{
     CloseScreenSessionResponse, CreateScreenSessionRequest, CreateScreenSessionResponse,
@@ -126,6 +126,8 @@ fn add_typing_urgency_phase_schemas(components: ComponentsBuilder) -> Components
     let components = with::<LiveDeliveryMode>(components);
     let components = with::<LiveTypingState>(components);
     let components = with::<LiveTypingPlan>(components);
+    let components = with::<ThinkingStepState>(components);
+    let components = with::<ThinkingStep>(components);
     let components = with::<LiveTypingEvent>(components);
     let components = with::<UrgencyTier>(components);
     let components = with::<NeedsYouDigestItem>(components);
@@ -1120,12 +1122,21 @@ fn typing_urgency_and_thread_phase_schemas_use_camel_case() {
         "hint",
         "startedAt",
         "plan",
+        "thinkingSteps",
     ] {
         assert!(
             properties(&document, "LiveTypingEvent").contains_key(key),
             "LiveTypingEvent missing {key}"
         );
     }
+    for key in ["id", "label", "state"] {
+        assert!(
+            properties(&document, "ThinkingStep").contains_key(key),
+            "ThinkingStep missing {key}"
+        );
+    }
+    assert!(properties(&document, "Live").contains_key("thinkingSteps"));
+    assert!(properties(&document, "LivePlanEvent").contains_key("thinkingSteps"));
     for key in ["title", "generatedAt", "items"] {
         assert!(
             properties(&document, "NeedsYouDigestBlock").contains_key(key),

@@ -24,6 +24,19 @@ pub const STEP_DEBOUNCE_WINDOW_MS: u64 = 500;
 /// Maximum visible characters retained in a sanitized typing hint.
 pub const MAX_TYPING_HINT_CHARS: usize = 80;
 
+/// Maximum visible characters retained in a single plain thinking step label.
+pub const MAX_THINKING_STEP_CHARS: usize = 120;
+
+/// Maximum plain thinking steps emitted in a single frame.
+pub const MAX_THINKING_STEPS: usize = 16;
+
+/// File extensions treated as raw code/data filenames and rejected from calm thinking UI.
+const RAW_FILE_EXTENSIONS: &[&str] = &[
+    ".json", ".jsonl", ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".sh", ".toml",
+    ".yaml", ".yml", ".sql", ".db", ".sqlite", ".env", ".lock", ".log", ".tmp", ".cfg", ".ini",
+    ".md",
+];
+
 /// Reply delivery mode selected for `GET /api/live`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DeliveryMode {
@@ -120,6 +133,40 @@ impl TypingState {
     }
 }
 
+/// State of a plain human-readable thinking step derived from explicit plan steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ThinkingStepPhase {
+    /// Completed plan step.
+    Done,
+    /// Active plan step in progress.
+    Doing,
+    /// Pending plan step not yet started.
+    Todo,
+}
+
+impl ThinkingStepPhase {
+    /// Canonical lowercase wire word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Doing => "doing",
+            Self::Todo => "todo",
+        }
+    }
+}
+
+/// Pure plain human-readable step line carried on typing and live plan payloads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThinkingStepFrame {
+    /// Stable identifier within the thinking feed.
+    pub id: String,
+    /// Sanitized plain label (never raw tool names, filenames, or JSON).
+    pub label: String,
+    /// Current step state (`done`, `doing`, `todo`).
+    pub state: ThinkingStepPhase,
+}
+
 /// Compact checklist progress carried on a typing event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TypingPlanProgress {
@@ -148,6 +195,8 @@ pub struct TypingFrame {
     pub started_at: String,
     /// Optional checklist progress.
     pub plan: Option<TypingPlanProgress>,
+    /// Plain human-readable step lines derived strictly from explicit plan steps.
+    pub thinking_steps: Vec<ThinkingStepFrame>,
 }
 
 /// Verb prefixes that indicate tool/external work rather than pure reasoning.
@@ -254,12 +303,186 @@ pub fn sanitize_typing_hint(raw: Option<&str>) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    let mut out: String = trimmed.chars().take(MAX_TYPING_HINT_CHARS).collect();
-    if trimmed.chars().count() > MAX_TYPING_HINT_CHARS {
+    let scrubbed = collapse_filename_hint(trimmed);
+    let mut out: String = scrubbed.chars().take(MAX_TYPING_HINT_CHARS).collect();
+    if scrubbed.chars().count() > MAX_TYPING_HINT_CHARS {
         let len = out.trim_end().len();
         out.truncate(len);
     }
     (!out.is_empty()).then_some(out)
+}
+
+/// Sanitizes a single plan step title into a calm, plain human-readable thinking label.
+/// Returns `None` for raw JSON, tool names, command prefixes, filesystem paths, or filenames.
+#[must_use]
+pub fn sanitize_thinking_step_label(raw: &str) -> Option<String> {
+    let collapsed = raw
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let masked = mask_secrets(&collapsed, &[], None);
+    let trimmed = masked
+        .trim()
+        .trim_end_matches('…')
+        .trim_end_matches("...")
+        .trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if trimmed.starts_with('{')
+        || trimmed.starts_with('[')
+        || trimmed.contains("\": ")
+        || trimmed.contains("\":\"")
+        || lower.starts_with("running:")
+        || lower.starts_with("command:")
+    {
+        return None;
+    }
+    // Single snake_case token (e.g. `fact_set`, `read_file`) is a tool name, not human prose.
+    if !trimmed.contains(char::is_whitespace) && trimmed.contains('_') {
+        return None;
+    }
+    if trimmed.split_whitespace().any(is_leaky_step_token) {
+        return None;
+    }
+    let mut out: String = trimmed.chars().take(MAX_THINKING_STEP_CHARS).collect();
+    if trimmed.chars().count() > MAX_THINKING_STEP_CHARS {
+        let len = out.trim_end().len();
+        out.truncate(len);
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Converts persisted task/thread plan steps strictly into calm [`ThinkingStepFrame`] entries.
+#[must_use]
+pub fn thinking_steps_from_task_plan(steps: &[crate::task::plan::Step]) -> Vec<ThinkingStepFrame> {
+    let mut out = Vec::new();
+    for step in steps {
+        let state = match step.state {
+            crate::task::plan::StepState::Skipped => continue,
+            crate::task::plan::StepState::Done => ThinkingStepPhase::Done,
+            crate::task::plan::StepState::Doing => ThinkingStepPhase::Doing,
+            crate::task::plan::StepState::Todo | crate::task::plan::StepState::Blocked => {
+                ThinkingStepPhase::Todo
+            }
+        };
+        let Some(label) = sanitize_thinking_step_label(&step.title) else {
+            continue;
+        };
+        out.push(ThinkingStepFrame {
+            id: step.id.to_string(),
+            label,
+            state,
+        });
+        if out.len() >= MAX_THINKING_STEPS {
+            break;
+        }
+    }
+    out
+}
+
+/// Converts live plan checklist tuples `(id, title, active_label, status)` strictly into calm
+/// [`ThinkingStepFrame`] entries.
+#[must_use]
+pub fn thinking_steps_from_live_plan(
+    entries: &[(&str, &str, Option<&str>, &str)],
+) -> Vec<ThinkingStepFrame> {
+    let mut out = Vec::new();
+    for &(id, title, active_label, status_raw) in entries {
+        let state = match status_raw.trim().to_ascii_lowercase().as_str() {
+            "done" | "completed" => ThinkingStepPhase::Done,
+            "in_progress" | "doing" | "running" => ThinkingStepPhase::Doing,
+            "pending" | "todo" | "blocked" => ThinkingStepPhase::Todo,
+            _ => continue,
+        };
+        let preferred = if state == ThinkingStepPhase::Doing {
+            active_label.unwrap_or(title)
+        } else {
+            title
+        };
+        let Some(label) = sanitize_thinking_step_label(preferred) else {
+            continue;
+        };
+        out.push(ThinkingStepFrame {
+            id: id.to_owned(),
+            label,
+            state,
+        });
+        if out.len() >= MAX_THINKING_STEPS {
+            break;
+        }
+    }
+    out
+}
+
+fn strip_token_punctuation(token: &str) -> &str {
+    token.trim_matches(|ch: char| {
+        matches!(
+            ch,
+            '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | ':' | '!' | '?'
+        )
+    })
+}
+
+fn has_raw_file_extension(token: &str) -> bool {
+    let lower = token.to_ascii_lowercase();
+    RAW_FILE_EXTENSIONS
+        .iter()
+        .any(|ext| lower.len() > ext.len() && lower.ends_with(ext))
+}
+
+fn is_path_token(token: &str) -> bool {
+    if token.starts_with('/')
+        || token.starts_with("./")
+        || token.starts_with("../")
+        || token.starts_with("~/")
+    {
+        return token.len() > 1;
+    }
+    if token.contains('/') {
+        if token.matches('/').count() >= 2 {
+            return true;
+        }
+        let last = token.rsplit('/').next().unwrap_or_default();
+        return last.contains('.') || last.contains('_');
+    }
+    false
+}
+
+fn is_leaky_step_token(raw: &str) -> bool {
+    let word = strip_token_punctuation(raw);
+    if word.is_empty() {
+        return false;
+    }
+    let lower = word.to_ascii_lowercase();
+    lower.starts_with("mcp__")
+        || lower.starts_with("mcp_")
+        || is_path_token(word)
+        || has_raw_file_extension(word)
+}
+
+fn collapse_filename_hint(text: &str) -> String {
+    let mut parts = text.split_whitespace();
+    let first = parts.next().unwrap_or_default();
+    let has_leaky = text.split_whitespace().any(is_leaky_step_token);
+    if !has_leaky {
+        return text.to_owned();
+    }
+    match first.to_ascii_lowercase().as_str() {
+        "reading" | "read" => "Reading files".to_owned(),
+        "editing" | "edit" | "writing" | "write" => "Editing files".to_owned(),
+        "checking" | "inspecting" | "opening" | "looking" => "Checking files".to_owned(),
+        "searching" | "finding" => "Searching files".to_owned(),
+        "running" => "Running command".to_owned(),
+        _ => "Working".to_owned(),
+    }
 }
 
 fn looks_like_shell_args(text: &str) -> bool {
@@ -291,6 +514,8 @@ pub struct BufferedTurnState {
     pub started_at: String,
     /// Latest checklist progress, if any.
     pub plan: Option<TypingPlanProgress>,
+    /// Plain human-readable step lines derived strictly from explicit plan steps.
+    pub thinking_steps: Vec<ThinkingStepFrame>,
     /// Latest observed sequence id for the turn.
     pub last_seq: u64,
     /// Next monotonic millisecond timestamp at which a heartbeat frame is due.
@@ -317,6 +542,11 @@ impl BufferedTurnState {
                 None
             } else {
                 self.plan
+            },
+            thinking_steps: if state == TypingState::Idle {
+                Vec::new()
+            } else {
+                self.thinking_steps.clone()
             },
         }
     }
@@ -352,6 +582,8 @@ pub struct SeedTurn<'a> {
     pub has_running_tool: bool,
     /// Optional checklist progress `(done, total)`.
     pub plan: Option<TypingPlanProgress>,
+    /// Plain human-readable step lines derived strictly from explicit plan steps.
+    pub thinking_steps: Vec<ThinkingStepFrame>,
 }
 
 impl BufferedRelayTracker {
@@ -419,6 +651,7 @@ impl BufferedRelayTracker {
                 hint,
                 started_at,
                 plan: seed.plan,
+                thinking_steps: seed.thinking_steps.clone(),
                 last_seq: seed.seq,
                 next_heartbeat_ms: now_ms.saturating_add(TYPING_HEARTBEAT_INTERVAL_MS),
                 pending_step_due_ms: None,
@@ -449,6 +682,7 @@ impl BufferedRelayTracker {
             hint: None,
             started_at: started_at.to_owned(),
             plan: None,
+            thinking_steps: Vec::new(),
             last_seq: seq,
             next_heartbeat_ms: now_ms.saturating_add(TYPING_HEARTBEAT_INTERVAL_MS),
             pending_step_due_ms: None,
@@ -551,7 +785,9 @@ impl BufferedRelayTracker {
         }
     }
 
-    /// Records checklist progress on an active turn without interrupting its current phase.
+    /// Records checklist progress and plain thinking steps on an active turn without
+    /// interrupting its current phase. Emits a [`TypingFrame`] immediately when the turn is new
+    /// or its sanitized `thinking_steps` changed.
     #[expect(
         clippy::too_many_arguments,
         reason = "pure event input matching plan event wire attributes and monotonic clock"
@@ -563,12 +799,21 @@ impl BufferedRelayTracker {
         agent_id: Option<&str>,
         agent_name: Option<&str>,
         plan: Option<TypingPlanProgress>,
+        thinking_steps: Vec<ThinkingStepFrame>,
         fallback_started_at: &str,
         now_ms: u64,
-    ) {
-        let (entry, _) =
+    ) -> Option<TypingFrame> {
+        let (entry, is_new) =
             self.ensure_turn(turn, seq, agent_id, agent_name, fallback_started_at, now_ms);
         entry.plan = plan;
+        let changed = is_new || entry.thinking_steps != thinking_steps;
+        if changed {
+            entry.thinking_steps = thinking_steps;
+            entry.next_heartbeat_ms = now_ms.saturating_add(TYPING_HEARTBEAT_INTERVAL_MS);
+            Some(entry.to_frame(turn, seq, entry.state))
+        } else {
+            None
+        }
     }
 
     /// Records a subagent telemetry update; promotes turns to [`TypingState::Tooling`] when any
@@ -783,6 +1028,7 @@ mod tests {
                 has_text: false,
                 has_running_tool: false,
                 plan: None,
+                thinking_steps: Vec::new(),
             }],
             "2026-12-23T12:00:00Z",
             100,
@@ -826,15 +1072,20 @@ mod tests {
         assert_eq!(tracker.take_due_steps(699), Vec::<u64>::new());
         assert_eq!(tracker.take_due_steps(700), vec![1]);
 
-        // Plan attaches progress for subsequent typing frames.
-        tracker.on_plan(
-            1,
-            4,
-            None,
-            None,
-            Some(TypingPlanProgress { done: 2, total: 4 }),
-            "2026-12-23T12:00:00Z",
-            800,
+        // Plan attaches progress for subsequent typing frames; unchanged empty thinking_steps stays quiet.
+        assert!(
+            tracker
+                .on_plan(
+                    1,
+                    4,
+                    None,
+                    None,
+                    Some(TypingPlanProgress { done: 2, total: 4 }),
+                    Vec::new(),
+                    "2026-12-23T12:00:00Z",
+                    800,
+                )
+                .is_none()
         );
 
         // First delta transitions Tooling -> Composing immediately.
@@ -964,6 +1215,7 @@ mod tests {
                 has_text: false,
                 has_running_tool: false,
                 plan: None,
+                thinking_steps: Vec::new(),
             }],
             "2026-12-23T12:00:05Z",
             0,
@@ -981,10 +1233,136 @@ mod tests {
                 has_text: false,
                 has_running_tool: true,
                 plan: None,
+                thinking_steps: Vec::new(),
             }],
             "2026-12-23T12:05:00Z",
             1_000,
         );
         assert_eq!(refreshed[0].started_at, "2026-12-23T12:00:05Z");
+    }
+
+    #[test]
+    fn sanitizes_thinking_steps_and_blocks_raw_tools_filenames_and_json() {
+        use crate::task::plan::{Step, StepState};
+
+        let at = "2026-12-24T12:00:00Z".parse().unwrap();
+        let mk = |id: u32, title: &str, state: StepState| Step {
+            id,
+            parent: None,
+            title: title.to_owned(),
+            state,
+            note: None,
+            link: None,
+            started: None,
+            finished: None,
+            created: at,
+            updated: at,
+            blocked_reason: None,
+            pre_block: None,
+        };
+        let steps = vec![
+            mk(1, "Reviewed Q2 launch brief", StepState::Done),
+            mk(2, "Reading fact_set.json", StepState::Doing),
+            mk(3, "mcp__opensecond__facts", StepState::Doing),
+            mk(4, r#"{"path":"secret"}"#, StepState::Todo),
+            mk(5, "Comparing venue hold windows", StepState::Doing),
+            mk(6, "Confirm guest access", StepState::Blocked),
+            mk(7, "Skipped old draft", StepState::Skipped),
+            mk(8, "fact_set", StepState::Todo),
+        ];
+        let frames = thinking_steps_from_task_plan(&steps);
+        assert_eq!(
+            frames,
+            vec![
+                ThinkingStepFrame {
+                    id: "1".to_owned(),
+                    label: "Reviewed Q2 launch brief".to_owned(),
+                    state: ThinkingStepPhase::Done,
+                },
+                ThinkingStepFrame {
+                    id: "5".to_owned(),
+                    label: "Comparing venue hold windows".to_owned(),
+                    state: ThinkingStepPhase::Doing,
+                },
+                ThinkingStepFrame {
+                    id: "6".to_owned(),
+                    label: "Confirm guest access".to_owned(),
+                    state: ThinkingStepPhase::Todo,
+                },
+            ]
+        );
+
+        let live_frames = thinking_steps_from_live_plan(&[
+            ("a", "Check budget", None, "completed"),
+            (
+                "b",
+                "Compare options",
+                Some("Comparing venue hold windows"),
+                "in_progress",
+            ),
+            ("c", "Read /tmp/fact_set.json", None, "in_progress"),
+            ("d", "Send summary", None, "pending"),
+            ("e", "Skipped item", None, "skipped"),
+        ]);
+        assert_eq!(
+            live_frames,
+            vec![
+                ThinkingStepFrame {
+                    id: "a".to_owned(),
+                    label: "Check budget".to_owned(),
+                    state: ThinkingStepPhase::Done,
+                },
+                ThinkingStepFrame {
+                    id: "b".to_owned(),
+                    label: "Comparing venue hold windows".to_owned(),
+                    state: ThinkingStepPhase::Doing,
+                },
+                ThinkingStepFrame {
+                    id: "d".to_owned(),
+                    label: "Send summary".to_owned(),
+                    state: ThinkingStepPhase::Todo,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn tracker_emits_plan_thinking_steps_and_scrubs_filename_hints() {
+        // `on_step` with a raw filename never populates thinking_steps or leaks the filename in hint.
+        let mut tracker = BufferedRelayTracker::new("main", "Maya");
+        let frame = tracker
+            .on_step(
+                1,
+                1,
+                None,
+                None,
+                Some("Reading fact_set.json"),
+                true,
+                "2026-12-24T12:00:00Z",
+                100,
+            )
+            .expect("step transitions to tooling");
+        assert_eq!(frame.thinking_steps, Vec::new());
+        assert_eq!(frame.hint.as_deref(), Some("Reading files"));
+
+        // `on_plan` immediately emits sanitized thinking_steps.
+        let plan_frame = tracker
+            .on_plan(
+                1,
+                2,
+                None,
+                None,
+                Some(TypingPlanProgress { done: 1, total: 2 }),
+                vec![ThinkingStepFrame {
+                    id: "1".to_owned(),
+                    label: "Reviewed launch brief".to_owned(),
+                    state: ThinkingStepPhase::Done,
+                }],
+                "2026-12-24T12:00:00Z",
+                200,
+            )
+            .expect("plan change emits immediate typing frame");
+        assert_eq!(plan_frame.thinking_steps.len(), 1);
+        assert_eq!(plan_frame.thinking_steps[0].label, "Reviewed launch brief");
     }
 }

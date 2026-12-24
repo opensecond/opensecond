@@ -137,4 +137,23 @@ describe("WorkspaceHeader calm channel layout", () => {
     expect(screen.queryByRole("button", { name: "Maximize window" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close window" })).not.toBeInTheDocument();
   });
+
+  it("keeps a 1:1 DM header clean without a teammate count or status subtitle", () => {
+    renderHeader({}, (store) => {
+      const s = store.getState().state;
+      if (!s) return;
+      store.setState({
+        activeRoom: 1,
+        state: {
+          ...s,
+          room: 1,
+          busy: true,
+          rooms: (s.rooms ?? []).map((r) => (r.id === 1 ? { ...r, kind: "direct" } : r)),
+        },
+      });
+    });
+
+    expect(screen.getByTestId("workspace-header")).toBeInTheDocument();
+    expect(screen.queryByTestId("workspace-header-subtitle")).not.toBeInTheDocument();
+  });
 });

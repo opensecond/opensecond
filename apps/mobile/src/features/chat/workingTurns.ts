@@ -1,4 +1,4 @@
-import type { LiveActivityGroup, LiveStep, LiveSubagent } from "@/api";
+import type { LiveActivityGroup, LiveStep, LiveSubagent, ThinkingStep } from "@/api";
 import { phaseWord } from "./agentSurfaces";
 import { resolveActivityGroups, visibleTrailSteps } from "./liveSteps";
 
@@ -19,6 +19,8 @@ export interface WorkingTurn {
   steps: readonly LiveStep[];
   groups: readonly LiveActivityGroup[];
   subagents: readonly LiveSubagent[];
+  /** Server-sanitized plain human step lines for the Tap-to-Peek Thinking sheet. */
+  thinkingSteps: readonly ThinkingStep[];
   thinking: string | null;
   thinkingHeading: string | null;
   startedAt: string | null;

@@ -11,6 +11,8 @@ import type {
   LiveSubagent,
   LiveSubagentEvent,
   LiveThink,
+  LiveTypingEvent,
+  ThinkingStep,
 } from "@/api/types.ts";
 
 /** The key a live turn is kept under in its room: its Agent, or `assistant` when the server does not name one. */
@@ -46,6 +48,7 @@ export interface LiveState {
   applyStep: (room: number, step: LiveStepEvent) => void;
   applyPlan: (room: number, plan: LivePlanEvent) => void;
   applySubagent: (room: number, event: LiveSubagentEvent) => void;
+  applyTyping: (room: number, event: LiveTypingEvent) => void;
   handOff: (room: number, turn: number | null | undefined, messageId: number, agentId?: string | null) => boolean;
   endTurn: (room: number, turn: number, agentId?: string | null, reason?: string | null) => void;
 }
@@ -79,6 +82,7 @@ function mergeSnapshotLive(prev: Live | null, raw: Live, heading: string | null)
     thinkingHeading: raw.thinkingHeading ?? prev.thinkingHeading ?? heading,
     startedAt: raw.startedAt ?? prev.startedAt,
     plan: raw.plan && raw.plan.length > 0 ? raw.plan : (prev.plan ?? []),
+    thinkingSteps: raw.thinkingSteps && raw.thinkingSteps.length > 0 ? raw.thinkingSteps : (prev.thinkingSteps ?? []),
     groups: raw.groups && raw.groups.length > 0 ? raw.groups : (prev.groups ?? []),
     subagents: raw.subagents && raw.subagents.length > 0 ? raw.subagents : (prev.subagents ?? []),
   };
@@ -98,6 +102,7 @@ function emptyLive(turn: number): Live {
     thinking: null,
     thinkingHeading: null,
     plan: [],
+    thinkingSteps: [],
     groups: [],
     subagents: [],
     startedAt: new Date().toISOString(),
@@ -135,6 +140,13 @@ function samePlan(a: readonly LivePlanItem[] | undefined, b: readonly LivePlanIt
       item.status === lb[i]?.status &&
       (item.activeLabel ?? null) === (lb[i]?.activeLabel ?? null),
   );
+}
+
+function sameThinkingSteps(a: readonly ThinkingStep[] | undefined, b: readonly ThinkingStep[] | undefined): boolean {
+  const la = a ?? [];
+  const lb = b ?? [];
+  if (la.length !== lb.length) return false;
+  return la.every((step, i) => step.id === lb[i]?.id && step.label === lb[i]?.label && step.state === lb[i]?.state);
 }
 
 function sameGroups(a: readonly LiveActivityGroup[] | undefined, b: readonly LiveActivityGroup[] | undefined): boolean {
@@ -178,6 +190,7 @@ export function sameLive(a: Live | null, b: Live | null): boolean {
     (a.agentName ?? null) === (b.agentName ?? null) &&
     sameSteps(a.steps, b.steps) &&
     samePlan(a.plan, b.plan) &&
+    sameThinkingSteps(a.thinkingSteps, b.thinkingSteps) &&
     sameGroups(a.groups, b.groups) &&
     sameSubagents(a.subagents, b.subagents)
   );
@@ -327,10 +340,12 @@ export function createLiveStore() {
         const lane = laneFor(s, room, plan.agentId);
         if (lane) {
           const base = mergeTurnBase(lane, plan.turn);
-          return withLane(s, room, liveAgentKey(lane), { ...base, turn: plan.turn, plan: plan.items });
+          const thinkingSteps = Array.isArray(plan.thinkingSteps) ? plan.thinkingSteps : (base.thinkingSteps ?? []);
+          return withLane(s, room, liveAgentKey(lane), { ...base, turn: plan.turn, plan: plan.items, thinkingSteps });
         }
         const base = mergeTurnBase(s.byRoom[room], plan.turn);
-        return { byRoom: { ...s.byRoom, [room]: { ...base, turn: plan.turn, plan: plan.items } } };
+        const thinkingSteps = Array.isArray(plan.thinkingSteps) ? plan.thinkingSteps : (base.thinkingSteps ?? []);
+        return { byRoom: { ...s.byRoom, [room]: { ...base, turn: plan.turn, plan: plan.items, thinkingSteps } } };
       }),
 
     applySubagent: (room, event) =>
@@ -342,6 +357,65 @@ export function createLiveStore() {
         }
         const base = mergeTurnBase(s.byRoom[room], event.turn);
         return { byRoom: { ...s.byRoom, [room]: { ...base, turn: event.turn, subagents: event.subagents } } };
+      }),
+
+    applyTyping: (room, typing) =>
+      set((s) => {
+        const typingKey = typing.agentId.trim() || OWN_LIVE_KEY;
+        const own = s.byRoom[room] ?? null;
+        const existingLane = laneFor(s, room, typing.agentId);
+        const matchesOwn =
+          own !== null && ((own.agentId != null && liveAgentKey(own) === typingKey) || (own.agentId == null && own.turn === typing.turn));
+        if (typing.state === "idle") {
+          if (existingLane && (existingLane.turn == null || existingLane.turn === typing.turn)) {
+            return withLane(s, room, liveAgentKey(existingLane), null);
+          }
+          if (matchesOwn && (own.turn == null || own.turn === typing.turn)) {
+            return {
+              byRoom: { ...s.byRoom, [room]: null },
+              thinkingHeading: { ...s.thinkingHeading, [room]: null },
+            };
+          }
+          return s;
+        }
+
+        const hint = typing.hint?.trim() || null;
+        const fallbackDoing = typing.state === "thinking" ? "Thinking" : typing.state === "tooling" ? "Working" : null;
+        const nextDoing = hint ?? fallbackDoing;
+
+        const applyToTurn = (prev: Live | null | undefined): Live => {
+          const base = mergeTurnBase(prev, typing.turn);
+          const thinkingSteps = Array.isArray(typing.thinkingSteps) ? typing.thinkingSteps : (base.thinkingSteps ?? []);
+          return {
+            ...base,
+            turn: typing.turn,
+            agentId: typing.agentId,
+            agentName: typing.agentName,
+            doing: nextDoing,
+            thinkingSteps,
+            startedAt: typing.startedAt || base.startedAt,
+          };
+        };
+
+        if (existingLane || (own !== null && !matchesOwn)) {
+          const prevLane = existingLane ?? null;
+          const nextLane = applyToTurn(prevLane);
+          if (sameLive(prevLane, nextLane)) return s;
+          return {
+            ...withLane(s, room, typingKey, nextLane),
+            ...(s.lastOutcomeByRoom[room] ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : {}),
+          };
+        }
+
+        const nextOwn = applyToTurn(own);
+        if (sameLive(own, nextOwn)) return s;
+        const doingChanged = (own?.doing ?? null) !== (nextOwn.doing ?? null);
+        const seq = s.doingSeq[room] ?? 1;
+        return {
+          byRoom: { ...s.byRoom, [room]: nextOwn },
+          ...(doingChanged ? { doingSeq: { ...s.doingSeq, [room]: seq + 1 } } : {}),
+          ...(s.lastOutcomeByRoom[room] ? { lastOutcomeByRoom: { ...s.lastOutcomeByRoom, [room]: null } } : {}),
+        };
       }),
 
     handOff: (room, turn, messageId, agentId) => {

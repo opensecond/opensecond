@@ -119,6 +119,46 @@ impl TaskService {
             .ok_or_else(|| TaskRefusal::NoTask(id).into())
     }
 
+    /// Plain human-readable [`api::live::ThinkingStep`] lines derived strictly from the
+    /// persisted plan of the task linked to `room`, when plans are enabled.
+    pub async fn thinking_steps_for_room(
+        &self,
+        room: opensecond_core::RoomId,
+    ) -> Vec<api::live::ThinkingStep> {
+        if !self.task_plans {
+            return Vec::new();
+        }
+        let Ok(Some(room_row)) = self.rooms.get(room).await else {
+            return Vec::new();
+        };
+        let Some(task_id) = room_row.task else {
+            return Vec::new();
+        };
+        let Ok(Some(stored)) = self.tasks.plan(task_id).await else {
+            return Vec::new();
+        };
+        opensecond_core::live_delivery::thinking_steps_from_task_plan(&stored.steps)
+            .into_iter()
+            .map(|step| api::live::ThinkingStep {
+                id: step.id,
+                label: step.label,
+                state: api::live::ThinkingStepState::from(step.state.as_str()),
+            })
+            .collect()
+    }
+
+    /// Mirrors a persisted task plan update into the task thread's live room stream when active.
+    async fn sync_live_plan(&self, id: TaskId, saved: &StoredPlan) {
+        let Some(hub) = self.room_live.get() else {
+            return;
+        };
+        let Ok(Some(room)) = self.rooms.of_task(id).await else {
+            return;
+        };
+        let items = stored_plan_to_live_items(&saved.steps);
+        hub.push_plan_if_working(room.id, Some("task_plan".to_owned()), &items);
+    }
+
     /// Replaces the task `id`'s plan with `steps`, as `who` wrote it ([`plan::set`]); its
     /// estimate too when `eta` is given (`Some(None)` clears it). A key or token in a title,
     /// note or link is masked: the plan is shown in the apps.
@@ -142,6 +182,7 @@ impl TaskService {
             .set_plan(id, &steps, eta, who, self.now())
             .await?;
         self.rollup_plan_change(id, prev.as_ref(), &saved).await;
+        self.sync_live_plan(id, &saved).await;
         self.emit_task_live_snapshot(id).await;
         self.emit_plugin_task_event(
             id,
@@ -179,6 +220,7 @@ impl TaskService {
             .edit_plan(id, &edit, eta, who, self.now())
             .await?;
         self.rollup_plan_change(id, prev.as_ref(), &saved).await;
+        self.sync_live_plan(id, &saved).await;
         self.emit_task_live_snapshot(id).await;
         self.emit_plugin_task_event(
             id,
@@ -276,6 +318,26 @@ pub(crate) fn whole(stored: &StoredPlan, running: bool) -> api::task_plan::Plan 
         steps: stored.steps.iter().map(step).collect(),
         summary: summary(stored, running),
     }
+}
+
+/// Maps persisted task plan steps onto live checklist items for an active thread turn.
+fn stored_plan_to_live_items(steps: &[Step]) -> Vec<api::live::LivePlanItem> {
+    steps
+        .iter()
+        .map(|s| api::live::LivePlanItem {
+            id: s.id.to_string(),
+            title: s.title.clone(),
+            status: match s.state {
+                plan::StepState::Done => api::live::LivePlanStatus::Done,
+                plan::StepState::Doing => api::live::LivePlanStatus::InProgress,
+                plan::StepState::Skipped => api::live::LivePlanStatus::Skipped,
+                plan::StepState::Todo | plan::StepState::Blocked => {
+                    api::live::LivePlanStatus::Pending
+                }
+            },
+            active_label: None,
+        })
+        .collect()
 }
 
 /// A step as the contract writes it.

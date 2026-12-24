@@ -16,7 +16,6 @@ import { RoomAsks } from "./agent/RoomAsks.tsx";
 import { Composer, classifyAttachmentKind } from "./Composer.tsx";
 import { BranchTaskDialog } from "./BranchTaskDialog.tsx";
 import { GreetingStrip } from "./GreetingStrip.tsx";
-import { LivePlanDock } from "./LivePlanDock.tsx";
 import { ROOM_ISLAND_CLEARANCE, RoomIsland } from "./RoomIsland.tsx";
 import { useRoomIsland } from "./roomIslandStore.ts";
 import { MessageList } from "./MessageList.tsx";
@@ -58,6 +57,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   const queued = useWorkspace((s) => s.queuedByRoom[roomId] ?? EMPTY_QUEUED);
   const liveTurn = useWorkspace((s) => s.liveTurn);
   const liveLanes = useWorkspace((s) => (s.liveState.following[roomId] ? s.liveState.lanes[roomId] : undefined) ?? EMPTY_LANES);
+  const handedOffId = useWorkspace((s) => s.liveState.handedOffId[roomId] ?? null);
   const lastOutcome = useWorkspace((s) => s.liveState.lastOutcomeByRoom[roomId] ?? null);
   const failedSends = useWorkspace((s) => s.failedSends[roomId] ?? EMPTY_FAILED);
   const hasEarlier = useWorkspace((s) => Boolean(s.roomHasEarlier[roomId]));
@@ -274,6 +274,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                   pinnedIds={pinnedIds}
                   liveTurn={liveTurn}
                   liveTurns={liveTurns}
+                  handedOffId={handedOffId}
                   failedSends={failedSends}
                   hasEarlier={hasEarlier}
                   loadingEarlier={loadingEarlier}
@@ -359,8 +360,6 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                     }
                   }}
                 />
-
-                {liveTurn?.plan && liveTurn.plan.length > 0 && <LivePlanDock items={liveTurn.plan} />}
 
                 <QueuedMessagesTray
                   queued={queued}

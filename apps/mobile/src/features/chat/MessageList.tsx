@@ -12,7 +12,18 @@ import {
 } from "react-native";
 import { KeyboardChatScrollView, KeyboardEvents } from "react-native-keyboard-controller";
 import Animated, { useReducedMotion } from "react-native-reanimated";
-import type { AgentRow, ChatMsg, DelegationGroupBlock, Live, LiveActivityGroup, LiveStep, LiveSubagent, RoomRow, TaskStatus } from "@/api";
+import type {
+  AgentRow,
+  ChatMsg,
+  DelegationGroupBlock,
+  Live,
+  LiveActivityGroup,
+  LiveStep,
+  LiveSubagent,
+  RoomRow,
+  TaskStatus,
+  ThinkingStep,
+} from "@/api";
 import { inBackground } from "@/log";
 import type { TurnOutcome } from "@/state/live";
 import type { Pending } from "@/state/talk";
@@ -47,7 +58,7 @@ import { SwipeReplyRow } from "./SwipeReplyRow";
 import { useWarmChat } from "./warmChat";
 import { Welcome } from "./Welcome";
 import { MAIN_AGENT_ID } from "./liveAgents";
-import { LiveTurns, TurnOutcomeRow } from "./WorkingGroup";
+import { LiveTurns, SETTLE_TOTAL_MS, TurnOutcomeRow } from "./WorkingGroup";
 import { splitLiveTurns, type WorkingTurn } from "./workingTurns";
 
 export type MessageListItem =
@@ -80,6 +91,7 @@ const NO_LANES: readonly Live[] = [];
 const NO_STEPS: readonly LiveStep[] = [];
 const NO_GROUPS: readonly LiveActivityGroup[] = [];
 const NO_SUBAGENTS: readonly LiveSubagent[] = [];
+const NO_THINKING_STEPS: readonly ThinkingStep[] = [];
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface MessageListProps {
@@ -101,6 +113,8 @@ export interface MessageListProps {
   groups?: readonly LiveActivityGroup[];
   /** Live helper subagents telemetry in the active turn. */
   subagents?: readonly LiveSubagent[];
+  /** Server-sanitized plain human step lines for the Tap-to-Peek Thinking sheet. */
+  thinkingSteps?: readonly ThinkingStep[];
   /** Streamed reply text accumulated so far in the live turn. */
   liveText?: string;
   /** Masked live thinking summary tail. */
@@ -186,6 +200,7 @@ export function MessageList(props: MessageListProps) {
     steps,
     groups,
     subagents,
+    thinkingSteps,
     liveText = "",
     thinking = null,
     thinkingHeading = null,
@@ -392,6 +407,7 @@ export function MessageList(props: MessageListProps) {
         steps: steps ?? NO_STEPS,
         groups: groups ?? NO_GROUPS,
         subagents: subagents ?? NO_SUBAGENTS,
+        thinkingSteps: thinkingSteps ?? NO_THINKING_STEPS,
         thinking,
         thinkingHeading,
         startedAt,
@@ -407,6 +423,7 @@ export function MessageList(props: MessageListProps) {
         steps: lane.steps ?? NO_STEPS,
         groups: lane.groups ?? NO_GROUPS,
         subagents: lane.subagents ?? NO_SUBAGENTS,
+        thinkingSteps: lane.thinkingSteps ?? NO_THINKING_STEPS,
         thinking: lane.thinking ?? null,
         thinkingHeading: lane.thinkingHeading ?? null,
         startedAt: lane.startedAt ?? null,
@@ -428,19 +445,36 @@ export function MessageList(props: MessageListProps) {
     steps,
     groups,
     subagents,
+    thinkingSteps,
     thinking,
     thinkingHeading,
     startedAt,
     liveText,
   ]);
+  const active = working || hasStreamText || lanes.length > 0 || (pending && !delivered && pending.note === null && !pending.failed);
+  const [settlingHold, setSettlingHold] = useState(false);
+  const prevActiveRef = useRef(active);
+  const prevHandedOffRef = useRef<number | null>(handedOffId);
+  useIsomorphicLayoutEffect(() => {
+    const endedOnHandoff = prevActiveRef.current && !active && handedOffId !== null && handedOffId !== prevHandedOffRef.current;
+    prevActiveRef.current = active;
+    prevHandedOffRef.current = handedOffId;
+    if (active) {
+      setSettlingHold(false);
+      return undefined;
+    }
+    if (!endedOnHandoff || reduced) return undefined;
+    setSettlingHold(true);
+    const timer = setTimeout(() => setSettlingHold(false), SETTLE_TOTAL_MS);
+    return () => clearTimeout(timer);
+  }, [active, handedOffId, reduced]);
   const { items, ephemeralHeadCount } = useMemo<{ items: MessageListItem[]; ephemeralHeadCount: number }>(() => {
     const top: MessageListItem[] = [];
-    const active = working || hasStreamText || lanes.length > 0 || (pending && !delivered && pending.note === null && !pending.failed);
-    if (active) top.push({ kind: "working", key: "working" });
+    if (active || settlingHold) top.push({ kind: "working", key: "working" });
     else if (props.lastOutcome) top.push({ kind: "outcome", key: "outcome" });
     if (pending && !delivered) top.push({ kind: "pending", key: "pending" });
     return { items: [...top, ...[...rows].reverse()], ephemeralHeadCount: top.length };
-  }, [rows, pending, delivered, working, hasStreamText, lanes.length, props.lastOutcome]);
+  }, [rows, pending, delivered, active, settlingHold, props.lastOutcome]);
 
   // The list is there from the first frame, empty while the chat is on its way: react-native-screens applies the chat
   // screen's scroll-edge settings to the scroll view it finds when the screen attaches, and finds none if a loading
@@ -590,7 +624,7 @@ export function MessageList(props: MessageListProps) {
     ({ item }: { item: MessageListItem }) => {
       switch (item.kind) {
         case "working":
-          return <LiveTurns turns={liveSplit} onLink={onLink} />;
+          return <LiveTurns turns={liveSplit} handedOffId={handedOffId} onLink={onLink} />;
         case "outcome":
           return propsLastOutcome ? (
             <TurnOutcomeRow outcome={propsLastOutcome} onRetry={propsOnRetryOutcome} onDismiss={propsOnDismissOutcome} />
@@ -623,6 +657,7 @@ export function MessageList(props: MessageListProps) {
               warmLook={warmLook}
               reduced={reduced}
               isEntering={isEntering}
+              justArrived={m.id === handedOffId}
               replyLine={replyingById.get(m.id) ?? null}
               workedMs={workedById.get(m.id) ?? null}
               pinned={isMessagePinned(m, pinnedIds)}
@@ -650,6 +685,7 @@ export function MessageList(props: MessageListProps) {
     },
     [
       liveSplit,
+      handedOffId,
       onLink,
       propsLastOutcome,
       propsOnRetryOutcome,
@@ -734,7 +770,10 @@ export function MessageList(props: MessageListProps) {
       ]
     : [];
 
-  const listExtra = useMemo(() => ({ pinnedIds, highlightedId, quickId, liveSplit }), [pinnedIds, highlightedId, quickId, liveSplit]);
+  const listExtra = useMemo(
+    () => ({ pinnedIds, highlightedId, quickId, liveSplit, handedOffId }),
+    [pinnedIds, highlightedId, quickId, liveSplit, handedOffId],
+  );
   const minIndexForVisible = visibleContentAnchor(holdingPosition, ephemeralHeadCount, opening ? 0 : items.length).minIndexForVisible;
   const nativeMaintainVisibleContentPosition = useMemo(() => ({ minIndexForVisible }), [minIndexForVisible]);
   const scrollOverrideProps = useMemo(
@@ -872,6 +911,7 @@ const MessageRow = memo(function MessageRow({
   warmLook,
   reduced,
   isEntering,
+  justArrived,
   replyLine,
   workedMs,
   pinned,
@@ -900,6 +940,7 @@ const MessageRow = memo(function MessageRow({
   warmLook: boolean;
   reduced: boolean;
   isEntering: boolean;
+  justArrived: boolean;
   replyLine: string | null;
   workedMs: number | null;
   pinned: boolean;
@@ -978,6 +1019,7 @@ const MessageRow = memo(function MessageRow({
       onCancelDelegation={onCancelDelegation}
       at={msg.at}
       replyingTo={replyLine}
+      justArrived={justArrived}
       refs={msg.refs}
       rollup={msg.rollup}
       threads={msg.threads}

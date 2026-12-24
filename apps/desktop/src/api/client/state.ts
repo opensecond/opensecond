@@ -11,8 +11,8 @@ import {
   decodeTaskLiveEvent,
   parseSse,
 } from "../sse.ts";
-import type { ApprovalsEvent, Live, OpenSecondState } from "../types.ts";
-import { LIVE_STREAM_V4, LOOKING_HEADER, SSE_EVENTS } from "../wire.ts";
+import { LIVE_STREAM_V5, type ApprovalsEvent, type Live, type OpenSecondState } from "../types.ts";
+import { LIVE_DELIVERY_BUFFERED, LOOKING_HEADER, SSE_EVENTS } from "../wire.ts";
 import { ApiError } from "./errors.ts";
 import type { ApiTransport } from "./transport.ts";
 import { T30, type FollowRoomLiveOptions } from "./types.ts";
@@ -98,7 +98,7 @@ export function createStateEndpoints(t: ApiTransport) {
         try {
           resetIdle();
           const token = t.getAccessToken();
-          const res = await t.fetchRaw(t.resolveUrl("/api/live", { room, v: LIVE_STREAM_V4 }), {
+          const res = await t.fetchRaw(t.resolveUrl("/api/live", { room, v: LIVE_STREAM_V5, delivery: LIVE_DELIVERY_BUFFERED }), {
             headers: t.headers({ Accept: "text/event-stream" }, token),
             signal: idleController.signal,
           });

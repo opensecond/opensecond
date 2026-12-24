@@ -17,7 +17,9 @@ import {
   type GroupEventBlock,
   type GroupInfoResponse,
   type GroupMemberView,
+  type Live,
   type LiveDeliveryMode,
+  type LivePlanEvent,
   type LiveTypingEvent,
   type MentionCandidatesResponse,
   type NeedsYouDigestBlock,
@@ -26,6 +28,8 @@ import {
   type RoomStreamEvent,
   type State,
   type TaskLiveEvent,
+  type ThinkingStep,
+  type ThinkingStepState,
   type ThreadPhase,
   type ThreadSummary,
   type UrgencyTier,
@@ -85,6 +89,12 @@ describe("@opensecond/api-types", () => {
     expectTypeOf<LiveDeliveryMode>().toEqualTypeOf<"streaming" | "buffered">();
     expectTypeOf<LiveTypingEvent["startedAt"]>().toBeString();
     expectTypeOf<LiveTypingEvent["agentId"]>().toBeString();
+    expectTypeOf<ThinkingStep["id"]>().toBeString();
+    expectTypeOf<ThinkingStep["label"]>().toBeString();
+    expectTypeOf<ThinkingStep["state"]>().toEqualTypeOf<ThinkingStepState>();
+    expectTypeOf<Live["thinkingSteps"]>().toEqualTypeOf<ThinkingStep[] | undefined>();
+    expectTypeOf<LiveTypingEvent["thinkingSteps"]>().toEqualTypeOf<ThinkingStep[] | undefined>();
+    expectTypeOf<LivePlanEvent["thinkingSteps"]>().toEqualTypeOf<ThinkingStep[] | undefined>();
     expectTypeOf<Extract<RoomStreamEvent, { kind: "typing" }>["payload"]>().toEqualTypeOf<LiveTypingEvent>();
     expectTypeOf<Approval["urgency"]>().toEqualTypeOf<UrgencyTier | null | undefined>();
     expectTypeOf<NonNullable<NeedsYouDigestBlock["items"]>[number]["waitingLabel"]>().toBeString();

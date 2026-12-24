@@ -451,7 +451,17 @@ impl StateService {
         self.versioner.record_build();
         let now = self.clock.now();
         let labelled_at = whole_minutes(now, 1);
-        let live = self.live.now(room);
+        let mut live = self.live.now(room);
+        if let Some(active) = live.as_mut()
+            && active.thinking_steps.is_empty()
+        {
+            if active.plan.is_empty() {
+                active.thinking_steps = self.sections.tasks.thinking_steps_for_room(room).await;
+            } else {
+                active.thinking_steps =
+                    crate::services::live::live_plan_to_thinking_steps(&active.plan);
+            }
+        }
         let (
             chat_res,
             threads_res,

@@ -1,4 +1,4 @@
-import { memo, useMemo, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import type {
   AgentRow,
@@ -236,6 +236,8 @@ export interface AssistantBubbleProps extends BubbleProps {
   onCancelDelegation?: (parentThreadId: number) => void | Promise<void>;
   /** Who `@mention`ed the Agent this reply answers ("you"), for its `replying to @…` line. */
   replyingTo?: string | null;
+  /** True right after this reply finishes handing off so the character settles with happy `^ ^` eyes. */
+  justArrived?: boolean;
 }
 
 /** "09:42": the clock time of an instant, or null when it has none. */
@@ -286,9 +288,21 @@ export const AssistantBubble = memo(function AssistantBubble({
   agents,
   onCancelDelegation,
   replyingTo,
+  justArrived = false,
 }: AssistantBubbleProps) {
   const theme = useTheme();
   const { colors, radius, spacing, scheme } = theme;
+  const [happy, setHappy] = useState(Boolean(justArrived));
+  const [prevJustArrived, setPrevJustArrived] = useState(Boolean(justArrived));
+  if (Boolean(justArrived) !== prevJustArrived) {
+    setPrevJustArrived(Boolean(justArrived));
+    setHappy(Boolean(justArrived));
+  }
+  useEffect(() => {
+    if (!justArrived) return undefined;
+    const timer = setTimeout(() => setHappy(false), 1200);
+    return () => clearTimeout(timer);
+  }, [justArrived]);
   const words = text.trim() !== "";
   const quoteItems = useMemo(() => messageQuotesOf({ reply, quotes }), [reply, quotes]);
   const cacheKey = buildMarkdownCacheKey(messageId, updatedAt ?? at);
@@ -315,7 +329,13 @@ export const AssistantBubble = memo(function AssistantBubble({
         <View testID="assistant-turn-head" style={styles.turnHead}>
           {authorRole ? (
             <View style={[styles.agentBadgeTile, { backgroundColor: avatarTileBg(authorRole, scheme) }]}>
-              <TeammateAvatar role={authorRole} name={author ?? ""} lead={authorAgentId === "main"} size={14} />
+              <TeammateAvatar
+                role={authorRole}
+                name={author ?? ""}
+                lead={authorAgentId === "main"}
+                size={14}
+                state={happy ? "happy" : "idle"}
+              />
             </View>
           ) : (
             <Face size={16} />

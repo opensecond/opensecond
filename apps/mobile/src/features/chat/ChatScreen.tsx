@@ -113,7 +113,6 @@ import { Composer } from "./Composer";
 import { ContextDetailSheet } from "./ContextDetailSheet";
 import { clampContextPercent, hasDisplayableContext } from "./contextFormat";
 import { computeChatBottomInset } from "./composerSurface";
-import { LivePlanDock } from "./LivePlanDock";
 import { MessageList } from "./MessageList";
 import { NeedsYouInline } from "./NeedsYouInline";
 import { NodeDetailsSheet } from "./NodeDetailsSheet";
@@ -935,6 +934,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             steps={live?.steps}
             groups={live?.groups}
             subagents={live?.subagents}
+            thinkingSteps={live?.thinkingSteps}
             liveText={live?.text ?? ""}
             thinking={live?.thinking ?? null}
             thinkingHeading={live?.thinkingHeading ?? thinkingHeading}
@@ -1112,7 +1112,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
                 dismissing={browserInput.isPending}
               />
             )}
-            {live?.plan && live.plan.length > 0 ? <LivePlanDock items={live.plan} onStop={working ? stop : undefined} /> : null}
             {emberLiteActive && chat !== undefined ? <LiteRepliesTray onOpenAccount={() => navigation.navigate("Account")} /> : null}
             {thread && pillSummary?.waitingDecision ? (
               <ThreadDecisionInline

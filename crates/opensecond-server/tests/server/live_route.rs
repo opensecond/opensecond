@@ -581,3 +581,261 @@ async fn v4_stream_remains_backwards_compatible_with_deltas_and_buffered_modes_w
         assert!(saw_idle, "missing idle frame for {reason:?}");
     }
 }
+
+fn sample_v5_plan_items() -> Vec<opensecond_api::live::LivePlanItem> {
+    use opensecond_api::live::{LivePlanItem, LivePlanStatus};
+
+    vec![
+        LivePlanItem {
+            id: "1".to_owned(),
+            title: "Reviewed launch brief".to_owned(),
+            status: LivePlanStatus::Done,
+            active_label: None,
+        },
+        LivePlanItem {
+            id: "2".to_owned(),
+            title: "Reading fact_set.json".to_owned(),
+            status: LivePlanStatus::InProgress,
+            active_label: None,
+        },
+        LivePlanItem {
+            id: "3".to_owned(),
+            title: "Compare venue holds".to_owned(),
+            status: LivePlanStatus::InProgress,
+            active_label: Some("Comparing venue hold windows".to_owned()),
+        },
+        LivePlanItem {
+            id: "4".to_owned(),
+            title: "Share summary".to_owned(),
+            status: LivePlanStatus::Pending,
+            active_label: None,
+        },
+    ]
+}
+
+#[tokio::test]
+async fn buffered_v5_emits_sanitized_thinking_steps_and_scrubs_raw_tool_events() {
+    use opensecond_api::live::{
+        LiveSnapshot, LiveStep, LiveStepKind, LiveStepStatus, LiveTypingEvent, LiveTypingState,
+        ThinkingStepState, TurnEndReason,
+    };
+    use opensecond_api::time::Timestamp;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let hub = app.state.live();
+    let room = RoomId::MAIN;
+
+    let started = Timestamp::from("2026-12-24T12:00:00Z".to_owned());
+    let turn = hub.begin_turn(room, started, Some("Reading fact_set.json".to_owned()));
+    hub.push_activity(
+        room,
+        Some("Reading fact_set.json".to_owned()),
+        &[LiveStep {
+            id: "tool-1".to_owned(),
+            kind: LiveStepKind::Tool,
+            label: "Reading fact_set.json".to_owned(),
+            status: LiveStepStatus::Running,
+            detail: None,
+        }],
+        &[],
+    );
+
+    let mut v5 = open(&app, Call::get("/api/live?v=5").token(&session)).await;
+    let (snap_ev, snap_json) = v5.next_named().await;
+    assert_eq!(snap_ev.as_deref(), Some("snapshot"));
+    assert!(!snap_json.contains("fact_set.json"), "{snap_json}");
+    assert!(!snap_json.contains("thinkingSteps"), "{snap_json}");
+    let snap: LiveSnapshot = serde_json::from_str(&snap_json).unwrap();
+    let snap_live = snap.live.expect("active live turn");
+    assert_eq!(snap_live.steps, Vec::new());
+    assert_eq!(snap_live.groups, Vec::new());
+    assert_eq!(snap_live.thinking_steps, Vec::new());
+
+    let (t_ev, t_json) = v5.next_named().await;
+    assert_eq!(t_ev.as_deref(), Some("typing"));
+    assert!(!t_json.contains("fact_set.json"), "{t_json}");
+    assert!(!t_json.contains("thinkingSteps"), "{t_json}");
+    let typing: LiveTypingEvent = serde_json::from_str(&t_json).unwrap();
+    assert_eq!(typing.hint.as_deref(), Some("Reading files"));
+    assert_eq!(typing.thinking_steps, Vec::new());
+
+    hub.push_plan(room, Some("acp_steps".to_owned()), &sample_v5_plan_items());
+    let mut got_steps = None;
+    for _ in 0..8 {
+        let (ev, data) = v5.next_named().await;
+        if ev.as_deref() == Some("typing") {
+            let frame: LiveTypingEvent = serde_json::from_str(&data).unwrap();
+            if !frame.thinking_steps.is_empty() {
+                assert!(!data.contains("fact_set.json"), "{data}");
+                got_steps = Some(frame.thinking_steps);
+                break;
+            }
+        }
+    }
+    let steps = got_steps.expect("typing frame with thinkingSteps");
+    assert_eq!(steps.len(), 3);
+    assert_eq!(
+        (steps[0].label.as_str(), &steps[0].state),
+        ("Reviewed launch brief", &ThinkingStepState::Done)
+    );
+    assert_eq!(
+        (steps[1].label.as_str(), &steps[1].state),
+        ("Comparing venue hold windows", &ThinkingStepState::Doing)
+    );
+    assert_eq!(
+        (steps[2].label.as_str(), &steps[2].state),
+        ("Share summary", &ThinkingStepState::Todo)
+    );
+
+    hub.end_turn(room, Some(turn), TurnEndReason::Replied, None);
+    let mut saw_idle = false;
+    loop {
+        let (ev, data) = v5.next_named().await;
+        match ev.as_deref() {
+            Some("typing") => {
+                let frame: LiveTypingEvent = serde_json::from_str(&data).unwrap();
+                if frame.state == LiveTypingState::Idle {
+                    assert_eq!(frame.thinking_steps, Vec::new());
+                    saw_idle = true;
+                }
+            }
+            Some("turn_end") => break,
+            _ => {}
+        }
+    }
+    assert!(saw_idle);
+}
+
+async fn seed_thread_with_plan(app: &TestApp) -> (opensecond_core::task::TaskId, RoomId) {
+    use opensecond_core::task::Who;
+    use opensecond_core::task::plan::{NewStep, StepState};
+
+    let created = app
+        .state
+        .tasks()
+        .create(
+            opensecond_db::NewTask {
+                title: "Venue comparison".to_owned(),
+                thread: Some(opensecond_db::NewTaskThread {
+                    parent: RoomId::MAIN,
+                    anchor: None,
+                    name: None,
+                }),
+                ..opensecond_db::NewTask::default()
+            },
+            Who::Person,
+        )
+        .await
+        .unwrap();
+    let room = app
+        .state
+        .rooms()
+        .store()
+        .of_task(created.id)
+        .await
+        .unwrap()
+        .expect("task thread room")
+        .id;
+    let plan = vec![
+        NewStep {
+            title: "Reviewed launch brief".to_owned(),
+            state: Some(StepState::Done),
+            ..NewStep::default()
+        },
+        NewStep {
+            title: "Check venue budget".to_owned(),
+            state: Some(StepState::Doing),
+            ..NewStep::default()
+        },
+        NewStep {
+            title: "Reading fact_set.json".to_owned(),
+            state: Some(StepState::Todo),
+            ..NewStep::default()
+        },
+    ];
+    app.state
+        .tasks()
+        .set_plan(created.id, plan, None, Who::Assistant)
+        .await
+        .unwrap();
+    (created.id, room)
+}
+
+#[tokio::test]
+async fn task_plan_updates_sync_plain_thinking_steps_into_active_thread_stream() {
+    use opensecond_api::live::{LiveSnapshot, ThinkingStepState, TurnEndReason};
+    use opensecond_api::time::Timestamp;
+    use opensecond_core::task::Who;
+    use opensecond_core::task::plan::{Edit, StepRef, StepState};
+
+    let app = TestApp::with_dependencies(
+        opensecond_server::config::AuthMode::Enforce,
+        |dependencies, _| opensecond_server::app::Dependencies {
+            task_plans: true,
+            ..dependencies
+        },
+    )
+    .await;
+    let session = app.sign_in().await;
+    let (task_id, room) = seed_thread_with_plan(&app).await;
+    // Updating a plan must NOT flip an idle room into working.
+    assert!(app.state.live().now(room).is_none());
+
+    let turn = app.state.live().begin_turn(
+        room,
+        Timestamp::from("2026-12-24T12:10:00Z".to_owned()),
+        None,
+    );
+    let mut v5 = open(
+        &app,
+        Call::get(&format!("/api/live?room={}&v=5", room.get())).token(&session),
+    )
+    .await;
+    let (ev, json) = v5.next_named().await;
+    assert_eq!(ev.as_deref(), Some("snapshot"));
+    assert!(!json.contains("fact_set.json"), "{json}");
+    let snap: LiveSnapshot = serde_json::from_str(&json).unwrap();
+    let initial_steps = snap.live.expect("live turn").thinking_steps;
+    assert_eq!(initial_steps.len(), 2);
+    assert_eq!(
+        (initial_steps[0].label.as_str(), &initial_steps[0].state),
+        ("Reviewed launch brief", &ThinkingStepState::Done)
+    );
+    assert_eq!(
+        (initial_steps[1].label.as_str(), &initial_steps[1].state),
+        ("Check venue budget", &ThinkingStepState::Doing)
+    );
+
+    let edit = Edit {
+        step: Some(StepRef::Id(2)),
+        state: Some(StepState::Done),
+        ..Edit::default()
+    };
+    app.state
+        .tasks()
+        .edit_plan(task_id, edit, None, Who::Assistant)
+        .await
+        .unwrap();
+
+    let mut saw_done = false;
+    for _ in 0..8 {
+        let (name, data) = v5.next_named().await;
+        if name.as_deref() == Some("typing") {
+            let frame: opensecond_api::live::LiveTypingEvent = serde_json::from_str(&data).unwrap();
+            if frame
+                .thinking_steps
+                .iter()
+                .any(|s| s.label == "Check venue budget" && s.state == ThinkingStepState::Done)
+            {
+                saw_done = true;
+                break;
+            }
+        }
+    }
+    assert!(saw_done, "expected updated typing thinkingSteps");
+
+    app.state
+        .live()
+        .end_turn(room, Some(turn), TurnEndReason::Replied, None);
+}

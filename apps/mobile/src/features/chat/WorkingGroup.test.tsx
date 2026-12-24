@@ -3,6 +3,7 @@ import React, { type ReactElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveStep } from "@/api";
 import { AgentEmblem, StackedFace } from "./AgentMarks";
+import { LivingHairBot } from "./LivingHairBot";
 import { LiveTurns, WorkingGroup } from "./WorkingGroup";
 import { splitLiveTurns, type WorkingTurn } from "./workingTurns";
 
@@ -22,21 +23,28 @@ vi.mock("@/log", () => ({
   inBackground: vi.fn(),
 }));
 
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }),
+}));
+
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
+  Modal: ({ children, visible }: { children?: ReactNode; visible: boolean }) => (visible ? <div data-modal="true">{children}</div> : null),
+  PanResponder: { create: () => ({ panHandlers: {} }) },
+  ScrollView: ({ children, testID }: { children?: ReactNode; testID?: string }) => <div data-testid={testID}>{children}</div>,
   Pressable: ({
     children,
     accessibilityLabel,
     accessibilityState,
     testID,
   }: {
-    children?: ReactNode;
+    children?: ReactNode | ((state: { pressed: boolean }) => ReactNode);
     accessibilityLabel?: string;
     accessibilityState?: { expanded?: boolean };
     testID?: string;
   }) => (
     <button type="button" data-testid={testID} aria-label={accessibilityLabel} aria-expanded={accessibilityState?.expanded}>
-      {children}
+      {typeof children === "function" ? children({ pressed: false }) : children}
     </button>
   ),
   StyleSheet: {
@@ -61,7 +69,7 @@ vi.mock("react-native-reanimated", () => {
     View: AnimatedView,
     FadeIn: { duration: () => undefined },
     LinearTransition: { duration: () => undefined },
-    Easing: { linear: "linear", sin: "sin", inOut: () => "inOut" },
+    Easing: { linear: "linear", sin: "sin", ease: "ease", out: () => "out", inOut: () => "inOut" },
     cancelAnimation: () => undefined,
     useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
     useReducedMotion: () => state.reduced,
@@ -81,7 +89,10 @@ vi.mock("react-native-svg", () => {
   );
   const Defs = ({ children }: { children?: ReactNode }) => <defs>{children}</defs>;
   const G = ({ children, transform }: { children?: ReactNode; transform?: string }) => <g transform={transform}>{children}</g>;
-  const Path = ({ d, fill }: { d?: string; fill?: string }) => <path d={d} fill={fill} />;
+  const Path = ({ d, fill, testID }: { d?: string; fill?: string; testID?: string }) => <path data-testid={testID} d={d} fill={fill} />;
+  const Rect = ({ x, y, width, height, fill }: { x?: number; y?: number; width?: number; height?: number; fill?: string }) => (
+    <rect x={x} y={y} width={width} height={height} fill={fill} />
+  );
   const Circle = ({ cx, cy, r, fill, opacity }: { cx?: string; cy?: string; r?: string; fill?: string; opacity?: number }) => (
     <circle cx={cx} cy={cy} r={r} fill={fill} opacity={opacity} />
   );
@@ -103,7 +114,7 @@ vi.mock("react-native-svg", () => {
   const LinearGradient = ({ children, id }: { children?: ReactNode; id?: string }) => <linearGradient id={id}>{children}</linearGradient>;
   const RadialGradient = ({ children, id }: { children?: ReactNode; id?: string }) => <radialGradient id={id}>{children}</radialGradient>;
   const Stop = ({ offset, stopColor }: { offset?: string; stopColor?: string }) => <stop offset={offset} stopColor={stopColor} />;
-  return { default: Svg, Svg, Defs, G, Path, Circle, Ellipse, LinearGradient, RadialGradient, Stop };
+  return { default: Svg, Svg, Defs, G, Path, Rect, Circle, Ellipse, LinearGradient, RadialGradient, Stop };
 });
 
 vi.mock("@/theme", () => ({
@@ -115,25 +126,20 @@ vi.mock("@/theme", () => ({
     scheme: "dark" as const,
     chatStyle: "open" as const,
     colors: {
-      background: "#0B0C0E",
-      surface: "#111215",
-      surfaceRaised: "#181A1F",
-      border: "#23262E",
-      text: "#F2F3F5",
-      textSecondary: "#9BA1AE",
-      textTertiary: "#858C9B",
-      accent: "#F2F3F5",
-      bubbleTheirs: "#181A1F",
-      bubbleTheirsEdge: "#23262E",
-      done: "#4ADE80",
-      surfaceL3: "#22242A",
-      controlFill: "#1E2026",
-      agentHue1: "#E07A5F",
-      agentHue2: "#D4A24C",
-      agentHue3: "#7FA36B",
-      agentHue4: "#5E8FB8",
-      agentHue5: "#9A7EC2",
-      agentHue6: "#C46F9A",
+      background: "#121110",
+      surface: "#1E1C19",
+      surfaceRaised: "#282522",
+      border: "#2A2A2A",
+      text: "#F5F2EC",
+      textSecondary: "#B2ABA1",
+      textTertiary: "#8F887E",
+      accent: "#F5F2EC",
+      bubbleTheirs: "#1E1C19",
+      bubbleTheirsEdge: "#2A2A2A",
+      done: "#6DC698",
+      surfaceL3: "#282522",
+      controlFill: "#282522",
+      danger: "#F47F6E",
     },
     spacing: { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 },
     radius: { sm: 8, md: 12, lg: 16, pill: 999 },
@@ -143,13 +149,6 @@ vi.mock("@/theme", () => ({
       callout: { fontSize: 15, lineHeight: 20, fontWeight: "400" },
       chat: { fontSize: 14.5, lineHeight: 22, fontWeight: "400" },
     },
-  }),
-}));
-
-vi.mock("./useTextPacer", () => ({
-  useTextPacer: (_turnId: number | null | undefined, targetText: string) => ({
-    visibleText: targetText,
-    isCatchingUp: false,
   }),
 }));
 
@@ -165,7 +164,6 @@ vi.mock("@/ui", async () => {
     castRoleFor,
     Text,
     Icon: ({ name }: { name: string }) => <span data-icon={name} />,
-    StreamingMarkdown: ({ text }: { text: string }) => <div data-testid="streaming-markdown">{text}</div>,
   };
 });
 
@@ -183,6 +181,7 @@ function turn(id: string, name: string, extra: Partial<WorkingTurn> = {}): Worki
     steps: [],
     groups: [],
     subagents: [],
+    thinkingSteps: [],
     thinking: null,
     thinkingHeading: null,
     startedAt: null,
@@ -193,80 +192,94 @@ function turn(id: string, name: string, extra: Partial<WorkingTurn> = {}): Worki
 }
 
 const analyst = turn("analyst", "Research Analyst", {
-  doing: "Reading files",
-  thinking: "Comparing the launch notes with last week's plan.",
-  steps: [step("a1", "Reading launch-notes.md"), step("a2", "Searching for open issues", "running")],
+  doing: "reading fact_set.json",
+  thinking: "Raw trace inspecting fact_set.json",
+  steps: [step("a1", "reading fact_set.json"), step("a2", "Searching open issues", "running")],
+  thinkingSteps: [
+    { id: "ts1", label: "Reviewed launch brief", state: "done" },
+    { id: "ts2", label: "Comparing venue windows", state: "doing" },
+  ],
 });
 const ops = turn("ops", "Release Ops", {
-  doing: "Verifying build",
-  steps: [step("o1", "Running: pnpm build", "running")],
-  subagents: [{ id: "sub-1", role: "Build Checker", status: "running", currentStep: "Bundling" }],
+  doing: "running: pnpm build",
+  steps: [step("o1", "running: pnpm build", "running")],
+  thinkingSteps: [{ id: "ts3", label: "Checking checklist", state: "todo" }],
 });
 
-const faceCount = (html: string) => (html.match(/data-testid="stacked-face-(?!overflow)/g) ?? []).length;
-
-describe("Mobile grouped working pill", () => {
-  it("shows one Agent typing as a WhatsApp-style bubble beside its avatar", () => {
+describe("Mobile calm Hair Bot waiting row & Thinking sheet", () => {
+  it("renders official Hair Bot in native headroom viewBox beside a text-free shimmer pill with zero legacy noise", () => {
     const html = renderToStaticMarkup(<WorkingGroup turns={[turn("main", "Your assistant")]} />);
     expect(html).toContain('data-testid="working-group"');
-    expect(faceCount(html)).toBe(1);
-    expect(html).toContain('data-testid="typing-dots"');
-    expect(html).toContain("Your assistant is typing…");
+    expect(html).toContain('data-testid="waiting-char-trigger"');
+    expect(html).toContain('data-testid="waiting-pill-trigger"');
+    expect(html).toContain('data-testid="waiting-shimmer-pill"');
+    expect(html).toContain('viewBox="-52 -61 104 104"');
+    expect(html).not.toContain("is typing");
     expect(html).not.toMatch(/· \d/);
+    expect(html).not.toContain("Working in background");
     expect(html).not.toContain('data-testid="working-group-drawer"');
   });
 
-  it("merges two Agents into one typing bubble with overlapping faces, no rings, and their steps counted", () => {
-    const html = renderToStaticMarkup(<WorkingGroup turns={[analyst, ops]} />);
-    expect(faceCount(html)).toBe(2);
-    expect(html).toContain("Research Analyst and Release Ops are typing…");
-    expect(html).toContain("M-20 -35 C-7 -48");
-    expect(html).toContain("M-34 -30a11 11");
-    expect(html).toContain("· 3");
-    expect(html).toContain('aria-label="Research Analyst and Release Ops typing, show steps"');
-    expect(html).toContain('aria-expanded="false"');
-    expect(html).not.toContain("agent-activity-ring");
-  });
-
-  it("folds a fourth Agent into a +N face with WhatsApp multi-agent typing copy", () => {
+  it("caps waiting Hair Bots at three and shows +N overflow badge for additional agents", () => {
     const html = renderToStaticMarkup(<WorkingGroup turns={[analyst, ops, turn("scribe", "Scribe"), turn("critic", "Critic")]} />);
-    expect(faceCount(html)).toBe(3);
-    expect(html).toContain('data-testid="stacked-face-overflow"');
+    expect((html.match(/data-testid="waiting-bot-/g) ?? []).length).toBe(3);
+    expect(html).toContain('data-testid="waiting-overflow-badge"');
     expect(html).toContain("+1");
-    expect(html).toContain("Research Analyst, Release Ops, and 2 others are typing…");
+    expect(html).not.toContain("fact_set.json");
+    expect(html).not.toContain("is typing");
   });
 
-  it("opens to each Agent's phase, notes, steps and helpers", () => {
-    const html = renderToStaticMarkup(<WorkingGroup turns={[analyst, ops]} defaultExpanded />);
-    expect(html).toContain('data-testid="working-group-drawer"');
-    expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain('data-testid="working-group-agent-analyst"');
-    expect(html).toContain('data-testid="working-group-agent-ops"');
-    expect(html).toContain("Reading files");
-    expect(html).toContain("Verifying build");
-    expect(html).toContain("Comparing the launch notes");
-    expect(html).toContain("Build Checker");
-    expect(html).toContain('aria-label="Research Analyst and Release Ops typing, hide steps"');
+  it("opens the Liquid Glass Thinking sheet showing ONLY server thinkingSteps and ignoring raw tool/file leaks", () => {
+    const html = renderToStaticMarkup(<WorkingGroup turns={[analyst, ops]} defaultPeekOpen />);
+    expect(html).toContain('data-testid="thinking-sheet"');
+    expect(html).toContain('data-testid="thinking-sheet-close"');
+    expect(html).toContain("Thinking");
+    expect(html).toContain("Research Analyst · Reviewed launch brief");
+    expect(html).toContain("Research Analyst · Comparing venue windows");
+    expect(html).toContain("Release Ops · Checking checklist");
+    expect(html).toContain('data-testid="thinking-step-done"');
+    expect(html).toContain('data-testid="thinking-step-doing"');
+    expect(html).toContain('data-testid="thinking-step-todo"');
+    expect(html).not.toContain("fact_set.json");
+    expect(html).not.toContain("pnpm build");
+    expect(html).not.toContain("Raw trace");
   });
 
-  it("buffers text deltas inside the shared typing bubble until complete (no mid-word streaming)", () => {
+  it("shows a calm generic fallback inside the Thinking sheet when no plan steps exist", () => {
+    const single = renderToStaticMarkup(
+      <WorkingGroup
+        turns={[turn("main", "Maya", { doing: "reading fact_set.json", steps: [step("s1", "reading fact_set.json")] })]}
+        defaultPeekOpen
+      />,
+    );
+    expect(single).toContain("Thinking through your request");
+    expect(single).not.toContain("fact_set.json");
+
+    const multi = renderToStaticMarkup(<WorkingGroup turns={[turn("maya", "Maya"), turn("theo", "Theo")]} defaultPeekOpen />);
+    expect(multi).toContain("Maya · Working on a reply");
+    expect(multi).toContain("Theo · Working on a reply");
+  });
+
+  it("buffers text deltas quietly inside the waiting row with no mid-word streaming", () => {
     const writer = turn("writer", "Launch Writer", { text: "Here is the draft announcement." });
     const html = renderToStaticMarkup(<LiveTurns turns={splitLiveTurns([writer, analyst, ops])} onLink={vi.fn()} />);
-    expect(html).not.toContain("live-streaming-turn");
     expect(html).not.toContain("Here is the draft announcement.");
-    expect(html).toContain("Launch Writer, Research Analyst, and 1 other are typing…");
-    expect(faceCount(html)).toBe(3);
+    expect(html).toContain('data-testid="waiting-shimmer-pill"');
+  });
+
+  it("renders happy ^ ^ eyes path when LivingHairBot settles", () => {
+    const html = renderToStaticMarkup(<LivingHairBot role="lead" name="Maya" happy testID="bot-happy" />);
+    expect(html).toContain('viewBox="-52 -61 104 104"');
+    expect(html).toContain("M-17.5 1L-11.5 -6L-5.5 1M5.5 1L11.5 -6L17.5 1");
   });
 
   it("renders nothing when no Agents are active", () => {
     expect(renderToStaticMarkup(<WorkingGroup turns={[]} />)).toBe("");
   });
 
-  it("stacks header faces in a cutout with no ring of their own, unlike a lone working emblem", () => {
+  it("keeps StackedFace and lone AgentEmblem helpers intact", () => {
     const face = renderToStaticMarkup(<StackedFace id="analyst" name="Research Analyst" size={18} />);
     expect(face).toContain('data-testid="stacked-face-analyst"');
-    expect(face).toContain("<svg");
-    expect(face).toContain("M-20 -35 C-7 -48");
     expect(face).not.toContain("agent-activity-ring");
     const lone = renderToStaticMarkup(<AgentEmblem id="analyst" name="Research Analyst" active />);
     expect(lone).toContain("agent-activity-ring");

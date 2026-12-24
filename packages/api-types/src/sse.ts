@@ -11,6 +11,7 @@ type LiveTypingEvent = components["schemas"]["LiveTypingEvent"];
 type NotificationMode = components["schemas"]["NotificationMode"];
 type QueuedMessage = components["schemas"]["QueuedMessage"];
 type RoomNotificationPrefs = components["schemas"]["RoomNotificationPrefs"];
+type ThinkingStep = components["schemas"]["ThinkingStep"];
 type Timestamp = components["schemas"]["Timestamp"];
 
 /** SSE payloads for the room live stream (`GET /api/live`). */
@@ -57,6 +58,7 @@ export interface LivePlanEvent {
   seq: number;
   source?: string | null;
   items: LivePlanItem[];
+  thinkingSteps?: ThinkingStep[];
   agentId?: string | null;
   agentName?: string | null;
 }

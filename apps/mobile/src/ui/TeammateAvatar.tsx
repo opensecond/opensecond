@@ -32,12 +32,13 @@ export interface TeammateAvatarProps {
   testID?: string;
 }
 
-/** What a face is drawn from: its role's colour, hair accent colour, the ink of its eyes, and whether it sleeps. */
+/** What a face is drawn from: its role's colour, hair accent colour, the ink of its eyes, and whether it sleeps or smiles. */
 export interface FaceInk {
   fill: string;
   deep: string;
   eye: string;
   asleep: boolean;
+  happy?: boolean;
 }
 
 function sanitizeId(raw: string): string {
@@ -102,6 +103,15 @@ export function CastFace({
       <Circle r={BOT_BODY_RADIUS} fill={`url(#${uid}-body)`} />
       {ink.asleep ? (
         <Path d="M-17 -2Q-11.5 4 -6 -2M6 -2Q11.5 4 17 -2" stroke={ink.eye} strokeWidth={3.2} strokeLinecap="round" fill="none" />
+      ) : ink.happy ? (
+        <Path
+          d="M-17.5 1L-11.5 -6L-5.5 1M5.5 1L11.5 -6L17.5 1"
+          stroke={ink.eye}
+          strokeWidth={4.2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+        />
       ) : (
         <G>
           <Ellipse cx={-11.5} cy={-2} rx={5.2} ry={6.6} fill={ink.eye} />
@@ -141,7 +151,13 @@ export function TeammateAvatar({
   const { warm, colors } = useTheme();
   const resolved = resolveBotIcon({ role, hairstyle, preset });
   const member = BOT_CAST[resolved.role];
-  const ink: FaceInk = { fill: warm.cast[resolved.role] ?? member.disc, deep: member.deep, eye: BOT_FACE_INK, asleep: state === "sleep" };
+  const ink: FaceInk = {
+    fill: warm.cast[resolved.role] ?? member.disc,
+    deep: member.deep,
+    eye: BOT_FACE_INK,
+    asleep: state === "sleep",
+    happy: state === "happy",
+  };
   return (
     <View
       testID={testID}

@@ -14,7 +14,7 @@ import { buildRows, type Row } from "./eventRows.ts";
 import { workedDurationMs } from "./agent/agentSurfaces.ts";
 import { LiveTurnView } from "./LiveTurnView.tsx";
 import { splitLiveTurns, type AttributedLive } from "./agent/workingGroup.ts";
-import { TurnOutcomeRow, WorkingGroupRow } from "./WorkingGroupRow.tsx";
+import { SETTLE_TOTAL_MS, TurnOutcomeRow, WorkingGroupRow } from "./WorkingGroupRow.tsx";
 import type { TurnOutcome } from "@/state/liveStore.ts";
 import { MessageBubble, isHtmlReportTarget } from "./MessageBubble.tsx";
 import { QuoteExcerpt, QuoteField } from "./QuoteCard.tsx";
@@ -38,6 +38,8 @@ export interface MessageListProps {
    * the list shows `liveTurn` alone, unattributed.
    */
   liveTurns?: readonly AttributedLive[];
+  /** Message id most recently handed off from a live turn so the waiting bot settles happy and the reply smiles. */
+  handedOffId?: number | null;
   failedSends: readonly FailedOutgoing[];
   hasEarlier: boolean;
   loadingEarlier: boolean;
@@ -90,6 +92,7 @@ export function MessageList({
   pinnedIds,
   liveTurn,
   liveTurns,
+  handedOffId = null,
   failedSends,
   hasEarlier,
   loadingEarlier,
@@ -260,6 +263,23 @@ export function MessageList({
   const totalVirtualHeight = virtualizer.getTotalSize();
   const shownLive: readonly AttributedLive[] = liveTurns ?? (liveTurn ? [{ live: liveTurn, agent: null }] : []);
   const liveSplit = splitLiveTurns(shownLive);
+  const [settlingHold, setSettlingHold] = useState(false);
+  const prevWorkingLenRef = useRef(liveSplit.working.length);
+  const prevHandedRef = useRef<number | null>(handedOffId);
+  useEffect(() => {
+    const hadWorking = prevWorkingLenRef.current > 0;
+    const handoffChanged = handedOffId !== null && handedOffId !== prevHandedRef.current;
+    prevWorkingLenRef.current = liveSplit.working.length;
+    prevHandedRef.current = handedOffId;
+    if (liveSplit.working.length > 0) {
+      setSettlingHold(false);
+      return undefined;
+    }
+    if (!(hadWorking && handoffChanged) || reducedMotion) return undefined;
+    setSettlingHold(true);
+    const timer = setTimeout(() => setSettlingHold(false), SETTLE_TOTAL_MS);
+    return () => clearTimeout(timer);
+  }, [handedOffId, liveSplit.working.length, reducedMotion]);
   // Client-buffered Phase 1: exclude per-token live text length so SSE deltas never trigger scroll thrash.
   const tailSignature = `${roomId}:${rows.length}:${messages.length}:${shownLive.length}:${lastOutcome ? lastOutcome.kind : ""}:${failedSends.length}:${totalVirtualHeight}`;
   const prevMsgCountRef = useRef(messages.length);
@@ -381,6 +401,7 @@ export function MessageList({
         authorRole={authorRole}
         authorTitle={authorTitle}
         isDirectDm={isDirectDm}
+        justArrived={msg.id === handedOffId}
         isPinned={Boolean(msg.pinned) || pinnedIds.has(msg.id)}
         isHighlighted={highlightedId === msg.id}
         onReply={onReply}
@@ -587,7 +608,7 @@ export function MessageList({
            * Live turns: each Agent already streaming a reply keeps its own readable row; every Agent still thinking or
            * working shares one compact grouped row beneath them.
            */}
-          {shownLive.length > 0 && (
+          {(shownLive.length > 0 || settlingHold) && (
             <div data-testid="live-turns" className="mt-2 flex flex-col gap-5">
               {liveSplit.streaming.map(({ live, agent }) => (
                 <LiveTurnView
@@ -598,11 +619,11 @@ export function MessageList({
                   onOpenLink={openLiveLink}
                 />
               ))}
-              {liveSplit.working.length > 0 && <WorkingGroupRow turns={liveSplit.working} />}
+              {(liveSplit.working.length > 0 || settlingHold) && <WorkingGroupRow turns={liveSplit.working} handedOffId={handedOffId} />}
             </div>
           )}
 
-          {shownLive.length === 0 && lastOutcome && (
+          {shownLive.length === 0 && !settlingHold && lastOutcome && (
             <TurnOutcomeRow outcome={lastOutcome} onRetry={onRetryOutcome} onDismiss={onDismissOutcome} />
           )}
         </div>

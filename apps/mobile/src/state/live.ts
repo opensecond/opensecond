@@ -13,6 +13,7 @@ import type {
   LiveThink,
   LiveTypingEvent,
   RoomContextUsage,
+  ThinkingStep,
 } from "@/api";
 
 /** The key a live turn is kept under in its room: its Agent, or `assistant` when the server does not name one. */
@@ -87,6 +88,7 @@ function mergeSnapshotLive(prev: Live | null, raw: Live, heading: string | null)
     thinkingHeading: raw.thinkingHeading ?? prev.thinkingHeading ?? heading,
     startedAt: raw.startedAt ?? prev.startedAt,
     plan: raw.plan && raw.plan.length > 0 ? raw.plan : (prev.plan ?? []),
+    thinkingSteps: raw.thinkingSteps && raw.thinkingSteps.length > 0 ? raw.thinkingSteps : (prev.thinkingSteps ?? []),
     groups: raw.groups && raw.groups.length > 0 ? raw.groups : (prev.groups ?? []),
     subagents: raw.subagents && raw.subagents.length > 0 ? raw.subagents : (prev.subagents ?? []),
     context: raw.context !== undefined ? raw.context : (prev.context ?? null),
@@ -107,6 +109,7 @@ function emptyLive(turn: number): Live {
     thinking: null,
     thinkingHeading: null,
     plan: [],
+    thinkingSteps: [],
     groups: [],
     subagents: [],
     startedAt: new Date().toISOString(),
@@ -244,10 +247,12 @@ export function createLiveStore() {
         const lane = laneFor(s, room, plan.agentId);
         if (lane) {
           const base = mergeTurnBase(lane, plan.turn);
-          return withLane(s, room, liveAgentKey(lane), { ...base, turn: plan.turn, plan: plan.items });
+          const thinkingSteps = Array.isArray(plan.thinkingSteps) ? plan.thinkingSteps : (base.thinkingSteps ?? []);
+          return withLane(s, room, liveAgentKey(lane), { ...base, turn: plan.turn, plan: plan.items, thinkingSteps });
         }
         const base = mergeTurnBase(s.byRoom[room], plan.turn);
-        const next: Live = { ...base, turn: plan.turn, plan: plan.items };
+        const thinkingSteps = Array.isArray(plan.thinkingSteps) ? plan.thinkingSteps : (base.thinkingSteps ?? []);
+        const next: Live = { ...base, turn: plan.turn, plan: plan.items, thinkingSteps };
         return { byRoom: { ...s.byRoom, [room]: next } };
       }),
     applySubagent: (room, event) =>
@@ -287,12 +292,14 @@ export function createLiveStore() {
 
         const applyToTurn = (prev: Live | null | undefined): Live => {
           const base = mergeTurnBase(prev, typing.turn);
+          const thinkingSteps = Array.isArray(typing.thinkingSteps) ? typing.thinkingSteps : (base.thinkingSteps ?? []);
           return {
             ...base,
             turn: typing.turn,
             agentId: typing.agentId,
             agentName: typing.agentName,
             doing: nextDoing,
+            thinkingSteps,
             startedAt: typing.startedAt || base.startedAt,
           };
         };
@@ -430,6 +437,13 @@ function samePlan(a: readonly LivePlanItem[] | undefined, b: readonly LivePlanIt
   );
 }
 
+function sameThinkingSteps(a: readonly ThinkingStep[] | undefined, b: readonly ThinkingStep[] | undefined): boolean {
+  const la = a ?? [];
+  const lb = b ?? [];
+  if (la.length !== lb.length) return false;
+  return la.every((step, i) => step.id === lb[i]?.id && step.label === lb[i]?.label && step.state === lb[i]?.state);
+}
+
 function sameGroups(a: readonly LiveActivityGroup[] | undefined, b: readonly LiveActivityGroup[] | undefined): boolean {
   const la = a ?? [];
   const lb = b ?? [];
@@ -492,6 +506,7 @@ export function sameLive(a: Live | null, b: Live | null): boolean {
     sameContext(a.context, b.context) &&
     sameSteps(a.steps, b.steps) &&
     samePlan(a.plan, b.plan) &&
+    sameThinkingSteps(a.thinkingSteps, b.thinkingSteps) &&
     sameGroups(a.groups, b.groups) &&
     sameSubagents(a.subagents, b.subagents)
   );

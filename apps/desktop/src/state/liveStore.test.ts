@@ -138,4 +138,62 @@ describe("Agent-attributed live turns", () => {
     expect(store.getState().lanes[5]).toEqual({});
     expect(liveTurns(store.getState(), 5)).toEqual([]);
   });
+
+  it("handles v5 typing events, thinkingSteps updates, heartbeat preservation, and idle clearing", () => {
+    const store = createLiveStore();
+    store.getState().setFollowing(1, true);
+    const steps = [
+      { id: "s1", label: "Reviewed launch brief", state: "done" as const },
+      { id: "s2", label: "Comparing venue hold windows", state: "doing" as const },
+    ];
+    store.getState().applyTyping(1, {
+      turn: 10,
+      seq: 1,
+      agentId: "main",
+      agentName: "Maya",
+      state: "thinking",
+      hint: null,
+      startedAt: "2026-12-24T10:00:00Z",
+      thinkingSteps: steps,
+    });
+    expect(store.getState().byRoom[1]).toMatchObject({ turn: 10, agentId: "main", doing: "Thinking", thinkingSteps: steps });
+
+    // Identical heartbeat omitting thinkingSteps keeps prior steps and referential identity.
+    const before = store.getState();
+    store.getState().applyTyping(1, {
+      turn: 10,
+      seq: 2,
+      agentId: "main",
+      agentName: "Maya",
+      state: "thinking",
+      hint: null,
+      startedAt: "2026-12-24T10:00:00Z",
+    });
+    expect(store.getState()).toBe(before);
+    expect(store.getState().byRoom[1]?.thinkingSteps).toEqual(steps);
+
+    // Concurrent agent typing opens a lane without overwriting the own turn.
+    store.getState().applyTyping(1, {
+      turn: 11,
+      seq: 3,
+      agentId: "designer",
+      agentName: "Theo",
+      state: "tooling",
+      hint: "Checking layout",
+      startedAt: "2026-12-24T10:00:02Z",
+      thinkingSteps: [{ id: "d1", label: "Checking layout", state: "doing" }],
+    });
+    expect(store.getState().lanes[1]?.designer?.thinkingSteps).toEqual([{ id: "d1", label: "Checking layout", state: "doing" }]);
+
+    store.getState().applyTyping(1, {
+      turn: 11,
+      seq: 4,
+      agentId: "designer",
+      agentName: "Theo",
+      state: "idle",
+      startedAt: "2026-12-24T10:00:02Z",
+    });
+    expect(store.getState().lanes[1]?.designer).toBeUndefined();
+    expect(store.getState().byRoom[1]?.agentId).toBe("main");
+  });
 });

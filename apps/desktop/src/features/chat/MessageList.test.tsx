@@ -294,23 +294,22 @@ const releaseOps = { id: "release-ops", name: "Release Ops" };
 const designer = { id: "designer", name: "Design Lead" };
 const writer = { id: "writer", name: "Writer" };
 
-const said = (el: Element | null) => el?.textContent?.replace(/\s+/g, " ").trim();
-
-describe("MessageList grouped working row", () => {
-  it("shows one Agent typing as a WhatsApp-style bubble with avatar and caption", () => {
+describe("MessageList calm Hair Bot waiting row", () => {
+  it("shows one Hair Bot beside a text-free shimmer pill with zero legacy noise", () => {
     store = createWorkspaceStore({ demoMode: null });
     render(list({ liveTurn: null, liveTurns: [{ live: { turn: 3, doing: null, text: "" }, agent: assistant }] }));
     const group = screen.getByTestId("working-group");
     expect(group).toHaveAttribute("data-count", "1");
     expect(group.className).toContain("self-start");
-    expect(screen.getAllByTestId("working-group-dots")).toHaveLength(1);
-    expect(said(screen.getByTestId("working-group-label"))).toBe("Your assistant is typing…");
-    expect(within(screen.getByTestId("working-group-faces")).getByTestId("agent-emblem-main")).toHaveAttribute("data-cutout", "true");
+    expect(screen.getByTestId("waiting-char-trigger")).toBeInTheDocument();
+    expect(screen.getByTestId("waiting-shimmer-pill")).toHaveTextContent("");
+    expect(screen.getByTestId("waiting-bot-main").querySelector("svg")).toHaveAttribute("viewBox", "-52 -61 104 104");
     expect(screen.queryByTestId("working-group-steps")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("live-turn-spine")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("working-group-label")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("working-group-drawer")).not.toBeInTheDocument();
   });
 
-  it("groups two Agents in one typing bubble, and opens each one's phase and steps beneath it", () => {
+  it("groups two Agents and opens the Liquid Glass Thinking sheet showing ONLY plain thinkingSteps", () => {
     store = createWorkspaceStore({ demoMode: null });
     render(
       list({
@@ -319,12 +318,16 @@ describe("MessageList grouped working row", () => {
           {
             live: {
               turn: 4,
-              doing: "Reading files",
+              doing: "reading fact_set.json",
               text: "",
-              thinking: "Comparing the launch notes",
+              thinking: "Comparing launch notes with fact_set.json",
               steps: [
                 { id: "s1", kind: "tool", label: "Read launch-plan.md", status: "done" },
                 { id: "s2", kind: "tool", label: "Read pricing.md", status: "running" },
+              ],
+              thinkingSteps: [
+                { id: "ts1", label: "Reviewed launch plan", state: "done" },
+                { id: "ts2", label: "Comparing options", state: "doing" },
               ],
             },
             agent: analyst,
@@ -335,49 +338,42 @@ describe("MessageList grouped working row", () => {
               doing: "Verifying build",
               text: "",
               steps: [{ id: "s3", kind: "tool", label: "Run checks", status: "running" }],
+              thinkingSteps: [{ id: "ts3", label: "Checking launch checklist", state: "todo" }],
             },
             agent: releaseOps,
           },
         ],
       }),
     );
-    const pill = screen.getByTestId("working-group-pill");
-    expect(said(screen.getByTestId("working-group-label"))).toBe("Research Analyst and Release Ops are typing…");
-    expect(said(screen.getByTestId("working-group-steps"))).toBe("3 steps");
-    const faces = within(screen.getByTestId("working-group-faces"));
-    expect(faces.getByTestId("agent-emblem-analyst")).toHaveAttribute("data-role", "scout");
-    expect(faces.getByTestId("agent-emblem-analyst").querySelector("svg path[data-part='hair']")).not.toBeNull();
-    expect(faces.getByTestId("agent-emblem-release-ops").querySelector("svg path[data-part='hair']")).not.toBeNull();
-    expect(screen.getByTestId("working-group-faces").querySelector('[data-slot="agent-ring"]')).toBeNull();
-    expect(pill).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByTestId("working-group-drawer")).not.toBeInTheDocument();
+    expect(screen.getByTestId("waiting-bot-analyst")).toHaveAttribute("data-role", "scout");
+    expect(screen.getByTestId("waiting-bot-analyst").querySelector("svg path[data-part='hair']")).not.toBeNull();
+    expect(screen.getByTestId("waiting-bot-release-ops").querySelector("svg path[data-part='hair']")).not.toBeNull();
+    expect(screen.queryByTestId("thinking-sheet")).not.toBeInTheDocument();
 
-    fireEvent.click(pill);
-    expect(pill).toHaveAttribute("aria-expanded", "true");
-    const drawer = within(screen.getByTestId("working-group-drawer"));
-    expect(said(drawer.getByTestId("working-agent-phase-analyst"))).toBe("Reading files");
-    expect(said(drawer.getByTestId("working-agent-phase-release-ops"))).toBe("Verifying build");
-    expect(drawer.getByText("Comparing the launch notes")).toBeInTheDocument();
-    expect(drawer.getByText("Read pricing.md")).toBeInTheDocument();
-    expect(drawer.getByText("Run checks")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("waiting-char-trigger"));
+    const sheet = within(screen.getByTestId("thinking-sheet"));
+    expect(sheet.getByText("Research Analyst · Reviewed launch plan")).toBeInTheDocument();
+    expect(sheet.getByText("Research Analyst · Comparing options")).toBeInTheDocument();
+    expect(sheet.getByText("Release Ops · Checking launch checklist")).toBeInTheDocument();
+    expect(screen.getByTestId("thinking-sheet")).not.toHaveTextContent("fact_set.json");
+    expect(screen.getByTestId("thinking-sheet")).not.toHaveTextContent("launch-plan.md");
+    fireEvent.click(sheet.getByTestId("thinking-sheet-close"));
+    expect(screen.queryByTestId("thinking-sheet")).not.toBeInTheDocument();
   });
 
-  it("stacks three circles and a +N circle past three, with WhatsApp-style multi-agent caption", () => {
+  it("caps Hair Bots at three and shows a +N overflow badge past three", () => {
     store = createWorkspaceStore({ demoMode: null });
     const turns: AttributedLive[] = [analyst, releaseOps, designer, writer].map((agent, i) => ({
       live: { turn: 10 + i, doing: null, text: "" },
       agent,
     }));
     render(list({ liveTurn: null, liveTurns: turns }));
-    expect(said(screen.getByTestId("working-group-label"))).toBe("Research Analyst, Release Ops, and 2 others are typing…");
-    const faces = screen.getByTestId("working-group-faces");
-    expect(faces.querySelectorAll('[data-testid^="agent-emblem-"]')).toHaveLength(3);
-    expect(within(faces).getByTestId("working-group-more").textContent).toBe("+1");
-    expect(within(faces).getByTestId("agent-emblem-designer").querySelector("svg path[data-part='hair']")).not.toBeNull();
-    expect(within(faces).queryByTestId("agent-emblem-writer")).not.toBeInTheDocument();
+    expect(screen.getByTestId("waiting-char-trigger").querySelectorAll('[data-testid^="waiting-bot-"]')).toHaveLength(3);
+    expect(screen.getByTestId("waiting-overflow-badge").textContent).toBe("+1");
+    expect(screen.queryByTestId("waiting-bot-writer")).not.toBeInTheDocument();
   });
 
-  it("keeps buffered replies inside the shared typing bubble until complete (no mid-word streaming)", () => {
+  it("keeps buffered replies quiet inside the waiting row (no mid-word streaming)", () => {
     store = createWorkspaceStore({ demoMode: null });
     render(
       list({
@@ -391,14 +387,14 @@ describe("MessageList grouped working row", () => {
     );
     expect(screen.queryByTestId("streaming-bubble")).not.toBeInTheDocument();
     expect(screen.getByTestId("working-group")).toHaveAttribute("data-count", "3");
-    expect(said(screen.getByTestId("working-group-label"))).toBe("Your assistant, Research Analyst, and 1 other are typing…");
+    expect(screen.getByTestId("working-group")).not.toHaveTextContent("Here is the launch summary");
   });
 
-  it("still renders an unattributed live turn via the calm typing bubble when no list of turns is given", () => {
+  it("renders an unattributed live turn via the calm Hair Bot waiting row", () => {
     store = createWorkspaceStore({ demoMode: null });
     render(list({ liveTurn: live("Half") }));
     expect(screen.queryByTestId("streaming-bubble")).not.toBeInTheDocument();
     expect(screen.getByTestId("working-group")).toHaveAttribute("data-count", "1");
-    expect(screen.getByTestId("working-group-label")).toHaveTextContent("Assistant is typing…");
+    expect(screen.getByTestId("waiting-shimmer-pill")).toHaveTextContent("");
   });
 });

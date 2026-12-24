@@ -11,15 +11,14 @@ import type { OpenSecondStatus } from "./status";
 
 /**
  * The room's title capsule in the floating top bar: a glass capsule with its teammate's face (or the channel's own icon) and the room's name (for
- * Main, the name you gave your ember); a tap opens the conversation's settings (a thread's: its task). What OpenSecond is doing there is read out with it, and a
- * working room's face wears its blue dot. An agent's room says it is one, and who the agent works for.
+ * Main, the name you gave your ember); a tap opens the conversation's settings (a thread's: its task). Kept calm: avatar and name only.
  */
 export function ChatTitle({
   name,
   status,
   agent,
   face,
-  working = false,
+  working: _working = false,
   hint = "Opens this conversation's settings",
   onPress,
 }: {
@@ -51,9 +50,9 @@ export function ChatTitle({
       >
         <View style={styles.row}>
           {face.kind === "channel" ? (
-            <ChannelIcon room={face.room} name={name} icon={face.icon} working={working} size={26} />
+            <ChannelIcon room={face.room} name={name} icon={face.icon} working={false} size={26} />
           ) : (
-            <TeammateAvatar role={face.role} name={name} size={26} state={asleep ? "sleep" : working ? "working" : "idle"} />
+            <TeammateAvatar role={face.role} name={name} size={26} state={asleep ? "sleep" : "idle"} />
           )}
           <Text numberOfLines={1} maxFontSizeMultiplier={barTextScale} style={[styles.title, { color: colors.text }]}>
             {name}

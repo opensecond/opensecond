@@ -873,3 +873,139 @@
   border-radius: 9999px;
   background-color: var(--eh-text);
 }
+
+/* Calm Hair Bot waiting indicator, shimmer capsule, and Liquid Glass Thinking sheet motion */
+@keyframes eh-bot-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes eh-hair-sway {
+  0%,
+  100% {
+    transform: rotate(-1.6deg);
+  }
+  50% {
+    transform: rotate(2.1deg);
+  }
+}
+
+@keyframes eh-halo-breathe {
+  0%,
+  100% {
+    opacity: 0.88;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.46;
+    transform: scale(1.11);
+  }
+}
+
+@keyframes eh-softdot {
+  0%,
+  100% {
+    opacity: 0.32;
+    transform: scale(0.9);
+  }
+  42% {
+    opacity: 0.94;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes eh-pill-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+@keyframes eh-happy-hop {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  38% {
+    transform: translateY(-5px) scale(1.06);
+  }
+  72% {
+    transform: translateY(0.5px) scale(0.99);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes eh-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 38%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 7px color-mix(in srgb, currentColor 0%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 0%, transparent);
+  }
+}
+
+.eh-blink-node {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 80ms ease-out;
+}
+
+.eh-gaze-node {
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.eh-hair-sway {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: eh-hair-sway 3.6s ease-in-out infinite;
+}
+
+.eh-bot-float {
+  animation: eh-bot-float 3.2s ease-in-out infinite;
+}
+
+.eh-halo-breathe {
+  animation: eh-halo-breathe 3.2s ease-in-out infinite;
+}
+
+.eh-happy-hop {
+  animation: eh-happy-hop 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.eh-pulse-ring {
+  animation: eh-pulse-ring 1.9s ease-out infinite;
+}
+
+.eh-pill-shimmer {
+  background-image: linear-gradient(108deg, #ffffff 18%, #fff6e4 42%, #ffe9be 52%, #ffffff 78%);
+  background-size: 240% 100%;
+  animation: eh-pill-shimmer 2.8s ease-in-out infinite;
+}
+
+:root[data-scheme="dark"] .eh-pill-shimmer {
+  background-image: linear-gradient(108deg, #1e1c19 16%, rgba(255, 184, 77, 0.18) 42%, rgba(255, 208, 133, 0.28) 52%, #1e1c19 80%);
+}
+
+.eh-softdot {
+  background-color: var(--eh-pill-waiting-ink);
+  animation: eh-softdot 1.8s ease-in-out infinite;
+}
+
+.eh-softdot:nth-child(2) {
+  animation-delay: 0.24s;
+}
+
+.eh-softdot:nth-child(3) {
+  animation-delay: 0.48s;
+}

@@ -14959,6 +14959,11 @@ export interface components {
             /** @description Masked short heading for the active thinking block, when extracted. */
             thinkingHeading?: string | null;
             /**
+             * @description Plain human-readable step lines derived strictly from explicit plan steps for the
+             *     Tap-to-Peek Thinking sheet (never raw tool calls, filenames, or JSON).
+             */
+            thinkingSteps?: components["schemas"]["ThinkingStep"][];
+            /**
              * Format: int64
              * @description Monotonic server turn id for correlating deltas and committed messages.
              */
@@ -15062,6 +15067,11 @@ export interface components {
             thinking?: string | null;
             /** @description Masked short heading for the active thinking block, when extracted. */
             thinkingHeading?: string | null;
+            /**
+             * @description Plain human-readable step lines derived strictly from explicit plan steps for the
+             *     Tap-to-Peek Thinking sheet (never raw tool calls, filenames, or JSON).
+             */
+            thinkingSteps?: components["schemas"]["ThinkingStep"][];
             /**
              * Format: int64
              * @description Monotonic server turn id for correlating deltas and committed messages.
@@ -15249,6 +15259,8 @@ export interface components {
             startedAt: components["schemas"]["Timestamp"];
             /** @description Current typing phase. */
             state: components["schemas"]["LiveTypingState"];
+            /** @description Plain human-readable step lines derived strictly from explicit plan steps. */
+            thinkingSteps?: components["schemas"]["ThinkingStep"][];
             /**
              * Format: int64
              * @description Server turn id.
@@ -22144,6 +22156,22 @@ export interface components {
             /** @description Always `true`. */
             ok: boolean;
         };
+        /** @description One plain human-readable step derived strictly from explicit task or turn plan steps. */
+        ThinkingStep: {
+            /** @description Stable identifier within the thinking feed. */
+            id: string;
+            /** @description Plain human-readable step line (never raw tool calls, filenames, or JSON). */
+            label: string;
+            /** @description Step progress state (`done`, `doing`, `todo`). */
+            state: components["schemas"]["ThinkingStepState"];
+        };
+        /**
+         * @description One of: done, doing, todo. A newer server may send another word; clients keep it as it is.
+         * @example done
+         * @example doing
+         * @example todo
+         */
+        ThinkingStepState: string;
         /** @description [`ACTIVITY`]'s answer: a thread's title, status and latest steps, oldest first. */
         ThreadActivity: {
             /**
