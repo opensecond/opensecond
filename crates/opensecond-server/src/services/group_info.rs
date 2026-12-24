@@ -334,10 +334,12 @@ impl GroupInfoService {
             }
         }
         self.app.live().notify_room_changed(room);
-        Ok(GroupMemberMutationResponse {
-            group: self.get_info(room).await?,
-            events,
-        })
+        let group = self.get_info(room).await?;
+        self.app
+            .sync()
+            .publish_group_info(room, None, Some(group.clone()), None)
+            .await;
+        Ok(GroupMemberMutationResponse { group, events })
     }
 
     /// Updates a member's canonical `mode`, group `is_lead` flag, and/or `share_past_messages` in
@@ -438,10 +440,12 @@ impl GroupInfoService {
             events.push(lead_event);
         }
         self.app.live().notify_room_changed(room);
-        Ok(GroupMemberMutationResponse {
-            group: self.get_info(room).await?,
-            events,
-        })
+        let group = self.get_info(room).await?;
+        self.app
+            .sync()
+            .publish_group_info(room, None, Some(group.clone()), None)
+            .await;
+        Ok(GroupMemberMutationResponse { group, events })
     }
 
     async fn update_lead_if_requested(
@@ -503,7 +507,7 @@ impl GroupInfoService {
         .await
     }
 
-    async fn build_member_views(
+    pub(crate) async fn build_member_views(
         &self,
         snapshot: &crate::services::scopes::ScopeSnapshot,
         room: RoomId,
@@ -647,7 +651,10 @@ impl GroupInfoService {
             .get(&agent_id)
             .cloned()
             .unwrap_or_else(|| fallback_agent_name(&agent_id));
-        scopes.store().remove_agent(room, &agent_id).await?;
+        let (_, remove_seq) = scopes
+            .store()
+            .remove_agent_with_seq(room, &agent_id)
+            .await?;
         self.app.agent_turns().reset_cursor(room, &agent_id).await?;
         self.app
             .execution_gate()
@@ -681,8 +688,18 @@ impl GroupInfoService {
             )
             .await?;
         self.app.live().notify_room_changed(room);
+        let group = self.get_info(room).await?;
+        self.app
+            .sync()
+            .publish_group_info(
+                room,
+                remove_seq,
+                Some(group.clone()),
+                Some(agent_id.as_str().to_owned()),
+            )
+            .await;
         Ok(GroupMemberMutationResponse {
-            group: self.get_info(room).await?,
+            group,
             events: vec![event],
         })
     }
@@ -948,7 +965,19 @@ impl GroupInfoService {
             .pop()
             .ok_or_else(|| GroupInfoError::refused("could not build group event message"))?;
         chat_msg.blocks = vec![msg_block];
-        self.app.live().push_message(room, None, chat_msg.clone());
+        let seq = self
+            .app
+            .sync()
+            .publish_message(room, None, &stored, &chat_msg, None, None)
+            .await;
+        self.app.live().push_message_with_sync(
+            room,
+            None,
+            chat_msg.clone(),
+            Some(seq),
+            stored.client_id,
+            stored.author_is_guest,
+        );
         Ok(chat_msg)
     }
 }

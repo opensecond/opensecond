@@ -210,6 +210,18 @@ impl ScopeStore {
         }
         .insert(&txn)
         .await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                inserted.id.to_string(),
+                Some(RoomId::new(inserted.id)),
+                Some(new.space),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
         for (agent, mode) in &new.agents {
             upsert_agent(
                 &txn,
@@ -251,10 +263,8 @@ impl ScopeStore {
                 value: name.to_owned(),
             }));
         }
-        let Some(parent_row) = room::Entity::find_by_id(parent.get())
-            .one(&self.conn)
-            .await?
-        else {
+        let txn = begin_write(&self.conn).await?;
+        let Some(parent_row) = room::Entity::find_by_id(parent.get()).one(&txn).await? else {
             return Err(ScopeStoreError::NotFound(parent));
         };
         let inserted = room::ActiveModel {
@@ -270,8 +280,35 @@ impl ScopeStore {
             kind: Set(ScopeLifetime::Bounded.as_str().to_owned()),
             ..Default::default()
         }
-        .insert(&self.conn)
+        .insert(&txn)
         .await?;
+        let room_id = RoomId::new(inserted.id);
+        let space_id = SpaceId::new(inserted.space_id);
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                inserted.id.to_string(),
+                Some(room_id),
+                Some(space_id),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Thread,
+                inserted.id.to_string(),
+                Some(room_id),
+                Some(space_id),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+        txn.commit().await?;
         Ok(from_row(inserted)?)
     }
 
@@ -285,12 +322,27 @@ impl ScopeStore {
         id: RoomId,
         visibility: Visibility,
     ) -> Result<(), ScopeStoreError> {
-        let Some(row) = room::Entity::find_by_id(id.get()).one(&self.conn).await? else {
+        let txn = begin_write(&self.conn).await?;
+        let Some(row) = room::Entity::find_by_id(id.get()).one(&txn).await? else {
             return Err(ScopeStoreError::NotFound(id));
         };
+        let space_id = SpaceId::new(row.space_id);
         let mut active = row.into_active_model();
         active.visibility = Set(visibility.as_str().to_owned());
-        active.update(&self.conn).await?;
+        active.update(&txn).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                id.get().to_string(),
+                Some(id),
+                Some(space_id),
+                opensecond_core::sync::SyncOp::Upsert,
+                Timestamp::now(),
+            ),
+        )
+        .await?;
+        txn.commit().await?;
         Ok(())
     }
 
@@ -369,11 +421,14 @@ impl ScopeStore {
         scope: RoomId,
         entry: &RosterEntry,
     ) -> Result<(), ScopeStoreError> {
-        let Some(meta) = self.meta(scope).await? else {
+        let txn = begin_write(&self.conn).await?;
+        let Some(row) = room::Entity::find_by_id(scope.get()).one(&txn).await? else {
             return Err(ScopeStoreError::NotFound(scope));
         };
+        let meta = meta_of(&row)?;
         check_role(meta.lifetime, entry.role)?;
-        upsert_agent(&self.conn, scope, entry).await?;
+        upsert_agent(&txn, scope, entry).await?;
+        txn.commit().await?;
         Ok(())
     }
 
@@ -383,12 +438,49 @@ impl ScopeStore {
     ///
     /// [`DbError`].
     pub async fn remove_agent(&self, scope: RoomId, agent: &AgentId) -> Result<bool, DbError> {
+        self.remove_agent_with_seq(scope, agent)
+            .await
+            .map(|(removed, _)| removed)
+    }
+
+    /// Atomically removes `agent` from `scope`'s roster and appends a `room_member` delete
+    /// tombstone to `sync_changes`, returning `(removed, tombstone_seq)`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn remove_agent_with_seq(
+        &self,
+        scope: RoomId,
+        agent: &AgentId,
+    ) -> Result<(bool, Option<u64>), DbError> {
+        let txn = begin_write(&self.conn).await?;
         let deleted = scope_agent::Entity::delete_many()
             .filter(scope_agent::Column::ScopeId.eq(scope.get()))
             .filter(scope_agent::Column::Agent.eq(agent.as_str()))
-            .exec(&self.conn)
+            .exec(&txn)
             .await?;
-        Ok(deleted.rows_affected > 0)
+        let seq = if deleted.rows_affected > 0 {
+            let space_id = crate::sync_changes::room_space_in_tx(&txn, scope).await?;
+            Some(
+                crate::sync_changes::SyncChangeStore::record_in_tx(
+                    &txn,
+                    &crate::sync_changes::NewSyncChange::new(
+                        opensecond_core::sync::SyncEntityKind::RoomMember,
+                        format!("{}:{}", scope.get(), agent.as_str()),
+                        Some(scope),
+                        space_id,
+                        opensecond_core::sync::SyncOp::Delete,
+                        Timestamp::now(),
+                    ),
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        txn.commit().await?;
+        Ok((deleted.rows_affected > 0, seq))
     }
 
     /// Distinct [`AgentId`]s holding an active `thread_guest` or `channel_guest` invitation in
@@ -605,13 +697,10 @@ impl ScopeStore {
         scope: RoomId,
         now: Timestamp,
     ) -> Result<bool, ScopeStoreError> {
-        if room::Entity::find_by_id(scope.get())
-            .one(&self.conn)
-            .await?
-            .is_none()
-        {
+        let txn = begin_write(&self.conn).await?;
+        let Some(row) = room::Entity::find_by_id(scope.get()).one(&txn).await? else {
             return Err(ScopeStoreError::NotFound(scope));
-        }
+        };
         let inserted = scope_star::Entity::insert(scope_star::ActiveModel {
             user: Set(user.to_owned()),
             scope_id: Set(scope.get()),
@@ -622,8 +711,23 @@ impl ScopeStore {
                 .do_nothing()
                 .to_owned(),
         )
-        .exec_without_returning(&self.conn)
+        .exec_without_returning(&txn)
         .await?;
+        if inserted > 0 {
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Room,
+                    scope.get().to_string(),
+                    Some(scope),
+                    Some(SpaceId::new(row.space_id)),
+                    opensecond_core::sync::SyncOp::Upsert,
+                    now,
+                ),
+            )
+            .await?;
+        }
+        txn.commit().await?;
         Ok(inserted > 0)
     }
 
@@ -633,11 +737,28 @@ impl ScopeStore {
     ///
     /// [`DbError`].
     pub async fn unstar(&self, user: &str, scope: RoomId) -> Result<bool, DbError> {
+        let txn = begin_write(&self.conn).await?;
         let deleted = scope_star::Entity::delete_many()
             .filter(scope_star::Column::User.eq(user))
             .filter(scope_star::Column::ScopeId.eq(scope.get()))
-            .exec(&self.conn)
+            .exec(&txn)
             .await?;
+        if deleted.rows_affected > 0 {
+            let space_id = crate::sync_changes::room_space_in_tx(&txn, scope).await?;
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Room,
+                    scope.get().to_string(),
+                    Some(scope),
+                    space_id,
+                    opensecond_core::sync::SyncOp::Upsert,
+                    Timestamp::now(),
+                ),
+            )
+            .await?;
+        }
+        txn.commit().await?;
         Ok(deleted.rows_affected > 0)
     }
 
@@ -813,6 +934,19 @@ async fn upsert_agent<C: ConnectionTrait>(
             .to_owned(),
     )
     .exec(conn)
+    .await?;
+    let space_id = crate::sync_changes::room_space_in_tx(conn, scope).await?;
+    crate::sync_changes::SyncChangeStore::record_in_tx(
+        conn,
+        &crate::sync_changes::NewSyncChange::new(
+            opensecond_core::sync::SyncEntityKind::RoomMember,
+            format!("{}:{}", scope.get(), entry.agent.as_str()),
+            Some(scope),
+            space_id,
+            opensecond_core::sync::SyncOp::Upsert,
+            entry.added_at,
+        ),
+    )
     .await?;
     Ok(())
 }

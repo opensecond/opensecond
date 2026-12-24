@@ -132,6 +132,11 @@ pub struct TalkRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub mode: Option<BusySendMode>,
+    /// Optional client-supplied idempotency key (`clientId` / `client_id`) for optimistic outbox
+    /// reconciliation and retry deduplication.
+    #[serde(default, alias = "client_id", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 128)))]
+    pub client_id: Option<String>,
 }
 
 impl TalkRequest {
@@ -146,7 +151,16 @@ impl TalkRequest {
             quotes: Vec::new(),
             room,
             mode: None,
+            client_id: None,
         }
+    }
+
+    /// Sets the client-supplied idempotency key echoed on reply and SSE/sync events.
+    #[must_use]
+    pub fn with_client_id(mut self, client_id: impl Into<String>) -> Self {
+        let trimmed = client_id.into().trim().to_owned();
+        self.client_id = (!trimmed.is_empty()).then_some(trimmed);
+        self
     }
 
     /// Override the configured busy send mode for this message.
@@ -187,7 +201,8 @@ impl TalkRequest {
 }
 
 /// `POST /api/talk`'s answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct TalkReply {
     /// Always `true`: a failure is an `ErrorBody` with status 500.
@@ -196,9 +211,12 @@ pub struct TalkReply {
     /// polls.
     #[serde(default)]
     pub started: bool,
-    /// The message's id, when the server gives it.
+    /// The committed message's id, when stored directly (or returned from a `clientId` retry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<MessageId>,
+    /// Echoed client-supplied idempotency key when provided on the request.
+    #[serde(default, alias = "client_id", skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
     /// Set when the message waits in the room's queue behind the running turn: its queued id.
     /// It is not in the chat until its turn starts (`state.queued` has it meanwhile).
     #[serde(default, skip_serializing_if = "Option::is_none")]

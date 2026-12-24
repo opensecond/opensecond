@@ -113,6 +113,12 @@ impl AppState {
         &self.inner.chat.intake_privacy
     }
 
+    /// Delta sync envelope builder, `sync_changes` pruner, and SSE `v=5` live entity hub.
+    #[must_use]
+    pub fn sync(&self) -> &crate::services::sync::SyncService {
+        &self.inner.chat.sync
+    }
+
     /// How the built-in services run their model calls.
     #[must_use]
     pub fn builtin_ai(&self) -> &crate::services::builtin_ai::BuiltinAi {

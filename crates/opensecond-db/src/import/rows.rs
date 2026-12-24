@@ -829,6 +829,7 @@ impl ImportStore {
                 author_is_guest: NotSet,
                 hop: NotSet,
                 run_id: NotSet,
+                client_id: NotSet,
             });
             message::Entity::insert_many(models).exec(&self.txn).await?;
         }

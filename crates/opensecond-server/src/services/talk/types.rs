@@ -427,6 +427,8 @@ pub enum TalkError {
 pub enum Said {
     /// It is in the chat: its turn started (or it waits for an offline hut, or the restart).
     Posted(Message),
+    /// A retry presented a `client_id` already committed in this room; no new row or turn ran.
+    Duplicate(Message),
     /// An earlier turn still runs in its room: it waits in the room's queue, out of the chat.
     Queued(QueuedId),
 }
@@ -436,7 +438,7 @@ impl Said {
     #[must_use]
     pub fn message(&self) -> Option<&Message> {
         match self {
-            Self::Posted(message) => Some(message),
+            Self::Posted(message) | Self::Duplicate(message) => Some(message),
             Self::Queued(_) => None,
         }
     }

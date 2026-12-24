@@ -22,8 +22,10 @@ fn msg(id: i64, author: Author, text: &str) -> Message {
         created_at: Timestamp::from_second(1_800_000_000).unwrap(),
         reply_to: None,
         author_agent_id: None,
+        author_is_guest: false,
         hop: 0,
         run_id: None,
+        client_id: None,
     }
 }
 

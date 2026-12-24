@@ -66,6 +66,7 @@ mod settings;
 mod settings_pages;
 mod setup;
 mod state;
+mod sync;
 mod talk;
 mod task_threads;
 mod task_views;
@@ -115,6 +116,21 @@ const BEARER: &str = "bearer";
         opensecond_api::task_live::TaskLiveEvent,
         opensecond_api::workspace::WorkspaceMigrationEvent,
         opensecond_api::provisioning::ProvisionProgressEvent,
+        opensecond_api::sync::SyncQuery,
+        opensecond_api::sync::SyncEntityKind,
+        opensecond_api::sync::SyncTombstone,
+        opensecond_api::sync::SyncRoomMember,
+        opensecond_api::sync::SyncEntityEntry,
+        opensecond_api::sync::SyncMessage,
+        opensecond_api::sync::SyncResponse,
+        opensecond_api::sync::AgentUpdatedEvent,
+        opensecond_api::sync::RoomUpdatedEvent,
+        opensecond_api::sync::GroupInfoUpdatedEvent,
+        opensecond_api::sync::ThreadUpdatedEvent,
+        opensecond_api::sync::ApprovalUpdatedEvent,
+        opensecond_api::sync::SpaceUpdatedEvent,
+        opensecond_api::rooms::RoomPatchBody,
+        opensecond_api::rooms::GroupBriefConflictBody,
     )),
     tags(
         (name = "auth", description = "Pairing a device and renewing its session"),
@@ -229,6 +245,7 @@ fn core_chat_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> 
         .routes(routes!(connect::probe))
         .routes(routes!(link::link_statement))
         .routes(routes!(state::state))
+        .routes(routes!(sync::sync))
         .routes(routes!(live::live))
         .routes(routes!(talk::talk))
         .routes(routes!(talk::seen))
@@ -342,6 +359,7 @@ fn task_and_goal_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppSta
             canonical_threads::update
         ))
         .routes(routes!(canonical_threads::send_message))
+        .routes(routes!(canonical_threads::reply))
         .routes(routes!(canonical_threads::update_work))
         .routes(routes!(canonical_threads::assign))
         .routes(routes!(delegation::delegate))

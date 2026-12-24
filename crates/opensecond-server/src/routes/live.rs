@@ -4,10 +4,10 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::extract::{FromRequestParts, Query, State};
-use axum::http::HeaderName;
 use axum::http::request::Parts;
-use axum::response::IntoResponse;
+use axum::http::{HeaderMap, HeaderName, StatusCode, Uri};
 use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
 use futures_util::Stream;
 use opensecond_api::approvals::{APPROVALS_EVENT, ApprovalsEvent};
 use opensecond_api::error::ErrorBody;
@@ -37,8 +37,9 @@ use tokio_util::sync::CancellationToken;
 use crate::app::AppState;
 use crate::convert::room_to_api;
 use crate::error::ApiError;
-use crate::extract::{RoomParam, Viewer};
+use crate::extract::{RoomParam, SignedIn, reject_execution_token};
 use crate::services::live::{LiveHub, Streamed, live_plan_to_thinking_steps};
+use crate::services::sync::{SyncAccessScope, SyncLiveEvent, SyncServiceError};
 
 /// Asks proxies (nginx) not to buffer the stream.
 const NO_BUFFERING: (HeaderName, &str) = (HeaderName::from_static("x-accel-buffering"), "no");
@@ -50,13 +51,20 @@ const COALESCE_WINDOW: Duration = Duration::from_millis(30);
 struct StreamQueryParams {
     v: Option<u8>,
     delivery: Option<String>,
+    scope: Option<String>,
+    since: Option<u64>,
+    #[serde(alias = "asAgent")]
+    as_agent: Option<String>,
 }
 
-/// Optional `?v=` and `?delivery=` query parameters, ignoring malformed values like `RoomParam` does.
-#[derive(Clone, Copy, Debug)]
+/// Optional `?v=`, `?delivery=`, `?scope=`, `?since=`, and `?as_agent=` query parameters.
+#[derive(Clone, Debug)]
 pub(super) struct LiveStreamParams {
     v: Option<u8>,
     delivery: Option<DeliveryMode>,
+    scope: Option<String>,
+    since: Option<u64>,
+    as_agent: Option<String>,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for LiveStreamParams {
@@ -72,7 +80,39 @@ impl<S: Send + Sync> FromRequestParts<S> for LiveStreamParams {
             .as_ref()
             .and_then(|p| p.delivery.as_deref())
             .and_then(DeliveryMode::parse);
-        Ok(Self { v, delivery })
+        let scope = params
+            .as_ref()
+            .and_then(|p| p.scope.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let since = params.as_ref().and_then(|p| p.since);
+        let as_agent = params
+            .as_ref()
+            .and_then(|p| p.as_agent.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        Ok(Self {
+            v,
+            delivery,
+            scope,
+            since,
+            as_agent,
+        })
+    }
+}
+
+fn resume_cursor(headers: &HeaderMap, since: Option<u64>) -> Option<u64> {
+    let last_event_id = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| raw.trim().parse::<u64>().ok());
+    match (last_event_id, since) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
     }
 }
 
@@ -119,16 +159,156 @@ impl<S: Send + Sync> FromRequestParts<S> for LiveStreamParams {
             description = "Sign-in is enforced and there is no session",
             body = ErrorBody
         ),
+        (
+            status = 403,
+            description = "Execution token rejected or requested agent scope denied",
+            body = ErrorBody
+        ),
     )
  )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "handles execution-token rejection, Home SSE v=5 replay/live merge, and room-scoped SSE streams"
+)]
 pub(super) async fn live(
     State(app): State<AppState>,
-    Viewer(viewer): Viewer,
+    headers: HeaderMap,
+    uri: Uri,
+    device: Result<SignedIn, ApiError>,
     RoomParam(asked): RoomParam,
     params: LiveStreamParams,
-) -> Result<impl IntoResponse, ApiError> {
-    let room = app.state().resolve(asked).await?;
-    let live_stream = build_live_stream(&app, room, params).await;
+) -> Response {
+    if let Err(refused) = reject_execution_token(&headers, &uri, &app) {
+        return refused;
+    }
+    let keep_alive = KeepAlive::new()
+        .interval(Duration::from_secs(PING_INTERVAL_SECS))
+        .text("ping");
+    let resume_since = resume_cursor(&headers, params.since);
+
+    // Global Home SSE v=5 stream: requires a paired device session in BOTH auth modes.
+    if params.scope.as_deref() == Some("home") {
+        if let Err(err) = SignedIn::acting(device) {
+            return err.into_response();
+        }
+        let access_scope = match app
+            .sync()
+            .resolve_access_scope(params.as_agent.as_deref(), &[])
+            .await
+        {
+            Ok(scope) => scope,
+            Err(SyncServiceError::InvalidAgent(msg) | SyncServiceError::Denied(msg)) => {
+                return (StatusCode::FORBIDDEN, axum::Json(ErrorBody::new(msg))).into_response();
+            }
+            Err(SyncServiceError::Database(err)) => {
+                tracing::error!(error = %err, "home live scope resolution failed");
+                return ApiError::Internal.into_response();
+            }
+        };
+        // Subscribe BEFORE replaying so no committed event slips between replay and live tail.
+        let rx = app.sync().subscribe();
+        let replayed = if let Some(since) = resume_since {
+            match Box::pin(app.sync().replay_since(since, &access_scope, None)).await {
+                Ok(events) => events,
+                Err(error) => {
+                    tracing::error!(since, %error, "home live SSE replay failed");
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        let stream = sync_entity_stream(
+            replayed,
+            rx,
+            access_scope,
+            None,
+            false,
+            app.stopping().clone(),
+        );
+        return ([NO_BUFFERING], Sse::new(stream).keep_alive(keep_alive)).into_response();
+    }
+
+    let viewer = match device {
+        Ok(SignedIn(id)) => Some(id),
+        Err(ApiError::DeviceRequired) => match app.auth_mode() {
+            crate::config::AuthMode::Enforce => return ApiError::SignInRequired.into_response(),
+            crate::config::AuthMode::Report => {
+                app.report_log().note(None, uri.path());
+                None
+            }
+        },
+        Err(other) => return other.into_response(),
+    };
+    if params.as_agent.is_some() && viewer.is_none() {
+        return ApiError::SignInRequired.into_response();
+    }
+    let room = match app.state().resolve(asked).await {
+        Ok(room) => room,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+    let access_scope = if params.as_agent.is_some() {
+        match app
+            .sync()
+            .resolve_access_scope(params.as_agent.as_deref(), &[room])
+            .await
+        {
+            Ok(scope) => scope,
+            Err(SyncServiceError::InvalidAgent(msg) | SyncServiceError::Denied(msg)) => {
+                return (StatusCode::FORBIDDEN, axum::Json(ErrorBody::new(msg))).into_response();
+            }
+            Err(SyncServiceError::Database(err)) => {
+                tracing::error!(error = %err, "room live scope resolution failed");
+                return ApiError::Internal.into_response();
+            }
+        }
+    } else {
+        SyncAccessScope::OwnerWorkspace
+    };
+
+    let resolved = resolve_live_stream(params.v, params.delivery);
+    let is_v5 = resolved.is_some_and(|r| r.version >= opensecond_api::live::LIVE_STREAM_V5);
+    let room_sync_stream = if is_v5 {
+        let rx = app.sync().subscribe();
+        let replayed = if let Some(since) = resume_since {
+            match Box::pin(app.sync().replay_since(since, &access_scope, Some(room))).await {
+                Ok(events) => events,
+                Err(error) => {
+                    tracing::error!(%room, since, %error, "room live SSE replay failed");
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        Some(sync_entity_stream(
+            replayed,
+            rx,
+            access_scope.clone(),
+            Some(room),
+            true,
+            app.stopping().clone(),
+        ))
+    } else {
+        None
+    };
+
+    let live_stream = build_live_stream(&app, room, resolved, &access_scope).await;
+    let room_context = room_context_events(
+        app.room_context().events().subscribe(),
+        room_to_api(room),
+        app.stopping().clone(),
+    );
+    if matches!(access_scope, SyncAccessScope::Scoped { .. }) {
+        let scoped_base = futures_util::stream::select(live_stream, room_context);
+        let events: std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> =
+            if let Some(sync_stream) = room_sync_stream {
+                Box::pin(futures_util::stream::select(scoped_base, sync_stream))
+            } else {
+                Box::pin(scoped_base)
+            };
+        return ([NO_BUFFERING], Sse::new(events).keep_alive(keep_alive)).into_response();
+    }
     let live_and_approvals = futures_util::stream::select(
         live_stream,
         // Approvals are a signed-in device's to hear of, never report mode's pass.
@@ -144,14 +324,7 @@ pub(super) async fn live(
             app.stopping().clone(),
         ),
     );
-    let live_and_context = futures_util::stream::select(
-        live_and_notifs,
-        room_context_events(
-            app.room_context().events().subscribe(),
-            room_to_api(room),
-            app.stopping().clone(),
-        ),
-    );
+    let live_and_context = futures_util::stream::select(live_and_notifs, room_context);
     let live_and_rooms = futures_util::stream::select(
         live_and_context,
         room_list_events(app.rooms().events().subscribe(), app.stopping().clone()),
@@ -187,7 +360,7 @@ pub(super) async fn live(
             app.stopping().clone(),
         ),
     );
-    let events = futures_util::stream::select(
+    let base_events = futures_util::stream::select(
         live_with_onboarding,
         broadcast_json_events(
             app.live().subscribe_provisioning_progress(),
@@ -195,19 +368,23 @@ pub(super) async fn live(
             app.stopping().clone(),
         ),
     );
-    let keep_alive = KeepAlive::new()
-        .interval(Duration::from_secs(PING_INTERVAL_SECS))
-        .text("ping");
-    Ok(([NO_BUFFERING], Sse::new(events).keep_alive(keep_alive)))
+    let events: std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> =
+        if let Some(sync_stream) = room_sync_stream {
+            Box::pin(futures_util::stream::select(base_events, sync_stream))
+        } else {
+            Box::pin(base_events)
+        };
+    ([NO_BUFFERING], Sse::new(events).keep_alive(keep_alive)).into_response()
 }
 
 async fn build_live_stream(
     app: &AppState,
     room: RoomId,
-    params: LiveStreamParams,
+    resolved: Option<opensecond_core::live_delivery::ResolvedLiveStream>,
+    access_scope: &SyncAccessScope,
 ) -> std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> {
     let initial_task_steps = app.tasks().thinking_steps_for_room(room).await;
-    match resolve_live_stream(params.v, params.delivery) {
+    match resolved {
         Some(resolved) if resolved.buffered => {
             let default_agent_name = app
                 .ember_name()
@@ -217,13 +394,14 @@ async fn build_live_stream(
                 .map(|page| page.name)
                 .filter(|name| !name.trim().is_empty())
                 .unwrap_or_else(|| "OpenSecond".to_owned());
-            Box::pin(events_buffered(
+            Box::pin(events_buffered_scoped(
                 app.live().clone(),
                 room,
                 app.stopping().clone(),
                 StreamVersion(resolved.version),
                 default_agent_name,
                 initial_task_steps,
+                access_scope.clone(),
             ))
         }
         Some(resolved) => Box::pin(events_sequenced_with_steps(
@@ -459,36 +637,42 @@ fn coalesced_event(item: Coalesced) -> Event {
 }
 
 fn stream_event(event: &RoomStreamEvent) -> Event {
-    let (name, json) = match event {
-        RoomStreamEvent::Snapshot(snap) => (SNAPSHOT_EVENT, serde_json::to_string(snap)),
-        RoomStreamEvent::Delta(delta) => (DELTA_EVENT, serde_json::to_string(delta)),
-        RoomStreamEvent::Think(think) => (THINK_EVENT, serde_json::to_string(think)),
-        RoomStreamEvent::Step(step) => (STEP_EVENT, serde_json::to_string(step)),
-        RoomStreamEvent::Plan(plan) => (PLAN_EVENT, serde_json::to_string(plan)),
-        RoomStreamEvent::Subagent(sub) => (SUBAGENT_EVENT, serde_json::to_string(sub)),
-        RoomStreamEvent::Typing(typing) => (TYPING_EVENT, serde_json::to_string(typing)),
-        RoomStreamEvent::Message(msg) => (MESSAGE_EVENT, serde_json::to_string(msg)),
-        RoomStreamEvent::TurnEnd(end) => (TURN_END_EVENT, serde_json::to_string(end)),
-        RoomStreamEvent::Queue(queue) => (QUEUE_EVENT, serde_json::to_string(queue)),
+    let (name, json, sse_id) = match event {
+        RoomStreamEvent::Snapshot(snap) => (SNAPSHOT_EVENT, serde_json::to_string(snap), None),
+        RoomStreamEvent::Delta(delta) => (DELTA_EVENT, serde_json::to_string(delta), None),
+        RoomStreamEvent::Think(think) => (THINK_EVENT, serde_json::to_string(think), None),
+        RoomStreamEvent::Step(step) => (STEP_EVENT, serde_json::to_string(step), None),
+        RoomStreamEvent::Plan(plan) => (PLAN_EVENT, serde_json::to_string(plan), None),
+        RoomStreamEvent::Subagent(sub) => (SUBAGENT_EVENT, serde_json::to_string(sub), None),
+        RoomStreamEvent::Typing(typing) => (TYPING_EVENT, serde_json::to_string(typing), None),
+        RoomStreamEvent::Message(msg) => (
+            MESSAGE_EVENT,
+            serde_json::to_string(msg),
+            msg.seq.filter(|s| *s > 0),
+        ),
+        RoomStreamEvent::TurnEnd(end) => (TURN_END_EVENT, serde_json::to_string(end), None),
+        RoomStreamEvent::Queue(queue) => (QUEUE_EVENT, serde_json::to_string(queue), None),
     };
     let payload = json.unwrap_or_else(|_| "null".to_owned());
-    Event::default().event(name).data(payload)
+    let mut sse = Event::default().event(name).data(payload);
+    if let Some(id) = sse_id {
+        sse = sse.id(id.to_string());
+    }
+    sse
 }
 
-/// Buffered room events (`?delivery=buffered` or `?v=5`): suppresses incremental `delta` and
-/// `think` chunks, emits lightweight `event: typing` frames on phase transitions and every 4s,
-/// debounces `event: step` updates to 500ms, and emits the complete `chat_message` + `turn_end`.
-pub(super) fn events_buffered(
+fn events_buffered_scoped(
     hub: LiveHub,
     room: RoomId,
     stopping: CancellationToken,
     version: StreamVersion,
     default_agent_name: String,
     initial_task_steps: Vec<ThinkingStep>,
+    scope: SyncAccessScope,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     let (tx, rx) = mpsc::channel::<Event>(128);
     let subscribed = hub.subscribe_v2(room);
-    tokio::spawn(relay_buffered(
+    tokio::spawn(relay_buffered_scoped(
         hub,
         room,
         stopping,
@@ -497,6 +681,7 @@ pub(super) fn events_buffered(
         default_agent_name,
         initial_task_steps,
         subscribed,
+        scope,
     ));
     futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|event| (Ok(event), rx))
@@ -527,6 +712,93 @@ fn hydrate_thinking_steps(live: &mut Live, fallback_task_steps: &[ThinkingStep])
     }
 }
 
+fn live_message_visible_in_scope(
+    scope: &SyncAccessScope,
+    room: RoomId,
+    msg: &opensecond_api::live::LiveMessageEvent,
+) -> bool {
+    if matches!(scope, SyncAccessScope::OwnerWorkspace) {
+        return true;
+    }
+    let Ok(ts) = msg.message.at.as_str().parse::<jiff::Timestamp>() else {
+        return false;
+    };
+    scope.allows_message(
+        room,
+        opensecond_core::MessageId::new(msg.message.id.get()),
+        ts,
+    )
+}
+
+fn sync_entity_stream(
+    replayed: Vec<SyncLiveEvent>,
+    mut rx: broadcast::Receiver<SyncLiveEvent>,
+    scope: SyncAccessScope,
+    room_filter: Option<RoomId>,
+    skip_live_chat_messages: bool,
+    stopping: CancellationToken,
+) -> impl Stream<Item = Result<Event, Infallible>> {
+    let (tx, out_rx) = mpsc::channel::<Event>(128);
+    tokio::spawn(async move {
+        let mut last_seq = 0_u64;
+        for ev in replayed {
+            if room_filter.is_some_and(|rf| ev.room_id() != Some(rf)) {
+                continue;
+            }
+            if !ev.visible_in(&scope) {
+                continue;
+            }
+            let seq = ev.seq();
+            if seq > 0 && seq <= last_seq {
+                continue;
+            }
+            if seq > last_seq {
+                last_seq = seq;
+            }
+            if tx.send(ev.to_sse_event_for_scope(&scope)).await.is_err() {
+                return;
+            }
+        }
+        loop {
+            tokio::select! {
+                () = tx.closed() => return,
+                () = stopping.cancelled() => return,
+                recv = rx.recv() => match recv {
+                    Ok(ev) => {
+                        if skip_live_chat_messages && ev.is_chat_message() {
+                            continue;
+                        }
+                        if room_filter.is_some_and(|rf| ev.room_id() != Some(rf)) {
+                            continue;
+                        }
+                        if !ev.visible_in(&scope) {
+                            continue;
+                        }
+                        let seq = ev.seq();
+                        if seq > 0 && seq <= last_seq {
+                            continue;
+                        }
+                        if seq > last_seq {
+                            last_seq = seq;
+                        }
+                        if tx.send(ev.to_sse_event_for_scope(&scope)).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        }
+    });
+    futures_util::stream::unfold(out_rx, |mut rx| async move {
+        rx.recv().await.map(|event| (Ok(event), rx))
+    })
+}
+
+/// Buffered room events (`?delivery=buffered` or `?v=5`): suppresses incremental `delta` and
+/// `think` chunks, emits lightweight `event: typing` frames on phase transitions and every 4s,
+/// debounces `event: step` updates to 500ms, and emits the complete `chat_message` + `turn_end`.
 fn typing_frame_to_api(frame: TypingFrame) -> LiveTypingEvent {
     LiveTypingEvent {
         turn: frame.turn,
@@ -671,9 +943,10 @@ fn elapsed_ms(origin: tokio::time::Instant) -> u64 {
     u64::try_from(origin.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
+#[cfg(test)]
 #[expect(
     clippy::too_many_arguments,
-    reason = "buffered relay loop task owns hub subscription, stream version, and initial task steps"
+    reason = "test wrapper forwarding to relay_buffered_scoped with OwnerWorkspace scope"
 )]
 async fn relay_buffered(
     hub: LiveHub,
@@ -683,7 +956,36 @@ async fn relay_buffered(
     version: StreamVersion,
     default_agent_name: String,
     initial_task_steps: Vec<ThinkingStep>,
+    subscribed: (LiveSnapshot, broadcast::Receiver<Streamed>),
+) {
+    relay_buffered_scoped(
+        hub,
+        room,
+        stopping,
+        tx,
+        version,
+        default_agent_name,
+        initial_task_steps,
+        subscribed,
+        SyncAccessScope::OwnerWorkspace,
+    )
+    .await;
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "buffered relay loop state with initial task steps and fail-closed ReadableScope filter"
+)]
+async fn relay_buffered_scoped(
+    hub: LiveHub,
+    room: RoomId,
+    stopping: CancellationToken,
+    tx: mpsc::Sender<Event>,
+    version: StreamVersion,
+    default_agent_name: String,
+    initial_task_steps: Vec<ThinkingStep>,
     (initial, mut bcast): (LiveSnapshot, broadcast::Receiver<Streamed>),
+    scope: SyncAccessScope,
 ) {
     let origin = tokio::time::Instant::now();
     let mut tracker = BufferedRelayTracker::new("main", default_agent_name);
@@ -753,6 +1055,7 @@ async fn relay_buffered(
                     version,
                     &initial_task_steps,
                     now_ms,
+                    &scope,
                 )
                 .await
                 {
@@ -779,6 +1082,7 @@ async fn handle_buffered_recv(
     version: StreamVersion,
     fallback_task_steps: &[ThinkingStep],
     now_ms: u64,
+    scope: &SyncAccessScope,
 ) -> bool {
     let fallback_started_at = opensecond_core::SystemClock.now().to_string();
     let event = match recv {
@@ -948,6 +1252,9 @@ async fn handle_buffered_recv(
             .await
             .is_ok(),
         RoomStreamEvent::Message(msg) => {
+            if !live_message_visible_in_scope(scope, room, &msg) {
+                return true;
+            }
             if let Some(turn) = msg.turn {
                 tracker.clear_pending_step(turn);
                 if let Some(step) = pending_steps.remove(&turn)

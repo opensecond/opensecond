@@ -66,6 +66,7 @@ pub mod secret_link;
 pub mod session;
 pub mod space;
 pub mod supervise;
+pub mod sync;
 pub mod task;
 pub mod theme;
 pub mod thread;

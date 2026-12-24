@@ -72,10 +72,14 @@ export interface LiveSubagentEvent {
 }
 
 export interface LiveMessageEvent {
+  seq?: number | null;
+  roomId?: number | null;
   turn?: number | null;
   message: ChatMsg;
   agentId?: string | null;
   agentName?: string | null;
+  clientId?: string | null;
+  isGuestAuthored?: boolean;
 }
 
 export type TurnEndReason = "replied" | "no_reply" | "stopped" | "failed" | "idle" | (string & {});

@@ -81,6 +81,7 @@ impl RoomNotificationStore {
     ) -> Result<StoredRoomNotificationPrefs, DbError> {
         let ts = millis(now);
         let (icon_kind, icon_glyph, icon_color, icon_path) = encode_icon(prefs.icon.as_ref());
+        let txn = crate::begin_write(&self.conn).await?;
         room_notification_prefs::Entity::insert(room_notification_prefs::ActiveModel {
             room_id: Set(room.get()),
             mode: Set(prefs.mode.as_str().to_owned()),
@@ -112,8 +113,22 @@ impl RoomNotificationStore {
                 ])
                 .to_owned(),
         )
-        .exec_without_returning(&self.conn)
+        .exec_without_returning(&txn)
         .await?;
+        let space_id = crate::sync_changes::room_space_in_tx(&txn, room).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::EntityCache,
+                format!("room_notifications:{}", room.get()),
+                Some(room),
+                space_id,
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+        txn.commit().await?;
         Ok(StoredRoomNotificationPrefs {
             room,
             prefs: prefs.clone(),
@@ -155,10 +170,27 @@ impl RoomNotificationStore {
     ///
     /// [`DbError::Query`].
     pub async fn delete(&self, room: RoomId) -> Result<bool, DbError> {
+        let txn = crate::begin_write(&self.conn).await?;
         let deleted = room_notification_prefs::Entity::delete_by_id(room.get())
-            .exec(&self.conn)
+            .exec(&txn)
             .await?
             .rows_affected;
+        if deleted > 0 {
+            let space_id = crate::sync_changes::room_space_in_tx(&txn, room).await?;
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::EntityCache,
+                    format!("room_notifications:{}", room.get()),
+                    Some(room),
+                    space_id,
+                    opensecond_core::sync::SyncOp::Delete,
+                    Timestamp::now(),
+                ),
+            )
+            .await?;
+        }
+        txn.commit().await?;
         Ok(deleted > 0)
     }
 }

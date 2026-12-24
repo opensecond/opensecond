@@ -300,6 +300,7 @@ impl Hut for FakeHut {
             ok: true,
             started: true,
             id: Some(MessageId::new(100)),
+            client_id: None,
             queued: None,
         })
     }

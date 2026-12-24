@@ -16,7 +16,7 @@ use opensecond_core::approvals::{
     NewApproval, PayloadHash, RequestError, RequestState, SlackPost,
 };
 use opensecond_core::task::TaskId;
-use opensecond_core::{ApprovalId, SecretHash};
+use opensecond_core::{ApprovalId, RoomId, SecretHash};
 use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
@@ -179,6 +179,23 @@ impl ApprovalStore {
             let files: Vec<ApprovalFile> =
                 new.files.iter().cloned().map(ApprovalFile::from).collect();
             insert_files(&txn, id, &files).await?;
+            let room_id = thread_id.map(RoomId::new);
+            let space_id = match room_id {
+                Some(r) => crate::sync_changes::room_space_in_tx(&txn, r).await?,
+                None => None,
+            };
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Approval,
+                    id.to_string(),
+                    room_id,
+                    space_id,
+                    opensecond_core::sync::SyncOp::Upsert,
+                    now,
+                ),
+            )
+            .await?;
             (id, true)
         };
         let request = rows::one(&txn, id).await?;
@@ -340,6 +357,30 @@ impl ApprovalStore {
                 .filter(approval_link_nonce::Column::RequestId.eq(made.id.get()))
                 .exec(&txn)
                 .await?;
+            let room_id = approval_request::Entity::find_by_id(made.id.get())
+                .select_only()
+                .column(approval_request::Column::ThreadId)
+                .into_tuple::<Option<i64>>()
+                .one(&txn)
+                .await?
+                .flatten()
+                .map(RoomId::new);
+            let space_id = match room_id {
+                Some(r) => crate::sync_changes::room_space_in_tx(&txn, r).await?,
+                None => None,
+            };
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Approval,
+                    made.id.get().to_string(),
+                    room_id,
+                    space_id,
+                    opensecond_core::sync::SyncOp::Upsert,
+                    now,
+                ),
+            )
+            .await?;
             txn.commit().await?;
             Ok(true)
         } else {
@@ -689,6 +730,30 @@ impl ApprovalStore {
                 .filter(approval_link_nonce::Column::RequestId.eq(id.get()))
                 .exec(&txn)
                 .await?;
+            let room_id = approval_request::Entity::find_by_id(id.get())
+                .select_only()
+                .column(approval_request::Column::ThreadId)
+                .into_tuple::<Option<i64>>()
+                .one(&txn)
+                .await?
+                .flatten()
+                .map(RoomId::new);
+            let space_id = match room_id {
+                Some(r) => crate::sync_changes::room_space_in_tx(&txn, r).await?,
+                None => None,
+            };
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Approval,
+                    id.get().to_string(),
+                    room_id,
+                    space_id,
+                    opensecond_core::sync::SyncOp::Upsert,
+                    now,
+                ),
+            )
+            .await?;
             txn.commit().await?;
             Ok(true)
         } else {
@@ -742,6 +807,32 @@ impl ApprovalStore {
                 .filter(approval_link_nonce::Column::RequestId.is_in(ids.clone()))
                 .exec(&txn)
                 .await?;
+            for eid in &ids {
+                let room_id = approval_request::Entity::find_by_id(*eid)
+                    .select_only()
+                    .column(approval_request::Column::ThreadId)
+                    .into_tuple::<Option<i64>>()
+                    .one(&txn)
+                    .await?
+                    .flatten()
+                    .map(RoomId::new);
+                let space_id = match room_id {
+                    Some(r) => crate::sync_changes::room_space_in_tx(&txn, r).await?,
+                    None => None,
+                };
+                crate::sync_changes::SyncChangeStore::record_in_tx(
+                    &txn,
+                    &crate::sync_changes::NewSyncChange::new(
+                        opensecond_core::sync::SyncEntityKind::Approval,
+                        eid.to_string(),
+                        room_id,
+                        space_id,
+                        opensecond_core::sync::SyncOp::Upsert,
+                        now,
+                    ),
+                )
+                .await?;
+            }
             expired.extend(ids.into_iter().map(ApprovalId::new));
         }
         txn.commit().await?;

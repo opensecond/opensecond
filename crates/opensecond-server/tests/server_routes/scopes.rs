@@ -3287,3 +3287,55 @@ pub(crate) async fn cross_space_guest_isolation_and_history_cutoff_e2e() {
         "cross-Space Guest recall leaked host-Space data after sharePastMessages: {shared_blob}"
     );
 }
+
+#[tokio::test]
+pub(crate) async fn patch_room_group_brief_version_returns_409_conflict() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    let created: ScopeView = app
+        .call(
+            Call::post(paths::CHANNELS)
+                .token(&session)
+                .json(&json!({ "name": "brief-check", "visibility": "private" })),
+        )
+        .await
+        .read_as();
+    let room_path = paths::room(created.room);
+
+    // First brief edit succeeds and bumps version to 1.
+    let first = app
+        .call(Call::patch(&room_path).token(&session).json(&json!({
+            "groupBrief": "Initial charter",
+            "groupBriefVersion": 0,
+        })))
+        .await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let first_json: serde_json::Value = first.json();
+    assert_eq!(first_json["groupBrief"], "Initial charter");
+    assert_eq!(first_json["groupBriefVersion"], 1);
+
+    // Stale version fails with 409 Conflict and does NOT partially mutate room name.
+    let stale = app
+        .call(Call::patch(&room_path).token(&session).json(&json!({
+            "name": "must-not-rename",
+            "groupBrief": "Conflicting edit",
+            "groupBriefVersion": 0,
+        })))
+        .await;
+    assert_eq!(stale.status, 409, "{}", stale.text);
+    let conflict: serde_json::Value = stale.json();
+    assert_eq!(conflict["code"], "group_brief_conflict");
+    assert_eq!(conflict["groupBrief"], "Initial charter");
+    assert_eq!(conflict["groupBriefVersion"], 1);
+    assert!(conflict.get("groupBriefUpdatedBy").is_some());
+
+    let after = app
+        .call(Call::get(&paths::room_info(created.room)).token(&session))
+        .await;
+    assert_eq!(after.status, 200, "{}", after.text);
+    let info: serde_json::Value = after.json();
+    assert_eq!(info["name"], "brief-check");
+    assert_eq!(info["groupBrief"], "Initial charter");
+    assert_eq!(info["groupBriefVersion"], 1);
+}

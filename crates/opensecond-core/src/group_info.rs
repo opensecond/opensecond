@@ -585,6 +585,8 @@ mod tests {
             created_at: Timestamp::from_second(secs).unwrap(),
             reply_to: None,
             author_agent_id: None,
+            author_is_guest: false,
+            client_id: None,
             hop: 0,
             run_id: None,
         }

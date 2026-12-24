@@ -272,6 +272,37 @@ impl TalkService {
         quotes: Vec<ReplyQuote>,
         mode: Option<BusySendMode>,
     ) -> Result<Said, TalkError> {
+        self.talk_with_files_quotes_and_client_id(room, text, files, quotes, mode, None)
+            .await
+    }
+
+    /// [`Self::talk_with_files_and_quotes`] with optional idempotent `client_id` deduplication.
+    ///
+    /// When `client_id` matches a message already committed in `room`, returns
+    /// [`Said::Duplicate`] with the existing row without duplicating storage or starting a turn.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::talk`]; blank is a blank text with no files.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "deduplicates client_id, validates attachments/quotes, commits message, and starts or queues turn"
+    )]
+    pub async fn talk_with_files_quotes_and_client_id(
+        &self,
+        room: RoomId,
+        text: String,
+        files: Vec<Attachment>,
+        quotes: Vec<ReplyQuote>,
+        mode: Option<BusySendMode>,
+        client_id: Option<&str>,
+    ) -> Result<Said, TalkError> {
+        let normalized_client_id = client_id.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(cid) = normalized_client_id
+            && let Some(existing) = self.inner.messages.find_by_client_id(room, cid).await?
+        {
+            return Ok(Said::Duplicate(existing));
+        }
         if text.trim().is_empty() && files.is_empty() && !any_comment(&quotes) {
             return Err(TalkError::Blank);
         }
@@ -307,8 +338,8 @@ impl TalkService {
             }
             slot => slot,
         };
-        let said = messages
-            .append_with_files_and_quotes(
+        let (said, created) = messages
+            .append_with_files_quotes_and_client_id(
                 NewMessage {
                     room,
                     author: Author::User,
@@ -317,9 +348,13 @@ impl TalkService {
                 },
                 &ids,
                 &persisted_quotes,
+                normalized_client_id,
                 self.inner.clock.now(),
             )
             .await?;
+        if !created {
+            return Ok(Said::Duplicate(said));
+        }
         crate::services::suggested_replies::clear(&self.inner.suggested_replies, room).await;
         if let Some(heard) = self.inner.heard.get() {
             heard.heard(room).await;

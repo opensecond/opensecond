@@ -117,6 +117,8 @@ pub(crate) mod space_binding;
 pub(crate) mod space_compute_config;
 pub(crate) mod space_compute_grant;
 pub(crate) mod stream;
+pub(crate) mod sync_change;
+pub(crate) mod sync_metadata;
 pub(crate) mod task_view;
 pub(crate) mod thread;
 pub(crate) mod thread_delegation_group;

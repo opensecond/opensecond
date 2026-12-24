@@ -68,6 +68,10 @@ impl ApprovalStore {
     /// [`ApprovalStoreError::OverCap`] for a payment over the cap (the approval stays unused),
     /// [`ApprovalStoreError::Disabled`] for a disabled agent, [`ApprovalStoreError::NoAgent`],
     /// or the database's.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks agent policy, matches and consumes approval, and records sync_changes atomically"
+    )]
     pub async fn use_approval(
         &self,
         step: &StepToUse<'_>,
@@ -165,6 +169,23 @@ impl ApprovalStore {
             .await?;
         }
         let request = rows::one(&txn, candidate.id).await?;
+        let room_id = candidate.thread_id.map(opensecond_core::RoomId::new);
+        let space_id = match room_id {
+            Some(r) => crate::sync_changes::room_space_in_tx(&txn, r).await?,
+            None => None,
+        };
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Approval,
+                candidate.id.to_string(),
+                room_id,
+                space_id,
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
         txn.commit().await?;
         Ok(request)
     }

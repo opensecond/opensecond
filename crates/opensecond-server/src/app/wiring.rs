@@ -638,6 +638,10 @@ fn build_compute_stack(
     (providers, pools, compute)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "wires all microkernel subsystems into AppState::Inner in one dependency-ordered pass"
+)]
 pub(super) fn assemble_inner(
     db: &Database,
     auth_mode: AuthMode,
@@ -651,6 +655,11 @@ pub(super) fn assemble_inner(
     let deps = inputs.deps;
     let intake_privacy =
         crate::services::intake_privacy::IntakePrivacyService::new(db.settings(), db.rooms());
+    let sync = crate::services::sync::SyncService::new(db.clone(), Arc::clone(&deps.clock));
+    tm.talk.use_sync(sync.clone());
+    tm.rooms.use_sync(sync.clone());
+    f.agents.use_sync(sync.clone());
+    f.approvals.use_sync(sync.clone());
     let waitlist =
         crate::services::waitlist::WaitlistService::new(db.settings(), Arc::clone(&deps.clock));
     let (room_targets, task_threads, proposals, agent_turns, execution, runners) =
@@ -707,6 +716,7 @@ pub(super) fn assemble_inner(
             room_targets,
             display: ui.display,
             intake_privacy,
+            sync,
         },
         threads: ThreadWorkKernel {
             tasks: f.core.tasks,
