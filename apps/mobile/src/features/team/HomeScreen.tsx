@@ -6,9 +6,9 @@ import { UpdateNotice } from "@/features/connection/UpdateNotice";
 import { teammateImportSlug } from "@/navigation/teammateLink";
 import type { TabScreenProps } from "@/navigation/types";
 import { inBackground } from "@/log";
-import { prefsStore, roomSyncStore } from "@/services";
+import { prefsStore, probeInternetConnectivity, roomSyncStore } from "@/services";
 import { selectActionGone } from "@/state/actions";
-import { offlineReason } from "@/state/connection";
+import { connectionDiagnosis } from "@/state/connection";
 import { formatDraftPreview, selectServerDrafts } from "@/state/drafts";
 import { useActions, useConnection, useDraftStore, usePrefs, useServerKey, useSession } from "@/state/hooks";
 import { useOpenSecondState } from "@/state/queries";
@@ -50,7 +50,9 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const serverDrafts = useDraftStore(useMemo(() => selectServerDrafts(activeServerKey), [activeServerKey]));
   const starting = useSession((s) => s.status === "starting");
   const hasServer = useSession((s) => s.serverUrl !== null);
-  const offline = useConnection(offlineReason) !== null;
+  const diagnosis = useConnection(connectionDiagnosis);
+  const noInternet = diagnosis === "offline_no_internet";
+  const offline = diagnosis === "server_unreachable";
   const homeName = usePrefs((s) => s.homeDeviceName) ?? "Home";
   const [query, setQuery] = useState("");
   const [picking, setPicking] = useState(false);
@@ -73,7 +75,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
     navigation.setOptions({ headerShown: false, title: spaceName });
   }, [navigation, spaceName]);
 
-  const stage = homeStage({ hasState: state.data !== undefined, starting, hasServer, offline });
+  const stage = homeStage({ hasState: state.data !== undefined, starting, hasServer, offline, noInternet });
   const openChat = () => navigation.navigate("Chat", {});
   const top = floatingTopInset(insets.top, warm.circle);
   const dockSpace = warm.dockHeight + insets.bottom + spacing.xl;
@@ -149,7 +151,10 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
           homeName={homeName}
           top={top}
           bottom={dockSpace}
-          onRetry={() => inBackground(Promise.all([state.refetch(), spaces.refetch()]), "HomeScreen: refetch")}
+          onRetry={() => {
+            inBackground(probeInternetConnectivity(true), "HomeScreen: probe internet");
+            inBackground(Promise.all([state.refetch(), spaces.refetch()]), "HomeScreen: refetch");
+          }}
           onLite={openChat}
           onLinkComputer={() => navigation.navigate("AddServer", { role: "server" })}
           onDevices={() => navigation.navigate("Machines")}

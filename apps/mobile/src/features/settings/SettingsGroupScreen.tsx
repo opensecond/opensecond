@@ -7,7 +7,7 @@ import { LookPicker } from "@/features/ember/LookPicker";
 import { inBackground } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
 import { sessionStore } from "@/services";
-import { offlineReason } from "@/state/connection";
+import { connectionDiagnosis, offlineReason } from "@/state/connection";
 import { useConnection, useSession } from "@/state/hooks";
 import { focusOn, focusStatusLine, toggleUpdate, turnOnFocus } from "@/features/focus/focus";
 import { useOpenSecondState, useFocusConfig, useSetFocusConfig } from "@/state/queries";
@@ -308,6 +308,8 @@ function AdvancedRows() {
   const serverUrl = useSession((s) => s.serverUrl);
   const machineId = useSession((s) => s.machineId);
   const state = useOpenSecondState();
+  const diagnosis = useConnection(connectionDiagnosis);
+  const noInternet = diagnosis === "offline_no_internet";
   const offline = useConnection(offlineReason);
   const config = Constants.expoConfig;
   const build = Platform.OS === "ios" ? config?.ios?.buildNumber : config?.android?.versionCode;
@@ -348,15 +350,17 @@ function AdvancedRows() {
           key="connection"
           icon={offline ? "cloud-offline-outline" : "cloud-done-outline"}
           title={
-            offline
-              ? `Can't reach ${called}`
-              : state.data
-                ? "Connected"
-                : serverUrl !== null
-                  ? `Reaching ${called}…`
-                  : "Ember Lite (no Home linked)"
+            noInternet
+              ? "No internet connection"
+              : offline
+                ? `Can't reach ${called}`
+                : state.data
+                  ? "Connected"
+                  : serverUrl !== null
+                    ? `Reaching ${called}…`
+                    : "Ember Lite (no Home linked)"
           }
-          subtitle={offline ?? undefined}
+          subtitle={noInternet ? "Your phone appears to be offline" : (offline ?? undefined)}
         />
         {mode ? (
           <ListRow

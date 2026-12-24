@@ -12,8 +12,10 @@ const world = vi.hoisted(() => ({
   state: undefined as unknown,
   session: { status: "signedIn", serverUrl: "https://home.example.com" as string | null },
   offline: null as string | null,
+  diagnosis: "online" as "online" | "offline_no_internet" | "server_unreachable",
   refetch: vi.fn(async () => undefined),
   spacesRefetch: vi.fn(async () => undefined),
+  probeInternetConnectivity: vi.fn(async () => false),
   pullRefetch: null as (() => Promise<unknown>) | null,
   /** Each button and circle drawn, by its label, so a test can press it. */
   press: new Map<string, () => void>(),
@@ -35,9 +37,15 @@ vi.mock("@/theme", () => ({
   useTheme: () => ({ spacing: { sm: 8, md: 12, xl: 24 }, warm: { circle: 44, dockHeight: 54, paper: "#FFFFFF" } }),
 }));
 vi.mock("@/log", () => ({ inBackground: vi.fn() }));
-vi.mock("@/services", () => ({ prefsStore: { getState: () => ({ setSpace: vi.fn() }) } }));
+vi.mock("@/services", () => ({
+  prefsStore: { getState: () => ({ setSpace: vi.fn() }) },
+  probeInternetConnectivity: world.probeInternetConnectivity,
+}));
 vi.mock("@/state/actions", () => ({ selectActionGone: () => new Set<number>() }));
-vi.mock("@/state/connection", () => ({ offlineReason: () => world.offline }));
+vi.mock("@/state/connection", () => ({
+  offlineReason: () => world.offline,
+  connectionDiagnosis: () => world.diagnosis,
+}));
 vi.mock("@/state/hooks", () => ({
   useActions: (pick: () => unknown) => pick(),
   useConnection: (pick: () => unknown) => pick(),
@@ -129,6 +137,8 @@ beforeEach(() => {
   navigate.mockClear();
   world.refetch.mockClear();
   world.spacesRefetch.mockClear();
+  world.probeInternetConnectivity.mockClear();
+  world.diagnosis = "online";
   world.pullRefetch = null;
   world.state = undefined;
   world.session = { status: "signedIn", serverUrl: "https://home.example.com" };
@@ -156,6 +166,7 @@ describe("Home before your team is here", () => {
 
   it("with your computer out of reach, says it is asleep, with a retry and the ways on", () => {
     world.offline = "Can't reach OpenSecond";
+    world.diagnosis = "server_unreachable";
     const html = draw();
     expect(html).not.toContain("progressbar");
     expect(html).toContain("Studio is asleep");
@@ -169,9 +180,22 @@ describe("Home before your team is here", () => {
     expect(navigate).toHaveBeenLastCalledWith("Machines");
   });
 
+  it("with no internet, says No internet connection without blaming Home or offering Ember Lite", () => {
+    world.offline = "No internet connection";
+    world.diagnosis = "offline_no_internet";
+    const html = draw();
+    expect(html).toContain('data-testid="home-noInternet"');
+    expect(html).toContain("No internet connection");
+    expect(html).not.toContain("asleep");
+    expect(html).not.toContain("Ember Lite");
+    press("Try again");
+    expect(world.probeInternetConnectivity).toHaveBeenCalledWith(true);
+  });
+
   it("keeps the list it has read when your computer falls asleep later", () => {
     world.state = {};
     world.offline = "Can't reach OpenSecond";
+    world.diagnosis = "server_unreachable";
     const html = draw();
     expect(html).toContain('data-testid="home-list"');
     expect(html).not.toContain("asleep");
@@ -198,5 +222,10 @@ describe("homeStage", () => {
     expect(homeStage({ ...base, offline: true })).toBe("offline");
     expect(homeStage({ ...base, hasServer: false, offline: true })).toBe("noServer");
     expect(homeStage({ ...base, hasState: true, offline: true })).toBe("ready");
+  });
+  it("reports noInternet ahead of noServer and offline when nothing is read yet", () => {
+    expect(homeStage({ ...base, noInternet: true })).toBe("noInternet");
+    expect(homeStage({ ...base, hasServer: false, noInternet: true })).toBe("noInternet");
+    expect(homeStage({ ...base, hasState: true, noInternet: true })).toBe("ready");
   });
 });

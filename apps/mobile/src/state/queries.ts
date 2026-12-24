@@ -166,6 +166,7 @@ export function useOpenSecondState(asked?: number) {
         following: liveStore.getState().following[room] === true,
         homeFollowing: syncEngine?.isHomeFollowing?.() ?? false,
         answeredAgo: answered === undefined ? undefined : Date.now() - answered,
+        osOffline: !connectionStore.getState().osOnline && !connectionStore.getState().serverIsLoopback,
       });
     },
     queryFn: async ({ signal }): Promise<OpenSecondState> => {

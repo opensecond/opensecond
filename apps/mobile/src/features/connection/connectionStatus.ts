@@ -1,3 +1,4 @@
+import type { ConnectivityDiagnosis } from "@/state/connection";
 import type { IconName, TextTone } from "@/ui";
 
 function hostOfUrl(url: string): string {
@@ -8,10 +9,10 @@ function hostOfUrl(url: string): string {
   }
 }
 
-export type ConnectionKind = "mobileFirstLite" | "homeAsleepLite" | "fallback" | "targetOffline" | "syncing" | "synced";
+export type ConnectionKind = "noInternet" | "mobileFirstLite" | "homeAsleepLite" | "fallback" | "targetOffline" | "syncing" | "synced";
 
-/** Kinds that say something can't be reached: your home computer, or the device the room runs on. */
-const UNREACHABLE: ReadonlySet<ConnectionKind> = new Set(["mobileFirstLite", "homeAsleepLite", "fallback", "targetOffline"]);
+/** Kinds that say something can't be reached: no internet, your home computer, or the device the room runs on. */
+const UNREACHABLE: ReadonlySet<ConnectionKind> = new Set(["noInternet", "mobileFirstLite", "homeAsleepLite", "fallback", "targetOffline"]);
 
 /**
  * Whether the chat shows the pill: only while a computer it needs can't be reached (or none is linked). While all is well
@@ -24,6 +25,7 @@ export function isUnreachable(status: Pick<ConnectionPillState, "kind"> | null):
 export interface ConnectionStatusInput {
   hasServer: boolean;
   mobileFirstLite: boolean;
+  diagnosis?: ConnectivityDiagnosis;
   offline: string | null;
   onFallback: boolean;
   fallbackChecking: boolean;
@@ -74,6 +76,24 @@ function queuedSuffix(count: number): string {
 export function resolveConnectionStatus(input: ConnectionStatusInput): ConnectionPillState | null {
   const home = input.homeName.trim() || "Home";
 
+  if (input.diagnosis === "offline_no_internet") {
+    return {
+      kind: "noInternet",
+      tone: "warning",
+      icon: "cloud-offline-outline",
+      pillText: `No internet connection${queuedSuffix(input.queuedCount)}`,
+      title: "No internet connection",
+      detail:
+        input.queuedCount > 0
+          ? `Your phone appears to be offline. ${input.queuedCount} queued ${captureNoun(input.queuedCount)} and any new messages will send automatically once internet returns.`
+          : "Your phone appears to be offline. Messages, notes, and tasks you capture stay saved here and send automatically once internet returns.",
+      queuedCount: input.queuedCount,
+      actions: {
+        showRetry: true,
+      },
+    };
+  }
+
   if (!input.hasServer) {
     return {
       kind: "mobileFirstLite",
@@ -95,7 +115,8 @@ export function resolveConnectionStatus(input: ConnectionStatusInput): Connectio
     };
   }
 
-  if (input.offline !== null && !input.onFallback) {
+  const homeUnreachable = input.diagnosis !== undefined ? input.diagnosis === "server_unreachable" : input.offline !== null;
+  if (homeUnreachable && !input.onFallback) {
     return {
       kind: "homeAsleepLite",
       tone: "warning",

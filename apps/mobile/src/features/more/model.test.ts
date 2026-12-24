@@ -13,9 +13,11 @@ describe("the Profile page", () => {
     expect(homeState(true, true)).toBe("offline");
     expect(homeState(false, false)).toBe("connecting");
     expect(homeState(false, true)).toBe("online");
+    expect(homeState(true, true, true)).toBe("noInternet");
     expect(homeLabel("Studio Mac", "online")).toBe("Studio Mac · online");
     expect(homeLabel(null, "offline")).toBe("Your computer · offline");
     expect(homeLabel("  ", "online")).toBe("Your computer · online");
+    expect(homeLabel("Studio Mac", "noInternet")).toBe("No internet");
   });
 
   it("switches between Morning and Evening, each its own sky", () => {

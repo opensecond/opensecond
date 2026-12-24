@@ -292,7 +292,9 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
                   ? s.failover?.role === "fallback"
                     ? "fallback"
                     : "live"
-                  : "reconnecting",
+                  : s.connectionMode === "no_internet" || s.failover?.health === "no_internet"
+                    ? "no_internet"
+                    : "reconnecting",
           }));
         },
         onLegacyLive: (live) => {

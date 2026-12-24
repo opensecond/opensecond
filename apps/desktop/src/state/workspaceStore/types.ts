@@ -37,7 +37,7 @@ import type { HutStatusSnapshot, SessionTokens } from "@/shared/ipc.ts";
 import type { LiveState } from "../liveStore.ts";
 
 /** `signed_out`: the hut refused this device's refresh token; nothing is polled until it is paired again. */
-export type ConnectionMode = "preview" | "live" | "fallback" | "reconnecting" | "offline" | "signed_out";
+export type ConnectionMode = "preview" | "live" | "fallback" | "reconnecting" | "offline" | "no_internet" | "signed_out";
 
 export type { ReplyTarget };
 
@@ -297,6 +297,8 @@ export interface CreateWorkspaceStoreOptions {
   initialRoute?: DesktopRoute;
   demoMode?: string | null;
   onThemeSync?: (page: ThemePage) => void;
+  isOsOnline?: () => boolean;
+  probeInternet?: () => Promise<boolean>;
 }
 
 export type WorkspaceSet = StoreApi<WorkspaceState>["setState"];
@@ -307,6 +309,7 @@ export interface WorkspaceRuntime {
   liveStore: StoreApi<LiveState>;
   client: OpenSecondApiClient | null;
   failoverCtrl: FailoverController | null;
+  netCleanup: (() => void) | null;
   sseAbort: AbortController | null;
   connSseAbort: AbortController | null;
   reportAbort: AbortController | null;

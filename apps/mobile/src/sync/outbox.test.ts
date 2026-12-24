@@ -219,4 +219,60 @@ describe("outbox processor (real node:sqlite)", () => {
     outbox.stop();
     adapter.closeSync();
   });
+
+  it("pauses without burning attempts while offline and flushes immediately on backoff reset", async () => {
+    vi.useFakeTimers();
+    let clock = 1_735_034_400_000;
+    let deviceOffline = false;
+    let serverUp = false;
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const mirror = createMirrorDb(adapter);
+    const sid = "machine:offline-pause";
+    const onNetworkFailure = vi.fn();
+
+    let attempts = 0;
+    const outbox = createOutboxProcessor({
+      mirror,
+      now: () => clock,
+      baseBackoffMs: 10_000,
+      maxBackoffMs: 60_000,
+      maxAttempts: 3,
+      isDeviceOffline: () => deviceOffline,
+      onNetworkFailure,
+      execute: () => {
+        attempts += 1;
+        if (!serverUp) {
+          deviceOffline = true;
+          return Promise.reject(new ApiError(0, "Can't reach OpenSecond"));
+        }
+        return Promise.resolve();
+      },
+    });
+
+    outbox.enqueueMutation(sid, { kind: "apply_settings", payload: { on: true } });
+    await outbox.drain(sid);
+    expect(onNetworkFailure).toHaveBeenCalledTimes(1);
+    expect(attempts).toBe(1);
+    expect(mirror.listOutbox(sid)[0]?.status).toBe("pending");
+    expect(mirror.listOutbox(sid)[0]?.attempts).toBe(0);
+
+    // While offline, drain is a no-op.
+    await outbox.drain(sid);
+    expect(attempts).toBe(1);
+
+    // Seed a future nextRetryAt and verify resetBackoff flushes immediately on reconnect.
+    mirror.markOutboxRetry(sid, mirror.listOutbox(sid)[0]!.clientId, {
+      error: "transient",
+      nextRetryAt: new Date(clock + 30_000).toISOString(),
+      failed: false,
+    });
+    deviceOffline = false;
+    serverUp = true;
+    await outbox.drain(sid, { resetBackoff: true });
+    expect(attempts).toBe(2);
+    expect(mirror.listOutbox(sid)).toEqual([]);
+
+    outbox.stop();
+    adapter.closeSync();
+  });
 });

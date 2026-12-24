@@ -42,6 +42,8 @@ export interface TalkDeps {
   chat: (room: number) => readonly ChatMsg[];
   /** The send is done: the state is fetched again, so the answer and the end of the pending line come together. */
   onSent: (room: number) => void;
+  /** Optional check returning true when the device has no internet connection. */
+  isDeviceOffline?: () => boolean;
   /** A send can vanish without an error: after this long without its copy, you're told and can send it again. */
   lostMs?: number;
 }
@@ -53,7 +55,7 @@ export function delivered(pending: Pending, chat: readonly ChatMsg[]): boolean {
   return chat.some((m) => m.mine && m.id > pending.after && m.text === pending.text);
 }
 
-export function createTalkStore({ api, chat, onSent, lostMs = 45_000 }: TalkDeps) {
+export function createTalkStore({ api, chat, onSent, isDeviceOffline = () => false, lostMs = 45_000 }: TalkDeps) {
   const store = createStore<TalkState>()((set, get) => {
     const update = (room: number, sent: Pending, change: Partial<Pending> | null) =>
       set((s) =>
@@ -107,8 +109,13 @@ export function createTalkStore({ api, chat, onSent, lostMs = 45_000 }: TalkDeps
           }
           if (!started) update(room, sent, null);
         } catch (cause) {
-          const reason = cause instanceof ApiError && !cause.unreachable ? cause.message : "can't reach OpenSecond";
-          update(room, sent, { note: `Not sent: ${reason}`, failed: true });
+          const unreachable = !(cause instanceof ApiError) || cause.unreachable;
+          if (unreachable && isDeviceOffline()) {
+            update(room, sent, { note: "Waiting for internet…", failed: true });
+          } else {
+            const reason = cause instanceof ApiError && !cause.unreachable ? cause.message : "can't reach OpenSecond";
+            update(room, sent, { note: `Not sent: ${reason}`, failed: true });
+          }
         }
         onSent(room);
       },

@@ -8,7 +8,7 @@ import { FloatingPage, useFloatingChrome } from "@/features/settings/FloatingPag
 import { todayLists } from "@/features/tasks/model";
 import type { RootScreenProps } from "@/navigation/types";
 import { prefsStore } from "@/services";
-import { offlineReason } from "@/state/connection";
+import { connectionDiagnosis } from "@/state/connection";
 import { useActions, useConnection, usePrefs } from "@/state/hooks";
 import { useOpenSecondState } from "@/state/queries";
 import { useSpaces } from "@/state/spaces";
@@ -34,7 +34,9 @@ export function MoreScreen({ navigation }: RootScreenProps<"More">) {
   const spaces = useSpaces();
   const gone = useActions((s) => s.gone);
   const homeDeviceName = usePrefs((s) => s.homeDeviceName);
-  const offline = useConnection(offlineReason) !== null;
+  const diagnosis = useConnection(connectionDiagnosis);
+  const noInternet = diagnosis === "offline_no_internet";
+  const offline = diagnosis === "server_unreachable";
   const evening = scheme === "dark";
   const lists = todayLists(state.data, gone);
   const today = lists.decide.length + lists.ranked.length;
@@ -43,7 +45,7 @@ export function MoreScreen({ navigation }: RootScreenProps<"More">) {
   // Handed to you, the browser waits on you (the sun); otherwise it is open while Chrome is connected.
   const browserWaits = handoffLine(state.data?.browser, device) !== null;
   const browserOpen = state.data?.browser?.connected === true;
-  const home = homeState(offline, state.data !== undefined);
+  const home = homeState(offline, state.data !== undefined, noInternet);
   const subline = spacesLine((spaces.data?.spaces ?? []).map((s) => s.name));
   const footBottom = Math.max(insets.bottom - 4, 16);
 
@@ -73,7 +75,16 @@ export function MoreScreen({ navigation }: RootScreenProps<"More">) {
               <View
                 style={[
                   styles.dot,
-                  { backgroundColor: home === "online" ? warm.okDot : home === "offline" ? colors.statusError : colors.textTertiary },
+                  {
+                    backgroundColor:
+                      home === "online"
+                        ? warm.okDot
+                        : home === "offline"
+                          ? colors.statusError
+                          : home === "noInternet"
+                            ? colors.warning
+                            : colors.textTertiary,
+                  },
                 ]}
               />
               <Text numberOfLines={1} style={[styles.capsuleTitle, { color: colors.text }]}>

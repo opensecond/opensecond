@@ -1,5 +1,6 @@
+import { buildReachabilityProbeTargets, createInternetProbeController, isLoopbackUrl } from "@opensecond/connect/reachability";
 import { ApiError } from "@/api/client.ts";
-import { FailoverController } from "@/api/failover.ts";
+import { FailoverController, isTransportFailure, NO_INTERNET_ERROR } from "@/api/failover.ts";
 import { SessionKeeper } from "@/api/sessionKeeper.ts";
 import { clearHeicPreviewCache } from "@/features/fileViewer/heicClient.ts";
 import { clearRoomIconCaches } from "@/features/notifications/roomIconRenderer.ts";
@@ -24,6 +25,46 @@ type ConnectionSlice = Pick<
   | "dispose"
 >;
 
+const DEFAULT_RELAY_ORIGIN = "https://relay.opensecond.ai";
+
+function defaultIsOsOnline(): boolean {
+  return typeof navigator === "undefined" || typeof navigator.onLine !== "boolean" ? true : navigator.onLine;
+}
+
+function createDesktopInternetProbe(rt: WorkspaceRuntime): { probe: () => Promise<boolean>; reset: () => void } {
+  const fetchFn = rt.options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  let loaded = false;
+  let directoryUrl: string | null = null;
+  let liteUrl: string | null = null;
+  const loadEndpoints = async (): Promise<void> => {
+    if (loaded) return;
+    loaded = true;
+    const bridge = getDesktopBridge();
+    const [acct, info] = await Promise.all([
+      bridge.account?.getStatus?.().catch(() => null) ?? Promise.resolve(null),
+      bridge.platform?.getInfo?.().catch(() => null) ?? Promise.resolve(null),
+    ]);
+    directoryUrl = acct?.activeAccount?.directoryUrl ?? acct?.defaultConfig?.directoryUrl ?? null;
+    liteUrl = info?.liteUrl ?? null;
+  };
+  const controller = createInternetProbeController({
+    getTargets: () =>
+      buildReachabilityProbeTargets({
+        directoryUrl,
+        fallbackRelayOrigin: DEFAULT_RELAY_ORIGIN,
+        liteUrl,
+      }),
+    fetchImpl: fetchFn,
+  });
+  return {
+    probe: async () => {
+      await loadEndpoints();
+      return controller.probe();
+    },
+    reset: () => controller.reset(),
+  };
+}
+
 export function createConnectionSlice(
   rt: WorkspaceRuntime,
   set: WorkspaceSet,
@@ -35,6 +76,8 @@ export function createConnectionSlice(
 
     connect: async ({ primaryUrl, accessToken = null, session = null, fallbackUrl = null, fallbackToken = null, onThemePage }) => {
       sync.stopStreams();
+      rt.netCleanup?.();
+      rt.netCleanup = null;
       rt.failoverCtrl?.stop();
       const prevPrimary = get().primaryUrl;
       const normalizedNext = primaryUrl.trim().replace(/\/+$/, "");
@@ -71,6 +114,8 @@ export function createConnectionSlice(
             onSignedOut: () => {
               if (myConnectGen !== rt.connectGeneration) return;
               sync.stopStreams();
+              rt.netCleanup?.();
+              rt.netCleanup = null;
               rt.failoverCtrl?.stop();
               set({
                 connectionMode: "signed_out",
@@ -85,10 +130,17 @@ export function createConnectionSlice(
           })
         : null;
 
+      const primaryIsLoopback = isLoopbackUrl(primaryUrl);
+      const isOsOnline = rt.options.isOsOnline ?? defaultIsOsOnline;
+      const defaultProbe = rt.options.probeInternet ? null : createDesktopInternetProbe(rt);
+      const probeInternet = rt.options.probeInternet ?? (defaultProbe ? () => defaultProbe.probe() : undefined);
+
       const ctrl = new FailoverController({
         primary: { baseUrl: primaryUrl, accessToken, auth: keeper },
         fallback: fallbackUrl ? { baseUrl: fallbackUrl, accessToken: fallbackToken ?? accessToken } : null,
         fetchImpl: rt.options.fetchImpl,
+        isOsOnline,
+        probeInternet,
         onChange: (snapshot) => {
           if (keeper?.isSignedOut()) return;
           const active = ctrl.getActiveClient();
@@ -97,7 +149,14 @@ export function createConnectionSlice(
           set({
             failover: snapshot,
             activeUrl: snapshot.activeUrl,
-            connectionMode: snapshot.health === "offline" ? "offline" : snapshot.role === "fallback" ? "fallback" : "live",
+            connectionMode:
+              snapshot.health === "no_internet"
+                ? "no_internet"
+                : snapshot.health === "offline"
+                  ? "offline"
+                  : snapshot.role === "fallback"
+                    ? "fallback"
+                    : "live",
           });
           if (changedClient) {
             const room = get().activeRoom;
@@ -109,6 +168,31 @@ export function createConnectionSlice(
         },
       });
       rt.failoverCtrl = ctrl;
+      if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        const onOffline = () => {
+          if (myConnectGen !== rt.connectGeneration || keeper?.isSignedOut()) return;
+          defaultProbe?.reset();
+          ctrl.setOsOnline(false);
+        };
+        const onOnline = () => {
+          if (myConnectGen !== rt.connectGeneration || keeper?.isSignedOut()) return;
+          defaultProbe?.reset();
+          ctrl.setOsOnline(true);
+          if (rt.client && get().connectionMode !== "signed_out") {
+            const activeRoom = get().activeRoom;
+            sync.startRoomStream(rt.client, activeRoom);
+            get()
+              .refreshRoomState(activeRoom)
+              .catch(() => undefined);
+          }
+        };
+        window.addEventListener("offline", onOffline);
+        window.addEventListener("online", onOnline);
+        rt.netCleanup = () => {
+          window.removeEventListener("offline", onOffline);
+          window.removeEventListener("online", onOnline);
+        };
+      }
       rt.client = ctrl.getActiveClient();
       rt.hasBaselineState = false;
       rt.seenNeedTaskIds.clear();
@@ -184,9 +268,23 @@ export function createConnectionSlice(
           clearServerOfflineCache(normalizedCacheUrl).catch(() => undefined);
           clearHeicPreviewCache();
         }
-        set({
-          lastError: stateResult.reason instanceof Error ? stateResult.reason.message : "Failed to connect",
-        });
+        if (!keeper?.isSignedOut() && myConnectGen === rt.connectGeneration) {
+          const canDiagnoseOffline = !primaryIsLoopback && isTransportFailure(stateResult.reason);
+          const noInternet = canDiagnoseOffline && (!isOsOnline() || (probeInternet ? !(await probeInternet().catch(() => false)) : false));
+          if (!keeper?.isSignedOut() && myConnectGen === rt.connectGeneration) {
+            if (noInternet) {
+              ctrl.setOsOnline(false);
+              set({
+                connectionMode: "no_internet",
+                lastError: NO_INTERNET_ERROR,
+              });
+            } else {
+              set({
+                lastError: stateResult.reason instanceof Error ? stateResult.reason.message : "Failed to connect",
+              });
+            }
+          }
+        }
       }
       if (pluginsResult.status === "fulfilled") {
         set({ plugins: pluginsResult.value.plugins, pluginsLoaded: true });
@@ -221,6 +319,8 @@ export function createConnectionSlice(
       clearHeicPreviewCache();
       clearRoomIconCaches();
       sync.stopStreams();
+      rt.netCleanup?.();
+      rt.netCleanup = null;
       rt.failoverCtrl?.stop();
       rt.failoverCtrl = null;
       rt.client = null;
@@ -249,6 +349,9 @@ export function createConnectionSlice(
         const fresh = await rt.client.getStateCached(room, true);
         if (rt.roomRefreshSeq.get(room) !== seq) return;
         sync.applyServerState(fresh);
+        if (get().connectionMode === "no_internet" && rt.failoverCtrl) {
+          rt.failoverCtrl.checkOnce().catch(() => undefined);
+        }
         set({ lastError: null });
       } catch (err) {
         if (err instanceof ApiError && err.status === 304) return;
@@ -256,6 +359,9 @@ export function createConnectionSlice(
           const activePrimary = get().primaryUrl;
           if (activePrimary) clearServerOfflineCache(activePrimary).catch(() => undefined);
           clearHeicPreviewCache();
+        }
+        if (get().connectionMode === "no_internet" && rt.failoverCtrl) {
+          rt.failoverCtrl.checkOnce().catch(() => undefined);
         }
         set({ lastError: err instanceof Error ? err.message : "State sync error" });
       }
@@ -338,6 +444,8 @@ export function createConnectionSlice(
 
     dispose: () => {
       sync.stopStreams();
+      rt.netCleanup?.();
+      rt.netCleanup = null;
       rt.reportAbort?.abort();
       rt.reportAbort = null;
       rt.failoverCtrl?.stop();

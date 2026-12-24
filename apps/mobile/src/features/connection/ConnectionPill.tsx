@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import { Linking, Pressable, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { OPENSECOND_DOWNLOAD_URL } from "@/config";
 import { inBackground } from "@/log";
-import { fallbackStore, syncQueueStore } from "@/services";
-import { offlineReason } from "@/state/connection";
+import { fallbackStore, probeInternetConnectivity, syncQueueStore } from "@/services";
+import { connectionDiagnosis, offlineReason } from "@/state/connection";
 import { useConnection, useDiary, useFallback, useLite, usePrefs, useSession, useSyncQueue } from "@/state/hooks";
 import { pendingSyncCount } from "@/state/syncQueue";
 import { useTheme } from "@/theme";
@@ -17,6 +17,7 @@ export function useConnectionStatus(targetOfflineName?: string | null, targetWai
   const serverUrl = useSession((s) => s.serverUrl);
   const fallbackUrl = useSession((s) => s.fallback?.url);
   const mobileFirstLite = useLite((s) => s.mobileFirstMode);
+  const diagnosis = useConnection(connectionDiagnosis);
   const offline = useConnection(offlineReason);
   const onFallback = useFallback((s) => s.using === "fallback");
   const fallbackChecking = useFallback((s) => s.checking);
@@ -31,6 +32,7 @@ export function useConnectionStatus(targetOfflineName?: string | null, targetWai
   return resolveConnectionStatus({
     hasServer,
     mobileFirstLite,
+    diagnosis,
     offline,
     onFallback,
     fallbackChecking,
@@ -164,7 +166,16 @@ export function ConnectionPill({
           ) : null}
 
           <View style={[styles.actionsRow, { gap: spacing.xs }]}>
-            {actions.showRetry && onRetry ? <Button label="Retry" variant="secondary" onPress={onRetry} /> : null}
+            {actions.showRetry && onRetry ? (
+              <Button
+                label="Retry"
+                variant="secondary"
+                onPress={() => {
+                  inBackground(probeInternetConnectivity(true), "ConnectionPill: probe internet");
+                  onRetry();
+                }}
+              />
+            ) : null}
             {actions.showTryPrimary ? (
               <Button
                 label="Try Home"

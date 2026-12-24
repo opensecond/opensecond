@@ -21,6 +21,7 @@ function buildHarness(
     legacySnapshot?: { raw: string | null };
     debounceMs?: number;
     canNetwork?: () => boolean;
+    isDeviceOffline?: () => boolean;
     isRoomLiveFollowing?: (roomId: number) => boolean;
   },
 ) {
@@ -72,6 +73,7 @@ function buildHarness(
     legacySnapshot,
     isForeground: () => true,
     canNetwork: options?.canNetwork ?? (() => true),
+    isDeviceOffline: options?.isDeviceOffline,
     isRoomLiveFollowing: options?.isRoomLiveFollowing,
   });
 
@@ -597,6 +599,61 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
     await h.draftStore.flush();
     expect(h.mirror.getDraft(sid, 2)).toBeNull();
     expect(selectDraftText(sid, 2)(h.draftStore.getState())).toBe("");
+
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
+
+  it("labels pending outbox messages as Waiting for internet while offline and flushes when back online", async () => {
+    let deviceOffline = false;
+    let talkCalls = 0;
+    const h = buildHarness(
+      (url) => {
+        if (new URL(url).pathname === "/api/talk") {
+          talkCalls += 1;
+          if (deviceOffline) return Promise.reject(new TypeError("Network request failed"));
+          return Promise.resolve(jsonRes(200, { ok: true, started: true, id: 777 }));
+        }
+        return Promise.resolve(jsonRes(404, {}));
+      },
+      {
+        canNetwork: () => !deviceOffline,
+        isDeviceOffline: () => deviceOffline,
+      },
+    );
+    const sid = "machine:offline-label";
+    h.mirror.upsertRooms(sid, [{ id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1 }]);
+    h.engine.hydrateSync(sid, 1);
+
+    // Queue while offline -> shows "Waiting for internet…" (never "Can't reach OpenSecond").
+    deviceOffline = true;
+    h.engine.outbox.enqueueSendMessage(sid, { roomId: 1, text: "Queued offline", files: [], quotes: [] });
+    h.engine.onConnectivityChanged();
+    expect(h.engine.mirrorStore.getState().pendingByRoom[1]).toMatchObject({
+      text: "Queued offline",
+      failed: false,
+      note: "Waiting for internet…",
+    });
+    expect(talkCalls).toBe(0);
+
+    // Even an item with an existing retry error switches to "Waiting for internet…" when device goes offline.
+    const item = h.mirror.listOutbox(sid)[0]!;
+    h.mirror.markOutboxRetry(sid, item.clientId, {
+      error: "Can't reach OpenSecond",
+      nextRetryAt: new Date(Date.now() + 30_000).toISOString(),
+      failed: false,
+    });
+    h.engine.onConnectivityChanged();
+    expect(h.engine.mirrorStore.getState().pendingByRoom[1]?.note).toBe("Waiting for internet…");
+
+    // Internet returns -> backoff resets, message sends immediately, outbox clears.
+    deviceOffline = false;
+    h.engine.onConnectivityChanged();
+    await vi.waitFor(() => {
+      expect(h.mirror.listOutbox(sid)).toEqual([]);
+      expect(h.mirror.listMessages(sid, 1).some((m) => m.id === 777)).toBe(true);
+    });
+    expect(talkCalls).toBe(1);
 
     h.engine.dispose();
     h.adapter.closeSync();

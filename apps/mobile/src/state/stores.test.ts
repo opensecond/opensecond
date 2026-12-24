@@ -1,19 +1,57 @@
 import { describe, expect, it } from "vitest";
 import type { StateStorage } from "zustand/middleware";
-import { createConnectionStore, offlineReason, quietMs } from "@/state/connection";
+import { connectionDiagnosis, createConnectionStore, NO_INTERNET_MESSAGE, offlineReason, quietMs } from "@/state/connection";
 import { clearPolledRoomLive, createLiveStore, isRoomWorking, liveLine, reconcilePolledState } from "@/state/live";
 import { createPrefsStore } from "@/state/prefs";
 
 describe("connection", () => {
-  it("says OpenSecond can't be reached only after failing for a while, and clears at once", () => {
+  it("says OpenSecond can't be reached only with positive internet proof after failing for a while, and clears at once", () => {
     const store = createConnectionStore();
+    store.getState().setInternetProbe("online", 900);
     store.getState().noteFailure("Can't reach OpenSecond", 1_000);
     store.getState().noteFailure("Can't reach OpenSecond", 1_000 + quietMs - 1);
+    expect(connectionDiagnosis(store.getState())).toBe("online");
     expect(offlineReason(store.getState())).toBeNull();
     store.getState().noteFailure("Can't reach OpenSecond", 1_000 + quietMs);
+    expect(connectionDiagnosis(store.getState())).toBe("server_unreachable");
     expect(offlineReason(store.getState())).toBe("Can't reach OpenSecond");
     store.getState().noteSuccess();
+    expect(connectionDiagnosis(store.getState())).toBe("online");
     expect(offlineReason(store.getState())).toBeNull();
+  });
+
+  it("distinguishes OS offline, dead cellular link, server asleep, and reconnect recovery", () => {
+    const store = createConnectionStore();
+
+    // 1. Device offline (OS says disconnected) -> offline_no_internet (never server_unreachable).
+    store.getState().setOsOnline(false);
+    store.getState().noteFailure("Can't reach OpenSecond", 1_000);
+    store.getState().noteFailure("Can't reach OpenSecond", 1_000 + quietMs);
+    expect(connectionDiagnosis(store.getState())).toBe("offline_no_internet");
+    expect(offlineReason(store.getState())).toBe(NO_INTERNET_MESSAGE);
+
+    // 4. Internet returns -> clears stale offline state automatically.
+    store.getState().setOsOnline(true);
+    expect(connectionDiagnosis(store.getState())).toBe("online");
+    expect(offlineReason(store.getState())).toBeNull();
+
+    // 2. OS says connected (dead 5G / tunnel), both Home and relay/cloud probe fail -> offline_no_internet.
+    store.getState().noteFailure("Can't reach OpenSecond", 10_000);
+    store.getState().setInternetProbe("offline", 10_500);
+    expect(connectionDiagnosis(store.getState())).toBe("offline_no_internet");
+    expect(offlineReason(store.getState())).toBe(NO_INTERNET_MESSAGE);
+
+    // 3. OS connected, probe reaches relay/cloud while Home stays unreachable -> server_unreachable.
+    store.getState().noteFailure("Can't reach OpenSecond", 10_000 + quietMs);
+    store.getState().setInternetProbe("online", 10_500 + quietMs);
+    expect(connectionDiagnosis(store.getState())).toBe("server_unreachable");
+    expect(offlineReason(store.getState())).toBe("Can't reach OpenSecond");
+
+    // Stale probe success while OS is offline is ignored.
+    store.getState().setOsOnline(false);
+    store.getState().setInternetProbe("online", 20_000);
+    expect(store.getState().internetProbe).toBe("offline");
+    expect(connectionDiagnosis(store.getState())).toBe("offline_no_internet");
   });
 });
 

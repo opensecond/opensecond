@@ -330,4 +330,21 @@ describe("going back to the server", () => {
     await q.store.getState().signOut();
     expect(q.fallback.getState().using).toBe("server");
   });
+
+  it("skips launch and background checks when canCheck reports no internet", async () => {
+    const p = await switched();
+    p.net.down.add(fresh);
+    const offlineFallback = createFallbackStore({
+      session: p.store,
+      health: createHealthCheck(p.net.fetch),
+      canCheck: () => false,
+      sleep: async () => undefined,
+    });
+    const before = p.net.to(fresh, "/health").length;
+    await offlineFallback.getState().launch();
+    for (let n = 0; n < 5; n++) await offlineFallback.getState().check();
+    expect(p.net.to(fresh, "/health")).toHaveLength(before);
+    expect(offlineFallback.getState().using).toBe("server");
+    expect(offlineFallback.getState().failures).toBe(0);
+  });
 });

@@ -5,10 +5,12 @@
   "description": "OpenSecond connectivity in TypeScript: sealed Noise XX sessions, CPace pairing, yamux, HTTP/1.1, relay WebSocket, and route racing",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
+  "sideEffects": false,
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./reachability": "./src/reachability.ts"
   },
   "engines": {
     "node": "^22.18.0"

@@ -175,15 +175,21 @@ export function SidebarFooter({ children, bottom }: { children?: ReactNode; bott
   const [retryingPrimary, setRetryingPrimary] = useState(false);
   const { navigate } = store.getState();
   const isDegraded =
-    connectionMode === "offline" || connectionMode === "reconnecting" || connectionMode === "fallback" || connectionMode === "signed_out";
+    connectionMode === "no_internet" ||
+    connectionMode === "offline" ||
+    connectionMode === "reconnecting" ||
+    connectionMode === "fallback" ||
+    connectionMode === "signed_out";
   const degradedLabel =
-    connectionMode === "fallback"
-      ? "Fallback"
-      : connectionMode === "reconnecting"
-        ? "Reconnecting…"
-        : connectionMode === "signed_out"
-          ? "Signed out"
-          : "Offline";
+    connectionMode === "no_internet"
+      ? "No internet connection"
+      : connectionMode === "fallback"
+        ? "Fallback"
+        : connectionMode === "reconnecting"
+          ? "Reconnecting…"
+          : connectionMode === "signed_out"
+            ? "Signed out"
+            : "Offline";
   const degradedTone = connectionMode === "offline" || connectionMode === "signed_out" ? ("danger" as const) : ("warn" as const);
 
   return (
@@ -196,13 +202,28 @@ export function SidebarFooter({ children, bottom }: { children?: ReactNode; bott
                 {degradedLabel}
               </Badge>
             </Tooltip>
-            <button
-              type="button"
-              onClick={() => navigate({ kind: "connect" })}
-              className="text-caption font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)] hover:underline"
-            >
-              {connectionMode === "signed_out" ? "Pair again" : "Switch device"}
-            </button>
+            {connectionMode === "no_internet" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  store
+                    .getState()
+                    .refreshRoomState()
+                    .catch(() => undefined);
+                }}
+                className="text-caption font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)] hover:underline"
+              >
+                Retry
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => navigate({ kind: "connect" })}
+                className="text-caption font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)] hover:underline"
+              >
+                {connectionMode === "signed_out" ? "Pair again" : "Switch device"}
+              </button>
+            )}
           </div>
           {connectionMode === "fallback" && (
             <Button

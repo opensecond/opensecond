@@ -1,3 +1,4 @@
+import { isLoopbackUrl } from "@opensecond/connect/reachability";
 import type { BusySendMode, ChatMsg, PinnedMessage, TalkRequest } from "@/api/types.ts";
 import { hasQuoteComment, queuedPreviewOf, replyTargetsToChatQuotes, replyTargetsToQuoteInputs } from "@/features/chat/quoteTargets.ts";
 import { persistWorkspaceSnapshot } from "../offlineCache.ts";
@@ -105,7 +106,10 @@ export function createChatActionsSlice(
         set((cur) => ({ sendingRooms: { ...cur.sendingRooms, [roomId]: false } }));
         return true;
       } catch (err) {
-        const errMsg = err instanceof Error ? err.message : "Failed to send message";
+        const offlineNow =
+          get().connectionMode === "no_internet" ||
+          (!isLoopbackUrl(get().activeUrl) && typeof navigator !== "undefined" && navigator.onLine === false);
+        const errMsg = offlineNow ? "Waiting for internet…" : err instanceof Error ? err.message : "Failed to send message";
         const failedItem: FailedOutgoing = {
           localId: `fail-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           room: roomId,

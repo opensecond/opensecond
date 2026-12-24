@@ -25,8 +25,9 @@ export function opensecondStatus(
   offline: boolean,
   runtime?: ActiveRuntimeStatus | null,
   now = Date.now(),
-  lite?: { active: boolean },
+  lite?: { active: boolean; noInternet?: boolean },
 ): OpenSecondStatus {
+  if (lite?.noInternet) return { text: "No internet", tone: "warning" };
   if (lite?.active) return { text: "Ember Lite", tone: "secondary" };
   if (state === undefined) return { text: "Connecting…", tone: "secondary" };
   if (offline) return { text: "Offline", tone: "warning" };

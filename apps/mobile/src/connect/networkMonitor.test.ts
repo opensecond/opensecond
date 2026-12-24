@@ -27,11 +27,15 @@ describe("networkMonitor", () => {
   it("detects Wi-Fi <-> cellular and offline <-> online transitions without firing on duplicate snapshots", async () => {
     const fake = createFakeNetworkSource({ connected: true, internetReachable: true, kind: "wifi" });
     const transitions: { next: NetworkSnapshot; prev: NetworkSnapshot | null }[] = [];
+    const connectivity: { online: boolean; prev: boolean | null }[] = [];
     const onLinkKindChanged = vi.fn();
 
     const monitor = createNetworkMonitor({
       source: fake.source,
       onLinkKindChanged,
+      onConnectivityChanged: (online, prev) => {
+        connectivity.push({ online, prev });
+      },
       onNetworkChanged: (next, prev) => {
         transitions.push({ next, prev });
       },
@@ -41,6 +45,7 @@ describe("networkMonitor", () => {
     expect(monitor.isCellular()).toBe(false);
     expect(monitor.isOnline()).toBe(true);
     expect(transitions).toEqual([]);
+    expect(connectivity).toEqual([{ online: true, prev: null }]);
 
     // Duplicate Wi-Fi snapshot does not spam networkChanged.
     fake.emit({ connected: true, internetReachable: true, kind: "wifi" });
@@ -53,13 +58,19 @@ describe("networkMonitor", () => {
     expect(transitions[0]?.prev?.kind).toBe("wifi");
     expect(transitions[0]?.next.kind).toBe("cellular");
 
+    // Cellular connected with internetReachable: false reports offline connectivity change.
+    fake.emit({ connected: true, internetReachable: false, kind: "cellular" });
+    expect(monitor.isOnline()).toBe(false);
+    expect(connectivity.at(-1)).toEqual({ online: false, prev: true });
+
     // Cellular -> offline -> Wi-Fi.
     fake.emit({ connected: false, internetReachable: false, kind: "none" });
     expect(monitor.isOnline()).toBe(false);
     fake.emit({ connected: true, internetReachable: true, kind: "wifi" });
     expect(monitor.isOnline()).toBe(true);
     expect(monitor.isCellular()).toBe(false);
-    expect(transitions).toHaveLength(3);
+    expect(connectivity.at(-1)).toEqual({ online: true, prev: false });
+    expect(transitions).toHaveLength(4);
 
     monitor.stop();
   });

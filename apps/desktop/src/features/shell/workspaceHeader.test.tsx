@@ -4,6 +4,7 @@ import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { WorkspaceHeader, type WorkspaceHeaderProps } from "./WorkspaceHeader.tsx";
+import { SidebarFooter } from "./sidebarParts.tsx";
 
 afterEach(() => {
   cleanup();
@@ -155,5 +156,24 @@ describe("WorkspaceHeader calm channel layout", () => {
 
     expect(screen.getByTestId("workspace-header")).toBeInTheDocument();
     expect(screen.queryByTestId("workspace-header-subtitle")).not.toBeInTheDocument();
+  });
+
+  it("shows No internet connection with Retry (not Offline or Switch device) in sidebar footer when connectionMode is no_internet", () => {
+    const store = createWorkspaceStore({ demoMode: "preview" });
+    store.setState({ connectionMode: "no_internet" });
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={store}>
+            <SidebarFooter />
+          </WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByText("No internet connection")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByText("Switch device")).not.toBeInTheDocument();
+    expect(screen.queryByText("Offline")).not.toBeInTheDocument();
   });
 });
