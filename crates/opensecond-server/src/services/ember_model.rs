@@ -462,7 +462,7 @@ impl EmberModels {
         resolved: &crate::services::compute::ResolvedChat,
     ) -> ModelChoice {
         let mut choice = choice_from_target(&resolved.decision.selected);
-        if !resolved.has_own_target
+        if !resolved.has_brain_target
             && !self.known(&choice)
             && let Some(cat) = self.inner.catalog.fallback()
             && choice.provider == cat.provider

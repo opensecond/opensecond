@@ -96,6 +96,7 @@ impl EngineSwitch {
         // ember's model: nothing is down.
         if chosen.provider != Provider::Claude
             && (!turn.lane.agent().is_main()
+                || turn.is_guest
                 || self
                     .cli
                     .default_prompt(room)
@@ -167,7 +168,7 @@ impl EngineSwitch {
         let model = Some(choice.model).filter(|model| !model.is_empty());
         let account = choice.account;
         self.cli
-            .choose_for(turn.room, RoomChoice { model, account });
+            .choose_for_lane(turn.lane.clone(), RoomChoice { model, account });
         Assistant::respond(&*self.cli, turn, live).await
     }
 
@@ -182,6 +183,9 @@ impl EngineSwitch {
         let Some(acp) = &self.acp else {
             return Ok(Err("Gemini isn't set up on this server".to_owned()));
         };
+        if !turn.lane.agent().is_main() || turn.is_guest {
+            return Ok(Err("this room's agent runs on its own setup".to_owned()));
+        }
         // The static prefix (ADR 0045): the same for every room and every turn, so a card,
         // rule, profile or room change never restarts the session.
         let Some(prefix) = self

@@ -97,6 +97,10 @@ pub enum ComputeError {
 
 /// Resolved Team Lead chat target and options for a room turn.
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent routing provenance flags for resolved chat turns"
+)]
 pub struct ResolvedChat {
     /// Agent identifier whose Brain was consulted (e.g. `"main"`).
     pub agent_id: String,
@@ -113,8 +117,27 @@ pub struct ResolvedChat {
     /// Whether this room's owning agent has an explicit pinned target (`false` for inherited
     /// task threads and rooms without an explicit Brain primary override).
     pub has_own_target: bool,
+    /// Whether the consulted agent's Brain has an explicit primary target configured (even inside
+    /// a task thread).
+    pub has_brain_target: bool,
+    /// Whether the consulted agent's Brain explicitly names a fallback compute policy.
+    pub has_explicit_brain_policy: bool,
+    /// Explicit Claude/Anthropic model id from the agent's Brain primary target, if any.
+    pub brain_claude_model: Option<String>,
     /// Whether this agent stays locked to its configured provider without cross-provider fallback.
     pub strict_provider: bool,
+}
+
+/// Direct `agent_brains` fallback values for server-side Claude execution when full Space
+/// compute routing yields no decision.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BrainClaudeFallback {
+    /// Explicit Claude/Anthropic model id from `brain.primary`, if configured.
+    pub model: Option<String>,
+    /// Settled reasoning effort (including `low_effort_events` clamping on event turns).
+    pub effort: Option<String>,
+    /// Requested runtime access mode from the Brain, if set.
+    pub mode: Option<RuntimeMode>,
 }
 
 /// Resolved Task Worker execution directive and swarm budget for a bounded task.
@@ -795,7 +818,10 @@ impl ComputeService {
             .get(room_id)
             .await?
             .is_some_and(|r| r.task.is_some());
-        let has_own_target = !is_task_thread && brain.as_ref().is_some_and(|b| b.primary.is_some());
+        let has_brain_target = brain.as_ref().is_some_and(|b| b.primary.is_some());
+        let has_explicit_brain_policy = brain.as_ref().is_some_and(|b| b.policy_id.is_some());
+        let brain_claude_model = brain_claude_model(brain.as_ref());
+        let has_own_target = !is_task_thread && has_brain_target;
         let strict_provider = brain.as_ref().is_some_and(|b| b.strict_provider);
         let policy = match self
             .resolve_policy_for_actor(
@@ -834,7 +860,11 @@ impl ComputeService {
         let snapshots = self
             .hydrate_snapshots(now, policy.max_cooldown_ms, true)
             .await?;
-        let current_target = self.active_assistant_instance();
+        let current_target = if agent_id == AgentId::MAIN.as_str() {
+            self.active_assistant_instance()
+        } else {
+            None
+        };
         let compute_req = ComputeRequest {
             space_id: space_id.get(),
             actor: ActorKind::TeamLead {
@@ -864,7 +894,72 @@ impl ComputeService {
             mode: brain.and_then(|b| b.mode),
             policy_id,
             has_own_target,
+            has_brain_target,
+            has_explicit_brain_policy,
+            brain_claude_model,
             strict_provider,
+        }))
+    }
+
+    /// Reads `agent`'s persisted Brain directly when full Space/inventory compute routing
+    /// returns no decision, resolving its Claude/HTTP model, event-settled effort, and mode.
+    ///
+    /// Never returns an account pin so Space grants and cooldown health remain enforced.
+    ///
+    /// # Errors
+    ///
+    /// [`ComputeError::Database`] when reading `agent_brains` fails.
+    pub async fn resolve_brain_claude_fallback(
+        &self,
+        agent: &AgentId,
+        event: bool,
+    ) -> Result<Option<BrainClaudeFallback>, ComputeError> {
+        let Some(brain) = self.parts.db.compute().get_brain(agent.as_str()).await? else {
+            return Ok(None);
+        };
+        let (model, effort) = match brain.primary.as_ref() {
+            Some(primary) if matches!(primary.driver, DriverKind::Claude | DriverKind::Http) => {
+                let (settled, options) = self
+                    .settled_chat(primary.clone(), Some(&brain), event)
+                    .await?;
+                let model = (!settled.model.trim().is_empty()).then_some(settled.model);
+                let effort = options
+                    .get(opensecond_core::providers::models::REASONING)
+                    .cloned();
+                (model, effort)
+            }
+            Some(primary) => {
+                tracing::warn!(
+                    %agent,
+                    driver = ?primary.driver,
+                    model = %primary.model,
+                    "agent brain targets a non-Claude driver while running on server-side ClaudeAssistant"
+                );
+                (None, None)
+            }
+            None => {
+                let mut options = brain.options.clone();
+                if event && brain.low_effort_events {
+                    let now = options
+                        .get(opensecond_core::providers::models::REASONING)
+                        .map(String::as_str);
+                    if now != Some("minimal") {
+                        options.insert(
+                            opensecond_core::providers::models::REASONING.to_owned(),
+                            "low".to_owned(),
+                        );
+                    }
+                }
+                let effort = options
+                    .get(opensecond_core::providers::models::REASONING)
+                    .cloned();
+                (None, effort)
+            }
+        };
+        Ok(Some(BrainClaudeFallback {
+            model,
+            effort,
+            mode: brain.mode,
         }))
     }
 
@@ -1805,6 +1900,15 @@ fn is_local_instance(driver: &CoreDriverKind, config: &BTreeMap<String, ConfigVa
             Some("localhost" | "127.0.0.1" | "::1" | "[::1]" | "0.0.0.0")
         )
     })
+}
+
+fn brain_claude_model(brain: Option<&AgentBrain>) -> Option<String> {
+    brain?
+        .primary
+        .as_ref()
+        .filter(|p| matches!(p.driver, DriverKind::Claude | DriverKind::Http))
+        .map(|p| p.model.trim().to_owned())
+        .filter(|m| !m.is_empty())
 }
 
 fn models_from_config(

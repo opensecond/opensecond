@@ -9,11 +9,16 @@ use std::sync::Arc;
 
 #[cfg(unix)]
 use opensecond_api::mcp::SERVER_NAME;
-#[cfg(unix)]
-use opensecond_core::RoomId;
+use opensecond_core::agents::AgentId;
+use opensecond_core::compute::{AgentBrain, ComputeTarget, CostClass, DriverKind};
+use opensecond_core::scope::{AgentMode, Visibility};
+use opensecond_core::{RoomId, SpaceId};
+use opensecond_db::{NewChannel, NewSpace, NewTask, NewThreadRoom};
+use opensecond_server::services::acp::engine::EngineSwitch;
 #[cfg(unix)]
 use opensecond_server::services::claude::FIXED_CORE;
 use opensecond_server::services::claude::{AgentRooms, ClaudeAssistant};
+use opensecond_server::services::ember_model::{Catalog, EmberModels, Provider};
 #[cfg(unix)]
 use serde_json::Value;
 use serde_json::json;
@@ -302,4 +307,480 @@ async fn a_rooms_session_starts_afresh_when_its_agent_comes_or_changes() {
     let launches = cli.launches();
     assert_eq!(launches.len(), 3, "a changed agent's session isn't reused");
     assert_eq!(launches[2].flag("--resume"), None);
+}
+
+async fn app_with_switch(
+    cli: &Arc<FakeCli>,
+    global_model: &str,
+    catalog_models: &[String],
+) -> TestApp {
+    let cli = Arc::clone(cli);
+    let global_model = global_model.to_owned();
+    let catalog_models = catalog_models.to_vec();
+    let made: Arc<std::sync::Mutex<Option<EmberModels>>> = Arc::default();
+    let kept = Arc::clone(&made);
+    TestApp::with_agent_and(
+        move |db, clock, _| {
+            let data = db.path().parent().unwrap().to_path_buf();
+            let mut settings = config(&[("acct-a", "/accounts/a")]);
+            settings.model = Some(global_model);
+            let claude = Arc::new(
+                ClaudeAssistant::new(
+                    settings,
+                    cli,
+                    db.settings(),
+                    db.rooms(),
+                    Arc::clone(&clock) as _,
+                )
+                .with_agents(AgentRooms::new(
+                    db.agents(),
+                    data.join("secrets"),
+                    data,
+                )),
+            );
+            let catalog = Catalog::default().with(
+                Provider::Claude,
+                &catalog_models,
+                vec!["acct-a".to_owned()],
+            );
+            let models = EmberModels::new(
+                db.settings(),
+                db.rooms(),
+                db.messages(),
+                clock as _,
+                catalog,
+                Some(Arc::clone(&claude)),
+            );
+            *made.lock().unwrap() = Some(models.clone());
+            Arc::new(EngineSwitch::new(claude, None, models)) as _
+        },
+        move |dependencies, _| opensecond_server::app::Dependencies {
+            ember_models: kept.lock().unwrap().clone(),
+            ..dependencies
+        },
+    )
+    .await
+}
+
+fn claude_brain(
+    agent_id: &str,
+    model: &str,
+    reasoning: Option<&str>,
+    low_effort_events: bool,
+) -> AgentBrain {
+    let mut options = std::collections::BTreeMap::new();
+    if let Some(level) = reasoning {
+        options.insert(
+            opensecond_core::providers::models::REASONING.to_owned(),
+            level.to_owned(),
+        );
+    }
+    AgentBrain {
+        agent_id: agent_id.to_owned(),
+        primary: Some(ComputeTarget {
+            device: "server".to_owned(),
+            instance_id: "acct-a".to_owned(),
+            driver: DriverKind::Claude,
+            continuation_family: "claude".to_owned(),
+            model: model.to_owned(),
+            options: options.clone(),
+            cost_class: CostClass::IncludedQuota,
+            supports_native_swarm: true,
+            supports_guarded_gate: true,
+        }),
+        policy_id: None,
+        options,
+        work: None,
+        work_options: std::collections::BTreeMap::new(),
+        low_effort_events,
+        strict_provider: false,
+        mode: None,
+        updated_at: None,
+    }
+}
+
+async fn wait_for_launch(
+    cli: &Arc<FakeCli>,
+    predicate: impl Fn(&opensecond_server::services::claude::Launch) -> bool,
+    what: &str,
+) -> opensecond_server::services::claude::Launch {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if let Some(found) = cli.launches().into_iter().find(|launch| predicate(launch)) {
+            return found;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for launch: {what}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+async fn wait_for_said_count(cli: &Arc<FakeCli>, expected: usize) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if cli.said().len() >= expected {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {expected} user messages, got {}",
+            cli.said().len()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+async fn create_specialist(
+    app: &TestApp,
+    session: &opensecond_core::session::Session,
+    id: &str,
+    name: &str,
+    home_space: Option<SpaceId>,
+) -> (AgentId, RoomId) {
+    let mut body = json!({
+        "id": id,
+        "name": name,
+        "principal": "owner",
+        "principalKind": "internal_specialist",
+        "createDmRoom": true,
+    });
+    if let Some(space) = home_space {
+        body["homeSpace"] = json!(space.get());
+    }
+    let res = app
+        .call(Call::post("/api/agents").token(session).json(&body))
+        .await;
+    assert_eq!(res.status, 200, "create_specialist({id}): {}", res.text);
+    let dm = RoomId::new(res.json()["agent"]["room"].as_i64().unwrap());
+    (AgentId::parse(id).unwrap(), dm)
+}
+
+#[tokio::test]
+async fn explicit_agent_brain_model_beats_global_env_in_channels_and_dm() {
+    let cli = answering();
+    let app = app_with_switch(
+        &cli,
+        "claude-opus-5-5[1m]",
+        &["claude-opus-5-5[1m]=Claude Opus 5.5".to_owned()],
+    )
+    .await;
+    let session = app.sign_in().await;
+    let db = opensecond_db::Database::connect(&app.url).await.unwrap();
+
+    let (configured_id, configured_dm) =
+        create_specialist(&app, &session, "specialist-a", "Specialist A", None).await;
+    let (fallback_id, _) =
+        create_specialist(&app, &session, "specialist-b", "Specialist B", None).await;
+
+    // Intentionally use a model id absent from the startup catalog to prove `agent_brains`
+    // is never silently overwritten with the global OPENSECOND_AGENT_MODEL fallback.
+    db.compute()
+        .set_brain(
+            &claude_brain("specialist-a", "claude-opus-5-6", Some("high"), false),
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+
+    let channel = db
+        .scopes()
+        .create_channel(
+            NewChannel {
+                name: "team".to_owned(),
+                space: SpaceId::PERSONAL,
+                visibility: Visibility::Public,
+                agents: vec![
+                    (AgentId::MAIN, AgentMode::Active),
+                    (configured_id, AgentMode::Mention),
+                    (fallback_id, AgentMode::Mention),
+                ],
+                by: None,
+            },
+            app.clock_now(),
+        )
+        .await
+        .unwrap()
+        .id;
+
+    // Main answers first in the channel, recording a room-level DirectDm choice of the global model.
+    app.state
+        .talk()
+        .talk(channel, "Hello team".to_owned(), None)
+        .await
+        .unwrap();
+    app.settle().await;
+    assert_eq!(
+        cli.launches()[0].flag("--model"),
+        Some("claude-opus-5-5[1m]")
+    );
+
+    // Mentioning specialist-a must launch with its explicit brain model and effort, not Main's choice.
+    app.state
+        .talk()
+        .talk(channel, "@specialist-a please review".to_owned(), None)
+        .await
+        .unwrap();
+    app.settle().await;
+    let configured_folder = app.dir().join("agents").join("specialist-a");
+    let configured_launch = wait_for_launch(
+        &cli,
+        |launch| launch.cwd.as_deref() == Some(configured_folder.as_path()),
+        "specialist-a in channel",
+    )
+    .await;
+    assert_eq!(configured_launch.flag("--model"), Some("claude-opus-5-6"));
+    assert_eq!(configured_launch.flag("--effort"), Some("high"));
+
+    // Mentioning specialist-b (no brain row) must fall back cleanly to OPENSECOND_AGENT_MODEL.
+    app.state
+        .talk()
+        .talk(channel, "@specialist-b please check".to_owned(), None)
+        .await
+        .unwrap();
+    app.settle().await;
+    let fallback_folder = app.dir().join("agents").join("specialist-b");
+    let fallback_launch = wait_for_launch(
+        &cli,
+        |launch| launch.cwd.as_deref() == Some(fallback_folder.as_path()),
+        "specialist-b in channel",
+    )
+    .await;
+    assert_eq!(fallback_launch.flag("--model"), Some("claude-opus-5-5[1m]"));
+    assert_eq!(fallback_launch.flag("--effort"), None);
+
+    // Direct chat with specialist-a also strictly uses its configured brain model and effort.
+    let launches_before_dm = cli.launches().len();
+    app.state
+        .talk()
+        .talk(configured_dm, "Direct ping".to_owned(), None)
+        .await
+        .unwrap();
+    app.settle().await;
+    let dm_launch = &cli.launches()[launches_before_dm];
+    assert_eq!(dm_launch.flag("--model"), Some("claude-opus-5-6"));
+    assert_eq!(dm_launch.flag("--effort"), Some("high"));
+}
+
+#[tokio::test]
+async fn channel_lane_switches_model_and_resumes_session() {
+    let cli = FakeCli::new(|launch, line| {
+        if !is_user(line) {
+            return Vec::new();
+        }
+        let session = launch.flag("--resume").unwrap_or("s-lane-1").to_owned();
+        vec![init(&session), result("NO_REPLY")]
+    });
+    let app = app_with_switch(
+        &cli,
+        "claude-opus-5-5[1m]",
+        &["claude-opus-5-5[1m]=Claude Opus 5.5".to_owned()],
+    )
+    .await;
+    let session = app.sign_in().await;
+    let db = opensecond_db::Database::connect(&app.url).await.unwrap();
+
+    let (spec_a, _) = create_specialist(&app, &session, "specialist-a", "Specialist A", None).await;
+    db.compute()
+        .set_brain(
+            &claude_brain("specialist-a", "claude-opus-5-5[1m]", None, false),
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+
+    let channel = db
+        .scopes()
+        .create_channel(
+            NewChannel {
+                name: "switching".to_owned(),
+                space: SpaceId::PERSONAL,
+                visibility: Visibility::Public,
+                agents: vec![(spec_a, AgentMode::Mention)],
+                by: None,
+            },
+            app.clock_now(),
+        )
+        .await
+        .unwrap()
+        .id;
+
+    app.state
+        .talk()
+        .talk(channel, "@specialist-a first".to_owned(), None)
+        .await
+        .unwrap();
+    app.settle().await;
+    wait_for_said_count(&cli, 1).await;
+    let launches = cli.launches();
+    assert_eq!(launches.len(), 1);
+    assert_eq!(launches[0].flag("--model"), Some("claude-opus-5-5[1m]"));
+    assert_eq!(launches[0].flag("--resume"), None);
+    assert_eq!(launches[0].flag("--effort"), None);
+
+    // Same model reuses the open lane session.
+    app.state
+        .talk()
+        .talk(channel, "@specialist-a second".to_owned(), None)
+        .await
+        .unwrap();
+    app.settle().await;
+    wait_for_said_count(&cli, 2).await;
+    assert_eq!(cli.launches().len(), 1);
+
+    // Switching the agent brain model restarts the lane with the new model and effort, resuming the session id.
+    db.compute()
+        .set_brain(
+            &claude_brain("specialist-a", "claude-opus-5-6", Some("medium"), false),
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    app.state
+        .talk()
+        .talk(channel, "@specialist-a third".to_owned(), None)
+        .await
+        .unwrap();
+    app.settle().await;
+    wait_for_said_count(&cli, 3).await;
+    let launches = cli.launches();
+    assert_eq!(launches.len(), 2);
+    assert_eq!(launches[1].flag("--model"), Some("claude-opus-5-6"));
+    assert_eq!(launches[1].flag("--effort"), Some("medium"));
+    assert_eq!(launches[1].flag("--resume"), Some("s-lane-1"));
+}
+
+#[tokio::test]
+async fn non_personal_space_fallback_and_low_effort_events() {
+    let cli = answering();
+    let app = app_with_switch(
+        &cli,
+        "claude-opus-5-5[1m]",
+        &["claude-opus-5-5[1m]=Claude Opus 5.5".to_owned()],
+    )
+    .await;
+    let session = app.sign_in().await;
+    let db = opensecond_db::Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+
+    let other_space = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Restricted".to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap()
+        .id;
+    db.compute()
+        .set_space_config(
+            other_space,
+            None,
+            &std::collections::BTreeMap::new(),
+            &[],
+            true,
+            now,
+        )
+        .await
+        .unwrap();
+
+    let (_, dm_c) = create_specialist(
+        &app,
+        &session,
+        "specialist-c",
+        "Specialist C",
+        Some(other_space),
+    )
+    .await;
+    db.compute()
+        .set_brain(
+            &claude_brain("specialist-c", "claude-opus-5-6", Some("high"), true),
+            now,
+        )
+        .await
+        .unwrap();
+
+    // User turn falls back directly to agent_brains when Space compute has no grants.
+    app.state
+        .talk()
+        .talk(dm_c, "User turn".to_owned(), None)
+        .await
+        .unwrap();
+    app.settle().await;
+    assert_eq!(cli.launches().len(), 1);
+    assert_eq!(cli.launches()[0].flag("--model"), Some("claude-opus-5-6"));
+    assert_eq!(cli.launches()[0].flag("--effort"), Some("high"));
+
+    // Event turn lowers effort to `low` while keeping the agent's explicit brain model.
+    app.state
+        .talk()
+        .post(dm_c, "Scheduled check-in".to_owned())
+        .await
+        .unwrap();
+    app.settle().await;
+    assert_eq!(cli.launches().len(), 2);
+    assert_eq!(cli.launches()[1].flag("--model"), Some("claude-opus-5-6"));
+    assert_eq!(cli.launches()[1].flag("--effort"), Some("low"));
+}
+
+#[tokio::test]
+async fn task_thread_preserves_explicit_brain_model_outside_catalog() {
+    let cli = answering();
+    let app = app_with_switch(
+        &cli,
+        "claude-opus-5-5[1m]",
+        &["claude-opus-5-5[1m]=Claude Opus 5.5".to_owned()],
+    )
+    .await;
+    let session = app.sign_in().await;
+    let db = opensecond_db::Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+
+    let (spec_d, _) = create_specialist(&app, &session, "specialist-d", "Specialist D", None).await;
+    db.compute()
+        .set_brain(
+            &claude_brain("specialist-d", "claude-opus-5-6", Some("high"), false),
+            now,
+        )
+        .await
+        .unwrap();
+    let task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Verify brain model".to_owned(),
+                ..NewTask::default()
+            },
+            opensecond_core::task::Who::Assistant,
+            now,
+        )
+        .await
+        .unwrap();
+    let task_room = db
+        .rooms()
+        .create_thread(
+            NewThreadRoom {
+                parent: RoomId::MAIN,
+                task: task.id,
+                anchor: None,
+                name: "Verify brain model".to_owned(),
+                project: None,
+            },
+            now,
+        )
+        .await
+        .unwrap()
+        .id;
+    let turn_model = app
+        .state
+        .ember_models()
+        .of_turn(task_room, Some(&spec_d), false)
+        .await
+        .unwrap()
+        .expect("task thread turn model");
+    assert_eq!(turn_model.choice.model, "claude-opus-5-6");
 }

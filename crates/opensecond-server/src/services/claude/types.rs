@@ -203,6 +203,8 @@ pub(super) struct Session {
     pub(super) pipes: CliPipes,
     /// The model it was started with (none: the configuration's).
     pub(super) model: Option<String>,
+    /// The model id reported by the CLI `init` message, used for telemetry and context windows.
+    pub(super) reported_model: Option<String>,
     pub(super) account: Option<String>,
     /// The provider it was started on (none: its account's or the CLI's own login).
     pub(super) provider: Option<ProviderEnv>,
@@ -243,6 +245,8 @@ pub(super) struct Rooms {
     /// The model and account each room's next turn is to run on, when chosen for it (see
     /// [`ClaudeAssistant::choose_for`]); a room left out runs on the configuration's.
     pub(super) chosen: HashMap<RoomId, RoomChoice>,
+    /// Per-lane model and account overrides set via [`ClaudeAssistant::choose_for_lane`].
+    pub(super) chosen_lanes: HashMap<ExecutionLaneKey, RoomChoice>,
     /// Lanes in a turn: their sessions are open too, held by the turn.
     pub(super) busy: HashSet<ExecutionLaneKey>,
     /// Rooms whose next answer is a pretend limit.

@@ -235,10 +235,10 @@ impl ClaudeAssistant {
             kept.agent.clone_from(&session.agent);
             self.settings.set(&lane_kept_key(lane), kept).await?;
         }
-        if session.model.is_none()
+        if session.reported_model.is_none()
             && let Some(model) = model.filter(|m| !m.is_empty())
         {
-            session.model = Some(model);
+            session.reported_model = Some(model);
         }
         Ok(())
     }
@@ -253,6 +253,7 @@ impl ClaudeAssistant {
         session.compacted = true;
         let model = last_step_model
             .map(str::to_owned)
+            .or_else(|| session.reported_model.clone())
             .or_else(|| session.model.clone())
             .or_else(|| self.config.model.clone());
         let known_window = session.context_window.as_ref().map(|(_, w)| *w);
@@ -270,6 +271,7 @@ impl ClaudeAssistant {
         let model = step_usage
             .model
             .clone()
+            .or_else(|| session.reported_model.clone())
             .or_else(|| session.model.clone())
             .or_else(|| self.config.model.clone());
         let Some(service) = self.room_context.get() else {
@@ -317,6 +319,7 @@ impl ClaudeAssistant {
         num_turns: Option<u64>,
     ) {
         let preferred_model = last_step_model
+            .or(session.reported_model.as_deref())
             .or(session.model.as_deref())
             .or(self.config.model.as_deref());
         let resolved = select_model_window(model_windows, preferred_model);
@@ -407,6 +410,7 @@ impl ClaudeAssistant {
                 .model
                 .clone()
                 .or_else(|| progress.last_step_model.clone())
+                .or_else(|| session.reported_model.clone())
                 .or_else(|| session.model.clone()),
             compacted: progress.compaction == TurnCompactionState::Compacted,
             fresh_session: progress.session_mode == TurnSessionMode::Fresh,
