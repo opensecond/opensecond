@@ -42,21 +42,41 @@ pub(crate) fn is_actionable_failure(issue: &Issue) -> bool {
         .is_some_and(|idle| {
             matches!(
                 idle.code,
-                IdleCode::PlacementFailed
-                    | IdleCode::StartDeadlineExceeded
-                    | IdleCode::HutOffline
-                    | IdleCode::AgentDisabled
+                IdleCode::PlacementFailed | IdleCode::HutOffline | IdleCode::AgentDisabled
             )
         })
 }
 
-/// Projects in-flight work rows from `issues` and `threads`.
+/// Whether `issue` carries a legacy system start-failure escalation ask that belongs with Main
+/// rather than the owner's Needs You queue.
+#[must_use]
+pub(crate) fn is_system_start_failure_issue(issue: &Issue) -> bool {
+    opensecond_core::needs_you::is_system_start_failure_ask(
+        issue.action.as_deref(),
+        issue.decision.as_ref().and_then(|d| d.context.as_deref()),
+    )
+}
+
+/// Projects in-flight work rows from `issues` and `threads` using the current wall-clock time.
+#[must_use]
+pub fn working(issues: &[Issue], threads: &[api::threads::CodingThread]) -> Vec<WorkRow> {
+    let now = jiff::Timestamp::now();
+    let today = now.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
+    working_at(issues, threads, now, today)
+}
+
+/// Projects in-flight work rows from `issues` and `threads` at explicit `now` and `today`.
 #[must_use]
 #[expect(
     clippy::too_many_lines,
     reason = "single cohesive projection over issues and runner threads"
 )]
-pub fn working(issues: &[Issue], threads: &[api::threads::CodingThread]) -> Vec<WorkRow> {
+pub fn working_at(
+    issues: &[Issue],
+    threads: &[api::threads::CodingThread],
+    now: jiff::Timestamp,
+    today: jiff::civil::Date,
+) -> Vec<WorkRow> {
     let mut rows = Vec::new();
     for t in issues {
         let assistant = t.owner == opensecond_core::task::wire::ASSISTANT;
@@ -72,12 +92,25 @@ pub fn working(issues: &[Issue], threads: &[api::threads::CodingThread]) -> Vec<
         if t.parent.is_some() && t.status == TaskStatus::Working {
             continue;
         }
-        let now = t.live.as_ref();
-        let live_state = now.map_or_default(|l| l.state.as_str());
-        let asks = t.status == TaskStatus::Waiting || live_state == "waiting";
+        let live_ref = t.live.as_ref();
+        let live_state = live_ref.map_or_default(|l| l.state.as_str());
+        let system_start_failure = is_system_start_failure_issue(t);
+        let resolved_proxy =
+            t.status == TaskStatus::Waiting && super::needs::ask_of(t, issues).is_none();
+        let asks = !system_start_failure
+            && !resolved_proxy
+            && (t.status == TaskStatus::Waiting || live_state == "waiting");
         let waits_on_agent = asks && t.agent.is_some() && t.decision.is_none();
         let failed = is_actionable_failure(t);
-        let state = if waits_on_agent {
+        let state = if system_start_failure {
+            WorkState::Stalled
+        } else if resolved_proxy {
+            if live_state == "between" {
+                WorkState::Between
+            } else {
+                WorkState::Stalled
+            }
+        } else if waits_on_agent {
             WorkState::Between
         } else if asks {
             WorkState::Waiting
@@ -97,7 +130,7 @@ pub fn working(issues: &[Issue], threads: &[api::threads::CodingThread]) -> Vec<
             WorkState::Stopped
         };
         let waiting = state == WorkState::Waiting;
-        let failure_msg = now
+        let failure_msg = live_ref
             .and_then(|l| l.idle.as_ref())
             .map(|idle| idle.message.clone());
         let who = match &state {
@@ -106,12 +139,13 @@ pub fn working(issues: &[Issue], threads: &[api::threads::CodingThread]) -> Vec<
             WorkState::Between if asks => {
                 format!("Waiting on {}", t.agent.as_deref().unwrap_or("its agent"))
             }
+            WorkState::Stalled if system_start_failure => "Escalated to Main".to_owned(),
             WorkState::Stalled if failed => "Action needed".to_owned(),
             WorkState::Stalled => "Nothing running".to_owned(),
-            WorkState::Between => now.and_then(|l| l.waiting_on.as_deref()).map_or_else(
+            WorkState::Between => live_ref.and_then(|l| l.waiting_on.as_deref()).map_or_else(
                 || "Between turns".to_owned(),
                 |what| {
-                    if now.is_some_and(|l| l.blocked) {
+                    if live_ref.is_some_and(|l| l.blocked) {
                         format!("Blocked: {what}")
                     } else {
                         format!("Waiting on {what}")
@@ -119,8 +153,8 @@ pub fn working(issues: &[Issue], threads: &[api::threads::CodingThread]) -> Vec<
                 },
             ),
             WorkState::Scheduled => "Scheduled to start".to_owned(),
-            _ if now.and_then(|l| l.run.as_ref()).is_some() => {
-                let run = now.and_then(|l| l.run.as_ref());
+            _ if live_ref.and_then(|l| l.run.as_ref()).is_some() => {
+                let run = live_ref.and_then(|l| l.run.as_ref());
                 format!(
                     "A session on {}",
                     run.and_then(|r| r.place.clone()).unwrap_or_default()
@@ -159,7 +193,7 @@ pub fn working(issues: &[Issue], threads: &[api::threads::CodingThread]) -> Vec<
                     .or_else(|| t.body.as_deref().and_then(|b| b.lines().next())),
             )
         };
-        let at = match (&state, now.and_then(|l| l.since.clone())) {
+        let at = match (&state, live_ref.and_then(|l| l.since.clone())) {
             (WorkState::Running | WorkState::Between, Some(since)) => Some(since),
             _ => Some(t.updated.clone()),
         };
@@ -178,6 +212,72 @@ pub fn working(issues: &[Issue], threads: &[api::threads::CodingThread]) -> Vec<
             .into_iter()
             .chain(t.deadline.clone())
             .min();
+        let waiting_block = waiting.then(|| {
+            let waiting_since = t
+                .decision
+                .as_ref()
+                .and_then(|d| d.asked.as_ref())
+                .unwrap_or(&t.updated)
+                .as_str()
+                .parse::<jiff::Timestamp>()
+                .ok();
+            let waiting_age = waiting_since.map(|at| now.duration_since(at));
+            let decide_by_days = t
+                .decide_by
+                .as_ref()
+                .or(t.deadline.as_ref())
+                .and_then(|d| d.as_str().get(..10)?.parse::<jiff::civil::Date>().ok())
+                .map(|d| i64::from((d - today).get_days()));
+            let hard = t.hard_deadline || t.hard;
+            let base_urgency = t
+                .decision
+                .as_ref()
+                .and_then(|d| d.urgency.as_ref())
+                .and_then(|u| opensecond_core::needs_you::UrgencyTier::parse(u.as_str()))
+                .unwrap_or_else(|| {
+                    opensecond_core::needs_you::classify_ask_urgency(
+                        opensecond_core::needs_you::AskUrgencyInput {
+                            kind: t
+                                .decision
+                                .as_ref()
+                                .and_then(|d| d.kind.as_ref())
+                                .map(AskKind::as_str),
+                            priority: t.priority,
+                            hard_deadline: hard,
+                            decide_by_days,
+                            blocks_active_work: assistant,
+                            paused: false,
+                            waiting_age,
+                        },
+                    )
+                });
+            let effective_urgency = opensecond_core::needs_you::apply_stale_age_downgrade(
+                base_urgency,
+                waiting_age,
+                hard,
+                decide_by_days,
+            );
+            Waiting {
+                need,
+                asked: t
+                    .decision
+                    .as_ref()
+                    .and_then(|d| d.asked.clone())
+                    .or_else(|| Some(t.updated.clone())),
+                checked: t
+                    .decision
+                    .as_ref()
+                    .and_then(|d| d.checked.clone())
+                    .or_else(|| Some(t.updated.clone())),
+                deadline: Some(WaitingDeadline {
+                    decide_by: deadline,
+                    hard_by: t.hard_deadline,
+                }),
+                urgency: Some(crate::services::needs_you_digest::urgency_to_api(
+                    effective_urgency,
+                )),
+            }
+        });
         rows.push(WorkRow {
             id: api::ids::WorkId::from(format!("task:{}", t.id.get())),
             area: None,
@@ -199,7 +299,7 @@ pub fn working(issues: &[Issue], threads: &[api::threads::CodingThread]) -> Vec<
             last: clean(t.last.as_deref()),
             action: if waiting {
                 t.action.clone()
-            } else if failed {
+            } else if failed && !system_start_failure && !resolved_proxy {
                 failure_msg
             } else {
                 None
@@ -213,45 +313,7 @@ pub fn working(issues: &[Issue], threads: &[api::threads::CodingThread]) -> Vec<
                 && t.decision
                     .as_ref()
                     .is_some_and(|d| d.draft.as_deref().is_some_and(|d| !d.is_empty())),
-            waiting: waiting.then(|| Waiting {
-                need,
-                asked: t
-                    .decision
-                    .as_ref()
-                    .and_then(|d| d.asked.clone())
-                    .or_else(|| Some(t.updated.clone())),
-                checked: t
-                    .decision
-                    .as_ref()
-                    .and_then(|d| d.checked.clone())
-                    .or_else(|| Some(t.updated.clone())),
-                deadline: Some(WaitingDeadline {
-                    decide_by: deadline,
-                    hard_by: t.hard_deadline,
-                }),
-                urgency: t
-                    .decision
-                    .as_ref()
-                    .and_then(|d| d.urgency.clone())
-                    .or_else(|| {
-                        Some(crate::services::needs_you_digest::urgency_to_api(
-                            opensecond_core::needs_you::classify_ask_urgency(
-                                opensecond_core::needs_you::AskUrgencyInput {
-                                    kind: t
-                                        .decision
-                                        .as_ref()
-                                        .and_then(|d| d.kind.as_ref())
-                                        .map(AskKind::as_str),
-                                    priority: t.priority,
-                                    hard_deadline: t.hard_deadline,
-                                    decide_by_days: None,
-                                    blocks_active_work: assistant,
-                                    paused: false,
-                                },
-                            ),
-                        ))
-                    }),
-            }),
+            waiting: waiting_block,
             paused: false,
         });
     }

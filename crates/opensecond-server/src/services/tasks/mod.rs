@@ -59,7 +59,7 @@ pub mod working;
 pub use asks::{AskInput, MessageFile};
 pub use changes::{FindingsItem, ProgressItem, QuickAdd, reply_posts};
 pub use files::{ArtifactFiles, Ffmpeg, Thumbnailer};
-pub(crate) use needs::needs_count;
+pub(crate) use needs::{ask_of, needs_count};
 pub(crate) use places::ChannelMove;
 pub use plan::{ASSISTANT_RULE, WORKER_RULE, lane_rule, session_rule};
 pub use rooms::RoomTask;
@@ -1273,6 +1273,7 @@ impl TaskService {
             .map(|agent| (agent.name.clone(), agent.id.as_str().to_owned()))
             .collect();
         let now = self.now();
+        let today = now.to_zoned_datetime(self.zone.clone()).date();
         let mut issues = Vec::with_capacity(tasks.len());
         for t in tasks {
             let (requested, requested_by) = inputs.asked.get(&t.id).cloned().unwrap_or_default();
@@ -1318,6 +1319,8 @@ impl TaskService {
                                 .cloned()
                         }),
                 },
+                now,
+                today,
             );
             self.enrich_issue_live(t, &mut issue, &inputs.active_watches)
                 .await;

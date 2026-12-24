@@ -228,9 +228,9 @@ const START_DEADLINE_KIND: &str = "start_deadline";
 
 impl TaskService {
     /// Sweeps open assistant tasks with briefs and no live runner/unit against the 2-minute
-    /// start-deadline rule ([`opensecond_core::task::lifecycle`]): escalates system failures to
-    /// Main first (idempotently), then automatically surfaces owner-actionable stalls in the
-    /// server-computed Needs You queue.
+    /// start-deadline rule ([`opensecond_core::task::lifecycle`]): escalates operational start
+    /// failures idempotently to the room's Main/coordinator agent without creating owner Needs You
+    /// asks.
     ///
     /// # Errors
     ///
@@ -273,14 +273,7 @@ impl TaskService {
                 continue;
             }
             let main_key = format!("start_deadline_main:{}", task.id.get());
-            let ny_key = format!("start_deadline_needs_you:{}", task.id.get());
-            let told_map = self
-                .events
-                .told_at(START_DEADLINE_KIND, std::slice::from_ref(&main_key))
-                .await?;
-            let escalated_at = told_map.get(&main_key).copied();
-            let escalated_to_main = escalated_at.is_some();
-            if self.events.exists(&ny_key).await? {
+            if self.events.exists(&main_key).await? {
                 continue;
             }
             let failure = self.workers.failure_of(task.id);
@@ -293,23 +286,13 @@ impl TaskService {
                     waiting_since: None,
                     failure,
                     scheduled_start_by: None,
-                    queued_since: if escalated_to_main {
-                        task.created
-                    } else {
-                        task.updated
-                    },
+                    queued_since: task.updated,
                 },
                 now,
             );
-            let action = evaluate_start_deadline(
-                &state,
-                placement.as_ref(),
-                escalated_to_main,
-                escalated_at,
-                now,
-            );
+            let action = evaluate_start_deadline(&state, placement.as_ref(), false, now);
             if self
-                .apply_start_deadline_action(task, action, main_key, ny_key)
+                .apply_start_deadline_action(task, action, main_key)
                 .await?
             {
                 acted += 1;
@@ -323,9 +306,7 @@ impl TaskService {
         task: &Task,
         action: opensecond_core::task::lifecycle::StartDeadlineAction,
         main_key: String,
-        ny_key: String,
     ) -> Result<bool, TaskError> {
-        use opensecond_core::task::ask::OptionIn;
         use opensecond_core::task::lifecycle::StartDeadlineAction;
         match action {
             StartDeadlineAction::NoAction => Ok(false),
@@ -336,14 +317,12 @@ impl TaskService {
                     task.title,
                     cause.message()
                 );
+                let room = self
+                    .owner_task_room(task)
+                    .await
+                    .unwrap_or(opensecond_core::RoomId::MAIN);
                 if !self
-                    .tell_in_as(
-                        opensecond_core::RoomId::MAIN,
-                        START_DEADLINE_KIND,
-                        msg,
-                        Some(main_key),
-                        false,
-                    )
+                    .tell_in_as(room, START_DEADLINE_KIND, msg, Some(main_key), false)
                     .await?
                 {
                     return Ok(false);
@@ -359,45 +338,6 @@ impl TaskService {
                     .await
                 {
                     tracing::warn!(%err, task = task.id.get(), "failed recording start failure note");
-                }
-                self.emit_task_live_snapshot(task.id).await;
-                Ok(true)
-            }
-            StartDeadlineAction::SurfaceInNeedsYou { cause } => {
-                let recorded = self
-                    .tell_in_as(
-                        opensecond_core::RoomId::MAIN,
-                        START_DEADLINE_KIND,
-                        format!("Surfaced {} in Needs You: {}", task.key(), cause.message()),
-                        Some(ny_key),
-                        true,
-                    )
-                    .await?;
-                if !recorded {
-                    return Ok(false);
-                }
-                self.workers.record_failure(task.id, cause.clone());
-                if let Err(err) = self
-                    .ask(
-                        task.id,
-                        super::AskInput {
-                            action: Some(format!("Fix start failure on {}", task.key())),
-                            question: cause.message(),
-                            options: vec![
-                                OptionIn::Plain("Retry now".to_owned()),
-                                OptionIn::Plain("Cancel task".to_owned()),
-                            ],
-                            context: Some(
-                                "Escalated automatically after failing to start.".to_owned(),
-                            ),
-                            kind: Some("do".to_owned()),
-                            ..super::AskInput::default()
-                        },
-                        opensecond_core::task::Who::Assistant,
-                    )
-                    .await
-                {
-                    tracing::warn!(%err, task = task.id.get(), "failed surfacing start failure in Needs You");
                 }
                 self.emit_task_live_snapshot(task.id).await;
                 Ok(true)

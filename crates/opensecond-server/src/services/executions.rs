@@ -165,11 +165,21 @@ fn bounded_task_input<'a>(
                 .or_else(|| run.and_then(|r| r.started.as_ref()))
         })
         .and_then(instant);
+    let system_start_failure = issue.status == api::tasks::TaskStatus::Waiting
+        && crate::services::tasks::working::is_system_start_failure_issue(issue);
     TaskProjectionInput {
         task_id: task_from_api(issue.id),
         parent_task_id: issue.parent.map(task_from_api),
-        status: issue.status.as_str(),
-        live_state: live.map(|l| l.state.as_str()),
+        status: if system_start_failure {
+            "working"
+        } else {
+            issue.status.as_str()
+        },
+        live_state: if system_start_failure {
+            Some("stalled")
+        } else {
+            live.map(|l| l.state.as_str())
+        },
         archived: room.archived_at.is_some() || issue.section == Some(TaskState::Archived),
         parked: is_issue_parked(issue, now),
         has_pending_approval: flags.has_pending_approval,
@@ -190,8 +200,16 @@ fn bounded_task_input<'a>(
         active_runner: is_issue_active_runner(issue),
         policy: Some(issue_execution_policy(issue)),
         place: run.and_then(|r| r.place.as_deref()),
-        action: issue.action.as_deref(),
-        decision_question: issue.decision.as_ref().map(|d| d.question.as_str()),
+        action: if system_start_failure {
+            None
+        } else {
+            issue.action.as_deref()
+        },
+        decision_question: if system_start_failure {
+            None
+        } else {
+            issue.decision.as_ref().map(|d| d.question.as_str())
+        },
         last: issue.last.as_deref(),
         replies: Some(replies),
         waiting_children,
@@ -200,7 +218,11 @@ fn bounded_task_input<'a>(
         updated: instant(&issue.updated).unwrap_or(room.created_at),
         blocked: live.is_some_and(|l| l.blocked)
             || issue.plan.as_ref().is_some_and(|p| p.blocker.is_some()),
-        waiting_on: live.and_then(|l| l.waiting_on.as_deref()),
+        waiting_on: if system_start_failure {
+            Some("Main")
+        } else {
+            live.and_then(|l| l.waiting_on.as_deref())
+        },
     }
 }
 
@@ -318,11 +340,21 @@ pub(crate) fn project_issue(
                 .or_else(|| run.and_then(|r| r.started.as_ref()))
         })
         .and_then(instant);
+    let system_start_failure = issue.status == api::tasks::TaskStatus::Waiting
+        && crate::services::tasks::working::is_system_start_failure_issue(issue);
     let input = TaskProjectionInput {
         task_id: task_from_api(issue.id),
         parent_task_id: issue.parent.map(task_from_api),
-        status: issue.status.as_str(),
-        live_state: live.map(|l| l.state.as_str()),
+        status: if system_start_failure {
+            "working"
+        } else {
+            issue.status.as_str()
+        },
+        live_state: if system_start_failure {
+            Some("stalled")
+        } else {
+            live.map(|l| l.state.as_str())
+        },
         archived: issue.section == Some(TaskState::Archived),
         parked: is_issue_parked(issue, now),
         has_pending_approval: false,
@@ -343,8 +375,16 @@ pub(crate) fn project_issue(
         active_runner,
         policy,
         place: run.and_then(|r| r.place.as_deref()),
-        action: issue.action.as_deref(),
-        decision_question: issue.decision.as_ref().map(|d| d.question.as_str()),
+        action: if system_start_failure {
+            None
+        } else {
+            issue.action.as_deref()
+        },
+        decision_question: if system_start_failure {
+            None
+        } else {
+            issue.decision.as_ref().map(|d| d.question.as_str())
+        },
         last: issue.last.as_deref(),
         replies: None,
         waiting_children,
@@ -353,7 +393,11 @@ pub(crate) fn project_issue(
         updated: instant(&issue.updated).unwrap_or(now),
         blocked: live.is_some_and(|l| l.blocked)
             || issue.plan.as_ref().is_some_and(|p| p.blocker.is_some()),
-        waiting_on: live.and_then(|l| l.waiting_on.as_deref()),
+        waiting_on: if system_start_failure {
+            Some("Main")
+        } else {
+            live.and_then(|l| l.waiting_on.as_deref())
+        },
     };
     supervise::project_task(tree, &input, now)
 }

@@ -83,7 +83,6 @@ impl TaskFailureCause {
                 | Self::ProviderIncompatible { .. }
                 | Self::NoCompatibleRunner { .. }
                 | Self::AgentDisabled { .. }
-                | Self::StartDeadlineExceeded { .. }
         )
     }
 
@@ -420,28 +419,25 @@ pub fn validate_host_placement(
 pub enum StartDeadlineAction {
     /// Leave the task untouched.
     NoAction,
-    /// Escalate the failure to Main first and record the failure cause.
+    /// Escalate the operational start failure to Main and record the failure cause.
     EscalateToMainAndFail {
-        /// Actionable failure cause.
-        cause: TaskFailureCause,
-    },
-    /// Surface the already-escalated owner-actionable failure inside Needs You.
-    SurfaceInNeedsYou {
-        /// Actionable failure cause.
+        /// Operational failure cause.
         cause: TaskFailureCause,
     },
 }
 
-/// Evaluates whether a `Scheduled` or `Failed` task should escalate to Main first or surface in
-/// the server-computed Needs You queue at `now`.
+/// Evaluates whether a `Scheduled` or `Failed` task should escalate an operational start failure
+/// to Main at `now`. Start-deadline failures never escalate into the owner's Needs You queue.
 #[must_use]
 pub fn evaluate_start_deadline(
     state: &UnfinishedTaskState,
     placement: Option<&PlacementDecision>,
     escalated_to_main: bool,
-    escalated_at: Option<Timestamp>,
     now: Timestamp,
 ) -> StartDeadlineAction {
+    if escalated_to_main {
+        return StartDeadlineAction::NoAction;
+    }
     match state {
         UnfinishedTaskState::Scheduled { start_by } if now >= *start_by => {
             let cause = match placement {
@@ -451,31 +447,11 @@ pub fn evaluate_start_deadline(
                     detail: "Task failed to start on any runner within 2 minutes.".to_owned(),
                 },
             };
-            if !escalated_to_main {
-                return StartDeadlineAction::EscalateToMainAndFail { cause };
-            }
-            let grace_elapsed = escalated_at.is_some_and(|at| {
-                now.duration_since(at) >= SignedDuration::from_secs(START_DEADLINE_SECS)
-            });
-            if cause.is_owner_actionable() || grace_elapsed {
-                StartDeadlineAction::SurfaceInNeedsYou { cause }
-            } else {
-                StartDeadlineAction::NoAction
-            }
+            StartDeadlineAction::EscalateToMainAndFail { cause }
         }
-        UnfinishedTaskState::Failed { cause } => {
-            if !escalated_to_main {
-                StartDeadlineAction::EscalateToMainAndFail {
-                    cause: cause.clone(),
-                }
-            } else if cause.is_owner_actionable() {
-                StartDeadlineAction::SurfaceInNeedsYou {
-                    cause: cause.clone(),
-                }
-            } else {
-                StartDeadlineAction::NoAction
-            }
-        }
+        UnfinishedTaskState::Failed { cause } => StartDeadlineAction::EscalateToMainAndFail {
+            cause: cause.clone(),
+        },
         UnfinishedTaskState::Running { .. }
         | UnfinishedTaskState::Scheduled { .. }
         | UnfinishedTaskState::Waiting { .. } => StartDeadlineAction::NoAction,
@@ -654,25 +630,31 @@ mod tests {
     }
 
     #[test]
-    fn start_deadline_escalates_to_main_then_surfaces_in_needs_you() {
+    fn start_deadline_escalates_to_main_only_and_never_surfaces_in_needs_you() {
         let scheduled = UnfinishedTaskState::Scheduled { start_by: ts(120) };
         assert_eq!(
-            evaluate_start_deadline(&scheduled, None, false, None, ts(119)),
+            evaluate_start_deadline(&scheduled, None, false, ts(119)),
             StartDeadlineAction::NoAction
         );
-        let first = evaluate_start_deadline(&scheduled, None, false, None, ts(120));
-        assert!(matches!(
-            first,
-            StartDeadlineAction::EscalateToMainAndFail {
-                cause: TaskFailureCause::StartDeadlineExceeded { .. }
+        let first = evaluate_start_deadline(&scheduled, None, false, ts(120));
+        let cause = match first {
+            StartDeadlineAction::EscalateToMainAndFail { cause } => cause,
+            StartDeadlineAction::NoAction => {
+                panic!("expected EscalateToMainAndFail, got NoAction")
             }
-        ));
-        let second = evaluate_start_deadline(&scheduled, None, true, Some(ts(120)), ts(240));
+        };
         assert!(matches!(
-            second,
-            StartDeadlineAction::SurfaceInNeedsYou {
-                cause: TaskFailureCause::StartDeadlineExceeded { .. }
-            }
+            cause,
+            TaskFailureCause::StartDeadlineExceeded { .. }
         ));
+        assert!(!cause.is_owner_actionable());
+        assert_eq!(
+            derive_needs_you(&UnfinishedTaskState::Failed { cause }),
+            None
+        );
+        assert_eq!(
+            evaluate_start_deadline(&scheduled, None, true, ts(240)),
+            StartDeadlineAction::NoAction
+        );
     }
 }

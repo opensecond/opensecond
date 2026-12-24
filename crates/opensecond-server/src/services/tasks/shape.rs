@@ -160,26 +160,63 @@ pub(crate) struct Extras {
     pub(crate) agent: Option<String>,
 }
 
+fn decision_urgency(
+    t: &Task,
+    d: &api::tasks::Decision,
+    scored: Option<Scored>,
+    now: jiff::Timestamp,
+    today: jiff::civil::Date,
+) -> api::needs_you::UrgencyTier {
+    let waiting_since = d
+        .asked
+        .as_ref()
+        .and_then(|raw| raw.as_str().parse::<jiff::Timestamp>().ok())
+        .unwrap_or(t.updated);
+    let waiting_age = Some(now.duration_since(waiting_since));
+    let effective_hard = t.hard || scored.and_then(|s| s.deadline).is_some_and(|dl| dl.hard);
+    let decide_by_days = t
+        .decide_by
+        .or_else(|| scored.and_then(|s| s.deadline).map(|dl| dl.date))
+        .map(|date| i64::from((date - today).get_days()));
+    let base_tier = d
+        .urgency
+        .as_ref()
+        .and_then(|u| opensecond_core::needs_you::UrgencyTier::parse(u.as_str()))
+        .unwrap_or_else(|| {
+            opensecond_core::needs_you::classify_ask_urgency(
+                opensecond_core::needs_you::AskUrgencyInput {
+                    kind: d.kind.as_ref().map(api::tasks::AskKind::as_str),
+                    priority: t.priority,
+                    hard_deadline: effective_hard,
+                    decide_by_days,
+                    blocks_active_work: t.owner == opensecond_core::task::Owner::Assistant,
+                    paused: false,
+                    waiting_age,
+                },
+            )
+        });
+    let effective_tier = opensecond_core::needs_you::apply_stale_age_downgrade(
+        base_tier,
+        waiting_age,
+        effective_hard,
+        decide_by_days,
+    );
+    crate::services::needs_you_digest::urgency_to_api(effective_tier)
+}
+
 /// A task as the contract writes it.
-pub(crate) fn issue(t: &Task, extras: Extras) -> api::tasks::Issue {
+pub(crate) fn issue(
+    t: &Task,
+    extras: Extras,
+    now: jiff::Timestamp,
+    today: jiff::civil::Date,
+) -> api::tasks::Issue {
     let mut decision = t
         .decision
         .as_deref()
         .and_then(|d| serde_json::from_str::<api::tasks::Decision>(d).ok());
-    if let Some(d) = decision.as_mut()
-        && d.urgency.is_none()
-    {
-        let tier = opensecond_core::needs_you::classify_ask_urgency(
-            opensecond_core::needs_you::AskUrgencyInput {
-                kind: d.kind.as_ref().map(api::tasks::AskKind::as_str),
-                priority: t.priority,
-                hard_deadline: t.hard,
-                decide_by_days: None,
-                blocks_active_work: t.owner == opensecond_core::task::Owner::Assistant,
-                paused: false,
-            },
-        );
-        d.urgency = Some(crate::services::needs_you_digest::urgency_to_api(tier));
+    if let Some(d) = decision.as_mut() {
+        d.urgency = Some(decision_urgency(t, d, extras.scored, now, today));
     }
     let mut issue = api::tasks::Issue {
         id: task_to_api(t.id),
