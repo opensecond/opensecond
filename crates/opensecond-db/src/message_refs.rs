@@ -14,11 +14,12 @@ use crate::entity::message_ref;
 #[derive(Clone, Debug)]
 pub struct MessageRefStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl MessageRefStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Keeps `refs` (a JSON list) as `message`'s chips, in place of any it had.
@@ -55,7 +56,7 @@ impl MessageRefStore {
         }
         Ok(message_ref::Entity::find()
             .filter(message_ref::Column::MessageId.is_in(messages.iter().map(|id| id.get())))
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(|row| (MessageId::new(row.message_id), row.refs))

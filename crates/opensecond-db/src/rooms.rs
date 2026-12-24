@@ -120,11 +120,12 @@ pub struct ThreadStats {
 #[derive(Clone, Debug)]
 pub struct RoomStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl RoomStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// The room with this id, if there is one.
@@ -134,7 +135,7 @@ impl RoomStore {
     /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
     pub async fn get(&self, id: RoomId) -> Result<Option<Room>, DbError> {
         room::Entity::find_by_id(id.get())
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
             .map(from_row)
             .transpose()
@@ -153,7 +154,7 @@ impl RoomStore {
         for chunk in ids.chunks(500) {
             let rows = room::Entity::find()
                 .filter(room::Column::Id.is_in(chunk.iter().map(|id| id.get())))
-                .all(&self.conn)
+                .all(&self.read_conn)
                 .await?;
             for row in rows {
                 out.push(from_row(row)?);
@@ -170,7 +171,7 @@ impl RoomStore {
     pub async fn list(&self) -> Result<Vec<Room>, DbError> {
         room::Entity::find()
             .order_by_asc(room::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)
@@ -184,7 +185,7 @@ impl RoomStore {
     ///
     /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
     pub async fn owners(&self) -> Result<Vec<Room>, DbError> {
-        owners_rows(&self.conn)
+        owners_rows(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)
@@ -200,7 +201,7 @@ impl RoomStore {
         room::Entity::find()
             .filter(room::Column::Task.is_not_null())
             .order_by_asc(room::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)
@@ -215,7 +216,7 @@ impl RoomStore {
     pub async fn of_task(&self, task: TaskId) -> Result<Option<Room>, DbError> {
         room::Entity::find()
             .filter(room::Column::Task.eq(task.get()))
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
             .map(from_row)
             .transpose()
@@ -233,7 +234,7 @@ impl RoomStore {
         }
         for row in room::Entity::find()
             .filter(room::Column::Task.is_in(tasks.iter().map(|id| id.get())))
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
         {
             let room = from_row(row)?;
@@ -257,7 +258,7 @@ impl RoomStore {
             .filter(room::Column::Anchor.is_in(messages.iter().map(|id| id.get())))
             .filter(room::Column::Task.is_not_null())
             .order_by_asc(room::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)
@@ -273,7 +274,7 @@ impl RoomStore {
         room::Entity::find()
             .filter(room::Column::Parent.eq(parent.get()))
             .order_by_asc(room::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)
@@ -319,7 +320,7 @@ impl RoomStore {
             );
             let values: Vec<sea_orm::Value> = chunk.iter().map(|r| r.get().into()).collect();
             let rows = self
-                .conn
+                .read_conn
                 .query_all_raw(sea_orm::Statement::from_sql_and_values(
                     sea_orm::DbBackend::Sqlite,
                     sql,
@@ -352,7 +353,7 @@ impl RoomStore {
     /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
     pub async fn all_task_thread_stats(&self) -> Result<BTreeMap<RoomId, ThreadStats>, DbError> {
         let rows = self
-            .conn
+            .read_conn
             .query_all_raw(sea_orm::Statement::from_string(
                 sea_orm::DbBackend::Sqlite,
                 "SELECT r.id, \
@@ -580,7 +581,7 @@ impl RoomStore {
             .filter(room::Column::Parent.eq(parent.get()))
             .filter(room::Column::Kind.eq(ScopeLifetime::Bounded.as_str()))
             .filter(room::Column::ArchivedAt.is_null())
-            .count(&self.conn)
+            .count(&self.read_conn)
             .await?;
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
@@ -595,7 +596,7 @@ impl RoomStore {
             .select_only()
             .column(room::Column::SpaceId)
             .into_tuple()
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?;
         Ok(space_id.map(SpaceId::new))
     }
@@ -910,7 +911,7 @@ impl RoomStore {
         let spoken = message::Entity::find()
             .filter(message::Column::RoomId.eq(room.id.get()))
             .filter(message::Column::Author.eq(message::Author::User))
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
             .is_some();
         Ok(spoken.then_some(room))

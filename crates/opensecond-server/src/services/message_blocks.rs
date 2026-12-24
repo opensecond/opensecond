@@ -55,9 +55,18 @@ pub async fn fill(store: &MessageBlockStore, lines: &mut [ChatMessage]) -> Resul
         .filter(|line| !line.mine)
         .map(|line| message_from_api(line.id))
         .collect();
-    let mut kept = store.of_messages(&ids).await?;
+    let kept = store.of_messages(&ids).await?;
+    apply(kept, lines);
+    Ok(())
+}
+
+/// Applies pre-fetched message blocks onto `lines`.
+pub(crate) fn apply(
+    mut kept: std::collections::BTreeMap<MessageId, Vec<opensecond_db::StoredMessageBlock>>,
+    lines: &mut [ChatMessage],
+) {
     if kept.is_empty() {
-        return Ok(());
+        return;
     }
     for line in lines {
         if let Some(stored_blocks) = kept.remove(&message_from_api(line.id)) {
@@ -78,5 +87,4 @@ pub async fn fill(store: &MessageBlockStore, lines: &mut [ChatMessage]) -> Resul
             line.blocks = decoded;
         }
     }
-    Ok(())
 }

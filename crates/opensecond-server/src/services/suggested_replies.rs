@@ -45,9 +45,18 @@ pub async fn fill(store: &SuggestedReplyStore, lines: &mut [ChatMessage]) -> Res
         .filter(|line| !line.mine && !line.event)
         .map(|line| message_from_api(line.id))
         .collect();
-    let mut kept = store.of_messages(&ids).await?;
+    let kept = store.of_messages(&ids).await?;
+    apply(kept, lines);
+    Ok(())
+}
+
+/// Applies pre-fetched suggested replies onto `lines`.
+pub(crate) fn apply(
+    mut kept: std::collections::BTreeMap<MessageId, String>,
+    lines: &mut [ChatMessage],
+) {
     if kept.is_empty() {
-        return Ok(());
+        return;
     }
     for line in lines {
         if let Some(json) = kept.remove(&message_from_api(line.id)) {
@@ -59,7 +68,6 @@ pub async fn fill(store: &SuggestedReplyStore, lines: &mut [ChatMessage]) -> Res
             }
         }
     }
-    Ok(())
 }
 
 /// Drops `room`'s one-tap answers: the person wrote, so they are stale.

@@ -678,6 +678,23 @@ impl SessionEnvelope {
         actor: &AgentId,
         handover: bool,
     ) -> Result<Snapshot, DbError> {
+        self.snapshot_for_agent_with_scope(room, actor, handover, None)
+            .await
+    }
+
+    /// [`Self::snapshot_for_agent`] reusing an already loaded [`crate::services::scopes::ScopeSnapshot`]
+    /// so turn setup does not re-query the scope graph.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when the rooms, the rules or the cards could not be read.
+    pub async fn snapshot_for_agent_with_scope(
+        &self,
+        room: RoomId,
+        actor: &AgentId,
+        handover: bool,
+        scope: Option<&crate::services::scopes::ScopeSnapshot>,
+    ) -> Result<Snapshot, DbError> {
         let rooms = self.rooms.list().await?;
         let here = rooms.iter().find(|known| known.id == room);
         let name = here.map_or_else(|| format!("Room {room}"), |known| known.name.clone());
@@ -693,11 +710,14 @@ impl SessionEnvelope {
             .filter(|known| known.task.is_some() && !known.is_archived())
             .map(|known| (known.id.get(), known.name.clone()))
             .collect();
-        // Build one audience snapshot and reuse it for guest isolation, channel visibility,
-        // memory partitions, and card containment below.
-        let audience = match &self.nodes {
-            Some(nodes) => nodes.audience().await?,
-            None => None,
+        // Reuse the caller's scope snapshot when available; otherwise build one audience snapshot
+        // and reuse it for guest isolation, channel visibility, memory partitions, and cards.
+        let audience = match scope {
+            Some(snap) => snap.audience(),
+            None => match &self.nodes {
+                Some(nodes) => nodes.audience().await?,
+                None => None,
+            },
         };
         let is_guest = audience
             .as_ref()
@@ -895,8 +915,21 @@ impl SessionEnvelope {
         session_id: Option<&str>,
         handover: Option<&str>,
     ) -> Prepared {
+        self.prepare_for_agent_with_scope(room, actor, session_id, handover, None)
+            .await
+    }
+
+    /// [`Self::prepare_for_agent`] reusing an already loaded [`crate::services::scopes::ScopeSnapshot`].
+    pub async fn prepare_for_agent_with_scope(
+        &self,
+        room: RoomId,
+        actor: &AgentId,
+        session_id: Option<&str>,
+        handover: Option<&str>,
+        scope: Option<&crate::services::scopes::ScopeSnapshot>,
+    ) -> Prepared {
         match self
-            .try_prepare_for_agent(room, actor, session_id, handover)
+            .try_prepare_for_agent(room, actor, session_id, handover, scope)
             .await
         {
             Ok(prepared) => prepared,
@@ -913,13 +946,14 @@ impl SessionEnvelope {
         actor: &AgentId,
         session_id: Option<&str>,
         handover: Option<&str>,
+        scope: Option<&crate::services::scopes::ScopeSnapshot>,
     ) -> Result<Prepared, DbError> {
         let row = match (handover, session_id) {
             (None, Some(id)) => self.ledger.get(id).await?,
             _ => None,
         };
         let snapshot = self
-            .snapshot_for_agent(room, actor, handover.is_some())
+            .snapshot_for_agent_with_scope(room, actor, handover.is_some(), scope)
             .await?;
         let seen = Some(seen_of(&snapshot));
         Ok(match row {

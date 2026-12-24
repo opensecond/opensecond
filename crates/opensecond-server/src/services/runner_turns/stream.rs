@@ -13,6 +13,7 @@ use crate::services::traces::apply_step_json;
 impl RunnerAssistant {
     #[expect(
         clippy::too_many_arguments,
+        clippy::too_many_lines,
         reason = "follows one hut turn's live SSE stream with session, compaction, and fresh state"
     )]
     pub(super) async fn follow_live(
@@ -48,6 +49,7 @@ impl RunnerAssistant {
         let mut delta_text = String::new();
         let mut last_text = String::new();
         let mut end_outcome: Option<String> = None;
+        let mut end_has_final_metadata = false;
         let mut interrupted = false;
         let mut last_context: Option<opensecond_api::room_context::RoomContextUsage> = None;
         let mut tool_outputs: Vec<u32> = Vec::new();
@@ -79,13 +81,14 @@ impl RunnerAssistant {
             };
             buf.extend_from_slice(&bytes);
             let mut context_updates = Vec::new();
-            drain_sse_buf_with_tools(
+            drain_sse_buf_with_metadata(
                 &mut buf,
                 turn_id,
                 &mut activity,
                 &mut delta_text,
                 &mut last_text,
                 &mut end_outcome,
+                &mut end_has_final_metadata,
                 &mut context_updates,
                 &mut tool_outputs,
             );
@@ -114,7 +117,7 @@ impl RunnerAssistant {
         }
 
         let answer = self
-            .finish_live_answer_with_usage(
+            .finish_live_answer_with_metadata(
                 turn.room,
                 machine,
                 session_id,
@@ -122,6 +125,7 @@ impl RunnerAssistant {
                 last_text,
                 delta_text,
                 &outcome,
+                end_has_final_metadata,
                 last_context,
                 started_fresh,
                 prev_compacted_at,
@@ -132,11 +136,47 @@ impl RunnerAssistant {
         Ok(Some(answer))
     }
 
+    #[cfg(test)]
     #[expect(
         clippy::too_many_arguments,
-        reason = "reconciles live SSE tail with GET /sessions/{id} final state, context, and turn usage"
+        reason = "compat wrapper for tests exercising the GET /sessions/{id} reconciliation fallback"
     )]
     pub(super) async fn finish_live_answer_with_usage(
+        &self,
+        room: RoomId,
+        machine: &str,
+        session_id: &str,
+        turn_id: &str,
+        answer: String,
+        delta_text: String,
+        outcome: &str,
+        last_context: Option<opensecond_api::room_context::RoomContextUsage>,
+        started_fresh: bool,
+        prev_compacted_at: Option<&opensecond_api::time::Timestamp>,
+        tool_outputs: &[u32],
+    ) -> Result<String, RunnerTurnError> {
+        self.finish_live_answer_with_metadata(
+            room,
+            machine,
+            session_id,
+            turn_id,
+            answer,
+            delta_text,
+            outcome,
+            false,
+            last_context,
+            started_fresh,
+            prev_compacted_at,
+            tool_outputs,
+        )
+        .await
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "reconciles live SSE tail with GET /sessions/{id} only when final metadata was absent"
+    )]
+    pub(super) async fn finish_live_answer_with_metadata(
         &self,
         room: RoomId,
         machine: &str,
@@ -145,16 +185,21 @@ impl RunnerAssistant {
         mut answer: String,
         delta_text: String,
         outcome: &str,
+        has_final_metadata: bool,
         mut last_context: Option<opensecond_api::room_context::RoomContextUsage>,
         started_fresh: bool,
         prev_compacted_at: Option<&opensecond_api::time::Timestamp>,
         tool_outputs: &[u32],
     ) -> Result<String, RunnerTurnError> {
-        if let Ok(state) = self
-            .parts
-            .api
-            .call(machine, Verb::Get, &format!("/sessions/{session_id}"), None)
-            .await
+        let can_skip_get = has_final_metadata
+            && last_context.is_some()
+            && (!answer.trim().is_empty() || !delta_text.trim().is_empty());
+        if !can_skip_get
+            && let Ok(state) = self
+                .parts
+                .api
+                .call(machine, Verb::Get, &format!("/sessions/{session_id}"), None)
+                .await
         {
             if let Some(ctx_val) = state.get("context")
                 && let Ok(ctx) = serde_json::from_value::<
@@ -223,6 +268,7 @@ pub(super) fn drain_sse_buf(
     );
 }
 
+#[cfg(test)]
 #[expect(
     clippy::too_many_arguments,
     reason = "drains SSE frames into activity, reply buffers, context updates, and tool sizes"
@@ -234,6 +280,35 @@ pub(super) fn drain_sse_buf_with_tools(
     delta_text: &mut String,
     last_text: &mut String,
     end_outcome: &mut Option<String>,
+    context_updates: &mut Vec<opensecond_api::room_context::RoomContextUsage>,
+    tool_outputs: &mut Vec<u32>,
+) {
+    let mut ignored = false;
+    drain_sse_buf_with_metadata(
+        buf,
+        turn_id,
+        activity,
+        delta_text,
+        last_text,
+        end_outcome,
+        &mut ignored,
+        context_updates,
+        tool_outputs,
+    );
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "drains SSE frames into activity, reply buffers, end metadata flag, context updates, and tool sizes"
+)]
+pub(super) fn drain_sse_buf_with_metadata(
+    buf: &mut Vec<u8>,
+    turn_id: &str,
+    activity: &mut Activity,
+    delta_text: &mut String,
+    last_text: &mut String,
+    end_outcome: &mut Option<String>,
+    end_has_final_metadata: &mut bool,
     context_updates: &mut Vec<opensecond_api::room_context::RoomContextUsage>,
     tool_outputs: &mut Vec<u32>,
 ) {
@@ -253,6 +328,7 @@ pub(super) fn drain_sse_buf_with_tools(
             delta_text,
             last_text,
             end_outcome,
+            end_has_final_metadata,
             context_updates,
             tool_outputs,
         );
@@ -268,7 +344,7 @@ const fn event_ref(v: &Value) -> &Value {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "applies one SSE event onto activity, context updates, and tool output token sizes"
+    reason = "applies one SSE event onto activity, end metadata flag, context updates, and tool output token sizes"
 )]
 fn apply_live_event(
     event: &Value,
@@ -277,16 +353,18 @@ fn apply_live_event(
     delta_text: &mut String,
     last_text: &mut String,
     end_outcome: &mut Option<String>,
+    end_has_final_metadata: &mut bool,
     context_updates: &mut Vec<opensecond_api::room_context::RoomContextUsage>,
     tool_outputs: &mut Vec<u32>,
 ) {
     match event.get("type").and_then(Value::as_str) {
         Some("step") => {
             if let Some(step) = event.get("step") {
-                if step
+                let matches_turn = step
                     .get("turn")
                     .and_then(Value::as_str)
-                    .is_none_or(|t| t == turn_id)
+                    .is_none_or(|t| t == turn_id);
+                if matches_turn
                     && step
                         .get("parent")
                         .and_then(Value::as_str)
@@ -298,6 +376,23 @@ fn apply_live_event(
                         .and_then(Value::as_str)
                         .map_or(0, |t| t.chars().count());
                     tool_outputs.push(u32::try_from(chars.div_ceil(4).max(1)).unwrap_or(u32::MAX));
+                }
+                if matches_turn && step.get("kind").and_then(Value::as_str) == Some("end") {
+                    if let Some(ctx_val) = step.get("context")
+                        && let Ok(ctx) = serde_json::from_value::<
+                            opensecond_api::room_context::RoomContextUsage,
+                        >(ctx_val.clone())
+                    {
+                        context_updates.push(ctx);
+                        *end_has_final_metadata = true;
+                    }
+                    if step
+                        .get("last")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty())
+                    {
+                        *end_has_final_metadata = true;
+                    }
                 }
                 apply_step_json(step, turn_id, activity, last_text, end_outcome);
             }

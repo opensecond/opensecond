@@ -373,16 +373,14 @@ impl RunnerService {
         let error = self.parts.api.health(machine).await.err();
         let changed = {
             let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+            let inserted = !looks.contains_key(machine);
             let look = looks.entry(machine.to_owned()).or_default();
             let error_changed = look.error != error;
             look.error.clone_from(&error);
-            let mut at_changed = false;
             if error.is_none() {
-                let now = self.parts.clock.now();
-                at_changed = look.at != Some(now);
-                look.at = Some(now);
+                look.at = Some(self.parts.clock.now());
             }
-            error_changed || at_changed
+            inserted || error_changed
         };
         if changed && let Some(versioner) = self.versioner.get() {
             versioner.bump_global();

@@ -229,13 +229,14 @@ pub struct TaskLine {
 #[derive(Clone, Debug)]
 pub struct TaskStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<T, TaskStoreError>> + Send + 'a>>;
 
 impl TaskStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Which of `ids` name tasks still open (to do, working or waiting), in id order.
@@ -258,7 +259,7 @@ impl TaskStore {
             .filter(thread_work::Column::Status.is_in(open))
             .order_by_asc(thread_work::Column::TaskId)
             .into_tuple()
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         Ok(rows.into_iter().map(TaskId::new).collect())
     }
@@ -269,7 +270,7 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn count_all(&self) -> Result<u64, DbError> {
-        Ok(thread_work::Entity::find().count(&self.conn).await?)
+        Ok(thread_work::Entity::find().count(&self.read_conn).await?)
     }
 
     /// The task `id`, if there is one.
@@ -278,7 +279,7 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn get(&self, id: TaskId) -> Result<Option<Task>, DbError> {
-        find(&self.conn, id).await
+        find(&self.read_conn, id).await
     }
 
     /// Reads the authoritative monotonic `fence_token` for bounded Thread `room`.
@@ -291,7 +292,7 @@ impl TaskStore {
             .select_only()
             .column(thread_work::Column::FenceToken)
             .into_tuple::<i64>()
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?;
         Ok(row.and_then(|v| u64::try_from(v).ok()))
     }
@@ -307,7 +308,7 @@ impl TaskStore {
             .column(thread_work::Column::FenceToken)
             .filter(thread_work::Column::TaskId.eq(task.get()))
             .into_tuple::<i64>()
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?;
         Ok(row.and_then(|v| u64::try_from(v).ok()))
     }
@@ -380,7 +381,7 @@ impl TaskStore {
                 thread_work::Column::Owner,
             ])
             .into_tuple::<(String, Option<String>, String)>()
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
         else {
             return Ok(None);
@@ -413,7 +414,7 @@ impl TaskStore {
             ])
             .filter(thread_work::Column::TaskId.eq(task.get()))
             .into_tuple::<(i64, String, Option<String>, String)>()
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
         else {
             return Ok(None);
@@ -531,12 +532,12 @@ impl TaskStore {
     /// [`DbError`].
     pub async fn get_by_thread(&self, room: RoomId) -> Result<Option<Task>, DbError> {
         let Some(tw) = thread_work::Entity::find_by_id(room.get())
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
         else {
             return Ok(None);
         };
-        materialize_one(&self.conn, tw).await.map(Some)
+        materialize_one(&self.read_conn, tw).await.map(Some)
     }
 
     /// The tasks `ids` that exist, by id.
@@ -551,9 +552,9 @@ impl TaskStore {
         let rows = thread_work::Entity::find()
             .filter(thread_work::Column::TaskId.is_in(ids.iter().map(|id| id.get())))
             .order_by_asc(thread_work::Column::TaskId)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
-        materialize(&self.conn, rows).await
+        materialize(&self.read_conn, rows).await
     }
 
     /// Lightweight `(status, title)` lookup for `ids`, omitting `body` and other heavy columns.
@@ -581,7 +582,7 @@ impl TaskStore {
             );
             let values: Vec<sea_orm::Value> = chunk.iter().map(|id| id.get().into()).collect();
             let rows = self
-                .conn
+                .read_conn
                 .query_all_raw(sea_orm::Statement::from_sql_and_values(
                     sea_orm::DbBackend::Sqlite,
                     sql,
@@ -631,7 +632,7 @@ impl TaskStore {
         );
         let values: Vec<sea_orm::Value> = areas.iter().map(|id| id.get().into()).collect();
         let rows = self
-            .conn
+            .read_conn
             .query_all_raw(sea_orm::Statement::from_sql_and_values(
                 sea_orm::DbBackend::Sqlite,
                 sql,
@@ -708,7 +709,7 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn family(&self) -> Result<Family, DbError> {
-        family(&self.conn).await
+        family(&self.read_conn).await
     }
 
     /// What the board lists: open tasks (unless parked until later, or their parent is open),
@@ -725,7 +726,7 @@ impl TaskStore {
             .column(thread_work::Column::RoomId)
             .filter(thread_work::Column::Status.is_in(open))
             .into_tuple()
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         let shown = thread_work::Column::Status.is_in(open).and(
             thread_work::Column::ParkedUntil
@@ -742,9 +743,9 @@ impl TaskStore {
                     .or(done)
                     .or(thread_work::Column::ParentThreadId.is_in(open_rooms)),
             )
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
-        let mut tasks = materialize(&self.conn, rows).await?;
+        let mut tasks = materialize(&self.read_conn, rows).await?;
         tasks.sort_by(|a, b| {
             let order = |s: Status| match s {
                 Status::Waiting => 0,
@@ -793,9 +794,9 @@ impl TaskStore {
             .filter(thread_work::Column::Kind.is_null())
             .filter(thread_work::Column::ParentThreadId.is_null())
             .filter(parked.or(closed))
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
-        materialize(&self.conn, rows).await
+        materialize(&self.read_conn, rows).await
     }
 
     /// Any task, done and canceled ones too: a key that matches first, then tasks with every
@@ -806,8 +807,8 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn search(&self, s: &TaskSearch) -> Result<Vec<Task>, DbError> {
-        let all_rows = thread_work::Entity::find().all(&self.conn).await?;
-        let mut tasks = materialize(&self.conn, all_rows).await?;
+        let all_rows = thread_work::Entity::find().all(&self.read_conn).await?;
+        let mut tasks = materialize(&self.read_conn, all_rows).await?;
 
         let words_lower: Vec<String> = s.words.iter().map(|w| w.to_lowercase()).collect();
         tasks.retain(|t| {
@@ -901,7 +902,7 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn subtasks(&self, id: TaskId) -> Result<Vec<Task>, DbError> {
-        under(&self.conn, id, false).await
+        under(&self.read_conn, id, false).await
     }
 
     /// The findings filed under a scan, by id.
@@ -910,7 +911,7 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn findings(&self, id: TaskId) -> Result<Vec<Task>, DbError> {
-        under(&self.conn, id, true).await
+        under(&self.read_conn, id, true).await
     }
 
     /// Every task and finding in `area`, canceled ones too.
@@ -922,9 +923,9 @@ impl TaskStore {
         let rows = thread_work::Entity::find()
             .filter(thread_work::Column::Area.eq(area.get()))
             .order_by_asc(thread_work::Column::TaskId)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
-        materialize(&self.conn, rows).await
+        materialize(&self.read_conn, rows).await
     }
 
     /// The findings filed under any of `scans`.
@@ -941,7 +942,7 @@ impl TaskStore {
             .column(thread_work::Column::RoomId)
             .filter(thread_work::Column::TaskId.is_in(scans.iter().map(|id| id.get())))
             .into_tuple()
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         if parent_rooms.is_empty() {
             return Ok(Vec::new());
@@ -949,9 +950,9 @@ impl TaskStore {
         let rows = thread_work::Entity::find()
             .filter(thread_work::Column::Kind.eq(FINDING))
             .filter(thread_work::Column::ParentThreadId.is_in(parent_rooms))
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
-        materialize(&self.conn, rows).await
+        materialize(&self.read_conn, rows).await
     }
 
     /// Every open task (to do, working or waiting), findings left out.
@@ -967,9 +968,9 @@ impl TaskStore {
                     .is_in([Status::Todo, Status::Working, Status::Waiting].map(Status::as_str)),
             )
             .order_by_asc(thread_work::Column::TaskId)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
-        materialize(&self.conn, rows).await
+        materialize(&self.read_conn, rows).await
     }
 
     /// Open, unparked, top-level non-finding tasks in `pid` as `(task_id, title)` ordered by id.
@@ -984,7 +985,7 @@ impl TaskStore {
     ) -> Result<Vec<(TaskId, String)>, DbError> {
         let now_text = now.to_string();
         let rows = self
-            .conn
+            .read_conn
             .query_all_raw(sea_orm::Statement::from_sql_and_values(
                 sea_orm::DbBackend::Sqlite,
                 "SELECT tw.task_id, r.name \
@@ -1027,9 +1028,9 @@ impl TaskStore {
             .order_by_asc(thread_work::Column::Updated)
             .order_by_asc(thread_work::Column::TaskId)
             .limit(limit)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
-        materialize(&self.conn, rows).await
+        materialize(&self.read_conn, rows).await
     }
 
     /// Every task's history lines after line `after`, oldest first, at most `limit`.
@@ -1043,7 +1044,7 @@ impl TaskStore {
             .filter(message::Column::Id.gt(after))
             .order_by_asc(message::Column::Id)
             .limit(limit)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         let room_ids: Vec<i64> = lines.iter().map(|line| line.room_id).collect();
         if room_ids.is_empty() {
@@ -1055,14 +1056,14 @@ impl TaskStore {
                 .columns([thread_work::Column::RoomId, thread_work::Column::TaskId])
                 .filter(thread_work::Column::RoomId.is_in(room_ids.clone()))
                 .into_tuple()
-                .all(&self.conn)
+                .all(&self.read_conn)
                 .await?;
             let names: HashMap<i64, String> = room::Entity::find()
                 .select_only()
                 .columns([room::Column::Id, room::Column::Name])
                 .filter(room::Column::Id.is_in(room_ids))
                 .into_tuple::<(i64, String)>()
-                .all(&self.conn)
+                .all(&self.read_conn)
                 .await?
                 .into_iter()
                 .collect();
@@ -1105,7 +1106,7 @@ impl TaskStore {
             .columns([thread_work::Column::RoomId, thread_work::Column::TaskId])
             .filter(thread_work::Column::TaskId.is_in(ids.iter().map(|id| id.get())))
             .into_tuple::<(i64, i64)>()
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(|(rid, tid)| (rid, TaskId::new(tid)))
@@ -1127,7 +1128,7 @@ impl TaskStore {
         let rows = query
             .group_by(message::Column::RoomId)
             .into_tuple::<(i64, Option<i64>)>()
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         let mut out = BTreeMap::new();
         for (room_id, at) in rows {
@@ -1144,7 +1145,7 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn history(&self, id: TaskId) -> Result<Vec<HistoryLine>, DbError> {
-        let Some(room_id) = opt_thread_room_of(&self.conn, id).await? else {
+        let Some(room_id) = opt_thread_room_of(&self.read_conn, id).await? else {
             return Ok(Vec::new());
         };
         message::Entity::find()
@@ -1152,7 +1153,7 @@ impl TaskStore {
             .filter(message::Column::EventWho.is_not_null())
             .order_by_asc(message::Column::CreatedAt)
             .order_by_asc(message::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(history_line)
@@ -1521,7 +1522,7 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn space_of_room(&self, room: RoomId) -> Result<Option<SpaceId>, DbError> {
-        room_space(&self.conn, room).await
+        room_space(&self.read_conn, room).await
     }
 
     /// When the first task was made.

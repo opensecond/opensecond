@@ -142,9 +142,22 @@ pub(super) async fn create(
     path = "/api/threads/{id}",
     tag = "threads",
     security(("bearer" = [])),
-    params(("id" = String, Path, description = "Canonical thread id, handle, or legacy task/session ref")),
+    params(
+        ("id" = String, Path, description = "Canonical thread id, handle, or legacy task/session ref"),
+        ("if-none-match" = Option<String>, Header, description = "The ETag of the thread detail the client holds"),
+    ),
     responses(
-        (status = 200, description = "Unified thread detail", body = ThreadDetail),
+        (
+            status = 200,
+            description = "Unified thread detail",
+            body = ThreadDetail,
+            headers(("etag" = String, description = "The thread detail's fingerprint (a weak tag)"))
+        ),
+        (
+            status = 304,
+            description = "Unchanged since the ETag sent",
+            headers(("etag" = String, description = "The thread detail's fingerprint (a weak tag)"))
+        ),
         (status = 400, description = "Invalid thread reference or ongoing channel id", body = ErrorBody),
         (status = 401, description = "Sign-in is enforced and there is no session", body = ErrorBody),
         (status = 403, description = "Access denied by scope containment", body = ErrorBody),
@@ -157,6 +170,8 @@ pub(super) async fn detail(
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Response {
+    const CACHE_CONTROL: &str = "private, no-cache";
+
     let caller = match parse_caller_scope(&headers) {
         Ok(scope) => scope,
         Err(error) => return respond_error(error),
@@ -166,10 +181,37 @@ pub(super) async fn detail(
             "invalid thread id".to_owned(),
         ));
     };
-    match Box::pin(app.canonical_threads().detail(&id_ref, caller)).await {
-        Ok(detail) => Json(detail).into_response(),
-        Err(error) => respond_error(error),
+    let detail = match Box::pin(app.canonical_threads().detail(&id_ref, caller)).await {
+        Ok(detail) => detail,
+        Err(error) => return respond_error(error),
+    };
+    let body = match serde_json::to_vec(&detail) {
+        Ok(bytes) => axum::body::Bytes::from(bytes),
+        Err(error) => return ApiError::Encode(error).into_response(),
+    };
+    let etag = opensecond_core::ETag::of(&body);
+    let Ok(tag_header) = axum::http::HeaderValue::from_str(etag.as_str()) else {
+        return ApiError::Internal.into_response();
+    };
+    if headers
+        .get(opensecond_api::headers::IF_NONE_MATCH)
+        .and_then(|held| held.to_str().ok())
+        .is_some_and(|held| etag.matches_if_none_match(held))
+    {
+        return Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(axum::http::header::CACHE_CONTROL, CACHE_CONTROL)
+            .header(axum::http::header::ETAG, tag_header)
+            .body(axum::body::Body::empty())
+            .unwrap_or_else(|_| ApiError::Internal.into_response());
     }
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .header(axum::http::header::CACHE_CONTROL, CACHE_CONTROL)
+        .header(axum::http::header::ETAG, tag_header)
+        .body(axum::body::Body::from(body))
+        .unwrap_or_else(|_| ApiError::Internal.into_response())
 }
 
 /// Updates a unified Thread's title, canonical status, pin, parked date, brief, or execution state.

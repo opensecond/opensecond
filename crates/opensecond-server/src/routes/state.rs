@@ -10,6 +10,7 @@ use axum::response::Response;
 use opensecond_api::error::ErrorBody;
 use opensecond_api::headers;
 use opensecond_api::live::RoomQuery;
+use opensecond_core::http_encoding::{ContentEncoding, negotiate_encoding};
 use opensecond_core::{ETag, RoomId};
 
 use crate::app::AppState;
@@ -114,10 +115,15 @@ pub(super) async fn state(
     let if_none_match = request
         .get(headers::IF_NONE_MATCH)
         .and_then(|held| held.to_str().ok());
+    let encoding = negotiate_encoding(
+        request
+            .get(header::ACCEPT_ENCODING)
+            .and_then(|value| value.to_str().ok()),
+    );
 
     match versioner.check_cached(state_shape, pre_stamp, if_none_match) {
         CacheLookup::NotModified(tag) => return not_modified(&tag),
-        CacheLookup::FreshBody(built) => return respond_with(&built, if_none_match),
+        CacheLookup::FreshBody(built) => return respond_with(&built, if_none_match, encoding),
         CacheLookup::Miss => {}
     }
 
@@ -125,7 +131,7 @@ pub(super) async fn state(
         FlightTicket::Leader(leader) => Some(leader),
         FlightTicket::Follower(rx) => {
             if let Some(built) = versioner.wait_flight(rx).await {
-                return respond_with(&built, if_none_match);
+                return respond_with(&built, if_none_match, encoding);
             }
             None
         }
@@ -137,26 +143,46 @@ pub(super) async fn state(
     }
     let body = Bytes::from(serde_json::to_vec(&state).map_err(ApiError::Encode)?);
     let tag = ETag::of(&body);
-    let built = Arc::new(BuiltState { etag: tag, body });
+    let built = Arc::new(BuiltState::new(tag, body));
     let post_stamp = app.state().current_stamp(state_shape).await?;
     versioner.store_if_unchanged(state_shape, pre_stamp, post_stamp, Arc::clone(&built));
     if let Some(leader) = leader {
         leader.finish(Arc::clone(&built));
     }
-    respond_with(&built, if_none_match)
+    respond_with(&built, if_none_match, encoding)
 }
 
-fn respond_with(built: &BuiltState, if_none_match: Option<&str>) -> Result<Response, ApiError> {
+fn respond_with(
+    built: &BuiltState,
+    if_none_match: Option<&str>,
+    encoding: ContentEncoding,
+) -> Result<Response, ApiError> {
     if if_none_match.is_some_and(|held| built.etag.matches_if_none_match(held)) {
         return not_modified(&built.etag);
     }
     let tag_header = HeaderValue::from_str(built.etag.as_str()).map_err(|_| ApiError::Internal)?;
-    Response::builder()
+    let (body, content_encoding) = match encoding {
+        ContentEncoding::Zstd => match built.zstd_bytes() {
+            Some(bytes) => (bytes, Some("zstd")),
+            None => (built.body.clone(), None),
+        },
+        ContentEncoding::Gzip => match built.gzip_bytes() {
+            Some(bytes) => (bytes, Some("gzip")),
+            None => (built.body.clone(), None),
+        },
+        ContentEncoding::Identity => (built.body.clone(), None),
+    };
+    let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::CACHE_CONTROL, CACHE_CONTROL)
         .header(header::ETAG, tag_header)
-        .body(Body::from(built.body.clone()))
+        .header(header::VARY, "accept-encoding");
+    if let Some(value) = content_encoding {
+        builder = builder.header(header::CONTENT_ENCODING, value);
+    }
+    builder
+        .body(Body::from(body))
         .map_err(|_| ApiError::Internal)
 }
 

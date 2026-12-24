@@ -268,7 +268,7 @@ impl PluginStore {
     #[must_use]
     pub fn settings(&self) -> SettingNamespace {
         SettingNamespace {
-            settings: SettingStore::new(self.conn.clone()),
+            settings: SettingStore::same_conn(self.conn.clone()),
             plugin_id: self.plugin_id.clone(),
         }
     }

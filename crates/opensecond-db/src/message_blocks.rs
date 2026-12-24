@@ -57,11 +57,12 @@ impl StoredMessageBlock {
 #[derive(Clone, Debug)]
 pub struct MessageBlockStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl MessageBlockStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Replaces `message`'s stored blocks with `blocks` in order (`0..len`).
@@ -158,7 +159,7 @@ impl MessageBlockStore {
             .order_by_asc(message_block::Column::MessageId)
             .order_by_asc(message_block::Column::Position)
             .order_by_asc(message_block::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         for row in rows {
             let block = StoredMessageBlock::from_row(row)?;

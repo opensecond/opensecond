@@ -83,8 +83,17 @@ pub async fn keep(store: &MessageRefStore, message: MessageId, text: &str) -> Re
 pub async fn fill(store: &MessageRefStore, lines: &mut [ChatMessage]) -> Result<(), DbError> {
     let ids: Vec<MessageId> = lines.iter().map(|line| message_from_api(line.id)).collect();
     let kept = store.of_messages(&ids).await?;
+    apply(&kept, lines);
+    Ok(())
+}
+
+/// Applies pre-fetched message chips onto `lines`.
+pub(crate) fn apply(
+    kept: &std::collections::BTreeMap<MessageId, String>,
+    lines: &mut [ChatMessage],
+) {
     if kept.is_empty() {
-        return Ok(());
+        return;
     }
     for line in lines {
         if let Some(json) = kept.get(&message_from_api(line.id)) {
@@ -110,5 +119,4 @@ pub async fn fill(store: &MessageRefStore, lines: &mut [ChatMessage]) -> Result<
             }
         }
     }
-    Ok(())
 }

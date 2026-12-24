@@ -33,6 +33,7 @@ pub mod fleet;
 pub mod group_info;
 pub mod guard;
 pub mod health_data;
+pub mod http_encoding;
 mod ids;
 pub mod lag;
 pub mod live_activity;

@@ -19,11 +19,12 @@ use crate::time::{instant, millis};
 #[derive(Clone, Debug)]
 pub struct FileStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl FileStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Notes `new` as stored at `now`.
@@ -53,7 +54,7 @@ impl FileStore {
     pub async fn by_stored_name(&self, stored_name: &str) -> Result<Option<StoredFile>, DbError> {
         file::Entity::find()
             .filter(file::Column::StoredName.eq(stored_name))
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
             .map(from_row)
             .transpose()
@@ -70,7 +71,7 @@ impl FileStore {
         }
         let found: BTreeMap<i64, StoredFile> = file::Entity::find()
             .filter(file::Column::Id.is_in(ids.iter().map(|id| id.get())))
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(|row| from_row(row).map(|stored| (stored.id.get(), stored)))
@@ -91,7 +92,7 @@ impl FileStore {
         &self,
         messages: &[MessageId],
     ) -> Result<BTreeMap<MessageId, Vec<StoredFile>>, DbError> {
-        of_messages(&self.conn, messages).await
+        of_messages(&self.read_conn, messages).await
     }
 
     /// Counts files attached to messages in `room`.
@@ -101,7 +102,7 @@ impl FileStore {
     /// [`DbError::Query`].
     pub async fn count_in_room(&self, room: opensecond_core::RoomId) -> Result<u32, DbError> {
         let row = ConnectionTrait::query_one_raw(
-            &self.conn,
+            &self.read_conn,
             sea_orm::Statement::from_sql_and_values(
                 sea_orm::DatabaseBackend::Sqlite,
                 "SELECT COUNT(*) AS cnt \
@@ -146,7 +147,7 @@ impl FileStore {
             )
         };
         let row = ConnectionTrait::query_one_raw(
-            &self.conn,
+            &self.read_conn,
             sea_orm::Statement::from_sql_and_values(sea_orm::DatabaseBackend::Sqlite, sql, values),
         )
         .await?;

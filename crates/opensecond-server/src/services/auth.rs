@@ -175,7 +175,18 @@ impl AuthService {
             return Ok(None);
         }
         if record.seen_is_stale(now) {
-            self.sessions.mark_seen(record.device, now).await?;
+            let bucket_changed = crate::services::state::whole_minutes(
+                record.device_seen_at,
+                crate::services::state::SEEN_MINUTES,
+            ) != crate::services::state::whole_minutes(
+                now,
+                crate::services::state::SEEN_MINUTES,
+            );
+            if bucket_changed {
+                self.sessions.mark_seen(record.device, now).await?;
+            } else {
+                self.sessions.mark_seen_silent(record.device, now).await?;
+            }
         }
         Ok(Some(record.device))
     }

@@ -178,6 +178,7 @@ impl ClaudeAssistant {
                 kept.id.as_deref(),
                 handover,
                 &turn.prompt,
+                turn.scope_snapshot.as_deref(),
             )
             .await;
         Ok(TurnContext {
@@ -527,6 +528,7 @@ impl ClaudeAssistant {
                 None,
                 Some(STARTED_AFRESH_PREFACE),
                 &message,
+                turn.scope_snapshot.as_deref(),
             )
             .await;
         Ok(StepAction::Continue)
@@ -573,6 +575,7 @@ impl ClaudeAssistant {
         session_id: Option<&str>,
         handover: Option<&str>,
         text: &str,
+        scope: Option<&crate::services::scopes::ScopeSnapshot>,
     ) -> (Prepared, String) {
         if !matches!(agent, agent_room::AgentLaunchSpec::Main) {
             let text = match handover {
@@ -582,7 +585,7 @@ impl ClaudeAssistant {
             return (Prepared::default(), text);
         }
         let prepared = envelope
-            .prepare_for_agent(room, actor, session_id, handover)
+            .prepare_for_agent_with_scope(room, actor, session_id, handover, scope)
             .await;
         let prompt = envelope::wrap(&prepared.text, text);
         (prepared, prompt)

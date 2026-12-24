@@ -21,6 +21,7 @@ use crate::services::uploads::Attachment;
 struct BuiltTurn {
     turn: Turn,
     taken: Vec<EventId>,
+    actor_agent_id: opensecond_core::agents::AgentId,
 }
 
 impl TalkService {
@@ -141,7 +142,9 @@ impl TalkService {
     ) {
         let room = said.room;
         let interrupt = active_turn.interrupt.clone();
-        let agent = self.live_agent(room, None).await;
+        let agent = self
+            .live_agent(room, None, start.scope_snapshot.as_deref())
+            .await;
         let turn_id = self.inner.live.begin_turn_as(
             room,
             crate::convert::timestamp_to_api(self.inner.clock.now()),
@@ -198,6 +201,10 @@ impl TalkService {
             .is_ok()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "builds room turn identity, scope snapshot, lane, prompt, and plugin context together"
+    )]
     async fn build_room_turn(
         &self,
         said: Message,
@@ -210,17 +217,18 @@ impl TalkService {
         let prompt_message_id = said.id;
         let prompt_preview = opensecond_core::message::preview(&start.prompt, 240);
         let (space_id, thread_id, fence_token) = self.execution_scope_for(room).await;
-        let actor_agent_id = match self.inner.agent_turns.get() {
-            Some(turns) => turns.scopes().snapshot().await.map_or(
-                opensecond_core::agents::AgentId::MAIN,
-                |snapshot| {
-                    snapshot
-                        .dm_agent(room)
-                        .unwrap_or(opensecond_core::agents::AgentId::MAIN)
+        let scope_snapshot: Option<Arc<crate::services::scopes::ScopeSnapshot>> =
+            match &start.scope_snapshot {
+                Some(snap) => Some(Arc::clone(snap)),
+                None => match self.inner.agent_turns.get() {
+                    Some(turns) => turns.scopes().snapshot().await.ok().map(Arc::new),
+                    None => None,
                 },
-            ),
-            None => opensecond_core::agents::AgentId::MAIN,
-        };
+            };
+        let actor_agent_id = scope_snapshot
+            .as_deref()
+            .and_then(|snap| snap.dm_agent(room))
+            .unwrap_or(opensecond_core::agents::AgentId::MAIN);
         let lane = if thread_id.is_some() {
             opensecond_core::execution::ExecutionLaneKey::ThreadWork {
                 thread_id: room,
@@ -229,15 +237,21 @@ impl TalkService {
         } else {
             crate::services::agent_turns::direct_dm_lane(room, actor_agent_id.clone())
         };
-        let (base_prompt, is_multi_agent) =
-            self.own_prompt(room, &said, &actor_agent_id, start).await;
-        let is_guest = match self.inner.agent_turns.get() {
-            Some(turns) => turns
-                .scopes()
-                .agent_is_guest_in(room, &actor_agent_id)
-                .await
-                .unwrap_or(true),
-            None => false,
+        let (base_prompt, is_multi_agent) = self
+            .own_prompt(
+                room,
+                &said,
+                &actor_agent_id,
+                start,
+                scope_snapshot.as_deref(),
+            )
+            .await;
+        let is_guest = if self.inner.agent_turns.get().is_some() {
+            scope_snapshot
+                .as_deref()
+                .is_none_or(|snap| snap.agent_is_guest_in(room, &actor_agent_id))
+        } else {
+            false
         };
         let identity = ExecutionTokenRegistry::chat_identity(
             actor_agent_id.clone(),
@@ -266,24 +280,34 @@ impl TalkService {
         } else {
             (prompt, Vec::new())
         };
-        let (prompt, fresh_session) = self
-            .with_compact_gate(
-                room,
-                prompt_message_id,
-                prompt_preview.clone(),
-                prompt,
-                Some(&actor_agent_id),
-            )
-            .await;
-        let prompt = self
-            .with_plugin_context(
-                room,
-                prompt_message_id,
-                prompt_preview,
-                prompt,
-                Some(&actor_agent_id),
-            )
-            .await;
+        let need_context_input = self.inner.hooks.get().is_some_and(|hooks| {
+            hooks.has_before_turn_compact_hooks() || hooks.has_before_turn_context_hooks()
+        });
+        let (prompt, fresh_session) = if need_context_input {
+            let input = self
+                .turn_context_input_with_scope(
+                    room,
+                    prompt_message_id,
+                    prompt_preview,
+                    Some(&actor_agent_id),
+                    scope_snapshot.as_deref(),
+                )
+                .await;
+            let space_memory = if self.inner.agent_turns.get().is_some() {
+                scope_snapshot
+                    .as_deref()
+                    .is_some_and(|snap| snap.agent_space_memory_allowed(room, &actor_agent_id))
+            } else {
+                true
+            };
+            let (prompt, fresh) = self.with_compact_gate_input(&input, prompt).await;
+            let prompt = self
+                .with_plugin_context_input(&input, prompt, space_memory)
+                .await;
+            (prompt, fresh)
+        } else {
+            (prompt, false)
+        };
         let turn = Turn {
             room,
             said,
@@ -299,8 +323,13 @@ impl TalkService {
             fresh_session,
             is_guest,
             lane,
+            scope_snapshot,
         };
-        BuiltTurn { turn, taken }
+        BuiltTurn {
+            turn,
+            taken,
+            actor_agent_id,
+        }
     }
 
     async fn answer(
@@ -356,6 +385,7 @@ impl TalkService {
         let turn_sink = sink.clone();
         let pre_turn_hut = self.turn_hut_target(room).await;
         let turn = built.turn;
+        let actor_agent_id = built.actor_agent_id;
         let answered = self
             .inner
             .tracker
@@ -371,6 +401,7 @@ impl TalkService {
             &sink,
             pre_turn_hut,
             prompt_message_id,
+            actor_agent_id,
             interrupt_token.is_cancelled(),
             answered,
         )
@@ -395,32 +426,32 @@ impl TalkService {
         (space_id, thread_id, fence_token)
     }
 
-    async fn turn_context_input(
+    pub(super) async fn turn_context_input_with_scope(
         &self,
         room: RoomId,
         message_id: MessageId,
         prompt_preview: String,
         actor: Option<&opensecond_core::agents::AgentId>,
+        scope_snapshot: Option<&crate::services::scopes::ScopeSnapshot>,
     ) -> opensecond_plugin_sdk::TurnContextInput {
         let room_row = self.inner.rooms.get(room).await.ok().flatten();
-        let (readable_scope, has_guests_in_room) = match self.inner.agent_turns.get() {
-            Some(turns) => {
-                let scopes = turns.scopes();
-                let has_guests = scopes.room_has_guests(room).await.unwrap_or(true);
-                let principal = actor.unwrap_or(&opensecond_core::agents::AgentId::MAIN);
-                let scope = scopes
-                    .readable_scope(room, principal)
-                    .await
-                    .unwrap_or(opensecond_core::memory::recall::ReadableScope::Denied);
-                (scope, has_guests)
+        let (readable_scope, has_guests_in_room) = if self.inner.agent_turns.get().is_some() {
+            let principal = actor.unwrap_or(&opensecond_core::agents::AgentId::MAIN);
+            match scope_snapshot {
+                Some(snap) => (
+                    snap.readable_scope(room, principal),
+                    snap.room_has_guests(room),
+                ),
+                None => (opensecond_core::memory::recall::ReadableScope::Denied, true),
             }
-            None => (
+        } else {
+            (
                 opensecond_core::memory::recall::ReadableScope::Space {
                     space: opensecond_core::SpaceId::PERSONAL,
                     room_cutoff: None,
                 },
                 false,
-            ),
+            )
         };
         opensecond_plugin_sdk::TurnContextInput {
             room,
@@ -435,13 +466,10 @@ impl TalkService {
         }
     }
 
-    async fn with_compact_gate(
+    async fn with_compact_gate_input(
         &self,
-        room: RoomId,
-        message_id: MessageId,
-        prompt_preview: String,
+        input: &opensecond_plugin_sdk::TurnContextInput,
         prompt: String,
-        actor: Option<&opensecond_core::agents::AgentId>,
     ) -> (String, bool) {
         let Some(hooks) = self.inner.hooks.get() else {
             return (prompt, false);
@@ -449,16 +477,13 @@ impl TalkService {
         if !hooks.has_before_turn_compact_hooks() {
             return (prompt, false);
         }
-        let input = self
-            .turn_context_input(room, message_id, prompt_preview, actor)
-            .await;
         if input.has_guests_in_room
             || input.readable_scope.is_denied()
             || input.readable_scope.is_guest()
         {
             return (prompt, false);
         }
-        match hooks.before_turn_compact(&input).await {
+        match hooks.before_turn_compact(input).await {
             opensecond_plugin_sdk::SessionCompactAction::FreshSession { checkpoint }
                 if !checkpoint.trim().is_empty() =>
             {
@@ -472,13 +497,11 @@ impl TalkService {
         }
     }
 
-    pub(super) async fn with_plugin_context(
+    pub(super) async fn with_plugin_context_input(
         &self,
-        room: RoomId,
-        message_id: MessageId,
-        prompt_preview: String,
+        input: &opensecond_plugin_sdk::TurnContextInput,
         prompt: String,
-        actor: Option<&opensecond_core::agents::AgentId>,
+        space_memory_allowed: bool,
     ) -> String {
         let Some(hooks) = self.inner.hooks.get() else {
             return prompt;
@@ -486,17 +509,14 @@ impl TalkService {
         if !hooks.has_before_turn_context_hooks() {
             return prompt;
         }
-        let input = self
-            .turn_context_input(room, message_id, prompt_preview, actor)
-            .await;
         if input.has_guests_in_room
             || input.readable_scope.is_denied()
             || input.readable_scope.is_guest()
         {
             return prompt;
         }
-        let mut frames = hooks.before_turn_context(&input).await;
-        if !self.space_memory_allowed(room).await {
+        let mut frames = hooks.before_turn_context(input).await;
+        if !space_memory_allowed {
             frames
                 .retain(|frame| frame.source_plugin != opensecond_plugin_memory::MEMORY_PLUGIN_ID);
         }
@@ -522,6 +542,7 @@ impl TalkService {
         sink: &LiveSink,
         pre_turn_hut: Option<String>,
         prompt_message_id: MessageId,
+        reply_agent_id: opensecond_core::agents::AgentId,
         interrupted: bool,
         answered: Result<Result<Option<String>, AssistantError>, tokio::task::JoinError>,
     ) -> Result<Ended, TalkError> {
@@ -590,6 +611,7 @@ impl TalkService {
             sink,
             pre_turn_hut,
             prompt_message_id,
+            reply_agent_id,
             interrupted,
             if quiet { String::new() } else { reply },
             quiet,
@@ -605,6 +627,7 @@ impl TalkService {
 
     #[expect(
         clippy::too_many_arguments,
+        clippy::too_many_lines,
         reason = "commits reply or records empty/stopped turn completion and notifies after_turn"
     )]
     async fn settle_reply_or_silence(
@@ -615,6 +638,7 @@ impl TalkService {
         sink: &LiveSink,
         pre_turn_hut: Option<String>,
         prompt_message_id: MessageId,
+        reply_agent_id: opensecond_core::agents::AgentId,
         interrupted: bool,
         text: String,
         quiet: bool,
@@ -674,6 +698,7 @@ impl TalkService {
                 room,
                 turn_id,
                 prompt_message_id,
+                reply_agent_id,
                 start,
                 sink,
                 pre_turn_hut,

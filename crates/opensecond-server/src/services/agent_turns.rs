@@ -123,7 +123,7 @@ pub struct OwnSlice {
 }
 
 /// What routing one message decided.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Routed {
     /// Whether the room's own Agent answers it (on the room's own turn pipeline).
     pub own_answers: bool,
@@ -137,7 +137,22 @@ pub struct Routed {
     pub pause_line: bool,
     /// `listen` Agents whose relevance is to be read when Perceive has read the message.
     pub listening: Vec<AgentId>,
+    /// Cached scope snapshot loaded during routing so downstream turn setup avoids re-querying.
+    pub scope_snapshot: Option<Arc<ScopeSnapshot>>,
 }
+
+impl PartialEq for Routed {
+    fn eq(&self, other: &Self) -> bool {
+        self.own_answers == other.own_answers
+            && self.own_slice == other.own_slice
+            && self.starts == other.starts
+            && self.asks == other.asks
+            && self.pause_line == other.pause_line
+            && self.listening == other.listening
+    }
+}
+
+impl Eq for Routed {}
 
 impl Routed {
     /// The own Agent answers alone, as a room without a roster does.
@@ -284,6 +299,7 @@ impl AgentTurns {
                 routed = second;
             }
         }
+        routed.scope_snapshot = Some(Arc::new(snapshot));
         Ok(routed)
     }
 
@@ -335,6 +351,18 @@ impl AgentTurns {
         room_name: &str,
     ) -> Result<Option<String>, AgentTurnError> {
         let snapshot = self.inner.scopes.snapshot().await?;
+        Ok(self.channel_context_from_snapshot(&snapshot, room, self_agent, room_name))
+    }
+
+    /// Pure [`Self::channel_context`] helper reusing an already loaded [`ScopeSnapshot`].
+    #[must_use]
+    pub fn channel_context_from_snapshot(
+        &self,
+        snapshot: &ScopeSnapshot,
+        room: RoomId,
+        self_agent: &AgentId,
+        room_name: &str,
+    ) -> Option<String> {
         let meta = snapshot.metas.get(&room);
         let is_ongoing_channel = meta.is_some_and(ScopeMeta::is_ongoing);
         let group_brief = meta.and_then(|m| m.group_brief.clone());
@@ -361,7 +389,7 @@ impl AgentTurns {
                 is_lead,
             });
         }
-        Ok(turn_taking::format_channel_context(&ChannelContext {
+        turn_taking::format_channel_context(&ChannelContext {
             room_name: room_name.to_owned(),
             is_ongoing_channel,
             self_agent: self_agent.clone(),
@@ -369,7 +397,7 @@ impl AgentTurns {
             group_brief,
             group_brief_version,
             group_brief_updated_by,
-        }))
+        })
     }
 
     /// Ends the turn on `key` with `outcome`: moves (and keeps) the Agent's cursor for a reply or

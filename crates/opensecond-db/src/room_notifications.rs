@@ -33,11 +33,12 @@ pub struct StoredRoomNotificationPrefs {
 #[derive(Clone, Debug)]
 pub struct RoomNotificationStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl RoomNotificationStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Returns `room`'s stored notification preferences, or `None` when the room uses defaults.
@@ -47,7 +48,7 @@ impl RoomNotificationStore {
     /// [`DbError::Query`], [`DbError::CorruptValue`], or [`DbError::InstantOutOfRange`].
     pub async fn get(&self, room: RoomId) -> Result<Option<StoredRoomNotificationPrefs>, DbError> {
         room_notification_prefs::Entity::find_by_id(room.get())
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
             .map(from_row)
             .transpose()
@@ -128,7 +129,7 @@ impl RoomNotificationStore {
     pub async fn list(&self) -> Result<Vec<StoredRoomNotificationPrefs>, DbError> {
         room_notification_prefs::Entity::find()
             .order_by_asc(room_notification_prefs::Column::RoomId)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)
@@ -144,7 +145,7 @@ impl RoomNotificationStore {
         &self,
         rooms: &[RoomId],
     ) -> Result<BTreeMap<RoomId, RoomNotificationPrefs>, DbError> {
-        many_in_txn(&self.conn, rooms).await
+        many_in_txn(&self.read_conn, rooms).await
     }
 
     /// Removes `room`'s stored notification preferences, reverting it to defaults.

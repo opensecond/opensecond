@@ -269,6 +269,7 @@ async fn the_session_is_kept_between_turns_and_resumed_after_a_restart() {
             RoomId::MAIN,
             opensecond_core::agents::AgentId::MAIN,
         ),
+        scope_snapshot: None,
     };
     let answer = opensecond_server::services::talk::Assistant::respond(
         &restarted,

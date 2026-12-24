@@ -124,11 +124,12 @@ impl From<DbErr> for AgentStoreError {
 #[derive(Clone, Debug)]
 pub struct AgentStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl AgentStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Every agent: the default agent first, then by name.
@@ -140,7 +141,7 @@ impl AgentStore {
         let mut agents = configured_agent::Entity::find()
             .order_by_asc(configured_agent::Column::Name)
             .order_by_asc(configured_agent::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(rows::agent)
@@ -160,7 +161,7 @@ impl AgentStore {
             .filter(configured_agent::Column::HomeSpace.eq(space.get()))
             .order_by_asc(configured_agent::Column::Name)
             .order_by_asc(configured_agent::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(rows::agent)
@@ -176,7 +177,7 @@ impl AgentStore {
     /// As [`AgentStore::list`].
     pub async fn get(&self, id: &AgentId) -> Result<Option<Agent>, DbError> {
         configured_agent::Entity::find_by_id(id.as_str())
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
             .map(rows::agent)
             .transpose()
@@ -190,7 +191,7 @@ impl AgentStore {
     pub async fn by_dm_room(&self, room: RoomId) -> Result<Option<Agent>, DbError> {
         configured_agent::Entity::find()
             .filter(configured_agent::Column::DmRoomId.eq(room.get()))
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
             .map(rows::agent)
             .transpose()

@@ -17,7 +17,7 @@ use opensecond_db::{Database, DbError};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::super::stream::{drain_sse_buf, drain_sse_buf_with_tools};
+use super::super::stream::{drain_sse_buf, drain_sse_buf_with_metadata, drain_sse_buf_with_tools};
 use super::{FakeHutRunner, MutableClock, setup_huts, setup_huts_with_uploads};
 use crate::convert::room_to_api;
 use crate::services::claude::kept_key;
@@ -55,6 +55,7 @@ fn owner_turn(room: RoomId, said: opensecond_core::message::Message, text: &str)
         fresh_session: false,
         is_guest: false,
         lane: crate::services::agent_turns::direct_dm_lane(room, AgentId::MAIN),
+        scope_snapshot: None,
     }
 }
 
@@ -351,8 +352,13 @@ async fn recovers_dropped_turn_with_files_line_attaching_and_stripping() {
     runner.set_last_answer("Recovered.\n\nFiles: /work/report.md, /work/.env");
     runner.add_file("/work/report.md", b"# Report");
 
-    let (huts, _targets, room, live) =
-        setup_huts_with_uploads(&db, runner, clock, Some(dir.path().join("uploads"))).await;
+    let (huts, _targets, room, live) = Box::pin(setup_huts_with_uploads(
+        &db,
+        runner,
+        clock,
+        Some(dir.path().join("uploads")),
+    ))
+    .await;
 
     let msg = append_owner_msg(&db, room, "Make report", now).await;
     assert_eq!(
@@ -394,8 +400,13 @@ async fn remote_hut_turn_records_room_turn_usage() {
     let now = Timestamp::from_second(1_770_000_000).unwrap();
     let clock = Arc::new(MutableClock(Mutex::new(now)));
     let runner = Arc::new(FakeHutRunner::new(false));
-    let (huts, _targets, room, live) =
-        setup_huts_with_uploads(&db, runner, Arc::clone(&clock), None).await;
+    let (huts, _targets, room, live) = Box::pin(setup_huts_with_uploads(
+        &db,
+        runner,
+        Arc::clone(&clock),
+        None,
+    ))
+    .await;
     let ctx_service = crate::services::room_context::RoomContextService::new(
         db.room_context(),
         db.settings(),
@@ -528,4 +539,97 @@ async fn existing_session_skips_room_system_prompt_until_reopen() {
         .await
         .unwrap();
     assert_eq!(counting.prompt_calls.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn end_step_with_last_and_context_skips_get_sessions_rpc() {
+    let dir = tempfile::Builder::new()
+        .prefix("hut-skip-get-")
+        .tempdir()
+        .unwrap();
+    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let now = Timestamp::from_second(1_770_000_000).unwrap();
+    let clock = Arc::new(MutableClock(Mutex::new(now)));
+    let runner = Arc::new(FakeHutRunner::new(false));
+    let (huts, _targets, room, live) = Box::pin(setup_huts_with_uploads(
+        &db,
+        Arc::clone(&runner),
+        Arc::clone(&clock),
+        None,
+    ))
+    .await;
+    let ctx_service = crate::services::room_context::RoomContextService::new(
+        db.room_context(),
+        db.settings(),
+        live.clone(),
+        clock,
+    )
+    .with_turn_log(db.turn_usage());
+    huts.use_room_context(ctx_service.clone());
+
+    let mut buf = Vec::from(
+        concat!(
+            "data: {\"type\":\"step\",\"step\":{\"turn\":\"sess-demo-1:1\",\"kind\":\"text\",\"text\":\"Fast reply\"}}\n\n",
+            "data: {\"type\":\"step\",\"step\":{\"turn\":\"sess-demo-1:1\",\"kind\":\"end\",\"outcome\":\"completed\",\"last\":\"Fast reply\",\"context\":{\"usedTokens\":18000,\"maxTokens\":200000,\"percent\":9,\"inputTokens\":150,\"cacheReadTokens\":16000,\"cacheWriteTokens\":1200,\"model\":\"claude-sonnet-5-5\",\"estimated\":false,\"updatedAt\":\"2026-02-01T00:00:00Z\"}}}\n\n"
+        )
+        .as_bytes(),
+    );
+    let mut activity = Activity::new(LiveSink::new(live, room));
+    let mut delta = String::new();
+    let mut last = String::new();
+    let mut outcome = None;
+    let mut end_has_final_metadata = false;
+    let mut updates = Vec::new();
+    let mut tool_outputs = Vec::new();
+    drain_sse_buf_with_metadata(
+        &mut buf,
+        "sess-demo-1:1",
+        &mut activity,
+        &mut delta,
+        &mut last,
+        &mut outcome,
+        &mut end_has_final_metadata,
+        &mut updates,
+        &mut tool_outputs,
+    );
+    assert!(end_has_final_metadata);
+    assert_eq!(outcome.as_deref(), Some("completed"));
+    let answer = huts
+        .finish_live_answer_with_metadata(
+            room,
+            "workstation",
+            "sess-demo-1",
+            "sess-demo-1:1",
+            last,
+            delta,
+            "completed",
+            end_has_final_metadata,
+            updates.pop(),
+            false,
+            None,
+            &tool_outputs,
+        )
+        .await
+        .unwrap();
+    assert_eq!(answer, "Fast reply");
+    let get_session_calls = runner
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, p, _)| m == "GET" && p == "/sessions/sess-demo-1")
+        .count();
+    assert_eq!(
+        get_session_calls, 0,
+        "expected no synchronous GET /sessions/{{id}} when end step carries final metadata"
+    );
+    let rows = db
+        .turn_usage()
+        .since(Timestamp::from_second(0).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].context_tokens, 18_000);
+    assert!(ctx_service.take_turn(room).is_some());
 }

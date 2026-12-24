@@ -7,8 +7,9 @@ use std::collections::BTreeMap;
 use jiff::Timestamp;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    ActiveEnum, ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait,
+    DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, Statement,
 };
 
 use crate::entity::{message, message_quote, message_reply_quote};
@@ -77,11 +78,12 @@ struct MessageAttribution<'a> {
 #[derive(Clone, Debug)]
 pub struct MessageStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl MessageStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Stores `new`, said at `now`.
@@ -309,7 +311,7 @@ impl MessageStore {
         &self,
         ids: &[MessageId],
     ) -> Result<BTreeMap<MessageId, Vec<ReplyQuote>>, DbError> {
-        quotes_of(&self.conn, ids).await
+        quotes_of(&self.read_conn, ids).await
     }
 
     /// The selected excerpt quoted by `id`, if one was stored.
@@ -319,7 +321,7 @@ impl MessageStore {
     /// [`DbError::Query`].
     pub async fn reply_quote(&self, id: MessageId) -> Result<Option<String>, DbError> {
         Ok(message_reply_quote::Entity::find_by_id(id.get())
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
             .map(|row| row.quote_text))
     }
@@ -333,7 +335,7 @@ impl MessageStore {
         &self,
         ids: &[MessageId],
     ) -> Result<BTreeMap<MessageId, String>, DbError> {
-        reply_quotes_of(&self.conn, ids).await
+        reply_quotes_of(&self.read_conn, ids).await
     }
 
     /// Marks the turns answering the messages `ids` as `mark`; `None` settles them.
@@ -352,9 +354,7 @@ impl MessageStore {
         message::Entity::update_many()
             .col_expr(
                 message::Column::Turn,
-                Expr::value(
-                    mark.map(|mark| sea_orm::ActiveEnum::to_value(&message::Turn::from(mark))),
-                ),
+                Expr::value(mark.map(|mark| ActiveEnum::to_value(&message::Turn::from(mark)))),
             )
             .filter(message::Column::Id.is_in(ids.iter().map(|id| id.get())))
             .exec(&self.conn)
@@ -379,7 +379,7 @@ impl MessageStore {
                 message::Column::Turn.is_in(marks.iter().map(|mark| message::Turn::from(*mark))),
             )
             .order_by_asc(message::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(|row| {
@@ -408,7 +408,7 @@ impl MessageStore {
             .filter(message::Column::Id.is_in(ids.iter().map(|id| id.get())))
             .filter(message::Column::Turn.is_not_null())
             .into_tuple()
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         Ok(rows
             .into_iter()
@@ -430,7 +430,7 @@ impl MessageStore {
             .filter(message::Column::RoomId.eq(room.get()))
             .filter(message::Column::Turn.eq(message::Turn::from(mark)))
             .order_by_asc(message::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)
@@ -449,7 +449,7 @@ impl MessageStore {
             .filter(message::Column::RoomId.eq(room.get()))
             .filter(message::Column::Turn.eq(message::Turn::from(mark)))
             .into_tuple::<i64>()
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?;
         Ok(found.is_some())
     }
@@ -460,7 +460,7 @@ impl MessageStore {
     ///
     /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
     pub async fn page(&self, room: RoomId, query: HistoryQuery) -> Result<Vec<Message>, DbError> {
-        page(&self.conn, room, query).await
+        page(&self.read_conn, room, query).await
     }
 
     /// The message with this id, if there is one.
@@ -470,7 +470,7 @@ impl MessageStore {
     /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
     pub async fn get(&self, id: MessageId) -> Result<Option<Message>, DbError> {
         message::Entity::find_by_id(id.get())
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
             .map(from_row)
             .transpose()
@@ -482,7 +482,7 @@ impl MessageStore {
     ///
     /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
     pub async fn get_many(&self, ids: &[MessageId]) -> Result<Vec<Message>, DbError> {
-        get_many(&self.conn, ids).await
+        get_many(&self.read_conn, ids).await
     }
 
     /// The last thing said in `room`, by the person or the assistant (the server's own event
@@ -492,7 +492,7 @@ impl MessageStore {
     ///
     /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
     pub async fn last_said(&self, room: RoomId) -> Result<Option<Message>, DbError> {
-        last_said(&self.conn, room).await
+        last_said(&self.read_conn, room).await
     }
 
     /// How many of the assistant's messages in `room` came after `seen_through` (all of them
@@ -506,7 +506,7 @@ impl MessageStore {
         room: RoomId,
         seen_through: Option<MessageId>,
     ) -> Result<u64, DbError> {
-        count_unread(&self.conn, room, seen_through).await
+        count_unread(&self.read_conn, room, seen_through).await
     }
 
     /// Total number of messages stored in `room`.
@@ -523,7 +523,7 @@ impl MessageStore {
                     .add(message::Column::EventKind.is_null())
                     .add(message::Column::EventKind.ne("trace")),
             )
-            .count(&self.conn)
+            .count(&self.read_conn)
             .await?)
     }
 
@@ -533,7 +533,7 @@ impl MessageStore {
     ///
     /// [`DbError::Query`].
     pub async fn has_before(&self, room: RoomId, message: MessageId) -> Result<bool, DbError> {
-        has_before(&self.conn, room, message).await
+        has_before(&self.read_conn, room, message).await
     }
 
     /// What the person and the assistant said in `room` after `since` (text only: event lines
@@ -555,7 +555,7 @@ impl MessageStore {
             .filter(message::Column::CreatedAt.gt(millis(since)))
             .order_by_desc(message::Column::Id)
             .limit(limit)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)
@@ -587,7 +587,7 @@ impl MessageStore {
             .filter(message::Column::CreatedAt.gt(millis(since)))
             .order_by_desc(message::Column::Id)
             .limit(limit)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)
@@ -621,7 +621,7 @@ impl MessageStore {
             .filter(message::Column::Id.lte(anchor.get()))
             .order_by_desc(message::Column::Id)
             .limit(limit.saturating_add(1))
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         let mut after_rows = message::Entity::find()
             .filter(message::Column::RoomId.eq(room.get()))
@@ -629,7 +629,7 @@ impl MessageStore {
             .filter(message::Column::Id.gt(anchor.get()))
             .order_by_asc(message::Column::Id)
             .limit(limit.saturating_add(1))
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
 
         let target_before = cap.saturating_add(1) / 2;
@@ -674,7 +674,7 @@ impl MessageStore {
             .filter(message::Column::RoomId.eq(room.get()))
             .order_by_desc(message::Column::Id)
             .into_tuple::<i64>()
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?;
         Ok(id.map(MessageId::new))
     }
@@ -695,7 +695,7 @@ impl MessageStore {
             )
             .order_by_desc(message::Column::Id)
             .limit(limit.saturating_add(1))
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         let cap = usize::try_from(limit).unwrap_or(usize::MAX);
         let has_earlier = rows.len() > cap;
@@ -778,6 +778,57 @@ pub(crate) async fn last_said(
         .transpose()
 }
 
+/// Batched [`last_said`] for every room in `rooms`, in two queries instead of `N`.
+pub(crate) async fn last_said_many(
+    conn: &impl ConnectionTrait,
+    rooms: &[RoomId],
+) -> Result<BTreeMap<RoomId, Message>, DbError> {
+    if rooms.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let event = message::Author::Event.to_value();
+    let mut max_ids: Vec<i64> = Vec::with_capacity(rooms.len());
+    for chunk in rooms.chunks(500) {
+        let placeholders = std::iter::repeat_n("?", chunk.len())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT MAX(id) FROM messages \
+             WHERE room_id IN ({placeholders}) AND author != ? \
+             GROUP BY room_id"
+        );
+        let mut values: Vec<sea_orm::Value> = chunk.iter().map(|id| id.get().into()).collect();
+        values.push(event.clone().into());
+        let rows = conn
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                sql,
+                values,
+            ))
+            .await?;
+        for row in rows {
+            if let Some(id) = row.try_get_by_index::<Option<i64>>(0)? {
+                max_ids.push(id);
+            }
+        }
+    }
+    if max_ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut out = BTreeMap::new();
+    for chunk in max_ids.chunks(500) {
+        let rows = message::Entity::find()
+            .filter(message::Column::Id.is_in(chunk.iter().copied()))
+            .all(conn)
+            .await?;
+        for row in rows {
+            let msg = from_row(row)?;
+            out.insert(msg.room, msg);
+        }
+    }
+    Ok(out)
+}
+
 /// [`MessageStore::count_unread`] on `conn`.
 pub(crate) async fn count_unread(
     conn: &impl ConnectionTrait,
@@ -796,6 +847,49 @@ pub(crate) async fn count_unread(
         unread = unread.filter(message::Column::Id.gt(seen.get()));
     }
     Ok(unread.count(conn).await?)
+}
+
+/// Batched [`count_unread`] for every room in `rooms`, joined against `rooms.seen_through`.
+/// Rooms absent from the returned map have `0` unread messages.
+pub(crate) async fn count_unread_many(
+    conn: &impl ConnectionTrait,
+    rooms: &[RoomId],
+) -> Result<BTreeMap<RoomId, u64>, DbError> {
+    if rooms.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let assistant = message::Author::Assistant.to_value();
+    let mut out = BTreeMap::new();
+    for chunk in rooms.chunks(500) {
+        let placeholders = std::iter::repeat_n("?", chunk.len())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT m.room_id, COUNT(*) AS unread \
+             FROM messages m \
+             INNER JOIN rooms r ON r.id = m.room_id \
+             WHERE m.room_id IN ({placeholders}) \
+               AND m.author = ? \
+               AND (m.event_kind IS NULL OR m.event_kind != 'trace') \
+               AND (r.seen_through IS NULL OR m.id > r.seen_through) \
+             GROUP BY m.room_id"
+        );
+        let mut values: Vec<sea_orm::Value> = chunk.iter().map(|id| id.get().into()).collect();
+        values.push(assistant.clone().into());
+        let rows = conn
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                sql,
+                values,
+            ))
+            .await?;
+        for row in rows {
+            let room_id = row.try_get_by_index::<i64>(0)?;
+            let count = row.try_get_by_index::<i64>(1)?;
+            out.insert(RoomId::new(room_id), u64::try_from(count).unwrap_or(0));
+        }
+    }
+    Ok(out)
 }
 
 /// [`MessageStore::has_before`] on `conn`.

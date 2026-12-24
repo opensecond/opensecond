@@ -36,11 +36,12 @@ impl From<message_proposal::Model> for StoredProposal {
 #[derive(Clone, Debug)]
 pub struct MessageProposalStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl MessageProposalStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Keeps `body` (JSON) as a new proposal on `message`; its id.
@@ -66,7 +67,7 @@ impl MessageProposalStore {
     /// [`DbError::Query`].
     pub async fn get(&self, id: i64) -> Result<Option<StoredProposal>, DbError> {
         Ok(message_proposal::Entity::find_by_id(id)
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?
             .map(StoredProposal::from))
     }
@@ -104,7 +105,7 @@ impl MessageProposalStore {
         let rows = message_proposal::Entity::find()
             .filter(message_proposal::Column::MessageId.is_in(messages.iter().map(|id| id.get())))
             .order_by_asc(message_proposal::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         for row in rows {
             let kept = StoredProposal::from(row);

@@ -4929,6 +4929,17 @@
             }
           },
           {
+            "name": "w",
+            "in": "query",
+            "description": "Optional thumbnail target width in pixels (clamped to 64..=1600) for resizable image uploads",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
             "name": "range",
             "in": "header",
             "description": "One byte range: bytes=a-b, a- or -n",
@@ -8032,16 +8043,47 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "if-none-match",
+            "in": "header",
+            "description": "The ETag of the thread detail the client holds",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Unified thread detail",
+            "headers": {
+              "etag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The thread detail's fingerprint (a weak tag)"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ThreadDetail"
                 }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the ETag sent",
+            "headers": {
+              "etag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The thread detail's fingerprint (a weak tag)"
               }
             }
           },

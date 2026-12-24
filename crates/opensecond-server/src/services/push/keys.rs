@@ -65,14 +65,29 @@ pub fn signing_input(header: &Value, claims: &Value) -> String {
 /// How long a key file's text, once read, is used before the file is read again.
 pub const KEY_RECHECK: Duration = Duration::from_secs(60);
 
+/// How long a missing/unreadable key lookup is cached before hitting disk again.
+pub const KEY_MISSING_RECHECK: Duration = Duration::from_secs(15);
+
+#[derive(Debug)]
+enum CachedKey {
+    Present {
+        text: Arc<str>,
+        read_at: Instant,
+    },
+    Missing {
+        kind: std::io::ErrorKind,
+        checked_at: Instant,
+    },
+}
+
 /// A key file in the secrets directory. It is read with tokio's file system calls, which run
-/// off the async workers, and its text is kept for [`KEY_RECHECK`], so most pushes and state
-/// polls read nothing. A file that is not there is looked for again at its next use, so a key
-/// put there later is used without a restart.
+/// off the async workers. Its text is kept for [`KEY_RECHECK`], and a missing/unreadable outcome
+/// is kept for [`KEY_MISSING_RECHECK`], so state polls do not hit the disk repeatedly while a key
+/// added later is still picked up without a restart.
 #[derive(Debug)]
 pub(crate) struct KeyFile {
     path: PathBuf,
-    kept: Mutex<Option<(Arc<str>, Instant)>>,
+    kept: Mutex<Option<CachedKey>>,
 }
 
 impl KeyFile {
@@ -84,37 +99,89 @@ impl KeyFile {
         }
     }
 
-    /// Its text: the text kept from a read within [`KEY_RECHECK`], or the file's, read now.
+    /// Its text: the text kept from a read within [`KEY_RECHECK`], a cached read error within
+    /// [`KEY_MISSING_RECHECK`], or the file's contents read now.
     ///
     /// # Errors
     ///
     /// [`KeyError::Read`] when the file can't be read (it isn't there yet, most often).
     pub(crate) async fn text(&self) -> Result<Arc<str>, KeyError> {
-        if let Some((text, read_at)) = self.kept().as_ref()
-            && read_at.elapsed() < KEY_RECHECK
-        {
-            return Ok(Arc::clone(text));
+        match self.kept().as_ref() {
+            Some(CachedKey::Present { text, read_at }) if read_at.elapsed() < KEY_RECHECK => {
+                return Ok(Arc::clone(text));
+            }
+            Some(CachedKey::Missing { kind, checked_at })
+                if checked_at.elapsed() < KEY_MISSING_RECHECK =>
+            {
+                return Err(KeyError::Read(std::io::Error::new(
+                    *kind,
+                    "cached missing key file",
+                )));
+            }
+            _ => {}
         }
         match tokio::fs::read_to_string(&self.path).await {
             Ok(text) => {
                 let text: Arc<str> = text.into();
-                *self.kept() = Some((Arc::clone(&text), Instant::now()));
+                *self.kept() = Some(CachedKey::Present {
+                    text: Arc::clone(&text),
+                    read_at: Instant::now(),
+                });
                 Ok(text)
             }
             Err(error) => {
-                self.forget();
+                *self.kept() = Some(CachedKey::Missing {
+                    kind: error.kind(),
+                    checked_at: Instant::now(),
+                });
                 Err(KeyError::Read(error))
             }
         }
     }
 
-    /// Drops the kept text, so the next use reads the file again (the service refused the
+    /// Drops the kept result, so the next use reads the file again (the service refused the
     /// key, or a token made with it).
     pub(crate) fn forget(&self) {
         *self.kept() = None;
     }
 
-    fn kept(&self) -> std::sync::MutexGuard<'_, Option<(Arc<str>, Instant)>> {
+    fn kept(&self) -> std::sync::MutexGuard<'_, Option<CachedKey>> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn missing_key_error_is_cached_until_forget_or_ttl() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.p8");
+        let key = KeyFile::new(path.clone());
+
+        assert!(matches!(key.text().await, Err(KeyError::Read(_))));
+        // Creating the file within KEY_MISSING_RECHECK must still return the cached error.
+        tokio::fs::write(&path, "key-material").await.unwrap();
+        assert!(matches!(key.text().await, Err(KeyError::Read(_))));
+
+        // After forget(), the file is read immediately.
+        key.forget();
+        assert_eq!(key.text().await.unwrap().as_ref(), "key-material");
+
+        // Deleting the file within KEY_RECHECK keeps returning cached text; forget() reloads err.
+        tokio::fs::remove_file(&path).await.unwrap();
+        assert_eq!(key.text().await.unwrap().as_ref(), "key-material");
+        key.forget();
+        assert!(matches!(key.text().await, Err(KeyError::Read(_))));
+
+        // Simulating TTL expiry forces a re-read and picks up a newly created file.
+        if let Some(CachedKey::Missing { checked_at, .. }) = key.kept().as_mut() {
+            *checked_at = Instant::now()
+                .checked_sub(KEY_MISSING_RECHECK + Duration::from_millis(10))
+                .unwrap();
+        }
+        tokio::fs::write(&path, "reloaded-key").await.unwrap();
+        assert_eq!(key.text().await.unwrap().as_ref(), "reloaded-key");
     }
 }

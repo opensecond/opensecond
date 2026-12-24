@@ -40,11 +40,12 @@ impl From<sea_orm::DbErr> for PinError {
 #[derive(Clone, Debug)]
 pub struct PinnedMessageStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl PinnedMessageStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Pins `message` in its room at `now`, returning the room it belongs to.
@@ -113,7 +114,7 @@ impl PinnedMessageStore {
         &self,
         room: RoomId,
     ) -> Result<(Vec<PinnedMessage>, BTreeMap<MessageId, Vec<StoredFile>>), DbError> {
-        let txn = self.conn.begin().await?;
+        let txn = self.read_conn.begin().await?;
         let pinned = list_in_txn(&txn, room).await?;
         let ids: Vec<MessageId> = pinned.iter().map(|entry| entry.message.id).collect();
         let files = files::of_messages(&txn, &ids).await?;
@@ -127,7 +128,7 @@ impl PinnedMessageStore {
     ///
     /// [`DbError::Query`].
     pub async fn pinned_ids_in(&self, ids: &[MessageId]) -> Result<BTreeSet<MessageId>, DbError> {
-        pinned_ids_in_txn(&self.conn, ids).await
+        pinned_ids_in_txn(&self.read_conn, ids).await
     }
 
     /// Counts pinned messages inside `room`.
@@ -140,7 +141,7 @@ impl PinnedMessageStore {
 
         let count = pinned_message::Entity::find()
             .filter(pinned_message::Column::RoomId.eq(room.get()))
-            .count(&self.conn)
+            .count(&self.read_conn)
             .await?;
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }

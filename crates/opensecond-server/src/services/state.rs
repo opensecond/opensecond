@@ -55,7 +55,7 @@ const DID_LINES: u64 = 40;
 const THREADS_KEPT: usize = 200;
 
 /// Minutes a device's "last seen" is given in: one in use is seen again every minute.
-const SEEN_MINUTES: i64 = 10;
+pub(crate) const SEEN_MINUTES: i64 = 10;
 
 /// Why the state could not be built.
 #[derive(Debug, thiserror::Error)]
@@ -892,12 +892,32 @@ impl StateService {
             &snapshot.pinned_ids,
             now,
         );
-        crate::services::refs::fill(&self.sections.refs, &mut chat).await?;
-        crate::services::traces::fill(&self.sections.traces, &mut chat).await?;
-        crate::services::proposals::fill(&self.sections.proposals, &mut chat).await?;
-        crate::services::suggested_replies::fill(&self.sections.suggested_replies, &mut chat)
-            .await?;
-        crate::services::message_blocks::fill(&self.sections.blocks, &mut chat).await?;
+        let all_ids: Vec<MessageId> = chat
+            .iter()
+            .map(|line| crate::convert::message_from_api(line.id))
+            .collect();
+        let non_mine_ids: Vec<MessageId> = chat
+            .iter()
+            .filter(|line| !line.mine)
+            .map(|line| crate::convert::message_from_api(line.id))
+            .collect();
+        let assistant_ids: Vec<MessageId> = chat
+            .iter()
+            .filter(|line| !line.mine && !line.event)
+            .map(|line| crate::convert::message_from_api(line.id))
+            .collect();
+        let (refs_map, traces_map, proposals_map, replies_map, blocks_map) = tokio::try_join!(
+            self.sections.refs.of_messages(&all_ids),
+            self.sections.traces.summaries_of(&assistant_ids),
+            self.sections.proposals.of_messages(&non_mine_ids),
+            self.sections.suggested_replies.of_messages(&assistant_ids),
+            self.sections.blocks.of_messages(&non_mine_ids),
+        )?;
+        crate::services::refs::apply(&refs_map, &mut chat);
+        crate::services::traces::apply(&traces_map, &mut chat);
+        crate::services::proposals::apply(proposals_map, &mut chat);
+        crate::services::suggested_replies::apply(replies_map, &mut chat);
+        crate::services::message_blocks::apply(blocks_map, &mut chat);
         Ok((snapshot, chat))
     }
 

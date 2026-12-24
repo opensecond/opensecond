@@ -16,11 +16,12 @@ use crate::{DbError, begin_write};
 #[derive(Clone, Debug)]
 pub struct UsageStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl UsageStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Replaces `machine`'s accounts with `accounts` (their `machine` is taken as `machine`),
@@ -82,7 +83,7 @@ impl UsageStore {
         let mut rows = usage::Entity::find()
             .order_by_asc(usage::Column::Machine)
             .order_by_asc(usage::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         // Ranked first, lowest first; then the unranked, by id.
         rows.sort_by(|a, b| {

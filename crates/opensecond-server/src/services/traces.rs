@@ -148,6 +148,11 @@ pub(crate) fn apply_step_json(
             }
         }
         Some("end") => {
+            if let Some(last) = step.get("last").and_then(Value::as_str)
+                && !last.trim().is_empty()
+            {
+                last.clone_into(last_text);
+            }
             *end_outcome = Some(
                 step.get("outcome")
                     .and_then(Value::as_str)
@@ -390,8 +395,17 @@ pub async fn fill(store: &MessageTraceStore, lines: &mut [ChatMessage]) -> Resul
         return Ok(());
     }
     let summaries = store.summaries_of(&ids).await?;
+    apply(&summaries, lines);
+    Ok(())
+}
+
+/// Applies pre-fetched trace summary JSON strings onto assistant `lines`.
+pub(crate) fn apply(
+    summaries: &std::collections::BTreeMap<MessageId, String>,
+    lines: &mut [ChatMessage],
+) {
     if summaries.is_empty() {
-        return Ok(());
+        return;
     }
     for line in lines {
         if line.mine || line.event {
@@ -404,7 +418,6 @@ pub async fn fill(store: &MessageTraceStore, lines: &mut [ChatMessage]) -> Resul
             }
         }
     }
-    Ok(())
 }
 
 /// Reads the full [`MessageTrace`] for `message` together with its [`RoomId`], if both the

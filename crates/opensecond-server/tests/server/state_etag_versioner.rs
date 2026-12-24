@@ -22,7 +22,7 @@ use opensecond_server::services::tasks::AskInput;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
-use crate::common::{Call, TestApp};
+use crate::common::{Answer, Call, TestApp};
 
 #[expect(
     clippy::unwrap_used,
@@ -774,4 +774,202 @@ fn align_to_ten_minute_bucket_covers_all_minute_offsets() {
             }
         }
     }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies silent telemetry writes, heartbeat epoch stability, mid-build stamp stability, and zstd caching together"
+)]
+async fn telemetry_writes_do_not_thrash_cached_state_etag_and_zstd_cache_works() {
+    let app = TestApp::new().await;
+    app.clock.set("2026-12-23T16:40:00.000Z".parse().unwrap());
+    app.runners
+        .on(&[("workstation", "workstation", "runner-tok")]);
+    let session = app.sign_in().await;
+    let (_, _) = fetch_fresh(&app, &session, "room=1").await;
+    let (_, _) = fetch_fresh(&app, &session, "room=1&slim=1").await;
+
+    // 1. Silent telemetry sample write via MachineService::take (silent_writer) must not bump data_version.
+    let sample = json!({
+        "machine": "workstation",
+        "cpu": { "cores": 8, "load1": 0.5, "load5": 0.4, "usage": 12.5 },
+        "memory": { "total": 16_000_000_000_u64, "available": 12_000_000_000_u64 }
+    });
+    app.state
+        .machines()
+        .take("workstation", &sample)
+        .await
+        .unwrap();
+
+    // 2. RunnerService::heard heartbeat on an existing machine must not bump global epoch.
+    app.state.runners().heard("workstation");
+    let g_after_first = app.state.state_versioner().global_epoch();
+    app.state.runners().heard("workstation");
+    assert_eq!(
+        app.state.state_versioner().global_epoch(),
+        g_after_first,
+        "repeated RunnerService::heard heartbeats must not bump global epoch"
+    );
+
+    // Re-seed baseline after first-time machine registration (if any).
+    let (_, _) = fetch_fresh(&app, &session, "room=1").await;
+    let (_, slim_etag_after) = fetch_fresh(&app, &session, "room=1&slim=1").await;
+    let builds_baseline = app.state.state_versioner().build_count();
+
+    // 3. Subsequent MachineService::take + same-bucket device seen_at + RunnerService::heard keep 304 hot.
+    app.clock.advance(SignedDuration::from_secs(61));
+    app.state
+        .machines()
+        .take("workstation", &sample)
+        .await
+        .unwrap();
+    app.state.runners().heard("workstation");
+    app.state.threads().poll().await.unwrap();
+    let check_slim = app
+        .call(
+            Call::get("/api/state")
+                .query("room=1&slim=1")
+                .token(&session)
+                .header(headers::IF_NONE_MATCH, &slim_etag_after),
+        )
+        .await;
+    assert_eq!(check_slim.status, 304, "telemetry must not bust slim=1 304");
+    assert_eq!(
+        app.state.state_versioner().build_count(),
+        builds_baseline,
+        "304 after silent telemetry must not rebuild state"
+    );
+
+    // 4. Mid-build silent telemetry must not discard a snapshot in store_if_unchanged.
+    let v = app.state.state_versioner();
+    let shape = opensecond_server::services::state_version::StateShape {
+        room: RoomId::MAIN,
+        authed: true,
+        is_slim: false,
+    };
+    let pre_db = v.db_version().await.unwrap();
+    let pre = app.state.state().stamp_with_db(shape, pre_db).await;
+    app.state
+        .machines()
+        .take("workstation", &sample)
+        .await
+        .unwrap();
+    let post = app.state.state().current_stamp(shape).await.unwrap();
+    assert_eq!(
+        pre, post,
+        "silent telemetry must leave StateStamp unchanged"
+    );
+
+    // 5. Accept-Encoding: zstd returns valid zstd-compressed JSON and reuses cached response.
+    let _big_msg = app
+        .state
+        .messages()
+        .append(
+            NewMessage {
+                room: RoomId::MAIN,
+                author: Author::User,
+                text: "zstd payload ".repeat(150),
+                reply_to: None,
+            },
+            app.clock.now(),
+        )
+        .await
+        .unwrap();
+    let zstd_res = Answer::read(
+        app.send(
+            Call::get("/api/state")
+                .query("room=1")
+                .token(&session)
+                .header("accept-encoding", "zstd")
+                .request(),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(zstd_res.status, 200);
+    assert_eq!(zstd_res.header("content-encoding"), "zstd");
+    assert!(
+        zstd_res
+            .header("vary")
+            .to_ascii_lowercase()
+            .contains("accept-encoding")
+    );
+    let decoded = zstd::stream::decode_all(zstd_res.bytes.as_slice()).unwrap();
+    let parsed: Value = serde_json::from_slice(&decoded).unwrap();
+    assert!(parsed.get("rooms").is_some());
+
+    let builds_before_warm = app.state.state_versioner().build_count();
+    let zstd_warm = Answer::read(
+        app.send(
+            Call::get("/api/state")
+                .query("room=1")
+                .token(&session)
+                .header("accept-encoding", "zstd")
+                .request(),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(zstd_warm.status, 200);
+    assert_eq!(zstd_warm.header("content-encoding"), "zstd");
+    assert_eq!(
+        app.state.state_versioner().build_count(),
+        builds_before_warm
+    );
+}
+
+#[tokio::test]
+async fn canonical_thread_detail_supports_weak_etag_and_304() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let created = app
+        .call(
+            Call::post("/api/threads")
+                .token(&session)
+                .json(&json!({ "title": "ETag Detail Thread" })),
+        )
+        .await;
+    assert_eq!(created.status, 200, "{}", created.text);
+    let thread_id = created.json()["id"].as_i64().unwrap();
+
+    let first = app
+        .call(Call::get(&format!("/api/threads/{thread_id}")).token(&session))
+        .await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    assert_eq!(first.header("cache-control"), "private, no-cache");
+    let etag = first.header("etag").to_owned();
+    assert!(etag.starts_with("W/\""), "{etag}");
+
+    let not_mod = app
+        .call(
+            Call::get(&format!("/api/threads/{thread_id}"))
+                .token(&session)
+                .header(headers::IF_NONE_MATCH, &etag),
+        )
+        .await;
+    assert_eq!(not_mod.status, 304);
+    assert_eq!(not_mod.header("etag"), etag);
+    assert_eq!(not_mod.header("cache-control"), "private, no-cache");
+    assert_eq!(not_mod.text, "");
+
+    let patched = app
+        .call(
+            Call::patch(&format!("/api/threads/{thread_id}"))
+                .token(&session)
+                .json(&json!({ "title": "ETag Detail Thread Renamed" })),
+        )
+        .await;
+    assert_eq!(patched.status, 200, "{}", patched.text);
+
+    let after = app
+        .call(
+            Call::get(&format!("/api/threads/{thread_id}"))
+                .token(&session)
+                .header(headers::IF_NONE_MATCH, &etag),
+        )
+        .await;
+    assert_eq!(after.status, 200);
+    assert_ne!(after.header("etag"), etag);
+    assert_eq!(after.json()["title"], "ETag Detail Thread Renamed");
 }

@@ -14,11 +14,12 @@ use crate::entity::{message, message_suggested_reply};
 #[derive(Clone, Debug)]
 pub struct SuggestedReplyStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl SuggestedReplyStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// Keeps `body` (JSON) as `message`'s one-tap answers, in place of any it had.
@@ -58,7 +59,7 @@ impl SuggestedReplyStore {
                 message_suggested_reply::Column::MessageId
                     .is_in(messages.iter().map(|id| id.get())),
             )
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         Ok(rows
             .into_iter()

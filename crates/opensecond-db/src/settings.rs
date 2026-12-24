@@ -145,11 +145,17 @@ pub fn hut_unattended_key(machine: &str) -> SettingKey<bool> {
 #[derive(Clone, Debug)]
 pub struct SettingStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl SettingStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
+    }
+
+    pub(crate) fn same_conn(conn: DatabaseConnection) -> Self {
+        let read_conn = conn.clone();
+        Self { conn, read_conn }
     }
 
     /// The value under `key`; none when it was never set, or was set to `null`.
@@ -161,7 +167,7 @@ impl SettingStore {
         &self,
         key: &SettingKey<T>,
     ) -> Result<Option<T>, DbError> {
-        read(&self.conn, key).await
+        read(&self.read_conn, key).await
     }
 
     /// The value under `key`, or `fallback` when there is none.
@@ -233,10 +239,10 @@ impl SettingStore {
         key: &SettingKey<T>,
         legacy: &SettingKey<T>,
     ) -> Result<Option<T>, DbError> {
-        if let Some(value) = read(&self.conn, key).await? {
+        if let Some(value) = read(&self.read_conn, key).await? {
             return Ok(Some(value));
         }
-        read(&self.conn, legacy).await
+        read(&self.read_conn, legacy).await
     }
 
     /// Writes `value` under `key` and deletes `legacy` in one write transaction.
@@ -299,7 +305,7 @@ impl SettingStore {
         let rows = setting::Entity::find()
             .filter(setting::Column::Key.starts_with(prefix))
             .order_by_asc(setting::Column::Key)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?;
         Ok(rows.into_iter().map(|r| (r.key, r.value)).collect())
     }

@@ -347,3 +347,98 @@ async fn a_file_the_server_sends_is_kept_in_the_uploads_folder_and_served() {
         );
     }
 }
+
+#[tokio::test]
+async fn image_upload_supports_cached_width_thumbnails_and_fallbacks() {
+    use std::io::Cursor;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    let encode_png = |w: u32, h: u32, alpha: bool| -> Vec<u8> {
+        let mut buf = Vec::new();
+        if alpha {
+            let img = image::RgbaImage::from_pixel(w, h, image::Rgba([20, 120, 220, 180]));
+            image::DynamicImage::ImageRgba8(img)
+                .write_to(&mut Cursor::new(&mut buf), image::ImageFormat::Png)
+                .unwrap();
+        } else {
+            let img = image::RgbImage::from_pixel(w, h, image::Rgb([30, 140, 200]));
+            image::DynamicImage::ImageRgb8(img)
+                .write_to(&mut Cursor::new(&mut buf), image::ImageFormat::Png)
+                .unwrap();
+        }
+        buf
+    };
+
+    let upload_bytes = |name: &'static str, bytes: Vec<u8>| {
+        let app = &app;
+        let session = &session;
+        async move {
+            let query = opensecond_api::uploads::UploadQuery::new(name).to_query();
+            let req = Request::post(format!("/api/uploads?{query}"))
+                .header(
+                    "authorization",
+                    format!("Bearer {}", session.tokens.access.as_str()),
+                )
+                .header("content-type", "application/octet-stream")
+                .header("content-length", bytes.len())
+                .body(Body::from(bytes))
+                .unwrap();
+            let ans = Answer::read(app.send(req).await).await;
+            assert_eq!(ans.status, 200, "{}", ans.text);
+            ans.read_as::<UploadReply>().file
+        }
+    };
+
+    let big_opaque = upload_bytes("wide.png", encode_png(400, 200, false)).await;
+    let thumb_120 = fetch(&app, &session, &format!("{}?w=120", big_opaque.url), &[]).await;
+    assert_eq!(thumb_120.status, 200);
+    assert_eq!(thumb_120.header("content-type"), "image/jpeg");
+    let decoded = image::load_from_memory(&thumb_120.bytes).unwrap();
+    assert_eq!(decoded.width(), 120);
+    assert_eq!(decoded.height(), 60);
+
+    // Second fetch hits bounded disk cache.
+    let thumb_dir = app.url.path().parent().unwrap().join("uploads/.thumbnails");
+    assert!(thumb_dir.is_dir());
+    let cached_count = std::fs::read_dir(&thumb_dir).unwrap().count();
+    assert_eq!(cached_count, 1);
+    let thumb_120_again = fetch(&app, &session, &format!("{}?w=120", big_opaque.url), &[]).await;
+    assert_eq!(thumb_120_again.bytes, thumb_120.bytes);
+    assert_eq!(std::fs::read_dir(&thumb_dir).unwrap().count(), 1);
+
+    // Clamps < 64 to 64 and > 1600 does not upscale 400px wide image.
+    let thumb_min = fetch(&app, &session, &format!("{}?w=10", big_opaque.url), &[]).await;
+    assert_eq!(thumb_min.status, 200);
+    assert_eq!(
+        image::load_from_memory(&thumb_min.bytes).unwrap().width(),
+        64
+    );
+
+    let big_no_upscale = fetch(&app, &session, &format!("{}?w=9999", big_opaque.url), &[]).await;
+    assert_eq!(big_no_upscale.status, 200);
+    assert_eq!(big_no_upscale.header("content-type"), "image/png");
+    assert_eq!(
+        image::load_from_memory(&big_no_upscale.bytes)
+            .unwrap()
+            .width(),
+        400
+    );
+
+    // Alpha PNG encodes as WebP.
+    let big_alpha = upload_bytes("alpha.png", encode_png(300, 150, true)).await;
+    let alpha_thumb = fetch(&app, &session, &format!("{}?w=100", big_alpha.url), &[]).await;
+    assert_eq!(alpha_thumb.status, 200);
+    assert_eq!(alpha_thumb.header("content-type"), "image/webp");
+    assert_eq!(
+        image::load_from_memory(&alpha_thumb.bytes).unwrap().width(),
+        100
+    );
+
+    // Non-image files ignore ?w= and return original bytes.
+    let text_file = stored(&app, &session, "notes.txt", "hello world").await;
+    let text_thumb = fetch(&app, &session, &format!("{}?w=120", text_file.url), &[]).await;
+    assert_eq!(text_thumb.status, 200);
+    assert_eq!(text_thumb.text, "hello world");
+}

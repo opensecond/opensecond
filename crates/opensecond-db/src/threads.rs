@@ -27,11 +27,12 @@ pub struct Recorded {
 #[derive(Clone, Debug)]
 pub struct ThreadStore {
     conn: DatabaseConnection,
+    read_conn: DatabaseConnection,
 }
 
 impl ThreadStore {
-    pub(crate) fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: DatabaseConnection, read_conn: DatabaseConnection) -> Self {
+        Self { conn, read_conn }
     }
 
     /// The thread `id` on `machine`, if it is known.
@@ -40,7 +41,7 @@ impl ThreadStore {
     ///
     /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
     pub async fn get(&self, machine: &str, id: &str) -> Result<Option<CodingThread>, DbError> {
-        find(&self.conn, machine, id).await
+        find(&self.read_conn, machine, id).await
     }
 
     /// Stores `thread`'s new look, replacing the last one, and applies what it means to its
@@ -53,7 +54,10 @@ impl ThreadStore {
     pub async fn record(&self, thread: &CodingThread) -> Result<Recorded, DbError> {
         let txn = begin_write(&self.conn).await?;
         let previous = find(&txn, &thread.machine, &thread.id).await?;
-        upsert(&txn, thread).await?;
+        let changed = previous.as_ref() != Some(thread);
+        if changed {
+            upsert(&txn, thread).await?;
+        }
         let followed = followed_thread::Entity::find_by_id(thread.id.clone())
             .filter(followed_thread::Column::Machine.eq(thread.machine.as_str()))
             .one(&txn)
@@ -103,7 +107,7 @@ impl ThreadStore {
             .order_by_asc(thread::Column::Machine)
             .order_by_asc(thread::Column::Id)
             .limit(limit)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)
@@ -138,7 +142,7 @@ impl ThreadStore {
             .order_by_asc(thread::Column::Machine)
             .order_by_asc(thread::Column::Id)
             .limit(limit)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)
@@ -167,7 +171,7 @@ impl ThreadStore {
             .order_by_desc(thread::Column::UpdatedAt)
             .order_by_asc(thread::Column::Machine)
             .order_by_asc(thread::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)
@@ -183,7 +187,7 @@ impl ThreadStore {
         thread::Entity::find()
             .filter(thread::Column::Machine.eq(machine))
             .order_by_asc(thread::Column::Id)
-            .all(&self.conn)
+            .all(&self.read_conn)
             .await?
             .into_iter()
             .map(from_row)
@@ -244,7 +248,7 @@ impl ThreadStore {
             .column(thread::Column::Direct)
             .filter(thread::Column::Id.eq(id))
             .into_tuple::<bool>()
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?;
         Ok(row.unwrap_or(false))
     }
@@ -427,7 +431,7 @@ impl ThreadStore {
     ///
     /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
     pub async fn followed(&self) -> Result<Vec<(Followed, Option<CodingThread>)>, DbError> {
-        let txn = self.conn.begin().await?;
+        let txn = self.read_conn.begin().await?;
         let rows = followed_thread::Entity::find()
             .order_by_asc(followed_thread::Column::At)
             .order_by_asc(followed_thread::Column::Thread)
@@ -454,7 +458,7 @@ impl ThreadStore {
     ) -> Result<Option<opensecond_core::agents::AgentId>, DbError> {
         let row = thread::Entity::find()
             .filter(thread::Column::Id.eq(id))
-            .one(&self.conn)
+            .one(&self.read_conn)
             .await?;
         Ok(row
             .and_then(|r| r.agent_id)

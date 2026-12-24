@@ -23,13 +23,16 @@ pub const DEFAULT_AUTO_COMPACT_WINDOW: u32 = 300_000;
 pub const CACHE_EXPIRY_COMPACT_THRESHOLD: Duration = Duration::from_secs(240);
 /// Idle duration threshold after which `on-return` compacts an open session with large context.
 pub const ON_RETURN_IDLE_THRESHOLD: Duration = Duration::from_secs(300);
+/// Percentage of the configured auto-compact window at which a pre-turn emergency hard-ceiling
+/// compaction fires even under proactive idle compaction mode.
+pub const EMERGENCY_COMPACT_PERCENT: u64 = 90;
 
 /// When an idle Claude session's context should be compacted automatically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum IdleCompactionMode {
-    /// Follow the runner's default behavior (equivalent to [`Self::OnReturn`]).
+    /// Follow the runner's default behavior (equivalent to [`Self::BeforeCacheExpires`]).
     #[default]
     Default,
     /// Compact when a new turn arrives after the session sat idle past the cache window.
@@ -113,11 +116,11 @@ pub fn effective_idle_timeout(policy: Option<&CompactionPolicy>) -> Duration {
     Duration::from_mins(u64::from(mins))
 }
 
-/// Effective idle compaction mode (`Default` resolves to `OnReturn`).
+/// Effective idle compaction mode (`Default` resolves to `BeforeCacheExpires`).
 #[must_use]
 pub fn effective_idle_compaction(policy: Option<&CompactionPolicy>) -> IdleCompactionMode {
     match policy.and_then(|p| p.idle_compaction) {
-        None | Some(IdleCompactionMode::Default) => IdleCompactionMode::OnReturn,
+        None | Some(IdleCompactionMode::Default) => IdleCompactionMode::BeforeCacheExpires,
         Some(other) => other,
     }
 }
@@ -132,6 +135,12 @@ pub fn auto_compact_threshold(policy: Option<&CompactionPolicy>) -> u64 {
     u64::from(window)
 }
 
+/// Hard-ceiling token count past which an incoming turn triggers an emergency pre-turn compact.
+#[must_use]
+pub fn emergency_compact_threshold(policy: Option<&CompactionPolicy>) -> u64 {
+    auto_compact_threshold(policy) * EMERGENCY_COMPACT_PERCENT / 100
+}
+
 /// Whether an idle session should proactively compact before prompt cache expiration.
 #[must_use]
 pub fn should_compact_before_cache_expires(
@@ -144,16 +153,39 @@ pub fn should_compact_before_cache_expires(
         && context_tokens >= auto_compact_threshold(policy) / 2
 }
 
-/// Whether a returning turn after an idle pause should prepend a compaction step.
+/// Whether an incoming turn should trigger the emergency hard-ceiling guard (under
+/// `BeforeCacheExpires` / `Default`) rather than an explicit `OnReturn` policy.
+#[must_use]
+pub fn is_emergency_pre_turn_compact(
+    policy: Option<&CompactionPolicy>,
+    context_tokens: u64,
+) -> bool {
+    effective_idle_compaction(policy) == IdleCompactionMode::BeforeCacheExpires
+        && context_tokens >= emergency_compact_threshold(policy)
+}
+
+/// Whether a returning turn should prepend a compaction step.
+///
+/// Explicit [`IdleCompactionMode::OnReturn`] compacts after [`ON_RETURN_IDLE_THRESHOLD`] once
+/// context reaches half the auto-compact window. [`IdleCompactionMode::BeforeCacheExpires`]
+/// (including [`IdleCompactionMode::Default`]) only compacts synchronously before a turn as an
+/// emergency hard-ceiling guard near context overflow.
 #[must_use]
 pub fn should_compact_on_return(
     policy: Option<&CompactionPolicy>,
     idle_elapsed: Duration,
     context_tokens: u64,
 ) -> bool {
-    effective_idle_compaction(policy) == IdleCompactionMode::OnReturn
-        && idle_elapsed >= ON_RETURN_IDLE_THRESHOLD
-        && context_tokens >= auto_compact_threshold(policy) / 2
+    match effective_idle_compaction(policy) {
+        IdleCompactionMode::Never => false,
+        IdleCompactionMode::OnReturn => {
+            idle_elapsed >= ON_RETURN_IDLE_THRESHOLD
+                && context_tokens >= auto_compact_threshold(policy) / 2
+        }
+        IdleCompactionMode::Default | IdleCompactionMode::BeforeCacheExpires => {
+            context_tokens >= emergency_compact_threshold(policy)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -165,7 +197,7 @@ mod tests {
         assert_eq!(effective_idle_timeout(None), Duration::from_mins(10));
         assert_eq!(
             effective_idle_compaction(None),
-            IdleCompactionMode::OnReturn
+            IdleCompactionMode::BeforeCacheExpires
         );
         let p = CompactionPolicy {
             idle_timeout_minutes: Some(45),
@@ -188,6 +220,77 @@ mod tests {
             Duration::from_secs(400),
             210_000
         ));
+        assert!(!is_emergency_pre_turn_compact(Some(&p), 210_000));
+        assert!(should_compact_on_return(
+            Some(&p),
+            Duration::from_secs(0),
+            360_000
+        ));
+        assert!(is_emergency_pre_turn_compact(Some(&p), 360_000));
+    }
+
+    #[test]
+    fn default_prefers_proactive_idle_and_guards_only_hard_ceiling() {
+        assert!(should_compact_before_cache_expires(
+            None,
+            Duration::from_secs(240),
+            150_000
+        ));
+        assert!(!should_compact_on_return(
+            None,
+            Duration::from_mins(12),
+            200_000
+        ));
+        assert!(!should_compact_on_return(
+            None,
+            Duration::from_mins(12),
+            269_999
+        ));
+        assert!(should_compact_on_return(
+            None,
+            Duration::from_secs(30),
+            270_000
+        ));
+        assert!(is_emergency_pre_turn_compact(None, 270_000));
+
+        let acp_default = CompactionPolicy {
+            auto_compact_window: Some(450_000),
+            ..CompactionPolicy::default()
+        };
+        assert!(!should_compact_on_return(
+            Some(&acp_default),
+            Duration::from_mins(12),
+            268_000
+        ));
+        assert!(should_compact_on_return(
+            Some(&acp_default),
+            Duration::from_secs(10),
+            405_000
+        ));
+    }
+
+    #[test]
+    fn explicit_on_return_preserves_half_window_after_idle() {
+        let p = CompactionPolicy {
+            idle_compaction: Some(IdleCompactionMode::OnReturn),
+            ..CompactionPolicy::default()
+        };
+        assert!(!should_compact_on_return(
+            Some(&p),
+            Duration::from_secs(299),
+            200_000
+        ));
+        assert!(should_compact_on_return(
+            Some(&p),
+            Duration::from_secs(300),
+            150_000
+        ));
+        assert!(!is_emergency_pre_turn_compact(Some(&p), 290_000));
+        assert!(!should_compact_before_cache_expires(
+            Some(&p),
+            Duration::from_secs(600),
+            250_000
+        ));
     }
 
     #[test]
@@ -206,5 +309,6 @@ mod tests {
             Duration::from_secs(600),
             500_000
         ));
+        assert!(!is_emergency_pre_turn_compact(Some(&p), 500_000));
     }
 }
