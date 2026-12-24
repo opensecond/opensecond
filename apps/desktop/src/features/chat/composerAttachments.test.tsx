@@ -388,3 +388,126 @@ describe("Composer image thumbnail previews and attachment lifecycle", () => {
     store.getState().dispose();
   });
 });
+
+describe("Composer attached image full-screen lightbox", () => {
+  it("opens on thumbnail click, zooms/resets, closes via Close/Escape/backdrop without revoking blob URLs", async () => {
+    const { revokeSpy } = installObjectUrlMocks();
+    const { store } = renderComposer();
+
+    const img = new File([new Uint8Array([1, 2, 3])], "preview-me.png", { type: "image/png" });
+    await store.getState().uploadAndAttach(1, img, "preview-me.png", "image", "image/png");
+
+    const trigger = screen.getByRole("button", { name: "Preview preview-me.png" });
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole("dialog", { name: "Image preview: preview-me.png" });
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getByTestId("composer-lightbox-remove")).toHaveTextContent("Remove attachment");
+    expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("100%");
+
+    // Zoom in, double-click zoom, zoom out, and reset
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("125%");
+    fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }));
+    expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("100%");
+    fireEvent.doubleClick(screen.getByTestId("composer-lightbox-stage"));
+    expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("250%");
+    fireEvent.doubleClick(screen.getByTestId("composer-lightbox-stage"));
+    expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("100%");
+
+    // Close button keeps blob URL intact and thumbnail mounted
+    fireEvent.click(screen.getByTestId("composer-lightbox-close"));
+    expect(screen.queryByTestId("composer-image-lightbox")).not.toBeInTheDocument();
+    expect(revokeSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole("img", { name: "preview-me.png" })).toHaveAttribute("src", "blob:local-preview-1");
+
+    // Escape closes without revoking
+    fireEvent.click(trigger);
+    expect(screen.getByTestId("composer-image-lightbox")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("composer-image-lightbox")).not.toBeInTheDocument();
+    expect(revokeSpy).not.toHaveBeenCalled();
+
+    // Backdrop click closes without revoking
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByTestId("composer-lightbox-stage"));
+    expect(screen.queryByTestId("composer-image-lightbox")).not.toBeInTheDocument();
+    expect(revokeSpy).not.toHaveBeenCalled();
+
+    store.getState().dispose();
+  });
+
+  it("supports multi-image navigation and Remove attachment removes only the active draft item", async () => {
+    const { revokeSpy } = installObjectUrlMocks();
+    const { store } = renderComposer();
+
+    const img1 = new File([new Uint8Array([1])], "first.png", { type: "image/png" });
+    const img2 = new File([new Uint8Array([2])], "second.png", { type: "image/png" });
+    const pdf = new File(["%PDF"], "spec.pdf", { type: "application/pdf" });
+
+    await store.getState().uploadAndAttach(1, img1, "first.png", "image", "image/png");
+    await store.getState().uploadAndAttach(1, img2, "second.png", "image", "image/png");
+    await store.getState().uploadAndAttach(1, pdf, "spec.pdf", "file", "application/pdf");
+
+    // Clicking non-image file chip does not open lightbox
+    fireEvent.click(screen.getByText("spec.pdf"));
+    expect(screen.queryByTestId("composer-image-lightbox")).not.toBeInTheDocument();
+
+    // Open first image
+    fireEvent.click(screen.getByRole("button", { name: "Preview first.png" }));
+    expect(screen.getByTestId("composer-lightbox-counter")).toHaveTextContent("1 of 2");
+
+    // Navigate via Next button, ArrowRight, and filmstrip thumbnail
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByTestId("composer-lightbox-counter")).toHaveTextContent("2 of 2");
+    expect(screen.getByRole("dialog", { name: "Image preview: second.png" })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByTestId("composer-lightbox-counter")).toHaveTextContent("1 of 2");
+
+    fireEvent.click(screen.getByRole("button", { name: "Show second.png" }));
+    expect(screen.getByRole("dialog", { name: "Image preview: second.png" })).toBeInTheDocument();
+
+    // Remove attachment inside lightbox removes second.png, revokes its blob URL, and closes lightbox
+    fireEvent.click(screen.getByTestId("composer-lightbox-remove"));
+    expect(screen.queryByTestId("composer-image-lightbox")).not.toBeInTheDocument();
+    expect(revokeSpy).toHaveBeenCalledWith("blob:local-preview-2");
+    expect(revokeSpy).not.toHaveBeenCalledWith("blob:local-preview-1");
+    expect(store.getState().attachments[1]?.map((a) => a.name)).toEqual(["first.png", "spec.pdf"]);
+
+    // Small X button still removes directly without opening the lightbox
+    fireEvent.click(screen.getByRole("button", { name: "Remove first.png" }));
+    expect(screen.queryByTestId("composer-image-lightbox")).not.toBeInTheDocument();
+    expect(revokeSpy).toHaveBeenCalledWith("blob:local-preview-1");
+    expect(store.getState().attachments[1]?.map((a) => a.name)).toEqual(["spec.pdf"]);
+
+    store.getState().dispose();
+  });
+
+  it("allows opening and removing uploading and failed image attachments", () => {
+    installObjectUrlMocks();
+    const { store } = renderComposer();
+
+    act(() => {
+      store.getState().addAttachment(1, {
+        id: "att-fail",
+        name: "failed-shot.png",
+        kind: "image",
+        previewUrl: "blob:failed-preview",
+        uploading: false,
+        progress: 0,
+        error: "Server rejected file",
+      });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview failed-shot.png" }));
+    const dialog = screen.getByRole("dialog", { name: "Image preview: failed-shot.png" });
+    expect(dialog).toHaveTextContent("Server rejected file");
+
+    fireEvent.click(screen.getByTestId("composer-lightbox-remove"));
+    expect(screen.queryByTestId("composer-image-lightbox")).not.toBeInTheDocument();
+    expect(store.getState().attachments[1]).toEqual([]);
+
+    store.getState().dispose();
+  });
+});

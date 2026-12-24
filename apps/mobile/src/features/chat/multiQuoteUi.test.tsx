@@ -134,6 +134,7 @@ vi.mock("./useUploads", () => ({
 }));
 
 vi.mock("./VoiceBar", () => ({ VoiceBar: () => null, ListeningPill: () => null }));
+vi.mock("./ComposerImageLightbox", () => ({ ComposerImageLightbox: () => null }));
 vi.mock("./Attachments", () => ({ Attachments: () => null }));
 vi.mock("./AnchorThreadLine", () => ({ AnchorThreadLine: () => null }));
 vi.mock("./TraceRow", () => ({ TraceRow: () => null }));

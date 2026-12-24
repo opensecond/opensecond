@@ -19,6 +19,7 @@ import { appendSaid, busySendHint, sendAction, slashMatches, slopFor, type Slash
 import { extractMentions, insertMention, mentionAt, removeMentionHandle, trailingMentionToken, type MentionCandidate } from "./mentions";
 import { MentionList } from "./MentionList";
 import { errorBannerSurfaceStyle, sendButtonTone, uploadStripSurfaceStyle } from "./composerSurface";
+import { ComposerImageLightbox } from "./ComposerImageLightbox";
 import { QuoteView } from "./QuoteView";
 import type { Upload } from "./uploads";
 import { useDictation } from "./useDictation";
@@ -122,6 +123,7 @@ export function Composer({
   const { colors, spacing } = useTheme();
   const [attaching, setAttaching] = useState(false);
   const [armedHandle, setArmedHandle] = useState<string | null>(null);
+  const [previewUploadId, setPreviewUploadId] = useState<string | null>(null);
   const uploads = useUploads();
   const seenUploadUrls = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -145,6 +147,16 @@ export function Composer({
     }
     return out;
   }, [draftAttachments, uploads.files]);
+  const imageUploads = useMemo(() => uploads.uploads.filter((u) => u.kind === "image"), [uploads.uploads]);
+  const activePreviewId = previewUploadId && imageUploads.some((u) => u.id === previewUploadId) ? previewUploadId : null;
+  const removeUpload = uploads.remove;
+  const handleRemoveUpload = useCallback(
+    (id: string) => {
+      removeUpload(id);
+      setPreviewUploadId((cur) => (cur === id ? null : cur));
+    },
+    [removeUpload],
+  );
   const voice = useDictation(useCallback((said: string) => setText((typed) => appendSaid(typed, said)), [setText]));
   const action = sendAction({
     text,
@@ -233,7 +245,9 @@ export function Composer({
           onInviteOutside={onInviteOutside}
         />
       )}
-      {uploads.uploads.length > 0 && <UploadStrip uploads={uploads.uploads} onRemove={uploads.remove} />}
+      {uploads.uploads.length > 0 && (
+        <UploadStrip uploads={uploads.uploads} onRemove={handleRemoveUpload} onPreviewImage={setPreviewUploadId} />
+      )}
       {voice.error && <ErrorLine text={voice.error} onHide={voice.clearError} />}
       {uploads.error && <ErrorLine text={uploads.error.text} onHide={uploads.clearError} settings={uploads.error.settings} />}
       {voice.listening ? <ListeningPill /> : null}
@@ -407,6 +421,15 @@ export function Composer({
         ]}
         onClose={() => setAttaching(false)}
       />
+      {activePreviewId !== null && (
+        <ComposerImageLightbox
+          images={imageUploads}
+          activeId={activePreviewId}
+          onSelect={setPreviewUploadId}
+          onClose={() => setPreviewUploadId(null)}
+          onRemove={handleRemoveUpload}
+        />
+      )}
     </View>
   );
 }
@@ -573,37 +596,35 @@ function IconButton({ icon, label, onPress, disabled }: { icon: IconName; label:
   );
 }
 
-// What's attached, small, above the box: a spinner while it goes up, a mark if it failed, × to take it off.
-function UploadStrip({ uploads, onRemove }: { uploads: readonly Upload[]; onRemove: (id: string) => void }) {
+// What's attached, small, above the box: tap an image to preview full screen, spinner while it goes up, a mark if it failed, × to take it off.
+export function UploadStrip({
+  uploads,
+  onRemove,
+  onPreviewImage,
+}: {
+  uploads: readonly Upload[];
+  onRemove: (id: string) => void;
+  onPreviewImage?: (id: string) => void;
+}) {
   const { colors, radius, spacing } = useTheme();
   return (
     <View style={[styles.uploadTray, uploadStripSurfaceStyle(colors, radius, spacing, StyleSheet.hairlineWidth)]}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
-        {uploads.map((u) => (
-          <View
-            key={u.id}
-            style={[
-              styles.thumb,
-              {
-                borderRadius: radius.sm,
-                backgroundColor: colors.surface,
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            {u.kind === "image" || u.thumb ? (
-              <Image source={{ uri: u.thumb ?? u.uri }} style={StyleSheet.absoluteFill} />
-            ) : (
-              <View style={[styles.fill, styles.center, { padding: spacing.xs }]}>
-                <Icon name={u.kind === "video" ? "videocam-outline" : "document-outline"} size={20} color={colors.textSecondary} />
-                <Text variant="caption" numberOfLines={1} ellipsizeMode="middle">
-                  {u.name}
-                </Text>
-              </View>
-            )}
-            {u.status !== "sent" && (
-              <View style={[StyleSheet.absoluteFill, styles.center, styles.veil]}>
+      <ScrollView
+        horizontal
+        keyboardShouldPersistTaps="handled"
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ gap: spacing.sm }}
+      >
+        {uploads.map((u) => {
+          const statusSuffix =
+            u.status === "failed"
+              ? `, ${u.error ?? "it didn't upload"}`
+              : u.status === "sent"
+                ? ""
+                : `, ${u.status === "compressing" ? "shrinking" : "sending"} ${Math.round((u.progress ?? 0) * 100)}%`;
+          const statusVeil =
+            u.status !== "sent" ? (
+              <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center, styles.veil]}>
                 {u.status === "failed" ? (
                   <Icon name="warning-outline" color={colors.warning} weight="duotone" />
                 ) : u.status === "compressing" || (u.progress ?? 0) > 0 ? (
@@ -616,18 +637,61 @@ function UploadStrip({ uploads, onRemove }: { uploads: readonly Upload[]; onRemo
                   <ActivityIndicator color="#FFFFFF" />
                 )}
               </View>
-            )}
-            <Pressable
-              onPress={() => onRemove(u.id)}
-              accessibilityRole="button"
-              accessibilityLabel={`Remove ${u.name}${u.status === "failed" ? `, ${u.error ?? "it didn't upload"}` : u.status === "sent" ? "" : `, ${u.status === "compressing" ? "shrinking" : "sending"} ${Math.round((u.progress ?? 0) * 100)}%`}`}
-              hitSlop={removeSlop}
-              style={[styles.remove, { backgroundColor: colors.surface }]}
+            ) : null;
+          return (
+            <View
+              key={u.id}
+              testID={`composer-upload-${u.id}`}
+              style={[
+                styles.thumb,
+                {
+                  borderRadius: radius.sm,
+                  backgroundColor: colors.surface,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: colors.border,
+                },
+              ]}
             >
-              <Icon name="close" size={14} color={colors.text} />
-            </Pressable>
-          </View>
-        ))}
+              {u.kind === "image" ? (
+                <Pressable
+                  testID={`composer-upload-preview-${u.id}`}
+                  onPress={() => onPreviewImage?.(u.id)}
+                  accessibilityRole="imagebutton"
+                  accessibilityLabel={`Preview ${u.name}${statusSuffix}`}
+                  accessibilityHint="Opens full-screen image preview"
+                  style={({ pressed }) => [StyleSheet.absoluteFill, pressed && styles.pressed]}
+                >
+                  <Image source={{ uri: u.thumb ?? u.uri }} style={StyleSheet.absoluteFill} />
+                  {statusVeil}
+                </Pressable>
+              ) : (
+                <>
+                  {u.thumb ? (
+                    <Image source={{ uri: u.thumb }} style={StyleSheet.absoluteFill} />
+                  ) : (
+                    <View style={[styles.fill, styles.center, { padding: spacing.xs }]}>
+                      <Icon name={u.kind === "video" ? "videocam-outline" : "document-outline"} size={20} color={colors.textSecondary} />
+                      <Text variant="caption" numberOfLines={1} ellipsizeMode="middle">
+                        {u.name}
+                      </Text>
+                    </View>
+                  )}
+                  {statusVeil}
+                </>
+              )}
+              <Pressable
+                testID={`composer-upload-remove-${u.id}`}
+                onPress={() => onRemove(u.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove ${u.name}${statusSuffix}`}
+                hitSlop={removeSlop}
+                style={[styles.remove, { backgroundColor: colors.surface }]}
+              >
+                <Icon name="close" size={14} color={colors.text} />
+              </Pressable>
+            </View>
+          );
+        })}
       </ScrollView>
     </View>
   );
@@ -640,7 +704,7 @@ const inlineSlop = slopFor(inlineSize);
 const goSize = 40;
 const goSlop = slopFor(goSize);
 const removeSize = 20;
-const removeSlop = slopFor(removeSize);
+const removeSlop = { top: 12, right: 12, bottom: 8, left: 8 };
 const styles = StyleSheet.create({
   dock: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 6 },
   // A capsule while it holds one line; its corners stay round (27) as it grows.

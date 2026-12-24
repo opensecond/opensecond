@@ -14,8 +14,8 @@ const BUDGETS = {
   entryJsGzipBytes: 230_000,
   entryCssRawBytes: 116_000,
   entryCssGzipBytes: 20_000,
-  // W3–W8 pages plus lazy Cloud VM Live Screen viewer chunk, every one in its own lazy chunk (entry unchanged).
-  totalRendererRawBytes: 3_666_000,
+  // W3–W8 pages, lazy Cloud VM Live Screen viewer chunk, and composer image preview lightbox.
+  totalRendererRawBytes: 3_678_000,
   totalRendererGzipBytes: 1_338_000,
   mainRawBytes: 140_000,
   preloadRawBytes: 16_000,
