@@ -58,12 +58,13 @@ pub struct RunnerService {
     /// The tasks a session is being started for now (`thread_start` under way): its link
     /// lands only once the runner has opened it, and no worker takes the task meanwhile.
     pub(super) starting: Arc<Mutex<BTreeSet<i64>>>,
-    pub(super) threads: OnceLock<RunnerThreads>,
-    pub(super) pools: OnceLock<crate::services::pools::PoolService>,
-    pub(super) compute: OnceLock<crate::services::compute::ComputeService>,
-    pub(super) execution_tokens: OnceLock<crate::mcp::execution_tokens::ExecutionTokenRegistry>,
-    pub(super) mcp_base_url: OnceLock<String>,
-    pub(super) versioner: OnceLock<crate::services::state_version::StateVersioner>,
+    pub(super) threads: Arc<OnceLock<RunnerThreads>>,
+    pub(super) pools: Arc<OnceLock<crate::services::pools::PoolService>>,
+    pub(super) compute: Arc<OnceLock<crate::services::compute::ComputeService>>,
+    pub(super) execution_tokens:
+        Arc<OnceLock<crate::mcp::execution_tokens::ExecutionTokenRegistry>>,
+    pub(super) mcp_base_url: Arc<OnceLock<String>>,
+    pub(super) versioner: Arc<OnceLock<crate::services::state_version::StateVersioner>>,
     pub(super) mirrored_turns: Arc<Mutex<HashSet<(RoomId, String)>>>,
     pub(super) mirrored_prompts: Arc<Mutex<HashSet<(RoomId, String)>>>,
     pub(super) mirrored_questions: Arc<Mutex<HashSet<(RoomId, String)>>>,
@@ -98,12 +99,12 @@ impl RunnerService {
             engines: Arc::default(),
             tasking: Arc::default(),
             starting: Arc::default(),
-            threads: OnceLock::new(),
-            pools: OnceLock::new(),
-            compute: OnceLock::new(),
-            execution_tokens: OnceLock::new(),
-            mcp_base_url: OnceLock::new(),
-            versioner: OnceLock::new(),
+            threads: Arc::default(),
+            pools: Arc::default(),
+            compute: Arc::default(),
+            execution_tokens: Arc::default(),
+            mcp_base_url: Arc::default(),
+            versioner: Arc::default(),
             mirrored_turns: Arc::default(),
             mirrored_prompts: Arc::default(),
             mirrored_questions: Arc::default(),
@@ -160,6 +161,15 @@ impl RunnerService {
             starting: Arc::clone(&self.starting),
             task: task.get(),
         }
+    }
+
+    /// Whether a session is currently being started for `task` (`thread_start` in flight).
+    #[must_use]
+    pub fn is_starting_for(&self, task: TaskId) -> bool {
+        self.starting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&task.get())
     }
 
     /// Whether a session works for `task`, so no worker should take it: one is being started

@@ -127,11 +127,17 @@ impl TaskService {
                 }
             }
             SessionTurn::Finished { outcome, last } => {
-                if let Some(run) = self.runs.open_thread(machine, session).await? {
+                let closed = if let Some(run) = self.runs.open_thread(machine, session).await? {
                     self.runs.close(run.id, outcome, last, now).await?;
-                }
+                    true
+                } else {
+                    false
+                };
                 self.turn_ended(task).await?;
                 self.emit_task_live_snapshot(task).await;
+                if closed && let Err(error) = self.workers.drain_queued().await {
+                    tracing::warn!(%error, task = task.get(), "failed draining queued runner tasks after turn finished");
+                }
             }
             SessionTurn::Stopped { status, last } => {
                 let closed = if let Some(run) = self.runs.open_thread(machine, session).await? {
@@ -143,6 +149,9 @@ impl TaskService {
                 self.tasks.reconcile_plan_parents(task, now).await?;
                 if closed {
                     self.emit_task_live_snapshot(task).await;
+                    if let Err(error) = self.workers.drain_queued().await {
+                        tracing::warn!(%error, task = task.get(), "failed draining queued runner tasks after turn stopped");
+                    }
                 }
             }
             SessionTurn::Unknown => {}
@@ -177,6 +186,11 @@ impl TaskService {
                 from = run.from.as_str(),
                 "no process was behind a run any more: closed as lost"
             );
+        }
+        if !report.closed.is_empty()
+            && let Err(error) = self.workers.drain_queued().await
+        {
+            tracing::warn!(%error, "failed draining queued runner tasks after sweeping lost runs");
         }
         Ok(report.closed.len())
     }

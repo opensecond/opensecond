@@ -1000,6 +1000,7 @@ async fn deduplicates_repeated_asks_and_excludes_closed_or_resolved_items() {
                 files: Vec::new(),
                 amount_cents: None,
                 task: Some(task_with_approval.id),
+                in_guest_room: false,
             },
         )
         .await
@@ -1045,6 +1046,7 @@ async fn deduplicates_repeated_asks_and_excludes_closed_or_resolved_items() {
                 files: Vec::new(),
                 amount_cents: None,
                 task: Some(done_task_with_approval.id),
+                in_guest_room: false,
             },
         )
         .await

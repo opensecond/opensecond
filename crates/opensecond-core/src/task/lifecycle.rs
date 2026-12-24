@@ -426,16 +426,37 @@ pub struct StartDeadlineEligibility {
     pub dispatched_at: Option<Timestamp>,
     /// Persistent sweeper baseline/cutoff timestamp, if initialized.
     pub sweeper_baseline: Option<Timestamp>,
+    /// Timestamp of the task's most recent run (`started`, falling back to `requested` or
+    /// `ended`), if it has already executed on a runner.
+    pub last_run_at: Option<Timestamp>,
+    /// Whether all configured runner concurrency slots are currently occupied.
+    pub slots_busy: bool,
+    /// Whether the task has an explicit recorded placement or dispatch failure.
+    pub has_hard_failure: bool,
 }
 
 /// Returns `true` when a task is eligible for the 2-minute start-deadline check:
 /// - Closed (`done`/`canceled`) tasks are never eligible.
+/// - Tasks that already ran for the current dispatch attempt are never eligible.
+/// - Tasks legitimately queued behind full runner slots without a hard failure are not eligible.
 /// - With a sweeper baseline, only tasks created at/after the baseline or explicitly
 ///   dispatched at/after the baseline qualify (no retroactive triggers for pre-existing tasks).
 /// - Without a baseline, only tasks with an explicit active dispatch timestamp qualify.
 #[must_use]
 pub fn is_start_deadline_eligible(input: StartDeadlineEligibility) -> bool {
     if input.is_closed {
+        return false;
+    }
+    if let Some(run_at) = input.last_run_at {
+        let covered = match input.dispatched_at {
+            None => true,
+            Some(dispatched) => run_at.as_millisecond() >= dispatched.as_millisecond(),
+        };
+        if covered {
+            return false;
+        }
+    }
+    if input.slots_busy && !input.has_hard_failure {
         return false;
     }
     match (input.sweeper_baseline, input.dispatched_at) {
@@ -698,42 +719,63 @@ mod tests {
             created_at: ts(999),
             dispatched_at: None,
             sweeper_baseline: Some(baseline),
+            last_run_at: None,
+            slots_busy: false,
+            has_hard_failure: false,
         }));
         assert!(is_start_deadline_eligible(StartDeadlineEligibility {
             is_closed: false,
             created_at: ts(1_000),
             dispatched_at: None,
             sweeper_baseline: Some(baseline),
+            last_run_at: None,
+            slots_busy: false,
+            has_hard_failure: false,
         }));
         assert!(is_start_deadline_eligible(StartDeadlineEligibility {
             is_closed: false,
             created_at: ts(1_500),
             dispatched_at: None,
             sweeper_baseline: Some(baseline),
+            last_run_at: None,
+            slots_busy: false,
+            has_hard_failure: false,
         }));
         assert!(is_start_deadline_eligible(StartDeadlineEligibility {
             is_closed: false,
             created_at: ts(500),
             dispatched_at: Some(ts(1_000)),
             sweeper_baseline: Some(baseline),
+            last_run_at: None,
+            slots_busy: false,
+            has_hard_failure: false,
         }));
         assert!(!is_start_deadline_eligible(StartDeadlineEligibility {
             is_closed: false,
             created_at: ts(500),
             dispatched_at: Some(ts(999)),
             sweeper_baseline: Some(baseline),
+            last_run_at: None,
+            slots_busy: false,
+            has_hard_failure: false,
         }));
         assert!(!is_start_deadline_eligible(StartDeadlineEligibility {
             is_closed: false,
             created_at: ts(1_500),
             dispatched_at: None,
             sweeper_baseline: None,
+            last_run_at: None,
+            slots_busy: false,
+            has_hard_failure: false,
         }));
         assert!(is_start_deadline_eligible(StartDeadlineEligibility {
             is_closed: false,
             created_at: ts(500),
             dispatched_at: Some(ts(600)),
             sweeper_baseline: None,
+            last_run_at: None,
+            slots_busy: false,
+            has_hard_failure: false,
         }));
         // Closed tasks are never eligible even when created and dispatched after baseline.
         assert!(!is_start_deadline_eligible(StartDeadlineEligibility {
@@ -741,12 +783,82 @@ mod tests {
             created_at: ts(1_500),
             dispatched_at: Some(ts(1_600)),
             sweeper_baseline: Some(baseline),
+            last_run_at: None,
+            slots_busy: false,
+            has_hard_failure: false,
         }));
         assert!(!is_start_deadline_eligible(StartDeadlineEligibility {
             is_closed: true,
             created_at: ts(500),
             dispatched_at: Some(ts(600)),
             sweeper_baseline: None,
+            last_run_at: None,
+            slots_busy: false,
+            has_hard_failure: false,
+        }));
+    }
+
+    #[test]
+    fn start_deadline_eligibility_skips_completed_runs_and_slot_queued_tasks() {
+        let baseline = ts(1_000);
+        // Task already ran without a newer dispatch timestamp -> never a start failure.
+        assert!(!is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: false,
+            created_at: ts(1_200),
+            dispatched_at: None,
+            sweeper_baseline: Some(baseline),
+            last_run_at: Some(ts(1_201)),
+            slots_busy: false,
+            has_hard_failure: false,
+        }));
+        // Run started at or after the dispatch timestamp (including same millisecond) -> covered.
+        assert!(!is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: false,
+            created_at: ts(1_200),
+            dispatched_at: Some(ts(1_300)),
+            sweeper_baseline: Some(baseline),
+            last_run_at: Some(ts(1_300)),
+            slots_busy: false,
+            has_hard_failure: false,
+        }));
+        assert!(!is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: false,
+            created_at: ts(1_200),
+            dispatched_at: Some(ts(1_300)),
+            sweeper_baseline: Some(baseline),
+            last_run_at: Some(ts(1_305)),
+            slots_busy: false,
+            has_hard_failure: false,
+        }));
+        // Explicit re-dispatch after an earlier run with slots free -> eligible again.
+        assert!(is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: false,
+            created_at: ts(1_200),
+            dispatched_at: Some(ts(1_400)),
+            sweeper_baseline: Some(baseline),
+            last_run_at: Some(ts(1_300)),
+            slots_busy: false,
+            has_hard_failure: false,
+        }));
+        // Queued behind full runner slots without a hard failure -> not eligible.
+        assert!(!is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: false,
+            created_at: ts(1_200),
+            dispatched_at: Some(ts(1_200)),
+            sweeper_baseline: Some(baseline),
+            last_run_at: None,
+            slots_busy: true,
+            has_hard_failure: false,
+        }));
+        // Hard placement/dispatch failure still escalates even when slots are busy.
+        assert!(is_start_deadline_eligible(StartDeadlineEligibility {
+            is_closed: false,
+            created_at: ts(1_200),
+            dispatched_at: Some(ts(1_200)),
+            sweeper_baseline: Some(baseline),
+            last_run_at: None,
+            slots_busy: true,
+            has_hard_failure: true,
         }));
     }
 }

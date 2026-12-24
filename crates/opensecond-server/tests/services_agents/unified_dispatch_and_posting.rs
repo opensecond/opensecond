@@ -903,3 +903,650 @@ async fn start_deadline_sweeper_and_specialist_thread_ask_surface_in_needs_you()
         Some(opensecond_api::task_filter::TaskState::NeedsYou)
     );
 }
+
+fn parse_created_task_id(reply: &str) -> TaskId {
+    let first = reply.split_whitespace().next().unwrap();
+    let digits = first
+        .strip_prefix(opensecond_core::task::wire::KEY_PREFIX)
+        .unwrap_or(first);
+    TaskId::new(digits.parse::<i64>().unwrap())
+}
+
+fn extract_runner_mcp_token(req_body: &Value) -> String {
+    let auth =
+        req_body["meta"]["mcp"][opensecond_api::wire::mcp::SERVER_NAME]["headers"]["Authorization"]
+            .as_str()
+            .unwrap();
+    auth.strip_prefix("Bearer ").unwrap().to_owned()
+}
+
+fn turn_finished_event(
+    machine: &str,
+    session_id: &str,
+    task_id: TaskId,
+    title: &str,
+    at: jiff::Timestamp,
+    last: &str,
+) -> Value {
+    json!({
+        "machine": machine,
+        "kind": "turn_finished",
+        "at": at.to_string(),
+        "session": {
+            "id": session_id,
+            "title": title,
+            "status": "completed",
+            "meta": {
+                opensecond_api::wire::session_meta::TASK: task_id.get(),
+            }
+        },
+        "turn": {
+            "id": format!("{session_id}:1"),
+            "outcome": "completed",
+            "last": last,
+        }
+    })
+}
+
+async fn setup_designer_agent(
+    app: &TestApp,
+    session: &opensecond_core::session::Session,
+) -> (AgentId, RoomId) {
+    let db = Database::connect(&app.url).await.unwrap();
+    let space = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Design Space".to_owned(),
+                slug: None,
+                description: None,
+                accent: None,
+                default_model: None,
+            },
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    let (agent_id, dm_room) = create_agent(
+        app,
+        session,
+        "designer",
+        "Product Designer",
+        "owner",
+        space.id,
+    )
+    .await;
+    let grant_tools = app
+        .call(
+            Call::put("/api/agents/designer/tools")
+                .token(session)
+                .json(&json!({
+                    "tools": [
+                        { "kind": "server", "name": "tasks" },
+                        { "kind": "server", "name": "task_create" },
+                        { "kind": "server", "name": "task_send" }
+                    ]
+                })),
+        )
+        .await;
+    assert_eq!(grant_tools.status, 200, "{}", grant_tools.text);
+    (agent_id, dm_room)
+}
+
+#[tokio::test]
+async fn dispatched_configured_agent_task_gets_mcp_lease_and_completed_run_never_fails_deadline() {
+    let app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| Dependencies {
+        workers: None,
+        ..deps
+    })
+    .await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let (agent_id, dm_room) = setup_designer_agent(&app, &session).await;
+
+    app.runners.on(&[("box", "Workstation", "tok-box")]);
+    app.runners.answer(
+        "box",
+        "/sessions",
+        json!({ "id": "r-des1", "turn": "r-des1:1", "cwd": "~" }),
+    );
+    app.state.runners().heard("box");
+
+    let created = call_room_mcp_as(
+        &app,
+        &agent_id,
+        dm_room,
+        "task_create",
+        json!({
+            "title": "Design exploration",
+            "brief": "Create three light and dark mobile layout options for review.",
+            "requested_by": "owner"
+        }),
+    )
+    .await;
+    assert_ne!(created.is_error, Some(true), "{}", text(&created));
+    let task_id = parse_created_task_id(text(&created));
+
+    let reqs = app.runners.requests_to("/sessions");
+    assert_eq!(reqs.len(), 1);
+    let body = reqs[0].body.as_ref().expect("POST /sessions body");
+    let mcp_url = body["meta"]["mcp"][opensecond_api::wire::mcp::SERVER_NAME]["url"]
+        .as_str()
+        .expect("meta.mcp.opensecond.url");
+    assert!(mcp_url.ends_with(paths::MCP_RUNNER), "url={mcp_url}");
+    let tok = extract_runner_mcp_token(body);
+    let grant = app
+        .state
+        .execution_tokens()
+        .resolve(&tok, opensecond_core::execution::EndpointKind::Runner)
+        .expect("runner execution lease must be active");
+    assert_eq!(grant.grant.identity.actor_agent_id, agent_id);
+    assert_eq!(grant.grant.identity.session_id.as_deref(), Some("r-des1"));
+    assert_eq!(grant.task_id, Some(task_id));
+
+    // Advance 5 minutes while running, then finish the turn without closing the task to done.
+    app.advance_minutes(5);
+    app.state
+        .runners()
+        .event(
+            "box",
+            &turn_finished_event(
+                "box",
+                "r-des1",
+                task_id,
+                "Design exploration",
+                app.clock_now(),
+                "Completed three layout options.",
+            ),
+        )
+        .await
+        .unwrap();
+
+    // Wait past the 2-minute start deadline and sweep: a completed run must never be stamped as
+    // a start failure.
+    app.advance_minutes(3);
+    assert_eq!(app.state.tasks().sweep_start_deadlines().await.unwrap(), 0);
+    assert!(
+        !db.events()
+            .exists(&format!("start_deadline_main:{}", task_id.get()))
+            .await
+            .unwrap()
+    );
+    let history = app.state.tasks().history_of(task_id).await.unwrap();
+    assert!(
+        history
+            .iter()
+            .all(|line| !line.text.starts_with("Start failure:")),
+        "unexpected Start failure note: {history:?}"
+    );
+}
+
+#[tokio::test]
+async fn slot_queued_tasks_skip_start_deadline_while_busy_and_auto_start_when_slot_opens() {
+    let app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| Dependencies {
+        workers: None,
+        max_working: Some(1),
+        ..deps
+    })
+    .await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let (agent_id, dm_room) = setup_designer_agent(&app, &session).await;
+
+    app.runners.on(&[("box", "Workstation", "tok-box")]);
+    app.runners.answer(
+        "box",
+        "/sessions",
+        json!({ "id": "r-slot1", "turn": "r-slot1:1", "cwd": "~" }),
+    );
+    app.state.runners().heard("box");
+
+    let first = call_room_mcp_as(
+        &app,
+        &agent_id,
+        dm_room,
+        "task_create",
+        json!({
+            "title": "First design exploration",
+            "brief": "Produce the first set of layout explorations.",
+            "requested_by": "owner"
+        }),
+    )
+    .await;
+    assert_ne!(first.is_error, Some(true), "{}", text(&first));
+    let task_a = parse_created_task_id(text(&first));
+
+    let second = call_room_mcp_as(
+        &app,
+        &agent_id,
+        dm_room,
+        "task_create",
+        json!({
+            "title": "Second design exploration",
+            "brief": "Produce the second set of layout explorations.",
+            "requested_by": "owner"
+        }),
+    )
+    .await;
+    assert_ne!(second.is_error, Some(true), "{}", text(&second));
+    let task_b = parse_created_task_id(text(&second));
+
+    assert_eq!(app.runners.requests_to("/sessions").len(), 1);
+    let state_before: State = app
+        .call(Call::get(paths::STATE).token(&session))
+        .await
+        .read_as();
+    let issue_a = state_before
+        .issues
+        .iter()
+        .find(|i| i.id.get() == task_a.get())
+        .unwrap();
+    let issue_b = state_before
+        .issues
+        .iter()
+        .find(|i| i.id.get() == task_b.get())
+        .unwrap();
+    assert_eq!(issue_a.status, opensecond_api::tasks::TaskStatus::Working);
+    assert_eq!(issue_b.status, opensecond_api::tasks::TaskStatus::Todo);
+    assert_eq!(
+        issue_b
+            .live
+            .as_ref()
+            .and_then(|l| l.idle.as_ref())
+            .map(|i| &i.code),
+        Some(&IdleCode::SlotsBusy)
+    );
+
+    // Waiting 5 minutes behind a full runner slot is NOT a start failure.
+    app.advance_minutes(5);
+    assert_eq!(app.state.tasks().sweep_start_deadlines().await.unwrap(), 0);
+    assert!(
+        !db.events()
+            .exists(&format!("start_deadline_main:{}", task_b.get()))
+            .await
+            .unwrap()
+    );
+    let hist_b = app.state.tasks().history_of(task_b).await.unwrap();
+    assert!(
+        hist_b
+            .iter()
+            .all(|line| !line.text.starts_with("Start failure:")),
+        "unexpected Start failure on queued task: {hist_b:?}"
+    );
+    let state_still_queued: State = app
+        .call(Call::get(paths::STATE).token(&session))
+        .await
+        .read_as();
+    assert_eq!(
+        state_still_queued
+            .issues
+            .iter()
+            .find(|i| i.id.get() == task_b.get())
+            .and_then(|i| i.live.as_ref())
+            .and_then(|l| l.idle.as_ref())
+            .map(|i| &i.code),
+        Some(&IdleCode::SlotsBusy)
+    );
+
+    // Finishing Task A frees the slot and must automatically drain Task B with its MCP lease.
+    app.runners.answer(
+        "box",
+        "/sessions",
+        json!({ "id": "r-slot2", "turn": "r-slot2:1", "cwd": "~" }),
+    );
+    app.state
+        .runners()
+        .event(
+            "box",
+            &turn_finished_event(
+                "box",
+                "r-slot1",
+                task_a,
+                "First design exploration",
+                app.clock_now(),
+                "First set finished.",
+            ),
+        )
+        .await
+        .unwrap();
+
+    let reqs: Vec<_> = app
+        .runners
+        .requests_to("/sessions")
+        .into_iter()
+        .filter(|r| r.verb == "POST" && r.path == "/sessions")
+        .collect();
+    assert_eq!(
+        reqs.len(),
+        2,
+        "expected queued task to auto-start: {reqs:?}"
+    );
+    let body_b = reqs[1].body.as_ref().expect("second POST /sessions body");
+    let tok_b = extract_runner_mcp_token(body_b);
+    let grant_b = app
+        .state
+        .execution_tokens()
+        .resolve(&tok_b, opensecond_core::execution::EndpointKind::Runner)
+        .expect("drained task must receive active runner lease");
+    assert_eq!(grant_b.grant.identity.actor_agent_id, agent_id);
+    assert_eq!(grant_b.task_id, Some(task_b));
+
+    let state_after: State = app
+        .call(Call::get(paths::STATE).token(&session))
+        .await
+        .read_as();
+    let issue_b_after = state_after
+        .issues
+        .iter()
+        .find(|i| i.id.get() == task_b.get())
+        .unwrap();
+    assert_eq!(
+        issue_b_after.status,
+        opensecond_api::tasks::TaskStatus::Working
+    );
+    assert_eq!(
+        issue_b_after.live.as_ref().map(|l| &l.state),
+        Some(&opensecond_api::task_live::LiveState::Running)
+    );
+
+    // Task A already completed its run and must not be falsely flagged after 3 more minutes.
+    app.advance_minutes(3);
+    assert_eq!(app.state.tasks().sweep_start_deadlines().await.unwrap(), 0);
+    assert!(
+        !db.events()
+            .exists(&format!("start_deadline_main:{}", task_a.get()))
+            .await
+            .unwrap()
+    );
+    let hist_a = app.state.tasks().history_of(task_a).await.unwrap();
+    assert!(
+        hist_a
+            .iter()
+            .all(|line| !line.text.starts_with("Start failure:")),
+        "unexpected Start failure on completed task A: {hist_a:?}"
+    );
+}
+
+#[tokio::test]
+async fn stopped_task_does_not_auto_restart_on_drain_and_task_send_wakes_it() {
+    let app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| Dependencies {
+        workers: None,
+        max_working: Some(1),
+        ..deps
+    })
+    .await;
+    let session = app.sign_in().await;
+    let (agent_id, dm_room) = setup_designer_agent(&app, &session).await;
+
+    app.runners.on(&[("box", "Workstation", "tok-box")]);
+    app.runners.answer(
+        "box",
+        "/sessions",
+        json!({ "id": "r-stop1", "turn": "r-stop1:1", "cwd": "~" }),
+    );
+    app.runners
+        .answer("box", "/sessions/r-stop1/stop", json!({ "running": false }));
+    app.state.runners().heard("box");
+
+    let created = call_room_mcp_as(
+        &app,
+        &agent_id,
+        dm_room,
+        "task_create",
+        json!({
+            "title": "Design draft",
+            "brief": "Draft the initial screen hierarchy and component spacing.",
+            "requested_by": "owner"
+        }),
+    )
+    .await;
+    assert_ne!(created.is_error, Some(true), "{}", text(&created));
+    let task_id = parse_created_task_id(text(&created));
+    assert_eq!(
+        app.runners
+            .requests_to("/sessions")
+            .into_iter()
+            .filter(|r| r.verb == "POST" && r.path == "/sessions")
+            .count(),
+        1
+    );
+
+    app.state.tasks().stop_worker(task_id).await.unwrap();
+    assert_eq!(
+        app.state.runner_dispatch().drain_queued().await.unwrap(),
+        0,
+        "manually stopped task must not auto-restart on drain"
+    );
+    assert_eq!(
+        app.runners
+            .requests_to("/sessions")
+            .into_iter()
+            .filter(|r| r.verb == "POST" && r.path == "/sessions")
+            .count(),
+        1
+    );
+
+    app.runners.answer(
+        "box",
+        "/sessions",
+        json!({ "id": "r-stop2", "turn": "r-stop2:1", "cwd": "~" }),
+    );
+    let sent = call_room_mcp_as(
+        &app,
+        &agent_id,
+        dm_room,
+        "task_send",
+        json!({
+            "id": task_id.get(),
+            "text": "Please update the light mode spacing."
+        }),
+    )
+    .await;
+    assert_ne!(sent.is_error, Some(true), "{}", text(&sent));
+
+    let reqs: Vec<_> = app
+        .runners
+        .requests_to("/sessions")
+        .into_iter()
+        .filter(|r| r.verb == "POST" && r.path == "/sessions")
+        .collect();
+    assert_eq!(
+        reqs.len(),
+        2,
+        "task_send must wake the stopped task: {reqs:?}"
+    );
+    let body = reqs[1].body.as_ref().expect("second POST /sessions body");
+    assert!(
+        body["prompt"]
+            .as_str()
+            .is_some_and(|p| p.contains("Please update the light mode spacing.")),
+        "follow-up missing from prompt: {body}"
+    );
+    let tok = extract_runner_mcp_token(body);
+    assert!(
+        app.state
+            .execution_tokens()
+            .resolve(&tok, opensecond_core::execution::EndpointKind::Runner)
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn runner_reconnect_does_not_restart_completed_or_stopped_pinned_tasks_but_wakes_queued_ones()
+{
+    let app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| Dependencies {
+        workers: None,
+        max_working: Some(2),
+        ..deps
+    })
+    .await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let (agent_id, dm_room) = setup_designer_agent(&app, &session).await;
+    let space_id = db.rooms().space_of(dm_room).await.unwrap().unwrap();
+
+    app.runners.on(&[("box", "Workstation", "tok-box")]);
+    // Agent DM rooms inherit the Space default target (matching production Space pinning).
+    app.state
+        .room_targets()
+        .set_space_target(
+            space_id,
+            Some(RoomTarget::Pinned(PinnedTarget {
+                machine: "box".into(),
+                cwd: "/work/design".to_owned(),
+                worktree: false,
+            })),
+        )
+        .await
+        .unwrap();
+    app.state.runners().heard("box");
+
+    app.runners.answer(
+        "box",
+        "/sessions",
+        json!({ "id": "r-pin1", "turn": "r-pin1:1", "cwd": "/work/design" }),
+    );
+    let created_a = call_room_mcp_as(
+        &app,
+        &agent_id,
+        dm_room,
+        "task_create",
+        json!({
+            "title": "Completed design task",
+            "brief": "Produce initial options and stop without closing task.",
+            "requested_by": "owner"
+        }),
+    )
+    .await;
+    assert_ne!(created_a.is_error, Some(true), "{}", text(&created_a));
+    let task_a = parse_created_task_id(text(&created_a));
+    assert_eq!(
+        app.runners
+            .requests_to("/sessions")
+            .into_iter()
+            .filter(|r| r.verb == "POST" && r.path == "/sessions")
+            .count(),
+        1
+    );
+
+    // Finish Task A without closing it to done (stays Status::Working with completed run).
+    app.state
+        .runners()
+        .event(
+            "box",
+            &turn_finished_event(
+                "box",
+                "r-pin1",
+                task_a,
+                "Completed design task",
+                app.clock_now(),
+                "Finished design options.",
+            ),
+        )
+        .await
+        .unwrap();
+
+    app.runners.answer(
+        "box",
+        "/sessions",
+        json!({ "id": "r-pin2", "turn": "r-pin2:1", "cwd": "/work/design" }),
+    );
+    app.runners
+        .answer("box", "/sessions/r-pin2/stop", json!({ "running": false }));
+    let created_b = call_room_mcp_as(
+        &app,
+        &agent_id,
+        dm_room,
+        "task_create",
+        json!({
+            "title": "Stopped design task",
+            "brief": "Start and then stop manually.",
+            "requested_by": "owner"
+        }),
+    )
+    .await;
+    assert_ne!(created_b.is_error, Some(true), "{}", text(&created_b));
+    let task_b = parse_created_task_id(text(&created_b));
+    assert_eq!(
+        app.runners
+            .requests_to("/sessions")
+            .into_iter()
+            .filter(|r| r.verb == "POST" && r.path == "/sessions")
+            .count(),
+        2
+    );
+
+    app.state.tasks().stop_worker(task_b).await.unwrap();
+
+    // Runner reconnect must NOT restart completed Task A or manually stopped Task B.
+    assert_eq!(
+        app.state
+            .runner_dispatch()
+            .wake_tasks_for_runner("box")
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        app.runners
+            .requests_to("/sessions")
+            .into_iter()
+            .filter(|r| r.verb == "POST" && r.path == "/sessions")
+            .count(),
+        2
+    );
+
+    // Take "box" offline (FakeRunner::address returns Some whenever listed), then create Task C.
+    app.runners.on(&[]);
+    let created_c = call_room_mcp_as(
+        &app,
+        &agent_id,
+        dm_room,
+        "task_create",
+        json!({
+            "title": "Queued offline design task",
+            "brief": "Wait until runner box reconnects, then start.",
+            "requested_by": "owner"
+        }),
+    )
+    .await;
+    assert_ne!(created_c.is_error, Some(true), "{}", text(&created_c));
+    let task_c = parse_created_task_id(text(&created_c));
+    assert_eq!(
+        app.runners
+            .requests_to("/sessions")
+            .into_iter()
+            .filter(|r| r.verb == "POST" && r.path == "/sessions")
+            .count(),
+        2
+    );
+
+    // Bring "box" back online and wake: only Task C must start.
+    app.runners.on(&[("box", "Workstation", "tok-box")]);
+    app.runners.answer(
+        "box",
+        "/sessions",
+        json!({ "id": "r-pin3", "turn": "r-pin3:1", "cwd": "/work/design" }),
+    );
+    app.state.runners().heard("box");
+    assert_eq!(
+        app.state
+            .runner_dispatch()
+            .wake_tasks_for_runner("box")
+            .await
+            .unwrap(),
+        1
+    );
+    let reqs: Vec<_> = app
+        .runners
+        .requests_to("/sessions")
+        .into_iter()
+        .filter(|r| r.verb == "POST" && r.path == "/sessions")
+        .collect();
+    assert_eq!(reqs.len(), 3, "expected only Task C to launch: {reqs:?}");
+    let body_c = reqs[2].body.as_ref().expect("third POST /sessions body");
+    assert_eq!(
+        body_c["meta"][opensecond_api::wire::session_meta::TASK].as_i64(),
+        Some(task_c.get())
+    );
+}

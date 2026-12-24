@@ -135,12 +135,25 @@ impl TaskService {
         text: &str,
     ) -> Result<bool, TaskError> {
         let task = self.task(id).await?;
-        let running = task.worker.is_some();
+        let has_open_run = self
+            .runs
+            .latest(&[id])
+            .await?
+            .get(&id)
+            .is_some_and(|(open, _)| open.is_some());
+        let running = task.worker.is_some() || has_open_run;
         self.note(id, Who::Assistant, &format!("From {from}: {text}"), false)
             .await?;
         self.tasks
             .queue_next(id, &format!("(From {from}) {text}"), !running, self.now())
             .await?;
+        if running {
+            if let Err(error) = self.workers.resume(id).await {
+                tracing::debug!(%error, task = id.get(), "worker resume deferred");
+            }
+        } else {
+            let _ = self.workers.kickoff(id).await;
+        }
         Ok(running)
     }
 

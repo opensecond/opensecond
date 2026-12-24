@@ -82,6 +82,8 @@ struct Inner {
     compute: OnceLock<ComputeService>,
     tasks: OnceLock<TaskService>,
     starting: Mutex<HashSet<TaskId>>,
+    queued: Mutex<HashSet<TaskId>>,
+    draining: tokio::sync::Mutex<()>,
     last_failures: Mutex<HashMap<TaskId, TaskFailureCause>>,
     last_dispatched: Mutex<HashMap<TaskId, jiff::Timestamp>>,
 }
@@ -108,6 +110,8 @@ impl RunnerTaskDispatcher {
                 compute: OnceLock::new(),
                 tasks: OnceLock::new(),
                 starting: Mutex::default(),
+                queued: Mutex::default(),
+                draining: tokio::sync::Mutex::new(()),
                 last_failures: Mutex::default(),
                 last_dispatched: Mutex::default(),
             }),
@@ -130,6 +134,25 @@ impl RunnerTaskDispatcher {
             .starting
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_queued(&self) -> std::sync::MutexGuard<'_, HashSet<TaskId>> {
+        self.inner
+            .queued
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn mark_queued(&self, task: TaskId) {
+        self.lock_queued().insert(task);
+    }
+
+    fn clear_queued(&self, task: TaskId) {
+        self.lock_queued().remove(&task);
+    }
+
+    fn is_queued(&self, task: TaskId) -> bool {
+        self.lock_queued().contains(&task)
     }
 
     fn lock_failures(&self) -> std::sync::MutexGuard<'_, HashMap<TaskId, TaskFailureCause>> {
@@ -156,6 +179,10 @@ impl RunnerTaskDispatcher {
 
     fn record_dispatch(&self, task: TaskId) {
         self.lock_dispatched().insert(task, self.inner.clock.now());
+    }
+
+    fn clear_dispatch(&self, task: TaskId) {
+        self.lock_dispatched().remove(&task);
     }
 
     /// Timestamp of the most recent explicit dispatch/kickoff attempt for `task`, if any.
@@ -473,21 +500,34 @@ impl RunnerTaskDispatcher {
         Ok(())
     }
 
-    async fn check_capacity(&self) -> Result<(), String> {
-        let Some(max) = self.inner.max_working else {
-            return Ok(());
-        };
+    async fn active_slot_count(&self) -> Result<usize, DbError> {
         let starting = self.lock_starting().len();
         let active_sessions = self
             .inner
             .runs
             .open_all()
-            .await
-            .map_err(|e| e.to_string())?
+            .await?
             .into_iter()
             .filter(|r| r.kind == RunKind::Thread)
             .count();
-        let active = starting + active_sessions;
+        Ok(starting + active_sessions)
+    }
+
+    /// Whether all configured runner concurrency slots are currently occupied.
+    pub async fn slots_busy(&self) -> bool {
+        let Some(max) = self.inner.max_working else {
+            return false;
+        };
+        self.active_slot_count()
+            .await
+            .is_ok_and(|active| active >= max)
+    }
+
+    async fn check_capacity(&self) -> Result<(), String> {
+        let Some(max) = self.inner.max_working else {
+            return Ok(());
+        };
+        let active = self.active_slot_count().await.map_err(|e| e.to_string())?;
         if active >= max {
             return Err(format!(
                 "Queued behind {active}/{max} active runner slots. It will start automatically when a slot opens."
@@ -530,15 +570,18 @@ impl RunnerTaskDispatcher {
         {
             return Ok(());
         }
-        self.record_dispatch(id);
-        if respect_cap {
-            self.check_capacity().await?;
+        if respect_cap && let Err(err) = self.check_capacity().await {
+            self.mark_queued(id);
+            return Err(err);
         }
+        self.record_dispatch(id);
+        self.clear_failure(id);
         let placement = self.resolve_placement(&task).await?;
         let machine = match placement.decision.clone() {
             PlacementDecision::Assign { machine, .. } => machine,
             PlacementDecision::Fail(cause) => {
                 let msg = cause.message();
+                self.clear_queued(id);
                 self.record_failure(id, cause);
                 if let Some(tasks) = self.inner.tasks.get() {
                     tasks.emit_task_live_snapshot(id).await;
@@ -615,7 +658,9 @@ impl RunnerTaskDispatcher {
 
         match opened {
             Ok(opened) => {
+                self.clear_queued(id);
                 self.clear_failure(id);
+                self.clear_dispatch(id);
                 if let Some(tasks) = self.inner.tasks.get() {
                     let asked = opensecond_core::runner::asked(
                         task.body.as_deref().unwrap_or(task.title.as_str()),
@@ -642,6 +687,7 @@ impl RunnerTaskDispatcher {
                 let cause = TaskFailureCause::DispatchError {
                     detail: err.to_string(),
                 };
+                self.clear_queued(id);
                 self.record_failure(id, cause);
                 if let Some(tasks) = self.inner.tasks.get() {
                     tasks.emit_task_live_snapshot(id).await;
@@ -651,11 +697,102 @@ impl RunnerTaskDispatcher {
         }
     }
 
-    /// Re-evaluates open scheduled tasks targeting `machine` once that runner reconnects.
+    /// Drains queued open assistant tasks into any free runner slots, respecting `max_working`.
     ///
     /// # Errors
     ///
-    /// [`DbError`] when querying open tasks fails.
+    /// [`DbError`] when querying open tasks or run history fails.
+    pub async fn drain_queued(&self) -> Result<usize, DbError> {
+        let _draining = self.inner.draining.lock().await;
+        let active = self.active_slot_count().await?;
+        let mut free = self
+            .inner
+            .max_working
+            .map_or(usize::MAX, |max| max.saturating_sub(active));
+        if free == 0 {
+            return Ok(0);
+        }
+        let mut candidates: Vec<Task> = self
+            .inner
+            .tasks_store
+            .open()
+            .await?
+            .into_iter()
+            .filter(|t| {
+                t.owner == Owner::Assistant
+                    && matches!(t.status, Status::Todo | Status::Working)
+                    && !t.tracked
+                    && !t.finding
+                    && t.runner.is_none()
+                    && t.body.as_deref().is_some_and(|b| !b.trim().is_empty())
+                    && !self.parked(t)
+                    && !self.is_starting(t.id)
+                    && self.failure_of(t.id).is_none()
+            })
+            .collect();
+        if candidates.is_empty() {
+            return Ok(0);
+        }
+        let has_next_msg = |t: &Task| t.next.as_deref().is_some_and(|n| !n.trim().is_empty());
+        candidates.sort_by_key(|t| {
+            (
+                !has_next_msg(t),
+                !t.today,
+                t.priority,
+                t.due,
+                t.created,
+                t.id,
+            )
+        });
+        let ids: Vec<TaskId> = candidates.iter().map(|t| t.id).collect();
+        let latest_runs = self.inner.runs.latest(&ids).await?;
+        let mut started = 0;
+        for task in candidates {
+            if free == 0 {
+                break;
+            }
+            let has_next = has_next_msg(&task);
+            let explicitly_queued = self.is_queued(task.id);
+            let has_prior_run = latest_runs
+                .get(&task.id)
+                .is_some_and(|(open, last)| open.is_some() || last.is_some());
+            let eligible = match task.status {
+                Status::Todo => !has_prior_run || has_next || explicitly_queued,
+                Status::Working => has_next || explicitly_queued,
+                _ => false,
+            };
+            if !eligible {
+                continue;
+            }
+            if self.active_session(task.id).await?.is_some()
+                || self.inner.runners.is_starting_for(task.id)
+                || (!has_next && !explicitly_queued && self.inner.runners.works_on(task.id).await?)
+            {
+                continue;
+            }
+            match self.dispatch(task.id, true).await {
+                Ok(()) => {
+                    started += 1;
+                    free = free.saturating_sub(1);
+                }
+                Err(err) => {
+                    tracing::debug!(%err, task = task.id.get(), "queued runner drain skipped task");
+                    if self.slots_busy().await {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(started)
+    }
+
+    /// Re-evaluates open scheduled tasks targeting `machine` once that runner reconnects, and
+    /// drains unpinned queued tasks into any available slots without restarting completed or
+    /// manually stopped tasks.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when querying open tasks or run history fails.
     pub async fn wake_tasks_for_runner(&self, machine: &str) -> Result<usize, DbError> {
         let open: Vec<Task> = self
             .inner
@@ -663,35 +800,49 @@ impl RunnerTaskDispatcher {
             .open()
             .await?
             .into_iter()
-            .filter(|t| t.owner == Owner::Assistant)
+            .filter(|t| {
+                t.owner == Owner::Assistant
+                    && !t.tracked
+                    && !t.finding
+                    && matches!(t.status, Status::Todo | Status::Working)
+                    && t.body.as_deref().is_some_and(|b| !b.trim().is_empty())
+                    && !self.parked(t)
+            })
             .collect();
-        let mut woken = 0;
+        if open.is_empty() {
+            return self.drain_queued().await;
+        }
+        let ids: Vec<TaskId> = open.iter().map(|t| t.id).collect();
+        let latest_runs = self.inner.runs.latest(&ids).await?;
         for task in open {
-            if task.tracked
-                || task.finding
-                || !matches!(task.status, Status::Todo | Status::Working)
-                || task.body.as_deref().is_none_or(|b| b.trim().is_empty())
-                || self.parked(&task)
-            {
-                continue;
-            }
             if self.active_session(task.id).await?.is_some() {
                 continue;
             }
+            let retryable_failure = self.failure_of(task.id).is_some_and(|failure| {
+                matches!(&failure, TaskFailureCause::HostOffline { machine: m } if m == machine)
+                    || matches!(
+                        failure,
+                        TaskFailureCause::NoCompatibleRunner { .. }
+                            | TaskFailureCause::DispatchError { .. }
+                            | TaskFailureCause::StartDeadlineExceeded { .. }
+                    )
+            });
+            let has_next = task.next.as_deref().is_some_and(|n| !n.trim().is_empty());
+            let has_prior_run = latest_runs
+                .get(&task.id)
+                .is_some_and(|(open, last)| open.is_some() || last.is_some());
             let room = self.task_room(&task).await?;
             let resolved = self.inner.room_targets.resolve_for(room).await?;
-            let targets_machine = match resolved {
-                ResolvedTarget::Hut { ref pinned, .. } => pinned.machine == machine,
-                ResolvedTarget::Server => false,
-            };
-            if targets_machine {
+            let matches_machine = matches!(resolved, ResolvedTarget::Server)
+                || matches!(resolved, ResolvedTarget::Hut { ref pinned, .. } if pinned.machine == machine);
+            if matches_machine && retryable_failure {
                 self.clear_failure(task.id);
-                if matches!(self.kickoff_inner(task.id).await, KickoffOutcome::Started) {
-                    woken += 1;
+                if !has_prior_run || has_next {
+                    self.mark_queued(task.id);
                 }
             }
         }
-        Ok(woken)
+        self.drain_queued().await
     }
 
     async fn kickoff_inner(&self, id: TaskId) -> KickoffOutcome {
@@ -781,22 +932,16 @@ impl RunnerTaskDispatcher {
                 message: cause.message(),
             });
         }
-        if let Some(max) = self.inner.max_working {
-            let starting = self.lock_starting().len();
-            let active_sessions = self.inner.runs.open_all().await.map_or(0, |rows| {
-                rows.into_iter()
-                    .filter(|r| r.kind == RunKind::Thread)
-                    .count()
+        if let Some(max) = self.inner.max_working
+            && let Ok(active) = self.active_slot_count().await
+            && active >= max
+        {
+            return Some(TaskIdle {
+                code: IdleCode::SlotsBusy,
+                message: format!(
+                    "Queued behind {active}/{max} active runner slots. It will start automatically when a slot opens."
+                ),
             });
-            let active = starting + active_sessions;
-            if active >= max {
-                return Some(TaskIdle {
-                    code: IdleCode::SlotsBusy,
-                    message: format!(
-                        "Queued behind {active}/{max} active runner slots. It will start automatically when a slot opens."
-                    ),
-                });
-            }
         }
         Some(TaskIdle {
             code: IdleCode::ReadyToStart,
@@ -895,6 +1040,8 @@ impl TaskWorkers for RunnerTaskDispatcher {
     fn stop(&self, task: TaskId) -> BoxFuture<'_, Result<(), String>> {
         let this = self.clone();
         Box::pin(async move {
+            this.clear_queued(task);
+            this.clear_dispatch(task);
             if let Some((machine, sid)) =
                 this.active_session(task).await.map_err(|e| e.to_string())?
             {
@@ -904,6 +1051,14 @@ impl TaskWorkers for RunnerTaskDispatcher {
                         .halt(&session_id, true)
                         .await
                         .map_err(|e| e.to_string())?;
+                }
+                if let Ok(Some(mut thread)) = this.inner.db.threads().get(&machine, &sid).await {
+                    thread.status = opensecond_core::thread::ThreadStatus::Interrupted;
+                    thread.doing = None;
+                    thread.updated_at = this.inner.clock.now();
+                    if let Err(err) = this.inner.db.threads().record(&thread).await {
+                        tracing::warn!(%err, task = task.get(), session = %sid, "failed recording interrupted runner thread status");
+                    }
                 }
                 if let Some(tasks) = this.inner.tasks.get()
                     && let Err(err) = tasks
@@ -956,6 +1111,16 @@ impl TaskWorkers for RunnerTaskDispatcher {
 
     fn dispatched_at(&self, task: TaskId) -> Option<jiff::Timestamp> {
         Self::dispatched_at(self, task)
+    }
+
+    fn slots_busy(&self) -> BoxFuture<'_, bool> {
+        let this = self.clone();
+        Box::pin(async move { Self::slots_busy(&this).await })
+    }
+
+    fn drain_queued(&self) -> BoxFuture<'_, Result<usize, String>> {
+        let this = self.clone();
+        Box::pin(async move { Self::drain_queued(&this).await.map_err(|e| e.to_string()) })
     }
 }
 
@@ -1185,5 +1350,25 @@ impl TaskWorkers for LateRunnerDispatch {
         self.0
             .get()
             .and_then(|d| TaskWorkers::dispatched_at(d, task))
+    }
+
+    fn slots_busy(&self) -> BoxFuture<'_, bool> {
+        let inner = self.0.clone();
+        Box::pin(async move {
+            match inner.get() {
+                Some(d) => TaskWorkers::slots_busy(d).await,
+                None => false,
+            }
+        })
+    }
+
+    fn drain_queued(&self) -> BoxFuture<'_, Result<usize, String>> {
+        let inner = self.0.clone();
+        Box::pin(async move {
+            match inner.get() {
+                Some(d) => TaskWorkers::drain_queued(d).await,
+                None => Ok(0),
+            }
+        })
     }
 }
