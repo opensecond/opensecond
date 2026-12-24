@@ -222,6 +222,62 @@ impl SignedIn {
     }
 }
 
+/// Fail-closed check rejecting any MCP/runner/agent execution token in BOTH `Enforce` and
+/// `Report` auth modes (`403 Forbidden`).
+#[expect(
+    clippy::result_large_err,
+    reason = "matches axum route rejection ergonomics without extra boxing on the hot path"
+)]
+pub(crate) fn reject_execution_token(
+    headers: &HeaderMap,
+    uri: &axum::http::Uri,
+    state: &AppState,
+) -> Result<(), Response> {
+    let token = bearer_of(headers).or_else(|| {
+        uri.query()?
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .find(|(key, _)| *key == "token")
+            .map(|(_, token)| token)
+            .filter(|token| !token.is_empty())
+    });
+    if let Some(token) = token
+        && state.execution_tokens().resolve_any(token).is_some()
+    {
+        return Err((
+            axum::http::StatusCode::FORBIDDEN,
+            axum::Json(opensecond_api::error::ErrorBody::with_code(
+                "Execution tokens cannot access sync or live stream endpoints.",
+                "execution_token_forbidden",
+            )),
+        )
+            .into_response());
+    }
+    Ok(())
+}
+
+/// Paired device session extractor that fails closed against MCP execution tokens (`403`) and
+/// requires a real signed-in device session (`401`) in BOTH `Enforce` and `Report` auth modes.
+#[derive(Clone, Copy, Debug)]
+#[expect(
+    dead_code,
+    reason = "device id retained on extractor for per-device scoping"
+)]
+pub(crate) struct DeviceSessionOnly(pub(crate) DeviceId);
+
+impl FromRequestParts<AppState> for DeviceSessionOnly {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        reject_execution_token(&parts.headers, &parts.uri, state)?;
+        session(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?
+            .map(Self)
+            .ok_or_else(|| ApiError::SignInRequired.into_response())
+    }
+}
+
 /// Whether the request carries the server's program key as its bearer: a program on the
 /// server's machine, never a device's session. Always `false` when the server has no key.
 pub(crate) fn carries_program_key(headers: &HeaderMap, state: &AppState) -> bool {

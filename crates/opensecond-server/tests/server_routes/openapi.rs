@@ -70,6 +70,13 @@ const COVERED: &[Covered] = &[
         test: crate::scopes::patch_room_updates_channel_enforces_guards_space_isolation_and_sse,
     },
     Covered {
+        method: "PATCH",
+        path: paths::ROOM,
+        status: 409,
+        name: "patch_room_group_brief_version_returns_409_conflict",
+        test: crate::scopes::patch_room_group_brief_version_returns_409_conflict,
+    },
+    Covered {
         method: "DELETE",
         path: paths::ROOM,
         status: 200,

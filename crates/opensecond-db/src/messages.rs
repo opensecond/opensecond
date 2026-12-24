@@ -272,6 +272,97 @@ impl MessageStore {
             .await
     }
 
+    /// Stores `new` idempotently under an optional `client_id` inside one `BEGIN IMMEDIATE`
+    /// transaction. Returns `(message, created)`. When `(room_id, client_id)` already exists,
+    /// returns the existing row with `created = false` and appends no duplicate `sync_changes`
+    /// row.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::MissingAssistantAttribution`] when `new.author` is [`Author::Assistant`];
+    /// [`DbError::Query`] on database or foreign-key errors.
+    pub async fn append_with_files_quotes_and_client_id(
+        &self,
+        new: NewMessage,
+        files: &[FileId],
+        quotes: &[ReplyQuote],
+        client_id: Option<&str>,
+        now: Timestamp,
+    ) -> Result<(Message, bool), DbError> {
+        let fallback;
+        let effective_quotes = if quotes.is_empty() {
+            if let Some(target) = new.reply_to {
+                fallback = [ReplyQuote {
+                    target,
+                    excerpt: None,
+                    comment: None,
+                }];
+                &fallback[..]
+            } else {
+                &[]
+            }
+        } else {
+            quotes
+        };
+        let txn = begin_write(&self.conn).await?;
+        let (row, created) = insert_with_attribution_and_client_id(
+            &txn,
+            new,
+            files,
+            effective_quotes,
+            MessageAttribution::default(),
+            client_id,
+            now,
+        )
+        .await?;
+        txn.commit().await?;
+        Ok((from_row(row)?, created))
+    }
+
+    /// Finds a previously stored message in `room` by its client-supplied `client_id`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
+    pub async fn find_by_client_id(
+        &self,
+        room: RoomId,
+        client_id: &str,
+    ) -> Result<Option<Message>, DbError> {
+        let trimmed = client_id.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        message::Entity::find()
+            .filter(message::Column::RoomId.eq(room.get()))
+            .filter(message::Column::ClientId.eq(trimmed))
+            .one(&self.read_conn)
+            .await?
+            .map(from_row)
+            .transpose()
+    }
+
+    /// Returns up to `per_room_limit` newest non-trace messages per room (oldest first within
+    /// each room), read from the read-only pool.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
+    pub async fn latest_per_rooms(
+        &self,
+        rooms: &[RoomId],
+        per_room_limit: u64,
+    ) -> Result<BTreeMap<RoomId, Vec<Message>>, DbError> {
+        let mut out = BTreeMap::new();
+        for &room in rooms {
+            let page = self.latest_page(room, per_room_limit).await?;
+            if !page.messages.is_empty() {
+                out.insert(room, page.messages);
+            }
+        }
+        Ok(out)
+    }
+
     async fn append_inner(
         &self,
         new: NewMessage,
@@ -1027,6 +1118,41 @@ async fn insert_with_attribution(
     attribution: MessageAttribution<'_>,
     now: Timestamp,
 ) -> Result<message::Model, DbError> {
+    insert_with_attribution_and_client_id(
+        conn,
+        new,
+        files,
+        effective_quotes,
+        attribution,
+        None,
+        now,
+    )
+    .await
+    .map(|(row, _)| row)
+}
+
+async fn insert_with_attribution_and_client_id(
+    conn: &impl ConnectionTrait,
+    new: NewMessage,
+    files: &[FileId],
+    effective_quotes: &[ReplyQuote],
+    attribution: MessageAttribution<'_>,
+    client_id: Option<&str>,
+    now: Timestamp,
+) -> Result<(message::Model, bool), DbError> {
+    let normalized_client_id = client_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    if let Some(ref cid) = normalized_client_id
+        && let Some(existing) = message::Entity::find()
+            .filter(message::Column::RoomId.eq(new.room.get()))
+            .filter(message::Column::ClientId.eq(cid.as_str()))
+            .one(conn)
+            .await?
+    {
+        return Ok((existing, false));
+    }
     let (author_agent_id, author_is_guest, hop, run_id) = match new.author {
         Author::Assistant => {
             let id = attribution
@@ -1053,6 +1179,7 @@ async fn insert_with_attribution(
         author_is_guest: Set(author_is_guest),
         hop: Set(hop),
         run_id: Set(run_id),
+        client_id: Set(normalized_client_id),
         ..Default::default()
     }
     .insert(conn)
@@ -1092,7 +1219,20 @@ async fn insert_with_attribution(
             .await?;
         }
     }
-    Ok(row)
+    let space_id = crate::sync_changes::room_space_in_tx(conn, new.room).await?;
+    crate::sync_changes::SyncChangeStore::record_in_tx(
+        conn,
+        &crate::sync_changes::NewSyncChange::new(
+            opensecond_core::sync::SyncEntityKind::Message,
+            row.id.to_string(),
+            Some(new.room),
+            space_id,
+            opensecond_core::sync::SyncOp::Upsert,
+            now,
+        ),
+    )
+    .await?;
+    Ok((row, true))
 }
 
 pub(crate) fn from_row(row: message::Model) -> Result<Message, DbError> {
@@ -1107,6 +1247,8 @@ pub(crate) fn from_row(row: message::Model) -> Result<Message, DbError> {
             .author_agent_id
             .as_deref()
             .and_then(|raw| opensecond_core::agents::AgentId::parse(raw).ok()),
+        author_is_guest: row.author_is_guest,
+        client_id: row.client_id,
         hop: u32::try_from(row.hop).unwrap_or(0),
         run_id: row.run_id,
     })

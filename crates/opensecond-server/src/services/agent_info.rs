@@ -283,6 +283,10 @@ impl AgentInfoService {
             if !agent.enabled {
                 self.app.execution_gate().on_agent_disabled(&agent.id).await;
             }
+            self.app
+                .sync()
+                .publish_agent(agent.id.as_str(), false)
+                .await;
         }
 
         if let Some(notifications) = notifications_patch

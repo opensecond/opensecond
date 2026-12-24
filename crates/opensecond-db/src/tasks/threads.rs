@@ -6,9 +6,10 @@
 use jiff::Timestamp;
 use opensecond_core::message::Author;
 use opensecond_core::room::Room;
+use opensecond_core::sync::{SyncEntityKind, SyncOp};
 use opensecond_core::task::{Owner, ProjectId, Status, Task, TaskId, TaskRefusal, Who};
 use opensecond_core::tree::TreeRefusal;
-use opensecond_core::{MessageId, RoomId};
+use opensecond_core::{MessageId, RoomId, SpaceId};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -122,6 +123,18 @@ impl TaskStore {
         .insert(&txn)
         .await?;
         let anchor = MessageId::new(anchor_row.id);
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                SyncEntityKind::Message,
+                anchor.get().to_string(),
+                Some(new.room),
+                Some(SpaceId::new(target_room.space_id)),
+                SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
 
         let parent_task = target_room.task.map(TaskId::new);
         let parent_task_thread = parent_task.map(|_| new.room);

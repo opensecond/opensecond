@@ -141,6 +141,48 @@ pub struct RoomUpdateResponse {
     pub archived: bool,
 }
 
+/// Request body accepted by `PATCH /api/rooms/{id}`, extending [`RoomUpdateRequest`] with
+/// optional optimistic concurrency checking on `group_brief_version`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct RoomPatchBody {
+    /// Core room update fields flattened onto the JSON object.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub update: RoomUpdateRequest,
+    /// Optional optimistic concurrency token checked before updating `group_brief`.
+    #[serde(
+        default,
+        alias = "group_brief_version",
+        alias = "expectedGroupBriefVersion",
+        alias = "expected_group_brief_version",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub group_brief_version: Option<u32>,
+}
+
+/// `409 Conflict` payload returned when a `group_brief` write fails optimistic concurrency.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GroupBriefConflictBody {
+    /// Human-readable conflict description.
+    pub error: String,
+    /// Machine-readable error code (`"group_brief_conflict"`).
+    pub code: String,
+    /// Authoritative current server group brief, if set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_brief: Option<String>,
+    /// Authoritative current server group brief version counter.
+    pub group_brief_version: u32,
+    /// Author of the authoritative current server group brief change, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_brief_updated_by: Option<String>,
+}
+
 /// One room's line in the switcher: what waits there and the last thing said.
 ///
 /// The server sends Main first, then the rooms by their last activity, then the quiet ones by

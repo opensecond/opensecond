@@ -331,6 +331,12 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
         mcp::execution_tokens::LEASE_SWEEP_EVERY,
         state.stopping().clone(),
     ));
+    let pruning_sync = tokio::spawn(
+        state
+            .sync()
+            .clone()
+            .keep_pruning(services::sync::SYNC_PRUNE_EVERY, state.stopping().clone()),
+    );
     let sweeping_start_deadlines =
         tokio::spawn(state.tasks().clone().keep_sweeping_start_deadlines(
             services::tasks::START_DEADLINE_SWEEP_EVERY,
@@ -476,6 +482,7 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     expiring.abort();
     sweeping_delegations.abort();
     sweeping_leases.abort();
+    pruning_sync.abort();
     sweeping_start_deadlines.abort();
     if let Some(task) = collecting {
         task.abort();

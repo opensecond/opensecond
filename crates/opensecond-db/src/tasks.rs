@@ -67,7 +67,8 @@ impl From<crate::rooms::RoomStoreError> for TaskStoreError {
             | crate::rooms::RoomStoreError::AgentRoomProtected
             | crate::rooms::RoomStoreError::FamilyRoomProtected
             | crate::rooms::RoomStoreError::TaskThreadNotChannel
-            | crate::rooms::RoomStoreError::InvalidSpace(_)) => {
+            | crate::rooms::RoomStoreError::InvalidSpace(_)
+            | crate::rooms::RoomStoreError::BriefVersionConflict { .. }) => {
                 Self::Db(DbError::Query(DbErr::Custom(other.to_string())))
             }
         }
@@ -1236,12 +1237,32 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn done_on(&self, id: TaskId, at: Timestamp) -> Result<bool, DbError> {
+        let txn = begin_write(&self.conn).await?;
         let done = thread_work::Entity::update_many()
             .col_expr(thread_work::Column::DoneAt, Expr::value(millis(at)))
             .filter(thread_work::Column::TaskId.eq(id.get()))
             .filter(thread_work::Column::Status.eq(Status::Done.as_str()))
-            .exec(&self.conn)
+            .exec(&txn)
             .await?;
+        if done.rows_affected > 0
+            && let Some(room_id) = opt_thread_room_of(&txn, id).await?
+        {
+            let rid = RoomId::new(room_id);
+            let space_id = crate::sync_changes::room_space_in_tx(&txn, rid).await?;
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Thread,
+                    room_id.to_string(),
+                    Some(rid),
+                    space_id,
+                    opensecond_core::sync::SyncOp::Upsert,
+                    at,
+                ),
+            )
+            .await?;
+        }
+        txn.commit().await?;
         Ok(done.rows_affected > 0)
     }
 
@@ -1279,6 +1300,22 @@ impl TaskStore {
     ) -> Result<Task, TaskStoreError> {
         let txn = begin_write(&self.conn).await?;
         let task = update(&txn, id, change, by, said, now, 0).await?;
+        if let Some(room_id) = opt_thread_room_of(&txn, id).await? {
+            let rid = RoomId::new(room_id);
+            let space_id = crate::sync_changes::room_space_in_tx(&txn, rid).await?;
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Thread,
+                    room_id.to_string(),
+                    Some(rid),
+                    space_id,
+                    opensecond_core::sync::SyncOp::Upsert,
+                    now,
+                ),
+            )
+            .await?;
+        }
         txn.commit().await?;
         Ok(task)
     }
@@ -1325,6 +1362,20 @@ impl TaskStore {
             .await?;
         plan::reconcile_for_status(&txn, id, Status::Waiting, now).await?;
         let task = find(&txn, id).await?.ok_or(TaskRefusal::NoTask(id))?;
+        let rid = RoomId::new(row.room_id);
+        let space_id = crate::sync_changes::room_space_in_tx(&txn, rid).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Thread,
+                row.room_id.to_string(),
+                Some(rid),
+                space_id,
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
         txn.commit().await?;
         Ok((task, AskId::new(ask)))
     }
@@ -1352,6 +1403,20 @@ impl TaskStore {
         };
         let ask = row.last_ask.map(AskId::new);
         note_answering(&txn, id, who, text, ask, (LineKind::Message, None), now).await?;
+        let rid = RoomId::new(row.room_id);
+        let space_id = crate::sync_changes::room_space_in_tx(&txn, rid).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Thread,
+                row.room_id.to_string(),
+                Some(rid),
+                space_id,
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
         txn.commit().await?;
         Ok(true)
     }
@@ -1577,17 +1642,34 @@ impl TaskStore {
         unit: Option<String>,
         session: Option<String>,
     ) -> Result<(), TaskStoreError> {
+        let txn = begin_write(&self.conn).await?;
         let row = thread_work::Entity::find()
             .filter(thread_work::Column::TaskId.eq(id.get()))
-            .one(&self.conn)
+            .one(&txn)
             .await?
             .ok_or(TaskRefusal::NoTask(id))?;
+        let room_id = row.room_id;
         let mut active = row.into_active_model();
         active.unit = Set(unit);
         if session.is_some() {
             active.session = Set(session);
         }
-        active.update(&self.conn).await?;
+        active.update(&txn).await?;
+        let rid = RoomId::new(room_id);
+        let space_id = crate::sync_changes::room_space_in_tx(&txn, rid).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Thread,
+                room_id.to_string(),
+                Some(rid),
+                space_id,
+                opensecond_core::sync::SyncOp::Upsert,
+                Timestamp::now(),
+            ),
+        )
+        .await?;
+        txn.commit().await?;
         Ok(())
     }
 

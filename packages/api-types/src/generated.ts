@@ -5315,6 +5315,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Returns a bootstrap snapshot (`since=0` or omitted), incremental delta page, or full-reset
+         *     envelope (`reset: true`) when `since` fell behind retention or moved ahead of server head.
+         * @description Rejects MCP runner/agent execution tokens fail-closed (`403`) and unauthenticated calls (`401`)
+         *     in both auth modes.
+         */
+        get: operations["sync"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/t3/activity": {
         parameters: {
             query?: never;
@@ -5636,6 +5658,26 @@ export interface paths {
         put?: never;
         /** Sends a message or steering instruction to a unified Thread, auto-routing on the server side. */
         post: operations["send_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{id}/reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends a reply to a unified Thread (`POST /api/threads/{id}/reply`), sharing identical
+         *     idempotent `clientId` deduplication and server-side routing with `/api/threads/{id}/messages`.
+         */
+        post: operations["reply"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7283,6 +7325,19 @@ export interface components {
             reportsTo?: string | null;
             visibilityMode?: components["schemas"]["AgentVisibilityMode"] | null;
         };
+        /** @description Typed `event: agent_updated` SSE `v=5` payload. */
+        AgentUpdatedEvent: {
+            agent?: components["schemas"]["AgentRow"] | null;
+            /** @description Affected agent id. */
+            agentId: string;
+            /** @description `true` when the agent was deleted. */
+            deleted?: boolean;
+            /**
+             * Format: int64
+             * @description Monotonic `sync_changes.seq`.
+             */
+            seq: number;
+        };
         /**
          * @description Calm UI placement mode for an agent.
          * @enum {string}
@@ -7492,6 +7547,19 @@ export interface components {
          * @example withdrawn
          */
         ApprovalState: string;
+        /** @description Typed `event: approval_updated` SSE `v=5` payload. */
+        ApprovalUpdatedEvent: {
+            approval?: components["schemas"]["Approval"] | null;
+            /** @description Affected approval id. */
+            approvalId: components["schemas"]["ApprovalId"];
+            /** @description `true` when the approval was deleted. */
+            deleted?: boolean;
+            /**
+             * Format: int64
+             * @description Monotonic `sync_changes.seq`.
+             */
+            seq: number;
+        };
         /** @description Request body of `POST /api/plugins/external/{id}/approve`. */
         ApproveExternalPluginRequest: {
             /** @description Optional subset of declared capabilities to approve (defaults to all declared capabilities). */
@@ -12822,6 +12890,22 @@ export interface components {
             /** @description The user it runs as. */
             user?: string | null;
         };
+        /** @description `409 Conflict` payload returned when a `group_brief` write fails optimistic concurrency. */
+        GroupBriefConflictBody: {
+            /** @description Machine-readable error code (`"group_brief_conflict"`). */
+            code: string;
+            /** @description Human-readable conflict description. */
+            error: string;
+            /** @description Authoritative current server group brief, if set. */
+            groupBrief?: string | null;
+            /** @description Author of the authoritative current server group brief change, if known. */
+            groupBriefUpdatedBy?: string | null;
+            /**
+             * Format: int32
+             * @description Authoritative current server group brief version counter.
+             */
+            groupBriefVersion: number;
+        };
         /** @description Structured payload for a centered in-chat group system event pill. */
         GroupEventBlock: {
             agentId?: components["schemas"]["ConfiguredAgentId"] | null;
@@ -12931,6 +13015,22 @@ export interface components {
             starred: boolean;
             /** @description `public` (`#`) or `private` (`🔒`). */
             visibility: string;
+        };
+        /** @description Typed `event: group_info_updated` SSE `v=5` payload. */
+        GroupInfoUpdatedEvent: {
+            groupInfo?: components["schemas"]["GroupInfoResponse"] | null;
+            member?: components["schemas"]["GroupMemberView"] | null;
+            /** @description Optional complete updated member roster. */
+            members?: components["schemas"]["GroupMemberView"][] | null;
+            /** @description Set when a member was removed from the group. */
+            removedAgentId?: string | null;
+            /** @description Affected group room id. */
+            roomId: components["schemas"]["RoomId"];
+            /**
+             * Format: int64
+             * @description Monotonic `sync_changes.seq`.
+             */
+            seq: number;
         };
         /** @description Response returned after adding, updating, or removing group members. */
         GroupMemberMutationResponse: {
@@ -19835,6 +19935,17 @@ export interface components {
             sound?: components["schemas"]["NotificationSound"];
         };
         /**
+         * @description Request body accepted by `PATCH /api/rooms/{id}`, extending [`RoomUpdateRequest`] with
+         *     optional optimistic concurrency checking on `group_brief_version`.
+         */
+        RoomPatchBody: components["schemas"]["RoomUpdateRequest"] & {
+            /**
+             * Format: int32
+             * @description Optional optimistic concurrency token checked before updating `group_brief`.
+             */
+            groupBriefVersion?: number | null;
+        };
+        /**
          * @description One room's line in the switcher: what waits there and the last thing said.
          *
          *     The server sends Main first, then the rooms by their last activity, then the quiet ones by
@@ -19977,6 +20088,19 @@ export interface components {
             unavailable?: components["schemas"]["UnavailableModel"][];
             /** @description Why it can't, when it can't. */
             why?: string | null;
+        };
+        /** @description Typed `event: room_updated` SSE `v=5` payload. */
+        RoomUpdatedEvent: {
+            /** @description `true` when the room was permanently deleted. */
+            deleted?: boolean;
+            room?: components["schemas"]["RoomRow"] | null;
+            /** @description Affected room id. */
+            roomId: components["schemas"]["RoomId"];
+            /**
+             * Format: int64
+             * @description Monotonic `sync_changes.seq`.
+             */
+            seq: number;
         };
         /**
          * @description Request body for `PATCH /api/rooms/{id}`: renames a top-level room or channel, updates its
@@ -20763,6 +20887,8 @@ export interface components {
         SendThreadMessageReply: {
             /** @description Updated canonical execution activity after dispatch. */
             activity: components["schemas"]["ExecutionActivity"];
+            /** @description Echoed client-supplied idempotency key when provided on the request. */
+            clientId?: string | null;
             /** @description Server-selected delivery path (`room_turn`, `queued`, `worker`, or `runner_session`). */
             delivery: string;
             /** @description Canonical thread handle (`thread-<id>`), when backed by a room. */
@@ -20782,6 +20908,11 @@ export interface components {
         };
         /** @description Request body for `POST /api/threads/{id}/messages`. */
         SendThreadMessageRequest: {
+            /**
+             * @description Optional client-supplied idempotency key (`clientId` / `client_id`) for retry
+             *     deduplication and optimistic outbox reconciliation.
+             */
+            clientId?: string | null;
             /** @description Uploaded files attached to this message. */
             files?: components["schemas"]["ChatFile"][];
             /** @description Multiple quoted excerpts/comments (at most 8). */
@@ -21202,6 +21333,22 @@ export interface components {
         SpacesPage: {
             /** @description The Spaces. */
             spaces: components["schemas"]["SpaceView"][];
+        };
+        /** @description Typed `event: space_updated` SSE `v=5` payload. */
+        SpaceUpdatedEvent: {
+            /** @description `true` when the Space was deleted. */
+            deleted?: boolean;
+            /**
+             * Format: int64
+             * @description Monotonic `sync_changes.seq`.
+             */
+            seq: number;
+            space?: components["schemas"]["SpaceView"] | null;
+            /**
+             * Format: int64
+             * @description Affected Space id.
+             */
+            spaceId: number;
         };
         /** @description One Space. */
         SpaceView: {
@@ -21686,8 +21833,114 @@ export interface components {
             /** @description The skills: the person's own first, then by name. */
             skills: components["schemas"]["Skill"][];
         };
+        /** @description Generic cached entity slice delivered inside a [`SyncResponse`]. */
+        SyncEntityEntry: {
+            /** @description Stable slice key within `kind`. */
+            entityKey: string;
+            /** @description Optional weak `ETag` for this slice. */
+            etag?: string | null;
+            /** @description Optional expiry timestamp. */
+            expiresAt?: string | null;
+            /** @description Slice kind (`room_notifications`, `pinned_messages`, etc.). */
+            kind: string;
+            /** @description Serialized slice payload. */
+            payload: unknown;
+            roomId?: components["schemas"]["RoomId"] | null;
+            /**
+             * Format: int64
+             * @description Monotonic sequence number when this slice changed.
+             */
+            syncSeq?: number | null;
+        };
+        /**
+         * @description Entity families emitted in delta sync tombstones.
+         * @enum {string}
+         */
+        SyncEntityKind: "space" | "room" | "agent" | "room_member" | "message" | "thread" | "approval" | "entity_cache";
+        /** @description Chat message enriched with optional optimistic `clientId` and guest authorship provenance. */
+        SyncMessage: components["schemas"]["ChatMessage"] & {
+            /** @description Optional client-supplied idempotency key for optimistic outbox reconciliation. */
+            clientId?: string | null;
+            /** @description Whether the message was authored by a cross-Space or bounded-thread Guest. */
+            isGuestAuthored?: boolean;
+        };
+        /** @description Query parameters for `GET /api/sync`. */
+        SyncQuery: {
+            /** @description Optional narrowing agent id used to apply fail-closed `ReadableScope` projection. */
+            asAgent?: string | null;
+            /** @description Optional maximum change rows returned per page (`1..=1000`, default `250`). */
+            limit?: number | null;
+            /** @description Optional comma-separated prioritized room IDs for `messagesByRoom` hydration. */
+            rooms?: string | null;
+            /**
+             * Format: int64
+             * @description Last applied monotonic `sync_seq` (`0` or omitted requests a bootstrap snapshot).
+             */
+            since?: number | null;
+        };
+        /** @description 1-RTT delta sync envelope returned by `GET /api/sync`. */
+        SyncResponse: {
+            /** @description Created or updated Agents. */
+            agents?: components["schemas"]["AgentRow"][];
+            /** @description Created or updated approval requests. */
+            approvals?: components["schemas"]["Approval"][];
+            /** @description Created or updated generic cached entity slices. */
+            entities?: components["schemas"]["SyncEntityEntry"][];
+            /** @description `true` when additional delta pages follow immediately. */
+            hasMore: boolean;
+            /** @description Messages keyed by decimal room id string. */
+            messagesByRoom?: {
+                [key: string]: components["schemas"]["SyncMessage"][];
+            };
+            /**
+             * @description `true` when the client cursor fell behind retention or ahead of head and must replace
+             *     server-synced mirror rows (preserving local drafts and outbox).
+             */
+            reset: boolean;
+            /** @description Created or updated room roster members. */
+            roomMembers?: components["schemas"]["SyncRoomMember"][];
+            /** @description Created or updated rooms. */
+            rooms?: components["schemas"]["RoomRow"][];
+            /**
+             * Format: int64
+             * @description Monotonic cursor after applying this envelope.
+             */
+            seq: number;
+            /** @description Server sync schema epoch string. */
+            serverSchemaEpoch: string;
+            /** @description Server wall-clock timestamp when the envelope was built. */
+            serverTime: components["schemas"]["Timestamp"];
+            /** @description Created or updated Spaces. */
+            spaces?: components["schemas"]["SpaceView"][];
+            /** @description Created or updated canonical Thread summaries. */
+            threads?: components["schemas"]["ThreadSummary"][];
+            /** @description Deletion tombstones to remove from local mirrors. */
+            tombstones?: components["schemas"]["SyncTombstone"][];
+        };
+        /** @description Room membership row delivered inside a [`SyncResponse`]. */
+        SyncRoomMember: {
+            /** @description Full Group Info member view. */
+            member: components["schemas"]["GroupMemberView"];
+            /** @description Room id owning this roster entry. */
+            roomId: components["schemas"]["RoomId"];
+        };
+        /** @description Deletion tombstone inside a [`SyncResponse`]. */
+        SyncTombstone: {
+            /** @description Deleted entity key string. */
+            entityId: string;
+            /** @description Deleted entity family. */
+            entityKind: components["schemas"]["SyncEntityKind"];
+            roomId?: components["schemas"]["RoomId"] | null;
+            /**
+             * Format: int64
+             * @description Monotonic sequence number of the deletion.
+             */
+            seq?: number | null;
+        };
         /** @description `POST /api/talk`'s answer. */
         TalkReply: {
+            /** @description Echoed client-supplied idempotency key when provided on the request. */
+            clientId?: string | null;
             id?: components["schemas"]["MessageId"] | null;
             /** @description Always `true`: a failure is an `ErrorBody` with status 500. */
             ok: boolean;
@@ -21700,6 +21953,11 @@ export interface components {
         };
         /** @description What the person says. */
         TalkRequest: {
+            /**
+             * @description Optional client-supplied idempotency key (`clientId` / `client_id`) for optimistic outbox
+             *     reconciliation and retry deduplication.
+             */
+            clientId?: string | null;
             /**
              * @description Files stored with `POST /api/uploads`, sent back whole. The server drops any whose path
              *     isn't in its uploads folder.
@@ -22414,6 +22672,19 @@ export interface components {
             updatedAt: components["schemas"]["Timestamp"];
             work?: components["schemas"]["ThreadWorkFacet"] | null;
             workState?: components["schemas"]["SuperviseWorkState"] | null;
+        };
+        /** @description Typed `event: thread_updated` SSE `v=5` payload. */
+        ThreadUpdatedEvent: {
+            /** @description `true` when the thread was deleted. */
+            deleted?: boolean;
+            /**
+             * Format: int64
+             * @description Monotonic `sync_changes.seq`.
+             */
+            seq: number;
+            thread?: components["schemas"]["ThreadSummary"] | null;
+            /** @description Affected canonical thread room id. */
+            threadId: components["schemas"]["RoomId"];
         };
         /** @description Optional Work facet attached 1:1 to a unified Thread. */
         ThreadWorkFacet: {
@@ -30936,10 +31207,16 @@ export interface operations {
     live: {
         parameters: {
             query?: {
+                /** @description Optional narrowing agent id used to apply fail-closed `ReadableScope` filtering. */
+                asAgent?: string;
                 /** @description Optional reply delivery mode override (`streaming` or `buffered`). */
                 delivery?: components["schemas"]["LiveDeliveryMode"];
                 /** @description The room; none, or one the server doesn't know: Main. */
                 room?: components["schemas"]["RoomId"];
+                /** @description Optional live stream scope (`"home"` for global typed entity updates on `v=5`). */
+                scope?: string;
+                /** @description Optional monotonic `sync_changes.seq` replay cursor (alternative to `Last-Event-ID`). */
+                since?: number;
                 /** @description Live stream protocol version (`2..=4` streaming, `5` buffered by default; none for v1). */
                 v?: number;
             };
@@ -30960,6 +31237,15 @@ export interface operations {
             };
             /** @description Sign-in is enforced and there is no session */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Execution token rejected or requested agent scope denied */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -36015,7 +36301,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RoomUpdateRequest"];
+                "application/json": components["schemas"]["RoomPatchBody"];
             };
         };
         responses: {
@@ -36062,6 +36348,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Stale groupBriefVersion conflict (`group_brief_conflict`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupBriefConflictBody"];
                 };
             };
         };
@@ -39736,10 +40031,16 @@ export interface operations {
     state: {
         parameters: {
             query?: {
+                /** @description Optional narrowing agent id used to apply fail-closed `ReadableScope` filtering. */
+                asAgent?: string;
                 /** @description Optional reply delivery mode override (`streaming` or `buffered`). */
                 delivery?: components["schemas"]["LiveDeliveryMode"];
                 /** @description The room; none, or one the server doesn't know: Main. */
                 room?: components["schemas"]["RoomId"];
+                /** @description Optional live stream scope (`"home"` for global typed entity updates on `v=5`). */
+                scope?: string;
+                /** @description Optional monotonic `sync_changes.seq` replay cursor (alternative to `Last-Event-ID`). */
+                since?: number;
                 /** @description `1`: without what a phone reads elsewhere (findings, the assistant's task bodies) or words itself (age labels) */
                 slim?: string;
                 /** @description Live stream protocol version (`2..=4` streaming, `5` buffered by default; none for v1). */
@@ -39849,6 +40150,73 @@ export interface operations {
             };
             /** @description No signed-in device (in either auth mode) */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sync: {
+        parameters: {
+            query?: {
+                /** @description Optional narrowing agent id used to apply fail-closed `ReadableScope` projection. */
+                asAgent?: string;
+                /** @description Optional maximum change rows returned per page (`1..=1000`, default `250`). */
+                limit?: number;
+                /** @description Optional comma-separated prioritized room IDs for `messagesByRoom` hydration. */
+                rooms?: string;
+                /** @description Last applied monotonic `sync_seq` (`0` or omitted requests a bootstrap snapshot). */
+                since?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bootstrap, delta, or reset sync envelope */
+            200: {
+                headers: {
+                    /** @description Weak sync ETag for conditional requests */
+                    etag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncResponse"];
+                };
+            };
+            /** @description Unchanged since the supplied weak ETag */
+            304: {
+                headers: {
+                    /** @description Weak sync ETag for conditional requests */
+                    etag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid rooms list, zero limit, or malformed asAgent parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Execution token rejected or requested scope denied */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -41064,6 +41432,69 @@ export interface operations {
         };
         responses: {
             /** @description Message dispatched to room turn, worker, or runner session */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendThreadMessageReply"];
+                };
+            };
+            /** @description Invalid thread id or empty message without files */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Access denied by scope containment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical thread id, handle, or legacy task/session ref */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendThreadMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Reply dispatched to room turn, worker, or runner session */
             200: {
                 headers: {
                     [name: string]: unknown;

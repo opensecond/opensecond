@@ -240,6 +240,7 @@ impl AppState {
         connections_host.bind(Arc::downgrade(&inner));
         workspace_transfer_hooks.bind(Arc::downgrade(&inner));
         memory_tool_host.bind(Arc::downgrade(&inner));
+        inner.chat.sync.bind(Arc::downgrade(&inner));
         Self { inner }
     }
 }

@@ -112,6 +112,7 @@ pub(crate) struct ChatKernel {
     pub(super) room_targets: crate::services::room_target::RoomTargetService,
     pub(super) display: DisplayService,
     pub(super) intake_privacy: crate::services::intake_privacy::IntakePrivacyService,
+    pub(super) sync: crate::services::sync::SyncService,
 }
 
 #[derive(Debug)]

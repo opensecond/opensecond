@@ -593,11 +593,17 @@ pub struct LiveSubagentEvent {
     pub agent_name: Option<String>,
 }
 
-/// Committed room chat message pushed over the v2/v3 stream.
+/// Committed room chat message pushed over the v2/v3/v5 stream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct LiveMessageEvent {
+    /// Monotonic `sync_changes.seq` emitted as SSE `id: <seq>` on `v=5` streams.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
+    /// Room id owning this message (always populated on global `scope=home` streams).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_id: Option<RoomId>,
     /// Server turn id that produced this message, when it ends/answers a turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<u64>,
@@ -609,6 +615,12 @@ pub struct LiveMessageEvent {
     /// That Agent's name, as the apps show it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_name: Option<String>,
+    /// Optional client-supplied idempotency key echoed for optimistic reconciliation.
+    #[serde(default, alias = "client_id", skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    /// Whether the authoring Agent was acting as a guest in this room.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_guest_authored: bool,
 }
 
 open_enum! {
@@ -794,8 +806,9 @@ pub enum RoomStreamEvent {
     Queue(LiveQueueEvent),
 }
 
-/// The query of `GET /api/state` and `GET /api/live`: the room.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The query of `GET /api/state` and `GET /api/live`: the room or home stream scope.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams), into_params(parameter_in = Query))]
 #[cfg_attr(feature = "validate", derive(garde::Validate))]
 pub struct RoomQuery {
@@ -811,6 +824,18 @@ pub struct RoomQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub delivery: Option<LiveDeliveryMode>,
+    /// Optional live stream scope (`"home"` for global typed entity updates on `v=5`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub scope: Option<String>,
+    /// Optional monotonic `sync_changes.seq` replay cursor (alternative to `Last-Event-ID`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub since: Option<u64>,
+    /// Optional narrowing agent id used to apply fail-closed `ReadableScope` filtering.
+    #[serde(default, alias = "as_agent", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub as_agent: Option<String>,
 }
 
 impl RoomQuery {
@@ -821,6 +846,9 @@ impl RoomQuery {
             room: Some(room),
             v: None,
             delivery: None,
+            scope: None,
+            since: None,
+            as_agent: None,
         }
     }
 
@@ -838,6 +866,20 @@ impl RoomQuery {
         self
     }
 
+    /// Sets the live stream scope (`"home"` for workspace-wide entity updates).
+    #[must_use]
+    pub fn with_scope(mut self, scope: impl Into<String>) -> Self {
+        self.scope = Some(scope.into());
+        self
+    }
+
+    /// Sets the replay cursor (`since`).
+    #[must_use]
+    pub const fn with_since(mut self, since: u64) -> Self {
+        self.since = Some(since);
+        self
+    }
+
     /// The query string, without the `?`: `room=2`, `room=2&v=5&delivery=buffered`, or empty for Main by default.
     #[must_use]
     pub fn to_query(&self) -> String {
@@ -850,6 +892,12 @@ impl RoomQuery {
         }
         if let Some(delivery) = self.delivery {
             parts.push(format!("delivery={}", delivery.as_str()));
+        }
+        if let Some(scope) = self.scope.as_deref() {
+            parts.push(format!("scope={scope}"));
+        }
+        if let Some(since) = self.since {
+            parts.push(format!("since={since}"));
         }
         parts.join("&")
     }

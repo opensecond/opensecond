@@ -448,6 +448,27 @@ impl TaskThreadService {
         files: Vec<Attachment>,
         quotes: Vec<ReplyQuote>,
     ) -> Result<ThreadSteerReply, TaskThreadError> {
+        self.steer_with_client_id(room, text, files, quotes, None)
+            .await
+    }
+
+    /// [`Self::steer`] with optional idempotent `client_id` deduplication.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::steer`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "deduplicates client_id, resolves quotes/files, persists message, and steers active session or worker"
+    )]
+    pub async fn steer_with_client_id(
+        &self,
+        room: RoomId,
+        text: String,
+        files: Vec<Attachment>,
+        quotes: Vec<ReplyQuote>,
+        client_id: Option<&str>,
+    ) -> Result<ThreadSteerReply, TaskThreadError> {
         let Some(room_row) = self.inner.rooms.get(room).await? else {
             return Err(TaskThreadError::NotFound);
         };
@@ -456,6 +477,20 @@ impl TaskThreadService {
                 "room is not a task thread".to_owned(),
             ));
         };
+        let normalized_client_id = client_id.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(cid) = normalized_client_id
+            && let Some(existing) = self.inner.messages.find_by_client_id(room, cid).await?
+        {
+            return Ok(ThreadSteerReply {
+                ok: true,
+                room: room_to_api(room),
+                task: task_to_api(task_id),
+                message: message_to_api(existing.id),
+                to: MessageTo::Worker,
+                session: None,
+                queued: false,
+            });
+        }
         if text.trim().is_empty()
             && files.is_empty()
             && !crate::services::talk::any_comment(&quotes)
@@ -469,10 +504,10 @@ impl TaskThreadService {
             .map(|(_, quote)| quote.clone())
             .collect();
         let file_ids: Vec<FileId> = files.iter().map(|f| f.file.id).collect();
-        let stored_msg = self
+        let (stored_msg, created) = self
             .inner
             .messages
-            .append_with_files_and_quotes(
+            .append_with_files_quotes_and_client_id(
                 NewMessage {
                     room,
                     author: Author::User,
@@ -481,9 +516,21 @@ impl TaskThreadService {
                 },
                 &file_ids,
                 &persisted_quotes,
+                normalized_client_id,
                 self.now(),
             )
             .await?;
+        if !created {
+            return Ok(ThreadSteerReply {
+                ok: true,
+                room: room_to_api(room),
+                task: task_to_api(task_id),
+                message: message_to_api(stored_msg.id),
+                to: MessageTo::Worker,
+                session: None,
+                queued: false,
+            });
+        }
         let forwarded = match resolved_quotes.as_slice() {
             [] => text.clone(),
             [(_, quote)] if quote.comment.is_none() => {

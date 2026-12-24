@@ -76,6 +76,8 @@ pub const LIVE_ACTIVITY: &str = "/api/push/live-activity";
 pub const SECRET_PAGE: &str = "/s/{token}";
 /// `GET ?room=`: everything the app shows for a room (with `ETag`).
 pub const STATE: &str = "/api/state";
+/// `GET ?since=&rooms=&limit=`: monotonic cursor delta sync envelope (with weak `ETag`).
+pub const SYNC: &str = "/api/sync";
 /// `GET ?room=&before=&after=`: a page of a room's chat.
 pub const HISTORY: &str = "/api/history";
 /// `GET ?room=`: the reply as it is being written, as server-sent events.
@@ -1166,6 +1168,15 @@ pub fn thread(id: &str) -> String {
 #[must_use]
 pub fn thread_messages(id: &str) -> String {
     format!("{THREADS}/{id}/messages")
+}
+
+/// `POST`: alias of [`THREAD_MESSAGES`] accepting optional idempotent `clientId`.
+pub const THREAD_REPLY: &str = "/api/threads/{id}/reply";
+
+/// [`THREAD_REPLY`] for thread reference `id`.
+#[must_use]
+pub fn thread_reply(id: &str) -> String {
+    format!("{THREADS}/{id}/reply")
 }
 
 /// [`AGENT_DM`] for agent `id`.

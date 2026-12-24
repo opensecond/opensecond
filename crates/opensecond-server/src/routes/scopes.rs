@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use opensecond_api::error::{ErrorBody, OkReply};
 use opensecond_api::patch::Patch;
-use opensecond_api::rooms::{RoomUpdateRequest, RoomUpdateResponse};
+use opensecond_api::rooms::{GroupBriefConflictBody, RoomPatchBody, RoomUpdateResponse};
 use opensecond_api::scopes::{
     AddGroupMembersRequest, ExternalConnection, GroupInfoResponse, GroupMemberMutationResponse,
     MentionCandidatesQuery, MentionCandidatesResponse, NewChannel, NewExternalConnection,
@@ -123,7 +123,7 @@ pub(super) async fn get(
     tag = "rooms",
     security(("bearer" = [])),
     params(("id" = i64, Path, description = "The room or channel's id")),
-    request_body = RoomUpdateRequest,
+    request_body = RoomPatchBody,
     responses(
         (status = 200, description = "The updated room or channel", body = RoomUpdateResponse),
         (
@@ -144,6 +144,11 @@ pub(super) async fn get(
             body = ErrorBody
         ),
         (status = 404, description = "No such room", body = ErrorBody),
+        (
+            status = 409,
+            description = "Stale groupBriefVersion conflict (`group_brief_conflict`)",
+            body = GroupBriefConflictBody
+        ),
     )
 )]
 #[expect(
@@ -162,10 +167,14 @@ pub(super) async fn update_room(
     let Some(room) = room_of(path) else {
         return not_found();
     };
-    let req = match body.and_then(|JsonBody(value)| Valid::<RoomUpdateRequest>::check(value)) {
+    let patch_body = match body.and_then(|JsonBody(value)| Valid::<RoomPatchBody>::check(value)) {
         Ok(Valid(req)) => req,
         Err(error) => return error.into_response(),
     };
+    let expected_group_brief_version = patch_body
+        .group_brief_version
+        .map(|v| i32::try_from(v).unwrap_or(i32::MAX));
+    let req = patch_body.update;
     let description = match req.description {
         Patch::Keep => DescriptionUpdate::Keep,
         Patch::Clear => DescriptionUpdate::Clear,
@@ -201,6 +210,7 @@ pub(super) async fn update_room(
         name: req.name,
         description,
         group_brief,
+        expected_group_brief_version,
         lead_agent_id,
         project,
         space_id: req.space_id.map(SpaceId::new),
@@ -683,6 +693,21 @@ fn update_failure(error: RoomManageError) -> Response {
             error.to_string(),
             "task_thread_not_channel",
         ),
+        RoomManageError::BriefVersionConflict {
+            current_brief,
+            current_version,
+            updated_by,
+        } => (
+            StatusCode::CONFLICT,
+            Json(GroupBriefConflictBody {
+                error: "Group brief was updated elsewhere. Showing the latest version.".to_owned(),
+                code: "group_brief_conflict".to_owned(),
+                group_brief: current_brief,
+                group_brief_version: u32::try_from(current_version.max(0)).unwrap_or(0),
+                group_brief_updated_by: updated_by,
+            }),
+        )
+            .into_response(),
         RoomManageError::InvalidName(_)
         | RoomManageError::DuplicateName { .. }
         | RoomManageError::NoProject(_)
@@ -717,6 +742,11 @@ fn delete_failure(error: RoomDeleteError) -> Response {
             StatusCode::BAD_REQUEST,
             error.to_string(),
             "task_thread_not_channel",
+        ),
+        RoomDeleteError::BriefVersionConflict { .. } => refusal_coded(
+            StatusCode::CONFLICT,
+            error.to_string(),
+            "group_brief_conflict",
         ),
         RoomDeleteError::Database(err) => {
             tracing::error!(error = %err, "deleting a channel failed");

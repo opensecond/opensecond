@@ -123,6 +123,7 @@ pub struct AgentService {
     compute: ComputeStore,
     clock: Arc<dyn Clock>,
     execution_gate: std::sync::OnceLock<crate::services::execution_gate::ExecutionGateService>,
+    sync: std::sync::OnceLock<crate::services::sync::SyncService>,
 }
 
 impl AgentService {
@@ -144,6 +145,7 @@ impl AgentService {
             compute,
             clock,
             execution_gate: std::sync::OnceLock::new(),
+            sync: std::sync::OnceLock::new(),
         }
     }
 
@@ -151,6 +153,48 @@ impl AgentService {
     /// disabling or pausing an Agent immediately revokes all active tokens and triggers revokers.
     pub fn use_execution_gate(&self, gate: crate::services::execution_gate::ExecutionGateService) {
         drop(self.execution_gate.set(gate));
+    }
+
+    /// Binds [`SyncService`](crate::services::sync::SyncService) so agent mutations broadcast
+    /// typed SSE `v=5` `agent_updated` events.
+    pub fn use_sync(&self, sync: crate::services::sync::SyncService) {
+        drop(self.sync.set(sync));
+    }
+
+    async fn publish_agent_updated(&self, id: &str, deleted: bool) {
+        if let Some(sync) = self.sync.get() {
+            sync.publish_agent(id, deleted).await;
+        }
+    }
+
+    /// Returns every configured agent row (including `main`) for delta sync hydration.
+    ///
+    /// # Errors
+    ///
+    /// The database's.
+    pub(crate) async fn all_rows(&self) -> Result<Vec<AgentRow>, DbError> {
+        let agents = self.agents.list().await?;
+        let pending = self.pending().await?;
+        Ok(agents
+            .iter()
+            .map(|agent| wire::agent_row(agent, pending.get(&agent.id).copied().unwrap_or(0)))
+            .collect())
+    }
+
+    /// Returns a single configured agent row for SSE `v=5` `agent_updated` hydration.
+    ///
+    /// # Errors
+    ///
+    /// The database's.
+    pub(crate) async fn row_for(&self, id: &AgentId) -> Result<Option<AgentRow>, DbError> {
+        let Some(agent) = self.agents.get(id).await? else {
+            return Ok(None);
+        };
+        let pending = self.pending().await?;
+        Ok(Some(wire::agent_row(
+            &agent,
+            pending.get(&agent.id).copied().unwrap_or(0),
+        )))
     }
 
     /// The agents' store, for the areas that read an agent's lists as they act.
@@ -523,6 +567,7 @@ impl AgentService {
         } else {
             self.agents.create_in_new_room(&agent, now).await?
         };
+        self.publish_agent_updated(agent.id.as_str(), false).await;
         self.page_of(&agent).await
     }
 
@@ -607,6 +652,7 @@ impl AgentService {
         {
             gate.on_agent_disabled(&agent.id).await;
         }
+        self.publish_agent_updated(agent.id.as_str(), false).await;
         self.page_of(&agent).await
     }
 
@@ -660,6 +706,7 @@ impl AgentService {
         {
             gate.on_agent_disabled(&agent.id).await;
         }
+        self.publish_agent_updated(agent.id.as_str(), false).await;
         self.page_of(&agent).await
     }
 
@@ -817,6 +864,7 @@ impl AgentService {
         if !self.agents.delete(&id).await? {
             return Err(AgentServiceError::NotFound(format!("no agent {id}")));
         }
+        self.publish_agent_updated(id.as_str(), true).await;
         Ok(self.list().await?)
     }
 

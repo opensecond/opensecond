@@ -664,6 +664,11 @@ pub struct SendThreadMessageRequest {
     #[serde(default)]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub send_now: bool,
+    /// Optional client-supplied idempotency key (`clientId` / `client_id`) for retry
+    /// deduplication and optimistic outbox reconciliation.
+    #[serde(default, alias = "client_id", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 128)))]
+    pub client_id: Option<String>,
 }
 
 /// Response body for `POST /api/threads/{id}/messages`.
@@ -682,6 +687,9 @@ pub struct SendThreadMessageReply {
     /// Stored chat message id, when persisted in a room.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<MessageId>,
+    /// Echoed client-supplied idempotency key when provided on the request.
+    #[serde(default, alias = "client_id", skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
     /// Backing task id, when the thread carries a Work facet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<TaskId>,

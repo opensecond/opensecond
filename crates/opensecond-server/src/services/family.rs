@@ -242,7 +242,7 @@ impl FamilyHostBridge for KernelFamilyHost {
                     other => FamilyTalkError::Failed(other.to_string()),
                 })?;
             Ok(match said {
-                Said::Posted(message) => message_to_api(message.id),
+                Said::Posted(message) | Said::Duplicate(message) => message_to_api(message.id),
                 Said::Queued(queued) => ApiMessageId::new(queued.get()),
             })
         })

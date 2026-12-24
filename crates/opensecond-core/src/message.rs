@@ -36,6 +36,11 @@ pub struct Message {
     pub reply_to: Option<MessageId>,
     /// The Agent principal that authored this message (`Some` for attributed assistant replies).
     pub author_agent_id: Option<AgentId>,
+    /// Whether the authoring Agent was acting as a cross-Space or bounded-thread Guest in this
+    /// room when the message was stored.
+    pub author_is_guest: bool,
+    /// Optional client-supplied idempotency key (`clientId`) echoed for optimistic reconciliation.
+    pub client_id: Option<String>,
     /// Multi-agent routing hop depth (`0` for user/event lines).
     pub hop: u32,
     /// Execution run that produced this message, when known.

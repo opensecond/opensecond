@@ -510,3 +510,156 @@ pub(crate) async fn canonical_threads_require_auth_when_enforced() {
     assert_eq!(app.call(Call::get(paths::THREADS)).await.status, 401);
     assert_eq!(app.call(Call::get("/api/threads/1")).await.status, 401);
 }
+
+#[tokio::test]
+pub(crate) async fn thread_reply_route_supports_idempotent_client_id() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    // 401 without a signed-in device.
+    assert_eq!(
+        app.call(Call::post("/api/threads/1/reply").json(&json!({ "text": "hi" })))
+            .await
+            .status,
+        401
+    );
+
+    // 404 on unknown thread.
+    assert_eq!(
+        app.call(
+            Call::post("/api/threads/999999/reply")
+                .token(&session)
+                .json(&json!({ "text": "hi" }))
+        )
+        .await
+        .status,
+        404
+    );
+
+    // Create a channel and bounded thread.
+    let chan: ScopeView = app
+        .call(
+            Call::post(paths::CHANNELS)
+                .token(&session)
+                .json(&json!({ "name": "reply-channel", "visibility": "private" })),
+        )
+        .await
+        .read_as();
+    let other_space = Database::connect(&app.url)
+        .await
+        .unwrap()
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "OtherReplySpace".to_owned(),
+                ..NewSpace::default()
+            },
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    let chan_other: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "other-reply-channel",
+            "visibility": "private",
+            "spaceId": other_space.id.get(),
+        })))
+        .await
+        .read_as();
+    let created: ThreadDetail = app
+        .call(Call::post(paths::THREADS).token(&session).json(&json!({
+            "channelId": chan.room.get(),
+            "title": "Reply test thread",
+        })))
+        .await
+        .read_as();
+    let tid = created.summary.id.get();
+    let reply_path = format!("/api/threads/{tid}/reply");
+
+    // 400 on blank message without files.
+    assert_eq!(
+        app.call(
+            Call::post(&reply_path)
+                .token(&session)
+                .json(&json!({ "text": "   " }))
+        )
+        .await
+        .status,
+        400
+    );
+
+    // 403 on cross-channel caller scope mismatch.
+    assert_eq!(
+        app.call(
+            Call::post(&reply_path)
+                .token(&session)
+                .header("x-opensecond-scope", &chan_other.room.get().to_string())
+                .json(&json!({ "text": "forbidden" }))
+        )
+        .await
+        .status,
+        403
+    );
+
+    // 200 idempotent clientId: retry returns the exact same messageId without duplicating.
+    let db = Database::connect(&app.url).await.unwrap();
+    let first_res = app
+        .call(Call::post(&reply_path).token(&session).json(&json!({
+            "text": "once only",
+            "clientId": "reply-cid-1",
+        })))
+        .await;
+    assert_eq!(first_res.status, 200, "{}", first_res.text);
+    let first: SendThreadMessageReply = first_res.read_as();
+    assert!(first.message_id.is_some());
+    assert_eq!(first.client_id.as_deref(), Some("reply-cid-1"));
+
+    let after_first = db
+        .messages()
+        .latest_page(opensecond_core::RoomId::new(tid), 50)
+        .await
+        .unwrap()
+        .messages;
+    let user_count_after_first = after_first
+        .iter()
+        .filter(|m| m.author == opensecond_core::message::Author::User)
+        .count();
+    assert_eq!(
+        after_first
+            .iter()
+            .filter(|m| m.client_id.as_deref() == Some("reply-cid-1"))
+            .count(),
+        1
+    );
+
+    let retry_res = app
+        .call(Call::post(&reply_path).token(&session).json(&json!({
+            "text": "retry body",
+            "clientId": "reply-cid-1",
+        })))
+        .await;
+    assert_eq!(retry_res.status, 200, "{}", retry_res.text);
+    let retry: SendThreadMessageReply = retry_res.read_as();
+    assert_eq!(retry.message_id, first.message_id);
+    assert_eq!(retry.client_id.as_deref(), Some("reply-cid-1"));
+    assert!(!retry.started);
+
+    let msgs = db
+        .messages()
+        .latest_page(opensecond_core::RoomId::new(tid), 50)
+        .await
+        .unwrap()
+        .messages;
+    let user_count_after_retry = msgs
+        .iter()
+        .filter(|m| m.author == opensecond_core::message::Author::User)
+        .count();
+    assert_eq!(user_count_after_retry, user_count_after_first);
+    assert_eq!(
+        msgs.iter()
+            .filter(|m| m.client_id.as_deref() == Some("reply-cid-1"))
+            .count(),
+        1
+    );
+    assert_eq!(msgs.iter().filter(|m| m.text == "retry body").count(), 0);
+}

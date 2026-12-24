@@ -412,24 +412,19 @@ impl Tool for ThreadOpen {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            let _ = ctx
-                .app
-                .canonical_threads()
-                .assign(
-                    &format!("thread-{}", thread_room.get()),
-                    opensecond_api::canonical_threads::AssignThreadRequest {
-                        assignee_kind: opensecond_api::canonical_threads::ThreadAssigneeKind::Agent,
-                        assignee_agent_id: Some(opensecond_api::ids::ConfiguredAgentId::new(
-                            agent_raw,
-                        )),
-                        guest: false,
-                        handoff_note: None,
-                        transfer_worktree: false,
-                    },
-                    Some(ctx.room),
-                )
-                .await
-                .map_err(|e| ToolError::refused(e.to_string()))?;
+            let _ = Box::pin(ctx.app.canonical_threads().assign(
+                &format!("thread-{}", thread_room.get()),
+                opensecond_api::canonical_threads::AssignThreadRequest {
+                    assignee_kind: opensecond_api::canonical_threads::ThreadAssigneeKind::Agent,
+                    assignee_agent_id: Some(opensecond_api::ids::ConfiguredAgentId::new(agent_raw)),
+                    guest: false,
+                    handoff_note: None,
+                    transfer_worktree: false,
+                },
+                Some(ctx.room),
+            ))
+            .await
+            .map_err(|e| ToolError::refused(e.to_string()))?;
         }
         maybe_configure_thread_delegation(ctx, thread_room, &a).await?;
         if let Some(files) = a.files.as_deref()
@@ -1884,12 +1879,13 @@ impl Tool for ThreadAssign {
             handoff_note: a.handoff_note,
             transfer_worktree: false,
         };
-        let reply = ctx
-            .app
-            .canonical_threads()
-            .assign(&format!("thread-{}", room_id.get()), req, Some(ctx.room))
-            .await
-            .map_err(|e| ToolError::refused(e.to_string()))?;
+        let reply = Box::pin(ctx.app.canonical_threads().assign(
+            &format!("thread-{}", room_id.get()),
+            req,
+            Some(ctx.room),
+        ))
+        .await
+        .map_err(|e| ToolError::refused(e.to_string()))?;
         ToolOutput::json(&reply)
     }
 }

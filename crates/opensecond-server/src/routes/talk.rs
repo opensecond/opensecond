@@ -81,53 +81,78 @@ pub(super) async fn talk(
         let text = request.text.clone();
         let said = app
             .talk()
-            .talk_with_files_and_quotes(room, request.text, files, quotes, request.mode)
+            .talk_with_files_quotes_and_client_id(
+                room,
+                request.text,
+                files,
+                quotes,
+                request.mode,
+                request.client_id.as_deref(),
+            )
             .await?;
         if let Err(error) = app.tasks().said_in_scope(task, &text).await {
             tracing::warn!(%room, %error, "the task didn't note what was said in its Scope");
         }
         return Ok(Json(TalkReply {
             ok: true,
-            started: true,
-            id: match &said {
-                crate::services::talk::Said::Posted(message) => {
-                    Some(crate::convert::message_to_api(message.id))
-                }
-                crate::services::talk::Said::Queued(_) => None,
-            },
+            started: !matches!(said, crate::services::talk::Said::Duplicate(_)),
+            id: said
+                .message()
+                .map(|message| crate::convert::message_to_api(message.id)),
+            client_id: request.client_id,
             queued: match said {
                 crate::services::talk::Said::Queued(queued) => {
                     Some(crate::convert::queued_to_api(queued))
                 }
-                crate::services::talk::Said::Posted(_) => None,
+                crate::services::talk::Said::Posted(_)
+                | crate::services::talk::Said::Duplicate(_) => None,
             },
         }));
     }
     if route.is_some() {
         let reply = app
             .task_threads()
-            .steer(room, request.text, files, quotes)
+            .steer_with_client_id(
+                room,
+                request.text,
+                files,
+                quotes,
+                request.client_id.as_deref(),
+            )
             .await?;
         return Ok(Json(TalkReply {
             ok: true,
             started: true,
             id: Some(reply.message),
+            client_id: request.client_id,
             queued: None,
         }));
     }
     let said = app
         .talk()
-        .talk_with_files_and_quotes(room, request.text, files, quotes, request.mode)
+        .talk_with_files_quotes_and_client_id(
+            room,
+            request.text,
+            files,
+            quotes,
+            request.mode,
+            request.client_id.as_deref(),
+        )
         .await?;
     Ok(Json(TalkReply {
         ok: true,
-        started: true,
-        id: None,
+        started: !matches!(said, crate::services::talk::Said::Duplicate(_)),
+        id: said
+            .message()
+            .map(|message| crate::convert::message_to_api(message.id)),
+        client_id: request.client_id,
         queued: match said {
             crate::services::talk::Said::Queued(queued) => {
                 Some(crate::convert::queued_to_api(queued))
             }
-            crate::services::talk::Said::Posted(_) => None,
+            crate::services::talk::Said::Posted(_) | crate::services::talk::Said::Duplicate(_) => {
+                None
+            }
         },
     }))
 }

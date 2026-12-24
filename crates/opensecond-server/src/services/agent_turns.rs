@@ -1583,8 +1583,10 @@ mod tests {
             created_at: jiff::Timestamp::UNIX_EPOCH,
             reply_to: None,
             author_agent_id: None,
+            author_is_guest: false,
             hop: 0,
             run_id: None,
+            client_id: None,
         }
     }
 

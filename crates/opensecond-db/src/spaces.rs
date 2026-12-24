@@ -130,6 +130,7 @@ impl SpaceStore {
     ///
     /// [`DbError`].
     pub async fn create(&self, new: &NewSpace, at: Timestamp) -> Result<Space, DbError> {
+        let txn = self.conn.begin().await?;
         let model = space::Entity::insert(space::ActiveModel {
             id: NotSet,
             name: Set(new.name.clone()),
@@ -141,8 +142,21 @@ impl SpaceStore {
             accent: Set(new.accent.clone()),
             start_on: Set(new.default_model.clone()),
         })
-        .exec_with_returning(&self.conn)
+        .exec_with_returning(&txn)
         .await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Space,
+                model.id.to_string(),
+                None,
+                Some(SpaceId::new(model.id)),
+                opensecond_core::sync::SyncOp::Upsert,
+                at,
+            ),
+        )
+        .await?;
+        txn.commit().await?;
         from_row(model)
     }
 
@@ -157,7 +171,8 @@ impl SpaceStore {
         id: SpaceId,
         change: &SpaceChange,
     ) -> Result<Option<Space>, DbError> {
-        let Some(row) = space::Entity::find_by_id(id.get()).one(&self.conn).await? else {
+        let txn = self.conn.begin().await?;
+        let Some(row) = space::Entity::find_by_id(id.get()).one(&txn).await? else {
             return Ok(None);
         };
         let mut active: space::ActiveModel = row.into();
@@ -176,7 +191,20 @@ impl SpaceStore {
         if let Some(model) = &change.default_model {
             active.start_on = Set(model.clone());
         }
-        let model = space::Entity::update(active).exec(&self.conn).await?;
+        let model = space::Entity::update(active).exec(&txn).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Space,
+                model.id.to_string(),
+                None,
+                Some(id),
+                opensecond_core::sync::SyncOp::Upsert,
+                instant(model.created_at)?,
+            ),
+        )
+        .await?;
+        txn.commit().await?;
         from_row(model).map(Some)
     }
 
@@ -211,6 +239,11 @@ impl SpaceStore {
             return Err(SpaceRemoval::HasRooms(rooms));
         }
         let txn = self.conn.begin().await?;
+        let now = Timestamp::now();
+        let reparented_rooms = room::Entity::find()
+            .filter(room::Column::SpaceId.eq(id.get()))
+            .all(&txn)
+            .await?;
         // Its task/bounded thread rooms go to the Personal Space; the goals linked to it lose
         // that link.
         room::Entity::update_many()
@@ -221,6 +254,21 @@ impl SpaceStore {
             .filter(room::Column::SpaceId.eq(id.get()))
             .exec(&txn)
             .await?;
+        for moved in reparented_rooms {
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Room,
+                    moved.id.to_string(),
+                    Some(RoomId::new(moved.id)),
+                    Some(SpaceId::PERSONAL),
+                    opensecond_core::sync::SyncOp::Upsert,
+                    now,
+                ),
+            )
+            .await
+            .map_err(SpaceRemoval::Db)?;
+        }
         crate::goal_links::drop_target(
             &txn,
             opensecond_core::task::compass::LinkKind::Space,
@@ -233,6 +281,21 @@ impl SpaceStore {
             .exec(&txn)
             .await?;
         let deleted = space::Entity::delete_by_id(id.get()).exec(&txn).await?;
+        if deleted.rows_affected > 0 {
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Space,
+                    id.get().to_string(),
+                    None,
+                    Some(id),
+                    opensecond_core::sync::SyncOp::Delete,
+                    now,
+                ),
+            )
+            .await
+            .map_err(SpaceRemoval::Db)?;
+        }
         txn.commit().await?;
         Ok(deleted.rows_affected > 0)
     }

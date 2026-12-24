@@ -62,6 +62,16 @@ pub enum RoomDeleteError {
     /// A bounded task thread cannot be deleted as a channel.
     #[error("Task threads cannot be deleted directly.")]
     TaskThreadNotChannel,
+    /// Optimistic concurrency conflict updating `group_brief` (`409 Conflict`).
+    #[error("Group brief was updated elsewhere. Showing the latest version.")]
+    BriefVersionConflict {
+        /// Current persisted brief text.
+        current_brief: Option<String>,
+        /// Current monotonic brief version.
+        current_version: i32,
+        /// Author of the current persisted brief.
+        updated_by: Option<String>,
+    },
     /// Storage failed.
     #[error("database error")]
     Database(#[from] DbError),
@@ -189,6 +199,16 @@ pub enum RoomManageError {
     /// The operation is disallowed (for example, invalid target or empty patch).
     #[error("{0}")]
     Refused(String),
+    /// Optimistic concurrency conflict updating `group_brief` (`409 Conflict`).
+    #[error("Group brief was updated elsewhere. Showing the latest version.")]
+    BriefVersionConflict {
+        /// Current persisted brief text.
+        current_brief: Option<String>,
+        /// Current monotonic brief version.
+        current_version: i32,
+        /// Author of the current persisted brief.
+        updated_by: Option<String>,
+    },
     /// Storage failed.
     #[error("database error")]
     Database(#[from] DbError),
@@ -223,6 +243,15 @@ impl From<RoomStoreError> for RoomManageError {
                 archived,
             },
             RoomStoreError::NotFound(id) => Self::NoRoom(id.to_string()),
+            RoomStoreError::BriefVersionConflict {
+                current_brief,
+                current_version,
+                updated_by,
+            } => Self::BriefVersionConflict {
+                current_brief,
+                current_version,
+                updated_by,
+            },
             RoomStoreError::Tree(err) => Self::Refused(err.to_string()),
             RoomStoreError::Db(err) => Self::Database(err),
             other => Self::Refused(other.to_string()),
@@ -320,6 +349,8 @@ pub struct RoomPatch {
     pub description: DescriptionUpdate,
     /// Editable group brief update (persisted on `rooms.group_brief`).
     pub group_brief: DescriptionUpdate,
+    /// Optional expected `group_brief_version` for optimistic concurrency control.
+    pub expected_group_brief_version: Option<i32>,
     /// Designated group Lead agent update (persisted on `rooms.lead_agent_id`).
     pub lead_agent_id: LeadAgentUpdate,
     /// Legacy linked project update.
@@ -413,6 +444,7 @@ pub struct RoomsService {
     agents: Option<AgentStore>,
     family: Option<FamilyStore>,
     targets: Arc<OnceLock<RoomTargetService>>,
+    sync: Arc<OnceLock<crate::services::sync::SyncService>>,
     post_rate: Arc<std::sync::Mutex<std::collections::HashMap<AgentId, Vec<Timestamp>>>>,
     live_events: RoomsEvents,
 }
@@ -438,6 +470,7 @@ impl RoomsService {
             agents: None,
             family: None,
             targets: Arc::new(OnceLock::new()),
+            sync: Arc::new(OnceLock::new()),
             post_rate: Arc::default(),
             live_events: RoomsEvents::default(),
         }
@@ -490,6 +523,12 @@ impl RoomsService {
     /// folders and emit live room updates.
     pub fn use_targets(&self, targets: RoomTargetService) {
         drop(self.targets.set(targets));
+    }
+
+    /// Binds [`crate::services::sync::SyncService`] so room lifecycle changes broadcast SSE `v=5`
+    /// `room_updated` events.
+    pub fn use_sync(&self, sync: crate::services::sync::SyncService) {
+        drop(self.sync.set(sync));
     }
 
     /// Broadcast hub for live `rooms` SSE events.
@@ -706,6 +745,7 @@ impl RoomsService {
                 name: input.name,
                 description: input.description,
                 group_brief: input.group_brief,
+                expected_group_brief_version: None,
                 lead_agent_id: LeadAgentUpdate::Keep,
                 project: input.project,
                 space_id: input.space_id,
@@ -825,6 +865,17 @@ impl RoomsService {
         let next_name = patch.name.as_deref().map(validate_room_name).transpose()?;
         let next_description = self.resolve_description_patch(&patch.description)?;
         let next_group_brief = resolve_group_brief_patch(&patch.group_brief)?;
+        // Reject stale groupBriefVersion BEFORE mutating any other field on the room.
+        if !matches!(next_group_brief, DescriptionPatch::Keep)
+            && let Some(expected) = patch.expected_group_brief_version
+            && before.group_brief_version != expected
+        {
+            return Err(RoomManageError::BriefVersionConflict {
+                current_brief: before.group_brief.clone(),
+                current_version: before.group_brief_version,
+                updated_by: before.group_brief_updated_by.clone(),
+            });
+        }
         self.validate_lead_agent_patch(&before, &patch.lead_agent_id)
             .await?;
         let (project_patch, resolved_project) = match &patch.project {
@@ -863,7 +914,13 @@ impl RoomsService {
             .apply_description_patch(updated.id, next_description, now)
             .await?;
         let (updated, group_meta_changed) = self
-            .apply_group_brief_and_lead_patches(updated, next_group_brief, &patch.lead_agent_id)
+            .apply_group_brief_and_lead_patches(
+                updated,
+                next_group_brief,
+                patch.expected_group_brief_version,
+                &patch.lead_agent_id,
+                now,
+            )
             .await?;
         let target_applied = if let Some(target) = &next_target {
             let Some(targets) = self.targets.get() else {
@@ -908,7 +965,9 @@ impl RoomsService {
         &self,
         updated: Room,
         next_group_brief: DescriptionPatch,
+        expected_brief_version: Option<i32>,
         lead_patch: &LeadAgentUpdate,
+        now: Timestamp,
     ) -> Result<(Room, bool), RoomManageError> {
         let (updated, group_brief_changed) = match next_group_brief {
             DescriptionPatch::Keep => (updated, false),
@@ -916,8 +975,22 @@ impl RoomsService {
                 let changed = updated.group_brief.is_some();
                 let saved = if changed {
                     self.rooms
-                        .set_group_brief(updated.id, None, Some(opensecond_core::scope::OWNER_USER))
+                        .set_group_brief_checked(
+                            updated.id,
+                            None,
+                            Some(opensecond_core::scope::OWNER_USER),
+                            expected_brief_version,
+                            now,
+                        )
                         .await?
+                } else if let Some(expected) = expected_brief_version
+                    && updated.group_brief_version != expected
+                {
+                    return Err(RoomManageError::BriefVersionConflict {
+                        current_brief: updated.group_brief.clone(),
+                        current_version: updated.group_brief_version,
+                        updated_by: updated.group_brief_updated_by.clone(),
+                    });
                 } else {
                     updated
                 };
@@ -927,12 +1000,22 @@ impl RoomsService {
                 let changed = updated.group_brief.as_deref() != Some(brief.as_str());
                 let saved = if changed {
                     self.rooms
-                        .set_group_brief(
+                        .set_group_brief_checked(
                             updated.id,
                             Some(&brief),
                             Some(opensecond_core::scope::OWNER_USER),
+                            expected_brief_version,
+                            now,
                         )
                         .await?
+                } else if let Some(expected) = expected_brief_version
+                    && updated.group_brief_version != expected
+                {
+                    return Err(RoomManageError::BriefVersionConflict {
+                        current_brief: updated.group_brief.clone(),
+                        current_version: updated.group_brief_version,
+                        updated_by: updated.group_brief_updated_by.clone(),
+                    });
                 } else {
                     updated
                 };
@@ -1642,6 +1725,7 @@ impl RoomsService {
         space_id: Option<SpaceId>,
         at: Timestamp,
     ) {
+        let deleted = matches!(kind, RoomsChangeKind::Deleted);
         self.live_events.send(RoomsEvent {
             room: room_to_api(room.id),
             kind,
@@ -1651,6 +1735,12 @@ impl RoomsService {
             archived: room.is_archived(),
             at: timestamp_to_api(at),
         });
+        if let Some(sync) = self.sync.get().cloned() {
+            let rid = room.id;
+            tokio::spawn(async move {
+                sync.publish_room(rid, space_id, deleted).await;
+            });
+        }
     }
 }
 

@@ -305,6 +305,33 @@ pub(super) async fn send_message(
     }
 }
 
+/// Sends a reply to a unified Thread (`POST /api/threads/{id}/reply`), sharing identical
+/// idempotent `clientId` deduplication and server-side routing with `/api/threads/{id}/messages`.
+#[utoipa::path(
+    post,
+    path = "/api/threads/{id}/reply",
+    tag = "threads",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "Canonical thread id, handle, or legacy task/session ref")),
+    request_body = SendThreadMessageRequest,
+    responses(
+        (status = 200, description = "Reply dispatched to room turn, worker, or runner session", body = SendThreadMessageReply),
+        (status = 400, description = "Invalid thread id or empty message without files", body = ErrorBody),
+        (status = 401, description = "No signed-in device", body = ErrorBody),
+        (status = 403, description = "Access denied by scope containment", body = ErrorBody),
+        (status = 404, description = "Thread not found", body = ErrorBody),
+    )
+)]
+pub(super) async fn reply(
+    state: State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    headers: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+    body: Result<JsonBody, Invalid>,
+) -> Response {
+    send_message(state, device, headers, path, body).await
+}
+
 /// Updates a unified Thread's attached Work facet (priority, deadline, goal, status, size, parkedUntil).
 #[utoipa::path(
     patch,

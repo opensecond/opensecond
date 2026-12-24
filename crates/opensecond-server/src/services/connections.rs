@@ -48,7 +48,7 @@ pub fn build_connection_service(
 ) -> (ConnectionService, Arc<KernelConnectionHost>) {
     let host = Arc::new(KernelConnectionHost::new());
     let service = ConnectionService::new(
-        Arc::new(KernelConnectionStorage(db.clone())),
+        Arc::new(KernelConnectionStorage(db.clone(), Arc::clone(&host))),
         Arc::clone(&host) as _,
         parts,
     );
@@ -504,7 +504,7 @@ impl ConnectionHost for KernelConnectionHost {
 }
 
 #[derive(Clone, Debug)]
-struct KernelConnectionStorage(Database);
+struct KernelConnectionStorage(Database, Arc<KernelConnectionHost>);
 
 #[expect(
     clippy::needless_pass_by_value,
@@ -1122,7 +1122,8 @@ impl ConnectionStorage for KernelConnectionStorage {
         at: Timestamp,
     ) -> BoxFuture<'a, Result<Space, ConnectionStorageError>> {
         Box::pin(async move {
-            self.0
+            let space = self
+                .0
                 .spaces()
                 .create(
                     &opensecond_db::NewSpace {
@@ -1135,7 +1136,13 @@ impl ConnectionStorage for KernelConnectionStorage {
                     at,
                 )
                 .await
-                .map_err(db_err)
+                .map_err(db_err)?;
+            if let Some(app) = self.1.app() {
+                app.sync()
+                    .publish_space(space.id, Some(space.clone()), false)
+                    .await;
+            }
+            Ok(space)
         })
     }
 
@@ -1145,7 +1152,8 @@ impl ConnectionStorage for KernelConnectionStorage {
         change: &'a SpaceChange,
     ) -> BoxFuture<'a, Result<Option<Space>, ConnectionStorageError>> {
         Box::pin(async move {
-            self.0
+            let updated = self
+                .0
                 .spaces()
                 .update(
                     id,
@@ -1158,19 +1166,31 @@ impl ConnectionStorage for KernelConnectionStorage {
                     },
                 )
                 .await
-                .map_err(db_err)
+                .map_err(db_err)?;
+            if let Some(space) = updated.as_ref()
+                && let Some(app) = self.1.app()
+            {
+                app.sync()
+                    .publish_space(id, Some(space.clone()), false)
+                    .await;
+            }
+            Ok(updated)
         })
     }
 
     fn space_delete(&self, id: SpaceId) -> BoxFuture<'_, Result<bool, SpaceRemoval>> {
         Box::pin(async move {
-            self.0.spaces().delete(id).await.map_err(|err| match err {
+            let deleted = self.0.spaces().delete(id).await.map_err(|err| match err {
                 opensecond_db::SpaceRemoval::Personal => SpaceRemoval::Personal,
                 opensecond_db::SpaceRemoval::HasRooms(n) => SpaceRemoval::HasRooms(n),
                 opensecond_db::SpaceRemoval::HasAgents(n) => SpaceRemoval::HasAgents(n),
                 opensecond_db::SpaceRemoval::Db(e) => SpaceRemoval::Storage(db_err(e)),
                 other => SpaceRemoval::Storage(ConnectionStorageError(other.to_string())),
-            })
+            })?;
+            if deleted && let Some(app) = self.1.app() {
+                app.sync().publish_space(id, None, true).await;
+            }
+            Ok(deleted)
         })
     }
 

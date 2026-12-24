@@ -67,6 +67,7 @@ impl PinnedMessageStore {
         let existing = pinned_message::Entity::find_by_id(message.get())
             .one(&txn)
             .await?;
+        let room = RoomId::new(row.room_id);
         if existing.is_none() {
             pinned_message::ActiveModel {
                 message_id: Set(row.id),
@@ -75,8 +76,20 @@ impl PinnedMessageStore {
             }
             .insert(&txn)
             .await?;
+            let space_id = crate::sync_changes::room_space_in_tx(&txn, room).await?;
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::EntityCache,
+                    format!("pinned_messages:{}", room.get()),
+                    Some(room),
+                    space_id,
+                    opensecond_core::sync::SyncOp::Upsert,
+                    now,
+                ),
+            )
+            .await?;
         }
-        let room = RoomId::new(row.room_id);
         txn.commit().await?;
         Ok(room)
     }
@@ -97,10 +110,26 @@ impl PinnedMessageStore {
         if row.author == message::Author::Event {
             return Err(PinError::EventNotPinnable);
         }
-        pinned_message::Entity::delete_by_id(message.get())
+        let deleted = pinned_message::Entity::delete_by_id(message.get())
             .exec(&txn)
-            .await?;
+            .await?
+            .rows_affected;
         let room = RoomId::new(row.room_id);
+        if deleted > 0 {
+            let space_id = crate::sync_changes::room_space_in_tx(&txn, room).await?;
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::EntityCache,
+                    format!("pinned_messages:{}", room.get()),
+                    Some(room),
+                    space_id,
+                    opensecond_core::sync::SyncOp::Upsert,
+                    Timestamp::now(),
+                ),
+            )
+            .await?;
+        }
         txn.commit().await?;
         Ok(room)
     }

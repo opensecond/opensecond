@@ -118,6 +118,7 @@ pub(super) struct Inner {
     pub(super) heard: OnceLock<Arc<dyn OwnerHeard>>,
     pub(super) agent_turns: OnceLock<crate::services::agent_turns::AgentTurns>,
     pub(super) browser: OnceLock<crate::services::browser::BrowserService>,
+    pub(super) sync: OnceLock<crate::services::sync::SyncService>,
     pub(super) redelivered: Mutex<std::collections::HashSet<MessageId>>,
     pub(super) tracker: TaskTracker,
     pub(super) turns: Mutex<HashMap<RoomId, RoomTurns>>,
@@ -420,6 +421,7 @@ impl TalkService {
                 heard: OnceLock::new(),
                 agent_turns: OnceLock::new(),
                 browser: OnceLock::new(),
+                sync: OnceLock::new(),
                 redelivered: Mutex::default(),
                 tracker: TaskTracker::new(),
                 turns: Mutex::default(),
@@ -583,6 +585,12 @@ impl TalkService {
     /// Binds [`crate::services::browser::BrowserService`].
     pub fn use_browser(&self, browser: crate::services::browser::BrowserService) {
         drop(self.inner.browser.set(browser));
+    }
+
+    /// Binds [`crate::services::sync::SyncService`] so committed chat messages emit SSE `v=5`
+    /// `chat_message` events with monotonic `seq`.
+    pub fn use_sync(&self, sync: crate::services::sync::SyncService) {
+        drop(self.inner.sync.set(sync));
     }
 
     /// Pushes `title` and `detail` to the phones as an alert from `room`.

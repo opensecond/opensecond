@@ -955,6 +955,35 @@
             }
           },
           {
+            "name": "scope",
+            "in": "query",
+            "description": "Optional live stream scope (`\"home\"` for global typed entity updates on `v=5`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Optional monotonic `sync_changes.seq` replay cursor (alternative to `Last-Event-ID`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "asAgent",
+            "in": "query",
+            "description": "Optional narrowing agent id used to apply fail-closed `ReadableScope` filtering.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "slim",
             "in": "query",
             "description": "`1`: without what a phone reads elsewhere (findings, the assistant's task bodies) or words itself (age labels)",
@@ -1036,6 +1065,123 @@
         ]
       }
     },
+    "/api/sync": {
+      "get": {
+        "tags": [
+          "state"
+        ],
+        "summary": "Returns a bootstrap snapshot (`since=0` or omitted), incremental delta page, or full-reset\nenvelope (`reset: true`) when `since` fell behind retention or moved ahead of server head.",
+        "description": "Rejects MCP runner/agent execution tokens fail-closed (`403`) and unauthenticated calls (`401`)\nin both auth modes.",
+        "operationId": "sync",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Last applied monotonic `sync_seq` (`0` or omitted requests a bootstrap snapshot).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "rooms",
+            "in": "query",
+            "description": "Optional comma-separated prioritized room IDs for `messagesByRoom` hydration.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Optional maximum change rows returned per page (`1..=1000`, default `250`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "asAgent",
+            "in": "query",
+            "description": "Optional narrowing agent id used to apply fail-closed `ReadableScope` projection.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bootstrap, delta, or reset sync envelope",
+            "headers": {
+              "etag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Weak sync ETag for conditional requests"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResponse"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the supplied weak ETag",
+            "headers": {
+              "etag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Weak sync ETag for conditional requests"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid rooms list, zero limit, or malformed asAgent parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Execution token rejected or requested scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/live": {
       "get": {
         "tags": [
@@ -1072,6 +1218,35 @@
             "schema": {
               "$ref": "#/components/schemas/LiveDeliveryMode"
             }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "Optional live stream scope (`\"home\"` for global typed entity updates on `v=5`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Optional monotonic `sync_changes.seq` replay cursor (alternative to `Last-Event-ID`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "asAgent",
+            "in": "query",
+            "description": "Optional narrowing agent id used to apply fail-closed `ReadableScope` filtering.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1087,6 +1262,16 @@
           },
           "401": {
             "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Execution token rejected or requested agent scope denied",
             "content": {
               "application/json": {
                 "schema": {
@@ -2936,7 +3121,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RoomUpdateRequest"
+                "$ref": "#/components/schemas/RoomPatchBody"
               }
             }
           },
@@ -2989,6 +3174,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale groupBriefVersion conflict (`group_brief_conflict`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupBriefConflictBody"
                 }
               }
             }
@@ -8251,6 +8446,93 @@
         "responses": {
           "200": {
             "description": "Message dispatched to room turn, worker, or runner session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendThreadMessageReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread id or empty message without files",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied by scope containment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/reply": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Sends a reply to a unified Thread (`POST /api/threads/{id}/reply`), sharing identical\nidempotent `clientId` deduplication and server-side routing with `/api/threads/{id}/messages`.",
+        "operationId": "reply",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task/session ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendThreadMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Reply dispatched to room turn, worker, or runner session",
             "content": {
               "application/json": {
                 "schema": {
@@ -28020,6 +28302,41 @@
           }
         }
       },
+      "AgentUpdatedEvent": {
+        "type": "object",
+        "description": "Typed `event: agent_updated` SSE `v=5` payload.",
+        "required": [
+          "seq",
+          "agentId"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Monotonic `sync_changes.seq`.",
+            "minimum": 0
+          },
+          "agentId": {
+            "type": "string",
+            "description": "Affected agent id."
+          },
+          "deleted": {
+            "type": "boolean",
+            "description": "`true` when the agent was deleted."
+          },
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentRow",
+                "description": "Updated agent summary row, when not deleted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "AgentVisibilityMode": {
         "type": "string",
         "description": "Calm UI placement mode for an agent.",
@@ -28605,6 +28922,41 @@
           "expired",
           "withdrawn"
         ]
+      },
+      "ApprovalUpdatedEvent": {
+        "type": "object",
+        "description": "Typed `event: approval_updated` SSE `v=5` payload.",
+        "required": [
+          "seq",
+          "approvalId"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Monotonic `sync_changes.seq`.",
+            "minimum": 0
+          },
+          "approvalId": {
+            "$ref": "#/components/schemas/ApprovalId",
+            "description": "Affected approval id."
+          },
+          "deleted": {
+            "type": "boolean",
+            "description": "`true` when the approval was deleted."
+          },
+          "approval": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Approval",
+                "description": "Updated approval payload, when not deleted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "ApprovalsPage": {
         "type": "object",
@@ -42084,6 +42436,45 @@
           }
         }
       },
+      "GroupBriefConflictBody": {
+        "type": "object",
+        "description": "`409 Conflict` payload returned when a `group_brief` write fails optimistic concurrency.",
+        "required": [
+          "error",
+          "code",
+          "groupBriefVersion"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Human-readable conflict description."
+          },
+          "code": {
+            "type": "string",
+            "description": "Machine-readable error code (`\"group_brief_conflict\"`)."
+          },
+          "groupBrief": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Authoritative current server group brief, if set."
+          },
+          "groupBriefVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Authoritative current server group brief version counter.",
+            "minimum": 0
+          },
+          "groupBriefUpdatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Author of the authoritative current server group brief change, if known."
+          }
+        }
+      },
       "GroupEventBlock": {
         "type": "object",
         "description": "Structured payload for a centered in-chat group system event pill.",
@@ -42352,6 +42743,65 @@
               "$ref": "#/components/schemas/ExternalConnection"
             },
             "description": "External people invited into this Scope."
+          }
+        }
+      },
+      "GroupInfoUpdatedEvent": {
+        "type": "object",
+        "description": "Typed `event: group_info_updated` SSE `v=5` payload.",
+        "required": [
+          "seq",
+          "roomId"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Monotonic `sync_changes.seq`.",
+            "minimum": 0
+          },
+          "roomId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Affected group room id."
+          },
+          "groupInfo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GroupInfoResponse",
+                "description": "Optional full Group Info snapshot."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "members": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/GroupMemberView"
+            },
+            "description": "Optional complete updated member roster."
+          },
+          "member": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GroupMemberView",
+                "description": "Optional single added/updated member view."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "removedAgentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when a member was removed from the group."
           }
         }
       },
@@ -59021,6 +59471,29 @@
           }
         }
       },
+      "RoomPatchBody": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RoomUpdateRequest",
+            "description": "Core room update fields flattened onto the JSON object."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "groupBriefVersion": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Optional optimistic concurrency token checked before updating `group_brief`.",
+                "minimum": 0
+              }
+            }
+          }
+        ],
+        "description": "Request body accepted by `PATCH /api/rooms/{id}`, extending [`RoomUpdateRequest`] with\noptional optimistic concurrency checking on `group_brief_version`."
+      },
       "RoomRow": {
         "type": "object",
         "description": "One room's line in the switcher: what waits there and the last thing said.\n\nThe server sends Main first, then the rooms by their last activity, then the quiet ones by\nname.",
@@ -59529,6 +60002,41 @@
           "archived": {
             "type": "boolean",
             "description": "Whether the room is currently archived."
+          }
+        }
+      },
+      "RoomUpdatedEvent": {
+        "type": "object",
+        "description": "Typed `event: room_updated` SSE `v=5` payload.",
+        "required": [
+          "seq",
+          "roomId"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Monotonic `sync_changes.seq`.",
+            "minimum": 0
+          },
+          "roomId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Affected room id."
+          },
+          "deleted": {
+            "type": "boolean",
+            "description": "`true` when the room was permanently deleted."
+          },
+          "room": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomRow",
+                "description": "Updated room row, when not deleted."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -61476,6 +61984,13 @@
               }
             ]
           },
+          "clientId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Echoed client-supplied idempotency key when provided on the request."
+          },
           "taskId": {
             "oneOf": [
               {
@@ -61563,6 +62078,13 @@
           "sendNow": {
             "type": "boolean",
             "description": "When `true`, interrupt any running room turn instead of queueing behind it."
+          },
+          "clientId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional client-supplied idempotency key (`clientId` / `client_id`) for retry\ndeduplication and optimistic outbox reconciliation."
           }
         }
       },
@@ -62717,6 +63239,42 @@
               "null"
             ],
             "description": "The model its rooms start on (empty: none)."
+          }
+        }
+      },
+      "SpaceUpdatedEvent": {
+        "type": "object",
+        "description": "Typed `event: space_updated` SSE `v=5` payload.",
+        "required": [
+          "seq",
+          "spaceId"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Monotonic `sync_changes.seq`.",
+            "minimum": 0
+          },
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Affected Space id."
+          },
+          "deleted": {
+            "type": "boolean",
+            "description": "`true` when the Space was deleted."
+          },
+          "space": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpaceView",
+                "description": "Updated Space view, when not deleted."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -64126,6 +64684,298 @@
           }
         }
       },
+      "SyncEntityEntry": {
+        "type": "object",
+        "description": "Generic cached entity slice delivered inside a [`SyncResponse`].",
+        "required": [
+          "kind",
+          "entityKey",
+          "payload"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Slice kind (`room_notifications`, `pinned_messages`, etc.)."
+          },
+          "entityKey": {
+            "type": "string",
+            "description": "Stable slice key within `kind`."
+          },
+          "roomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Optional associated room id."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payload": {
+            "description": "Serialized slice payload."
+          },
+          "etag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional weak `ETag` for this slice."
+          },
+          "syncSeq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Monotonic sequence number when this slice changed.",
+            "minimum": 0
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional expiry timestamp."
+          }
+        }
+      },
+      "SyncEntityKind": {
+        "type": "string",
+        "description": "Entity families emitted in delta sync tombstones.",
+        "enum": [
+          "space",
+          "room",
+          "agent",
+          "room_member",
+          "message",
+          "thread",
+          "approval",
+          "entity_cache"
+        ]
+      },
+      "SyncMessage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ChatMessage",
+            "description": "Base chat message fields flattened onto the JSON object."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Optional client-supplied idempotency key for optimistic outbox reconciliation."
+              },
+              "isGuestAuthored": {
+                "type": "boolean",
+                "description": "Whether the message was authored by a cross-Space or bounded-thread Guest."
+              }
+            }
+          }
+        ],
+        "description": "Chat message enriched with optional optimistic `clientId` and guest authorship provenance."
+      },
+      "SyncQuery": {
+        "type": "object",
+        "description": "Query parameters for `GET /api/sync`.",
+        "properties": {
+          "since": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Last applied monotonic `sync_seq` (`0` or omitted requests a bootstrap snapshot).",
+            "minimum": 0
+          },
+          "rooms": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional comma-separated prioritized room IDs for `messagesByRoom` hydration."
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Optional maximum change rows returned per page (`1..=1000`, default `250`).",
+            "minimum": 0
+          },
+          "asAgent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional narrowing agent id used to apply fail-closed `ReadableScope` projection."
+          }
+        }
+      },
+      "SyncResponse": {
+        "type": "object",
+        "description": "1-RTT delta sync envelope returned by `GET /api/sync`.",
+        "required": [
+          "seq",
+          "reset",
+          "hasMore",
+          "serverTime",
+          "serverSchemaEpoch"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Monotonic cursor after applying this envelope.",
+            "minimum": 0
+          },
+          "reset": {
+            "type": "boolean",
+            "description": "`true` when the client cursor fell behind retention or ahead of head and must replace\nserver-synced mirror rows (preserving local drafts and outbox)."
+          },
+          "hasMore": {
+            "type": "boolean",
+            "description": "`true` when additional delta pages follow immediately."
+          },
+          "serverTime": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Server wall-clock timestamp when the envelope was built."
+          },
+          "serverSchemaEpoch": {
+            "type": "string",
+            "description": "Server sync schema epoch string."
+          },
+          "spaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceView"
+            },
+            "description": "Created or updated Spaces."
+          },
+          "rooms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoomRow"
+            },
+            "description": "Created or updated rooms."
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentRow"
+            },
+            "description": "Created or updated Agents."
+          },
+          "roomMembers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncRoomMember"
+            },
+            "description": "Created or updated room roster members."
+          },
+          "messagesByRoom": {
+            "type": "object",
+            "description": "Messages keyed by decimal room id string.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/SyncMessage"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "threads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ThreadSummary"
+            },
+            "description": "Created or updated canonical Thread summaries."
+          },
+          "approvals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Approval"
+            },
+            "description": "Created or updated approval requests."
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncEntityEntry"
+            },
+            "description": "Created or updated generic cached entity slices."
+          },
+          "tombstones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncTombstone"
+            },
+            "description": "Deletion tombstones to remove from local mirrors."
+          }
+        }
+      },
+      "SyncRoomMember": {
+        "type": "object",
+        "description": "Room membership row delivered inside a [`SyncResponse`].",
+        "required": [
+          "roomId",
+          "member"
+        ],
+        "properties": {
+          "roomId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Room id owning this roster entry."
+          },
+          "member": {
+            "$ref": "#/components/schemas/GroupMemberView",
+            "description": "Full Group Info member view."
+          }
+        }
+      },
+      "SyncTombstone": {
+        "type": "object",
+        "description": "Deletion tombstone inside a [`SyncResponse`].",
+        "required": [
+          "entityKind",
+          "entityId"
+        ],
+        "properties": {
+          "entityKind": {
+            "$ref": "#/components/schemas/SyncEntityKind",
+            "description": "Deleted entity family."
+          },
+          "entityId": {
+            "type": "string",
+            "description": "Deleted entity key string."
+          },
+          "roomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Associated room id, when scoped to a room."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Monotonic sequence number of the deletion.",
+            "minimum": 0
+          }
+        }
+      },
       "TalkReply": {
         "type": "object",
         "description": "`POST /api/talk`'s answer.",
@@ -64145,12 +64995,19 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/MessageId",
-                "description": "The message's id, when the server gives it."
+                "description": "The committed message's id, when stored directly (or returned from a `clientId` retry)."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "clientId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Echoed client-supplied idempotency key when provided on the request."
           },
           "queued": {
             "oneOf": [
@@ -64222,6 +65079,13 @@
                 "type": "null"
               }
             ]
+          },
+          "clientId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional client-supplied idempotency key (`clientId` / `client_id`) for optimistic outbox\nreconciliation and retry deduplication."
           }
         }
       },
@@ -66319,6 +67183,41 @@
               {
                 "$ref": "#/components/schemas/ThreadExecutionLease",
                 "description": "Optional active execution lease."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ThreadUpdatedEvent": {
+        "type": "object",
+        "description": "Typed `event: thread_updated` SSE `v=5` payload.",
+        "required": [
+          "seq",
+          "threadId"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Monotonic `sync_changes.seq`.",
+            "minimum": 0
+          },
+          "threadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Affected canonical thread room id."
+          },
+          "deleted": {
+            "type": "boolean",
+            "description": "`true` when the thread was deleted."
+          },
+          "thread": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadSummary",
+                "description": "Updated thread summary, when not deleted."
               },
               {
                 "type": "null"

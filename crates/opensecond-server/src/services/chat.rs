@@ -166,8 +166,10 @@ mod tests {
             created_at: Timestamp::from_second(1_800_000_000).unwrap(),
             reply_to: reply_to.map(MessageId::new),
             author_agent_id: None,
+            author_is_guest: false,
             hop: 0,
             run_id: None,
+            client_id: None,
         }
     }
 

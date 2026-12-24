@@ -119,6 +119,7 @@ pub mod setup;
 pub mod spaces;
 pub mod state;
 pub mod switches;
+pub mod sync;
 pub mod talk;
 pub mod task_actions;
 pub mod task_filter;

@@ -435,7 +435,32 @@ impl TalkService {
         if let Some(mut chat_msg) = lines.pop() {
             chat_msg.refs = refs;
             chat_msg.trace = trace;
-            self.inner.live.push_message(room, turn, chat_msg);
+            let seq = if let Some(sync) = self.inner.sync.get() {
+                Some(
+                    sync.publish_message(
+                        room,
+                        turn,
+                        message,
+                        &chat_msg,
+                        message
+                            .author_agent_id
+                            .as_ref()
+                            .map(|a| a.as_str().to_owned()),
+                        None,
+                    )
+                    .await,
+                )
+            } else {
+                None
+            };
+            self.inner.live.push_message_with_sync(
+                room,
+                turn,
+                chat_msg,
+                seq,
+                message.client_id.clone(),
+                message.author_is_guest,
+            );
         }
     }
 
@@ -479,7 +504,32 @@ impl TalkService {
             chat_msg.trace = trace;
             chat_msg.suggested_replies = suggested_replies;
             chat_msg.blocks = blocks;
-            self.inner.live.push_message(room, turn, chat_msg);
+            let seq = if let Some(sync) = self.inner.sync.get() {
+                Some(
+                    sync.publish_message(
+                        room,
+                        turn,
+                        message,
+                        &chat_msg,
+                        message
+                            .author_agent_id
+                            .as_ref()
+                            .map(|a| a.as_str().to_owned()),
+                        None,
+                    )
+                    .await,
+                )
+            } else {
+                None
+            };
+            self.inner.live.push_message_with_sync(
+                room,
+                turn,
+                chat_msg,
+                seq,
+                message.client_id.clone(),
+                message.author_is_guest,
+            );
         }
     }
 
@@ -520,7 +570,7 @@ impl TalkService {
             id: crate::convert::message_to_api(stored.id),
             mine: true,
             event: false,
-            text: stored.text,
+            text: stored.text.clone(),
             time: opensecond_core::message::age_label(stored.created_at, now),
             at: crate::convert::timestamp_to_api(stored.created_at),
             files: Vec::new(),
@@ -536,7 +586,22 @@ impl TalkService {
             suggested_replies: Vec::new(),
             blocks: Vec::new(),
         });
-        self.inner.live.push_message(room, None, msg.clone());
+        let seq = if let Some(sync) = self.inner.sync.get() {
+            Some(
+                sync.publish_message(room, None, &stored, &msg, None, None)
+                    .await,
+            )
+        } else {
+            None
+        };
+        self.inner.live.push_message_with_sync(
+            room,
+            None,
+            msg.clone(),
+            seq,
+            stored.client_id,
+            stored.author_is_guest,
+        );
         Ok(msg)
     }
 
@@ -605,7 +670,7 @@ impl TalkService {
             id: crate::convert::message_to_api(stored.id),
             mine: false,
             event: false,
-            text: stored.text,
+            text: stored.text.clone(),
             time: opensecond_core::message::age_label(stored.created_at, now),
             at: crate::convert::timestamp_to_api(stored.created_at),
             files: Vec::new(),
@@ -625,7 +690,29 @@ impl TalkService {
         });
         msg.blocks = blocks.to_vec();
         msg.suggested_replies = suggested_replies.to_vec();
-        self.inner.live.push_message(room, None, msg.clone());
+        let seq = if let Some(sync) = self.inner.sync.get() {
+            Some(
+                sync.publish_message(
+                    room,
+                    None,
+                    &stored,
+                    &msg,
+                    Some(reply_agent_id.as_str().to_owned()),
+                    None,
+                )
+                .await,
+            )
+        } else {
+            None
+        };
+        self.inner.live.push_message_with_sync(
+            room,
+            None,
+            msg.clone(),
+            seq,
+            stored.client_id,
+            stored.author_is_guest,
+        );
         Ok(msg)
     }
 }

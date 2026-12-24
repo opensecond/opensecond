@@ -20,15 +20,15 @@ pub(crate) async fn what_is_said_is_in_the_chat_and_the_reply_comes_after() {
         )
         .await;
     assert_eq!(said.status, 200);
-    assert_eq!(
-        said.read_as::<TalkReply>(),
-        TalkReply {
-            ok: true,
-            started: true,
-            id: None,
-            queued: None,
-        }
+    let reply: TalkReply = said.read_as();
+    assert!(reply.ok);
+    assert!(reply.started);
+    assert!(
+        reply.id.is_some(),
+        "regular room /api/talk returns committed message id"
     );
+    assert!(reply.queued.is_none());
+    assert!(reply.client_id.is_none());
     app.settle().await;
 
     let state: State = app

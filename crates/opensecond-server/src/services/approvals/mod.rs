@@ -273,6 +273,8 @@ struct Inner {
     retries: Mutex<HashMap<ApprovalId, RetryState>>,
     /// Push notification service bound after construction for urgency-tier routing.
     push: OnceLock<crate::services::push::PushService>,
+    /// Delta sync hub bound after construction for SSE `v=5` `approval_updated` broadcasts.
+    sync: OnceLock<crate::services::sync::SyncService>,
 }
 
 /// A request ready to be made: its agent, the request, and its files as read.
@@ -330,6 +332,7 @@ impl ApprovalService {
                 in_flight: Mutex::new(HashSet::new()),
                 retries: Mutex::new(HashMap::new()),
                 push: OnceLock::new(),
+                sync: OnceLock::new(),
             }),
         }
     }
@@ -338,6 +341,12 @@ impl ApprovalService {
     /// notifications according to their urgency tier.
     pub fn use_push(&self, push: crate::services::push::PushService) {
         drop(self.inner.push.set(push));
+    }
+
+    /// Binds [`SyncService`](crate::services::sync::SyncService) so approval state changes emit
+    /// typed SSE `v=5` `approval_updated` events.
+    pub fn use_sync(&self, sync: crate::services::sync::SyncService) {
+        drop(self.inner.sync.set(sync));
     }
 
     pub(super) fn try_claim_delivery(&self, id: ApprovalId) -> Option<InFlightGuard> {
@@ -748,6 +757,9 @@ impl ApprovalService {
             state: view::state(request.state),
             pending,
         });
+        if let Some(sync) = self.inner.sync.get() {
+            sync.publish_approval(request.id, None, false).await;
+        }
     }
 
     /// The requests in `state` (a word of the contract) of `agent`, newest first. A state or

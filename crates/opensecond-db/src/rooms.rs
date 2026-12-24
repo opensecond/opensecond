@@ -54,6 +54,16 @@ pub enum RoomStoreError {
     /// A bounded task thread cannot be deleted via the channel delete operation.
     #[error("Task threads cannot be deleted directly")]
     TaskThreadNotChannel,
+    /// Optimistic concurrency check failed on `rooms.group_brief_version`.
+    #[error("group brief was updated elsewhere")]
+    BriefVersionConflict {
+        /// Authoritative current server brief text.
+        current_brief: Option<String>,
+        /// Authoritative current server version counter.
+        current_version: i32,
+        /// Author of the authoritative current server brief change.
+        updated_by: Option<String>,
+    },
     /// A conversation-tree invariant refused the operation.
     #[error(transparent)]
     Tree(#[from] TreeRefusal),
@@ -412,6 +422,21 @@ impl RoomStore {
             .filter(room::Column::Id.eq(id.get()))
             .exec(&txn)
             .await?;
+        if updated.rows_affected > 0 {
+            let space_id = crate::sync_changes::room_space_in_tx(&txn, id).await?;
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Room,
+                    id.get().to_string(),
+                    Some(id),
+                    space_id,
+                    opensecond_core::sync::SyncOp::Upsert,
+                    now,
+                ),
+            )
+            .await?;
+        }
         txn.commit().await?;
         Ok(updated.rows_affected > 0)
     }
@@ -427,14 +452,31 @@ impl RoomStore {
         id: RoomId,
         project: Option<ProjectId>,
     ) -> Result<bool, DbError> {
+        let txn = begin_write(&self.conn).await?;
         let updated = room::Entity::update_many()
             .col_expr(
                 room::Column::ProjectId,
                 Expr::value(project.map(ProjectId::get)),
             )
             .filter(room::Column::Id.eq(id.get()))
-            .exec(&self.conn)
+            .exec(&txn)
             .await?;
+        if updated.rows_affected > 0 {
+            let space_id = crate::sync_changes::room_space_in_tx(&txn, id).await?;
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Room,
+                    id.get().to_string(),
+                    Some(id),
+                    space_id,
+                    opensecond_core::sync::SyncOp::Upsert,
+                    Timestamp::now(),
+                ),
+            )
+            .await?;
+        }
+        txn.commit().await?;
         Ok(updated.rows_affected > 0)
     }
 
@@ -444,6 +486,7 @@ impl RoomStore {
     ///
     /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
     pub async fn create(&self, name: &str, now: Timestamp) -> Result<Room, DbError> {
+        let txn = begin_write(&self.conn).await?;
         let row = room::ActiveModel {
             name: Set(name.to_owned()),
             created_at: Set(millis(now)),
@@ -453,8 +496,21 @@ impl RoomStore {
             archived_at: Set(None),
             ..Default::default()
         }
-        .insert(&self.conn)
+        .insert(&txn)
         .await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                row.id.to_string(),
+                Some(RoomId::new(row.id)),
+                Some(SpaceId::new(row.space_id)),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+        txn.commit().await?;
         from_row(row)
     }
 
@@ -524,6 +580,18 @@ impl RoomStore {
         }
         .insert(&txn)
         .await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                inserted.id.to_string(),
+                Some(RoomId::new(inserted.id)),
+                Some(space_id),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
         txn.commit().await?;
         Ok(from_row(inserted)?)
     }
@@ -540,15 +608,59 @@ impl RoomStore {
         brief: Option<&str>,
         updated_by: Option<&str>,
     ) -> Result<Room, RoomStoreError> {
-        let Some(row) = room::Entity::find_by_id(id.get()).one(&self.conn).await? else {
+        self.set_group_brief_checked(id, brief, updated_by, None, Timestamp::now())
+            .await
+    }
+
+    /// Sets or clears a room's editable `group_brief` with optional optimistic concurrency check
+    /// on `expected_version`, atomically recording a `room` change in `sync_changes`.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::NotFound`], [`RoomStoreError::BriefVersionConflict`], or
+    /// [`RoomStoreError::Db`].
+    pub async fn set_group_brief_checked(
+        &self,
+        id: RoomId,
+        brief: Option<&str>,
+        updated_by: Option<&str>,
+        expected_version: Option<i32>,
+        now: Timestamp,
+    ) -> Result<Room, RoomStoreError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(row) = room::Entity::find_by_id(id.get()).one(&txn).await? else {
             return Err(RoomStoreError::NotFound(id));
         };
+        if let Some(expected) = expected_version
+            && row.group_brief_version != expected
+        {
+            return Err(RoomStoreError::BriefVersionConflict {
+                current_brief: row.group_brief,
+                current_version: row.group_brief_version,
+                updated_by: row.group_brief_updated_by,
+            });
+        }
         let next_version = row.group_brief_version.saturating_add(1);
+        let space_id = SpaceId::new(row.space_id);
         let mut active = row.into_active_model();
         active.group_brief = Set(brief.map(str::to_owned));
         active.group_brief_version = Set(next_version);
         active.group_brief_updated_by = Set(updated_by.map(str::to_owned));
-        Ok(from_row(active.update(&self.conn).await?)?)
+        let updated = active.update(&txn).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                id.get().to_string(),
+                Some(id),
+                Some(space_id),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+        txn.commit().await?;
+        Ok(from_row(updated)?)
     }
 
     /// Sets or clears a room's designated `lead_agent_id` (separate from per-member mode).
@@ -561,12 +673,28 @@ impl RoomStore {
         id: RoomId,
         lead: Option<&AgentId>,
     ) -> Result<Room, RoomStoreError> {
-        let Some(row) = room::Entity::find_by_id(id.get()).one(&self.conn).await? else {
+        let txn = begin_write(&self.conn).await?;
+        let Some(row) = room::Entity::find_by_id(id.get()).one(&txn).await? else {
             return Err(RoomStoreError::NotFound(id));
         };
+        let space_id = SpaceId::new(row.space_id);
         let mut active = row.into_active_model();
         active.lead_agent_id = Set(lead.map(|id| id.as_str().to_owned()));
-        Ok(from_row(active.update(&self.conn).await?)?)
+        let updated = active.update(&txn).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                id.get().to_string(),
+                Some(id),
+                Some(space_id),
+                opensecond_core::sync::SyncOp::Upsert,
+                Timestamp::now(),
+            ),
+        )
+        .await?;
+        txn.commit().await?;
+        Ok(from_row(updated)?)
     }
 
     /// Counts non-archived bounded child Threads directly nested under `parent`.
@@ -699,11 +827,38 @@ impl RoomStore {
             if !descendants.is_empty() {
                 room::Entity::update_many()
                     .col_expr(room::Column::SpaceId, Expr::value(next_space.get()))
-                    .filter(room::Column::Id.is_in(descendants))
+                    .filter(room::Column::Id.is_in(descendants.clone()))
                     .exec(&txn)
                     .await?;
+                let now = Timestamp::now();
+                for child_id in descendants {
+                    crate::sync_changes::SyncChangeStore::record_in_tx(
+                        &txn,
+                        &crate::sync_changes::NewSyncChange::new(
+                            opensecond_core::sync::SyncEntityKind::Room,
+                            child_id.to_string(),
+                            Some(RoomId::new(child_id)),
+                            Some(next_space),
+                            opensecond_core::sync::SyncOp::Upsert,
+                            now,
+                        ),
+                    )
+                    .await?;
+                }
             }
         }
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                saved.id.to_string(),
+                Some(RoomId::new(saved.id)),
+                Some(SpaceId::new(saved.space_id)),
+                opensecond_core::sync::SyncOp::Upsert,
+                Timestamp::now(),
+            ),
+        )
+        .await?;
         txn.commit().await?;
         Ok(from_row(saved)?)
     }
@@ -736,6 +891,18 @@ impl RoomStore {
         let mut active: room::ActiveModel = existing.into();
         active.name = Set(name.to_owned());
         let saved = active.update(&txn).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                saved.id.to_string(),
+                Some(RoomId::new(saved.id)),
+                Some(SpaceId::new(saved.space_id)),
+                opensecond_core::sync::SyncOp::Upsert,
+                Timestamp::now(),
+            ),
+        )
+        .await?;
         txn.commit().await?;
         Ok(from_row(saved)?)
     }
@@ -881,10 +1048,48 @@ impl RoomStore {
             .await?;
 
         // Delete deepest bounded descendants first, then the channel itself.
+        let now = Timestamp::now();
+        let space_id = Some(SpaceId::new(row.space_id));
         for rid in descendants.iter().rev() {
             room::Entity::delete_by_id(*rid).exec(&txn).await?;
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Thread,
+                    rid.to_string(),
+                    Some(RoomId::new(*rid)),
+                    space_id,
+                    opensecond_core::sync::SyncOp::Delete,
+                    now,
+                ),
+            )
+            .await?;
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Room,
+                    rid.to_string(),
+                    Some(RoomId::new(*rid)),
+                    space_id,
+                    opensecond_core::sync::SyncOp::Delete,
+                    now,
+                ),
+            )
+            .await?;
         }
         room::Entity::delete_by_id(row.id).exec(&txn).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                row.id.to_string(),
+                Some(RoomId::new(row.id)),
+                space_id,
+                opensecond_core::sync::SyncOp::Delete,
+                now,
+            ),
+        )
+        .await?;
 
         txn.commit().await?;
         Ok(DeletedRoom {
@@ -1024,6 +1229,30 @@ pub(crate) async fn insert_thread<C: ConnectionTrait>(
     }
     .insert(conn)
     .await?;
+    crate::sync_changes::SyncChangeStore::record_in_tx(
+        conn,
+        &crate::sync_changes::NewSyncChange::new(
+            opensecond_core::sync::SyncEntityKind::Room,
+            inserted.id.to_string(),
+            Some(RoomId::new(inserted.id)),
+            Some(SpaceId::new(inserted.space_id)),
+            opensecond_core::sync::SyncOp::Upsert,
+            now,
+        ),
+    )
+    .await?;
+    crate::sync_changes::SyncChangeStore::record_in_tx(
+        conn,
+        &crate::sync_changes::NewSyncChange::new(
+            opensecond_core::sync::SyncEntityKind::Thread,
+            inserted.id.to_string(),
+            Some(RoomId::new(inserted.id)),
+            Some(SpaceId::new(inserted.space_id)),
+            opensecond_core::sync::SyncOp::Upsert,
+            now,
+        ),
+    )
+    .await?;
     Ok(from_row(inserted)?)
 }
 
@@ -1099,7 +1328,20 @@ pub(crate) async fn move_thread<C: ConnectionTrait>(
     if let Some(project) = new.project.map(ProjectId::get).or(parent.project_id) {
         active.project_id = Set(Some(project));
     }
-    Ok(from_row(active.update(conn).await?)?)
+    let updated = active.update(conn).await?;
+    crate::sync_changes::SyncChangeStore::record_in_tx(
+        conn,
+        &crate::sync_changes::NewSyncChange::new(
+            opensecond_core::sync::SyncEntityKind::Room,
+            updated.id.to_string(),
+            Some(RoomId::new(updated.id)),
+            Some(SpaceId::new(updated.space_id)),
+            opensecond_core::sync::SyncOp::Upsert,
+            Timestamp::now(),
+        ),
+    )
+    .await?;
+    Ok(from_row(updated)?)
 }
 
 pub(crate) fn from_row(row: room::Model) -> Result<Room, DbError> {

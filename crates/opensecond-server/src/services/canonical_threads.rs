@@ -752,6 +752,10 @@ impl CanonicalThreadService {
     /// [`CanonicalThreadError::Refused`] for invalid inputs/family rooms,
     /// [`CanonicalThreadError::Forbidden`] on Space or agent isolation violations, or
     /// [`CanonicalThreadError::NotFound`] for missing anchor/channel/parent.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "creates thread room, work metadata, optional opening message, and publishes sync event"
+    )]
     pub async fn create(
         &self,
         req: CreateThreadRequest,
@@ -854,6 +858,7 @@ impl CanonicalThreadService {
             caller_scope,
         )
         .await?;
+        Box::pin(self.app.sync().publish_thread(thread_room.id, false)).await;
         Box::pin(self.detail(&thread_room.id.get().to_string(), caller_scope)).await
     }
 
@@ -985,6 +990,7 @@ impl CanonicalThreadService {
                     reply_quote: None,
                     quotes: Vec::new(),
                     send_now: false,
+                    client_id: None,
                 },
                 caller_scope,
             ))
@@ -1376,6 +1382,7 @@ impl CanonicalThreadService {
         {
             return Err(CanonicalThreadError::Refused(error.to_string()));
         }
+        Box::pin(self.app.sync().publish_thread(room.id, false)).await;
         Box::pin(self.detail(&room.id.get().to_string(), caller_scope)).await
     }
 
@@ -1490,6 +1497,7 @@ impl CanonicalThreadService {
                 .update(task_id, change, Who::Person, None)
                 .await?;
         }
+        Box::pin(self.app.sync().publish_thread(room.id, false)).await;
         Box::pin(self.detail(&room.id.get().to_string(), caller_scope)).await
     }
 
@@ -1547,6 +1555,10 @@ impl CanonicalThreadService {
     ///
     /// [`CanonicalThreadError::NotFound`], [`CanonicalThreadError::Forbidden`],
     /// [`CanonicalThreadError::Refused`], or [`CanonicalThreadError::Database`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches thread messages across standalone sessions, steering workers, and room turns"
+    )]
     pub async fn send_message(
         &self,
         id_ref: &str,
@@ -1589,7 +1601,13 @@ impl CanonicalThreadService {
                     let reply = self
                         .app
                         .task_threads()
-                        .steer(room.id, req.text, files, quotes)
+                        .steer_with_client_id(
+                            room.id,
+                            req.text,
+                            files,
+                            quotes,
+                            req.client_id.as_deref(),
+                        )
                         .await?;
                     let delivery = if reply.to == MessageTo::Session {
                         "runner_session"
@@ -1609,9 +1627,17 @@ impl CanonicalThreadService {
                     let said = self
                         .app
                         .talk()
-                        .talk_with_files_and_quotes(room.id, req.text, files, quotes, mode)
+                        .talk_with_files_quotes_and_client_id(
+                            room.id,
+                            req.text,
+                            files,
+                            quotes,
+                            mode,
+                            req.client_id.as_deref(),
+                        )
                         .await?;
-                    if let Some(ThreadRoute::Chat(task)) = route
+                    if !matches!(said, Said::Duplicate(_))
+                        && let Some(ThreadRoute::Chat(task)) = route
                         && let Err(error) = self.app.tasks().said_in_scope(task, &note_text).await
                     {
                         tracing::warn!(room = %room.id, %error, "task did not note scope message");
@@ -1624,6 +1650,13 @@ impl CanonicalThreadService {
                             false,
                             true,
                         ),
+                        Said::Duplicate(msg) => (
+                            Some(message_to_api(msg.id)),
+                            None,
+                            "room_turn".to_owned(),
+                            false,
+                            false,
+                        ),
                         Said::Queued(_) => (None, None, "queued".to_owned(), true, false),
                     }
                 };
@@ -1635,6 +1668,7 @@ impl CanonicalThreadService {
                     thread_id: Some(room_to_api(room.id)),
                     handle: Some(format!("thread-{}", room.id.get())),
                     message_id,
+                    client_id: req.client_id,
                     task_id: room.task.map(task_to_api),
                     session_id,
                     delivery,
@@ -1673,6 +1707,7 @@ impl CanonicalThreadService {
             thread_id: None,
             handle: None,
             message_id: None,
+            client_id: None,
             task_id: None,
             session_id: Some(opensecond_api::ids::SessionId::new(session_id.as_str())),
             delivery: "runner_session".to_owned(),
@@ -1754,6 +1789,7 @@ impl CanonicalThreadService {
             previous_agent_id.as_ref(),
             new_fence,
         );
+        Box::pin(self.app.sync().publish_thread(room.id, false)).await;
         Ok(AssignThreadResponse {
             thread_id: room_to_api(room.id),
             assignee_kind,

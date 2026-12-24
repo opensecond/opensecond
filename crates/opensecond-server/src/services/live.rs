@@ -764,16 +764,34 @@ impl LiveHub {
     /// Pushes a committed chat message immediately to v2 room stream subscribers; when `turn`
     /// is a running turn (the room's own or a lane's), the event names that turn's Agent.
     pub fn push_message(&self, room: RoomId, turn: Option<u64>, message: ChatMessage) {
+        self.push_message_with_sync(room, turn, message, None, None, false);
+    }
+
+    /// Pushes a committed chat message enriched with monotonic `sync_changes.seq`, optional
+    /// optimistic `client_id`, and guest authorship provenance for SSE `v=5` streams.
+    pub fn push_message_with_sync(
+        &self,
+        room: RoomId,
+        turn: Option<u64>,
+        message: ChatMessage,
+        seq: Option<u64>,
+        client_id: Option<String>,
+        is_guest_authored: bool,
+    ) {
         {
             let rooms = self.channels();
             if let Some(entry) = rooms.get(&room) {
                 let (agent_id, agent_name) = turn.map_or((None, None), |turn| entry.agent_of(turn));
                 entry.send(
                     RoomStreamEvent::Message(Box::new(LiveMessageEvent {
+                        seq,
+                        room_id: Some(crate::convert::room_to_api(room)),
                         turn,
                         message,
                         agent_id,
                         agent_name,
+                        client_id,
+                        is_guest_authored,
                     })),
                     false,
                 );

@@ -271,6 +271,42 @@ impl AgentStore {
         }
         .insert(&txn)
         .await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                room.id.to_string(),
+                Some(RoomId::new(room.id)),
+                Some(agent.home_space),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Agent,
+                agent.id.as_str().to_owned(),
+                Some(RoomId::new(room.id)),
+                Some(agent.home_space),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::RoomMember,
+                format!("{}:{}", room.id, agent.id.as_str()),
+                Some(RoomId::new(room.id)),
+                Some(agent.home_space),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
         txn.commit().await?;
         Ok(agent)
     }
@@ -338,8 +374,46 @@ impl AgentStore {
         }
         .insert(&txn)
         .await?;
+        let dm_room = RoomId::new(inserted.id);
+        let space_id = SpaceId::new(inserted.space_id);
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                inserted.id.to_string(),
+                Some(dm_room),
+                Some(space_id),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Agent,
+                id.as_str().to_owned(),
+                Some(dm_room),
+                Some(space_id),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::RoomMember,
+                format!("{}:{}", inserted.id, id.as_str()),
+                Some(dm_room),
+                Some(space_id),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
         txn.commit().await?;
-        Ok((RoomId::new(inserted.id), true))
+        Ok((dm_room, true))
     }
 
     /// Changes the agent `agent.id` to `agent`.
@@ -367,6 +441,18 @@ impl AgentStore {
         check_room_and_project(&txn, agent).await?;
         let row = rows::agent_row(agent, old.created_at, now);
         row.update(&txn).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Agent,
+                agent.id.as_str().to_owned(),
+                agent.dm_room_id,
+                Some(agent.home_space),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
         txn.commit().await?;
         Ok(())
     }
@@ -440,6 +526,20 @@ impl AgentStore {
         let deleted = configured_agent::Entity::delete_by_id(id.as_str())
             .exec(&txn)
             .await?;
+        if deleted.rows_affected == 1 {
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Agent,
+                    id.as_str().to_owned(),
+                    agent.dm_room_id.map(RoomId::new),
+                    Some(SpaceId::new(agent.home_space)),
+                    opensecond_core::sync::SyncOp::Delete,
+                    Timestamp::now(),
+                ),
+            )
+            .await?;
+        }
         txn.commit().await?;
         Ok(deleted.rows_affected == 1)
     }
@@ -464,6 +564,18 @@ pub(crate) async fn create_in(
     rows::agent_row(agent, millis(now), now)
         .insert(conn)
         .await?;
+    crate::sync_changes::SyncChangeStore::record_in_tx(
+        conn,
+        &crate::sync_changes::NewSyncChange::new(
+            opensecond_core::sync::SyncEntityKind::Agent,
+            agent.id.as_str().to_owned(),
+            agent.dm_room_id,
+            Some(agent.home_space),
+            opensecond_core::sync::SyncOp::Upsert,
+            now,
+        ),
+    )
+    .await?;
     if !agent.id.is_main()
         && let Some(dm_room_id) = agent.dm_room_id
     {
