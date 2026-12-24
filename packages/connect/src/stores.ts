@@ -123,17 +123,29 @@ interface PersistedTicket {
 export interface PersistedRelayState {
   machineId: string | null;
   pinnedKeyB64: string | null;
+  machineStaticKeyB64?: string | null;
+  machineStaticExpiresMs?: number | null;
   routes: CandidateRoute[];
   sealed: number[];
   tickets: Record<string, PersistedTicket>;
 }
 
-const emptyRelayState = (): PersistedRelayState => ({ machineId: null, pinnedKeyB64: null, routes: [], sealed: [], tickets: {} });
+const emptyRelayState = (): PersistedRelayState => ({
+  machineId: null,
+  pinnedKeyB64: null,
+  machineStaticKeyB64: null,
+  machineStaticExpiresMs: null,
+  routes: [],
+  sealed: [],
+  tickets: {},
+});
 
 export interface RelayStore {
   load(): Promise<PersistedRelayState>;
   getState(): PersistedRelayState;
   getPinnedKeyBytes(): Uint8Array | null;
+  getPinnedStaticKey(nowMs?: number): Uint8Array | null;
+  saveMachineStaticKey(staticKey: Uint8Array, expiresMs: number): Promise<void>;
   hasRelayRoute(): boolean;
   getTicketStore(): TicketStore;
   saveRouteList(list: RouteList, explicitUrls?: readonly string[]): Promise<void>;
@@ -164,6 +176,8 @@ export function createRelayStore(storage: KeyValueStorage, storageKey: string): 
         state = {
           machineId: typeof parsed.machineId === "string" ? parsed.machineId : null,
           pinnedKeyB64: typeof parsed.pinnedKeyB64 === "string" ? parsed.pinnedKeyB64 : null,
+          machineStaticKeyB64: typeof parsed.machineStaticKeyB64 === "string" ? parsed.machineStaticKeyB64 : null,
+          machineStaticExpiresMs: typeof parsed.machineStaticExpiresMs === "number" ? parsed.machineStaticExpiresMs : null,
           routes: Array.isArray(parsed.routes) ? parsed.routes : [],
           sealed: Array.isArray(parsed.sealed) ? parsed.sealed : [],
           tickets: parsed.tickets && typeof parsed.tickets === "object" ? parsed.tickets : {},
@@ -188,6 +202,25 @@ export function createRelayStore(storage: KeyValueStorage, storageKey: string): 
     if (state.pinnedKeyB64 === null) return null;
     const dec = decodeBase64Url(state.pinnedKeyB64, 32);
     return dec.ok ? dec.bytes : null;
+  }
+
+  function getPinnedStaticKey(nowMs: number = Date.now()): Uint8Array | null {
+    if (!state.machineStaticKeyB64) return null;
+    if (typeof state.machineStaticExpiresMs === "number" && state.machineStaticExpiresMs <= nowMs) {
+      return null;
+    }
+    const dec = decodeBase64Url(state.machineStaticKeyB64, 32);
+    return dec.ok ? dec.bytes : null;
+  }
+
+  async function saveMachineStaticKey(staticKey: Uint8Array, expiresMs: number): Promise<void> {
+    await load();
+    state = {
+      ...state,
+      machineStaticKeyB64: encodeBase64Url(staticKey),
+      machineStaticExpiresMs: expiresMs,
+    };
+    await persist(state);
   }
 
   function hasRelayRoute(): boolean {
@@ -296,6 +329,8 @@ export function createRelayStore(storage: KeyValueStorage, storageKey: string): 
     load,
     getState: () => state,
     getPinnedKeyBytes,
+    getPinnedStaticKey,
+    saveMachineStaticKey,
     hasRelayRoute,
     getTicketStore: () => ticketStore,
     saveRouteList,

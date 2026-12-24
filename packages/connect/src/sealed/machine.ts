@@ -4,10 +4,21 @@ import { sealedPrologue } from "../statements";
 import { RecordCipher } from "./cipher";
 import { EARLY_DATA_MAX } from "./device";
 import { Extensions } from "./extensions";
-import { encodeFrame, FrameInbox, HANDSHAKE_FRAME_MAX, HANDSHAKE_FRAME_MIN, RECORD_FRAME_MAX, RECORD_FRAME_MIN } from "./frame";
+import {
+  encodeFrame,
+  FrameInbox,
+  HANDSHAKE_FRAME_MAX,
+  HANDSHAKE_FRAME_MIN,
+  IK_HANDSHAKE_FRAME_MAX,
+  IK_HANDSHAKE_FRAME_MIN,
+  RECORD_FRAME_MAX,
+  RECORD_FRAME_MIN,
+} from "./frame";
 import { Hello, HelloError } from "./hello";
-import { NoiseError, NoiseResponder } from "./noise";
-import { encodeDevicePreamble, encodeRefusal, SEALED_SPEAKS, tryDecodeDevicePreamble } from "./preamble";
+import { decodeIkClientPayload, IkPayloadError } from "./ik";
+import { NoiseError, NoiseIkResponder, NoiseResponder } from "./noise";
+import { encodeDevicePreamble, encodeRefusal, SEALED_SPEAKS, SEALED_VERSION_IK, tryDecodeDevicePreamble } from "./preamble";
+import type { ReplayCache, ReplayRejection } from "./replay";
 import {
   type AcceptKind,
   CloseCode,
@@ -26,6 +37,7 @@ export interface MachineConfig {
   machineId: string;
   relayHost: string;
   speaks?: readonly number[];
+  replayCache?: ReplayCache;
   fixedEphemeral?: Uint8Array;
   random?: RandomBytes;
 }
@@ -36,6 +48,7 @@ export type MachineDecision =
 export type MachineEvent =
   | { type: "declined" }
   | { type: "hello"; deviceKey: Uint8Array; handshakeHash: Uint8Array }
+  | { type: "early_data_0rtt"; data: Uint8Array; rejected: ReplayRejection | null }
   | { type: "data"; data: Uint8Array }
   | { type: "pong"; bytes: Uint8Array }
   | { type: "closed"; code: CloseCodeValue; reason: string };
@@ -61,6 +74,7 @@ export class MachineSession {
     machineId: string;
     relayHost: string;
     speaks: readonly number[];
+    replayCache?: ReplayCache;
     fixedEphemeral?: Uint8Array;
     random?: RandomBytes;
   };
@@ -72,6 +86,7 @@ export class MachineSession {
   private outputChunks: Uint8Array[] = [];
   private readonly events: MachineEvent[] = [];
   private readonly early: Uint8Array[] = [];
+  private ikEarly: { data: Uint8Array; rejected: ReplayRejection | null } | null = null;
   private earlyBytes = 0;
   private handshakeHashValue: Uint8Array | null = null;
   private deviceKeyValue: Uint8Array | null = null;
@@ -83,6 +98,7 @@ export class MachineSession {
       machineId: config.machineId,
       relayHost: config.relayHost,
       speaks: config.speaks ?? SEALED_SPEAKS,
+      replayCache: config.replayCache,
       fixedEphemeral: config.fixedEphemeral,
       random: config.random,
     };
@@ -125,6 +141,7 @@ export class MachineSession {
       this.state = "closed";
       this.inbox.clear();
       this.early.length = 0;
+      this.ikEarly = null;
       throw err;
     }
   }
@@ -153,12 +170,19 @@ export class MachineSession {
       if (this.state === "message1") {
         let frame: Uint8Array | null;
         try {
-          frame = this.inbox.readFrame(HANDSHAKE_FRAME_MIN, HANDSHAKE_FRAME_MAX);
+          frame =
+            this.offeredVersion === SEALED_VERSION_IK
+              ? this.inbox.readFrame(IK_HANDSHAKE_FRAME_MIN, IK_HANDSHAKE_FRAME_MAX)
+              : this.inbox.readFrame(HANDSHAKE_FRAME_MIN, HANDSHAKE_FRAME_MAX);
         } catch {
           throw new MachineSessionError("cut", "invalid handshake frame length");
         }
         if (!frame) return;
-        await this.readMessage1(frame);
+        if (this.offeredVersion === SEALED_VERSION_IK) {
+          await this.readIkMessage1(frame, nowMs);
+        } else {
+          await this.readMessage1(frame);
+        }
         continue;
       }
 
@@ -212,6 +236,69 @@ export class MachineSession {
     this.outputChunks.push(encodeDevicePreamble(this.offeredVersion), encodeFrame(msg2));
     this.handshake = responder;
     this.state = "message3";
+  }
+
+  private async readIkMessage1(frame: Uint8Array, nowMs: number): Promise<void> {
+    if (frame.length < IK_HANDSHAKE_FRAME_MIN) {
+      throw new MachineSessionError("cut", "Noise_IK flight 1 too short");
+    }
+    const prologue = sealedPrologue(this.config.machineId, "relay", this.config.relayHost);
+    const responder = new NoiseIkResponder({
+      prologue,
+      staticKey: this.config.staticKey,
+      ephemeralSecret: this.config.fixedEphemeral,
+      random: this.config.random,
+    });
+    let flight1: Awaited<ReturnType<NoiseIkResponder["readMessage1"]>>;
+    try {
+      flight1 = await responder.readMessage1(frame);
+    } catch (err) {
+      throw new MachineSessionError("cut", err instanceof Error ? err.message : "invalid Noise_IK flight 1");
+    }
+
+    const finishFlight2 = () => {
+      const f2 = responder.writeMessage2(this.helloBytes);
+      this.outputChunks.push(encodeDevicePreamble(this.offeredVersion), encodeFrame(f2.message));
+      this.cipher = new RecordCipher(f2.transport.send, f2.transport.receive, nowMs);
+      this.handshakeHashValue = f2.transport.handshakeHash;
+      return f2.transport;
+    };
+
+    let parsed: ReturnType<typeof decodeIkClientPayload>;
+    try {
+      parsed = decodeIkClientPayload(flight1.payload);
+    } catch (err) {
+      finishFlight2();
+      if (err instanceof IkPayloadError && err.kind === "timestamp") {
+        throw this.refuseNow(CloseCode.Statement, "statement");
+      }
+      if (err instanceof HelloError && (err.kind === "key" || err.kind === "expires")) {
+        throw this.refuseNow(CloseCode.Statement, "statement");
+      }
+      throw this.refuseNow(CloseCode.Protocol, "protocol");
+    }
+
+    const stmt = parsed.hello.check("device", flight1.remoteStatic, nowMs);
+    if (!stmt.ok) {
+      finishFlight2();
+      throw this.refuseNow(CloseCode.Statement, "statement");
+    }
+
+    const rejected: ReplayRejection | null = this.config.replayCache
+      ? this.config.replayCache.checkAndRecord(flight1.remoteStatic, flight1.remoteEphemeral, parsed.clientTimeMs, nowMs)
+      : "unconfigured";
+
+    if (parsed.earlyData.length === 0 && rejected !== null) {
+      throw new MachineSessionError("cut", `Noise_IK flight 1 rejected: ${rejected}`);
+    }
+
+    const transport = finishFlight2();
+    if (parsed.earlyData.length > 0) {
+      this.ikEarly = { data: parsed.earlyData, rejected };
+    }
+    this.deviceKeyValue = parsed.hello.identity;
+    this.state = "deciding";
+    this.events.push({ type: "hello", deviceKey: parsed.hello.identity, handshakeHash: transport.handshakeHash });
   }
 
   private readMessage3(frame: Uint8Array, nowMs: number): void {
@@ -330,6 +417,8 @@ export class MachineSession {
   /** Completes admission after `MachineEvent("hello")` by emitting `accept` (flushing held early data if device) or `close`. */
   decide(decision: MachineDecision): void {
     if (this.state !== "deciding") return;
+    const ikEarly = this.ikEarly;
+    this.ikEarly = null;
     if (decision.type === "refuse") {
       this.seal({ type: "close", ...makeCloseReason(decision.code, decision.reason ?? "") });
       this.state = "closed";
@@ -345,6 +434,9 @@ export class MachineSession {
     });
     this.state = "open";
     if (decision.kind === "device") {
+      if (ikEarly) {
+        this.events.push({ type: "early_data_0rtt", data: ikEarly.data, rejected: ikEarly.rejected });
+      }
       for (const chunk of this.early) {
         this.events.push({ type: "data", data: chunk });
       }
@@ -381,5 +473,6 @@ export class MachineSession {
     }
     this.state = "closed";
     this.early.length = 0;
+    this.ikEarly = null;
   }
 }

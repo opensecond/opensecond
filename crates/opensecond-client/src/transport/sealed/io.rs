@@ -17,9 +17,10 @@ use futures::io::{AsyncRead, AsyncWrite};
 use mio::{Events, Interest, Poll, Token};
 use opensecond_api::relay;
 use opensecond_identity::{PublicKey, UnixMillis};
-use opensecond_sealed::preamble::after_refusal;
+use opensecond_sealed::preamble::{VERSION_IK, VERSION_XX, after_refusal};
 use opensecond_sealed::{
-    AcceptKind, CloseCode, Device, DeviceConfig, DeviceError, DeviceEvent, MAX_DATA, Ticket,
+    AcceptKind, CloseCode, Device, DeviceConfig, DeviceError, DeviceEvent, IkDeviceConfig,
+    MAX_DATA, Ticket,
 };
 
 use super::super::TransportErrorKind;
@@ -108,6 +109,7 @@ pub(super) struct SessionView {
     pub(super) commands: VecDeque<Command>,
     pub(super) handshake_hash: Option<[u8; 32]>,
     pub(super) machine_key: Option<PublicKey>,
+    pub(super) machine_static_key: Option<([u8; 32], UnixMillis)>,
     pub(super) version: Option<u8>,
     pub(super) opened_at: Option<Instant>,
     pub(super) drain_at: Option<Instant>,
@@ -129,6 +131,7 @@ impl Shared {
                 commands: VecDeque::new(),
                 handshake_hash: None,
                 machine_key: None,
+                machine_static_key: None,
                 version: None,
                 opened_at: None,
                 drain_at: None,
@@ -214,6 +217,16 @@ pub(super) fn run<D: Dial>(
                     Err(_) => break SealedError::Version,
                 }
             }
+            End::Over(SealedError::Refused | SealedError::Handshake | SealedError::Relay(_))
+                if version == VERSION_IK
+                    && !retried
+                    && config.floor.is_none_or(|floor| VERSION_XX >= floor) =>
+            {
+                // The server may have rotated its X25519 static key since pinning (causing a
+                // handshake cut / relay 4499 reset): fall back once to Noise_XX transparently.
+                version = VERSION_XX;
+                retried = true;
+            }
             End::Refused(_) => break SealedError::Version,
             End::Over(reason) => break reason,
         }
@@ -280,16 +293,27 @@ impl<D: Dial> Place<'_, D> {
         {
             return End::Over(SealedError::Refused);
         }
-        let device = Device::new(
-            DeviceConfig {
-                static_key: self.config.static_key.clone(),
-                machine: self.binding.machine,
-                relay_host: self.binding.host.clone(),
-                pinned: self.config.pinned,
-                version,
-            },
-            now,
-        );
+        let base = DeviceConfig {
+            static_key: self.config.static_key.clone(),
+            machine: self.binding.machine,
+            relay_host: self.binding.host.clone(),
+            pinned: self.config.pinned,
+            version,
+        };
+        let device = if version == VERSION_IK
+            && let Some(remote_static) = self.config.pinned_static()
+        {
+            Device::new_ik(
+                IkDeviceConfig {
+                    base,
+                    remote_static,
+                    early_data: Vec::new(),
+                },
+                now,
+            )
+        } else {
+            Device::new(base, now)
+        };
         let device = match device {
             Ok(device) => device,
             Err(error) => {
@@ -485,6 +509,7 @@ impl<D: Dial> Session<'_, '_, D> {
             self.place.shared.update(|view| {
                 view.handshake_hash = Some(hash);
                 view.machine_key = key;
+                view.machine_static_key = self.device.machine_static_key();
             });
         }
         while let Some(event) = self.device.poll_event() {

@@ -28,7 +28,7 @@ use opensecond_identity::{
     UnixMillis,
 };
 use opensecond_sealed::pairing::MachinePairing;
-use opensecond_sealed::{Decision, Machine, MachineConfig, MachineEvent};
+use opensecond_sealed::{Decision, Machine, MachineConfig, MachineEvent, SharedReplayCache};
 use tungstenite::handshake::server::{Request as Upgrade, Response as Upgraded};
 use tungstenite::protocol::CloseFrame;
 use tungstenite::{Message, WebSocket};
@@ -113,6 +113,8 @@ struct Log {
 #[derive(Debug)]
 struct FakeShared {
     key: SecretKey,
+    static_key: StaticKey,
+    replay_cache: SharedReplayCache,
     host: Host,
     script: Script,
     log: Mutex<Log>,
@@ -128,10 +130,13 @@ impl Fake {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let key = SecretKey::from_bytes(&[7; 32]);
+        let static_key = StaticKey::generate(&key, Role::Machine, unix_now()).unwrap();
         let url = format!("ws://127.0.0.1:{port}/v1/sealed/{}", key.machine_id());
         let shared = Arc::new(FakeShared {
             host: Host::normalize(&format!("127.0.0.1:{port}"), Scheme::Https).unwrap(),
             key,
+            static_key,
+            replay_cache: SharedReplayCache::default(),
             script,
             log: Mutex::new(Log::default()),
         });
@@ -222,12 +227,15 @@ fn serve(socket: TcpStream, shared: &Arc<FakeShared>) {
         relay_end(&mut ws, code, reason);
         return;
     }
-    let mut machine = Machine::new(MachineConfig {
-        static_key: StaticKey::generate(&shared.key, Role::Machine, unix_now()).unwrap(),
-        machine: shared.key.machine_id(),
-        relay_host: shared.host.clone(),
-        speaks: script.speaks.clone(),
-    });
+    let mut machine = Machine::with_replay_cache(
+        MachineConfig {
+            static_key: shared.static_key.clone(),
+            machine: shared.key.machine_id(),
+            relay_host: shared.host.clone(),
+            speaks: script.speaks.clone(),
+        },
+        shared.replay_cache.clone(),
+    );
     let connection = Rc::new(Connection {
         shared: Arc::clone(shared),
         hash: Cell::new(None),
@@ -348,7 +356,21 @@ fn serve(socket: TcpStream, shared: &Arc<FakeShared>) {
                         relay_end(&mut ws, 1000, "");
                         return;
                     }
-                    MachineEvent::Pong(_) => {}
+                    MachineEvent::Pong(_)
+                    | MachineEvent::EarlyData0Rtt {
+                        rejected: Some(_), ..
+                    } => {}
+                    MachineEvent::EarlyData0Rtt {
+                        data,
+                        rejected: None,
+                    } => {
+                        shared.log.lock().unwrap().early += 1;
+                        let mut pipe = pipe.borrow_mut();
+                        pipe.inbound.extend(data);
+                        if let Some(waker) = pipe.reader.take() {
+                            waker.wake();
+                        }
+                    }
                 }
             }
         }
@@ -858,12 +880,12 @@ fn a_refused_version_is_tried_once_more_at_one_both_speak() {
     let fake = Fake::start(Script::default());
     let sealed = open_with(
         &fake,
-        SealedConfig::device(static_key()).with_speaks(&[1, 2]),
+        SealedConfig::device(static_key()).with_speaks(&[1, 3]),
         Arc::new(MemoryTickets::new()),
     );
     assert_eq!(get(&sealed, "/api/state").unwrap().0, StatusCode::OK);
     assert_eq!(sealed.version(), Some(1));
-    assert_eq!(fake.log().offered, [2, 1]);
+    assert_eq!(fake.log().offered, [3, 1]);
 }
 
 #[test]
@@ -872,14 +894,14 @@ fn a_refusal_below_the_floor_fails_with_version() {
     let sealed = open_with(
         &fake,
         SealedConfig::device(static_key())
-            .with_speaks(&[1, 2])
-            .with_floor(2),
+            .with_speaks(&[1, 3])
+            .with_floor(3),
         Arc::new(MemoryTickets::new()),
     );
     let error = get(&sealed, "/api/state").unwrap_err();
     assert_eq!(error.kind(), TransportErrorKind::NotSent);
     assert_eq!(reason(&error), SealedError::Version);
-    assert_eq!(fake.log().offered, [2]);
+    assert_eq!(fake.log().offered, [3]);
 }
 
 #[test]
@@ -1154,4 +1176,64 @@ fn a_refused_upgrade_fails_the_route() {
     );
     assert!(refused.fails_route());
     assert_eq!(ended(&sealed).reconnect, Reconnect::Race);
+}
+
+#[test]
+fn noise_ik_handshake_succeeds_with_pinned_static() {
+    let fake = Fake::start(Script {
+        speaks: vec![1, 2],
+        ..Script::default()
+    });
+    let pinned_static = *fake.shared.static_key.public();
+    let sealed = open_with(
+        &fake,
+        SealedConfig::device(static_key()).with_pinned_static(pinned_static),
+        Arc::new(MemoryTickets::new()),
+    );
+    assert_eq!(get(&sealed, "/api/state").unwrap().0, StatusCode::OK);
+    assert_eq!(sealed.version(), Some(2));
+    assert_eq!(
+        sealed.machine_static_key().map(|(key, _)| key),
+        Some(pinned_static)
+    );
+    assert_eq!(fake.log().offered, [2]);
+}
+
+#[test]
+fn noise_ik_falls_back_to_noise_xx_on_v1_peer() {
+    let fake = Fake::start(Script {
+        speaks: vec![1],
+        ..Script::default()
+    });
+    let pinned_static = *fake.shared.static_key.public();
+    let sealed = open_with(
+        &fake,
+        SealedConfig::device(static_key()).with_pinned_static(pinned_static),
+        Arc::new(MemoryTickets::new()),
+    );
+    assert_eq!(get(&sealed, "/api/state").unwrap().0, StatusCode::OK);
+    assert_eq!(sealed.version(), Some(1));
+    assert_eq!(fake.log().offered, [2, 1]);
+}
+
+#[test]
+fn noise_ik_falls_back_to_noise_xx_when_server_static_key_rotated() {
+    let fake = Fake::start(Script {
+        speaks: vec![1, 2],
+        ..Script::default()
+    });
+    let fresh_static = *fake.shared.static_key.public();
+    let stale_static = [9_u8; 32];
+    let sealed = open_with(
+        &fake,
+        SealedConfig::device(static_key()).with_pinned_static(stale_static),
+        Arc::new(MemoryTickets::new()),
+    );
+    assert_eq!(get(&sealed, "/api/state").unwrap().0, StatusCode::OK);
+    assert_eq!(sealed.version(), Some(1));
+    assert_eq!(
+        sealed.machine_static_key().map(|(key, _)| key),
+        Some(fresh_static)
+    );
+    assert_eq!(fake.log().offered, [2, 1]);
 }

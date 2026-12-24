@@ -128,6 +128,22 @@ fn modified(files: &CertFiles) -> Option<(SystemTime, SystemTime)> {
     Some((cert, key))
 }
 
+/// TLS configurations for both HTTP/1.1 `WebSockets` and HTTP/3 QUIC / WebTransport, sharing the
+/// same hot-reloading certificate resolver.
+#[derive(Clone)]
+pub struct TlsConfigs {
+    /// HTTP/1.1 TLS configuration (`alpn = ["http/1.1"]`).
+    pub http1: Arc<rustls::ServerConfig>,
+    /// HTTP/3 QUIC TLS 1.3 configuration (`alpn = ["h3"]`).
+    pub quic: Arc<quinn::crypto::rustls::QuicServerConfig>,
+}
+
+impl fmt::Debug for TlsConfigs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TlsConfigs").finish_non_exhaustive()
+    }
+}
+
 /// The server's TLS settings over `files`, and the task that reloads them when they change
 /// (and on `SIGHUP`). A reload that fails keeps the certificate in use.
 ///
@@ -141,6 +157,16 @@ pub fn server_config(
     server_config_polling(files, metrics, POLL)
 }
 
+/// [`server_config`], returning both HTTP/1.1 and HTTP/3 QUIC server configs sharing one
+/// hot-reloading certificate resolver.
+///
+/// # Errors
+///
+/// A [`TlsError`] when the files can't be used at start.
+pub fn server_configs(files: CertFiles, metrics: Arc<Metrics>) -> Result<TlsConfigs, TlsError> {
+    server_configs_polling(files, metrics, POLL)
+}
+
 /// [`server_config`], looking at the files every `poll` (tests shorten it).
 ///
 /// # Errors
@@ -151,6 +177,19 @@ pub fn server_config_polling(
     metrics: Arc<Metrics>,
     poll: Duration,
 ) -> Result<Arc<rustls::ServerConfig>, TlsError> {
+    Ok(server_configs_polling(files, metrics, poll)?.http1)
+}
+
+/// [`server_configs`], looking at the files every `poll` (tests shorten it).
+///
+/// # Errors
+///
+/// A [`TlsError`] when the files can't be used at start.
+pub fn server_configs_polling(
+    files: CertFiles,
+    metrics: Arc<Metrics>,
+    poll: Duration,
+) -> Result<TlsConfigs, TlsError> {
     let resolver = Arc::new(Reloading {
         current: RwLock::new(Arc::new(load(&files)?)),
     });
@@ -159,12 +198,21 @@ pub fn server_config_polling(
         reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
     )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let mut config = rustls::ServerConfig::builder_with_provider(provider)
+    let mut http1 = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
         .map_err(TlsError::Config)?
         .with_no_client_auth()
         .with_cert_resolver(Arc::clone(&resolver) as Arc<dyn ResolvesServerCert>);
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    http1.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let mut quic_tls = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(TlsError::Config)?
+        .with_no_client_auth()
+        .with_cert_resolver(Arc::clone(&resolver) as Arc<dyn ResolvesServerCert>);
+    quic_tls.alpn_protocols = vec![b"h3".to_vec()];
+    quic_tls.max_early_data_size = 0;
+    let quic = quinn::crypto::rustls::QuicServerConfig::try_from(quic_tls)
+        .map_err(|err| TlsError::Config(rustls::Error::General(err.to_string())))?;
     let weak = Arc::downgrade(&resolver);
     tokio::spawn(async move {
         let mut seen = modified(&files);
@@ -214,5 +262,8 @@ pub fn server_config_polling(
             }
         }
     });
-    Ok(Arc::new(config))
+    Ok(TlsConfigs {
+        http1: Arc::new(http1),
+        quic: Arc::new(quic),
+    })
 }

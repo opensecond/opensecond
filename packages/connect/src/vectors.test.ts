@@ -62,6 +62,9 @@ import {
   MachineSession,
   NoiseInitiator,
   NoiseResponder,
+  ReplayCache,
+  SEALED_VERSION_IK,
+  SEALED_VERSION_XX,
   normalizeHost,
   normalizeMachineName,
   normalizeRelayDomain,
@@ -1405,5 +1408,149 @@ describe("connect top-level fixtures", () => {
     expect(HelloError).toBeDefined();
     const dirFixture = loadJson<{ messages: { machines: unknown } }>("directory.json");
     expect(dirFixture.messages.machines).toBeDefined();
+  });
+
+  it("matches Rust Noise_IK 0-RTT golden vectors byte-for-byte and enforces negative checks", async () => {
+    const ikPath = path.resolve(import.meta.dirname, "../../../crates/opensecond-sealed/tests/fixtures/noise-ik.json");
+    const v = JSON.parse(fs.readFileSync(ikPath, "utf8")) as {
+      protocol: string;
+      version: number;
+      timeMs: number;
+      relayDomain: string;
+      machineId: string;
+      machineIdentityPublic: string;
+      machineStaticScalar: string;
+      machineStaticPublic: string;
+      machineStaticExpires: number;
+      machineStaticSignature: string;
+      machineEphemeralScalar: string;
+      deviceIdentityPublic: string;
+      deviceStaticScalar: string;
+      deviceStaticPublic: string;
+      deviceStaticExpires: number;
+      deviceStaticSignature: string;
+      deviceEphemeralScalar: string;
+      earlyData: string;
+      flight1: string;
+      flight2: string;
+      acceptRecord: string;
+      handshakeHash: string;
+      postHandshakeDeviceToMachine: { plaintext: string; wire: string };
+      postHandshakeMachineToDevice: { plaintext: string; wire: string };
+      negative: {
+        replayedFlight1: string;
+        expiredTimestampMs: number;
+        expiredTimestampFlight1: string;
+        futureTimestampMs: number;
+        futureTimestampFlight1: string;
+        wrongPinnedStaticFlight1: string;
+      };
+    };
+
+    expect(v.protocol).toBe("Noise_IK_25519_ChaChaPoly_SHA256");
+    expect(v.version).toBe(SEALED_VERSION_IK);
+
+    const machineStatic = new InMemoryStaticKey({
+      identity: fromHex(v.machineIdentityPublic),
+      role: "machine",
+      secret: fromHex(v.machineStaticScalar),
+      publicKey: fromHex(v.machineStaticPublic),
+      expires: v.machineStaticExpires,
+      signature: fromHex(v.machineStaticSignature),
+    });
+    const deviceStatic = new InMemoryStaticKey({
+      identity: fromHex(v.deviceIdentityPublic),
+      role: "device",
+      secret: fromHex(v.deviceStaticScalar),
+      publicKey: fromHex(v.deviceStaticPublic),
+      expires: v.deviceStaticExpires,
+      signature: fromHex(v.deviceStaticSignature),
+    });
+
+    const device = await DeviceSession.createIk({
+      staticKey: deviceStatic,
+      machineId: v.machineId,
+      relayHost: v.relayDomain,
+      pinned: fromHex(v.machineIdentityPublic),
+      pinnedStaticKey: fromHex(v.machineStaticPublic),
+      clientTimeMs: v.timeMs,
+      earlyData: fromHex(v.earlyData),
+      version: SEALED_VERSION_IK,
+      fixedEphemeral: fromHex(v.deviceEphemeralScalar),
+    });
+    expect(toHex(device.takeOutput())).toBe(v.flight1);
+
+    const cache = new ReplayCache();
+    const machine = new MachineSession({
+      staticKey: machineStatic,
+      machineId: v.machineId,
+      relayHost: v.relayDomain,
+      speaks: [SEALED_VERSION_XX, SEALED_VERSION_IK],
+      replayCache: cache,
+      fixedEphemeral: fromHex(v.machineEphemeralScalar),
+    });
+    await machine.receive(fromHex(v.flight1), v.timeMs);
+    expect(machine.pollEvent()?.type).toBe("hello");
+    machine.decide({ type: "accept", kind: "device" });
+    const earlyEvent = machine.pollEvent();
+    expect(earlyEvent?.type).toBe("early_data_0rtt");
+    if (earlyEvent?.type === "early_data_0rtt") {
+      expect(earlyEvent.rejected).toBeNull();
+      expect(toHex(earlyEvent.data)).toBe(v.earlyData);
+    }
+    const machineOut = machine.takeOutput();
+    expect(toHex(machineOut)).toBe(v.flight2 + v.acceptRecord);
+
+    await device.receive(machineOut, v.timeMs);
+    expect(toHex(device.handshakeHash()!)).toBe(v.handshakeHash);
+    expect(device.pollEvent()?.type).toBe("accepted");
+    expect(device.hasOutput()).toBe(false);
+
+    device.send(fromHex(v.postHandshakeDeviceToMachine.plaintext));
+    const d2mWire = device.takeOutput();
+    expect(toHex(d2mWire)).toBe(v.postHandshakeDeviceToMachine.wire);
+    await machine.receive(d2mWire, v.timeMs);
+    const mData = machine.pollEvent();
+    expect(mData?.type).toBe("data");
+    if (mData?.type === "data") expect(toHex(mData.data)).toBe(v.postHandshakeDeviceToMachine.plaintext);
+
+    machine.send(fromHex(v.postHandshakeMachineToDevice.plaintext));
+    const m2dWire = machine.takeOutput();
+    expect(toHex(m2dWire)).toBe(v.postHandshakeMachineToDevice.wire);
+    await device.receive(m2dWire, v.timeMs);
+    const dData = device.pollEvent();
+    expect(dData?.type).toBe("data");
+    if (dData?.type === "data") expect(toHex(dData.data)).toBe(v.postHandshakeMachineToDevice.plaintext);
+
+    // Negative: replayed Flight 1 with early data is flagged as replayed_ephemeral.
+    const replayMachine = new MachineSession({
+      staticKey: machineStatic,
+      machineId: v.machineId,
+      relayHost: v.relayDomain,
+      speaks: [SEALED_VERSION_XX, SEALED_VERSION_IK],
+      replayCache: cache,
+      fixedEphemeral: fromHex(v.machineEphemeralScalar),
+    });
+    await replayMachine.receive(fromHex(v.negative.replayedFlight1), v.timeMs);
+    replayMachine.pollEvent();
+    replayMachine.decide({ type: "accept", kind: "device" });
+    const replayEarly = replayMachine.pollEvent();
+    expect(replayEarly?.type).toBe("early_data_0rtt");
+    if (replayEarly?.type === "early_data_0rtt") {
+      expect(replayEarly.rejected).toBe("replayed_ephemeral");
+    }
+
+    // Negative: expired, future, and wrong-static Flight 1 all fail closed.
+    for (const badHex of [v.negative.expiredTimestampFlight1, v.negative.futureTimestampFlight1, v.negative.wrongPinnedStaticFlight1]) {
+      const m = new MachineSession({
+        staticKey: machineStatic,
+        machineId: v.machineId,
+        relayHost: v.relayDomain,
+        speaks: [SEALED_VERSION_XX, SEALED_VERSION_IK],
+        replayCache: cache,
+        fixedEphemeral: fromHex(v.machineEphemeralScalar),
+      });
+      await expect(m.receive(fromHex(badHex), v.timeMs)).rejects.toThrow();
+    }
   });
 });

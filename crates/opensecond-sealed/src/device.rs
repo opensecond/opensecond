@@ -13,8 +13,9 @@ use crate::cipher::{Cipher, OpenError};
 use crate::extensions::Extensions;
 use crate::frame::{HANDSHAKE_FRAME, Inbox, RECORD_FRAME, push_frame};
 use crate::hello::{Hello, HelloError, StatementError};
-use crate::noise::{Side, handshake};
-use crate::preamble::{MAGIC, MachinePreamble, device_preamble};
+use crate::ik::IkClientPayload;
+use crate::noise::{Side, handshake, handshake_ik_initiator};
+use crate::preamble::{MAGIC, MachinePreamble, VERSION_IK, device_preamble};
 use crate::record::{AcceptKind, Close, CloseCode, MAX_DATA, Record, Ticket};
 use crate::static_key::StaticKey;
 
@@ -34,6 +35,17 @@ pub struct DeviceConfig {
     pub pinned: Option<PublicKey>,
     /// The version to offer (`preamble::offer`).
     pub version: u8,
+}
+
+/// Configuration for a `Noise_IK` (version 2) 0-RTT session to a pinned server static key.
+#[derive(Debug, Clone)]
+pub struct IkDeviceConfig {
+    /// Base device configuration (with `version == VERSION_IK`).
+    pub base: DeviceConfig,
+    /// The pinned machine X25519 static public key from a prior authenticated handshake.
+    pub remote_static: [u8; 32],
+    /// Optional encrypted 0-RTT early-data bytes carried in flight 1 (at most [`EARLY_DATA`]).
+    pub early_data: Vec<u8>,
 }
 
 /// Why a device's session failed, for its logs and Connections (never sent).
@@ -119,6 +131,9 @@ pub struct Device {
     early_left: usize,
     handshake_hash: Option<[u8; 32]>,
     machine_key: Option<PublicKey>,
+    machine_static: Option<([u8; 32], UnixMillis)>,
+    pinned_remote_static: Option<[u8; 32]>,
+    is_ik: bool,
     hello: Vec<u8>,
 }
 
@@ -157,6 +172,9 @@ impl Device {
         _now: UnixMillis,
         fixed_ephemeral: Option<&[u8; 32]>,
     ) -> Result<Self, DeviceError> {
+        if config.version == VERSION_IK {
+            return Err(DeviceError::Handshake);
+        }
         let prologue = sealed_prologue(&config.machine, &config.relay_host);
         let mut state = handshake(
             Side::Initiator,
@@ -185,6 +203,74 @@ impl Device {
             early_left: EARLY_DATA,
             handshake_hash: None,
             machine_key: None,
+            machine_static: None,
+            pinned_remote_static: None,
+            is_ik: false,
+        })
+    }
+
+    /// Starts a `Noise_IK` (version 2) 0-RTT session against a pinned machine X25519 static key.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::Version`] if `config.base.version != VERSION_IK`,
+    /// [`DeviceError::Protocol`] if `early_data` exceeds [`EARLY_DATA`], or
+    /// [`DeviceError::Handshake`] when Noise cannot initialize.
+    pub fn new_ik(config: IkDeviceConfig, now: UnixMillis) -> Result<Self, DeviceError> {
+        Self::start_ik(config, now, None)
+    }
+
+    pub(crate) fn start_ik(
+        config: IkDeviceConfig,
+        now: UnixMillis,
+        fixed_ephemeral: Option<&[u8; 32]>,
+    ) -> Result<Self, DeviceError> {
+        if config.base.version != VERSION_IK {
+            return Err(DeviceError::Version);
+        }
+        if config.early_data.len() > EARLY_DATA {
+            return Err(DeviceError::Protocol);
+        }
+        let prologue = sealed_prologue(&config.base.machine, &config.base.relay_host);
+        let mut state = handshake_ik_initiator(
+            &prologue,
+            config.base.static_key.secret(),
+            &config.remote_static,
+            fixed_ephemeral,
+        )
+        .map_err(|_| DeviceError::Handshake)?;
+        let early_len = config.early_data.len();
+        let hello_obj = config.base.static_key.hello(Extensions::new());
+        let hello = hello_obj.encode();
+        let payload = IkClientPayload {
+            client_time: now,
+            hello: hello_obj,
+            early_data: config.early_data,
+        }
+        .encode()
+        .map_err(|_| DeviceError::Protocol)?;
+        let mut message = vec![0_u8; payload.len() + 128];
+        let length = state
+            .write_message(&payload, &mut message)
+            .map_err(|_| DeviceError::Handshake)?;
+        let mut output = device_preamble(config.base.version).to_vec();
+        push_frame(&message[..length], &mut output);
+        Ok(Self {
+            hello,
+            config: config.base,
+            state: State::Preamble,
+            handshake: Some(Box::new(state)),
+            cipher: None,
+            inbox: Inbox::default(),
+            output,
+            events: VecDeque::new(),
+            held: VecDeque::new(),
+            early_left: EARLY_DATA.saturating_sub(early_len),
+            handshake_hash: None,
+            machine_key: None,
+            machine_static: None,
+            pinned_remote_static: Some(config.remote_static),
+            is_ik: true,
         })
     }
 
@@ -214,6 +300,24 @@ impl Device {
     #[must_use]
     pub const fn machine_key(&self) -> Option<PublicKey> {
         self.machine_key
+    }
+
+    /// The machine's authenticated X25519 static key and statement expiry, once message 2 passes.
+    #[must_use]
+    pub const fn machine_static_key(&self) -> Option<([u8; 32], UnixMillis)> {
+        self.machine_static
+    }
+
+    /// The sealed protocol version offered by this session.
+    #[must_use]
+    pub const fn version(&self) -> u8 {
+        self.config.version
+    }
+
+    /// Whether this session uses `Noise_IK` (version 2).
+    #[must_use]
+    pub const fn is_ik(&self) -> bool {
+        self.is_ik
     }
 
     /// Whether the session is open, and of which kind.
@@ -336,20 +440,26 @@ impl Device {
         {
             return Err(DeviceError::MachineKey.into());
         }
-        let remote: [u8; 32] = state
-            .get_remote_static()
-            .and_then(|key| key.try_into().ok())
-            .ok_or(DeviceError::Handshake)?;
+        let remote: [u8; 32] = if self.is_ik {
+            self.pinned_remote_static.ok_or(DeviceError::Handshake)?
+        } else {
+            state
+                .get_remote_static()
+                .and_then(|key| key.try_into().ok())
+                .ok_or(DeviceError::Handshake)?
+        };
         hello
             .check(Role::Machine, &remote, now)
             .map_err(|error| DeviceError::Statement {
                 clock: matches!(error, StatementError::Window(_)),
             })?;
-        let mut message = vec![0_u8; self.hello.len() + 128];
-        let length = state
-            .write_message(&self.hello, &mut message)
-            .map_err(|_| DeviceError::Handshake)?;
-        push_frame(&message[..length], &mut self.output);
+        if !self.is_ik {
+            let mut message = vec![0_u8; self.hello.len() + 128];
+            let length = state
+                .write_message(&self.hello, &mut message)
+                .map_err(|_| DeviceError::Handshake)?;
+            push_frame(&message[..length], &mut self.output);
+        }
         let hash: [u8; 32] = state
             .get_handshake_hash()
             .try_into()
@@ -360,6 +470,7 @@ impl Device {
         self.cipher = Some(Cipher::new(transport, now));
         self.handshake_hash = Some(hash);
         self.machine_key = Some(hello.identity);
+        self.machine_static = Some((remote, hello.expires));
         self.state = State::Accept;
         self.flush_held()?;
         Ok(())

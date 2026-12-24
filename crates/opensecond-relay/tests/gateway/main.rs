@@ -2,6 +2,7 @@
 //! (`docs/relay.md`).
 
 mod device;
+mod quic;
 mod serve;
 mod support;
 mod tls;

@@ -19,6 +19,7 @@ services:
     env_file: relay.env
     environment:
       OPENSECOND_RELAY_LISTEN: "[::]:443"
+      OPENSECOND_RELAY_QUIC_LISTEN: "[::]:443"
       OPENSECOND_RELAY_CERT: /etc/opensecond-relay/tls/fullchain.pem
       OPENSECOND_RELAY_KEY: /etc/opensecond-relay/tls/privkey.pem
     volumes:

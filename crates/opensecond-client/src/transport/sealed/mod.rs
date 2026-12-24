@@ -34,8 +34,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use opensecond_identity::PublicKey;
-use opensecond_sealed::preamble::{SPEAKS, offer};
+use opensecond_identity::{PublicKey, UnixMillis};
+use opensecond_sealed::preamble::{SPEAKS, offer_for_mode};
 pub use opensecond_sealed::{AcceptKind, CloseCode, StaticKey};
 
 pub use dial::{Dial, RouteBinding, RouteNotice};
@@ -96,6 +96,7 @@ pub enum Purpose {
 pub struct SealedConfig {
     static_key: StaticKey,
     pinned: Option<PublicKey>,
+    pinned_static: Option<[u8; 32]>,
     purpose: Purpose,
     listed: Option<Vec<u8>>,
     floor: Option<u8>,
@@ -122,6 +123,7 @@ impl SealedConfig {
         Self {
             static_key,
             pinned: None,
+            pinned_static: None,
             purpose,
             listed: None,
             floor: None,
@@ -135,6 +137,22 @@ impl SealedConfig {
     pub fn with_pinned(mut self, key: PublicKey) -> Self {
         self.pinned = Some(key);
         self
+    }
+
+    /// The machine's pinned X25519 static key from a prior verified session, enabling `Noise_IK`
+    /// (version 2) negotiation for device sessions.
+    #[must_use]
+    pub fn with_pinned_static(mut self, key: [u8; 32]) -> Self {
+        self.pinned_static = Some(key);
+        self
+    }
+
+    pub(crate) fn allow_ik(&self) -> bool {
+        self.purpose == Purpose::Device && self.pinned_static.is_some()
+    }
+
+    pub(crate) fn pinned_static(&self) -> Option<[u8; 32]> {
+        self.pinned_static
     }
 
     /// The versions the machine's route list names (`sealed`); without one, the highest this
@@ -215,8 +233,13 @@ impl<D: Dial + 'static> Sealed<D> {
         config: SealedConfig,
         tickets: Arc<dyn TicketStore>,
     ) -> Result<Self, TransportError> {
-        let version = offer(&config.speaks, config.listed.as_deref(), config.floor)
-            .map_err(|_| SealedError::Version.into_transport(TransportErrorKind::NotSent))?;
+        let version = offer_for_mode(
+            &config.speaks,
+            config.listed.as_deref(),
+            config.floor,
+            config.allow_ik(),
+        )
+        .map_err(|_| SealedError::Version.into_transport(TransportErrorKind::NotSent))?;
         let system = |error: std::io::Error| {
             TransportError::new(error).with_kind(TransportErrorKind::NotSent)
         };
@@ -286,6 +309,12 @@ impl<D: Dial> Sealed<D> {
     #[must_use]
     pub fn machine_key(&self) -> Option<PublicKey> {
         self.shared.lock().machine_key
+    }
+
+    /// The machine's authenticated X25519 static key and expiry, once message 2 has passed.
+    #[must_use]
+    pub fn machine_static_key(&self) -> Option<([u8; 32], UnixMillis)> {
+        self.shared.lock().machine_static_key
     }
 
     /// The version the session completed at, once open: the machine has proved it speaks it,

@@ -183,6 +183,11 @@ export class YamuxStream {
     }
   }
 
+  /** Marks the local write side closed without emitting a FIN frame (FIN rode in 0-RTT early data). */
+  markWriteClosed(): void {
+    this.localClosed = true;
+  }
+
   /** Half-closes the local write side by sending a `FIN` frame. */
   closeWrite(): void {
     if (this.localClosed || this.resetFlag) return;
@@ -426,6 +431,21 @@ export class YamuxSession {
         this.streams.delete(id);
       },
     });
+    this.streams.set(id, stream);
+    return stream;
+  }
+
+  /** Registers an already-transmitted outbound stream (e.g. `Noise_IK` 0-RTT early-data stream 1). */
+  adoptPreSentStream(id: number): YamuxStream {
+    this.nextStreamId = Math.max(this.nextStreamId, id + 2);
+    const stream = new YamuxStream(this, id, {
+      pendingSyn: false,
+      pendingAck: false,
+      onClose: () => {
+        this.streams.delete(id);
+      },
+    });
+    stream.markWriteClosed();
     this.streams.set(id, stream);
     return stream;
   }

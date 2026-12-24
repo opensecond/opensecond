@@ -11,6 +11,29 @@ use crate::support::{DOMAIN, key};
 
 #[expect(
     clippy::unwrap_used,
+    reason = "a test helper: uses ring TLS explicitly so reqwest needs no global crypto provider"
+)]
+fn http_client() -> reqwest::Client {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    #[expect(
+        deprecated,
+        reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+    )]
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    reqwest::Client::builder()
+        .use_preconfigured_tls(tls)
+        .build()
+        .unwrap()
+}
+
+#[expect(
+    clippy::unwrap_used,
     reason = "a test helper: the arguments are the test's own"
 )]
 fn args(extra: &[&str]) -> ServeArgs {
@@ -169,7 +192,7 @@ async fn gateway_serves_ping_and_health_probes() {
         ]),
         std::future::pending(),
     ));
-    let client = reqwest::Client::new();
+    let client = http_client();
     let mut ready = false;
     for _ in 0..50 {
         if let Ok(res) = client.get(format!("http://{listen}/ping")).send().await
@@ -405,7 +428,7 @@ async fn central_all_node_and_regional_gateway_coordinate_over_internal_interfac
     ]);
     let eu_task = tokio::spawn(opensecond_relay::serve(eu_args, std::future::pending()));
 
-    let client = reqwest::Client::new();
+    let client = http_client();
     wait_ok(&client, &format!("http://127.0.0.1:{dir_port}/v1/gateways")).await;
     wait_ok(&client, &format!("http://127.0.0.1:{eu_port}/ping")).await;
 

@@ -369,7 +369,14 @@ export async function executeHttp1OverStream(
   const reqBytes = encodeHttp1Request(options);
   await stream.write(reqBytes);
   stream.closeWrite();
+  return await readHttp1ResponseFromStream(stream, options);
+}
 
+/** Reads an HTTP/1.1 response from an already-written yamux stream (e.g. a pre-sent 0-RTT stream). */
+export async function readHttp1ResponseFromStream(
+  stream: YamuxStream,
+  options: { method: string; target: string; url?: string },
+): Promise<SealedResponse> {
   let buffer: Uint8Array = new Uint8Array(0);
   let status = 0;
   let statusText = "";

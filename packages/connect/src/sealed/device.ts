@@ -6,8 +6,9 @@ import { RecordCipher } from "./cipher";
 import { Extensions } from "./extensions";
 import { encodeFrame, FrameInbox, HANDSHAKE_FRAME_MAX, HANDSHAKE_FRAME_MIN, RECORD_FRAME_MAX, RECORD_FRAME_MIN } from "./frame";
 import { Hello, HelloError } from "./hello";
-import { NoiseError, NoiseInitiator } from "./noise";
-import { encodeDevicePreamble, SEALED_SPEAKS, tryDecodeMachinePreamble } from "./preamble";
+import { encodeIkClientPayload } from "./ik";
+import { NoiseError, NoiseIkInitiator, NoiseInitiator } from "./noise";
+import { encodeDevicePreamble, SEALED_SPEAKS, SEALED_VERSION_IK, tryDecodeMachinePreamble } from "./preamble";
 import {
   type AcceptKind,
   CloseCode,
@@ -30,6 +31,12 @@ export interface DeviceConfig {
   version?: number;
   fixedEphemeral?: Uint8Array;
   random?: RandomBytes;
+}
+
+export interface IkDeviceConfig extends DeviceConfig {
+  pinnedStaticKey: Uint8Array;
+  clientTimeMs: number;
+  earlyData?: Uint8Array;
 }
 
 export type DeviceErrorKind = "version" | "handshake" | "machine_key" | "statement" | "refused" | "cut" | "protocol";
@@ -57,7 +64,7 @@ export type DeviceEvent =
 
 type State = "preamble" | "message2" | "accept" | "open" | "closed";
 
-/** Device-side (initiator) Noise XX + framed records state machine with zero I/O side effects. */
+/** Device-side (initiator) Noise XX / Noise IK + framed records state machine with zero I/O side effects. */
 export class DeviceSession {
   private readonly config: Required<Pick<DeviceConfig, "staticKey" | "machineId" | "relayHost" | "version">> & {
     pinned: Uint8Array | null;
@@ -65,6 +72,9 @@ export class DeviceSession {
   private state: State = "preamble";
   private openKindValue: AcceptKind | null = null;
   private handshake: NoiseInitiator | null;
+  private ikHandshake: NoiseIkInitiator | null = null;
+  private readonly isIkMode: boolean;
+  private readonly pinnedRemoteStatic: Uint8Array | null;
   private cipher: RecordCipher | null = null;
   private readonly inbox = new FrameInbox();
   private outputChunks: Uint8Array[] = [];
@@ -73,9 +83,14 @@ export class DeviceSession {
   private earlyLeft = EARLY_DATA_MAX;
   private handshakeHashValue: Uint8Array | null = null;
   private machineKeyValue: Uint8Array | null = null;
+  private machineStaticKeyValue: Uint8Array | null = null;
+  private machineStaticExpiresValue: number | null = null;
   private readonly helloBytes: Uint8Array;
 
-  constructor(config: DeviceConfig) {
+  constructor(
+    config: DeviceConfig,
+    ikInit?: { handshake: NoiseIkInitiator; remoteStatic: Uint8Array; flight1: Uint8Array; earlyLen: number },
+  ) {
     const version = config.version ?? SEALED_SPEAKS[0]!;
     this.config = {
       staticKey: config.staticKey,
@@ -84,6 +99,18 @@ export class DeviceSession {
       pinned: config.pinned ?? null,
       version,
     };
+    this.helloBytes = Hello.fromStaticKey(config.staticKey, new Extensions()).encode();
+    if (ikInit) {
+      this.handshake = null;
+      this.ikHandshake = ikInit.handshake;
+      this.isIkMode = true;
+      this.pinnedRemoteStatic = new Uint8Array(ikInit.remoteStatic);
+      this.earlyLeft = Math.max(0, EARLY_DATA_MAX - ikInit.earlyLen);
+      this.outputChunks.push(encodeDevicePreamble(version), encodeFrame(ikInit.flight1));
+      return;
+    }
+    this.isIkMode = false;
+    this.pinnedRemoteStatic = null;
     const prologue = sealedPrologue(config.machineId, "relay", config.relayHost);
     this.handshake = new NoiseInitiator({
       prologue,
@@ -93,7 +120,36 @@ export class DeviceSession {
     });
     const msg1 = this.handshake.writeMessage1(new Uint8Array(0));
     this.outputChunks.push(encodeDevicePreamble(version), encodeFrame(msg1));
-    this.helloBytes = Hello.fromStaticKey(config.staticKey, new Extensions()).encode();
+  }
+
+  /** Creates a `Noise_IK` (version 2) 0-RTT device session against a pinned machine X25519 static key. */
+  static async createIk(config: IkDeviceConfig): Promise<DeviceSession> {
+    const version = config.version ?? SEALED_VERSION_IK;
+    if (version !== SEALED_VERSION_IK) {
+      throw new DeviceSessionError("version", "Noise_IK requires version 2");
+    }
+    const earlyData = config.earlyData ?? new Uint8Array(0);
+    if (earlyData.length > EARLY_DATA_MAX) {
+      throw new DeviceSessionError("protocol", "Noise_IK early data exceeds 8,192 bytes");
+    }
+    const prologue = sealedPrologue(config.machineId, "relay", config.relayHost);
+    const ik = new NoiseIkInitiator({
+      prologue,
+      staticKey: config.staticKey,
+      remoteStatic: config.pinnedStaticKey,
+      ephemeralSecret: config.fixedEphemeral,
+      random: config.random,
+    });
+    const payload = encodeIkClientPayload({
+      clientTimeMs: config.clientTimeMs,
+      hello: Hello.fromStaticKey(config.staticKey, new Extensions()),
+      earlyData,
+    });
+    const flight1 = await ik.writeMessage1(payload);
+    return new DeviceSession(
+      { ...config, version },
+      { handshake: ik, remoteStatic: config.pinnedStaticKey, flight1, earlyLen: earlyData.length },
+    );
   }
 
   hasOutput(): boolean {
@@ -117,6 +173,22 @@ export class DeviceSession {
 
   machineKey(): Uint8Array | null {
     return this.machineKeyValue ? new Uint8Array(this.machineKeyValue) : null;
+  }
+
+  machineStaticKey(): Uint8Array | null {
+    return this.machineStaticKeyValue ? new Uint8Array(this.machineStaticKeyValue) : null;
+  }
+
+  machineStaticExpiresMs(): number | null {
+    return this.machineStaticExpiresValue;
+  }
+
+  isIk(): boolean {
+    return this.isIkMode;
+  }
+
+  version(): number {
+    return this.config.version;
   }
 
   openKind(): AcceptKind | null {
@@ -192,6 +264,52 @@ export class DeviceSession {
   }
 
   private async readMessage2(frame: Uint8Array, nowMs: number): Promise<void> {
+    if (this.isIkMode) {
+      const ik = this.ikHandshake;
+      this.ikHandshake = null;
+      if (!ik || !this.pinnedRemoteStatic) {
+        throw new DeviceSessionError("protocol", "missing Noise_IK handshake state");
+      }
+      let result: Awaited<ReturnType<NoiseIkInitiator["readMessage2Async"]>>;
+      try {
+        result = await ik.readMessage2Async(frame);
+      } catch (err) {
+        if (err instanceof NoiseError) throw new DeviceSessionError("handshake", err.message);
+        throw err;
+      }
+      let hello: Hello;
+      try {
+        hello = Hello.parse(result.payload);
+      } catch (err) {
+        if (err instanceof HelloError) {
+          if (err.kind === "key") throw new DeviceSessionError("machine_key", err.message);
+          if (err.kind === "expires") throw new DeviceSessionError("statement", err.message, { clock: true });
+          throw new DeviceSessionError("protocol", err.message);
+        }
+        throw err;
+      }
+      if (machineIdOf(hello.identity) !== this.config.machineId) {
+        throw new DeviceSessionError("machine_key", "machine identity does not match expected id");
+      }
+      if (this.config.pinned && !constantTimeEqual(this.config.pinned, hello.identity)) {
+        throw new DeviceSessionError("machine_key", "machine identity does not match pinned key");
+      }
+      const stmt = hello.check("machine", this.pinnedRemoteStatic, nowMs);
+      if (!stmt.ok) {
+        throw new DeviceSessionError("statement", "machine static statement rejected", {
+          clock: stmt.error === "window",
+        });
+      }
+      this.cipher = new RecordCipher(result.transport.send, result.transport.receive, nowMs);
+      this.handshakeHashValue = result.transport.handshakeHash;
+      this.machineKeyValue = hello.identity;
+      this.machineStaticKeyValue = new Uint8Array(this.pinnedRemoteStatic);
+      this.machineStaticExpiresValue = hello.expires;
+      this.state = "accept";
+      this.flushHeld();
+      return;
+    }
+
     const hs = this.handshake;
     this.handshake = null;
     if (!hs) throw new DeviceSessionError("protocol", "missing handshake state");
@@ -242,6 +360,8 @@ export class DeviceSession {
     this.cipher = new RecordCipher(msg3.transport.send, msg3.transport.receive, nowMs);
     this.handshakeHashValue = msg3.transport.handshakeHash;
     this.machineKeyValue = hello.identity;
+    this.machineStaticKeyValue = new Uint8Array(remoteStatic);
+    this.machineStaticExpiresValue = hello.expires;
     this.state = "accept";
     this.flushHeld();
   }

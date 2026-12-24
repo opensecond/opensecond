@@ -30,6 +30,7 @@ pub mod directory;
 pub mod gateway;
 pub mod handover;
 pub mod internal;
+pub mod quic;
 pub mod server;
 pub mod sim;
 pub mod tls;
@@ -142,6 +143,11 @@ fn check(args: &ServeArgs) -> Result<(), SettingError> {
     {
         return Err(SettingError::NotPrivate("OPENSECOND_RELAY_METRICS"));
     }
+    if args.quic_listen.is_some() && (args.cert.is_none() || args.key.is_none()) {
+        return Err(SettingError::Conflict(
+            "OPENSECOND_RELAY_QUIC_LISTEN requires OPENSECOND_RELAY_CERT and OPENSECOND_RELAY_KEY",
+        ));
+    }
     Ok(())
 }
 
@@ -162,14 +168,23 @@ pub async fn serve(
     check(&args)?;
     let role = args.role;
     let metrics = Arc::new(Metrics::default());
-    let tls = match (&args.cert, &args.key) {
-        (Some(cert), Some(key)) => Some(tls::server_config(
+    let tls_configs = match (&args.cert, &args.key) {
+        (Some(cert), Some(key)) => Some(tls::server_configs(
             tls::CertFiles {
                 cert: cert.clone(),
                 key: key.clone(),
             },
             Arc::clone(&metrics),
         )?),
+        _ => None,
+    };
+    let tls = tls_configs
+        .as_ref()
+        .map(|configs| Arc::clone(&configs.http1));
+    let quic_endpoint = match (args.quic_listen, tls_configs.as_ref()) {
+        (Some(address), Some(configs)) => {
+            Some((address, quic::bind(address, Arc::clone(&configs.quic))?))
+        }
         _ => None,
     };
     let listen = args.listen.unwrap_or_else(|| {
@@ -315,6 +330,7 @@ pub async fn serve(
             }
         }
     };
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let front = Arc::new(Front {
         gateway: gateway.clone(),
         directory: directory.as_ref().map(Directory::router),
@@ -325,7 +341,25 @@ pub async fn serve(
         },
         metrics,
     });
-    server::serve(listener, tls, front, stop).await;
+    let quic_task = quic_endpoint.map(|(quic_listening, endpoint)| {
+        tracing::info!(%quic_listening, "serving HTTP/3 QUIC / WebTransport");
+        let mut quic_stop = stop_rx.clone();
+        let quic_front = Arc::clone(&front);
+        tokio::spawn(async move {
+            quic::serve(endpoint, quic_front, async move {
+                drop(quic_stop.wait_for(|done| *done).await);
+            })
+            .await;
+        })
+    });
+    let stop_for_http = async move {
+        stop.await;
+        stop_tx.send_replace(true);
+    };
+    server::serve(listener, tls, front, stop_for_http).await;
+    if let Some(task) = quic_task {
+        drop(task.await);
+    }
     if let Some(gateway) = gateway {
         let window = if handed_over.load(Ordering::Relaxed) {
             gateway.config().timings.moving_after

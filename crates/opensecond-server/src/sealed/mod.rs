@@ -13,6 +13,7 @@
 //! - Signing a row out closes its sessions with `signed-out` and retires its ticket
 //!   ([`SealedState`] is the sign-out hook).
 
+mod early_data;
 mod listener;
 mod peer;
 mod registry;
@@ -29,7 +30,7 @@ use opensecond_api::sealed::{PAIR_ACCOUNT, PAIR_FINISH, PAIR_START};
 use opensecond_core::DeviceId;
 use opensecond_db::DeviceKeyStore;
 use opensecond_identity::{Host, RelayDomain, Role, SecretKey, TicketId, UnixMillis};
-use opensecond_sealed::{CloseCode, StaticKey};
+use opensecond_sealed::{CloseCode, SharedReplayCache, StaticKey};
 
 pub use listener::SealedListener;
 pub(crate) use peer::Pairing;
@@ -57,6 +58,7 @@ struct Inner {
     signing: OnceLock<RelaySigning>,
     active_relay: RwLock<Option<(RelayDomain, Host)>>,
     directory: OnceLock<AccountDirectory>,
+    replay_cache: SharedReplayCache,
 }
 
 /// The machine's signing key and rotating Noise static key for sealed sessions.
@@ -81,6 +83,7 @@ impl SealedState {
                 signing: OnceLock::new(),
                 active_relay: RwLock::new(None),
                 directory: OnceLock::new(),
+                replay_cache: SharedReplayCache::default(),
             }),
         }
     }
@@ -140,6 +143,18 @@ impl SealedState {
 
     pub(crate) fn retirer(&self) -> &Retirer {
         &self.inner.retirer
+    }
+
+    /// The shared anti-replay cache guarding `Noise_IK` 0-RTT early data.
+    pub(crate) fn replay_cache(&self) -> SharedReplayCache {
+        self.inner.replay_cache.clone()
+    }
+
+    /// The machine's current X25519 static public key, once configured for a relay.
+    #[must_use]
+    pub fn static_key_public(&self) -> Option<[u8; 32]> {
+        let now = UnixMillis::try_from(std::time::SystemTime::now()).unwrap_or(UnixMillis::MAX);
+        self.static_key(now).map(|key| *key.public())
     }
 
     /// The currently active relay's domain and prologue host, once relayed.
@@ -360,6 +375,12 @@ pub(crate) async fn guard(mut request: Request, next: Next) -> Response {
         // Only the sealed listener serves this router; a request without its peer is refused.
         return ApiError::SignInRequired.into_response();
     };
+    if let Some(early) = peer.early_data()
+        && (early.replay_rejected.is_some()
+            || !early_data::is_allowed_0rtt_request(request.method(), request.uri().path()))
+    {
+        return early_data::too_early_response();
+    }
     if peer.row().is_none() {
         let path = request.uri().path();
         if request.method() != axum::http::Method::POST

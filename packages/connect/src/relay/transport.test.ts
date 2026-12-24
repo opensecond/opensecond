@@ -6,12 +6,21 @@ import { executeHttp1OverStream } from "../http1";
 import { machineIdOf } from "../machineId";
 import { MachineSession } from "../sealed/machine";
 import { MachinePairing } from "../sealed/pairing";
-import { encodeRefusal } from "../sealed/preamble";
+import { encodeRefusal, SEALED_VERSION_IK, SEALED_VERSION_XX } from "../sealed/preamble";
 import { CloseCode, decodeRelayTicket, type RelayTicket } from "../sealed/record";
-import { generateEd25519Key, generateStaticKey, signEd25519 } from "../signature";
+import { isSafe0RttRequest, ReplayCache } from "../sealed/replay";
+import { generateEd25519Key, generateStaticKey, signEd25519, staticKeyFromSecret } from "../signature";
 import { codeHashOfTyped, relayTicketStatement } from "../statements";
 import { YamuxSession, type YamuxStream } from "../yamux";
-import { AccountPairError, MemoryTicketStore, PAIR_ACCOUNT_PATH, SealedSessionClient, type WebSocketLike } from "./transport";
+import {
+  AccountPairError,
+  MemoryTicketStore,
+  PAIR_ACCOUNT_PATH,
+  SealedSessionClient,
+  type WebSocketFactory,
+  type WebSocketLike,
+} from "./transport";
+import { encodeWtFrame, WT_FRAME_CONTROL, WT_FRAME_DATA, WtFrameDecoder } from "./webtransport";
 
 class MockWebSocket implements WebSocketLike {
   binaryType = "arraybuffer";
@@ -853,5 +862,391 @@ describe("SealedSessionClient account pairing", () => {
       /did not match session key/,
     );
     client.close();
+  });
+});
+
+describe("Wave 3B: Noise_IK 0-RTT, 425 retry, and WebTransport fallback", () => {
+  const relayDomain = "relay.example";
+  const nowMs = 1_795_561_073_000;
+
+  function makeIkRig(options?: {
+    speaks?: number[];
+    return425Once?: boolean;
+    staticKeySeed?: Uint8Array;
+    onEarlyData?: (raw: Uint8Array, rejected: string | null) => void;
+    onRequest?: (method: string, path: string, wasEarly: boolean) => { status: number; body: string };
+  }) {
+    const machineIdentity = generateEd25519Key();
+    const machineId = machineIdOf(machineIdentity.publicKey);
+    const machineStaticSecret = options?.staticKeySeed ?? new Uint8Array(32).fill(0x41);
+    const machineStatic = staticKeyFromSecret(machineIdentity.seed, "machine", machineStaticSecret, nowMs + 86_400_000);
+    const deviceIdentity = generateEd25519Key();
+    const deviceStatic = staticKeyFromSecret(deviceIdentity.seed, "device", new Uint8Array(32).fill(0x52), nowMs + 86_400_000);
+    const replayCache = new ReplayCache();
+    const offeredVersions: number[] = [];
+    const requestsSeen: { method: string; path: string; wasEarly: boolean }[] = [];
+    let sent425 = false;
+
+    const handleHttp = (stream: YamuxStream, wasEarly: boolean) => {
+      const task = (async () => {
+        const chunks: Uint8Array[] = [];
+        while (true) {
+          const chunk = await stream.read();
+          if (!chunk) break;
+          chunks.push(chunk);
+        }
+        const raw = new TextDecoder().decode(concatBytes(...chunks));
+        const firstLine = raw.split("\r\n")[0] ?? "GET / HTTP/1.1";
+        const [method = "GET", reqPath = "/"] = firstLine.split(" ");
+        requestsSeen.push({ method, path: reqPath, wasEarly });
+        let reply: { status: number; body: string };
+        if (options?.return425Once && wasEarly && !sent425) {
+          sent425 = true;
+          reply = { status: 425, body: JSON.stringify({ error: "too early" }) };
+        } else if (options?.onRequest) {
+          reply = options.onRequest(method, reqPath, wasEarly);
+        } else {
+          reply = { status: 200, body: JSON.stringify({ ok: true, method, path: reqPath, wasEarly }) };
+        }
+        const bodyBytes = utf8Encode(reply.body);
+        const head = utf8Encode(
+          `HTTP/1.1 ${reply.status} ${reply.status === 425 ? "Too Early" : "OK"}\r\nContent-Type: application/json\r\nContent-Length: ${bodyBytes.length}\r\nConnection: close\r\n\r\n`,
+        );
+        await stream.write(concatBytes(head, bodyBytes));
+        stream.closeWrite();
+      })();
+      task.catch(() => {});
+    };
+
+    const wsFactory: WebSocketFactory = () => {
+      let earlyStreamIds = new Set<number>();
+      let accepted = false;
+      const machine = new MachineSession({
+        staticKey: machineStatic,
+        machineId,
+        relayHost: relayDomain,
+        speaks: options?.speaks ?? [SEALED_VERSION_XX, SEALED_VERSION_IK],
+        replayCache,
+      });
+      const ws: WebSocketLike = {
+        binaryType: "arraybuffer",
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send(data) {
+          if (typeof data === "string") return;
+          const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+          if (bytes.length >= 5 && bytes[0] === 0x65 && bytes[1] === 0x6d) offeredVersions.push(bytes[4]!);
+          const task = (async () => {
+            try {
+              await machine.receive(bytes, nowMs);
+            } catch {
+              const out = machine.takeOutput();
+              if (out.length > 0) ws.onmessage?.({ data: out });
+              (ws as { readyState: number }).readyState = 3;
+              ws.onclose?.({ code: 4499, reason: "reason=reset" });
+              return;
+            }
+            while (true) {
+              const ev = machine.pollEvent();
+              if (!ev) break;
+              if (ev.type === "declined") {
+                const out = machine.takeOutput();
+                if (out.length > 0) ws.onmessage?.({ data: out });
+                (ws as { readyState: number }).readyState = 3;
+                ws.onclose?.({ code: 1000, reason: "declined" });
+                return;
+              }
+              if (ev.type === "hello") {
+                machine.decide({ type: "accept", kind: "device" });
+                accepted = true;
+              } else if (ev.type === "early_data_0rtt") {
+                options?.onEarlyData?.(ev.data, ev.rejected);
+                earlyStreamIds = new Set([1]);
+                yamux.receive(ev.data);
+              } else if (ev.type === "data") {
+                yamux.receive(ev.data);
+              }
+            }
+            const out = machine.takeOutput();
+            if (out.length > 0) ws.onmessage?.({ data: out });
+          })();
+          task.catch(() => {});
+        },
+        close(code = 1000, reason = "") {
+          if (ws.readyState === 3) return;
+          (ws as { readyState: number }).readyState = 3;
+          ws.onclose?.({ code, reason });
+        },
+      };
+      const yamux = new YamuxSession({
+        side: "server",
+        onOutput: (bytes) => {
+          machine.send(bytes);
+          const out = machine.takeOutput();
+          if (out.length > 0) ws.onmessage?.({ data: out });
+        },
+        onIncomingStream: (stream) => {
+          const isEarly = earlyStreamIds.has(stream.id);
+          if (isEarly) earlyStreamIds.delete(stream.id);
+          handleHttp(stream, isEarly || !accepted);
+        },
+      });
+      queueMicrotask(() => {
+        (ws as { readyState: number }).readyState = 1;
+        ws.onopen?.({});
+      });
+      return ws;
+    };
+
+    return { machineIdentity, machineId, machineStatic, deviceStatic, offeredVersions, requestsSeen, wsFactory };
+  }
+
+  it("sends allowlisted GET /api/sync in Noise_IK 0-RTT Flight 1 and rejects mutations from 0-RTT", async () => {
+    expect(isSafe0RttRequest("GET", "/api/sync?since=0")).toBe(true);
+    expect(isSafe0RttRequest("GET", "/api/history?room=1")).toBe(true);
+    expect(isSafe0RttRequest("GET", "/api/state")).toBe(true);
+    expect(isSafe0RttRequest("GET", "/api/health")).toBe(true);
+    expect(isSafe0RttRequest("POST", "/api/talk")).toBe(false);
+    expect(isSafe0RttRequest("PUT", "/api/state")).toBe(false);
+    expect(isSafe0RttRequest("DELETE", "/api/sync")).toBe(false);
+
+    let earlySeen = 0;
+    const rig = makeIkRig({
+      onEarlyData: () => {
+        earlySeen += 1;
+      },
+    });
+    const client = new SealedSessionClient({
+      relayUrl: `wss://${relayDomain}/v1/sealed/${rig.machineId}`,
+      getStaticKey: () => rig.deviceStatic,
+      pinnedKey: rig.machineIdentity.publicKey,
+      pinnedStaticKey: rig.machineStatic.publicKey,
+      webSocketFactory: rig.wsFactory,
+      webTransportFactory: null,
+      now: () => nowMs,
+    });
+    const res = await client.fetch("/api/sync?since=0");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; wasEarly: boolean };
+    expect(body.ok).toBe(true);
+    expect(body.wasEarly).toBe(true);
+    expect(earlySeen).toBe(1);
+    expect(rig.offeredVersions).toEqual([SEALED_VERSION_IK]);
+    client.close();
+
+    // Mutating POST /api/talk must NEVER ride in Flight 1 early data.
+    let mutationEarlySeen = 0;
+    const rig2 = makeIkRig({
+      onEarlyData: () => {
+        mutationEarlySeen += 1;
+      },
+    });
+    const client2 = new SealedSessionClient({
+      relayUrl: `wss://${relayDomain}/v1/sealed/${rig2.machineId}`,
+      getStaticKey: () => rig2.deviceStatic,
+      pinnedKey: rig2.machineIdentity.publicKey,
+      pinnedStaticKey: rig2.machineStatic.publicKey,
+      webSocketFactory: rig2.wsFactory,
+      webTransportFactory: null,
+      now: () => nowMs,
+    });
+    const postRes = await client2.fetch("/api/talk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "hello" }),
+    });
+    expect(postRes.status).toBe(200);
+    expect(mutationEarlySeen).toBe(0);
+    expect(rig2.requestsSeen[0]?.wasEarly).toBe(false);
+    client2.close();
+  });
+
+  it("retries a 425 Too Early 0-RTT response automatically at 1-RTT", async () => {
+    const rig = makeIkRig({ return425Once: true });
+    const client = new SealedSessionClient({
+      relayUrl: `wss://${relayDomain}/v1/sealed/${rig.machineId}`,
+      getStaticKey: () => rig.deviceStatic,
+      pinnedKey: rig.machineIdentity.publicKey,
+      pinnedStaticKey: rig.machineStatic.publicKey,
+      webSocketFactory: rig.wsFactory,
+      webTransportFactory: null,
+      now: () => nowMs,
+    });
+    const res = await client.fetch("/api/state");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { wasEarly: boolean };
+    expect(body.wasEarly).toBe(false);
+    expect(rig.requestsSeen.length).toBe(2);
+    expect(rig.requestsSeen[0]?.wasEarly).toBe(true);
+    expect(rig.requestsSeen[1]?.wasEarly).toBe(false);
+    client.close();
+  });
+
+  it("falls back cleanly from Noise_IK to Noise_XX on v1-only peers and rotated static keys", async () => {
+    const v1Rig = makeIkRig({ speaks: [SEALED_VERSION_XX] });
+    const v1Client = new SealedSessionClient({
+      relayUrl: `wss://${relayDomain}/v1/sealed/${v1Rig.machineId}`,
+      getStaticKey: () => v1Rig.deviceStatic,
+      pinnedKey: v1Rig.machineIdentity.publicKey,
+      pinnedStaticKey: v1Rig.machineStatic.publicKey,
+      webSocketFactory: v1Rig.wsFactory,
+      webTransportFactory: null,
+      now: () => nowMs,
+    });
+    const r1 = await v1Client.fetch("/api/health");
+    expect(r1.status).toBe(200);
+    expect(v1Rig.offeredVersions).toEqual([SEALED_VERSION_IK, SEALED_VERSION_XX]);
+    v1Client.close();
+
+    const rotatedRig = makeIkRig({ speaks: [SEALED_VERSION_XX, SEALED_VERSION_IK] });
+    const rotatedClient = new SealedSessionClient({
+      relayUrl: `wss://${relayDomain}/v1/sealed/${rotatedRig.machineId}`,
+      getStaticKey: () => rotatedRig.deviceStatic,
+      pinnedKey: rotatedRig.machineIdentity.publicKey,
+      pinnedStaticKey: new Uint8Array(32).fill(0x99),
+      listedVersions: [SEALED_VERSION_XX, SEALED_VERSION_IK],
+      webSocketFactory: rotatedRig.wsFactory,
+      webTransportFactory: null,
+      now: () => nowMs,
+    });
+    const r2 = await rotatedClient.fetch("/api/health");
+    expect(r2.status).toBe(200);
+    expect(rotatedRig.offeredVersions).toEqual([SEALED_VERSION_IK, SEALED_VERSION_XX]);
+    expect(rotatedClient.getPinnedStaticKey()).toEqual(rotatedRig.machineStatic.publicKey);
+    rotatedClient.close();
+  });
+
+  it("negotiates WebTransport with independent RPC/SSE streams and falls back to WebSocket on error or Hermes", async () => {
+    const rig = makeIkRig();
+    let wtStreamsOpened = 0;
+
+    const makeStreamPair = () => {
+      const decoder = new WtFrameDecoder();
+      let serverController: ReadableStreamDefaultController<Uint8Array> | null = null;
+      const clientReadable = new ReadableStream<Uint8Array>({
+        start(ctrl) {
+          serverController = ctrl;
+        },
+      });
+      const machine = new MachineSession({
+        staticKey: rig.machineStatic,
+        machineId: rig.machineId,
+        relayHost: relayDomain,
+        speaks: [SEALED_VERSION_XX, SEALED_VERSION_IK],
+      });
+      const yamux = new YamuxSession({
+        side: "server",
+        onOutput: (bytes) => {
+          machine.send(bytes);
+          const out = machine.takeOutput();
+          if (out.length > 0) serverController?.enqueue(encodeWtFrame(WT_FRAME_DATA, out));
+        },
+        onIncomingStream: (stream) => {
+          const task = (async () => {
+            const chunks: Uint8Array[] = [];
+            while (true) {
+              const c = await stream.read();
+              if (!c) break;
+              chunks.push(c);
+            }
+            const reqText = new TextDecoder().decode(concatBytes(...chunks));
+            const target = reqText.split(" ")[1] ?? "/";
+            const body = utf8Encode(JSON.stringify({ stream: wtStreamsOpened, target }));
+            const head = utf8Encode(
+              `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`,
+            );
+            await stream.write(concatBytes(head, body));
+            stream.closeWrite();
+          })();
+          task.catch(() => {});
+        },
+      });
+
+      const writable = new WritableStream<Uint8Array>({
+        async write(chunk) {
+          for (const frame of decoder.push(chunk)) {
+            if (frame.kind === WT_FRAME_CONTROL) continue;
+            if (frame.kind === WT_FRAME_DATA) {
+              await machine.receive(frame.payload, nowMs);
+              while (true) {
+                const ev = machine.pollEvent();
+                if (!ev) break;
+                if (ev.type === "hello") machine.decide({ type: "accept", kind: "device" });
+                else if (ev.type === "data") yamux.receive(ev.data);
+              }
+              const out = machine.takeOutput();
+              if (out.length > 0) serverController?.enqueue(encodeWtFrame(WT_FRAME_DATA, out));
+            }
+          }
+        },
+      });
+      return { readable: clientReadable, writable };
+    };
+
+    const wtClient = new SealedSessionClient({
+      relayUrl: `wss://${relayDomain}/v1/sealed/${rig.machineId}`,
+      getStaticKey: () => rig.deviceStatic,
+      pinnedKey: rig.machineIdentity.publicKey,
+      webTransportFactory: () => ({
+        ready: Promise.resolve(),
+        closed: new Promise(() => {}),
+        createBidirectionalStream: () => {
+          wtStreamsOpened += 1;
+          return Promise.resolve(makeStreamPair());
+        },
+        close: () => {},
+      }),
+      webSocketFactory: () => {
+        throw new Error("should not fall back to WS when WT works");
+      },
+      now: () => nowMs,
+    });
+    const rpcRes = await wtClient.fetch("/api/state");
+    expect(rpcRes.status).toBe(200);
+    const sseRes = await wtClient.fetch("/api/live?v=5&scope=home", { headers: { Accept: "text/event-stream" } });
+    expect(sseRes.status).toBe(200);
+    expect(wtClient.getTransportKind()).toBe("webtransport");
+    expect(wtStreamsOpened).toBe(2);
+    wtClient.close();
+
+    // WebTransport failure degrades seamlessly to HTTP/1.1 WebSocket.
+    const fbRig = makeIkRig();
+    const kinds: string[] = [];
+    const fbClient = new SealedSessionClient({
+      relayUrl: `wss://${relayDomain}/v1/sealed/${fbRig.machineId}`,
+      getStaticKey: () => fbRig.deviceStatic,
+      pinnedKey: fbRig.machineIdentity.publicKey,
+      webTransportFactory: () => ({
+        ready: Promise.reject(new Error("UDP blocked")),
+        closed: Promise.resolve(),
+        createBidirectionalStream: () => Promise.reject(new Error("UDP blocked")),
+        close: () => {},
+      }),
+      webSocketFactory: fbRig.wsFactory,
+      onTransportKind: (k) => kinds.push(k),
+      now: () => nowMs,
+    });
+    const fbRes = await fbClient.fetch("/api/health");
+    expect(fbRes.status).toBe(200);
+    expect(kinds).toEqual(["websocket"]);
+    expect(fbClient.getTransportKind()).toBe("websocket");
+    fbClient.close();
+
+    // Missing globalThis.WebTransport (Hermes runtime) uses WebSocket directly.
+    const hermesRig = makeIkRig();
+    const hermesClient = new SealedSessionClient({
+      relayUrl: `wss://${relayDomain}/v1/sealed/${hermesRig.machineId}`,
+      getStaticKey: () => hermesRig.deviceStatic,
+      pinnedKey: hermesRig.machineIdentity.publicKey,
+      webSocketFactory: hermesRig.wsFactory,
+      now: () => nowMs,
+    });
+    const hermesRes = await hermesClient.fetch("/api/health");
+    expect(hermesRes.status).toBe(200);
+    expect(hermesClient.getTransportKind()).toBe("websocket");
+    hermesClient.close();
   });
 });

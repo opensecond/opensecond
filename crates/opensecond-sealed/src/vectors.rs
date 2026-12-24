@@ -1415,3 +1415,237 @@ fn sessions_json() {
         }),
     );
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "generates and verifies the full cross-language Noise_IK golden vector fixture"
+)]
+fn noise_ik_json() {
+    let k = keys();
+    let machine_static_key = machine_static(&k);
+    let device_static_key = device_static(&k);
+    let pinned_static = *machine_static_key.public();
+    let prologue = sealed_prologue(&k.machine.machine_id(), &relay_host());
+    let early_data = b"GET /api/sync?since=42 HTTP/1.1\r\nHost: test\r\n\r\n".to_vec();
+    let dev_eph = sha("device ephemeral ik");
+    let mach_eph = sha("machine ephemeral ik");
+
+    let run_ik = |client_time_ms: u64,
+                  early: Vec<u8>,
+                  eph: [u8; 32],
+                  remote_static: [u8; 32],
+                  cache: &crate::SharedReplayCache| {
+        let mut device = Device::start_ik(
+            crate::IkDeviceConfig {
+                base: DeviceConfig {
+                    static_key: device_static_key.clone(),
+                    machine: k.machine.machine_id(),
+                    relay_host: relay_host(),
+                    pinned: Some(k.machine.public_key()),
+                    version: crate::preamble::VERSION_IK,
+                },
+                remote_static,
+                early_data: early,
+            },
+            at(client_time_ms),
+            Some(&eph),
+        )
+        .unwrap();
+        let flight1 = device.take_output();
+        let mut machine = Machine::start_with_replay(
+            MachineConfig {
+                static_key: machine_static_key.clone(),
+                machine: k.machine.machine_id(),
+                relay_host: relay_host(),
+                speaks: crate::preamble::SPEAKS.to_vec(),
+            },
+            Some(cache.clone()),
+            Some(mach_eph),
+        );
+        let received = machine.receive(&flight1, at(TIME));
+        (device, machine, flight1, received)
+    };
+
+    let cache = crate::SharedReplayCache::default();
+    let (mut device, mut machine, flight1, received) =
+        run_ik(TIME, early_data.clone(), dev_eph, pinned_static, &cache);
+    assert_eq!(received, Ok(()));
+    assert!(matches!(
+        machine.poll_event(),
+        Some(MachineEvent::Hello { device, .. }) if device == k.device.public_key()
+    ));
+    machine
+        .decide(Decision::Accept {
+            kind: AcceptKind::Device,
+            ticket: None,
+        })
+        .unwrap();
+    assert_eq!(
+        machine.poll_event(),
+        Some(MachineEvent::EarlyData0Rtt {
+            data: early_data.clone(),
+            rejected: None,
+        })
+    );
+    let flight2_and_accept = machine.take_output();
+    let f2_len = usize::from(u16::from_be_bytes([
+        flight2_and_accept[5],
+        flight2_and_accept[6],
+    ]));
+    let flight2 = flight2_and_accept[..7 + f2_len].to_vec();
+    let accept_record = flight2_and_accept[7 + f2_len..].to_vec();
+
+    device.receive(&flight2_and_accept, at(TIME)).unwrap();
+    let handshake_hash = device.handshake_hash().unwrap();
+    assert_eq!(machine.handshake_hash(), Some(handshake_hash));
+    assert!(matches!(
+        device.poll_event(),
+        Some(DeviceEvent::Accepted {
+            kind: AcceptKind::Device,
+            ticket: None
+        })
+    ));
+    assert!(!device.has_output());
+
+    let d2m_plain = b"hello from ik device";
+    device.send(d2m_plain).unwrap();
+    let d2m_wire = device.take_output();
+    machine.receive(&d2m_wire, at(TIME)).unwrap();
+    assert_eq!(
+        machine.poll_event(),
+        Some(MachineEvent::Data(d2m_plain.to_vec()))
+    );
+
+    let m2d_plain = b"hello from ik machine";
+    machine.send(m2d_plain).unwrap();
+    let m2d_wire = machine.take_output();
+    device.receive(&m2d_wire, at(TIME)).unwrap();
+    assert_eq!(
+        device.poll_event(),
+        Some(DeviceEvent::Data(m2d_plain.to_vec()))
+    );
+
+    // Negative vectors.
+    let mut replay_machine = Machine::start_with_replay(
+        MachineConfig {
+            static_key: machine_static_key.clone(),
+            machine: k.machine.machine_id(),
+            relay_host: relay_host(),
+            speaks: crate::preamble::SPEAKS.to_vec(),
+        },
+        Some(cache.clone()),
+        Some(mach_eph),
+    );
+    replay_machine.receive(&flight1, at(TIME)).unwrap();
+    replay_machine
+        .decide(Decision::Accept {
+            kind: AcceptKind::Device,
+            ticket: None,
+        })
+        .unwrap();
+    assert!(matches!(
+        replay_machine.poll_event(),
+        Some(MachineEvent::Hello { .. })
+    ));
+    assert!(matches!(
+        replay_machine.poll_event(),
+        Some(MachineEvent::EarlyData0Rtt {
+            rejected: Some(crate::ReplayRejection::ReplayedEphemeral),
+            ..
+        })
+    ));
+
+    let (_, _, expired_flight1, expired_res) = run_ik(
+        TIME - 60_000,
+        Vec::new(),
+        sha("dev eph expired"),
+        pinned_static,
+        &cache,
+    );
+    assert_eq!(
+        expired_res,
+        Err(MachineError::Replay(
+            crate::ReplayRejection::TimestampExpired
+        ))
+    );
+    let (_, _, future_flight1, future_res) = run_ik(
+        TIME + 60_000,
+        Vec::new(),
+        sha("dev eph future"),
+        pinned_static,
+        &cache,
+    );
+    assert_eq!(
+        future_res,
+        Err(MachineError::Replay(
+            crate::ReplayRejection::TimestampInFuture
+        ))
+    );
+    let wrong_static_key =
+        StaticKey::from_secret(&k.other, Role::Machine, sha("wrong static ik"), at(TIME));
+    let wrong_static = *wrong_static_key.public();
+    let (_, _, wrong_flight1, wrong_res) =
+        run_ik(TIME, Vec::new(), sha("dev eph wrong"), wrong_static, &cache);
+    assert_eq!(wrong_res, Err(MachineError::Cut));
+
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/noise-ik.json");
+    let value = json!({
+        "description": "Noise_IK_25519_ChaChaPoly_SHA256 (version 2) cross-language golden vectors for Rust and TypeScript, including 0-RTT early data and negative replay/window/static-key checks.",
+        "protocol": crate::PROTOCOL_IK,
+        "version": crate::preamble::VERSION_IK,
+        "timeMs": TIME,
+        "relayDomain": DOMAIN,
+        "machineId": k.machine.machine_id().to_string(),
+        "machineIdentitySeed": hex(k.machine.to_bytes().as_slice()),
+        "machineIdentityPublic": hex(k.machine.public_key().as_bytes()),
+        "machineStaticScalar": hex(machine_static_key.secret()),
+        "machineStaticPublic": hex(machine_static_key.public()),
+        "machineStaticExpires": machine_static_key.expires().get(),
+        "machineStaticSignature": hex(&machine_static_key.hello(Extensions::new()).signature.to_bytes()),
+        "machineEphemeralScalar": hex(&mach_eph),
+        "deviceIdentitySeed": hex(k.device.to_bytes().as_slice()),
+        "deviceIdentityPublic": hex(k.device.public_key().as_bytes()),
+        "deviceStaticScalar": hex(device_static_key.secret()),
+        "deviceStaticPublic": hex(device_static_key.public()),
+        "deviceStaticExpires": device_static_key.expires().get(),
+        "deviceStaticSignature": hex(&device_static_key.hello(Extensions::new()).signature.to_bytes()),
+        "deviceEphemeralScalar": hex(&dev_eph),
+        "prologue": hex(&prologue),
+        "earlyData": hex(&early_data),
+        "flight1": hex(&flight1),
+        "flight2": hex(&flight2),
+        "acceptRecord": hex(&accept_record),
+        "handshakeHash": hex(&handshake_hash),
+        "postHandshakeDeviceToMachine": {
+            "plaintext": hex(d2m_plain),
+            "wire": hex(&d2m_wire),
+        },
+        "postHandshakeMachineToDevice": {
+            "plaintext": hex(m2d_plain),
+            "wire": hex(&m2d_wire),
+        },
+        "negative": {
+            "replayedFlight1": hex(&flight1),
+            "expiredTimestampMs": TIME - 60_000,
+            "expiredTimestampFlight1": hex(&expired_flight1),
+            "futureTimestampMs": TIME + 60_000,
+            "futureTimestampFlight1": hex(&future_flight1),
+            "wrongPinnedStaticPublic": hex(&wrong_static),
+            "wrongPinnedStaticFlight1": hex(&wrong_flight1),
+        }
+    });
+    let text = serde_json::to_string_pretty(&sorted(&value)).unwrap() + "\n";
+    if std::env::var_os("OPENSECOND_BLESS").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        return;
+    }
+    let committed = std::fs::read_to_string(&path)
+        .unwrap_or_else(|_| panic!("noise-ik.json is missing: run with OPENSECOND_BLESS=1"));
+    assert_eq!(
+        committed.replace("\r\n", "\n"),
+        text,
+        "noise-ik.json drifted from Rust; run with OPENSECOND_BLESS=1 if intended"
+    );
+}

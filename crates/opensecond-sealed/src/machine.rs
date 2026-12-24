@@ -15,11 +15,13 @@ use snow::HandshakeState;
 use crate::cipher::{Cipher, OpenError};
 use crate::device::EARLY_DATA;
 use crate::extensions::Extensions;
-use crate::frame::{HANDSHAKE_FRAME, Inbox, RECORD_FRAME, push_frame};
+use crate::frame::{HANDSHAKE_FRAME, IK_HANDSHAKE_FRAME, Inbox, RECORD_FRAME, push_frame};
 use crate::hello::{Hello, HelloError};
-use crate::noise::{Side, handshake};
-use crate::preamble::{MAGIC, device_preamble, refusal};
+use crate::ik::{IkClientPayload, IkPayloadError};
+use crate::noise::{Side, handshake, handshake_ik_responder};
+use crate::preamble::{MAGIC, VERSION_IK, device_preamble, refusal};
 use crate::record::{Accept, AcceptKind, Close, CloseCode, MAX_DATA, Record, Ticket};
+use crate::replay::{ReplayKey, ReplayRejection, SharedReplayCache};
 use crate::static_key::StaticKey;
 
 /// Message 1's frame length: `e` alone.
@@ -65,6 +67,15 @@ pub enum MachineEvent {
         /// The session's handshake hash `h`, which pairing binds to.
         handshake_hash: [u8; 32],
     },
+    /// Early-data bytes carried in flight 1 of a `Noise_IK` handshake. Delivered only after
+    /// [`Machine::decide`] accepts a device session; `rejected` marks replay or window failures
+    /// so the driver fails closed without executing the payload.
+    EarlyData0Rtt {
+        /// Raw decrypted early-data bytes.
+        data: Vec<u8>,
+        /// Non-`None` when the replay cache rejected this flight-1 attempt.
+        rejected: Option<ReplayRejection>,
+    },
     /// Bytes of the inner stream.
     Data(Vec<u8>),
     /// The answer to a `ping`.
@@ -87,6 +98,9 @@ pub enum MachineError {
     /// A broken rule in a session that stands: `close` with `protocol` is in the output.
     #[error("the device broke the sealed protocol")]
     Protocol,
+    /// A `Noise_IK` flight-1 replay or timestamp rejection (stream reset without admitting).
+    #[error("the Noise_IK flight-1 attempt was rejected: {0}")]
+    Replay(ReplayRejection),
 }
 
 #[derive(Debug)]
@@ -111,6 +125,8 @@ pub struct Machine {
     events: VecDeque<MachineEvent>,
     early: Vec<Vec<u8>>,
     early_bytes: usize,
+    ik_early: Option<(Vec<u8>, Option<ReplayRejection>)>,
+    replay_cache: Option<SharedReplayCache>,
     handshake_hash: Option<[u8; 32]>,
     device: Option<PublicKey>,
     fixed_ephemeral: Option<[u8; 32]>,
@@ -122,10 +138,25 @@ impl Machine {
     /// A machine's side of a new stream, waiting for the device's preamble.
     #[must_use]
     pub fn new(config: MachineConfig) -> Self {
-        Self::start(config, None)
+        Self::start_with_replay(config, None, None)
     }
 
+    /// A machine's side of a new stream with a shared anti-replay cache for `Noise_IK` 0-RTT.
+    #[must_use]
+    pub fn with_replay_cache(config: MachineConfig, replay_cache: SharedReplayCache) -> Self {
+        Self::start_with_replay(config, Some(replay_cache), None)
+    }
+
+    #[cfg(test)]
     pub(crate) fn start(config: MachineConfig, fixed_ephemeral: Option<[u8; 32]>) -> Self {
+        Self::start_with_replay(config, None, fixed_ephemeral)
+    }
+
+    pub(crate) fn start_with_replay(
+        config: MachineConfig,
+        replay_cache: Option<SharedReplayCache>,
+        fixed_ephemeral: Option<[u8; 32]>,
+    ) -> Self {
         Self {
             hello: config.static_key.hello(Extensions::new()).encode(),
             version: 0,
@@ -138,6 +169,8 @@ impl Machine {
             events: VecDeque::new(),
             early: Vec::new(),
             early_bytes: 0,
+            ik_early: None,
+            replay_cache,
             handshake_hash: None,
             device: None,
             fixed_ephemeral,
@@ -209,7 +242,8 @@ impl Machine {
             self.state = State::Closed;
             self.inbox.clear();
             self.early.clear();
-            if error == MachineError::Cut {
+            self.ik_early = None;
+            if matches!(error, MachineError::Cut | MachineError::Replay(_)) {
                 self.output.clear();
             }
         }
@@ -238,14 +272,20 @@ impl Machine {
                     self.state = State::Message1;
                 }
                 State::Message1 => {
-                    let frame = self
-                        .inbox
-                        .frame(&HANDSHAKE_FRAME)
-                        .map_err(|_| MachineError::Cut)?;
+                    let range = if self.version == VERSION_IK {
+                        &IK_HANDSHAKE_FRAME
+                    } else {
+                        &HANDSHAKE_FRAME
+                    };
+                    let frame = self.inbox.frame(range).map_err(|_| MachineError::Cut)?;
                     let Some(frame) = frame else {
                         return Ok(());
                     };
-                    self.read_message1(&frame)?;
+                    if self.version == VERSION_IK {
+                        self.read_ik_message1(&frame, now)?;
+                    } else {
+                        self.read_message1(&frame)?;
+                    }
                 }
                 State::Message3 => {
                     let frame = self
@@ -299,6 +339,105 @@ impl Machine {
         self.handshake = Some(Box::new(state));
         self.state = State::Message3;
         Ok(())
+    }
+
+    fn read_ik_message1(&mut self, frame: &[u8], now: UnixMillis) -> Result<(), MachineError> {
+        let Some((ephemeral_public, _)) = frame.split_first_chunk::<32>() else {
+            return Err(MachineError::Cut);
+        };
+        if frame.len() < 96 {
+            return Err(MachineError::Cut);
+        }
+        let prologue = sealed_prologue(&self.config.machine, &self.config.relay_host);
+        let mut state = handshake_ik_responder(
+            &prologue,
+            self.config.static_key.secret(),
+            self.fixed_ephemeral.as_ref(),
+        )
+        .map_err(|_| MachineError::Cut)?;
+        let mut payload = vec![0_u8; frame.len()];
+        let length = state
+            .read_message(frame, &mut payload)
+            .map_err(|_| MachineError::Cut)?;
+        let client_static: [u8; 32] = state
+            .get_remote_static()
+            .and_then(|key| key.try_into().ok())
+            .ok_or(MachineError::Cut)?;
+        let ik_payload = match IkClientPayload::parse(&payload[..length]) {
+            Ok(parsed) => parsed,
+            Err(
+                IkPayloadError::Length
+                | IkPayloadError::EarlyDataTooLarge
+                | IkPayloadError::Hello(HelloError::Extensions(_) | HelloError::Length),
+            ) => {
+                self.finish_ik_flight2(state, now)?;
+                return Err(self.refuse_now(CloseCode::Protocol, MachineError::Protocol));
+            }
+            Err(
+                IkPayloadError::Timestamp
+                | IkPayloadError::Hello(HelloError::Key | HelloError::Expires),
+            ) => {
+                self.finish_ik_flight2(state, now)?;
+                return Err(self.refuse_now(CloseCode::Statement, MachineError::Statement));
+            }
+        };
+        if ik_payload
+            .hello
+            .check(Role::Device, &client_static, now)
+            .is_err()
+        {
+            self.finish_ik_flight2(state, now)?;
+            return Err(self.refuse_now(CloseCode::Statement, MachineError::Statement));
+        }
+        let replay_result = match &self.replay_cache {
+            Some(cache) => cache.check_and_record(
+                ReplayKey {
+                    client_static,
+                    ephemeral_public: *ephemeral_public,
+                },
+                ik_payload.client_time,
+                now,
+            ),
+            None => Err(ReplayRejection::Unconfigured),
+        };
+        if ik_payload.early_data.is_empty()
+            && let Err(rejection) = replay_result
+        {
+            return Err(MachineError::Replay(rejection));
+        }
+        let hash = self.finish_ik_flight2(state, now)?;
+        if !ik_payload.early_data.is_empty() {
+            self.ik_early = Some((ik_payload.early_data, replay_result.err()));
+        }
+        self.device = Some(ik_payload.hello.identity);
+        self.handshake_hash = Some(hash);
+        self.state = State::Deciding;
+        self.events.push_back(MachineEvent::Hello {
+            device: ik_payload.hello.identity,
+            handshake_hash: hash,
+        });
+        Ok(())
+    }
+
+    fn finish_ik_flight2(
+        &mut self,
+        mut state: HandshakeState,
+        now: UnixMillis,
+    ) -> Result<[u8; 32], MachineError> {
+        let mut message = vec![0_u8; self.hello.len() + 160];
+        let length = state
+            .write_message(&self.hello, &mut message)
+            .map_err(|_| MachineError::Cut)?;
+        self.output
+            .extend_from_slice(&device_preamble(self.version));
+        push_frame(&message[..length], &mut self.output);
+        let hash: [u8; 32] = state
+            .get_handshake_hash()
+            .try_into()
+            .map_err(|_| MachineError::Cut)?;
+        let transport = state.into_transport_mode().map_err(|_| MachineError::Cut)?;
+        self.cipher = Some(Cipher::new(transport, now));
+        Ok(hash)
     }
 
     fn read_message3(&mut self, frame: &[u8], now: UnixMillis) -> Result<(), MachineError> {
@@ -408,6 +547,7 @@ impl Machine {
             return Err(MachineError::Protocol);
         }
         let early = std::mem::take(&mut self.early);
+        let ik_early = self.ik_early.take();
         match decision {
             Decision::Accept { kind, ticket } => {
                 self.seal(&Record::Accept(Accept {
@@ -417,6 +557,10 @@ impl Machine {
                 }))?;
                 self.state = State::Open(kind);
                 if kind == AcceptKind::Device {
+                    if let Some((data, rejected)) = ik_early {
+                        self.events
+                            .push_back(MachineEvent::EarlyData0Rtt { data, rejected });
+                    }
                     self.events
                         .extend(early.into_iter().map(MachineEvent::Data));
                 }
@@ -479,6 +623,7 @@ impl Machine {
         }
         self.state = State::Closed;
         self.early.clear();
+        self.ik_early = None;
     }
 
     /// Replaces the hello message 2 carries (the vectors' refused hellos).

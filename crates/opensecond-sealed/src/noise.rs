@@ -10,6 +10,8 @@ use subtle::ConstantTimeEq;
 
 /// The Noise protocol name of version 1.
 pub const PROTOCOL: &str = "Noise_XX_25519_ChaChaPoly_SHA256";
+/// The Noise protocol name of version 2 (0-RTT resumption with a pinned server static key).
+pub const PROTOCOL_IK: &str = "Noise_IK_25519_ChaChaPoly_SHA256";
 
 /// snow's default resolver, with a 25519 that fails on an all-zero result.
 #[derive(Debug, Default)]
@@ -107,6 +109,42 @@ pub(crate) fn handshake(
         Side::Initiator => builder.build_initiator(),
         Side::Responder => builder.build_responder(),
     }
+}
+
+/// A `Noise_IK` initiator state with `prologue`, local static secret `secret`, pinned responder
+/// X25519 static public key `remote_static`, and an optional fixed ephemeral key for vectors.
+pub(crate) fn handshake_ik_initiator(
+    prologue: &[u8],
+    secret: &[u8; 32],
+    remote_static: &[u8; 32],
+    fixed_ephemeral: Option<&[u8; 32]>,
+) -> Result<HandshakeState, snow::Error> {
+    let params = PROTOCOL_IK.parse()?;
+    let mut builder = Builder::with_resolver(params, Box::new(Resolver))
+        .prologue(prologue)?
+        .local_private_key(secret)?
+        .remote_public_key(remote_static)?;
+    if let Some(ephemeral) = fixed_ephemeral {
+        builder = builder.fixed_ephemeral_key_for_testing_only(ephemeral);
+    }
+    builder.build_initiator()
+}
+
+/// A `Noise_IK` responder state with `prologue`, local static secret `secret`, and an optional
+/// fixed ephemeral key for vectors.
+pub(crate) fn handshake_ik_responder(
+    prologue: &[u8],
+    secret: &[u8; 32],
+    fixed_ephemeral: Option<&[u8; 32]>,
+) -> Result<HandshakeState, snow::Error> {
+    let params = PROTOCOL_IK.parse()?;
+    let mut builder = Builder::with_resolver(params, Box::new(Resolver))
+        .prologue(prologue)?
+        .local_private_key(secret)?;
+    if let Some(ephemeral) = fixed_ephemeral {
+        builder = builder.fixed_ephemeral_key_for_testing_only(ephemeral);
+    }
+    builder.build_responder()
 }
 
 #[cfg(test)]
