@@ -329,9 +329,10 @@ impl ClaudeAssistant {
     }
 
     /// Reads the inline system prompt for `agent` in `room`, preserving `inline_prompt` for
-    /// [`AgentId::MAIN`](opensecond_core::agents::AgentId::MAIN), building a specialist prompt
-    /// with room context for internal specialists, and preserving [`agent_room::prompt`] for
-    /// external principals.
+    /// [`AgentId::MAIN`](opensecond_core::agents::AgentId::MAIN), returning
+    /// `agent_room::guest_prompt` for guest sessions, building a specialist prompt with room
+    /// context for internal specialists, and preserving `agent_room::prompt` for external
+    /// principals.
     ///
     /// # Errors
     ///
@@ -340,18 +341,26 @@ impl ClaudeAssistant {
         &self,
         room: RoomId,
         agent: &opensecond_core::agents::AgentId,
+        is_guest: bool,
     ) -> Result<Option<String>, DbError> {
-        if agent.is_main() {
+        if agent.is_main() && !is_guest {
             return self.inline_prompt(room).await;
         }
         let Some(agents) = &self.agents else {
-            return self.inline_prompt(room).await;
+            return if is_guest {
+                Ok(None)
+            } else {
+                self.inline_prompt(room).await
+            };
         };
         let Some(record) = agents.get(agent).await? else {
             return Ok(None);
         };
         if !record.enabled {
             return Ok(None);
+        }
+        if is_guest {
+            return Ok(Some(agent_room::guest_prompt(&record)));
         }
         match record.principal_kind {
             opensecond_core::agents::AgentPrincipalKind::InternalSpecialist => {

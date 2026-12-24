@@ -381,8 +381,13 @@ pub trait Assistant: fmt::Debug + Send + Sync {
         &'a self,
         room: RoomId,
         _agent: &'a opensecond_core::agents::AgentId,
+        is_guest: bool,
     ) -> BoxFuture<'a, Result<Option<String>, DbError>> {
-        self.room_prompt(room)
+        if is_guest {
+            Box::pin(async { Ok(None) })
+        } else {
+            self.room_prompt(room)
+        }
     }
 
     /// Binds [`crate::services::nodes::NodeService`].

@@ -386,8 +386,9 @@ impl Assistant for ClaudeAssistant {
         &'a self,
         room: RoomId,
         agent: &'a opensecond_core::agents::AgentId,
+        is_guest: bool,
     ) -> BoxFuture<'a, Result<Option<String>, DbError>> {
-        Box::pin(self.inline_prompt_for(room, agent))
+        Box::pin(self.inline_prompt_for(room, agent, is_guest))
     }
 
     fn use_nodes(&self, nodes: crate::services::nodes::NodeService) {

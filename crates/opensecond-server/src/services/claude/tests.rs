@@ -290,13 +290,13 @@ async fn inline_prompt_for_handles_main_specialist_external_and_disabled() {
 
     let main_inline = assistant.inline_prompt(channel.id).await.unwrap();
     let main_for = assistant
-        .room_prompt_for(channel.id, &AgentId::MAIN)
+        .room_prompt_for(channel.id, &AgentId::MAIN, false)
         .await
         .unwrap();
     assert_eq!(main_for, main_inline);
 
     let spec_prompt = assistant
-        .room_prompt_for(channel.id, &specialist.id)
+        .room_prompt_for(channel.id, &specialist.id, false)
         .await
         .unwrap()
         .expect("specialist prompt");
@@ -314,8 +314,26 @@ async fn inline_prompt_for_handles_main_specialist_external_and_disabled() {
     );
     assert!(!spec_prompt.contains("Owner prompt."), "{spec_prompt}");
 
+    let guest_inline = assistant
+        .inline_prompt_for(channel.id, &specialist.id, true)
+        .await
+        .unwrap()
+        .expect("guest isolation prompt");
+    assert_eq!(guest_inline, super::agent_room::guest_prompt(&specialist));
+    assert!(guest_inline.contains("cross-Space guest"), "{guest_inline}");
+    assert!(!guest_inline.contains(SPECIALIST_CORE), "{guest_inline}");
+    assert!(!guest_inline.contains("Release Room"), "{guest_inline}");
+    assert_eq!(
+        assistant
+            .room_prompt_for(channel.id, &specialist.id, true)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(guest_inline.as_str())
+    );
+
     let ext_prompt = assistant
-        .room_prompt_for(channel.id, &external.id)
+        .room_prompt_for(channel.id, &external.id, false)
         .await
         .unwrap()
         .expect("external prompt");
@@ -325,7 +343,7 @@ async fn inline_prompt_for_handles_main_specialist_external_and_disabled() {
 
     assert_eq!(
         assistant
-            .room_prompt_for(channel.id, &disabled.id)
+            .room_prompt_for(channel.id, &disabled.id, false)
             .await
             .unwrap(),
         None

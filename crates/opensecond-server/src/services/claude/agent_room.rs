@@ -330,7 +330,7 @@ pub(super) fn specialist_prompt(agent: &Agent) -> String {
 }
 
 /// System prompt for a cross-Space or bounded-thread Guest session: adds strict write isolation.
-fn guest_prompt(agent: &Agent) -> String {
+pub(super) fn guest_prompt(agent: &Agent) -> String {
     let mut p = prompt(agent);
     p.push_str(
         "\n\nYou are running as a cross-Space guest inside this room. \

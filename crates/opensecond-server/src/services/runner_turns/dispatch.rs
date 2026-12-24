@@ -50,6 +50,7 @@ impl RunnerAssistant {
                 room,
                 Some(turn.lane.agent()),
                 turn.is_event,
+                turn.is_guest,
                 &prep.machine,
                 &prep.cwd,
                 prep.worktree,
@@ -68,8 +69,16 @@ impl RunnerAssistant {
             .await?;
 
         let mut kept = prep.kept;
-        self.record_active_session(room, &prep.machine, &session_id, applied, &mut kept, &live)
-            .await?;
+        self.record_active_session(
+            room,
+            turn.lane.agent(),
+            &prep.machine,
+            &session_id,
+            applied,
+            &mut kept,
+            &live,
+        )
+        .await?;
         let stream_result = self
             .follow_live(
                 &turn,
@@ -103,11 +112,21 @@ impl RunnerAssistant {
             .get(&kept_key(room))
             .await?
             .unwrap_or_default();
-        if turn.fresh_session {
+        let current_agent = turn.lane.agent().as_str();
+        let kept_agent = kept
+            .agent
+            .as_deref()
+            .unwrap_or(opensecond_core::agents::AgentId::MAIN.as_str());
+        let agent_changed = kept_agent != current_agent;
+        if turn.fresh_session || agent_changed {
             self.active().remove(&room);
-            if kept.huts.remove(&machine).is_some() {
-                self.parts.settings.set(&kept_key(room), &kept).await?;
+            if agent_changed {
+                kept.huts.clear();
+            } else {
+                kept.huts.remove(&machine);
             }
+            kept.agent = Some(current_agent.to_owned());
+            self.parts.settings.set(&kept_key(room), &kept).await?;
             self.clear_room_context(room).await;
         }
         let existing_id = kept.huts.get(&machine).cloned();
@@ -175,15 +194,21 @@ impl RunnerAssistant {
         })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "persists room, active agent, hut session, and applied compute state together"
+    )]
     async fn record_active_session(
         &self,
         room: RoomId,
+        agent: &opensecond_core::agents::AgentId,
         machine: &str,
         session_id: &str,
         applied: Applied,
         kept: &mut KeptSession,
         live: &LiveSink,
     ) -> Result<(), DbError> {
+        kept.agent = Some(agent.as_str().to_owned());
         kept.machine = Some(machine.to_owned());
         kept.account = applied.account;
         kept.effort = applied.effort;
@@ -404,6 +429,7 @@ impl RunnerAssistant {
         room: RoomId,
         agent: Option<&opensecond_core::agents::AgentId>,
         is_event: bool,
+        is_guest: bool,
         machine: &str,
         cwd: &str,
         worktree: bool,
@@ -417,7 +443,7 @@ impl RunnerAssistant {
     ) -> Result<(String, String, Applied, bool), RunnerTurnError> {
         let target = self.resolve_turn_compute(room, agent, is_event).await?;
         let Some(id) = existing_id else {
-            let system = self.room_system_prompt(room, agent).await?;
+            let system = self.room_system_prompt(room, agent, is_guest).await?;
             let (sid, tid) = self
                 .open_and_send(
                     room,
@@ -464,7 +490,7 @@ impl RunnerAssistant {
             )),
             Err(RunnerError::Refused(_)) => {
                 self.clear_room_context(room).await;
-                let system = self.room_system_prompt(room, agent).await?;
+                let system = self.room_system_prompt(room, agent, is_guest).await?;
                 let (sid, tid) = self
                     .open_and_send(
                         room,
@@ -703,6 +729,7 @@ impl RunnerAssistant {
         &self,
         room: RoomId,
         agent: Option<&opensecond_core::agents::AgentId>,
+        is_guest: bool,
     ) -> Result<Option<String>, DbError> {
         let Some(weak) = self.assistant.get() else {
             return Ok(None);
@@ -711,7 +738,8 @@ impl RunnerAssistant {
             return Ok(None);
         };
         match agent {
-            Some(agent) => assistant.room_prompt_for(room, agent).await,
+            Some(agent) => assistant.room_prompt_for(room, agent, is_guest).await,
+            None if is_guest => Ok(None),
             None => assistant.room_prompt(room).await,
         }
     }

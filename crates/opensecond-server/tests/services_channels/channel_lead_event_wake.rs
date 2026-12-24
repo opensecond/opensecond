@@ -271,7 +271,7 @@ async fn post_events_and_talk_post_wake_channel_lead_with_scoped_token_and_speci
     )
     .with_agents(AgentRooms::new(db.agents(), data.join("secrets"), data));
     let prompt = claude
-        .inline_prompt_for(channel, &lead)
+        .inline_prompt_for(channel, &lead, false)
         .await
         .unwrap()
         .expect("specialist prompt");
