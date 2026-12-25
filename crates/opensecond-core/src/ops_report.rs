@@ -92,21 +92,25 @@ impl OpsDigestAuthorKind {
     }
 }
 
+const fn is_ops_trim_char(c: char) -> bool {
+    c.is_whitespace() || c == '\u{feff}'
+}
+
 /// Canonicalizes text for both display truncation and shared SHA-256 hashing.
 ///
 /// Pipeline (identical in Rust and TypeScript):
-/// `trim -> UTF-8 NFC normalization -> truncate by Unicode scalar values with "…"`.
+/// `trim (Unicode White_Space + U+FEFF) -> UTF-8 NFC normalization -> truncate by Unicode scalar values with "…"`.
 #[must_use]
 pub fn canonicalize_ops_text(raw: &str, max_chars: usize) -> String {
     if max_chars == 0 {
         return String::new();
     }
-    let nfc: String = raw.trim().nfc().collect();
+    let nfc: String = raw.trim_matches(is_ops_trim_char).nfc().collect();
     let mut chars = nfc.chars();
     let head: String = chars.by_ref().take(max_chars).collect();
     if chars.next().is_some() {
         let kept: String = head.chars().take(max_chars.saturating_sub(1)).collect();
-        let trimmed = kept.trim_end();
+        let trimmed = kept.trim_end_matches(is_ops_trim_char);
         format!("{trimmed}…")
     } else {
         head
@@ -222,7 +226,7 @@ pub fn clamp_client_reported_at(
 /// Appends `…` when truncated.
 #[must_use]
 pub fn truncate_excerpt(raw: &str, max_chars: usize) -> String {
-    let masked = mask_secrets(raw.trim(), &[], None);
+    let masked = mask_secrets(raw.trim_matches(is_ops_trim_char), &[], None);
     canonicalize_ops_text(&masked, max_chars)
 }
 
@@ -231,7 +235,7 @@ pub fn truncate_excerpt(raw: &str, max_chars: usize) -> String {
 /// Returns `None` when absent or blank after trimming.
 #[must_use]
 pub fn sanitize_note(raw: Option<&str>) -> Option<String> {
-    let trimmed = raw?.trim();
+    let trimmed = raw?.trim_matches(is_ops_trim_char);
     if trimmed.is_empty() {
         return None;
     }

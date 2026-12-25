@@ -88,19 +88,31 @@ export function clipUnicodeChars(raw: string, maxChars: number): string {
   return scalars.slice(0, maxChars).join("");
 }
 
+const OPS_TRIM_START = /^[\s\u0085\uFEFF]+/;
+const OPS_TRIM_END = /[\s\u0085\uFEFF]+$/;
+
+/** Trims Unicode White_Space (including U+0085 NEL) and U+FEFF BOM identically to Rust. */
+export function trimOpsWhitespace(raw: string): string {
+  return raw.replace(OPS_TRIM_START, "").replace(OPS_TRIM_END, "");
+}
+
+function trimEndOpsWhitespace(raw: string): string {
+  return raw.replace(OPS_TRIM_END, "");
+}
+
 /**
  * Canonicalizes text identically to Rust `canonicalize_ops_text`:
- * `trim -> UTF-8 NFC normalization -> truncate by Unicode scalar values with "…"`.
+ * `trim (Unicode White_Space + U+FEFF) -> UTF-8 NFC normalization -> truncate by Unicode scalar values with "…"`.
  */
 export function canonicalizeOpsText(raw: string, maxChars: number): string {
   if (maxChars <= 0) return "";
-  const nfc = raw.trim().normalize("NFC");
+  const nfc = trimOpsWhitespace(raw).normalize("NFC");
   const scalars = Array.from(nfc);
   if (scalars.length <= maxChars) {
     return nfc;
   }
   const kept = scalars.slice(0, Math.max(0, maxChars - 1)).join("");
-  return `${kept.trimEnd()}…`;
+  return `${trimEndOpsWhitespace(kept)}…`;
 }
 
 function encodeLengthPrefixed(tag: string, valueBytes: Uint8Array): Uint8Array {

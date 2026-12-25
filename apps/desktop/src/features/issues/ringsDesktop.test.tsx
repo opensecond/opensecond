@@ -337,9 +337,10 @@ describe("Desktop # issues channel, message menu & Threads All issues", () => {
     const bubble = screen.getByTestId("chat-message-77");
     fireEvent.keyDown(bubble, { key: "F10", shiftKey: true });
 
-    const trackItem = await screen.findByRole("menuitem", { name: "Track as issue" });
+    const trackItem = await screen.findByRole("menuitem", { name: /Track as issue/ });
     const opsItem = screen.getByRole("menuitem", { name: /Report to Ops/ });
     expect(trackItem).toBeInTheDocument();
+    expect(within(trackItem).getByText("Something for your team to do")).toBeInTheDocument();
     expect(opsItem).toBeInTheDocument();
     expect(within(opsItem).getByText("Something in OpenSecond broke")).toBeInTheDocument();
     fireEvent.click(trackItem);
@@ -347,7 +348,7 @@ describe("Desktop # issues channel, message menu & Threads All issues", () => {
 
     // More menu button exposes BOTH Track as issue and Report to Ops side by side.
     fireEvent.click(screen.getByTestId("message-more-btn-77"));
-    expect(await screen.findByRole("menuitem", { name: "Track as issue" })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: /Track as issue/ })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /Report to Ops/ })).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
@@ -376,7 +377,7 @@ describe("Desktop # issues channel, message menu & Threads All issues", () => {
       />,
     );
     fireEvent.contextMenu(screen.getByTestId("chat-message-78"));
-    expect(await screen.findByRole("menuitem", { name: "Open T-19" })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: /Open T-19/ })).toBeInTheDocument();
   });
 
   it("renders TrackIssueDialog duplicate choices", () => {

@@ -273,6 +273,13 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
     return record;
   }
 
+  const pausedClientIds = new Set<string>();
+
+  function setOutboxItemPaused(clientId: string, paused: boolean): void {
+    if (paused) pausedClientIds.add(clientId);
+    else pausedClientIds.delete(clientId);
+  }
+
   async function runDrain(serverId: string): Promise<void> {
     if (!resetDone.has(serverId)) {
       mirror.resetSendingOutbox(serverId);
@@ -283,9 +290,10 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
       const nowMs = now();
       const nowIso = new Date(nowMs).toISOString();
       const item = mirror.getNextReadyOutbox(serverId, nowIso);
-      if (!item) {
+      if (!item || pausedClientIds.has(item.clientId)) {
         const pending = mirror.listOutbox(serverId, ["pending"]);
         const nextDue = pending
+          .filter((p) => !pausedClientIds.has(p.clientId))
           .map((p) => (p.nextRetryAt ? Date.parse(p.nextRetryAt) : Number.NaN))
           .filter((t) => Number.isFinite(t))
           .sort((a, b) => a - b)[0];
@@ -531,6 +539,7 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
     enqueueSeen,
     enqueueOpsReport,
     updateOpsReport,
+    setOutboxItemPaused,
     enqueueMutation,
     drain,
     retryItem,

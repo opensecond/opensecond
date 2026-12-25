@@ -43,21 +43,33 @@ export function formatOpsPlatform(platform?: string | null): string {
   return platform ? platform : "";
 }
 
-export function opsMismatchBanner(reason: DesktopOpsReviewReason): string {
+export function formatOpsAppLabel(appVersion?: string | null, platform?: string | null): string {
+  const version = appVersion?.trim() ?? "";
+  const platformLabel = formatOpsPlatform(platform);
+  if (version && platformLabel) return `${version} on ${platformLabel}`;
+  return version || platformLabel;
+}
+
+export function opsMismatchParts(reason: DesktopOpsReviewReason): { title: string; body: string } {
   switch (reason) {
     case "message_changed":
-      return "The message changed. Not sent yet. Check it, then send.";
+      return { title: "The message changed.", body: "Not sent yet. Check it, then send." };
     case "note_redacted":
-      return "A key was hidden in your note. Not sent yet. Check the note, then send.";
+      return { title: "A key was hidden in your note.", body: "Not sent yet. Check the note, then send." };
     case "message_redacted":
-      return "A key was hidden in the message. Not sent yet. Check it, then send.";
+      return { title: "A key was hidden in the message.", body: "Not sent yet. Check it, then send." };
     case "message_deleted":
-      return "The message was deleted.";
+      return { title: "The message was deleted.", body: "" };
     case "details_changed":
     case "version_mismatch":
     default:
-      return "The details changed. Not sent yet. Check them, then send.";
+      return { title: "The details changed.", body: "Not sent yet. Check them, then send." };
   }
+}
+
+export function opsMismatchBanner(reason: DesktopOpsReviewReason): string {
+  const parts = opsMismatchParts(reason);
+  return parts.body ? `${parts.title} ${parts.body}` : parts.title;
 }
 
 export function buildOpsDetailChips(input: {
@@ -116,7 +128,7 @@ export function buildOpsDetailChips(input: {
     if (input.runtime.runId != null) runRows.push({ label: "Run", value: String(input.runtime.runId) });
     if (input.runtime.sessionId) runRows.push({ label: "Session", value: input.runtime.sessionId });
     if (input.runtime.machine) runRows.push({ label: "Computer", value: input.runtime.machine });
-    if (input.runtime.traceSteps != null) runRows.push({ label: "Steps", value: String(input.runtime.traceSteps) });
+    if (input.runtime.traceSteps != null) runRows.push({ label: "Steps", value: `${input.runtime.traceSteps} (only the number)` });
     if (runRows.length > 0) {
       chips.push({
         id: "run",
@@ -135,7 +147,7 @@ export function buildOpsDetailChips(input: {
     if (appRows.length > 0) {
       chips.push({
         id: "app",
-        label: [platform, version].filter(Boolean).join(" ") || "App",
+        label: formatOpsAppLabel(version, input.telemetry.platform) || "App",
         rows: appRows,
       });
     }

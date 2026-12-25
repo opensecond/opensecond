@@ -1,8 +1,8 @@
-import { Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import type { OpsReportReceiptBlock } from "@/api";
 import type { LocalOpsReportEntry } from "@/sync/outbox";
 import { useTheme } from "@/theme";
-import { Text } from "@/ui";
+import { Icon, Text } from "@/ui";
 
 export interface OpsReportReceiptPillProps {
   receipt?: OpsReportReceiptBlock | null;
@@ -31,31 +31,33 @@ export function OpsReportReceiptPill({
   if (localEntry) {
     const targetName = localEntry.payload.targetRoomName || "ops";
     let label: string;
-    let dotColor: string;
     let handlePress: (() => void) | undefined;
     let testID = `ops-local-pill-${localEntry.payload.messageId}`;
     let accessibilityLabel: string;
+    let showChevron = false;
+    let leadingIcon;
 
     if (localEntry.status === "sending") {
       label = `Sending to #${targetName}`;
-      dotColor = colors.accent;
       accessibilityLabel = label;
+      leadingIcon = <ActivityIndicator size="small" color={colors.textSecondary} style={styles.spinner} />;
     } else if (localEntry.status === "pending") {
       label = serverUnreachable ? "Can't reach your server. It sends when it's back." : "Will send when you're back online";
-      dotColor = colors.textTertiary;
       accessibilityLabel = label;
+      leadingIcon = <Icon name="time-outline" size={13} color={colors.textTertiary} />;
     } else if (localEntry.status === "review") {
       label = "Review before sending";
-      dotColor = colors.needsYou;
       handlePress = onOpenReview;
       testID = `ops-review-pill-${localEntry.payload.messageId}`;
       accessibilityLabel = localEntry.payload.reviewMessage ? `${label}. ${localEntry.payload.reviewMessage}` : label;
+      showChevron = true;
+      leadingIcon = <Icon name="eye-outline" size={13} color={colors.text} />;
     } else {
       label = "Didn't send. Try again";
-      dotColor = colors.danger;
       handlePress = onRetryLocal;
       testID = `ops-failed-pill-${localEntry.payload.messageId}`;
       accessibilityLabel = label;
+      leadingIcon = <Icon name="refresh-outline" size={13} color={colors.danger} />;
     }
 
     return (
@@ -76,10 +78,25 @@ export function OpsReportReceiptPill({
           },
         ]}
       >
-        <View style={[styles.dot, { backgroundColor: dotColor }]} />
-        <Text variant="caption" tone={localEntry.status === "failed" ? "danger" : "secondary"} numberOfLines={1}>
-          {label}
-        </Text>
+        {leadingIcon}
+        {localEntry.status === "failed" ? (
+          <Text variant="caption" tone="danger" numberOfLines={1}>
+            {"Didn't send. "}
+            <Text variant="caption" weight="600" tone="danger" style={styles.underline}>
+              Try again
+            </Text>
+          </Text>
+        ) : (
+          <Text
+            variant="caption"
+            tone={localEntry.status === "review" ? "primary" : "secondary"}
+            weight={localEntry.status === "review" ? "600" : "400"}
+            numberOfLines={1}
+          >
+            {label}
+          </Text>
+        )}
+        {showChevron ? <Icon name="chevron-forward" size={12} color={colors.textTertiary} /> : null}
       </Pressable>
     );
   }
@@ -92,7 +109,14 @@ export function OpsReportReceiptPill({
       : receipt.status === "investigating"
         ? `Investigating in #${receipt.targetRoomName}`
         : `Reported to #${receipt.targetRoomName}`;
-  const dotColor = receipt.status === "resolved" ? colors.done : receipt.status === "investigating" ? colors.accent : colors.needsYou;
+  const leadingIcon =
+    receipt.status === "resolved" ? (
+      <Icon name="checkmark" size={13} color={colors.done} />
+    ) : receipt.status === "investigating" ? (
+      <View style={[styles.dot, { backgroundColor: colors.accent }]} />
+    ) : (
+      <Icon name="bug" size={13} color={colors.textSecondary} />
+    );
 
   return (
     <Pressable
@@ -111,10 +135,11 @@ export function OpsReportReceiptPill({
         },
       ]}
     >
-      <View style={[styles.dot, { backgroundColor: dotColor }]} />
+      {leadingIcon}
       <Text variant="caption" tone="secondary" numberOfLines={1}>
         {label}
       </Text>
+      <Icon name="chevron-forward" size={12} color={colors.textTertiary} />
     </Pressable>
   );
 }
@@ -129,5 +154,7 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     maxWidth: "100%",
   },
-  dot: { width: 6, height: 6, borderRadius: 3 },
+  dot: { width: 7, height: 7, borderRadius: 3.5 },
+  spinner: { transform: [{ scale: 0.65 }], marginHorizontal: -3 },
+  underline: { textDecorationLine: "underline" },
 });

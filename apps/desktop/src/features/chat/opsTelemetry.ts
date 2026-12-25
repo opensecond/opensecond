@@ -11,10 +11,12 @@ export {
 } from "./opsBlocks.ts";
 export {
   buildOpsDetailChips,
+  formatOpsAppLabel,
   formatOpsNetworkState,
   formatOpsPlatform,
   formatOpsTransport,
   opsMismatchBanner,
+  opsMismatchParts,
   opsStatusLabel,
   type OpsDetailChip,
   type OpsDetailRow,

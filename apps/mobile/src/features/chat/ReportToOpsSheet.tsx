@@ -7,6 +7,7 @@ import {
   computeOpsExcerptDigest,
   computeOpsReportDigest,
   opsDigestAuthorKindFromSource,
+  trimOpsWhitespace,
 } from "@opensecond/connect/ops-digest";
 import {
   ApiError,
@@ -19,8 +20,16 @@ import {
 import { api, syncEngine } from "@/services";
 import type { LocalOpsReportEntry, OpsReportOutboxPayload, OpsReviewReason } from "@/sync/outbox";
 import { useTheme } from "@/theme";
-import { Button, Sheet, Text } from "@/ui";
-import { buildOpsDetailChips, collectMobileOpsTelemetry, createClientReportId, opsMismatchBanner, opsStatusLabel } from "./opsTelemetry";
+import { Button, Icon, Sheet, Text } from "@/ui";
+import {
+  buildOpsDetailChips,
+  collectMobileOpsTelemetry,
+  createClientReportId,
+  formatOpsTime,
+  opsMismatchBanner,
+  opsMismatchParts,
+  opsStatusLabel,
+} from "./opsTelemetry";
 
 export interface ReportToOpsSheetProps {
   message: ChatMsg | null;
@@ -87,6 +96,7 @@ function ReportToOpsSheetBody({
   const [includeContext, setIncludeContext] = useState(() => (!isOffline ? Boolean(localEntry?.payload.includeContext) : false));
   const [expandedChipId, setExpandedChipId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [sendFailed, setSendFailed] = useState(false);
   const [mismatchReason, setMismatchReason] = useState<OpsReviewReason | null>(localEntry?.payload.reviewReason ?? null);
   const [isDeleted, setIsDeleted] = useState(localEntry?.payload.reviewReason === "message_deleted");
   const [error, setError] = useState<string | null>(null);
@@ -97,6 +107,16 @@ function ReportToOpsSheetBody({
     [localEntry?.payload.telemetry, noInternet, serverUnreachable, onFallback],
   );
   const prevOfflineRef = useRef(isOffline);
+  const attemptedSendRef = useRef(localEntry?.status === "failed");
+  const heldClientId = localEntry?.clientId ?? null;
+
+  useEffect(() => {
+    if (!heldClientId) return;
+    syncEngine?.holdOpsReport?.(heldClientId, true);
+    return () => {
+      syncEngine?.holdOpsReport?.(heldClientId, false);
+    };
+  }, [heldClientId]);
 
   const announce = useCallback((text: string) => {
     try {
@@ -168,6 +188,8 @@ function ReportToOpsSheetBody({
     prevOfflineRef.current = isOffline;
     if (!wasOffline || isOffline || isDeleted) return;
     let active = true;
+    setLoading(true);
+    setError(null);
     api.ops
       .preview(message.id)
       .then((next) => {
@@ -232,12 +254,13 @@ function ReportToOpsSheetBody({
     if (localEntry) {
       syncEngine?.discardOpsReport?.(localEntry.clientId);
     }
+    announce("Report discarded");
     onClose();
   };
 
   const handleSubmit = async (overridePrevId?: number) => {
     if (submitting || isDeleted) return;
-    const cleanNote = clipUnicodeChars(note.trim(), OPS_REPORT_NOTE_MAX_CHARS);
+    const cleanNote = clipUnicodeChars(trimOpsWhitespace(note), OPS_REPORT_NOTE_MAX_CHARS);
     const effectiveIncludeContext = !isOffline && includeContext && contextItems.length > 0;
     const digestCtx = effectiveIncludeContext ? contextItems.map((c) => ({ id: c.messageId, text: c.excerpt })) : [];
     const previewDigest = computeOpsReportDigest({
@@ -280,6 +303,7 @@ function ReportToOpsSheetBody({
 
     setSubmitting(true);
     setError(null);
+    setSendFailed(false);
     setMismatchReason(null);
     try {
       const res = await api.ops.createReport({
@@ -294,11 +318,12 @@ function ReportToOpsSheetBody({
         ...(effectivePrevId != null ? { previousReportId: effectivePrevId } : {}),
         telemetry,
       });
+      syncEngine?.recordOpsReportSent?.(roomId, message.id, res);
       if (localEntry) {
         syncEngine?.discardOpsReport?.(localEntry.clientId);
       }
       onClose();
-      if (res.alreadyReported) {
+      if (res.alreadyReported && !attemptedSendRef.current) {
         if (onAlreadyReported) onAlreadyReported(res.targetRoomId, res.reportMessageId);
         else onJumpToRoomMessage(res.targetRoomId, res.reportMessageId);
       }
@@ -309,19 +334,27 @@ function ReportToOpsSheetBody({
         const reason: OpsReviewReason = mismatch?.reason ?? (code === "version_mismatch" ? "version_mismatch" : "message_changed");
         if (mismatch?.preview) setPreview(mismatch.preview);
         else await loadPreview();
-        if (reason === "note_redacted" && mismatch && "note" in mismatch) {
+        if (
+          mismatch &&
+          "note" in mismatch &&
+          (reason === "note_redacted" || (typeof mismatch.note === "string" && mismatch.note !== cleanNote))
+        ) {
           setNote(clipUnicodeChars(mismatch.note ?? "", OPS_REPORT_NOTE_MAX_CHARS));
         }
+        setSendFailed(false);
         setMismatchReason(reason);
         announce(opsMismatchBanner(reason));
       } else if (err instanceof ApiError && err.status === 404) {
         setIsDeleted(true);
+        setSendFailed(false);
         setMismatchReason("message_deleted");
         announce(opsMismatchBanner("message_deleted"));
       } else {
+        attemptedSendRef.current = true;
+        setSendFailed(true);
         const msg = err instanceof Error ? err.message : "Could not send report to Ops.";
         setError(msg);
-        announce(msg);
+        announce("Didn't send. Your note is kept.");
       }
     } finally {
       setSubmitting(false);
@@ -331,20 +364,24 @@ function ReportToOpsSheetBody({
   const addedWhenSendsCopy =
     authorKind === "agent"
       ? "Added when it sends: model, what it runs on, run, session, computer, number of steps and linked task. Keys and passwords are hidden."
-      : "Added when it sends: message details, app and network. Keys and passwords are hidden.";
+      : "Added when it sends: linked task. Keys and passwords are hidden.";
 
   const offlineHintCopy = serverUnreachable
     ? "Can't reach your server. It sends when it's back."
     : "You're offline. It sends when you're back.";
 
+  const isSavedOrFailed = Boolean(localEntry) || sendFailed;
+  const mismatchParts = mismatchReason ? opsMismatchParts(mismatchReason) : null;
+  const messageTime = formatOpsTime(preview?.source.messageAt ?? message.at);
   const sendDisabled = loading || (!isOffline && !preview);
+  const primaryLabel = submitting ? "Sending…" : sendFailed ? "Try again" : sendCtaLabel;
 
   return (
     <Sheet
       visible
-      title={`Report to ${targetLabel}`}
+      title="Report to Ops"
       onClose={submitting ? () => undefined : onClose}
-      left={{ label: "Cancel", onPress: onClose, disabled: submitting }}
+      left={{ label: isSavedOrFailed ? "Close" : "Cancel", onPress: onClose, disabled: submitting }}
       footer={
         <View style={{ gap: spacing.xs }}>
           {isDeleted ? (
@@ -373,7 +410,7 @@ function ReportToOpsSheetBody({
                 />
               ) : null}
               <Button
-                label={submitting ? "Sending…" : sendCtaLabel}
+                label={primaryLabel}
                 block
                 loading={submitting}
                 disabled={sendDisabled}
@@ -381,23 +418,21 @@ function ReportToOpsSheetBody({
                   handleSubmit().catch(() => undefined);
                 }}
               />
-              {localEntry ? <Button label="Discard report" variant="plain" block disabled={submitting} onPress={handleDiscard} /> : null}
+              {isSavedOrFailed ? (
+                <Button label="Discard report" variant="plain" block disabled={submitting} onPress={handleDiscard} />
+              ) : null}
             </>
           )}
         </View>
       }
     >
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 12, gap: spacing.md }}>
-        <Text variant="caption" tone="secondary">
-          {`${targetLabel} gets your name and only this`}
-        </Text>
-
-        {mismatchReason ? (
+        {mismatchParts ? (
           <View
             testID="ops-mismatch-banner"
             accessibilityLiveRegion="polite"
             style={[
-              styles.box,
+              styles.bannerRow,
               {
                 borderColor: isDeleted ? colors.danger : colors.needsYou,
                 backgroundColor: colors.surfaceRaised,
@@ -406,17 +441,19 @@ function ReportToOpsSheetBody({
               },
             ]}
           >
-            <Text variant="footnote" weight="600" tone={isDeleted ? "danger" : "primary"}>
-              {opsMismatchBanner(mismatchReason)}
+            <Icon name="eye-outline" size={16} color={isDeleted ? colors.danger : colors.text} />
+            <Text variant="footnote" tone={isDeleted ? "danger" : "secondary"} style={styles.flex}>
+              <Text variant="footnote" weight="600" tone={isDeleted ? "danger" : "primary"}>
+                {mismatchParts.title}
+              </Text>
+              {mismatchParts.body ? ` ${mismatchParts.body}` : ""}
             </Text>
           </View>
-        ) : null}
-
-        {isOffline && !isDeleted ? (
-          <Text testID="ops-offline-hint" variant="caption" tone="secondary">
-            {offlineHintCopy}
+        ) : (
+          <Text variant="caption" tone="secondary">
+            {isOffline ? `${targetLabel} gets your name and this` : `${targetLabel} gets your name and only this`}
           </Text>
-        ) : null}
+        )}
 
         {existing && !isDeleted ? (
           <View
@@ -438,173 +475,196 @@ function ReportToOpsSheetBody({
 
         {!isDeleted ? (
           <>
-            {!isOffline && includeContext && contextItems.length > 0 ? (
-              <View
-                testID="ops-inline-context"
-                style={[
-                  styles.box,
-                  { borderColor: colors.border, backgroundColor: colors.background, borderRadius: radius.md, padding: spacing.sm },
-                ]}
-              >
-                <Text variant="caption" weight="600" tone="tertiary">
-                  {`Nearby messages (${contextItems.length})`}
-                </Text>
-                {contextItems.map((c) => (
-                  <Text key={c.messageId} variant="caption" tone="secondary">
-                    <Text variant="caption" weight="600">
-                      {`${c.authorLabel}: `}
-                    </Text>
-                    {c.excerpt}
-                  </Text>
-                ))}
-              </View>
-            ) : null}
-
             <View
               style={[
-                styles.box,
+                styles.previewCard,
                 {
                   borderColor: messageChanged ? colors.needsYou : colors.border,
-                  backgroundColor: colors.surfaceRaised,
+                  backgroundColor: colors.surface,
                   borderRadius: radius.md,
-                  padding: spacing.sm,
                 },
               ]}
             >
-              <View style={styles.metaRow}>
-                <Text variant="caption" tone="tertiary" style={styles.flex} numberOfLines={1}>
-                  {loading
-                    ? "Loading message…"
-                    : preview
-                      ? `${preview.source.spaceName} / #${preview.source.roomName} · ${preview.source.authorLabel}`
-                      : roomName
-                        ? `#${roomName}`
-                        : "Message"}
-                </Text>
-                {messageChanged ? (
-                  <View
-                    testID="ops-message-changed-badge"
-                    style={[styles.changedBadge, { borderColor: colors.needsYou, backgroundColor: colors.background }]}
-                  >
-                    <Text variant="caption" weight="600" style={{ color: colors.needsYou }}>
-                      Changed
-                    </Text>
+              <View
+                style={[
+                  styles.quoteBlock,
+                  {
+                    backgroundColor: colors.surfaceRaised,
+                    padding: spacing.sm,
+                  },
+                ]}
+              >
+                {!isOffline && includeContext && contextItems.length > 0 ? (
+                  <View testID="ops-inline-context" style={styles.contextList}>
+                    {contextItems.map((c) => (
+                      <Text key={c.messageId} variant="caption" tone="secondary" numberOfLines={2}>
+                        <Text variant="caption" weight="600">
+                          {`${c.authorLabel} `}
+                        </Text>
+                        {c.excerpt}
+                      </Text>
+                    ))}
                   </View>
                 ) : null}
+                <View style={styles.metaRow}>
+                  <Text variant="caption" tone="tertiary" style={styles.flex} numberOfLines={1}>
+                    {loading
+                      ? "Loading message…"
+                      : preview
+                        ? `${preview.source.authorLabel}${messageTime ? ` · ${messageTime}` : ""}`
+                        : roomName
+                          ? `#${roomName}${messageTime ? ` · ${messageTime}` : ""}`
+                          : messageTime || "Message"}
+                  </Text>
+                  {messageChanged ? (
+                    <View
+                      testID="ops-message-changed-badge"
+                      style={[styles.changedBadge, { borderColor: colors.needsYou, backgroundColor: colors.background }]}
+                    >
+                      <Text variant="caption" weight="600" style={{ color: colors.needsYou }}>
+                        Changed
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Text testID="ops-preview-excerpt" variant="footnote" numberOfLines={3}>
+                  {excerptText}
+                </Text>
               </View>
-              <Text testID="ops-preview-excerpt" variant="footnote" numberOfLines={3}>
-                {excerptText}
-              </Text>
+
+              {!isActiveExisting ? (
+                <>
+                  <View style={{ paddingHorizontal: spacing.sm, paddingVertical: spacing.sm, gap: spacing.xs }}>
+                    <View style={styles.chipsWrap}>
+                      {chips.map((chip) => {
+                        const expanded = expandedChipId === chip.id;
+                        const showDot = detailsChanged && (chip.id === "model" || chip.id === "run" || chip.id === "task");
+                        const isNetwork = chip.id === "network";
+                        return (
+                          <Pressable
+                            key={chip.id}
+                            testID={`ops-detail-chip-${chip.id}`}
+                            accessibilityRole="button"
+                            accessibilityState={{ expanded }}
+                            accessibilityLabel={`${chip.label}${showDot ? ", changed" : ""}`}
+                            onPress={() => setExpandedChipId((cur) => (cur === chip.id ? null : chip.id))}
+                            style={[
+                              styles.chip,
+                              {
+                                borderColor: expanded ? colors.accent : showDot ? colors.needsYou : colors.border,
+                                backgroundColor: colors.surfaceRaised,
+                                borderRadius: radius.pill ?? 999,
+                              },
+                            ]}
+                          >
+                            {showDot ? (
+                              <View style={[styles.dot, { backgroundColor: colors.needsYou }]} />
+                            ) : isNetwork ? (
+                              <View
+                                style={[
+                                  styles.dot,
+                                  { backgroundColor: isOffline || chip.label === "Offline" ? colors.textTertiary : colors.done },
+                                ]}
+                              />
+                            ) : null}
+                            <Text variant="caption" weight={expanded ? "600" : "400"} numberOfLines={1}>
+                              {chip.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    {expandedChip ? (
+                      <View
+                        testID={`ops-detail-panel-${expandedChip.id}`}
+                        style={[
+                          styles.box,
+                          { borderColor: colors.border, backgroundColor: colors.background, borderRadius: radius.md, padding: spacing.sm },
+                        ]}
+                      >
+                        {expandedChip.rows.map((row) => (
+                          <View key={row.label} style={styles.detailRow}>
+                            <Text variant="caption" tone="tertiary" style={styles.detailLabel}>
+                              {row.label}
+                            </Text>
+                            <Text variant="caption" tone="secondary" style={styles.flex}>
+                              {row.value}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+                    {isOffline ? (
+                      <Text variant="caption" tone="tertiary">
+                        {addedWhenSendsCopy}
+                      </Text>
+                    ) : null}
+                  </View>
+
+                  {!isOffline && contextItems.length > 0 ? (
+                    <View style={[styles.switchSection, { borderTopColor: colors.border, paddingHorizontal: spacing.sm }]}>
+                      <View style={styles.switchRow}>
+                        <Text variant="footnote" style={styles.flex}>
+                          {`Include nearby messages (${contextItems.length})`}
+                        </Text>
+                        <Switch
+                          testID="ops-include-context"
+                          accessibilityLabel="Include nearby messages"
+                          accessibilityState={{ checked: !isOffline && includeContext }}
+                          value={!isOffline && includeContext}
+                          onValueChange={setIncludeContext}
+                        />
+                      </View>
+                    </View>
+                  ) : null}
+                </>
+              ) : null}
             </View>
 
             {!isActiveExisting ? (
-              <>
-                <View style={{ gap: spacing.xs }}>
-                  <View style={styles.metaRow}>
-                    <Text variant="caption" tone="secondary" style={styles.flex}>
-                      Add a note (optional)
-                    </Text>
-                    <Text variant="caption" tone="tertiary">
-                      {`${noteChars}/${OPS_REPORT_NOTE_MAX_CHARS}`}
-                    </Text>
-                  </View>
-                  <TextInput
-                    testID="ops-note-input"
-                    accessibilityLabel="Add a note (optional)"
-                    value={note}
-                    multiline
-                    onChangeText={(next) => setNote(clipUnicodeChars(next, OPS_REPORT_NOTE_MAX_CHARS))}
-                    placeholder="What went wrong?"
-                    placeholderTextColor={colors.textTertiary}
-                    style={[
-                      styles.input,
-                      { color: colors.text, borderColor: colors.border, backgroundColor: colors.background, borderRadius: radius.md },
-                    ]}
-                  />
+              <View style={{ gap: spacing.xs }}>
+                <View style={styles.metaRow}>
+                  <Text variant="caption" tone="secondary" style={styles.flex}>
+                    Add a note (optional)
+                  </Text>
+                  <Text variant="caption" tone="tertiary">
+                    {`${noteChars}/${OPS_REPORT_NOTE_MAX_CHARS}`}
+                  </Text>
                 </View>
+                <TextInput
+                  testID="ops-note-input"
+                  accessibilityLabel="Add a note (optional)"
+                  value={note}
+                  multiline
+                  onChangeText={(next) => setNote(clipUnicodeChars(next, OPS_REPORT_NOTE_MAX_CHARS))}
+                  placeholder="What went wrong?"
+                  placeholderTextColor={colors.textTertiary}
+                  style={[
+                    styles.input,
+                    { color: colors.text, borderColor: colors.border, backgroundColor: colors.background, borderRadius: radius.md },
+                  ]}
+                />
+              </View>
+            ) : null}
 
-                {!isOffline && contextItems.length > 0 ? (
-                  <View style={[styles.box, { borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.sm }]}>
-                    <View style={styles.switchRow}>
-                      <Text variant="footnote" style={styles.flex}>
-                        {`Include nearby messages (${contextItems.length})`}
-                      </Text>
-                      <Switch
-                        testID="ops-include-context"
-                        accessibilityLabel="Include nearby messages"
-                        accessibilityState={{ checked: !isOffline && includeContext }}
-                        value={!isOffline && includeContext}
-                        onValueChange={setIncludeContext}
-                      />
-                    </View>
-                  </View>
-                ) : null}
-
-                <View style={{ gap: spacing.xs }}>
-                  <View style={styles.chipsWrap}>
-                    {chips.map((chip) => {
-                      const expanded = expandedChipId === chip.id;
-                      const showDot = detailsChanged && (chip.id === "model" || chip.id === "run" || chip.id === "task");
-                      return (
-                        <Pressable
-                          key={chip.id}
-                          testID={`ops-detail-chip-${chip.id}`}
-                          accessibilityRole="button"
-                          accessibilityState={{ expanded }}
-                          accessibilityLabel={`${chip.label}${showDot ? ", changed" : ""}`}
-                          onPress={() => setExpandedChipId((cur) => (cur === chip.id ? null : chip.id))}
-                          style={[
-                            styles.chip,
-                            {
-                              borderColor: expanded ? colors.accent : colors.border,
-                              backgroundColor: colors.surfaceRaised,
-                              borderRadius: radius.pill ?? 999,
-                            },
-                          ]}
-                        >
-                          {showDot ? <View style={[styles.dot, { backgroundColor: colors.needsYou }]} /> : null}
-                          <Text variant="caption" weight={expanded ? "600" : "400"} numberOfLines={1}>
-                            {chip.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                  {expandedChip ? (
-                    <View
-                      testID={`ops-detail-panel-${expandedChip.id}`}
-                      style={[
-                        styles.box,
-                        { borderColor: colors.border, backgroundColor: colors.background, borderRadius: radius.md, padding: spacing.sm },
-                      ]}
-                    >
-                      {expandedChip.rows.map((row) => (
-                        <View key={row.label} style={styles.detailRow}>
-                          <Text variant="caption" tone="tertiary" style={styles.detailLabel}>
-                            {row.label}
-                          </Text>
-                          <Text variant="caption" tone="secondary" style={styles.flex}>
-                            {row.value}
-                          </Text>
-                        </View>
-                      ))}
-                    </View>
-                  ) : null}
-                  {isOffline ? (
-                    <Text variant="caption" tone="tertiary">
-                      {addedWhenSendsCopy}
-                    </Text>
-                  ) : null}
-                </View>
-              </>
+            {isOffline ? (
+              <View style={styles.hintRow}>
+                <Icon name="cloud-offline-outline" size={15} color={colors.textSecondary} />
+                <Text testID="ops-offline-hint" variant="caption" tone="secondary">
+                  {offlineHintCopy}
+                </Text>
+              </View>
             ) : null}
           </>
         ) : null}
 
         {error ? (
-          <Text testID="ops-report-error" accessibilityLiveRegion="assertive" variant="footnote" tone="danger">
-            {error}
-          </Text>
+          <View style={styles.hintRow}>
+            {sendFailed ? <Icon name="refresh-outline" size={15} color={colors.danger} /> : null}
+            <Text testID="ops-report-error" accessibilityLiveRegion="assertive" variant="footnote" tone="danger" style={styles.flex}>
+              {sendFailed ? "Didn't send. Your note is kept." : error}
+            </Text>
+          </View>
         ) : null}
       </ScrollView>
     </Sheet>
@@ -613,6 +673,12 @@ function ReportToOpsSheetBody({
 
 const styles = StyleSheet.create({
   box: { borderWidth: StyleSheet.hairlineWidth, gap: 6 },
+  bannerRow: { flexDirection: "row", alignItems: "flex-start", gap: 8, borderWidth: StyleSheet.hairlineWidth },
+  previewCard: { borderWidth: StyleSheet.hairlineWidth, overflow: "hidden" },
+  quoteBlock: { gap: 6 },
+  contextList: { gap: 4, paddingBottom: 6 },
+  switchSection: { borderTopWidth: StyleSheet.hairlineWidth },
+  hintRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
   flex: { flex: 1 },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   switchRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
@@ -635,7 +701,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     maxWidth: "100%",
   },
-  dot: { width: 6, height: 6, borderRadius: 3 },
+  dot: { width: 7, height: 7, borderRadius: 3.5 },
   detailRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
   detailLabel: { width: 88 },
 });

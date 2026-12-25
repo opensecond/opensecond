@@ -5,6 +5,7 @@ import {
   type Agent,
   type AgentInfoResponse,
   type ChatMsg,
+  type CreateOpsReportResponse,
   type GroupInfoResponse,
   type OpenSecondApi,
   type OpenSecondState,
@@ -608,18 +609,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
       }
     },
     onOpsReportSent: (serverId, roomId, messageId, response) => {
-      const msgs = mirror.listMessages(serverId, roomId, 200);
-      const target = msgs.find((m) => m.id === messageId);
-      if (target) {
-        const rest = (target.blocks ?? []).filter((b) => b.kind !== "ops_report_receipt");
-        const updated: MirrorChatMsg = {
-          ...target,
-          blocks: [...rest, { kind: "ops_report_receipt", payload: response.receipt }],
-        };
-        mirror.upsertMessages(serverId, roomId, [updated]);
-        chatStore.getState().hold(roomId, [updated]);
-      }
-      void queryClient.invalidateQueries({ queryKey: queryKeys.state(roomId) }).catch(() => undefined);
+      patchOpsReportReceipt(serverId, roomId, messageId, response);
     },
     onOpsReportReview: () => {
       // Review announcements are emitted by the active chat UI watching `mirrorStore.opsReportsByMessage`.
@@ -1290,6 +1280,26 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     return true;
   }
 
+  function patchOpsReportReceipt(serverId: string, roomId: number, messageId: number, response: CreateOpsReportResponse): void {
+    const msgs = mirror.listMessages(serverId, roomId, 200);
+    const target = msgs.find((m) => m.id === messageId);
+    if (target) {
+      const rest = (target.blocks ?? []).filter((b) => b.kind !== "ops_report_receipt");
+      const updated: MirrorChatMsg = {
+        ...target,
+        blocks: [...rest, { kind: "ops_report_receipt", payload: response.receipt }],
+      };
+      mirror.upsertMessages(serverId, roomId, [updated]);
+      chatStore.getState().hold(roomId, [updated]);
+    }
+    void queryClient.invalidateQueries({ queryKey: queryKeys.state(roomId) }).catch(() => undefined);
+  }
+
+  function recordOpsReportSent(roomId: number, messageId: number, response: CreateOpsReportResponse): void {
+    if (!activeServerId) return;
+    patchOpsReportReceipt(activeServerId, roomId, messageId, response);
+  }
+
   function enqueueOpsReport(payload: OpsReportOutboxPayload): boolean {
     if (!activeServerId) return false;
     outbox.enqueueOpsReport(activeServerId, payload);
@@ -1306,6 +1316,13 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     if (!activeServerId) return false;
     outbox.retryItem(activeServerId, clientId);
     return true;
+  }
+
+  function holdOpsReport(clientId: string, paused: boolean): void {
+    outbox.setOutboxItemPaused(clientId, paused);
+    if (!paused && activeServerId && canNetwork()) {
+      outbox.drain(activeServerId).catch(() => undefined);
+    }
   }
 
   function discardOpsReport(clientId: string): boolean {
@@ -1363,9 +1380,11 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     recordGroupBriefConflict,
     clearGroupBriefConflict,
     enqueueSeen,
+    recordOpsReportSent,
     enqueueOpsReport,
     updateAndResendOpsReport,
     retryOpsReport,
+    holdOpsReport,
     discardOpsReport,
     dispose,
   };

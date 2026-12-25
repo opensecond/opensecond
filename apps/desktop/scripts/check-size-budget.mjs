@@ -16,8 +16,8 @@ const BUDGETS = {
   // Tailwind utilities for Report to Ops v2 chips/cards and ring/popover styles.
   entryCssRawBytes: 124_000,
   entryCssGzipBytes: 21_500,
-  // W3–W8 pages, lazy Cloud VM Live Screen viewer chunk, composer image preview lightbox, calm waiting/Thinking sheet motion, inline decision cards, Hair Bot thinking animation, lazy Report to Ops v2 dialog, cards, shared digest, and offline outbox/review, lazy Rings & Issues popover/blocks/dialogs, and inline one-line mention tags.
-  totalRendererRawBytes: 3_826_000,
+  // W3–W8 pages, lazy Cloud VM Live Screen viewer chunk, composer image preview lightbox, calm waiting/Thinking sheet motion, inline decision cards, Hair Bot thinking animation, lazy Report to Ops v2 dialog, cards, shared digest, and offline outbox/review, lazy Rings & Issues popover/blocks/dialogs, inline one-line mention tags, and Report to Ops design parity.
+  totalRendererRawBytes: 3_832_000,
   totalRendererGzipBytes: 1_374_000,
   mainRawBytes: 140_000,
   preloadRawBytes: 16_000,

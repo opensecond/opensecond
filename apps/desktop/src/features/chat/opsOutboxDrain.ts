@@ -8,6 +8,14 @@ import {
   type DesktopOpsReviewReason,
 } from "./opsOutbox.ts";
 
+const heldOpsReportIds = new Set<number>();
+
+/** Prevents background draining while the user is actively editing a queued report in the dialog. */
+export function setOpsReportHeld(messageId: number, held: boolean): void {
+  if (held) heldOpsReportIds.add(messageId);
+  else heldOpsReportIds.delete(messageId);
+}
+
 /** Lazily loaded outbox drainer so review/mismatch handling stays out of the initial entry chunk. */
 export async function drainOpsOutboxEntries({
   client,
@@ -18,7 +26,9 @@ export async function drainOpsOutboxEntries({
   get: WorkspaceGet;
   set: WorkspaceSet;
 }): Promise<void> {
-  const pendingEntries = Object.values(get().opsOutboxByMessage).filter((e) => e.status === "pending");
+  const pendingEntries = Object.values(get().opsOutboxByMessage).filter(
+    (e) => e.status === "pending" && !heldOpsReportIds.has(e.payload.messageId),
+  );
   for (const entry of pendingEntries) {
     const msgId = entry.payload.messageId;
     const markSending: Record<number, DesktopOpsOutboxEntry> = {

@@ -841,19 +841,29 @@ export function MessageList(props: MessageListProps) {
           ? []
           : [{ label: "Explain simply", icon: "chatbubble-ellipses-outline" as const, onPress: () => props.onExplain(menu) }]),
         ...(props.onTrackIssue && !menu.event && menu.text.trim() !== "" && !hasIncidentReportBlock(menu.blocks)
-          ? [{ label: "Track as issue", icon: "alert-circle-outline" as const, onPress: () => props.onTrackIssue?.(menu) }]
+          ? [
+              {
+                label: "Track as issue",
+                subtitle: "Something for your team to do",
+                icon: "alert-circle-outline" as const,
+                dividerBefore: true,
+                onPress: () => props.onTrackIssue?.(menu),
+              },
+            ]
           : []),
         ...(propsCanReport && propsOnReportToOps && !menu.event && menu.id > 0 && !hasIncidentReportBlock(menu.blocks)
           ? (() => {
               const receipt = getOpsReportReceiptBlock(menu.blocks);
               const localEntry = propsOpsReportsByMessage?.[menu.id] ?? null;
               const desc = buildOpsMenuDescriptor(receipt, localEntry);
+              const showTrackIssue = Boolean(props.onTrackIssue && !menu.event && menu.text.trim() !== "");
               return [
                 {
                   label: desc.label,
                   subtitle: desc.subtitle,
                   icon: desc.icon,
                   disabled: desc.disabled,
+                  dividerBefore: !showTrackIssue,
                   onPress: () => {
                     if ((desc.kind === "open" || desc.kind === "investigating") && receipt && propsOnJumpToRoomMessage) {
                       propsOnJumpToRoomMessage(receipt.targetRoomId, receipt.reportMessageId);

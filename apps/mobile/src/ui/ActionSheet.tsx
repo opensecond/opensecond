@@ -12,6 +12,7 @@ export interface SheetAction {
   icon?: IconName;
   destructive?: boolean;
   disabled?: boolean;
+  dividerBefore?: boolean;
   onPress: () => void;
 }
 
@@ -64,39 +65,41 @@ export function ActionSheet({ visible, title, actions, onClose }: ActionSheetPro
           </Text>
         ) : null}
         {actions.map((action) => (
-          <Pressable
-            key={action.label}
-            disabled={action.disabled}
-            onPress={() => {
-              if (action.disabled) return;
-              onClose();
-              choice.choose(action.onPress);
-            }}
-            accessibilityRole="button"
-            accessibilityState={action.disabled ? { disabled: true } : undefined}
-            style={({ pressed }) => [
-              styles.row,
-              action.subtitle ? styles.rowTwoLine : null,
-              {
-                gap: spacing.md,
-                paddingHorizontal: spacing.lg,
-                backgroundColor: pressed && !action.disabled ? colors.surfaceRaised : "transparent",
-                opacity: action.disabled ? 0.5 : 1,
-              },
-            ]}
-          >
-            {action.icon && <Icon name={action.icon} size={20} color={action.destructive ? colors.danger : colors.textSecondary} />}
-            <View style={styles.label}>
-              <Text tone={action.destructive ? "danger" : "primary"} numberOfLines={2}>
-                {action.label}
-              </Text>
-              {action.subtitle ? (
-                <Text variant="caption" tone="secondary" numberOfLines={1}>
-                  {action.subtitle}
+          <View key={action.label}>
+            {action.dividerBefore ? <View style={[styles.divider, { backgroundColor: colors.border }]} /> : null}
+            <Pressable
+              disabled={action.disabled}
+              onPress={() => {
+                if (action.disabled) return;
+                onClose();
+                choice.choose(action.onPress);
+              }}
+              accessibilityRole="button"
+              accessibilityState={action.disabled ? { disabled: true } : undefined}
+              style={({ pressed }) => [
+                styles.row,
+                action.subtitle ? styles.rowTwoLine : null,
+                {
+                  gap: spacing.md,
+                  paddingHorizontal: spacing.lg,
+                  backgroundColor: pressed && !action.disabled ? colors.surfaceRaised : "transparent",
+                  opacity: action.disabled ? 0.5 : 1,
+                },
+              ]}
+            >
+              {action.icon && <Icon name={action.icon} size={20} color={action.destructive ? colors.danger : colors.textSecondary} />}
+              <View style={styles.label}>
+                <Text tone={action.destructive ? "danger" : "primary"} numberOfLines={2}>
+                  {action.label}
                 </Text>
-              ) : null}
-            </View>
-          </Pressable>
+                {action.subtitle ? (
+                  <Text variant="caption" tone="secondary" numberOfLines={1}>
+                    {action.subtitle}
+                  </Text>
+                ) : null}
+              </View>
+            </Pressable>
+          </View>
         ))}
       </View>
     </Modal>
@@ -105,6 +108,7 @@ export function ActionSheet({ visible, title, actions, onClose }: ActionSheetPro
 
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)" },
+  divider: { height: StyleSheet.hairlineWidth, marginVertical: 4, marginHorizontal: 16 },
   label: { flexShrink: 1 },
   row: { minHeight: minTap + 4, flexDirection: "row", alignItems: "center" },
   rowTwoLine: { minHeight: 60, paddingVertical: 8 },
