@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["NativeQuicModule"]
+  },
+  "android": {
+    "modules": ["ai.opensecond.mobile.nativequic.NativeQuicModule"]
+  }
+}

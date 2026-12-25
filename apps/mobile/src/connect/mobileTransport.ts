@@ -16,8 +16,11 @@ import {
   type CandidateRoute,
   type ProbeFetch,
   type RandomBytes,
+  type RouteList,
+  type RouteManagerOptions,
   type SealedResponse,
   type WebSocketFactory,
+  type WebTransportFactory,
 } from "@opensecond/connect";
 import {
   CELLULAR_UPLOAD_CHUNK_BYTES,
@@ -32,6 +35,7 @@ import { isTimeoutAbort, type Fetch, type UploadFile } from "@/api/fetch";
 import type { ServerAddress } from "@/api/server";
 import type { DeviceKeyStore } from "./deviceKey";
 import { getNativeCryptoBackend } from "./nativeCrypto";
+import { getNativeQuicWebTransportFactory } from "./nativeQuic";
 import type { NetworkLinkKind } from "./networkMonitor";
 import type { RelayStore } from "./relayStore";
 
@@ -136,6 +140,8 @@ export interface MobileTransportOptions {
   relayStore: RelayStore;
   random?: RandomBytes;
   webSocketFactory?: WebSocketFactory;
+  /** Optional WebTransport factory override (`null` disables QUIC/WebTransport; omit to probe native QUIC). */
+  webTransportFactory?: WebTransportFactory | null;
   now?: () => number;
   directHeadStartMs?: number;
   probeTimeoutMs?: number;
@@ -261,6 +267,134 @@ function adaptSealedResponse(res: SealedResponse): Response {
   return adapter as unknown as Response;
 }
 
+interface QuicAwareRouteManagerOptions extends RouteManagerOptions {
+  webTransportFactory?: WebTransportFactory | null;
+}
+
+/**
+ * Extends `RouteManager` so relay sessions receive a `WebTransportFactory` (native QUIC/HTTP/3)
+ * and fall back seamlessly to TCP WebSockets when QUIC is unavailable or handshake fails.
+ */
+class QuicAwareRouteManager extends RouteManager {
+  private readonly quicOptions: QuicAwareRouteManagerOptions;
+  private readonly quicNow: () => number;
+  private readonly quicRandom: RandomBytes;
+  private readonly quicRelayClients = new Map<string, SealedSessionClient>();
+  private quicMachineId: string | null;
+  private quicPinnedKey: Uint8Array | null;
+  private quicPinnedStaticKey: Uint8Array | null;
+
+  constructor(options: QuicAwareRouteManagerOptions) {
+    super(options);
+    this.quicOptions = options;
+    this.quicNow = options.now ?? (() => Date.now());
+    this.quicRandom = options.random ?? defaultRandomBytes;
+    this.quicMachineId = options.machineId ?? null;
+    this.quicPinnedKey = options.pinnedKey ? new Uint8Array(options.pinnedKey) : null;
+    this.quicPinnedStaticKey = options.pinnedStaticKey ? new Uint8Array(options.pinnedStaticKey) : null;
+  }
+
+  override setMachineStaticKey(staticKey: Uint8Array | null): void {
+    super.setMachineStaticKey(staticKey);
+    this.quicPinnedStaticKey = staticKey ? new Uint8Array(staticKey) : null;
+    for (const client of this.quicRelayClients.values()) {
+      client.setPinnedStaticKey(staticKey);
+    }
+  }
+
+  override setMachinePin(machineId: string, publicKey: Uint8Array): void {
+    super.setMachinePin(machineId, publicKey);
+    const changedMachine = this.quicMachineId !== null && this.quicMachineId !== machineId;
+    this.quicMachineId = machineId;
+    this.quicPinnedKey = new Uint8Array(publicKey);
+    if (changedMachine) {
+      this.quicPinnedStaticKey = null;
+    }
+    for (const client of this.quicRelayClients.values()) {
+      client.setPinnedKey(publicKey);
+      if (changedMachine) client.setPinnedStaticKey(null);
+    }
+  }
+
+  override setRelayUrl(relayUrl: string): boolean {
+    const changed = super.setRelayUrl(relayUrl);
+    const parsed = parseRelayUrl(relayUrl);
+    if (!parsed) return changed;
+    if (this.quicMachineId && parsed.machineId !== this.quicMachineId) return changed;
+    for (const [url, client] of this.quicRelayClients) {
+      if (url !== parsed.url) {
+        client.close();
+        this.quicRelayClients.delete(url);
+      }
+    }
+    return changed;
+  }
+
+  override getOrCreateRelayClient(relayUrl: string): SealedSessionClient {
+    const parsed = parseRelayUrl(relayUrl);
+    const canonical = parsed ? parsed.url : relayUrl;
+    const existing = this.quicRelayClients.get(canonical);
+    if (existing) return existing;
+    if (!this.quicOptions.getStaticKey) {
+      throw new Error("Cannot create sealed relay client without getStaticKey");
+    }
+    const client = new SealedSessionClient({
+      relayUrl: canonical,
+      getStaticKey: this.quicOptions.getStaticKey,
+      pinnedKey: this.quicPinnedKey,
+      pinnedStaticKey: this.quicPinnedStaticKey,
+      listedVersions: this.known.getSealedVersions(),
+      ticketStore: this.quicOptions.ticketStore,
+      webSocketFactory: this.quicOptions.webSocketFactory,
+      webTransportFactory: this.quicOptions.webTransportFactory,
+      now: this.quicNow,
+      random: this.quicRandom,
+      cryptoProvider: this.quicOptions.cryptoProvider,
+      onPinnedKey: (key) => {
+        if (!this.quicPinnedKey) {
+          this.quicPinnedKey = new Uint8Array(key);
+          if (this.quicMachineId) {
+            super.setMachinePin(this.quicMachineId, key);
+          }
+          this.quicOptions.onPinnedKey?.(key);
+        }
+      },
+      onMachineStaticKey: (staticKey, expiresMs) => {
+        this.setMachineStaticKey(staticKey);
+        this.quicOptions.onMachineStaticKey?.(staticKey, expiresMs);
+      },
+      onMachineStaticKeyCleared: () => {
+        this.setMachineStaticKey(null);
+        this.quicOptions.onMachineStaticKeyCleared?.();
+      },
+      onSignedOut: () => {
+        this.quicOptions.onSignedOut?.();
+      },
+    });
+    this.quicRelayClients.set(canonical, client);
+    return client;
+  }
+
+  override learn(routeList: RouteList): void {
+    super.learn(routeList);
+    this.quicMachineId = routeList.id;
+    if (!this.quicPinnedKey) {
+      this.quicPinnedKey = new Uint8Array(routeList.publicKey);
+    }
+    for (const client of this.quicRelayClients.values()) {
+      client.setListedVersions(routeList.sealed);
+    }
+  }
+
+  override close(): void {
+    super.close();
+    for (const client of this.quicRelayClients.values()) {
+      client.close();
+    }
+    this.quicRelayClients.clear();
+  }
+}
+
 /**
  * Coordinates direct LAN/Tailscale connections vs encrypted sealed relay fallback for the primary server.
  * When no relay configuration is stored, or when targeting a fallback/unconfigured server, requests go
@@ -286,6 +420,8 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     const backend = getNativeCryptoBackend();
     return backend.supportsNativeZstd ? (data, level) => backend.compressZstd(data, level) : null;
   };
+  const resolveWebTransportFactory = (): WebTransportFactory | null =>
+    options.webTransportFactory !== undefined ? options.webTransportFactory : getNativeQuicWebTransportFactory();
 
   const probeFetch: ProbeFetch = async (url, init) => {
     const res = await options.nativeFetch(url, { method: "GET", signal: init?.signal });
@@ -319,7 +455,7 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
       }
     }
 
-    manager = new RouteManager({
+    manager = new QuicAwareRouteManager({
       machineId: state.machineId,
       pinnedKey: options.relayStore.getPinnedKeyBytes(),
       pinnedStaticKey: options.relayStore.getPinnedStaticKey(now(), state.machineId),
@@ -330,6 +466,7 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
       getStaticKey: () => options.deviceKeyStore.getStaticKey(),
       ticketStore: options.relayStore.getTicketStore(),
       webSocketFactory: options.webSocketFactory,
+      webTransportFactory: resolveWebTransportFactory(),
       now,
       random,
       directHeadStartMs: cellularNow() ? 0 : options.directHeadStartMs,
@@ -650,6 +787,7 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
       getStaticKey: () => options.deviceKeyStore.getStaticKey(),
       ticketStore: options.relayStore.getTicketStore(),
       webSocketFactory: options.webSocketFactory,
+      webTransportFactory: resolveWebTransportFactory(),
       now,
       random,
     });
@@ -695,6 +833,7 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
       pinnedKey: key.bytes,
       ticketStore: options.relayStore.getTicketStore(),
       webSocketFactory: options.webSocketFactory,
+      webTransportFactory: resolveWebTransportFactory(),
       now,
       random,
     });

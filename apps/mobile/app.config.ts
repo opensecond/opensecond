@@ -184,8 +184,10 @@ export function createExpoConfig(config: ConfigContext["config"], env: Record<st
       // The camera is optional on Android: the app installs on a device without one.
       "./plugins/withScannerCamera.js",
       "./plugins/withNativeCrypto.js",
+      "./plugins/withNativeQuic.js",
       "./plugins/withReleaseSigning.js",
       ["./plugins/withRoomNotificationIcons.js", { enableExtension: env.OPENSECOND_IOS_NOTIFICATION_EXTENSION === "1" }],
+      ["./plugins/withNotificationPreHydration.js", { enableExtension: env.OPENSECOND_IOS_NOTIFICATION_PREHYDRATION === "1" }],
       ["./plugins/withLiveActivities.js", { enableExtension: env.OPENSECOND_IOS_LIVE_ACTIVITY_EXTENSION === "1" }],
     ],
   };
