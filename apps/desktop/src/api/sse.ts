@@ -26,75 +26,7 @@ import type {
 } from "./types.ts";
 import { CONNECTION_SSE_EVENTS, SSE_EVENTS } from "./wire.ts";
 
-export interface SseMessage {
-  event: string;
-  data: string;
-  id?: string;
-}
-
-export interface ParseSseOptions {
-  onChunk?: () => void;
-  signal?: AbortSignal;
-}
-
-/** Parses a `text/event-stream` response body following WHATWG SSE line rules (LF, CRLF, CR, comments, multi-line data). */
-export async function* parseSse(body: ReadableStream<Uint8Array>, options: ParseSseOptions = {}): AsyncGenerator<SseMessage> {
-  const reader = body.getReader();
-  const stop = () => {
-    void reader.cancel().catch(() => undefined);
-  };
-  if (options.signal?.aborted) stop();
-  options.signal?.addEventListener("abort", stop);
-
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let event = "";
-  let data: string[] = [];
-  let id: string | undefined;
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (!done) options.onChunk?.();
-      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
-
-      for (;;) {
-        const end = buffer.search(/\r\n|\r|\n/);
-        if (end < 0 || (end === buffer.length - 1 && buffer[end] === "\r" && !done)) break;
-        const line = buffer.slice(0, end);
-        buffer = buffer.slice(end + (buffer.startsWith("\r\n", end) ? 2 : 1));
-
-        if (line === "") {
-          if (data.length > 0) {
-            yield {
-              event: event || "message",
-              data: data.join("\n"),
-              ...(id === undefined ? {} : { id }),
-            };
-          }
-          event = "";
-          data = [];
-          continue;
-        }
-        if (line.startsWith(":")) continue;
-
-        const colon = line.indexOf(":");
-        const field = colon < 0 ? line : line.slice(0, colon);
-        const raw = colon < 0 ? "" : line.slice(colon + 1);
-        const val = raw.startsWith(" ") ? raw.slice(1) : raw;
-
-        if (field === "data") data.push(val);
-        else if (field === "event") event = val;
-        else if (field === "id") id = val;
-      }
-
-      if (done) return;
-    }
-  } finally {
-    options.signal?.removeEventListener("abort", stop);
-    reader.releaseLock();
-  }
-}
+export { parseSse, type ParseSseOptions, type SseMessage } from "@opensecond/client-api/sse";
 
 function safeJsonParse(raw: string): unknown {
   try {
