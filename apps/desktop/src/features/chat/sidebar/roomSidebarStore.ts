@@ -191,9 +191,31 @@ export function patchRoomPreviewEdits(roomId: number, updater: (prev: RoomPrevie
   }));
 }
 
+let agentInfoReturnFocusEl: HTMLElement | null = null;
+let agentInfoReturnFocusKey: string | null = null;
+
 export function setRoomSidebarOpen(open: boolean): void {
   writeStorage(OPEN_KEY, open ? "true" : "false");
   roomSidebarStore.setState({ open, ...(open ? {} : { expanded: false }) });
+  if (!open && (agentInfoReturnFocusEl || agentInfoReturnFocusKey)) {
+    const savedEl = agentInfoReturnFocusEl;
+    const savedKey = agentInfoReturnFocusKey;
+    agentInfoReturnFocusEl = null;
+    agentInfoReturnFocusKey = null;
+    const restore = () => {
+      const target =
+        savedEl && savedEl.isConnected
+          ? savedEl
+          : savedKey && typeof document !== "undefined"
+            ? (Array.from(document.querySelectorAll<HTMLElement>("[data-mention-focus-key]")).find(
+                (el) => el.dataset.mentionFocusKey === savedKey,
+              ) ?? null)
+            : null;
+      target?.focus({ preventScroll: true });
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(restore);
+    else restore();
+  }
 }
 
 export function toggleRoomSidebar(): void {
@@ -264,7 +286,14 @@ export function openRoomSidebarGroupInfo(roomId: number): void {
 }
 
 /** Opens the W13 Agent Info inspector in the right sidebar (`W13.8`, or drilling in from a group member). */
-export function openRoomSidebarAgentInfo(roomId: number, agentId: string): void {
+export function openRoomSidebarAgentInfo(
+  roomId: number,
+  agentId: string,
+  returnFocusEl?: HTMLElement | null,
+  returnFocusKey?: string | null,
+): void {
+  agentInfoReturnFocusEl = returnFocusEl ?? null;
+  agentInfoReturnFocusKey = returnFocusKey ?? returnFocusEl?.dataset.mentionFocusKey ?? null;
   writeStorage(OPEN_KEY, "true");
   roomSidebarStore.setState((s) => ({
     open: true,

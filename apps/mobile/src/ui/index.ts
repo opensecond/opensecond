@@ -12,8 +12,10 @@ export {
 export {
   AgentMentionChip,
   MENTION_CHIP_PALETTE,
+  MENTION_TAG_COLORS,
   MentionAvatar,
   mentionInitials,
+  mentionTagColor,
   type AgentMentionChipProps,
   type MentionChipRole,
   type MentionChipSize,

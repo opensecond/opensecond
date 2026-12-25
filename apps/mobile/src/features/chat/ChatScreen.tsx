@@ -514,6 +514,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
         const q = query.trim().toLowerCase();
         const combined = [...mappedIn, ...mappedAdd];
         if (!q) return combined;
+        if (/\s/.test(q)) return combined.filter((c) => c.name.toLowerCase().startsWith(q));
         return combined.filter((c) =>
           [c.name, c.handle, c.id, c.role ?? "", c.homeSpaceName ?? ""].some((w) => w.toLowerCase().includes(q)),
         );
@@ -525,14 +526,17 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       const combined = [...local, ...extra];
       const q = query.trim().toLowerCase();
       if (!q) return combined;
+      if (/\s/.test(q)) return combined.filter((c) => c.name.toLowerCase().startsWith(q));
       return combined.filter((c) => [c.name, c.handle, c.id, c.role ?? "", c.homeSpaceName ?? ""].some((w) => w.toLowerCase().includes(q)));
     },
     [serverCandidates.data, isDirectDm, roster, guests, data?.agents, assistant, addedMentionCandidates],
   );
-  const mentionHandles = useMemo(
-    () => roster.map((a) => handleOf(rosterName(a, data?.agents, assistant))).concat(roster.map((a) => a.agent)),
-    [roster, data?.agents, assistant],
-  );
+  const mentionHandles = useMemo(() => {
+    const names = roster.map((a) => rosterName(a, data?.agents, assistant));
+    const handles = names.map((n) => handleOf(n));
+    const ids = roster.map((a) => a.agent);
+    return [...new Set([...names, ...handles, ...ids])];
+  }, [roster, data?.agents, assistant]);
   // Who is working here now, each Agent apart: the Channel's own turn first, then the others beside it.
   const liveTurnsHere = useLiveTurns(room, here ? data?.live : null);
   const laneTurns = useMemo(() => liveTurnsHere.filter((t) => t !== live), [liveTurnsHere, live]);
@@ -542,11 +546,18 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const mentionProfiles = useMemo<MentionMeta[]>(() => {
     const waitingAgents = new Set((data?.approvals ?? []).filter((a) => a.state === "pending" && a.agent).map((a) => a.agent));
     const out: MentionMeta[] = [];
+    const seen = new Set<string>();
+    const add = (meta: MentionMeta) => {
+      const key = `${meta.role === "human" ? "person" : "agent"}:${meta.id ?? meta.handle}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(meta);
+    };
     for (const a of roster) {
       const label = rosterName(a, data?.agents, assistant);
       const agentRow = data?.agents?.find((row) => row.id === a.agent);
       const presence = waitingAgents.has(a.agent) ? "waiting" : workingHere.has(a.agent) ? "busy" : "online";
-      out.push({
+      add({
         id: a.agent,
         handle: handleOf(label),
         name: label,
@@ -556,9 +567,35 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
         dmRoomId: agentRow?.dmRoomId ?? agentRow?.room ?? null,
       });
     }
+    for (const a of data?.agents ?? []) {
+      if (!a.enabled) continue;
+      const label = a.id === "main" ? assistant : a.name || a.id;
+      const presence = waitingAgents.has(a.id) ? "waiting" : workingHere.has(a.id) ? "busy" : "online";
+      add({
+        id: a.id,
+        handle: handleOf(label),
+        name: label,
+        role: castRoleFor({ id: a.id, name: label }),
+        presence,
+        detail: a.id === "main" ? "Orchestrator" : "Teammate",
+        dmRoomId: a.dmRoomId ?? a.room ?? null,
+      });
+    }
+    for (const c of addedMentionCandidates) {
+      if (c.kind !== "agent") continue;
+      add({
+        id: c.id,
+        handle: c.handle,
+        name: c.name,
+        role: castRoleFor({ id: c.id, name: c.name }),
+        presence: waitingAgents.has(c.id) ? "waiting" : workingHere.has(c.id) ? "busy" : "online",
+        detail: c.role ?? "Teammate",
+        dmRoomId: data?.agents?.find((row) => row.id === c.id)?.dmRoomId ?? null,
+      });
+    }
     for (const g of guests) {
       const label = g.name?.trim() || g.address;
-      out.push({
+      add({
         id: g.address,
         handle: handleOf(g.name?.trim() || g.address.split("@")[0]!),
         name: label,
@@ -569,7 +606,17 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       });
     }
     return out;
-  }, [roster, guests, data?.agents, data?.approvals, assistant, workingHere]);
+  }, [roster, guests, data?.agents, data?.approvals, assistant, workingHere, addedMentionCandidates]);
+  const handleMentionPress = useCallback(
+    (meta: MentionMeta) => {
+      if (meta.role !== "human" && meta.id) {
+        navigation.navigate("AgentInfo", { id: meta.id, name: meta.name, room });
+        return;
+      }
+      setSelectedMention(meta);
+    },
+    [navigation, room],
+  );
   const agentNames = useMemo(
     () => ({ assistant, ownAgent: ownAgentId, agents: data?.agents, roster }),
     [assistant, ownAgentId, data?.agents, roster],
@@ -1228,7 +1275,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             waiting={waiting}
             mentionHandles={mentionHandles}
             mentions={mentionProfiles}
-            onMentionPress={setSelectedMention}
+            onMentionPress={handleMentionPress}
             agents={data?.agents ?? undefined}
             roomRow={current}
             isDirectDm={isDirectDm}

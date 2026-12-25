@@ -225,12 +225,34 @@ export function parseBlocks(text: string, options: BlockOptions = {}): Block[] {
 }
 
 export interface InlineOptions {
-  /** A task key (task 123's) links to its task (opensecond://task/123), and an `@mention` is a chip. */
+  /** A task key (task 123's) links to its task (opensecond://task/123), and an `@mention` is highlighted inline. */
   taskRefs?: boolean;
+  /** Known mention display names or handles (supports multi-word names and legacy hyphenated handles). */
+  mentionNames?: readonly string[];
 }
 
 /** An `@mention` as the server reads one: `@` and a name with dashes for spaces, not inside a word or an address. */
 const mentionToken = /^@[\p{L}\p{N}][\p{L}\p{N}_-]*/u;
+
+function escapeMention(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildMentionRegex(mentionNames: readonly string[] | undefined): RegExp | null {
+  const clean = [...new Set((mentionNames ?? []).map((n) => n.trim().replace(/^@/, "")).filter(Boolean))].sort(
+    (a, b) => b.length - a.length,
+  );
+  if (clean.length === 0) return null;
+  const alts = clean.map((name) =>
+    name
+      .split(/[\s\u00A0-]+/)
+      .filter(Boolean)
+      .map(escapeMention)
+      .join("[ \\u00A0-]+"),
+  );
+  if (alts.length === 0) return null;
+  return new RegExp(`^\\u2068?@(?:${alts.join("|")})\\u2069?(?![\\p{L}\\p{N}_-])`, "iu");
+}
 
 type Style = Omit<Span, "text">;
 
@@ -240,11 +262,20 @@ const trailing = /[.,;:!?'"]+$/;
 /** A run of text as styled spans, in order; their texts joined are the words shown. */
 export function parseInline(text: string, options: InlineOptions = {}): Span[] {
   const spans: Span[] = [];
-  scan(text, {}, options.taskRefs ?? false, spans);
+  const restrictToKnownMentions = options.mentionNames !== undefined;
+  const mentionRe = options.taskRefs ? buildMentionRegex(options.mentionNames) : null;
+  scan(text, {}, options.taskRefs ?? false, mentionRe, restrictToKnownMentions, spans);
   return merge(spans);
 }
 
-function scan(text: string, style: Style, taskRefs: boolean, out: Span[]): void {
+function scan(
+  text: string,
+  style: Style,
+  taskRefs: boolean,
+  mentionRe: RegExp | null,
+  restrictToKnownMentions: boolean,
+  out: Span[],
+): void {
   let plain = "";
   const flush = () => {
     if (plain !== "") out.push({ ...style, text: plain });
@@ -257,13 +288,31 @@ function scan(text: string, style: Style, taskRefs: boolean, out: Span[]): void 
     const ch = text[i]!;
 
     if (ch === "`") {
-      const end = text.indexOf("`", i + 1);
-      if (end > i + 1) {
+      let ticks = 1;
+      while (i + ticks < text.length && text[i + ticks] === "`") ticks += 1;
+      const fence = "`".repeat(ticks);
+      let close = -1;
+      let search = i + ticks;
+      while (search < text.length) {
+        const idx = text.indexOf(fence, search);
+        if (idx === -1) break;
+        const beforeOk = idx === 0 || text[idx - 1] !== "`";
+        const afterOk = idx + ticks >= text.length || text[idx + ticks] !== "`";
+        if (beforeOk && afterOk) {
+          close = idx;
+          break;
+        }
+        search = idx + 1;
+      }
+      if (close > i + ticks) {
         flush();
-        out.push({ ...style, code: true, text: text.slice(i + 1, end) });
-        i = end + 1;
+        out.push({ ...style, code: true, text: text.slice(i + ticks, close) });
+        i = close + ticks;
         continue;
       }
+      plain += fence;
+      i += ticks;
+      continue;
     }
     if (ch === "$" || (ch === "\\" && (text[i + 1] === "(" || text[i + 1] === "["))) {
       const math = matchInlineMathAt(text, i, before);
@@ -279,7 +328,7 @@ function scan(text: string, style: Style, taskRefs: boolean, out: Span[]): void 
       const end = text.indexOf(mark, i + 2);
       if (end > i + 2) {
         flush();
-        scan(text.slice(i + 2, end), { ...style, bold: true }, taskRefs, out);
+        scan(text.slice(i + 2, end), { ...style, bold: true }, taskRefs, mentionRe, restrictToKnownMentions, out);
         i = end + 2;
         continue;
       }
@@ -288,7 +337,7 @@ function scan(text: string, style: Style, taskRefs: boolean, out: Span[]): void 
       const link = /^\[([^\]]+)\]\(([^)\s]+)\)/.exec(rest);
       if (link) {
         flush();
-        scan(link[1]!, { ...style, link: link[2]! }, false, out);
+        scan(link[1]!, { ...style, link: link[2]! }, false, null, false, out);
         i += link[0].length;
         continue;
       }
@@ -308,18 +357,39 @@ function scan(text: string, style: Style, taskRefs: boolean, out: Span[]): void 
       const end = closing(text, ch, i + 1);
       if (end > 0) {
         flush();
-        scan(text.slice(i + 1, end), { ...style, italic: true }, taskRefs, out);
+        scan(text.slice(i + 1, end), { ...style, italic: true }, taskRefs, mentionRe, restrictToKnownMentions, out);
         i = end + 1;
         continue;
       }
     }
-    if (taskRefs && ch === "@" && style.link === undefined && !style.code && !/[\p{L}\p{N}_.]/u.test(before)) {
-      const mention = mentionToken.exec(rest);
-      if (mention) {
-        flush();
-        out.push({ ...style, mention: true, text: mention[0].replace(/[-_]+$/, "") });
-        i += mention[0].replace(/[-_]+$/, "").length;
-        continue;
+    if (
+      taskRefs &&
+      (ch === "@" || (ch === "\u2068" && text[i + 1] === "@")) &&
+      style.link === undefined &&
+      !style.code &&
+      !/[\p{L}\p{N}_.]/u.test(before)
+    ) {
+      if (mentionRe) {
+        const knownMatch = mentionRe.exec(rest);
+        if (knownMatch) {
+          flush();
+          out.push({ ...style, mention: true, text: knownMatch[0] });
+          i += knownMatch[0].length;
+          continue;
+        }
+      }
+      if (!restrictToKnownMentions) {
+        const atRest = ch === "\u2068" ? rest.slice(1) : rest;
+        const mention = mentionToken.exec(atRest);
+        if (mention) {
+          const core = mention[0].replace(/[-_]+$/, "");
+          const hasPdi = ch === "\u2068" && atRest[core.length] === "\u2069";
+          const full = ch === "\u2068" ? `\u2068${core}${hasPdi ? "\u2069" : ""}` : core;
+          flush();
+          out.push({ ...style, mention: true, text: full });
+          i += full.length;
+          continue;
+        }
       }
     }
     if (taskRefs && style.link === undefined && taskRefStarts.has(ch) && !/[\p{L}\p{N}_/-]/u.test(before)) {
@@ -525,7 +595,8 @@ export function createMarkdownCache(config: MarkdownCacheConfig = {}): MarkdownC
     },
 
     getCachedInline(text: string, cacheKey?: string, options: InlineOptions = {}): readonly Span[] {
-      const mode = `${options.taskRefs ? 1 : 0}`;
+      const namesKey = options.mentionNames === undefined ? "*" : options.mentionNames.join("\u0000");
+      const mode = `${options.taskRefs ? 1 : 0}:${namesKey}`;
       const key = makeCacheKey(mode, text, cacheKey);
       const cached = inline.get(key, text);
       if (cached !== undefined) return cached;

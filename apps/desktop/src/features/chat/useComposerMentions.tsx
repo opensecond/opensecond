@@ -1,11 +1,21 @@
-import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import type { MentionCandidatesResponse, RoomMentionCandidate } from "@/api/types.ts";
 import {
-  AgentMentionChip,
   Icon,
   MENTION_CHIP_PALETTE,
   MentionAvatar,
   cn,
+  mentionTagColor,
   useTheme,
   useToast,
   type MentionChipRole,
@@ -31,6 +41,31 @@ import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx
 import { activeAgentIds } from "@/state/liveStore.ts";
 import { AddTeammateAsk } from "./AddTeammateAsk.tsx";
 import { modeBadgeLabel } from "./groupInfoModel.ts";
+import {
+  RTL_RE,
+  findMentionSpans,
+  formatMentionToken,
+  hitMentionBackward,
+  hitMentionForward,
+  mentionDirection,
+  normalizeMentionKey,
+  snapSelectionOutsideMentions,
+  stripMentionMarks,
+  tidyMentionText,
+  type MentionTagEntry,
+} from "./mentionTags.ts";
+
+let measureCanvas: HTMLCanvasElement | null = null;
+function measureTextFits(el: HTMLTextAreaElement | null, name: string): boolean {
+  if (!el || el.clientWidth <= 0 || typeof document === "undefined") return name.length < 25;
+  const ctx = (measureCanvas ??= document.createElement("canvas")).getContext?.("2d");
+  if (!ctx) return name.length < 25;
+  const style = window.getComputedStyle(el);
+  ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  const padLeft = Number.parseFloat(style.paddingLeft) || 0;
+  const padRight = Number.parseFloat(style.paddingRight) || 0;
+  return ctx.measureText(`@${name}`).width <= el.clientWidth - padLeft - padRight - 2;
+}
 
 const escapeName = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -44,25 +79,6 @@ export interface MentionProfile {
   dmRoomId: number | null;
 }
 
-/** Finds a `@Name` (with optional trailing space) immediately preceding `caret` for atomic Backspace deletion. */
-export function trailingMentionBeforeCaret(
-  text: string,
-  caret: number,
-  names: readonly string[],
-): { name: string; start: number; end: number; removeEnd: number } | null {
-  const before = text.slice(0, caret);
-  const clean = [...new Set(names.map((n) => n.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
-  for (const name of clean) {
-    const match = new RegExp(`(^|\\s)(@${escapeName(name)})(\\s?)$`, "i").exec(before);
-    if (!match) continue;
-    const leadLen = match[1]?.length ?? 0;
-    const tokenStart = match.index + leadLen;
-    const tokenEnd = tokenStart + (match[2]?.length ?? 0);
-    return { name, start: tokenStart, end: tokenEnd, removeEnd: caret };
-  }
-  return null;
-}
-
 interface Options {
   roomId: number | null;
   draft: string;
@@ -73,8 +89,8 @@ interface Options {
 /**
  * The composer's `@mention` (ADR 0045 §6): typing `@` lists who is in the Scope (its Agents and people), then the Space's
  * other Agents (choosing one asks to add it, or invites it as a guest in a Thread), and in a Thread `Invite someone
- * outside…`. Mentions in the draft show as Warm accent-tinted chips with Eclipse-Cut avatars, `×` clear buttons, and
- * atomic Backspace editing (first press arms/selects, second deletes).
+ * outside…`. Mentions in the draft show inline in the agent's mention color with no chip row, atomic single-Backspace
+ * removal, and caret snapping outside tag interiors.
  */
 export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Options) {
   const { scheme } = useTheme();
@@ -98,9 +114,21 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
   const [index, setIndex] = useState(0);
   const [asking, setAsking] = useState<MentionCandidate | null>(null);
   const [inviting, setInviting] = useState(false);
-  const [armedMention, setArmedMention] = useState<string | null>(null);
   const [serverCandidates, setServerCandidates] = useState<MentionCandidatesResponse | null>(null);
   const [addedProfiles, setAddedProfiles] = useState<RoomMentionCandidate[]>([]);
+  const prevSelRef = useRef<[number, number] | null>(null);
+  const autoSpacePosRef = useRef<number | null>(null);
+  const lastActionRef = useRef<"init" | "type" | "pick" | "move" | "del" | "esc">("init");
+  const lastPointerTsRef = useRef(-999);
+  const mutingRef = useRef(false);
+  const composingRef = useRef(false);
+  const announceSeqRef = useRef(0);
+  const [announcement, setAnnouncement] = useState("");
+  const announce = (msg: string) => {
+    announceSeqRef.current += 1;
+    // Append a zero-width toggle only when repeating identical text so live regions re-announce reliably.
+    setAnnouncement(announceSeqRef.current % 2 === 0 ? `${msg}\u200B` : msg);
+  };
 
   const canQueryServer =
     roomId !== null && !isDirectDm && connectionMode !== "preview" && client != null && typeof client.getMentionCandidates === "function";
@@ -188,15 +216,33 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
     ];
     return [...new Set([...mentionNames(roster, agents, people), ...extra])];
   }, [roster, agents, people, serverCandidates, addedProfiles]);
-  const mentioned = useMemo(() => {
-    const lower = draft.toLowerCase();
-    return [...new Set(names)].filter((n) => new RegExp(`(^|\\s)@${escapeName(n)}(?=$|[\\s,.!?:;])`, "i").test(lower));
-  }, [draft, names]);
+  const mentionEntries = useMemo<MentionTagEntry[]>(() => {
+    const out: MentionTagEntry[] = [];
+    const seen = new Set<string>();
+    const add = (id: string, name: string) => {
+      const cleanName = name.trim();
+      if (!cleanName) return;
+      const key = `${id}:${normalizeMentionKey(cleanName)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ id, name: cleanName });
+    };
+    for (const a of agents) add(a.id, a.name);
+    for (const r of roster) add(r.agent, rosterName(r, agents));
+    for (const p of people) add(p.address, p.name?.trim() || p.address.split("@")[0] || p.address);
+    for (const c of [...(serverCandidates?.inGroup ?? []), ...(serverCandidates?.canAdd ?? []), ...addedProfiles]) {
+      add(c.agentId, c.name);
+    }
+    return out;
+  }, [agents, roster, people, serverCandidates, addedProfiles]);
+  const spans = useMemo(() => findMentionSpans(draft, mentionEntries), [draft, mentionEntries]);
+  const textDir = useMemo(() => mentionDirection(draft, spans), [draft, spans]);
+  const mentioned = useMemo(() => [...new Set(spans.map((s) => s.entry.name))], [spans]);
 
   const profileByName = useMemo(() => {
     const map = new Map<string, MentionProfile>();
     for (const a of agents) {
-      map.set(a.name.toLowerCase(), {
+      const profile: MentionProfile = {
         id: a.id,
         name: a.name,
         kind: "agent",
@@ -204,25 +250,30 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
         detail: a.id === MAIN_AGENT_ID ? "Orchestrator" : "Teammate",
         presence: presenceFor(a.id),
         dmRoomId: state?.agents?.find((row) => row.id === a.id)?.dmRoomId ?? a.room ?? null,
-      });
+      };
+      map.set(normalizeMentionKey(a.name), profile);
+      const idKey = normalizeMentionKey(a.id);
+      if (idKey && !map.has(idKey)) map.set(idKey, profile);
     }
     for (const r of roster) {
       const label = rosterName(r, agents);
-      if (!map.has(label.toLowerCase())) {
-        map.set(label.toLowerCase(), {
-          id: r.agent,
-          name: label,
-          kind: "agent",
-          role: castRoleFor({ id: r.agent, name: label }),
-          detail: r.agent === MAIN_AGENT_ID ? "Orchestrator" : "In room",
-          presence: presenceFor(r.agent),
-          dmRoomId: state?.agents?.find((row) => row.id === r.agent)?.dmRoomId ?? null,
-        });
-      }
+      const key = normalizeMentionKey(label);
+      const profile: MentionProfile = {
+        id: r.agent,
+        name: label,
+        kind: "agent",
+        role: castRoleFor({ id: r.agent, name: label }),
+        detail: r.agent === MAIN_AGENT_ID ? "Orchestrator" : "In room",
+        presence: presenceFor(r.agent),
+        dmRoomId: state?.agents?.find((row) => row.id === r.agent)?.dmRoomId ?? null,
+      };
+      if (!map.has(key)) map.set(key, profile);
+      const idKey = normalizeMentionKey(r.agent);
+      if (idKey && !map.has(idKey)) map.set(idKey, profile);
     }
     for (const p of people) {
       const label = p.name?.trim() || p.address.split("@")[0] || p.address;
-      map.set(label.toLowerCase(), {
+      map.set(normalizeMentionKey(label), {
         id: p.address,
         name: label,
         kind: "person",
@@ -249,38 +300,201 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
     // eslint-disable-next-line react-hooks/exhaustive-deps -- presenceFor reads busyIds/waitingIds
   }, [agents, roster, people, state?.agents, busyIds, waitingIds, serverCandidates, addedProfiles]);
 
+  const fitsLine = (label: string) => measureTextFits(textareaRef.current, label);
+
+  const putRange = (start: number, end: number, replacement: string): string => {
+    const el = textareaRef.current;
+    let ok = false;
+    if (el && typeof document !== "undefined" && document.activeElement === el && typeof document.execCommand === "function") {
+      el.setSelectionRange(start, end);
+      mutingRef.current = true;
+      try {
+        ok = replacement ? document.execCommand("insertText", false, replacement) : start === end || document.execCommand("delete");
+      } catch {
+        ok = false;
+      } finally {
+        mutingRef.current = false;
+      }
+      if (ok) return el.value;
+    }
+    return `${draft.slice(0, start)}${replacement}${draft.slice(end)}`;
+  };
+
+  useEffect(() => {
+    if (!draft || mentionEntries.length === 0 || composingRef.current) return;
+    const el = textareaRef.current;
+    const focused = typeof document !== "undefined" && el != null && document.activeElement === el;
+    const curCaret = focused ? (el.selectionEnd ?? draft.length) : draft.length;
+    const tidied = tidyMentionText(draft, mentionEntries, curCaret, (label) => measureTextFits(el, label));
+    if (tidied.text !== draft) {
+      setDraft(tidied.text);
+      prevSelRef.current = [tidied.caret, tidied.caret];
+      if (focused) {
+        requestAnimationFrame(() => {
+          textareaRef.current?.setSelectionRange(tidied.caret, tidied.caret);
+        });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional tidy when draft or entries change
+  }, [draft, mentionEntries]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(() => {
+      if (!el.value || mentionEntries.length === 0 || composingRef.current) return;
+      const focused = typeof document !== "undefined" && document.activeElement === el;
+      const curCaret = focused ? (el.selectionEnd ?? el.value.length) : el.value.length;
+      const tidied = tidyMentionText(el.value, mentionEntries, curCaret, (label) => measureTextFits(el, label));
+      if (tidied.text !== el.value) {
+        setDraft(tidied.text);
+        prevSelRef.current = [tidied.caret, tidied.caret];
+        if (focused) {
+          requestAnimationFrame(() => {
+            textareaRef.current?.setSelectionRange(tidied.caret, tidied.caret);
+          });
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-observe only when entries or ref change
+  }, [mentionEntries, textareaRef]);
+
   const track = (text: string, caret: number | null) => {
-    setArmedMention(null);
-    const next = caret === null ? null : activeMention(text, caret);
+    if (lastActionRef.current !== "type") {
+      setAt(null);
+      return;
+    }
+    const next = caret === null ? null : activeMention(text, caret, names);
     setAt(next);
     if (next?.query !== at?.query) setIndex(0);
+  };
+
+  const openAt = (text: string, caret: number) => {
+    lastActionRef.current = "type";
+    const next = activeMention(text, caret, names);
+    setAt(next);
+    setIndex(0);
+  };
+
+  const onCompositionStart = () => {
+    composingRef.current = true;
+  };
+
+  const onCompositionEnd = (el: HTMLTextAreaElement) => {
+    composingRef.current = false;
+    onChange(el.value, el.selectionStart);
+  };
+
+  const onChange = (rawText: string, caret: number | null) => {
+    if (mutingRef.current) return;
+    if (composingRef.current) {
+      setDraft(rawText);
+      return;
+    }
+    const nextCaret = caret ?? rawText.length;
+    autoSpacePosRef.current = null;
+    lastActionRef.current = rawText.length >= draft.length ? "type" : "del";
+    const tidied = tidyMentionText(rawText, mentionEntries, nextCaret, fitsLine);
+    setDraft(tidied.text);
+    prevSelRef.current = [tidied.caret, tidied.caret];
+    track(tidied.text, tidied.caret);
+    if (tidied.text !== rawText) {
+      requestAnimationFrame(() => {
+        textareaRef.current?.setSelectionRange(tidied.caret, tidied.caret);
+      });
+    }
+  };
+
+  const snapSelection = (el: HTMLTextAreaElement) => {
+    if (composingRef.current) return;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    if (start === null || end === null) return;
+    const dir = el.selectionDirection === "backward" || el.selectionDirection === "forward" ? el.selectionDirection : "none";
+    const pointerRecent = typeof performance !== "undefined" && performance.now() - lastPointerTsRef.current < 450;
+    const prevForSnap = pointerRecent ? null : prevSelRef.current;
+    const snapped = snapSelectionOutsideMentions(start, end, prevForSnap, spans, dir);
+    if (snapped.snapped) {
+      prevSelRef.current = [snapped.start, snapped.end];
+      el.setSelectionRange(snapped.start, snapped.end, dir);
+      if (lastActionRef.current !== "type") setAt(null);
+      return;
+    }
+    const prev = prevSelRef.current;
+    if (!prev || prev[0] !== snapped.start || prev[1] !== snapped.end) {
+      if (autoSpacePosRef.current !== snapped.end) autoSpacePosRef.current = null;
+      if (lastActionRef.current !== "type" || snapped.start !== snapped.end) {
+        lastActionRef.current = "move";
+        setAt(null);
+      }
+    }
+    prevSelRef.current = [snapped.start, snapped.end];
+    track(el.value, snapped.end);
+  };
+
+  const onPointerDown = () => {
+    lastPointerTsRef.current = typeof performance !== "undefined" ? performance.now() : 0;
+  };
+
+  const onSelect = (el: HTMLTextAreaElement) => {
+    snapSelection(el);
+  };
+
+  const onMouseUp = (el: HTMLTextAreaElement) => {
+    lastPointerTsRef.current = typeof performance !== "undefined" ? performance.now() : 0;
+    snapSelection(el);
+  };
+
+  const onKeyUp = (el: HTMLTextAreaElement) => {
+    snapSelection(el);
+  };
+
+  const onCopyCut = (e: ClipboardEvent<HTMLTextAreaElement>, kind: "copy" | "cut") => {
+    const el = e.currentTarget;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    if (start === null || end === null || start === end || !e.clipboardData) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", stripMentionMarks(el.value.slice(start, end)));
+    if (kind === "cut") {
+      const cut = putRange(start, end, "");
+      const tidied = tidyMentionText(cut, mentionEntries, start, fitsLine);
+      setDraft(tidied.text);
+      autoSpacePosRef.current = null;
+      lastActionRef.current = "del";
+      prevSelRef.current = [tidied.caret, tidied.caret];
+      setAt(null);
+      requestAnimationFrame(() => el.setSelectionRange(tidied.caret, tidied.caret));
+    }
   };
 
   const insert = (label: string) => {
     if (!at) return;
     const caret = textareaRef.current?.selectionStart ?? at.start + at.query.length + 1;
-    const next = `${draft.slice(0, at.start)}@${label} ${draft.slice(caret)}`;
-    setDraft(next);
+    const token = formatMentionToken(label, {
+      keepTogether: fitsLine(label),
+      rtl: RTL_RE.test(draft),
+    });
+    const rest = draft.slice(caret);
+    const eat = rest.startsWith(" ") ? 1 : 0;
+    const replacement = `${token} `;
+    const rawNext = putRange(at.start, caret + eat, replacement);
+    const pos = at.start + replacement.length;
+    const tidied = tidyMentionText(rawNext, mentionEntries, pos, fitsLine);
+    setDraft(tidied.text);
     setAt(null);
-    setArmedMention(null);
-    const pos = at.start + label.length + 2;
+    lastActionRef.current = "pick";
+    autoSpacePosRef.current = tidied.caret;
+    prevSelRef.current = [tidied.caret, tidied.caret];
+    announce(`${label} tagged`);
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (!el) return;
       el.focus();
-      el.setSelectionRange(pos, pos);
+      el.setSelectionRange(tidied.caret, tidied.caret);
     });
-  };
-
-  const removeMention = (name: string) => {
-    const pattern = new RegExp(`(^|\\s)@${escapeName(name)}(?=$|[\\s,.!?:;])\\s?`, "gi");
-    const next = draft
-      .replace(pattern, "$1")
-      .replace(/[ \t]{2,}/g, " ")
-      .replace(/^\s+/, "");
-    setDraft(next);
-    setArmedMention(null);
-    requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
   const choose = (c: MentionCandidate) => {
@@ -321,6 +535,8 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return false;
+    lastPointerTsRef.current = -999;
     if (open) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -337,48 +553,98 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        lastActionRef.current = "esc";
         setAt(null);
         return true;
       }
     }
 
-    if (e.key === "Backspace") {
-      const el = e.currentTarget;
-      const start = el.selectionStart;
-      const end = el.selectionEnd;
-      if (start === null || end === null) return false;
-      // Atomic deletion when an entire mention is armed/selected or immediately precedes the caret.
-      if (start === end) {
-        const hit = trailingMentionBeforeCaret(draft, start, names);
-        if (hit) {
-          e.preventDefault();
-          if (armedMention && armedMention.toLowerCase() === hit.name.toLowerCase()) {
-            const next = `${draft.slice(0, hit.start)}${draft.slice(hit.removeEnd)}`;
-            setDraft(next);
-            setArmedMention(null);
-            requestAnimationFrame(() => el.setSelectionRange(hit.start, hit.start));
-          } else {
-            setArmedMention(hit.name);
-            requestAnimationFrame(() => el.setSelectionRange(hit.start, hit.end));
-          }
-          return true;
-        }
-      } else {
-        const selected = draft.slice(start, end);
-        const matched = names.find((n) => `@${n}`.toLowerCase() === selected.toLowerCase());
-        if (matched && armedMention?.toLowerCase() === matched.toLowerCase()) {
-          e.preventDefault();
-          const trailingSpace = draft[end] === " " ? 1 : 0;
-          const next = `${draft.slice(0, start)}${draft.slice(end + trailingSpace)}`;
-          setDraft(next);
-          setArmedMention(null);
-          requestAnimationFrame(() => el.setSelectionRange(start, start));
-          return true;
-        }
+    const el = e.currentTarget;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+
+    if (
+      start !== null &&
+      end !== null &&
+      start === end &&
+      autoSpacePosRef.current === start &&
+      e.key.length === 1 &&
+      /^[,.?!:;)]$/.test(e.key) &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      draft[start - 1] === " "
+    ) {
+      e.preventDefault();
+      const rawNext = putRange(start - 1, start, e.key);
+      const tidied = tidyMentionText(rawNext, mentionEntries, start, fitsLine);
+      setDraft(tidied.text);
+      autoSpacePosRef.current = null;
+      lastActionRef.current = "type";
+      prevSelRef.current = [tidied.caret, tidied.caret];
+      requestAnimationFrame(() => el.setSelectionRange(tidied.caret, tidied.caret));
+      return true;
+    }
+
+    if (e.key === "Backspace" && !e.metaKey && !e.ctrlKey && start !== null && end !== null && start === end && start > 0) {
+      const hit = hitMentionBackward(draft, start, spans);
+      if (hit) {
+        e.preventDefault();
+        let cutEnd = start;
+        if ((hit.start === 0 || draft[hit.start - 1] === " ") && draft[cutEnd] === " ") cutEnd += 1;
+        const cutText = putRange(hit.start, cutEnd, "");
+        const tidied = tidyMentionText(cutText, mentionEntries, hit.start, fitsLine);
+        setDraft(tidied.text);
+        autoSpacePosRef.current = null;
+        lastActionRef.current = "del";
+        prevSelRef.current = [tidied.caret, tidied.caret];
+        setAt(null);
+        announce(`${hit.entry.name} removed`);
+        requestAnimationFrame(() => el.setSelectionRange(tidied.caret, tidied.caret));
+        return true;
       }
-      setArmedMention(null);
-    } else if (armedMention && e.key !== "Shift" && e.key !== "Meta" && e.key !== "Control" && e.key !== "Alt") {
-      setArmedMention(null);
+    }
+
+    if (e.key === "Delete" && !e.metaKey && !e.ctrlKey && start !== null && end !== null && start === end) {
+      const hit = hitMentionForward(start, spans);
+      if (hit) {
+        e.preventDefault();
+        let endPos = draft[hit.end] === " " ? hit.end + 1 : hit.end;
+        if ((hit.start === 0 || draft[hit.start - 1] === " ") && draft[endPos] === " ") endPos += 1;
+        const cutText = putRange(hit.start, endPos, "");
+        const tidied = tidyMentionText(cutText, mentionEntries, hit.start, fitsLine);
+        setDraft(tidied.text);
+        autoSpacePosRef.current = null;
+        lastActionRef.current = "del";
+        prevSelRef.current = [tidied.caret, tidied.caret];
+        setAt(null);
+        announce(`${hit.entry.name} removed`);
+        requestAnimationFrame(() => el.setSelectionRange(tidied.caret, tidied.caret));
+        return true;
+      }
+    }
+
+    if (
+      (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+      !e.altKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.shiftKey &&
+      start !== null &&
+      end !== null &&
+      start === end
+    ) {
+      const forward = (e.key === "ArrowRight") !== (textDir === "rtl");
+      const hit = spans.find((g) => (forward ? g.start === start : g.end === start));
+      if (hit) {
+        e.preventDefault();
+        const nextPos = forward ? hit.end : hit.start;
+        lastActionRef.current = "move";
+        prevSelRef.current = [nextPos, nextPos];
+        el.setSelectionRange(nextPos, nextPos);
+        track(draft, nextPos);
+        return true;
+      }
     }
 
     return false;
@@ -386,6 +652,7 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
 
   const popup: ReactNode = open ? (
     <div
+      id="composer-mention-listbox"
       role="listbox"
       aria-label="Mention someone"
       data-testid="mention-typeahead"
@@ -421,6 +688,7 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
             )}
             {c.kind === "invite" && <div className="my-1 border-t border-[var(--eh-border-subtle)]" />}
             <button
+              id={`composer-mention-opt-${i}`}
               type="button"
               role="option"
               aria-selected={selected}
@@ -464,29 +732,30 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
     </div>
   ) : null;
 
-  const chips: ReactNode =
-    mentioned.length > 0 ? (
-      <div data-testid="composer-mention-chips" className="flex flex-wrap items-center gap-1.5 px-4 pt-2.5">
-        {mentioned.map((n) => {
-          const profile = profileByName.get(n.toLowerCase());
-          const role: MentionChipRole = profile?.role ?? castRoleFor({ id: n, name: n });
-          const isArmed = armedMention?.toLowerCase() === n.toLowerCase();
-          return (
-            <AgentMentionChip
-              key={n}
-              name={n}
-              role={role}
-              size="composer"
-              presence={profile?.presence}
-              selected={isArmed}
-              onRemove={() => removeMention(n)}
-              data-testid="composer-mention-chip"
-            />
-          );
-        })}
-        <span className="ml-0.5 text-caption text-[var(--eh-text-faint)] tabular-nums">{mentioned.length} mentioned</span>
-      </div>
-    ) : null;
+  const mirror: ReactNode = useMemo(() => {
+    if (spans.length === 0) return `${draft}\u200B`;
+    const parts: ReactNode[] = [];
+    let cursor = 0;
+    for (const span of spans) {
+      if (span.start > cursor) parts.push(draft.slice(cursor, span.start));
+      const profile = profileByName.get(normalizeMentionKey(span.entry.name));
+      const role: MentionChipRole = profile?.role ?? castRoleFor({ id: span.entry.name, name: span.entry.name });
+      parts.push(
+        <span
+          key={`tag-${span.start}`}
+          data-testid="composer-inline-mention"
+          data-role={role}
+          style={{ color: mentionTagColor(role, scheme) }}
+        >
+          {draft.slice(span.start, span.end)}
+        </span>,
+      );
+      cursor = span.end;
+    }
+    if (cursor < draft.length) parts.push(draft.slice(cursor));
+    parts.push("\u200B");
+    return <Fragment>{parts}</Fragment>;
+  }, [draft, spans, profileByName, scheme]);
 
   const addAsking = () => {
     const agent = asking?.agentId;
@@ -520,22 +789,55 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
 
   const toOptions = useMemo(() => roster.map((r) => ({ id: r.agent, label: rosterName(r, agents) })), [roster, agents]);
   const lead = state?.emberName?.name?.trim() || agents.find((a) => a.id === MAIN_AGENT_ID)?.name || "OpenSecond";
-  const addressed = toOptions.find((o) => o.id !== MAIN_AGENT_ID && mentioned.some((n) => n.toLowerCase() === o.label.toLowerCase()));
+  const addressed = mentioned
+    .map((n) => toOptions.find((o) => o.id !== MAIN_AGENT_ID && normalizeMentionKey(o.label) === normalizeMentionKey(n)))
+    .find((o): o is NonNullable<typeof o> => Boolean(o));
   const to =
     roomId !== null && !bounded && toOptions.filter((o) => o.id !== MAIN_AGENT_ID).length > 0
       ? {
           current: addressed?.label ?? lead,
           options: [{ id: MAIN_AGENT_ID, label: lead }, ...toOptions.filter((o) => o.id !== MAIN_AGENT_ID)],
           pick: (label: string) => {
-            const stripped = addressed ? draft.replace(new RegExp(`(^|\\s)@${escapeName(addressed.label)}\\s?`, "i"), "$1") : draft;
+            const stripped = addressed
+              ? draft.replace(
+                  new RegExp(`(^|\\s)\\u2068?@${escapeName(addressed.label).replace(/ /g, "[ \\u00A0-]+")}\\u2069?\\s?`, "iu"),
+                  "$1",
+                )
+              : draft;
             const body = stripped.replace(/^\s+/, "");
-            setDraft(label === lead ? body : `@${label} ${body}`);
+            const token = formatMentionToken(label, { keepTogether: fitsLine(label), rtl: RTL_RE.test(body) });
+            setDraft(label === lead ? body : `${token} ${body}`);
             textareaRef.current?.focus();
           },
         }
       : null;
 
-  return { open, track, onKeyDown, popup, chips, dialogs, ask, to, close: () => setAt(null) };
+  return {
+    open,
+    activeIndex: index,
+    announcement,
+    track,
+    openAt,
+    onChange,
+    onSelect,
+    onPointerDown,
+    onMouseUp,
+    onKeyUp,
+    onCompositionStart,
+    onCompositionEnd,
+    onCopyCut,
+    onKeyDown,
+    popup,
+    mirror,
+    textDir,
+    dialogs,
+    ask,
+    to,
+    close: () => {
+      lastActionRef.current = "esc";
+      setAt(null);
+    },
+  };
 }
 
 /** The names `@` turns into chips in a Scope's messages, and which of them are Agents (for `replying to @…`). */
@@ -546,8 +848,9 @@ export function useMentionNames(roomId: number | null | undefined): { names: str
     const mainRoom = listSidebarRooms(state?.rooms ?? [], state?.agents).mainRoom?.id ?? 1;
     const agents = spaceAgents(state, mainRoom);
     const roster = roomRoster(room);
-    const names = mentionNames(roster, agents, room?.externalConnections ?? []);
-    return { names, agentNames: agents.map((a) => a.name) };
+    const ids = [...agents.map((a) => a.id), ...roster.map((r) => r.agent)].filter((id) => id && !id.includes("@"));
+    const names = [...new Set([...mentionNames(roster, agents, room?.externalConnections ?? []), ...ids])];
+    return { names, agentNames: [...new Set([...agents.map((a) => a.name), ...ids])] };
   }, [roomId, state]);
 }
 
@@ -573,7 +876,7 @@ export function useMentionProfiles(roomId: number | null | undefined): ReadonlyM
     };
     const map = new Map<string, MentionProfile>();
     for (const a of agents) {
-      map.set(a.name.toLowerCase(), {
+      const profile: MentionProfile = {
         id: a.id,
         name: a.name,
         kind: "agent",
@@ -581,25 +884,30 @@ export function useMentionProfiles(roomId: number | null | undefined): ReadonlyM
         detail: a.id === MAIN_AGENT_ID ? "Orchestrator" : "Teammate",
         presence: presenceFor(a.id),
         dmRoomId: state?.agents?.find((row) => row.id === a.id)?.dmRoomId ?? a.room ?? null,
-      });
+      };
+      map.set(normalizeMentionKey(a.name), profile);
+      const idKey = normalizeMentionKey(a.id);
+      if (idKey && !map.has(idKey)) map.set(idKey, profile);
     }
     for (const r of roster) {
       const label = rosterName(r, agents);
-      if (!map.has(label.toLowerCase())) {
-        map.set(label.toLowerCase(), {
-          id: r.agent,
-          name: label,
-          kind: "agent",
-          role: castRoleFor({ id: r.agent, name: label }),
-          detail: r.agent === MAIN_AGENT_ID ? "Orchestrator" : "In room",
-          presence: presenceFor(r.agent),
-          dmRoomId: state?.agents?.find((row) => row.id === r.agent)?.dmRoomId ?? null,
-        });
-      }
+      const key = normalizeMentionKey(label);
+      const profile: MentionProfile = {
+        id: r.agent,
+        name: label,
+        kind: "agent",
+        role: castRoleFor({ id: r.agent, name: label }),
+        detail: r.agent === MAIN_AGENT_ID ? "Orchestrator" : "In room",
+        presence: presenceFor(r.agent),
+        dmRoomId: state?.agents?.find((row) => row.id === r.agent)?.dmRoomId ?? null,
+      };
+      if (!map.has(key)) map.set(key, profile);
+      const idKey = normalizeMentionKey(r.agent);
+      if (idKey && !map.has(idKey)) map.set(idKey, profile);
     }
     for (const p of people) {
       const label = p.name?.trim() || p.address.split("@")[0] || p.address;
-      map.set(label.toLowerCase(), {
+      map.set(normalizeMentionKey(label), {
         id: p.address,
         name: label,
         kind: "person",

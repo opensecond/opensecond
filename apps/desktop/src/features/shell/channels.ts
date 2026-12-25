@@ -9,6 +9,7 @@ import type {
   ScopeAgent,
   ScopeView,
 } from "@/api/types.ts";
+import { maskCodeSpans } from "@/features/chat/mentionTags.ts";
 import { MAIN_AGENT_ID } from "./sidebarRooms.ts";
 
 /**
@@ -256,15 +257,22 @@ export function scopeViewOf(room: RoomRow, state: Pick<OpenSecondState, "starred
   };
 }
 
-/** The `@` being typed at the caret: where it starts and what follows it so far. */
-export function activeMention(text: string, caret: number): { start: number; query: string } | null {
+/** The `@` being typed at the caret: where it starts and what follows it so far (supports multi-word names when candidates are given). */
+export function activeMention(text: string, caret: number, candidateNames?: readonly string[]): { start: number; query: string } | null {
   const upto = text.slice(0, caret);
   const at = upto.lastIndexOf("@");
   if (at < 0) return null;
   const before = at > 0 ? upto[at - 1]! : "";
-  if (before && !/\s|[([{"'“]/.test(before)) return null;
-  const query = upto.slice(at + 1);
+  if (before && !/\s|[([{"'“\u2068]/.test(before)) return null;
+  const query = upto
+    .slice(at + 1)
+    .replace(/[\u2068\u2069]/g, "")
+    .replace(/\u00A0/g, " ");
   if (query.length > 40 || /[\n@]/.test(query) || /\s{2}/.test(query) || /^\s/.test(query)) return null;
+  if (/\s/.test(query) && candidateNames) {
+    const lower = query.toLowerCase();
+    if (!candidateNames.some((n) => n.toLowerCase().startsWith(lower))) return null;
+  }
   return { start: at, query };
 }
 
@@ -353,8 +361,18 @@ export function replyingToLine(
   personName: string,
 ): string | null {
   if (!previousMineText) return null;
-  const lower = previousMineText.toLowerCase();
-  const mentioned = agentNames.some((n) => n && lower.includes(`@${n.toLowerCase()}`));
+  const normalized = maskCodeSpans(previousMineText)
+    .replace(/[\u2068\u2069]/g, "")
+    .replace(/\u00A0/g, " ");
+  const mentioned = agentNames.some((n) => {
+    const words = n
+      .trim()
+      .split(/[\s\u00A0-]+/)
+      .filter(Boolean)
+      .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (words.length === 0) return false;
+    return new RegExp(`(^|[^\\p{L}\\p{N}_.])@${words.join("[ \\u00A0-]+")}(?![\\p{L}\\p{N}_-])`, "iu").test(normalized);
+  });
   return mentioned ? `replying to @${personName}` : null;
 }
 

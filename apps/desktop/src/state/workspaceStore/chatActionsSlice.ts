@@ -1,5 +1,6 @@
 import { isLoopbackUrl } from "@opensecond/connect/reachability";
 import type { BusySendMode, ChatMsg, PinnedMessage, TalkRequest } from "@/api/types.ts";
+import { prepareMentionTextForSend, type MentionTagEntry } from "@/features/chat/mentionTags.ts";
 import {
   clearDesktopOpsOutbox,
   saveDesktopOpsOutbox,
@@ -7,6 +8,8 @@ import {
   type DesktopOpsReportPayload,
 } from "@/features/chat/opsOutbox.ts";
 import { hasQuoteComment, queuedPreviewOf, replyTargetsToChatQuotes, replyTargetsToQuoteInputs } from "@/features/chat/quoteTargets.ts";
+import { roomRoster, rosterName, spaceAgents } from "@/features/shell/channels.ts";
+import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { persistWorkspaceSnapshot } from "../offlineCache.ts";
 import { PREVIEW_LIVE_TURN } from "../previewFixtures.ts";
 import { mergeMessagesById, revokeAttachmentList, syncMessagePinFlags } from "./helpers.ts";
@@ -45,7 +48,19 @@ export function createChatActionsSlice(
   return {
     sendMessage: async (roomId, overrideMode) => {
       const s = get();
-      const text = (s.drafts[roomId] ?? "").trim();
+      const mainRoom = listSidebarRooms(s.state?.rooms ?? [], s.state?.agents).mainRoom?.id ?? 1;
+      const agents = spaceAgents(s.state, mainRoom);
+      const room = s.state?.rooms?.find((r) => r.id === roomId);
+      const roster = roomRoster(room);
+      const entries: MentionTagEntry[] = [
+        ...roster.map((r) => ({ id: r.agent, name: rosterName(r, agents) })),
+        ...agents.map((a) => ({ id: a.id, name: a.name })),
+        ...(room?.externalConnections ?? []).map((p) => ({
+          id: p.address,
+          name: p.name?.trim() || p.address.split("@")[0] || p.address,
+        })),
+      ];
+      const text = prepareMentionTextForSend(s.drafts[roomId] ?? "", entries);
       const roomAttachments = s.attachments[roomId] ?? [];
       const readyFiles = roomAttachments.filter((a) => a.uploaded).map((a) => a.uploaded!);
       const targets = s.replyTargets[roomId] ?? [];

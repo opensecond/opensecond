@@ -45,7 +45,11 @@ fn starts_with_agent_name(rest: &str, name: &str) -> bool {
         let Some(actual) = rest_chars.next() else {
             return false;
         };
-        if !actual.to_lowercase().eq(expected.to_lowercase()) {
+        if expected.is_whitespace() {
+            if !actual.is_whitespace() {
+                return false;
+            }
+        } else if !actual.to_lowercase().eq(expected.to_lowercase()) {
             return false;
         }
     }
@@ -100,7 +104,8 @@ pub fn mentions(text: &str, known: &[(AgentId, String)]) -> BTreeSet<AgentId> {
         };
         let char_len = c.len_utf8();
         if !in_fence && inline_ticks.is_none() {
-            let starts = c == '@' && previous.is_none_or(|p| !p.is_alphanumeric() && p != '.');
+            let starts =
+                c == '@' && previous.is_none_or(|p| !p.is_alphanumeric() && p != '.' && p != '_');
             if starts {
                 let rest = &text[i + char_len..];
                 let token: String = rest
@@ -108,14 +113,41 @@ pub fn mentions(text: &str, known: &[(AgentId, String)]) -> BTreeSet<AgentId> {
                     .take_while(|ch| ch.is_alphanumeric() || *ch == '-' || *ch == '_')
                     .collect();
                 let normalized = token.to_lowercase().replace('_', "-");
+                let token_len = token.chars().count();
+                let mut best_len = 0usize;
+                let mut best_ids: Vec<AgentId> = Vec::new();
                 for (id, name) in known {
-                    let slug = name.trim().to_lowercase().replace(' ', "-");
-                    let single_match = !normalized.is_empty()
-                        && (id.as_str() == normalized || (!slug.is_empty() && slug == normalized));
-                    if single_match || starts_with_agent_name(rest, name) {
-                        found.insert(id.clone());
+                    let slug = name
+                        .trim()
+                        .to_lowercase()
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join("-");
+                    let single_len = if !normalized.is_empty()
+                        && (id.as_str() == normalized || (!slug.is_empty() && slug == normalized))
+                    {
+                        token_len
+                    } else {
+                        0
+                    };
+                    let multi_len = if starts_with_agent_name(rest, name) {
+                        name.trim().chars().count()
+                    } else {
+                        0
+                    };
+                    let matched_len = single_len.max(multi_len);
+                    if matched_len == 0 {
+                        continue;
+                    }
+                    if matched_len > best_len {
+                        best_len = matched_len;
+                        best_ids.clear();
+                        best_ids.push(id.clone());
+                    } else if matched_len == best_len {
+                        best_ids.push(id.clone());
                     }
                 }
+                found.extend(best_ids);
             }
         }
         line_start = c == '\n';
@@ -740,10 +772,94 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["designer"]
         );
+        assert_eq!(
+            mentions("@Product Designer and @Architect review this", &known)
+                .into_iter()
+                .map(|a| a.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            ["architect", "designer"]
+        );
+        assert_eq!(
+            mentions("مرحبا @Product Designer شو رأيك؟", &known)
+                .into_iter()
+                .map(|a| a.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            ["designer"]
+        );
+        assert_eq!(
+            mentions("@Product Designer مرحبا", &known)
+                .into_iter()
+                .map(|a| a.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            ["designer"]
+        );
+        assert_eq!(
+            mentions("\u{2068}@Product\u{00A0}Designer\u{2069} مرحبا", &known)
+                .into_iter()
+                .map(|a| a.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            ["designer"]
+        );
+        assert_eq!(
+            mentions("@Product-Designer", &known)
+                .into_iter()
+                .map(|a| a.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            ["designer"]
+        );
         assert!(mentions("@Product Designers", &known).is_empty());
         assert!(mentions("dana@architect.example.com", &known).is_empty());
         assert!(mentions("`@Architect` and ``@Product Designer``", &known).is_empty());
         assert!(mentions("```\n@Architect check\n```", &known).is_empty());
+    }
+
+    #[test]
+    fn mentions_prefer_longest_match_and_respect_punctuation_and_underscore_boundaries() {
+        let disambig = vec![
+            (AgentId::parse("product").unwrap(), "Product".to_owned()),
+            (
+                AgentId::parse("designer").unwrap(),
+                "Product Designer".to_owned(),
+            ),
+            (AgentId::parse("dr").unwrap(), "Dr".to_owned()),
+            (AgentId::parse("dr-ada").unwrap(), "Dr. Ada".to_owned()),
+            (AgentId::parse("theo").unwrap(), "Theo".to_owned()),
+        ];
+        assert_eq!(
+            mentions("@Product-Designer check", &disambig)
+                .into_iter()
+                .map(|a| a.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            ["designer"]
+        );
+        assert_eq!(
+            mentions("@Product Designer check", &disambig)
+                .into_iter()
+                .map(|a| a.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            ["designer"]
+        );
+        assert_eq!(
+            mentions("@Product check", &disambig)
+                .into_iter()
+                .map(|a| a.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            ["product"]
+        );
+        assert_eq!(
+            mentions("@Dr. Ada, please check", &disambig)
+                .into_iter()
+                .map(|a| a.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            ["dr-ada"]
+        );
+        assert!(
+            mentions(
+                "`@Theo` and mail@theo.example.com and foo_@Product",
+                &disambig
+            )
+            .is_empty()
+        );
     }
 
     #[test]

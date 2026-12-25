@@ -97,6 +97,8 @@ describe("@mention in the composer", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(store.getState().drafts[2]).toBe("hey @Researcher ");
     expect(screen.queryByTestId("mention-typeahead")).not.toBeInTheDocument();
-    expect(screen.getByTestId("composer-mention-chip")).toHaveTextContent("@Researcher");
+    expect(screen.queryByTestId("composer-mention-chips")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("composer-mention-chip")).not.toBeInTheDocument();
+    expect(screen.getByTestId("composer-inline-mention")).toHaveTextContent("@Researcher");
   });
 });

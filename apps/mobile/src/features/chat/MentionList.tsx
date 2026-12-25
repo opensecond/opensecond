@@ -38,7 +38,7 @@ export function MentionList({
   const renderRow = (c: MentionCandidate, index: number) => {
     const role: MentionChipRole = c.kind === "person" ? "human" : castRoleFor({ id: c.id, name: c.name });
     const tone = resolvedScheme === "dark" ? MENTION_CHIP_PALETTE[role].dark : MENTION_CHIP_PALETTE[role].light;
-    const subtitle = [c.role, c.isGuest && c.homeSpaceName ? c.homeSpaceName : null].filter(Boolean).join(" · ") || `@${c.handle}`;
+    const subtitle = [c.role, c.isGuest && c.homeSpaceName ? c.homeSpaceName : null].filter(Boolean).join(" · ");
     return (
       <Pressable
         key={`${c.kind}:${c.id}`}
@@ -65,9 +65,11 @@ export function MentionList({
               </View>
             ) : null}
           </View>
-          <Text variant="caption" tone="tertiary" numberOfLines={1}>
-            {subtitle}
-          </Text>
+          {subtitle ? (
+            <Text variant="caption" tone="tertiary" numberOfLines={1}>
+              {subtitle}
+            </Text>
+          ) : null}
         </View>
         {c.here ? (
           <View style={styles.metaRow}>
