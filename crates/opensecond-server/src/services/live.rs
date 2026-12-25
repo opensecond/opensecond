@@ -246,7 +246,7 @@ impl Default for LiveHub {
 
 impl LiveHub {
     /// Registers a multiplexed Home SSE `stream_id` with an optional initial focused room.
-    /// Returns `None` if `stream_id` is invalid or the registry hit [`MAX_FOCUS_STREAMS`].
+    /// Returns `None` if `stream_id` is invalid or the registry hit `MAX_FOCUS_STREAMS`.
     #[must_use]
     pub fn register_focus_stream(
         &self,
