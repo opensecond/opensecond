@@ -29,13 +29,14 @@ export function TasksScreen({ navigation }: RootScreenProps<"TaskList">) {
   const pull = usePullRefresh(state.refetch);
   const diagnosis = useConnection(connectionDiagnosis);
   const noInternet = diagnosis === "offline_no_internet";
+  const slowConnecting = diagnosis === "slow_connecting";
   const serverAsleep = diagnosis === "server_unreachable";
   const hasServer = useSession((s) => s.serverUrl !== null);
   const mobileFirstLite = useLite((s) => s.mobileFirstMode);
   const homeName = usePrefs((s) => s.homeDeviceName) ?? "Home";
   const queueItems = useSyncQueue((s) => s.items);
   const queuedTasks = useMemo(() => queueItems.filter((item) => item.kind === "task"), [queueItems]);
-  const queueMode = !hasServer || noInternet || serverAsleep;
+  const queueMode = !hasServer || noInternet || slowConnecting || serverAsleep;
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const search = useDebounced(query.trim(), 300);
@@ -62,6 +63,25 @@ export function TasksScreen({ navigation }: RootScreenProps<"TaskList">) {
   }, [navigation, colors.text, spacing.lg]);
 
   if (!state.data) {
+    if (slowConnecting) {
+      return (
+        <Screen scroll {...pull}>
+          <ConnectionPill onRetry={hasServer ? () => inBackground(state.refetch(), "TasksScreen: refetch") : undefined} />
+          <QuickAdd state={undefined} queueMode homeName={homeName} />
+          {queuedTasks.length > 0 ? <QueuedTasksSection items={queuedTasks} hasServer={hasServer} homeName={homeName} /> : null}
+          {queuedTasks.length === 0 ? (
+            <EmptyState
+              icon="refresh-outline"
+              title="Slow connection"
+              message={`Still reaching ${homeName}… Tasks you add stay saved here and sync as soon as the connection clears.`}
+              action={
+                <Button label="Try again" icon="refresh-outline" onPress={() => inBackground(state.refetch(), "TasksScreen: refetch")} />
+              }
+            />
+          ) : null}
+        </Screen>
+      );
+    }
     if (noInternet || mobileFirstLite || !hasServer || serverAsleep) {
       return (
         <Screen scroll {...pull}>

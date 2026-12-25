@@ -1,14 +1,22 @@
-import { isLoopbackUrl } from "@opensecond/connect/reachability";
+import { classifyServerFailure, isLoopbackUrl, type ServerFailureKind } from "@opensecond/connect/reachability";
 import { ApiError, OpenSecondApiClient } from "./client.ts";
 import type { AuthHandler } from "./sessionKeeper.ts";
 
 export type FailoverRole = "primary" | "fallback";
-export type FailoverHealth = "healthy" | "degraded" | "offline" | "no_internet";
+export type FailoverHealth = "healthy" | "degraded" | "slow_connecting" | "offline" | "no_internet";
 
 export const NO_INTERNET_ERROR = "No internet connection";
+export const SLOW_CONNECTION_ERROR = "Slow connection · Reconnecting…";
 
 export function isTransportFailure(err: unknown): boolean {
-  return !(err instanceof ApiError) || err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504;
+  return (
+    !(err instanceof ApiError) ||
+    err.status === 0 ||
+    err.status === 502 ||
+    err.status === 503 ||
+    err.status === 504 ||
+    classifyServerFailure(err) === "timeout"
+  );
 }
 
 export interface FailoverEndpoint {
@@ -25,6 +33,7 @@ export interface FailoverSnapshot {
   primaryUrl: string;
   fallbackUrl: string | null;
   consecutiveFailures: number;
+  failureKind: ServerFailureKind | null;
   lastError: string | null;
   checkedAt: number | null;
 }
@@ -62,6 +71,7 @@ export class FailoverController {
   private role: FailoverRole;
   private health: FailoverHealth = "healthy";
   private consecutiveFailures = 0;
+  private failureKind: ServerFailureKind | null = null;
   private lastError: string | null = null;
   private checkedAt: number | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -107,6 +117,7 @@ export class FailoverController {
       primaryUrl: this.primaryClient.getBaseUrl(),
       fallbackUrl: this.fallbackClient?.getBaseUrl() ?? null,
       consecutiveFailures: this.consecutiveFailures,
+      failureKind: this.failureKind,
       lastError: this.lastError,
       checkedAt: this.checkedAt,
     };
@@ -127,14 +138,20 @@ export class FailoverController {
     }
   }
 
+  private setNoInternet(): FailoverSnapshot {
+    this.consecutiveFailures = 0;
+    this.health = "no_internet";
+    this.failureKind = null;
+    this.lastError = NO_INTERNET_ERROR;
+    this.emit();
+    return this.getSnapshot();
+  }
+
   /** Updates OS online/offline status for non-loopback servers; re-probes immediately on reconnect. */
   setOsOnline(online: boolean): void {
     if (this.stopped || this.primaryIsLoopback) return;
     if (!online) {
-      this.consecutiveFailures = 0;
-      this.health = "no_internet";
-      this.lastError = NO_INTERNET_ERROR;
-      this.emit();
+      this.setNoInternet();
       return;
     }
     if (this.health === "no_internet") {
@@ -148,41 +165,40 @@ export class FailoverController {
     const target = this.getActiveClient();
     this.checkedAt = Date.now();
     if (!this.primaryIsLoopback && !this.isOsOnline()) {
-      this.consecutiveFailures = 0;
-      this.health = "no_internet";
-      this.lastError = NO_INTERNET_ERROR;
-      this.emit();
-      return this.getSnapshot();
+      return this.setNoInternet();
     }
     try {
       await target.health();
       this.consecutiveFailures = 0;
       this.health = "healthy";
+      this.failureKind = null;
       this.lastError = null;
       this.emit();
       return this.getSnapshot();
     } catch (err) {
+      const kind = classifyServerFailure(err);
       if (!this.primaryIsLoopback && isTransportFailure(err)) {
         if (!this.isOsOnline()) {
-          this.consecutiveFailures = 0;
-          this.health = "no_internet";
-          this.lastError = NO_INTERNET_ERROR;
-          this.emit();
-          return this.getSnapshot();
+          return this.setNoInternet();
         }
-        if (this.probeInternet) {
-          const hasInternet = await this.probeInternet().catch(() => false);
-          if (!hasInternet) {
-            this.consecutiveFailures = 0;
-            this.health = "no_internet";
-            this.lastError = NO_INTERNET_ERROR;
-            this.emit();
-            return this.getSnapshot();
-          }
+        if (this.probeInternet && !(await this.probeInternet().catch(() => false))) {
+          return this.setNoInternet();
         }
       }
       this.consecutiveFailures += 1;
+      this.failureKind = kind;
+      if (kind === "timeout") {
+        this.health = "slow_connecting";
+        this.lastError = SLOW_CONNECTION_ERROR;
+        this.emit();
+        return this.getSnapshot();
+      }
       this.lastError = err instanceof Error ? err.message : "Health probe failed";
+      if (!this.primaryIsLoopback && kind === "transport" && !this.fallbackClient) {
+        this.health = this.consecutiveFailures >= this.failureThreshold ? "slow_connecting" : "degraded";
+        this.emit();
+        return this.getSnapshot();
+      }
       this.health = this.consecutiveFailures >= this.failureThreshold ? "offline" : "degraded";
       if (this.role === "primary" && this.fallbackClient && this.consecutiveFailures >= this.failureThreshold) {
         try {
@@ -190,6 +206,7 @@ export class FailoverController {
           this.role = "fallback";
           this.health = "healthy";
           this.consecutiveFailures = 0;
+          this.failureKind = null;
           this.lastError = null;
         } catch (fallbackErr) {
           this.lastError = fallbackErr instanceof Error ? fallbackErr.message : this.lastError;
@@ -201,6 +218,7 @@ export class FailoverController {
           this.role = "primary";
           this.health = "healthy";
           this.consecutiveFailures = 0;
+          this.failureKind = null;
           this.lastError = null;
         } catch {
           // Keep current state
@@ -220,10 +238,12 @@ export class FailoverController {
       this.role = "primary";
       this.health = "healthy";
       this.consecutiveFailures = 0;
+      this.failureKind = null;
       this.lastError = null;
       this.emit();
       return { switched, snapshot: this.getSnapshot() };
     } catch (err) {
+      this.failureKind = classifyServerFailure(err);
       this.lastError = err instanceof Error ? err.message : "Primary server unreachable";
       this.emit();
       return { switched: false, snapshot: this.getSnapshot() };

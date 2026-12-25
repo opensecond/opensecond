@@ -1,6 +1,6 @@
 import type { AuthSession } from "./auth";
-import { ApiError, reasonOf } from "./errors";
-import { buildUrl, readJson, timeoutSignal, type Fetch, type Query, type UploadFile } from "./fetch";
+import { ApiError, failureKindOf, reasonOf } from "./errors";
+import { buildUrl, isTimeoutAbort, readJson, timeoutSignal, type Fetch, type Query, type UploadFile } from "./fetch";
 
 export interface RequestOptions {
   /** GET without a body, POST with one, unless given. */
@@ -14,7 +14,7 @@ export interface RequestOptions {
   file?: string;
   contentType?: string;
   headers?: Record<string, string>;
-  /** 15 s by default; 0 for none (a stream). */
+  /** 25 s by default so slow cellular links can complete; 0 for none (a stream). */
   timeoutMs?: number;
   signal?: AbortSignal;
   /** A file going up (`file`): how much of it has, 0 to 1. */
@@ -76,7 +76,7 @@ export class OpenSecondHttp {
       headers["Content-Type"] = options.contentType ?? "application/octet-stream";
     }
     const method = options.method ?? (body === undefined && options.file === undefined ? "GET" : "POST");
-    const timeout = options.timeoutMs ?? 15_000;
+    const timeout = options.timeoutMs ?? 25_000;
     const limit = timeout > 0 ? timeoutSignal(timeout, options.signal) : undefined;
     const signal = limit?.signal ?? options.signal;
     let response: Response;
@@ -87,7 +87,14 @@ export class OpenSecondHttp {
           : await fetch(url, { method, headers, body, signal });
     } catch (cause) {
       if (options.signal?.aborted) throw cause;
-      throw new ApiError(0, "Can't reach OpenSecond");
+      const kind = isTimeoutAbort(signal) ? "timeout" : failureKindOf(cause);
+      if (kind === "home_offline") {
+        throw new ApiError(503, "Home computer is offline", { code: "home_offline" }, { failureKind: "home_offline", cause });
+      }
+      if (kind === "timeout") {
+        throw new ApiError(0, "Connection timed out", undefined, { failureKind: "timeout", cause });
+      }
+      throw new ApiError(0, "Can't reach OpenSecond", undefined, { failureKind: "transport", cause });
     } finally {
       limit?.done(); // the timeout covers reaching the server and its headers
     }

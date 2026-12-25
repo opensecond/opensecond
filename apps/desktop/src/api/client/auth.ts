@@ -13,7 +13,7 @@ import type { ApiTransport } from "./transport.ts";
 export function createAuthEndpoints(t: ApiTransport) {
   return {
     health(signal?: AbortSignal): Promise<HealthResponse> {
-      return t.get<HealthResponse>("/health", undefined, { signal, timeoutMs: 5_000 });
+      return t.get<HealthResponse>("/health", undefined, { signal, timeoutMs: 12_000 });
     },
 
     linkStatement(req: LinkStatementRequest): Promise<SignedLink> {

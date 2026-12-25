@@ -101,7 +101,7 @@ export {
   type Feature,
   type ServerHandshake,
 } from "./compat";
-export { ApiError, StorageError, errorCodeOf } from "./errors";
+export { ApiError, StorageError, errorCodeOf, failureKindOf, type ApiErrorOptions } from "./errors";
 export { SCOPES_UNSUPPORTED } from "./endpoints/scopes";
 export { IMPORT_UNSUPPORTED, isMissingRoute } from "./endpoints/spaces";
 export { isUnsupportedThreadRoute } from "./endpoints/threads";

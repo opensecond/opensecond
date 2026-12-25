@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   codeHashOfTyped,
+  createRelayStore,
   encodeBase64Url,
   generateEd25519Key,
   generateStaticKey,
@@ -648,6 +649,59 @@ describe("SealedHomes: Desktop's sealed relay client", () => {
     expect(await res.json()).toMatchObject({ relayHost: "eu-central.relay.example" });
     expect(dialed).toContain(euUrl);
     homes.close();
+  });
+
+  it("maps relay 4503 offline to HTTP 503 home_offline and timeout errors to HTTP 504 timeout", async () => {
+    const vault = tempVault();
+    const storage = vaultStorage(vault);
+    const machineKey = generateEd25519Key();
+    const machineId = machineIdOf(machineKey.publicKey);
+    const relayUrl = `wss://relay.example/v1/sealed/${machineId}`;
+    const store = createRelayStore(storage, `connect.home.${machineId}.v1`);
+    await store.saveRelayPin(machineId, machineKey.publicKey, relayUrl, []);
+
+    const makeClosingWs = (code: number, reason: string) => () => {
+      let readyState = 0;
+      const ws: WebSocketLike = {
+        binaryType: "arraybuffer",
+        get readyState() {
+          return readyState;
+        },
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send: () => {},
+        close: () => {
+          readyState = 3;
+        },
+      };
+      queueMicrotask(() => {
+        readyState = 3;
+        ws.onclose?.({ code, reason });
+      });
+      return ws;
+    };
+
+    const offlineHomes = new SealedHomes({
+      storage,
+      fetchImpl: () => Promise.reject(new Error("unused")),
+      webSocketFactory: makeClosingWs(4503, "reason=offline"),
+    });
+    opened.push(offlineHomes);
+    const offlineRes = await handleHomeRequest(offlineHomes, appRequest(machineId, "/api/state"));
+    expect(offlineRes.status).toBe(503);
+    expect(await offlineRes.json()).toMatchObject({ ok: false, code: "home_offline" });
+
+    const timeoutHomes = new SealedHomes({
+      storage,
+      fetchImpl: () => Promise.reject(new Error("unused")),
+      webSocketFactory: makeClosingWs(4410, "reason=timeout"),
+    });
+    opened.push(timeoutHomes);
+    const timeoutRes = await handleHomeRequest(timeoutHomes, appRequest(machineId, "/api/state"));
+    expect(timeoutRes.status).toBe(504);
+    expect(await timeoutRes.json()).toMatchObject({ ok: false, code: "timeout" });
   });
 });
 

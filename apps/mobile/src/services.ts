@@ -16,6 +16,7 @@ import {
   createReach,
   createServerAddress,
   createServerHttp,
+  failureKindOf,
   slotPrefix,
   type Fetch,
   type OpenSecondState,
@@ -49,7 +50,7 @@ import { createRelayStore } from "@/connect/relayStore";
 import { createServerImageLoader } from "@/features/files/serverImageLoader";
 import { createActionsStore } from "@/state/actions";
 import { createChatStore } from "@/state/chat";
-import { connectionDiagnosis, createConnectionStore, isNoInternet } from "@/state/connection";
+import { connectionDiagnosis, createConnectionStore, isNoInternet, isSlowConnecting } from "@/state/connection";
 import { createSqliteDraftStore } from "@/state/drafts";
 import { createFallbackStore } from "@/state/fallback";
 import { createLiteStore } from "@/state/lite";
@@ -220,9 +221,17 @@ export const syncEngine = createSyncEngine({
   imageLoader: serverImageLoader,
   legacySnapshot: legacySnapshotStorage,
   isDeviceOffline: () => isNoInternet(connectionStore.getState()),
+  isSlowConnection: () => isSlowConnecting(connectionStore.getState()),
   canNetwork: () => sessionStore.getState().status === "signedIn" && !isNoInternet(connectionStore.getState()),
   onNetworkFailure: (err) => {
-    connectionStore.getState().noteFailure(err instanceof ApiError && !err.unreachable ? err.message : "Can't reach OpenSecond");
+    const kind = failureKindOf(err);
+    connectionStore
+      .getState()
+      .noteFailure(
+        err instanceof ApiError && !err.unreachable ? err.message : kind === "timeout" ? "Connection timed out" : "Can't reach OpenSecond",
+        undefined,
+        { failureKind: kind },
+      );
   },
   isForeground: () => AppState.currentState === "active",
   isRoomLiveFollowing: (roomId) => liveStore.getState().following[roomId] === true,
@@ -237,6 +246,40 @@ const configuredLiteUrl = resolveLiteUrl({
   extraUrl: extraLiteUrl,
 });
 
+const DIRECTORY_CHECK_COOLDOWN_MS = 15_000;
+let lastDirectoryCheckAt = 0;
+let directoryCheckInFlight: Promise<void> | null = null;
+
+function checkDirectoryHomeStatus(): Promise<void> {
+  if (directoryCheckInFlight) return directoryCheckInFlight;
+  const machineId = sessionStore.getState().machineId;
+  if (!machineId) return Promise.resolve();
+  const nowMs = Date.now();
+  if (lastDirectoryCheckAt > 0 && nowMs - lastDirectoryCheckAt < DIRECTORY_CHECK_COOLDOWN_MS) {
+    return Promise.resolve();
+  }
+  const dir = accountDirectory(getDirectoryBearerToken);
+  if (!dir) return Promise.resolve();
+  lastDirectoryCheckAt = nowMs;
+  const task = dir
+    .machines()
+    .then((machines) => {
+      if (sessionStore.getState().machineId !== machineId) return;
+      if (connectionStore.getState().failingSince === null) return;
+      const found = machines.find((m) => m.id === machineId);
+      if (!found) return;
+      connectionStore.getState().setHomeOfflineConfirmed(!found.connected);
+    })
+    .catch(() => {
+      // Never confirm Home offline on directory error or timeout.
+    })
+    .finally(() => {
+      directoryCheckInFlight = null;
+    });
+  directoryCheckInFlight = task;
+  return task;
+}
+
 const internetProbeController = createInternetProbeController({
   getTargets: () =>
     buildReachabilityProbeTargets({
@@ -249,7 +292,12 @@ const internetProbeController = createInternetProbeController({
     }),
   fetchImpl: (url, init) => nativeFetch(url, init ?? {}),
   onStart: () => connectionStore.getState().setProbingInternet(true),
-  onResult: (reachable) => connectionStore.getState().setInternetProbe(reachable ? "online" : "offline"),
+  onResult: (reachable) => {
+    connectionStore.getState().setInternetProbe(reachable ? "online" : "offline");
+    if (reachable && connectionStore.getState().failingSince !== null && !connectionStore.getState().homeOfflineConfirmed) {
+      inBackground(checkDirectoryHomeStatus(), "services: directory home status");
+    }
+  },
 });
 
 /** Probes relay/cloud endpoints to confirm whether the device has internet access. */
@@ -264,12 +312,14 @@ export const networkMonitor = createNetworkMonitor({
     mobileTransport.setNetworkKind(kind);
   },
   onConnectivityChanged: (online) => {
+    lastDirectoryCheckAt = 0;
     internetProbeController.reset();
     connectionStore.getState().setOsOnline(online);
   },
   onNetworkChanged: (next, prev) => {
     const nextOnline = isNetworkSnapshotOnline(next);
     const prevOnline = prev ? isNetworkSnapshotOnline(prev) : true;
+    lastDirectoryCheckAt = 0;
     internetProbeController.reset();
     connectionStore.getState().setOsOnline(nextOnline);
     if (nextOnline) {
@@ -389,7 +439,7 @@ function serverChanged(): void {
 export const fallbackStore = createFallbackStore({
   session: sessionStore,
   health: createHealthCheck(nativeFetch),
-  canCheck: () => !isNoInternet(connectionStore.getState()),
+  canCheck: () => !isNoInternet(connectionStore.getState()) && !isSlowConnecting(connectionStore.getState()),
   onSwitch: () => {
     serverChanged();
     liveActivities.reset();

@@ -54,4 +54,11 @@ describe("opensecondStatus", () => {
       tone: "warning",
     });
   });
+
+  it("shows Slow connection instead of Ember Lite on slow cellular links", () => {
+    expect(opensecondStatus(undefined, false, true, null, Date.now(), { active: true, slowConnecting: true })).toEqual({
+      text: "Slow connection…",
+      tone: "warning",
+    });
+  });
 });

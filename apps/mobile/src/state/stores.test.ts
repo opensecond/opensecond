@@ -1,26 +1,58 @@
 import { describe, expect, it } from "vitest";
 import type { StateStorage } from "zustand/middleware";
-import { connectionDiagnosis, createConnectionStore, NO_INTERNET_MESSAGE, offlineReason, quietMs } from "@/state/connection";
+import {
+  connectionDiagnosis,
+  createConnectionStore,
+  isServerAsleep,
+  isSlowConnecting,
+  NO_INTERNET_MESSAGE,
+  offlineReason,
+  quietMs,
+} from "@/state/connection";
 import { clearPolledRoomLive, createLiveStore, isRoomWorking, liveLine, reconcilePolledState } from "@/state/live";
 import { createPrefsStore } from "@/state/prefs";
 
 describe("connection", () => {
-  it("says OpenSecond can't be reached only with positive internet proof after failing for a while, and clears at once", () => {
+  it("requires positive offline confirmation, sustained quietMs, and consecutive failures before saying Home is asleep", () => {
     const store = createConnectionStore();
     store.getState().setInternetProbe("online", 900);
-    store.getState().noteFailure("Can't reach OpenSecond", 1_000);
-    store.getState().noteFailure("Can't reach OpenSecond", 1_000 + quietMs - 1);
+    // Single transient timeout or unconfirmed stall stays online before quietMs + hysteresis.
+    store.getState().noteFailure("Connection timed out", 1_000, { failureKind: "timeout" });
+    expect(connectionDiagnosis(store.getState())).toBe("online");
+    // Slow Home response succeeding within 4-8s clears cleanly without flapping.
+    store.getState().noteSuccess();
+    expect(store.getState().consecutiveFailures).toBe(0);
+    expect(connectionDiagnosis(store.getState())).toBe("online");
+
+    // Repeated timeouts with online cloud probe enter slow_connecting (never server_unreachable).
+    store.getState().setInternetProbe("online", 2_000);
+    store.getState().noteFailure("Connection timed out", 2_000, { failureKind: "timeout" });
+    store.getState().noteFailure("Connection timed out", 2_000 + quietMs - 1, { failureKind: "timeout" });
     expect(connectionDiagnosis(store.getState())).toBe("online");
     expect(offlineReason(store.getState())).toBeNull();
-    store.getState().noteFailure("Can't reach OpenSecond", 1_000 + quietMs);
+    store.getState().noteFailure("Connection timed out", 2_000 + quietMs, { failureKind: "timeout" });
+    expect(connectionDiagnosis(store.getState())).toBe("slow_connecting");
+    expect(isSlowConnecting(store.getState())).toBe(true);
+    expect(isServerAsleep(store.getState())).toBe(false);
+    expect(offlineReason(store.getState())).toBeNull();
+
+    // Positive offline confirmation transitions to server_unreachable.
+    store.getState().noteFailure("Home computer is offline", 2_000 + quietMs + 1_000, { failureKind: "home_offline" });
     expect(connectionDiagnosis(store.getState())).toBe("server_unreachable");
-    expect(offlineReason(store.getState())).toBe("Can't reach OpenSecond");
+    expect(isServerAsleep(store.getState())).toBe(true);
+    expect(offlineReason(store.getState())).toBe("Home computer is offline");
+
+    // Directory reporting the PC connected clears offline confirmation back to slow_connecting.
+    store.getState().setHomeOfflineConfirmed(false);
+    expect(connectionDiagnosis(store.getState())).toBe("slow_connecting");
+    expect(isServerAsleep(store.getState())).toBe(false);
+
     store.getState().noteSuccess();
     expect(connectionDiagnosis(store.getState())).toBe("online");
     expect(offlineReason(store.getState())).toBeNull();
   });
 
-  it("distinguishes OS offline, dead cellular link, server asleep, and reconnect recovery", () => {
+  it("distinguishes OS offline, dead cellular link, slow connecting, confirmed home offline, and reconnect recovery", () => {
     const store = createConnectionStore();
 
     // 1. Device offline (OS says disconnected) -> offline_no_internet (never server_unreachable).
@@ -35,17 +67,22 @@ describe("connection", () => {
     expect(connectionDiagnosis(store.getState())).toBe("online");
     expect(offlineReason(store.getState())).toBeNull();
 
-    // 2. OS says connected (dead 5G / tunnel), both Home and relay/cloud probe fail -> offline_no_internet.
+    // 2. OS says connected (dead cellular / tunnel), both Home and relay/cloud probe fail -> offline_no_internet.
     store.getState().noteFailure("Can't reach OpenSecond", 10_000);
     store.getState().setInternetProbe("offline", 10_500);
     expect(connectionDiagnosis(store.getState())).toBe("offline_no_internet");
     expect(offlineReason(store.getState())).toBe(NO_INTERNET_MESSAGE);
 
-    // 3. OS connected, probe reaches relay/cloud while Home stays unreachable -> server_unreachable.
-    store.getState().noteFailure("Can't reach OpenSecond", 10_000 + quietMs);
+    // 3a. OS connected, probe reaches relay/cloud quickly while Home times out -> slow_connecting.
+    store.getState().noteFailure("Connection timed out", 10_000 + quietMs, { failureKind: "timeout" });
     store.getState().setInternetProbe("online", 10_500 + quietMs);
+    expect(connectionDiagnosis(store.getState())).toBe("slow_connecting");
+    expect(offlineReason(store.getState())).toBeNull();
+
+    // 3b. OS connected, probe reaches relay/cloud AND relay/directory confirms Home offline -> server_unreachable.
+    store.getState().setHomeOfflineConfirmed(true);
     expect(connectionDiagnosis(store.getState())).toBe("server_unreachable");
-    expect(offlineReason(store.getState())).toBe("Can't reach OpenSecond");
+    expect(offlineReason(store.getState())).toBe("Connection timed out");
 
     // Stale probe success while OS is offline is ignored.
     store.getState().setOsOnline(false);

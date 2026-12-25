@@ -1,4 +1,5 @@
 import {
+  classifyServerFailure,
   createDeviceKeyStore,
   createRelayStore,
   defaultRandomBytes,
@@ -148,12 +149,12 @@ export function homeResponse(
   return new Response(NULL_BODY_STATUSES.has(status) ? null : body, { status, statusText, headers: out });
 }
 
-function jsonError(status: number, message: string): Response {
+function jsonError(status: number, message: string, code?: string): Response {
   return homeResponse(
     status,
     "",
     [["content-type", "application/json"]],
-    new Blob([JSON.stringify({ ok: false, error: message })]).stream(),
+    new Blob([JSON.stringify({ ok: false, error: message, ...(code ? { code } : {}) })]).stream(),
   );
 }
 
@@ -374,7 +375,12 @@ export class SealedHomes {
       const moved = await this.maybeRefreshRelayUrl(machineId, manager);
       if (moved) route = await manager.resolveRoute();
     }
-    if (!route) return jsonError(502, "Can't reach this Home right now.");
+    if (!route) {
+      const kind = classifyServerFailure(manager.getLastResolveError());
+      if (kind === "home_offline") return jsonError(503, "Home computer is offline.", "home_offline");
+      if (kind === "timeout") return jsonError(504, "Connection timed out.", "timeout");
+      return jsonError(502, "Can't reach this Home right now.", "transport_error");
+    }
     const res = await this.send(machineId, manager, route, request);
     this.maybeLearn(machineId, manager, request);
     return res;
@@ -517,6 +523,11 @@ export async function handleHomeRequest(homes: SealedHomes, request: Request): P
       ...(request.signal ? { signal: request.signal } : {}),
     });
   } catch (err) {
-    return jsonError(502, err instanceof Error ? err.message : "Can't reach this Home right now.");
+    const kind = classifyServerFailure(err);
+    if (kind === "home_offline") return jsonError(503, "Home computer is offline.", "home_offline");
+    if (kind === "timeout") {
+      return jsonError(504, err instanceof Error ? err.message : "Connection timed out.", "timeout");
+    }
+    return jsonError(502, err instanceof Error ? err.message : "Can't reach this Home right now.", "transport_error");
   }
 }

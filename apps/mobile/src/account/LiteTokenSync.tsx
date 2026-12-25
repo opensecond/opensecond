@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { liteTokenForwarder } from "@/services";
-import { offlineReason } from "@/state/connection";
+import { connectionDiagnosis } from "@/state/connection";
 import { useConnection, useSession } from "@/state/hooks";
 import { useAccountAuth } from "./accountStatus";
 
@@ -11,7 +11,7 @@ import { useAccountAuth } from "./accountStatus";
 export function LiteTokenSync() {
   const { isLoaded, isSignedIn, getToken } = useAccountAuth();
   const paired = useSession((s) => s.status === "signedIn");
-  const online = useConnection((s) => offlineReason(s) === null);
+  const online = useConnection((s) => connectionDiagnosis(s) === "online");
   const connected = paired && online;
   const signedIn = isLoaded && isSignedIn;
   useEffect(() => {

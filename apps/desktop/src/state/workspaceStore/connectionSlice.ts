@@ -1,6 +1,11 @@
-import { buildReachabilityProbeTargets, createInternetProbeController, isLoopbackUrl } from "@opensecond/connect/reachability";
+import {
+  buildReachabilityProbeTargets,
+  classifyServerFailure,
+  createInternetProbeController,
+  isLoopbackUrl,
+} from "@opensecond/connect/reachability";
 import { ApiError } from "@/api/client.ts";
-import { FailoverController, isTransportFailure, NO_INTERNET_ERROR } from "@/api/failover.ts";
+import { FailoverController, isTransportFailure, NO_INTERNET_ERROR, SLOW_CONNECTION_ERROR } from "@/api/failover.ts";
 import { SessionKeeper } from "@/api/sessionKeeper.ts";
 import { clearHeicPreviewCache } from "@/features/fileViewer/heicClient.ts";
 import { clearDesktopOpsOutbox, loadDesktopOpsOutbox } from "@/features/chat/opsOutbox.ts";
@@ -156,11 +161,13 @@ export function createConnectionSlice(
             connectionMode:
               snapshot.health === "no_internet"
                 ? "no_internet"
-                : snapshot.health === "offline"
-                  ? "offline"
-                  : snapshot.role === "fallback"
-                    ? "fallback"
-                    : "live",
+                : snapshot.health === "slow_connecting"
+                  ? "reconnecting"
+                  : snapshot.health === "offline"
+                    ? "offline"
+                    : snapshot.role === "fallback"
+                      ? "fallback"
+                      : "live",
           });
           if (snapshot.health === "healthy" || snapshot.health === "degraded") {
             get()
@@ -290,6 +297,11 @@ export function createConnectionSlice(
               set({
                 connectionMode: "no_internet",
                 lastError: NO_INTERNET_ERROR,
+              });
+            } else if (classifyServerFailure(stateResult.reason) === "timeout") {
+              set({
+                connectionMode: "reconnecting",
+                lastError: SLOW_CONNECTION_ERROR,
               });
             } else {
               set({

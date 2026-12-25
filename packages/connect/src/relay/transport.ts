@@ -20,14 +20,22 @@ import { DeviceSession, DeviceSessionError, EARLY_DATA_MAX } from "../sealed/dev
 import { CloseCode, type RelayTicket, verifyRelayTicket } from "../sealed/record";
 import { isSafe0RttRequest } from "../sealed/replay";
 import { YamuxSession, YamuxStream } from "../yamux";
-import { classifyCloseForReconnect, encodeTicketControl, parseDeviceControl, RELAY_MAX_WRITE } from "./protocol";
+import { classifyCloseForReconnect, DeviceWsCloseCode, encodeTicketControl, parseDeviceControl, RELAY_MAX_WRITE } from "./protocol";
 import { isWebTransportAvailable, toWebTransportUrl, type WebTransportFactory, WebTransportRelaySession } from "./webtransport";
 
 export const DEFAULT_KEEPALIVE_MS = 25_000;
-export const DEFAULT_PONG_TIMEOUT_MS = 5_000;
-export const DEFAULT_LIVENESS_PROBE_TIMEOUT_MS = 1_500;
+export const DEFAULT_PONG_TIMEOUT_MS = 12_000;
+export const DEFAULT_LIVENESS_PROBE_TIMEOUT_MS = 6_000;
 export const DEFAULT_REKEY_TICK_MS = 60_000;
 export const DEFAULT_SESSION_LIFETIME_MS = 23 * 3_600_000;
+
+function abortErrorFromSignal(signal?: AbortSignal): Error {
+  const reason: unknown = signal?.reason;
+  if (reason instanceof Error) return reason;
+  const err = new Error(typeof reason === "string" && reason ? reason : "Request aborted");
+  err.name = "AbortError";
+  return err;
+}
 
 export interface WebSocketCloseEventLike {
   code: number;
@@ -443,11 +451,13 @@ export class SealedSessionClient {
       }
       if (firstVersion === SEALED_VERSION_IK && (floor === null || SEALED_VERSION_XX >= floor)) {
         // Only fall back on handshake/relay reset before accept (e.g. rotated server static key),
-        // never on a peer that already refused or after a version mismatch.
+        // never when the relay reports the machine offline or after a version mismatch.
+        const isRelayOffline = err instanceof RelayCloseError && err.code === DeviceWsCloseCode.Offline;
         const shouldFallback =
-          err instanceof RelayCloseError ||
-          (err instanceof DeviceSessionError && (err.kind === "handshake" || err.kind === "refused")) ||
-          (err instanceof Error && /closed|reset|handshake/i.test(err.message));
+          !isRelayOffline &&
+          (err instanceof RelayCloseError ||
+            (err instanceof DeviceSessionError && (err.kind === "handshake" || err.kind === "refused")) ||
+            (err instanceof Error && /closed|reset|handshake/i.test(err.message)));
         if (!shouldFallback) {
           throw err;
         }
@@ -954,7 +964,7 @@ export class SealedSessionClient {
     } = {},
   ): Promise<SealedResponse> {
     if (init.signal?.aborted) {
-      throw new Error("Request aborted");
+      throw abortErrorFromSignal(init.signal);
     }
     const method = (init.method ?? "GET").toUpperCase();
     const safe0Rtt = isSafe0RttRequest(method, path);
@@ -1006,7 +1016,7 @@ export class SealedSessionClient {
           let res: SealedResponse;
           try {
             res = await readHttp1ResponseFromStream(stream, opts);
-            if (aborted) throw new Error("Request aborted");
+            if (aborted) throw abortErrorFromSignal(init.signal);
           } catch (err) {
             init.signal?.removeEventListener("abort", onAbort);
             throw err;
@@ -1070,7 +1080,7 @@ export class SealedSessionClient {
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const res = await executeHttp1OverStream(stream, opts);
-      if (aborted) throw new Error("Request aborted");
+      if (aborted) throw abortErrorFromSignal(signal);
       return res;
     } catch (err) {
       signal?.removeEventListener("abort", onAbort);

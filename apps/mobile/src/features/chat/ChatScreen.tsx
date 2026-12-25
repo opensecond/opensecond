@@ -184,6 +184,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   useRoomLive(room);
   const diagnosis = useConnection(connectionDiagnosis);
   const noInternet = diagnosis === "offline_no_internet";
+  const slowConnecting = diagnosis === "slow_connecting";
   const serverAsleep = diagnosis === "server_unreachable";
   const offline = useConnection(offlineReason);
   const onFallback = useFallback((s) => s.using === "fallback");
@@ -191,7 +192,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const mobileFirstLite = useLite((s) => s.mobileFirstMode);
   const liteSending = useLite((s) => s.sending);
   const homeName = usePrefs((s) => s.homeDeviceName) ?? "Home";
-  const emberLiteActive = !noInternet && (mobileFirstLite || !hasServer || (serverAsleep && !onFallback));
+  const emberLiteActive = !noInternet && !slowConnecting && (mobileFirstLite || !hasServer || (serverAsleep && !onFallback));
   const data = state.data;
   // Just switched, the state on hand is the last room's until the next answer.
   const here = data !== undefined && (data.room === null || data.room === undefined || data.room === room);
@@ -342,8 +343,9 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const contextPercent =
     (data?.showContextIndicator ?? true) && hasDisplayableContext(roomContext) ? clampContextPercent(roomContext.percent) : null;
   const status = useMemo(
-    () => opensecondStatus(data, working, offline !== null, activeRuntime, undefined, { active: emberLiteActive, noInternet }),
-    [data, working, offline, activeRuntime, emberLiteActive, noInternet],
+    () =>
+      opensecondStatus(data, working, offline !== null, activeRuntime, undefined, { active: emberLiteActive, noInternet, slowConnecting }),
+    [data, working, offline, activeRuntime, emberLiteActive, noInternet, slowConnecting],
   );
   const openSettings = useCallback(() => setSettingsOpen(true), []);
   const openThreads = useCallback(
@@ -1021,6 +1023,8 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             inBackground(state.refetch(), "ChatScreen: refetch");
           }}
         />
+      ) : slowConnecting ? (
+        <Loading label="Slow connection · Reconnecting…" />
       ) : state.isError && offline ? (
         <ErrorState message={offline} onRetry={() => inBackground(state.refetch(), "ChatScreen: refetch")} />
       ) : (

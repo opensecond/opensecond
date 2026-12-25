@@ -12,7 +12,7 @@ const world = vi.hoisted(() => ({
   state: undefined as unknown,
   session: { status: "signedIn", serverUrl: "https://home.example.com" as string | null },
   offline: null as string | null,
-  diagnosis: "online" as "online" | "offline_no_internet" | "server_unreachable",
+  diagnosis: "online" as "online" | "offline_no_internet" | "slow_connecting" | "server_unreachable",
   refetch: vi.fn(async () => undefined),
   spacesRefetch: vi.fn(async () => undefined),
   probeInternetConnectivity: vi.fn(async () => false),
@@ -183,6 +183,19 @@ describe("Home before your team is here", () => {
     expect(navigate).toHaveBeenLastCalledWith("Machines");
   });
 
+  it("with a slow connection, shows calm slow-connection state without blaming Home or offering Ember Lite", () => {
+    world.diagnosis = "slow_connecting";
+    const html = draw();
+    expect(html).toContain('data-testid="home-slowConnecting"');
+    expect(html).toContain("Slow connection");
+    expect(html).not.toContain("asleep");
+    expect(html).not.toContain("Ember Lite");
+    press("Try again");
+    expect(world.probeInternetConnectivity).toHaveBeenCalledWith(true);
+    expect(world.refetch).toHaveBeenCalledOnce();
+    expect(world.spacesRefetch).toHaveBeenCalledOnce();
+  });
+
   it("with no internet, says No internet connection without blaming Home or offering Ember Lite", () => {
     world.offline = "No internet connection";
     world.diagnosis = "offline_no_internet";
@@ -226,9 +239,12 @@ describe("homeStage", () => {
     expect(homeStage({ ...base, hasServer: false, offline: true })).toBe("noServer");
     expect(homeStage({ ...base, hasState: true, offline: true })).toBe("ready");
   });
-  it("reports noInternet ahead of noServer and offline when nothing is read yet", () => {
+  it("reports noInternet ahead of noServer and slowConnecting ahead of offline when nothing is read yet", () => {
     expect(homeStage({ ...base, noInternet: true })).toBe("noInternet");
     expect(homeStage({ ...base, hasServer: false, noInternet: true })).toBe("noInternet");
+    expect(homeStage({ ...base, slowConnecting: true })).toBe("slowConnecting");
+    expect(homeStage({ ...base, slowConnecting: true, offline: true })).toBe("slowConnecting");
+    expect(homeStage({ ...base, hasState: true, slowConnecting: true })).toBe("ready");
     expect(homeStage({ ...base, hasState: true, noInternet: true })).toBe("ready");
   });
 });

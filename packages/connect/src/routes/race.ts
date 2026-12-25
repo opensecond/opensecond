@@ -6,7 +6,7 @@ import { type CandidateRoute, rankRouteKind } from "./known";
 export const RACE_TIMINGS = {
   DIRECT_HEAD_START_MS: 0,
   DIRECT_RECENT_HEALTHY_HEAD_START_MS: 50,
-  PROBE_TIMEOUT_MS: 2_500,
+  PROBE_TIMEOUT_MS: 5_000,
   MOVE_BACK_POLL_MS: 60_000,
   MAX_DIRECT_PROBES: 6,
 } as const;
@@ -17,7 +17,8 @@ export type ProbeFetch = (
 ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
 export type DirectProbeOutcome =
-  { ok: true; route: CandidateRoute; publicKey: Uint8Array; id: string } | { ok: false; route: CandidateRoute; reason: string };
+  | { ok: true; route: CandidateRoute; publicKey: Uint8Array; id: string }
+  | { ok: false; route: CandidateRoute; reason: string; error?: unknown };
 
 /** Sends and cryptographically verifies one `/api/connect/probe` against `route`. */
 export async function probeDirectRoute(
@@ -61,7 +62,7 @@ export async function probeDirectRoute(
     }
     return { ok: true, route, publicKey: checked.publicKey, id: checked.id };
   } catch (err) {
-    return { ok: false, route, reason: err instanceof Error ? err.message : "probe failed" };
+    return { ok: false, route, reason: err instanceof Error ? err.message : "probe failed", error: err };
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", onParentAbort);
@@ -71,7 +72,7 @@ export async function probeDirectRoute(
 export type RaceWinner<TRelay> =
   | { type: "direct"; route: CandidateRoute; publicKey: Uint8Array; id: string }
   | { type: "relay"; route: CandidateRoute; connection: TRelay }
-  | { type: "none"; failures: string[] };
+  | { type: "none"; failures: string[]; errors?: unknown[] };
 
 export interface RaceRoutesOptions<TRelay> {
   directRoutes: readonly CandidateRoute[];
@@ -105,6 +106,7 @@ export async function raceRoutes<TRelay>(options: RaceRoutesOptions<TRelay>): Pr
   options.signal?.addEventListener("abort", onParentAbort, { once: true });
 
   const failures: string[] = [];
+  const errors: unknown[] = [];
   let settled = false;
   let relayStarted = false;
   let headStartTimer: ReturnType<typeof setTimeout> | null = null;
@@ -125,7 +127,7 @@ export async function raceRoutes<TRelay>(options: RaceRoutesOptions<TRelay>): Pr
       relayStarted = true;
       if (relays.length === 0) {
         if (pendingCount === 0) {
-          finish({ type: "none", failures });
+          finish({ type: "none", failures, errors });
         }
         return;
       }
@@ -137,12 +139,13 @@ export async function raceRoutes<TRelay>(options: RaceRoutesOptions<TRelay>): Pr
             finish({ type: "relay", route: relay, connection });
           })
           .catch((err) => {
+            errors.push(err);
             failures.push(`${relay.url}: ${err instanceof Error ? err.message : "relay connect failed"}`);
           })
           .finally(() => {
             pendingCount -= 1;
             if (pendingCount === 0) {
-              finish({ type: "none", failures });
+              finish({ type: "none", failures, errors });
             }
           });
       }
@@ -173,10 +176,12 @@ export async function raceRoutes<TRelay>(options: RaceRoutesOptions<TRelay>): Pr
               id: outcome.id,
             });
           } else {
+            if (outcome.error !== undefined) errors.push(outcome.error);
             failures.push(`${direct.url}: ${outcome.reason}`);
           }
         })
         .catch((err) => {
+          errors.push(err);
           failures.push(`${direct.url}: ${err instanceof Error ? err.message : "probe error"}`);
         })
         .finally(() => {
@@ -189,10 +194,10 @@ export async function raceRoutes<TRelay>(options: RaceRoutesOptions<TRelay>): Pr
             if (relays.length > 0) {
               startRelays();
             } else {
-              finish({ type: "none", failures });
+              finish({ type: "none", failures, errors });
             }
           } else if (pendingCount === 0) {
-            finish({ type: "none", failures });
+            finish({ type: "none", failures, errors });
           }
         });
     }

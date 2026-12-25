@@ -2,7 +2,8 @@ import { defaultRandomBytes, type RandomBytes } from "../bytes";
 import type { ConnectCryptoProvider } from "../cryptoProvider";
 import { parseRelayUrl } from "../hosts";
 import { type RouteList } from "../probe";
-import { SealedSessionClient, type TicketStore, type WebSocketFactory } from "../relay/transport";
+import { DeviceWsCloseCode } from "../relay/protocol";
+import { RelayCloseError, SealedSessionClient, type TicketStore, type WebSocketFactory } from "../relay/transport";
 import { type StaticKeyHandle } from "../signature";
 import { type CandidateRoute, KnownRoutes, routeEntriesFromUrls } from "./known";
 import { isPlainHttpRoutePermitted } from "./network";
@@ -51,6 +52,7 @@ export class RouteManager {
   private machineId: string | null;
   private pinnedKey: Uint8Array | null;
   private active: ActiveRoute | null = null;
+  private lastResolveError: unknown = null;
   private inFlightResolve: Promise<ActiveRoute | null> | null = null;
   private inFlightMoveBack: Promise<boolean> | null = null;
   private moveBackTimer: ReturnType<typeof setInterval> | null = null;
@@ -81,6 +83,10 @@ export class RouteManager {
 
   getRouteKind(): ActiveRouteKind | null {
     return this.active?.type ?? null;
+  }
+
+  getLastResolveError(): unknown {
+    return this.lastResolveError;
   }
 
   onRouteChange(cb: (kind: ActiveRouteKind | null, url: string | null) => void): () => void {
@@ -250,6 +256,7 @@ export class RouteManager {
     });
 
     if (winner.type === "direct") {
+      this.lastResolveError = null;
       if (!this.pinnedKey) {
         this.machineId = winner.id;
         this.pinnedKey = winner.publicKey;
@@ -260,6 +267,7 @@ export class RouteManager {
       return next;
     }
     if (winner.type === "relay") {
+      this.lastResolveError = null;
       // Aborted direct probes lose the race without returning early; hold them down so blackholed LAN IPs don't repeat.
       const failedAt = this.now();
       for (const direct of directs) {
@@ -271,6 +279,9 @@ export class RouteManager {
       this.setActive(next);
       return next;
     }
+    const errs = winner.errors ?? [];
+    const offlineErr = errs.find((err) => err instanceof RelayCloseError && err.code === DeviceWsCloseCode.Offline);
+    this.lastResolveError = offlineErr ?? errs[0] ?? null;
     this.setActive(null);
     return null;
   }

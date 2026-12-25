@@ -1,7 +1,7 @@
 import { buildUrl, timeoutSignal, type Fetch } from "./fetch";
 
-/** How long the server gets to answer a health check. */
-export const healthTimeoutMs = 4_000;
+/** How long the server gets to answer a health check (generous for slow cellular RTT). */
+export const healthTimeoutMs = 10_000;
 
 /** Whether a server answers: `GET <server>/health`, no session, a 2xx within the limit. */
 export type HealthCheck = (url: string) => Promise<boolean>;

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { AppState } from "react-native";
 import {
   ApiError,
+  failureKindOf,
   followRoomLive,
   isUnsupportedThreadRoute,
   type AcpRegistryQuery,
@@ -208,10 +209,20 @@ export function useOpenSecondState(asked?: number) {
         }
         return state;
       } catch (cause) {
-        if (!signal.aborted)
+        if (!signal.aborted) {
+          const kind = failureKindOf(cause);
           connectionStore
             .getState()
-            .noteFailure(cause instanceof ApiError && !cause.unreachable ? cause.message : "Can't reach OpenSecond");
+            .noteFailure(
+              cause instanceof ApiError && !cause.unreachable
+                ? cause.message
+                : kind === "timeout"
+                  ? "Connection timed out"
+                  : "Can't reach OpenSecond",
+              undefined,
+              { failureKind: kind },
+            );
+        }
         throw cause;
       }
     },

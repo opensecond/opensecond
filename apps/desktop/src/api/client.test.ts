@@ -436,6 +436,81 @@ describe("FailoverController", () => {
 
     ctrl.stop();
   });
+
+  it("keeps slow_connecting (never offline or fallback) when internet probe succeeds while primary times out", async () => {
+    let primaryMode: "timeout" | "504" | "home_offline" | "ok" = "timeout";
+    let fallbackChecks = 0;
+
+    const ctrl = new FailoverController({
+      primary: { baseUrl: "https://home.example.com" },
+      fallback: { baseUrl: "https://backup.example.com" },
+      failureThreshold: 1,
+      isOsOnline: () => true,
+      probeInternet: () => Promise.resolve(true),
+      fetchImpl: (input) => {
+        const url = urlString(input);
+        if (url.startsWith("https://home.example.com")) {
+          if (primaryMode === "timeout") {
+            const err = new Error("Request timed out");
+            err.name = "TimeoutAbortError";
+            return Promise.reject(err);
+          }
+          if (primaryMode === "504") {
+            return Promise.resolve(jsonResponse(504, { error: "Gateway Timeout" }));
+          }
+          if (primaryMode === "home_offline") {
+            return Promise.resolve(jsonResponse(503, { error: "Home computer is offline.", code: "home_offline" }));
+          }
+          return Promise.resolve(jsonResponse(200, { ok: true }));
+        }
+        fallbackChecks += 1;
+        return Promise.resolve(jsonResponse(200, { ok: true }));
+      },
+    });
+
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().health).toBe("slow_connecting");
+    expect(ctrl.getSnapshot().failureKind).toBe("timeout");
+    expect(ctrl.getSnapshot().role).toBe("primary");
+    expect(fallbackChecks).toBe(0);
+
+    primaryMode = "504";
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().health).toBe("slow_connecting");
+    expect(ctrl.getSnapshot().failureKind).toBe("timeout");
+    expect(fallbackChecks).toBe(0);
+
+    primaryMode = "home_offline";
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().role).toBe("fallback");
+    expect(ctrl.getSnapshot().health).toBe("healthy");
+    expect(fallbackChecks).toBe(1);
+
+    // Without a fallback, explicit home_offline reports offline while slow recovery stays healthy.
+    const soloCtrl = new FailoverController({
+      primary: { baseUrl: "https://home.example.com" },
+      failureThreshold: 1,
+      isOsOnline: () => true,
+      probeInternet: () => Promise.resolve(true),
+      fetchImpl: () => {
+        if (primaryMode === "home_offline") {
+          return Promise.resolve(jsonResponse(503, { error: "Home computer is offline.", code: "home_offline" }));
+        }
+        return Promise.resolve(jsonResponse(200, { ok: true }));
+      },
+    });
+    await soloCtrl.checkOnce();
+    expect(soloCtrl.getSnapshot().health).toBe("offline");
+    expect(soloCtrl.getSnapshot().failureKind).toBe("home_offline");
+
+    primaryMode = "ok";
+    await soloCtrl.checkOnce();
+    expect(soloCtrl.getSnapshot().health).toBe("healthy");
+    expect(soloCtrl.getSnapshot().failureKind).toBeNull();
+
+    ctrl.stop();
+    soloCtrl.stop();
+  });
 });
 
 describe("OpenSecondApiClient per-room notifications & SSE live sync", () => {

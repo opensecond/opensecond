@@ -1,17 +1,42 @@
+import { classifyServerFailure, type ServerFailureKind } from "@opensecond/connect";
+
+export interface ApiErrorOptions {
+  failureKind?: ServerFailureKind;
+  cause?: unknown;
+}
+
 /** A request that failed: `status` 0 means the server was never reached (network, timeout). */
 export class ApiError extends Error {
+  readonly failureKind?: ServerFailureKind;
+
   constructor(
     readonly status: number,
     message: string,
     readonly body?: unknown,
+    options?: ApiErrorOptions,
   ) {
-    super(message);
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = "ApiError";
+    this.failureKind = options?.failureKind;
   }
 
   get unreachable(): boolean {
     return this.status === 0;
   }
+
+  get timedOut(): boolean {
+    return this.failureKind === "timeout";
+  }
+
+  get homeOfflineConfirmed(): boolean {
+    return this.failureKind === "home_offline";
+  }
+}
+
+/** Classifies an API/transport failure into confirmed home offline, timeout, or transport failure. */
+export function failureKindOf(error: unknown): ServerFailureKind {
+  if (error instanceof ApiError && error.failureKind) return error.failureKind;
+  return classifyServerFailure(error);
 }
 
 /**

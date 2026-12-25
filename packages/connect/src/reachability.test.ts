@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildReachabilityProbeTargets,
+  classifyServerFailure,
   createInternetProbeController,
   diagnoseConnectivity,
+  isConfirmedHomeOfflineError,
   isLoopbackUrl,
+  isTimeoutError,
   probeInternetReachability,
   relayPingUrlFromUrl,
 } from "./reachability";
@@ -90,14 +93,72 @@ describe("diagnoseConnectivity", () => {
     ).toBe("offline_no_internet");
   });
 
-  it("classifies Home unreachable with positive internet proof as server_unreachable", () => {
+  it("classifies slow cellular link (cloud responds 200 quickly while Home times out) as slow_connecting, never server_unreachable", () => {
+    expect(
+      diagnoseConnectivity({
+        osOnline: true,
+        serverUnreachable: true,
+        internetProbe: "online",
+        failureKind: "timeout",
+        homeOfflineConfirmed: false,
+      }),
+    ).toBe("slow_connecting");
+
+    // Even an unconfirmed transport failure with positive internet probe stays slow_connecting.
     expect(
       diagnoseConnectivity({
         osOnline: true,
         serverUnreachable: true,
         internetProbe: "online",
       }),
+    ).toBe("slow_connecting");
+
+    // Timeout while probe is still unknown also classifies as slow_connecting.
+    expect(
+      diagnoseConnectivity({
+        osOnline: true,
+        serverUnreachable: true,
+        internetProbe: "unknown",
+        failureKind: "timeout",
+      }),
+    ).toBe("slow_connecting");
+  });
+
+  it("classifies Home unreachable with positive offline confirmation and internet proof as server_unreachable", () => {
+    expect(
+      diagnoseConnectivity({
+        osOnline: true,
+        serverUnreachable: true,
+        internetProbe: "online",
+        homeOfflineConfirmed: true,
+      }),
     ).toBe("server_unreachable");
+    expect(
+      diagnoseConnectivity({
+        osOnline: true,
+        serverUnreachable: true,
+        internetProbe: "online",
+        failureKind: "home_offline",
+      }),
+    ).toBe("server_unreachable");
+
+    // Stale offline confirmation never overrides dead internet or OS offline.
+    expect(
+      diagnoseConnectivity({
+        osOnline: false,
+        serverUnreachable: true,
+        internetProbe: "online",
+        homeOfflineConfirmed: true,
+      }),
+    ).toBe("offline_no_internet");
+    expect(
+      diagnoseConnectivity({
+        osOnline: true,
+        serverUnreachable: true,
+        internetProbe: "offline",
+        homeOfflineConfirmed: true,
+      }),
+    ).toBe("offline_no_internet");
   });
 
   it("returns online when internet recovers and Home is reachable", () => {
@@ -128,6 +189,43 @@ describe("diagnoseConnectivity", () => {
         internetProbe: "offline",
       }),
     ).toBe("server_unreachable");
+    expect(
+      diagnoseConnectivity({
+        isLoopback: true,
+        osOnline: true,
+        serverUnreachable: true,
+        internetProbe: "offline",
+        failureKind: "timeout",
+      }),
+    ).toBe("slow_connecting");
+  });
+});
+
+describe("classifyServerFailure", () => {
+  it("distinguishes confirmed home offline, client/gateway timeout, and transport errors", () => {
+    expect(classifyServerFailure({ code: 4503, message: "Relay closed (4503): reason=offline" })).toBe("home_offline");
+    expect(classifyServerFailure({ status: 502, message: "Bad Gateway" })).toBe("home_offline");
+    expect(classifyServerFailure({ status: 503, message: "Service Unavailable" })).toBe("home_offline");
+    expect(classifyServerFailure({ status: 500, body: { code: "home_offline" } })).toBe("home_offline");
+    expect(isConfirmedHomeOfflineError({ code: "machine_offline" })).toBe(true);
+
+    const abortErr = new Error("Aborted");
+    abortErr.name = "AbortError";
+    expect(classifyServerFailure(abortErr)).toBe("timeout");
+    const timeoutAbortErr = new Error("Request timed out");
+    timeoutAbortErr.name = "TimeoutAbortError";
+    expect(classifyServerFailure(timeoutAbortErr)).toBe("timeout");
+    expect(classifyServerFailure({ code: "ETIMEDOUT", message: "connect ETIMEDOUT" })).toBe("timeout");
+    expect(classifyServerFailure({ code: 4410, message: "handshake timeout" })).toBe("timeout");
+    expect(classifyServerFailure({ code: 4411, message: "idle timeout" })).toBe("timeout");
+    expect(classifyServerFailure({ status: 504, message: "Gateway Timeout" })).toBe("timeout");
+    expect(classifyServerFailure(new Error("fetch failed", { cause: { code: "ETIMEDOUT" } }))).toBe("timeout");
+    expect(isTimeoutError(timeoutAbortErr)).toBe(true);
+
+    expect(classifyServerFailure({ status: 502, body: { code: "transport_error" } })).toBe("transport");
+    expect(classifyServerFailure({ status: 503, body: { code: "unavailable" } })).toBe("transport");
+    expect(classifyServerFailure(new TypeError("Failed to fetch"))).toBe("transport");
+    expect(classifyServerFailure({ status: 0, message: "Can't reach OpenSecond" })).toBe("transport");
   });
 });
 

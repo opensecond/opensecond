@@ -79,7 +79,27 @@ describe("resolveConnectionStatus", () => {
     expect(fallbackOffline?.kind).toBe("noInternet");
   });
 
-  it("shows calm Home-asleep Ember Lite status only when server is unreachable with internet", () => {
+  it("shows calm slow-connection pill without asleep or Ember Lite wording on slow cellular links", () => {
+    const status = resolveConnectionStatus(
+      baseInput({
+        diagnosis: "slow_connecting",
+        homeName: "Linux PC",
+        queuedCount: 1,
+      }),
+    );
+    expect(status?.kind).toBe("slowConnecting");
+    expect(status?.tone).toBe("warning");
+    expect(status?.pillText).toBe("Slow connection · Reconnecting… · 1 queued");
+    expect(status?.pillText).not.toContain("asleep");
+    expect(status?.pillText).not.toContain("Ember Lite");
+    expect(status?.title).toBe("Slow connection to Linux PC");
+    expect(status?.detail).not.toContain("Ember Lite");
+    expect(status?.detail).not.toContain("asleep");
+    expect(status?.actions).toEqual({ showRetry: true });
+    expect(isUnreachable(status)).toBe(true);
+  });
+
+  it("shows calm Home-asleep Ember Lite status only when server is confirmed unreachable with internet", () => {
     const status = resolveConnectionStatus(
       baseInput({
         diagnosis: "server_unreachable",
