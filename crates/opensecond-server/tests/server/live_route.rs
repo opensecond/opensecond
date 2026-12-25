@@ -1306,3 +1306,213 @@ async fn multiplexed_home_sse_forwards_workspace_broadcasts() {
         }
     }
 }
+
+async fn read_until_two_messages(stream: &mut Events) -> Vec<(Option<String>, String, String)> {
+    let mut out = Vec::new();
+    while out.len() < 2 {
+        let block = loop {
+            if let Some(end) = stream.buffer.find("\n\n") {
+                break stream.buffer.drain(..end + 2).collect::<String>();
+            }
+            let frame = tokio::time::timeout(Duration::from_secs(5), stream.body.frame())
+                .await
+                .expect("an event within 5 s")
+                .expect("the stream is open")
+                .expect("a frame");
+            if let Ok(chunk) = frame.into_data() {
+                stream.buffer.push_str(std::str::from_utf8(&chunk).unwrap());
+            }
+        };
+        let mut id = None;
+        let mut event = None;
+        let mut data_lines = Vec::new();
+        for line in block.lines() {
+            let line = line.trim_end_matches('\r');
+            if let Some(v) = line.strip_prefix("id:") {
+                id = Some(v.trim().to_owned());
+            } else if let Some(v) = line.strip_prefix("event:") {
+                event = Some(v.trim().to_owned());
+            } else if let Some(v) = line.strip_prefix("data:") {
+                data_lines.push(v.trim_start().to_owned());
+            }
+        }
+        if matches!(
+            event.as_deref(),
+            Some(opensecond_api::live::MESSAGE_EVENT | opensecond_api::live::ZSTD_FRAME_EVENT)
+        ) {
+            out.push((id, event.unwrap(), data_lines.join("\n")));
+        }
+    }
+    out
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies small and 25 KB chat_message frames across Home, mux Home, plain Home, and room SSE streams"
+)]
+async fn sse_compress_zstd_compresses_large_chat_messages_preserves_id_and_leaves_small_or_non_opting_unchanged()
+ {
+    use base64::Engine as _;
+    use opensecond_api::live::{
+        CompressedSseFrame, LiveMessageEvent, MESSAGE_EVENT, ZSTD_FRAME_EVENT,
+    };
+    use opensecond_core::message::{Author, NewMessage};
+    use opensecond_db::Database;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+
+    let mut opted_home = open(
+        &app,
+        Call::get("/api/live?v=5&scope=home&sseCompress=zstd").token(&session),
+    )
+    .await;
+    let mut plain_home = open(&app, Call::get("/api/live?v=5&scope=home").token(&session)).await;
+    let mut mux_home = open(
+        &app,
+        Call::get("/api/live?v=5&scope=home&streamId=home-zstd-1&sseCompress=zstd").token(&session),
+    )
+    .await;
+    let mut opted_room = open(
+        &app,
+        Call::get(&format!(
+            "/api/live?room={}&v=5&sseCompress=zstd",
+            RoomId::MAIN.get()
+        ))
+        .token(&session),
+    )
+    .await;
+
+    // 1. Small message (< 2,048 bytes): stays plain chat_message on all streams.
+    let small_stored = db
+        .messages()
+        .append(
+            NewMessage {
+                room: RoomId::MAIN,
+                author: Author::User,
+                text: "Short reply under threshold.".to_owned(),
+                reply_to: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let small_chat = sample_chat_message(
+        small_stored.id.get(),
+        &small_stored.text,
+        "2026-12-25T12:10:00Z",
+    );
+    let small_seq = app
+        .state
+        .sync()
+        .publish_message(RoomId::MAIN, None, &small_stored, &small_chat, None, None)
+        .await;
+    app.state.live().push_message_with_sync(
+        RoomId::MAIN,
+        None,
+        small_chat.clone(),
+        Some(small_seq),
+        None,
+        false,
+    );
+
+    // 2. Large ~25 KB markdown reply (> 2,048 bytes): event: zstd on opted-in streams only.
+    let section = "## Summary Section\n\n- Action item reviewed and confirmed with no blockers.\n- Next steps scheduled for the upcoming milestone review.\n\n";
+    let large_text = section.repeat(180);
+    assert!(large_text.len() > 20_000);
+    let large_stored = db
+        .messages()
+        .append(
+            NewMessage {
+                room: RoomId::MAIN,
+                author: Author::User,
+                text: large_text.clone(),
+                reply_to: None,
+            },
+            now + jiff::SignedDuration::from_secs(1),
+        )
+        .await
+        .unwrap();
+    let large_chat = sample_chat_message(
+        large_stored.id.get(),
+        &large_stored.text,
+        "2026-12-25T12:10:01Z",
+    );
+    let large_seq = app
+        .state
+        .sync()
+        .publish_message(RoomId::MAIN, None, &large_stored, &large_chat, None, None)
+        .await;
+    assert!(large_seq > 0);
+    app.state.live().push_message_with_sync(
+        RoomId::MAIN,
+        None,
+        large_chat.clone(),
+        Some(large_seq),
+        None,
+        false,
+    );
+
+    let opted_home_frames = read_until_two_messages(&mut opted_home).await;
+    assert_eq!(opted_home_frames[0].1, MESSAGE_EVENT);
+    assert_eq!(opted_home_frames[1].1, ZSTD_FRAME_EVENT);
+    assert_eq!(
+        opted_home_frames[1].0.as_deref(),
+        Some(large_seq.to_string()).as_deref()
+    );
+    let wrapped: CompressedSseFrame = serde_json::from_str(&opted_home_frames[1].2).unwrap();
+    assert_eq!(wrapped.event, MESSAGE_EVENT);
+    assert_eq!(wrapped.encoding, "zstd");
+    let compressed = base64::engine::general_purpose::STANDARD
+        .decode(&wrapped.data)
+        .unwrap();
+    let decoded = zstd::stream::decode_all(&compressed[..]).unwrap();
+    let decoded_event: LiveMessageEvent = serde_json::from_slice(&decoded).unwrap();
+    assert_eq!(decoded_event.seq, Some(large_seq));
+    assert_eq!(decoded_event.message.text, large_text);
+    assert!(
+        opted_home_frames[1].2.len() * 3 < decoded.len(),
+        "expected >= 3x shrinkage on 25 KB markdown (wire={} raw={})",
+        opted_home_frames[1].2.len(),
+        decoded.len()
+    );
+
+    let plain_home_frames = read_until_two_messages(&mut plain_home).await;
+    assert_eq!(plain_home_frames[0].1, MESSAGE_EVENT);
+    assert_eq!(plain_home_frames[1].1, MESSAGE_EVENT);
+    let plain_large: LiveMessageEvent = serde_json::from_str(&plain_home_frames[1].2).unwrap();
+    assert_eq!(plain_large.message.text, large_text);
+
+    let mux_home_frames = read_until_two_messages(&mut mux_home).await;
+    assert_eq!(mux_home_frames[0].1, MESSAGE_EVENT);
+    assert_eq!(mux_home_frames[1].1, ZSTD_FRAME_EVENT);
+    assert_eq!(
+        mux_home_frames[1].0.as_deref(),
+        Some(large_seq.to_string()).as_deref()
+    );
+    let mux_wrapped: CompressedSseFrame = serde_json::from_str(&mux_home_frames[1].2).unwrap();
+    let mux_compressed = base64::engine::general_purpose::STANDARD
+        .decode(&mux_wrapped.data)
+        .unwrap();
+    let mux_decoded = zstd::stream::decode_all(&mux_compressed[..]).unwrap();
+    let mux_event: LiveMessageEvent = serde_json::from_slice(&mux_decoded).unwrap();
+    assert_eq!(mux_event.message.text, large_text);
+
+    let opted_room_frames = read_until_two_messages(&mut opted_room).await;
+    assert_eq!(opted_room_frames[0].1, MESSAGE_EVENT);
+    assert_eq!(opted_room_frames[1].1, ZSTD_FRAME_EVENT);
+    assert_eq!(
+        opted_room_frames[1].0.as_deref(),
+        Some(large_seq.to_string()).as_deref()
+    );
+    let room_wrapped: CompressedSseFrame = serde_json::from_str(&opted_room_frames[1].2).unwrap();
+    let room_compressed = base64::engine::general_purpose::STANDARD
+        .decode(&room_wrapped.data)
+        .unwrap();
+    let room_decoded = zstd::stream::decode_all(&room_compressed[..]).unwrap();
+    let room_event: LiveMessageEvent = serde_json::from_slice(&room_decoded).unwrap();
+    assert_eq!(room_event.message.text, large_text);
+}

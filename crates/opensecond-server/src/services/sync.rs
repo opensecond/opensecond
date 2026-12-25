@@ -16,6 +16,10 @@ use opensecond_api::approvals::Approval;
 use opensecond_api::canonical_threads::{ThreadListQuery, ThreadSummary};
 use opensecond_api::chat::ChatMessage;
 use opensecond_api::ids::ConfiguredAgentId;
+use opensecond_api::live::{
+    CompressedSseFrame, MESSAGE_EVENT, SSE_COMPRESS_MIN_BYTES, SseCompressMode, ZSTD_FRAME_EVENT,
+};
+use opensecond_api::room_context::RoomContextUsage;
 use opensecond_api::room_notifications::RoomNotificationPrefs as ApiRoomNotificationPrefs;
 use opensecond_api::rooms::RoomRow;
 use opensecond_api::scopes::GroupMemberView;
@@ -23,9 +27,9 @@ use opensecond_api::spaces::SpaceView;
 use opensecond_api::sync::{
     AGENT_UPDATED_EVENT, APPROVAL_UPDATED_EVENT, AgentUpdatedEvent, ApprovalUpdatedEvent,
     GROUP_INFO_UPDATED_EVENT, GroupInfoUpdatedEvent, ROOM_UPDATED_EVENT, RoomUpdatedEvent,
-    SPACE_UPDATED_EVENT, SpaceUpdatedEvent, SyncEntityEntry, SyncEntityKind as ApiSyncEntityKind,
-    SyncMessage, SyncResponse, SyncRoomMember, SyncTombstone, THREAD_UPDATED_EVENT,
-    ThreadUpdatedEvent,
+    SPACE_UPDATED_EVENT, SpaceUpdatedEvent, SyncAgentSummary, SyncEntityEntry,
+    SyncEntityKind as ApiSyncEntityKind, SyncGroupMemberSummary, SyncGroupSummary, SyncMessage,
+    SyncResponse, SyncRoomMember, SyncTombstone, THREAD_UPDATED_EVENT, ThreadUpdatedEvent,
 };
 use opensecond_api::tasks::ProjectStatus;
 use opensecond_core::agents::AgentId;
@@ -67,7 +71,13 @@ const SYNC_CACHE_MAX_ENTRIES: usize = 64;
 /// Minimum raw payload size (bytes) eligible for cached `zstd`/`gzip` pre-compression.
 const SYNC_PRECOMPRESS_MIN_BYTES: usize = 1024;
 
-/// Cached serialized `GET /api/sync` response with lazy `zstd`/`gzip` variants.
+/// Minimum raw payload size (bytes) eligible for cached static Zstd dictionary compression.
+const SYNC_DICT_PRECOMPRESS_MIN_BYTES: usize = 256;
+
+/// Maximum preview characters for `SyncGroupSummary::brief_preview`.
+const GROUP_BRIEF_PREVIEW_CHARS: usize = 160;
+
+/// Cached serialized `GET /api/sync` response with lazy `zstd`/`gzip`/dictionary variants.
 #[derive(Debug)]
 pub struct CachedSyncBody {
     /// Weak `ETag` header value.
@@ -76,6 +86,7 @@ pub struct CachedSyncBody {
     pub body: Bytes,
     gzip: OnceLock<Option<Bytes>>,
     zstd: OnceLock<Option<Bytes>>,
+    zstd_dict_v1: OnceLock<Option<Bytes>>,
 }
 
 impl CachedSyncBody {
@@ -86,6 +97,7 @@ impl CachedSyncBody {
             body,
             gzip: OnceLock::new(),
             zstd: OnceLock::new(),
+            zstd_dict_v1: OnceLock::new(),
         }
     }
 
@@ -118,6 +130,21 @@ impl CachedSyncBody {
             })
             .clone()
     }
+
+    /// Returns cached `v1` dictionary-compressed Zstd bytes when `body` meets the dictionary
+    /// threshold and compresses smaller than raw JSON.
+    #[must_use]
+    pub fn zstd_dict_v1_bytes(&self) -> Option<Bytes> {
+        self.zstd_dict_v1
+            .get_or_init(|| {
+                if self.body.len() < SYNC_DICT_PRECOMPRESS_MIN_BYTES {
+                    return None;
+                }
+                let compressed = crate::services::sync_dict::compress_with_dict_v1(&self.body)?;
+                (compressed.len() < self.body.len()).then(|| Bytes::from(compressed))
+            })
+            .clone()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -129,6 +156,7 @@ struct SyncCacheKey {
     limit: usize,
     rooms_limit: usize,
     messages_per_room: usize,
+    include_summaries: bool,
     head_seq: u64,
 }
 
@@ -427,6 +455,16 @@ impl SyncLiveEvent {
     /// Serializes this event to an SSE frame with `id: <seq>` and Wave 2B's typed `event:` name,
     /// redacting pre-cutoff `RoomUpdated` previews when `scope` is narrowed.
     pub fn to_sse_event_for_scope(&self, scope: &SyncAccessScope) -> Event {
+        self.to_sse_event_for_scope_with_compression(scope, None)
+    }
+
+    /// Serializes this event to an SSE frame with `id: <seq>`, optional per-frame Zstd
+    /// compression for large `chat_message` payloads, and pre-cutoff `RoomUpdated` redaction.
+    pub fn to_sse_event_for_scope_with_compression(
+        &self,
+        scope: &SyncAccessScope,
+        compress: Option<SseCompressMode>,
+    ) -> Event {
         if let Self::RoomUpdated { space_id, payload } = self
             && matches!(scope, SyncAccessScope::Scoped { .. })
             && let Some(room) = payload.room.as_ref()
@@ -459,6 +497,31 @@ impl SyncLiveEvent {
                 .to_sse_event();
             }
         }
+        if let Self::ChatMessage {
+            seq,
+            room_id,
+            turn,
+            agent_id,
+            agent_name,
+            client_id,
+            is_guest_authored,
+            message,
+            ..
+        } = self
+        {
+            let frame = opensecond_api::live::LiveMessageEvent {
+                seq: Some(*seq),
+                room_id: Some(room_to_api(*room_id)),
+                turn: *turn,
+                message: (**message).clone(),
+                agent_id: agent_id.clone(),
+                agent_name: agent_name.clone(),
+                client_id: client_id.clone(),
+                is_guest_authored: *is_guest_authored,
+            };
+            let json = serde_json::to_string(&frame).unwrap_or_else(|_| "{}".to_owned());
+            return format_chat_message_sse(json, (*seq > 0).then_some(*seq), compress);
+        }
         self.to_sse_event()
     }
 
@@ -486,10 +549,7 @@ impl SyncLiveEvent {
                     client_id: client_id.clone(),
                     is_guest_authored: *is_guest_authored,
                 };
-                (
-                    opensecond_api::live::MESSAGE_EVENT,
-                    serde_json::to_string(&frame),
-                )
+                (MESSAGE_EVENT, serde_json::to_string(&frame))
             }
             Self::AgentUpdated { payload, .. } => {
                 (AGENT_UPDATED_EVENT, serde_json::to_string(payload))
@@ -519,6 +579,46 @@ impl SyncLiveEvent {
     }
 }
 
+fn encode_chat_message_sse_payload(
+    raw_json: String,
+    compress: Option<SseCompressMode>,
+) -> (&'static str, String) {
+    if compress == Some(SseCompressMode::Zstd)
+        && raw_json.len() > SSE_COMPRESS_MIN_BYTES
+        && let Ok(compressed) = zstd::bulk::compress(raw_json.as_bytes(), 3)
+        && compressed.len() < raw_json.len()
+        && let Ok(wrapped) = {
+            use base64::Engine as _;
+            let frame = CompressedSseFrame {
+                event: MESSAGE_EVENT.to_owned(),
+                encoding: SseCompressMode::Zstd.as_str().to_owned(),
+                data: base64::engine::general_purpose::STANDARD.encode(&compressed),
+            };
+            serde_json::to_string(&frame)
+        }
+        && wrapped.len() < raw_json.len()
+    {
+        (ZSTD_FRAME_EVENT, wrapped)
+    } else {
+        (MESSAGE_EVENT, raw_json)
+    }
+}
+
+/// Formats a serialized `chat_message` SSE payload, optionally wrapping payloads strictly larger
+/// than [`SSE_COMPRESS_MIN_BYTES`] in `event: zstd` when the compressed envelope is smaller than raw.
+pub(crate) fn format_chat_message_sse(
+    raw_json: String,
+    sse_id: Option<u64>,
+    compress: Option<SseCompressMode>,
+) -> Event {
+    let (event_name, payload) = encode_chat_message_sse_payload(raw_json, compress);
+    let mut sse = Event::default().event(event_name).data(payload);
+    if let Some(id) = sse_id.filter(|id| *id > 0) {
+        sse = sse.id(id.to_string());
+    }
+    sse
+}
+
 /// Request parameters already validated by `routes/sync.rs`.
 #[derive(Clone, Debug)]
 pub struct SyncRequest<'a> {
@@ -536,6 +636,8 @@ pub struct SyncRequest<'a> {
     pub rooms_limit: Option<usize>,
     /// Optional cap on messages hydrated per room during bootstrap.
     pub messages_per_room: Option<usize>,
+    /// Whether to fold compact agent/group/context/pin/notification summaries into the envelope.
+    pub include_summaries: bool,
 }
 
 /// Result of serving `GET /api/sync`.
@@ -634,6 +736,7 @@ impl SyncService {
             has_more,
             MAX_SYNC_ROOMS,
             DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM,
+            false,
         )
     }
 
@@ -645,6 +748,7 @@ impl SyncService {
         has_more: bool,
         rooms_limit: usize,
         messages_per_room: usize,
+        include_summaries: bool,
     ) -> String {
         let page_suffix = if has_more { ":p" } else { "" };
         let shape_suffix = if rooms_limit == MAX_SYNC_ROOMS
@@ -654,8 +758,9 @@ impl SyncService {
         } else {
             format!(":r{rooms_limit}m{messages_per_room}")
         };
+        let summaries_suffix = if include_summaries { ":s" } else { "" };
         format!(
-            "W/\"sync:{schema_epoch}:{seq}:{}{page_suffix}{shape_suffix}\"",
+            "W/\"sync:{schema_epoch}:{seq}:{}{page_suffix}{shape_suffix}{summaries_suffix}\"",
             scope.etag_scope_key()
         )
     }
@@ -733,6 +838,10 @@ impl SyncService {
         })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "renders bootstrap, reset, or delta envelope with cache/ETag shape parameters"
+    )]
     async fn render_sync_envelope(
         &self,
         plan: SyncPlan,
@@ -741,6 +850,7 @@ impl SyncService {
         access_scope: &SyncAccessScope,
         eff_rooms_limit: usize,
         eff_messages_per_room: usize,
+        include_summaries: bool,
     ) -> Result<Arc<CachedSyncBody>, SyncServiceError> {
         let response = match plan {
             SyncPlan::Bootstrap { rooms, .. } => {
@@ -752,6 +862,7 @@ impl SyncService {
                     access_scope,
                     eff_rooms_limit,
                     eff_messages_per_room,
+                    include_summaries,
                 ))
                 .await?
             }
@@ -764,6 +875,7 @@ impl SyncService {
                     access_scope,
                     eff_rooms_limit,
                     eff_messages_per_room,
+                    include_summaries,
                 ))
                 .await?
             }
@@ -774,6 +886,7 @@ impl SyncService {
                     limit,
                     schema_epoch,
                     access_scope,
+                    include_summaries,
                 ))
                 .await?
             }
@@ -785,6 +898,7 @@ impl SyncService {
             response.has_more,
             eff_rooms_limit,
             eff_messages_per_room,
+            include_summaries,
         );
         let body = Bytes::from(serde_json::to_vec(&response).map_err(|err| {
             SyncServiceError::Denied(format!("failed to serialize sync envelope: {err}"))
@@ -825,6 +939,7 @@ impl SyncService {
             false,
             eff_rooms_limit,
             eff_messages_per_room,
+            req.include_summaries,
         );
         let can_fast_304 = match &plan {
             SyncPlan::Bootstrap { .. } => true,
@@ -847,6 +962,7 @@ impl SyncService {
             limit: req.limit,
             rooms_limit: eff_rooms_limit,
             messages_per_room: eff_messages_per_room,
+            include_summaries: req.include_summaries,
             head_seq,
         };
         if let Some(cached) = self
@@ -874,6 +990,7 @@ impl SyncService {
                 req.access_scope,
                 eff_rooms_limit,
                 eff_messages_per_room,
+                req.include_summaries,
             )
             .await?;
         self.cache
@@ -1229,6 +1346,7 @@ impl SyncService {
         scope: &SyncAccessScope,
         rooms_limit: usize,
         messages_per_room: usize,
+        include_summaries: bool,
     ) -> Result<SyncResponse, SyncServiceError> {
         let Some(app) = self.app() else {
             return Err(SyncServiceError::Denied("sync service unbound".to_owned()));
@@ -1373,6 +1491,7 @@ impl SyncService {
             .collect();
 
         let mut room_members = Vec::new();
+        let mut group_summaries = Vec::new();
         let group_info = app.group_info();
         for r in &visible_rooms {
             let (views, _) = group_info
@@ -1384,6 +1503,9 @@ impl SyncService {
                     &active_agents,
                 )
                 .await;
+            if include_summaries {
+                group_summaries.push(build_group_summary(r, &snapshot, &views));
+            }
             for member in views {
                 room_members.push(SyncRoomMember {
                     room_id: room_to_api(r.id),
@@ -1391,6 +1513,18 @@ impl SyncService {
                 });
             }
         }
+
+        let agent_summaries = if include_summaries {
+            self.build_agent_summaries(&app, &agents, &snapshot, &active_agents)
+                .await
+        } else {
+            Vec::new()
+        };
+        let room_contexts = if include_summaries {
+            self.load_room_contexts(&all_visible_ids).await
+        } else {
+            BTreeMap::new()
+        };
 
         let messages_by_room = self
             .hydrate_sync_messages_map(messages_raw, scope, now)
@@ -1415,21 +1549,27 @@ impl SyncService {
         };
 
         let mut entities = Vec::new();
+        let mut room_notifications = BTreeMap::new();
         for (room_id, prefs) in &notif_map {
-            if scope.allows_room(*room_id)
-                && let Ok(payload) = serde_json::to_value(prefs_to_api(prefs))
-            {
-                entities.push(SyncEntityEntry {
-                    kind: "room_notifications".to_owned(),
-                    entity_key: room_id.get().to_string(),
-                    room_id: Some(room_to_api(*room_id)),
-                    payload,
-                    etag: None,
-                    sync_seq: Some(head_seq),
-                    expires_at: None,
-                });
+            if scope.allows_room(*room_id) {
+                let api_prefs = prefs_to_api(prefs);
+                if include_summaries {
+                    room_notifications.insert(room_id.get().to_string(), api_prefs.clone());
+                }
+                if let Ok(payload) = serde_json::to_value(api_prefs) {
+                    entities.push(SyncEntityEntry {
+                        kind: "room_notifications".to_owned(),
+                        entity_key: room_id.get().to_string(),
+                        room_id: Some(room_to_api(*room_id)),
+                        payload,
+                        etag: None,
+                        sync_seq: Some(head_seq),
+                        expires_at: None,
+                    });
+                }
             }
         }
+        let mut pinned_counts = BTreeMap::new();
         for r in &visible_rooms {
             if let Ok((pinned, _)) = self.db.pinned_messages().list_for_room(r.id).await
                 && !pinned.is_empty()
@@ -1439,18 +1579,24 @@ impl SyncService {
                     .filter(|p| scope.allows_message(r.id, p.message.id, p.message.created_at))
                     .map(|p| p.message.id.get())
                     .collect();
-                if !ids.is_empty()
-                    && let Ok(payload) = serde_json::to_value(ids)
-                {
-                    entities.push(SyncEntityEntry {
-                        kind: "pinned_messages".to_owned(),
-                        entity_key: r.id.get().to_string(),
-                        room_id: Some(room_to_api(r.id)),
-                        payload,
-                        etag: None,
-                        sync_seq: Some(head_seq),
-                        expires_at: None,
-                    });
+                if !ids.is_empty() {
+                    if include_summaries {
+                        pinned_counts.insert(
+                            r.id.get().to_string(),
+                            u32::try_from(ids.len()).unwrap_or(u32::MAX),
+                        );
+                    }
+                    if let Ok(payload) = serde_json::to_value(ids) {
+                        entities.push(SyncEntityEntry {
+                            kind: "pinned_messages".to_owned(),
+                            entity_key: r.id.get().to_string(),
+                            room_id: Some(room_to_api(r.id)),
+                            payload,
+                            etag: None,
+                            sync_seq: Some(head_seq),
+                            expires_at: None,
+                        });
+                    }
                 }
             }
         }
@@ -1470,6 +1616,11 @@ impl SyncService {
             approvals,
             entities,
             tombstones: Vec::new(),
+            agent_summaries,
+            group_summaries,
+            room_contexts,
+            pinned_counts,
+            room_notifications,
         })
     }
 
@@ -1484,6 +1635,7 @@ impl SyncService {
         limit: usize,
         schema_epoch: &str,
         scope: &SyncAccessScope,
+        include_summaries: bool,
     ) -> Result<SyncResponse, SyncServiceError> {
         let Some(app) = self.app() else {
             return Err(SyncServiceError::Denied("sync service unbound".to_owned()));
@@ -1756,6 +1908,17 @@ impl SyncService {
         }
 
         let mut room_members = Vec::new();
+        let mut group_summary_rooms: BTreeSet<RoomId> = if include_summaries {
+            rooms_by_id
+                .keys()
+                .copied()
+                .filter(|rid| scope.allows_room(*rid))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        let mut group_summaries = Vec::new();
+        let mut active_agents_opt: Option<BTreeSet<String>> = None;
         if !member_keys.is_empty() {
             let space_names = app
                 .agent_turns()
@@ -1773,15 +1936,15 @@ impl SyncService {
                 if !scope.allows_room(rid) {
                     continue;
                 }
-                let lead = self
-                    .db
-                    .rooms()
-                    .get(rid)
-                    .await?
-                    .and_then(|r| r.lead_agent_id);
+                let room_opt = self.db.rooms().get(rid).await?;
+                let lead = room_opt.as_ref().and_then(|r| r.lead_agent_id.clone());
                 let (views, _) = group_info
                     .build_member_views(&snapshot, rid, lead.as_ref(), &space_names, &active_agents)
                     .await;
+                if include_summaries && let Some(ref room) = room_opt {
+                    group_summaries.push(build_group_summary(room, &snapshot, &views));
+                    group_summary_rooms.remove(&rid);
+                }
                 let view_map: BTreeMap<String, GroupMemberView> = views
                     .into_iter()
                     .map(|v| (v.agent_id.as_str().to_owned(), v))
@@ -1801,7 +1964,51 @@ impl SyncService {
                     }
                 }
             }
+            active_agents_opt = Some(active_agents);
         }
+        if include_summaries && !group_summary_rooms.is_empty() {
+            let space_names = app
+                .agent_turns()
+                .scopes()
+                .space_names()
+                .await
+                .unwrap_or_default();
+            let active_agents =
+                active_agents_opt.get_or_insert_with(|| app.live().active_agent_ids());
+            let group_info = app.group_info();
+            for rid in &group_summary_rooms {
+                if let Some(room) = rooms_by_id.get(rid) {
+                    let (views, _) = group_info
+                        .build_member_views(
+                            &snapshot,
+                            *rid,
+                            room.lead_agent_id.as_ref(),
+                            &space_names,
+                            active_agents,
+                        )
+                        .await;
+                    group_summaries.push(build_group_summary(room, &snapshot, &views));
+                }
+            }
+        }
+        let agent_summaries = if include_summaries && !agents.is_empty() {
+            let active_agents =
+                active_agents_opt.get_or_insert_with(|| app.live().active_agent_ids());
+            self.build_agent_summaries(&app, &agents, &snapshot, active_agents)
+                .await
+        } else {
+            Vec::new()
+        };
+        let visible_delta_rooms: Vec<RoomId> = rooms_by_id
+            .keys()
+            .copied()
+            .filter(|rid| scope.allows_room(*rid))
+            .collect();
+        let room_contexts = if include_summaries && !visible_delta_rooms.is_empty() {
+            self.load_room_contexts(&visible_delta_rooms).await
+        } else {
+            BTreeMap::new()
+        };
 
         let mut msg_groups: BTreeMap<RoomId, Vec<Message>> = BTreeMap::new();
         for (mid, seq, room_hint) in message_upserts {
@@ -1852,6 +2059,15 @@ impl SyncService {
         }
 
         let mut entities = Vec::new();
+        let mut pinned_counts = BTreeMap::new();
+        let mut room_notifications = BTreeMap::new();
+        if include_summaries {
+            for rid in &visible_delta_rooms {
+                if let Some(prefs) = notif_map.get(rid) {
+                    room_notifications.insert(rid.get().to_string(), prefs_to_api(prefs));
+                }
+            }
+        }
         for (kind, key, room_hint, seq) in entity_keys {
             if let Some(rid) = room_hint
                 && !scope.allows_room(rid)
@@ -1862,17 +2078,22 @@ impl SyncService {
                 "room_notifications" => {
                     if let Ok(rid) = key.parse::<i64>().map(RoomId::new)
                         && let Some(prefs) = notif_map.get(&rid)
-                        && let Ok(payload) = serde_json::to_value(prefs_to_api(prefs))
                     {
-                        entities.push(SyncEntityEntry {
-                            kind,
-                            entity_key: key,
-                            room_id: Some(room_to_api(rid)),
-                            payload,
-                            etag: None,
-                            sync_seq: Some(seq),
-                            expires_at: None,
-                        });
+                        let api_prefs = prefs_to_api(prefs);
+                        if include_summaries {
+                            room_notifications.insert(rid.get().to_string(), api_prefs.clone());
+                        }
+                        if let Ok(payload) = serde_json::to_value(api_prefs) {
+                            entities.push(SyncEntityEntry {
+                                kind,
+                                entity_key: key,
+                                room_id: Some(room_to_api(rid)),
+                                payload,
+                                etag: None,
+                                sync_seq: Some(seq),
+                                expires_at: None,
+                            });
+                        }
                     } else {
                         tombstones.push(SyncTombstone {
                             entity_kind: ApiSyncEntityKind::EntityCache,
@@ -1893,6 +2114,12 @@ impl SyncService {
                             })
                             .map(|p| p.message.id.get())
                             .collect();
+                        if include_summaries {
+                            pinned_counts.insert(
+                                rid.get().to_string(),
+                                u32::try_from(ids.len()).unwrap_or(u32::MAX),
+                            );
+                        }
                         if let Ok(payload) = serde_json::to_value(ids) {
                             entities.push(SyncEntityEntry {
                                 kind,
@@ -1907,6 +2134,25 @@ impl SyncService {
                     }
                 }
                 _ => {}
+            }
+        }
+        if include_summaries {
+            for rid in &visible_delta_rooms {
+                let key = rid.get().to_string();
+                if pinned_counts.contains_key(&key) {
+                    continue;
+                }
+                if let Ok((pinned, _)) = self.db.pinned_messages().list_for_room(*rid).await
+                    && !pinned.is_empty()
+                {
+                    let count = pinned
+                        .into_iter()
+                        .filter(|p| scope.allows_message(*rid, p.message.id, p.message.created_at))
+                        .count();
+                    if count > 0 {
+                        pinned_counts.insert(key, u32::try_from(count).unwrap_or(u32::MAX));
+                    }
+                }
             }
         }
 
@@ -1925,7 +2171,102 @@ impl SyncService {
             approvals,
             entities,
             tombstones,
+            agent_summaries,
+            group_summaries,
+            room_contexts,
+            pinned_counts,
+            room_notifications,
         })
+    }
+
+    async fn build_agent_summaries(
+        &self,
+        app: &AppState,
+        agents: &[AgentRow],
+        snapshot: &ScopeSnapshot,
+        active_agents: &BTreeSet<String>,
+    ) -> Vec<SyncAgentSummary> {
+        let status = app.agent_provider().status().await.ok();
+        let default_provider = status
+            .as_ref()
+            .and_then(|s| s.provider.as_ref().map(|p| p.as_str().to_owned()));
+        let default_model = status.and_then(|s| s.model);
+        let group_info = app.group_info();
+        let agents_store = app.agents().store();
+        let mut out = Vec::with_capacity(agents.len());
+        for row in agents {
+            let parsed_id = AgentId::parse(row.id.as_str()).ok();
+            let core_agent = parsed_id.as_ref().and_then(|id| snapshot.agents.get(id));
+            let availability_status = match core_agent {
+                Some(agent) => crate::services::group_info::availability_to_api(
+                    group_info.availability_for(agent, active_agents).await,
+                ),
+                None if row.enabled => opensecond_api::agents::AgentAvailabilityStatus::Active,
+                None => opensecond_api::agents::AgentAvailabilityStatus::Offline,
+            };
+            let brain = app.compute().get_agent_brain(row.id.as_str()).await.ok();
+            let primary = brain.as_ref().and_then(|b| b.primary.as_ref());
+            let model_label = Some(opensecond_core::group_info::format_model_compute_label(
+                primary.map(|p| p.device.as_str()),
+                primary.map(|p| p.instance_id.as_str()),
+                default_provider.as_deref(),
+                default_model.as_deref(),
+            ));
+            let mut caps = BTreeSet::new();
+            if let Some(ref aid) = parsed_id {
+                if let Ok(tools) = agents_store.tools(aid).await {
+                    for tool in tools {
+                        match tool {
+                            opensecond_core::agents::AgentTool::Server { name } => {
+                                caps.insert(format!("tool:{name}"));
+                            }
+                            opensecond_core::agents::AgentTool::Mcp { name, .. } => {
+                                caps.insert(format!("mcp:{name}"));
+                            }
+                        }
+                    }
+                }
+                if let Ok(channels) = agents_store.channels(aid).await {
+                    for channel in channels {
+                        caps.insert(format!("channel:{}", channel.kind.as_str()));
+                    }
+                }
+            }
+            if core_agent.is_some_and(|a| a.worker_shell) {
+                caps.insert("worker_shell".to_owned());
+            }
+            let role = core_agent.and_then(|a| a.role.clone());
+            let notification_mode = core_agent
+                .map(|a| crate::services::room_notifications::mode_to_api(a.notification_mode));
+            out.push(SyncAgentSummary {
+                agent_id: row.id.clone(),
+                name: row.name.clone(),
+                role,
+                enabled: row.enabled,
+                availability_status,
+                principal_kind: row.principal_kind,
+                home_space_id: row.home_space,
+                model_label,
+                capabilities: caps.into_iter().collect(),
+                pending_approvals: row.pending_approvals,
+                notification_mode,
+            });
+        }
+        out
+    }
+
+    async fn load_room_contexts(&self, room_ids: &[RoomId]) -> BTreeMap<String, RoomContextUsage> {
+        let mut out = BTreeMap::new();
+        let store = self.db.room_context();
+        for &rid in room_ids {
+            if let Ok(Some(snap)) = store.get(rid).await {
+                out.insert(
+                    rid.get().to_string(),
+                    crate::services::room_context::snapshot_to_api(&snap),
+                );
+            }
+        }
+        out
     }
 
     async fn hydrate_room_row(
@@ -2228,6 +2569,54 @@ impl SyncService {
             }
             SyncEntityKind::EntityCache => Ok(None),
         }
+    }
+}
+
+fn build_group_summary(
+    room: &Room,
+    snapshot: &ScopeSnapshot,
+    member_views: &[GroupMemberView],
+) -> SyncGroupSummary {
+    let agent_count = crate::services::group_info::saturating_u32(member_views.len());
+    let guest_count = crate::services::group_info::saturating_u32(
+        member_views.iter().filter(|m| m.is_guest).count(),
+    );
+    let external_count =
+        crate::services::group_info::saturating_u32(snapshot.external_of(room.id).count());
+    let member_count = 1_u32
+        .saturating_add(agent_count)
+        .saturating_add(external_count);
+    let brief_preview = room
+        .group_brief
+        .as_deref()
+        .map(one_line)
+        .filter(|s| !s.is_empty())
+        .map(|s| preview(&s, GROUP_BRIEF_PREVIEW_CHARS));
+    let brief_version = u32::try_from(room.group_brief_version.max(0)).unwrap_or(0);
+    let members = member_views
+        .iter()
+        .map(|m| SyncGroupMemberSummary {
+            agent_id: m.agent_id.clone(),
+            name: m.name.clone(),
+            role: m.role.clone(),
+            mode: m.mode,
+            is_lead: m.is_lead,
+            is_guest: m.is_guest,
+            availability_status: m.availability_status,
+        })
+        .collect();
+    SyncGroupSummary {
+        room_id: room_to_api(room.id),
+        member_count,
+        agent_count,
+        guest_count,
+        lead_agent_id: room
+            .lead_agent_id
+            .as_ref()
+            .map(|id| ConfiguredAgentId::new(id.as_str())),
+        brief_preview,
+        brief_version,
+        members,
     }
 }
 
@@ -2602,5 +2991,65 @@ mod tests {
         );
         // Room 1's latest message (id=5) is before cutoff (10), so it must not be selected.
         assert_eq!(picked, vec![RoomId::new(2)]);
+    }
+
+    #[test]
+    fn format_chat_message_sse_handles_threshold_compression_and_incompressible_fallback() {
+        use base64::Engine as _;
+
+        // 1. Small payload (<= 2,048 bytes) remains plain chat_message even with zstd enabled.
+        let small_json = r#"{"text":"short"}"#.to_owned();
+        let (small_event, small_payload) =
+            encode_chat_message_sse_payload(small_json.clone(), Some(SseCompressMode::Zstd));
+        assert_eq!(small_event, MESSAGE_EVENT);
+        assert_eq!(small_payload, small_json);
+
+        // 2. Large compressible payload (> 2,048 bytes) emits event: zstd with >= 3x shrink.
+        let raw_large = serde_json::json!({
+            "seq": 99,
+            "text": "## Section\n\n- Reviewed item with no blockers.\n".repeat(120)
+        })
+        .to_string();
+        assert!(raw_large.len() > SSE_COMPRESS_MIN_BYTES);
+        let (compressed_event, wrapped) =
+            encode_chat_message_sse_payload(raw_large.clone(), Some(SseCompressMode::Zstd));
+        assert_eq!(compressed_event, ZSTD_FRAME_EVENT);
+        assert!(
+            wrapped.len() * 3 < raw_large.len(),
+            "expected >= 3x shrinkage (wrapped={} raw={})",
+            wrapped.len(),
+            raw_large.len()
+        );
+        let frame: CompressedSseFrame = serde_json::from_str(&wrapped).unwrap();
+        assert_eq!(frame.event, MESSAGE_EVENT);
+        assert_eq!(frame.encoding, "zstd");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&frame.data)
+            .unwrap();
+        let decoded = zstd::stream::decode_all(&bytes[..]).unwrap();
+        assert_eq!(String::from_utf8(decoded).unwrap(), raw_large);
+
+        // 3. Large incompressible payload (> 2,048 bytes) falls back to plain chat_message.
+        let mut state: u64 = 0x1234_5678_9abc_def0;
+        let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,-./:;<=>?@[]^_`{|}~";
+        let mut noise = String::with_capacity(3_000);
+        for _ in 0..3_000 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let idx = ((state >> 32) as usize) % alphabet.len();
+            noise.push(alphabet[idx] as char);
+        }
+        let raw_noise = serde_json::json!({ "text": noise }).to_string();
+        assert!(raw_noise.len() > SSE_COMPRESS_MIN_BYTES);
+        let (fallback_event, fallback_payload) =
+            encode_chat_message_sse_payload(raw_noise.clone(), Some(SseCompressMode::Zstd));
+        assert_eq!(fallback_event, MESSAGE_EVENT);
+        assert_eq!(fallback_payload, raw_noise);
+
+        // 4. Non-opting client (compress == None) leaves large payload untouched.
+        let (plain_event, plain_payload) = encode_chat_message_sse_payload(raw_large.clone(), None);
+        assert_eq!(plain_event, MESSAGE_EVENT);
+        assert_eq!(plain_payload, raw_large);
     }
 }

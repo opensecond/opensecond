@@ -60,6 +60,11 @@ pub const TURN_END_EVENT: &str = "turn_end";
 /// SSE `event:` name for a change to the room's queued messages (one queued, edited, cancelled,
 /// moved up, or started).
 pub const QUEUE_EVENT: &str = "queue";
+/// SSE `event:` name for a compressed SSE frame emitted when `?sseCompress=zstd` is active.
+pub const ZSTD_FRAME_EVENT: &str = "zstd";
+/// Minimum serialized `chat_message` payload length (strictly exceeded) eligible for per-frame
+/// Zstd compression when `?sseCompress=zstd` is negotiated.
+pub const SSE_COMPRESS_MIN_BYTES: usize = 2_048;
 
 /// What the assistant is doing while it works in a room.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -671,6 +676,48 @@ pub struct LiveTurnEnd {
     pub agent_name: Option<String>,
 }
 
+/// Opt-in per-frame SSE compression mode selected via `?sseCompress=` on `GET /api/live`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum SseCompressMode {
+    /// Compress large `chat_message` frames (`> 2,048` bytes) as `event: zstd`.
+    Zstd,
+}
+
+impl SseCompressMode {
+    /// Canonical lowercase wire word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Zstd => "zstd",
+        }
+    }
+
+    /// Parses a `?sseCompress=` query parameter value (case-insensitive).
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "zstd" => Some(Self::Zstd),
+            _ => None,
+        }
+    }
+}
+
+/// Envelope emitted as `event: zstd` on `GET /api/live?sseCompress=zstd` when a large
+/// `chat_message` payload compresses smaller than its raw JSON.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CompressedSseFrame {
+    /// Original SSE event name (`"chat_message"`).
+    pub event: String,
+    /// Compression algorithm (`"zstd"`).
+    pub encoding: String,
+    /// Standard Base64-encoded Zstd-compressed UTF-8 JSON bytes of the original payload.
+    pub data: String,
+}
+
 /// Reply delivery mode selected via `?delivery=` on `GET /api/live`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -836,6 +883,14 @@ pub struct RoomQuery {
     #[serde(default, alias = "as_agent", skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub as_agent: Option<String>,
+    /// Optional per-frame SSE compression mode (`zstd` for `chat_message` frames over 2 KiB).
+    #[serde(
+        default,
+        alias = "sse_compress",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub sse_compress: Option<SseCompressMode>,
 }
 
 impl RoomQuery {
@@ -849,6 +904,7 @@ impl RoomQuery {
             scope: None,
             since: None,
             as_agent: None,
+            sse_compress: None,
         }
     }
 
@@ -863,6 +919,13 @@ impl RoomQuery {
     #[must_use]
     pub const fn with_delivery(mut self, delivery: LiveDeliveryMode) -> Self {
         self.delivery = Some(delivery);
+        self
+    }
+
+    /// Sets the opt-in per-frame SSE compression mode (`sseCompress`).
+    #[must_use]
+    pub const fn with_sse_compress(mut self, mode: SseCompressMode) -> Self {
+        self.sse_compress = Some(mode);
         self
     }
 
@@ -898,6 +961,9 @@ impl RoomQuery {
         }
         if let Some(since) = self.since {
             parts.push(format!("since={since}"));
+        }
+        if let Some(sse_compress) = self.sse_compress {
+            parts.push(format!("sseCompress={}", sse_compress.as_str()));
         }
         parts.join("&")
     }
@@ -1290,5 +1356,40 @@ mod tests {
 
         let legacy: LiveFocusReply = serde_json::from_str(r#"{"ok":true}"#).unwrap();
         assert!(!legacy.full_ephemeral);
+    }
+
+    #[test]
+    fn sse_compress_mode_query_and_frame_round_trip() {
+        assert_eq!(SseCompressMode::parse("zstd"), Some(SseCompressMode::Zstd));
+        assert_eq!(
+            SseCompressMode::parse(" ZSTD "),
+            Some(SseCompressMode::Zstd)
+        );
+        assert_eq!(SseCompressMode::parse("gzip"), None);
+        assert_eq!(
+            RoomQuery::new(RoomId::new(4))
+                .with_version(LIVE_STREAM_V5)
+                .with_sse_compress(SseCompressMode::Zstd)
+                .to_query(),
+            "room=4&v=5&sseCompress=zstd"
+        );
+        let frame = CompressedSseFrame {
+            event: MESSAGE_EVENT.to_owned(),
+            encoding: SseCompressMode::Zstd.as_str().to_owned(),
+            data: "KLUv/QAA".to_owned(),
+        };
+        let wire = serde_json::to_value(&frame).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({
+                "event": "chat_message",
+                "encoding": "zstd",
+                "data": "KLUv/QAA"
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<CompressedSseFrame>(wire).unwrap(),
+            frame
+        );
     }
 }

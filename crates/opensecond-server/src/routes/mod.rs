@@ -94,6 +94,8 @@ const BEARER: &str = "bearer";
     modifiers(&BearerScheme),
     components(schemas(
         opensecond_api::live::LiveDeliveryMode,
+        opensecond_api::live::SseCompressMode,
+        opensecond_api::live::CompressedSseFrame,
         opensecond_api::live::LiveTypingState,
         opensecond_api::live::LiveTypingPlan,
         opensecond_api::live::ThinkingStepState,
@@ -118,6 +120,9 @@ const BEARER: &str = "bearer";
         opensecond_api::workspace::WorkspaceMigrationEvent,
         opensecond_api::provisioning::ProvisionProgressEvent,
         opensecond_api::sync::SyncQuery,
+        opensecond_api::sync::SyncAgentSummary,
+        opensecond_api::sync::SyncGroupMemberSummary,
+        opensecond_api::sync::SyncGroupSummary,
         opensecond_api::sync::SyncEntityKind,
         opensecond_api::sync::SyncTombstone,
         opensecond_api::sync::SyncRoomMember,

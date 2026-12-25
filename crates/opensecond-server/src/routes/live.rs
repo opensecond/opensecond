@@ -17,8 +17,8 @@ use opensecond_api::live::{
     LiveFocusRequest, LivePlanStatus, LiveSnapshot, LiveStepEvent, LiveStepStatus,
     LiveSubagentStatus, LiveThink, LiveTypingEvent, LiveTypingPlan, LiveTypingState, MESSAGE_EVENT,
     PING_INTERVAL_SECS, PLAN_EVENT, QUEUE_EVENT, RoomQuery, RoomStreamEvent, SNAPSHOT_EVENT,
-    STEP_EVENT, SUBAGENT_EVENT, THINK_EVENT, TURN_END_EVENT, TYPING_EVENT, ThinkingStep,
-    ThinkingStepState,
+    STEP_EVENT, SUBAGENT_EVENT, SseCompressMode, THINK_EVENT, TURN_END_EVENT, TYPING_EVENT,
+    ThinkingStep, ThinkingStepState,
 };
 use opensecond_api::onboarding::ONBOARDING_CHANGED_EVENT;
 use opensecond_api::provisioning::PROVISIONING_EVENT;
@@ -60,9 +60,11 @@ struct StreamQueryParams {
     stream_id: Option<String>,
     #[serde(alias = "focusRoom")]
     focus_room: Option<i64>,
+    #[serde(alias = "sseCompress")]
+    sse_compress: Option<String>,
 }
 
-/// Optional `?v=`, `?delivery=`, `?scope=`, `?since=`, `?as_agent=`, `?streamId=`, and `?focusRoom=` query parameters.
+/// Optional `?v=`, `?delivery=`, `?scope=`, `?since=`, `?as_agent=`, `?streamId=`, `?focusRoom=`, and `?sseCompress=` query parameters.
 #[derive(Clone, Debug)]
 pub(super) struct LiveStreamParams {
     v: Option<u8>,
@@ -72,6 +74,7 @@ pub(super) struct LiveStreamParams {
     as_agent: Option<String>,
     stream_id: Option<String>,
     focus_room: Option<RoomId>,
+    sse_compress: Option<SseCompressMode>,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for LiveStreamParams {
@@ -111,6 +114,10 @@ impl<S: Send + Sync> FromRequestParts<S> for LiveStreamParams {
             .and_then(|p| p.focus_room)
             .filter(|id| *id > 0)
             .map(RoomId::new);
+        let sse_compress = params
+            .as_ref()
+            .and_then(|p| p.sse_compress.as_deref())
+            .and_then(SseCompressMode::parse);
         Ok(Self {
             v,
             delivery,
@@ -119,6 +126,7 @@ impl<S: Send + Sync> FromRequestParts<S> for LiveStreamParams {
             as_agent,
             stream_id,
             focus_room,
+            sse_compress,
         })
     }
 }
@@ -305,6 +313,7 @@ pub(super) async fn live(
                     version: stream_version,
                     default_agent_name,
                     workspace_broadcasts,
+                    sse_compress: params.sse_compress,
                     stopping: app.stopping().clone(),
                 }))
             }
@@ -314,6 +323,7 @@ pub(super) async fn live(
                 access_scope,
                 None,
                 false,
+                params.sse_compress,
                 app.stopping().clone(),
             )),
         };
@@ -378,13 +388,15 @@ pub(super) async fn live(
             access_scope.clone(),
             Some(room),
             true,
+            params.sse_compress,
             app.stopping().clone(),
         ))
     } else {
         None
     };
 
-    let live_stream = build_live_stream(&app, room, resolved, &access_scope).await;
+    let live_stream =
+        build_live_stream(&app, room, resolved, &access_scope, params.sse_compress).await;
     let room_context = room_context_events(
         app.room_context().events().subscribe(),
         room_to_api(room),
@@ -483,6 +495,7 @@ async fn build_live_stream(
     room: RoomId,
     resolved: Option<opensecond_core::live_delivery::ResolvedLiveStream>,
     access_scope: &SyncAccessScope,
+    sse_compress: Option<SseCompressMode>,
 ) -> std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> {
     let initial_task_steps = app.tasks().thinking_steps_for_room(room).await;
     match resolved {
@@ -496,6 +509,7 @@ async fn build_live_stream(
                 default_agent_name,
                 initial_task_steps,
                 access_scope.clone(),
+                sse_compress,
             ))
         }
         Some(resolved) => Box::pin(events_sequenced_with_steps(
@@ -504,6 +518,7 @@ async fn build_live_stream(
             app.stopping().clone(),
             StreamVersion(resolved.version),
             &initial_task_steps,
+            sse_compress,
         )),
         None => Box::pin(events(app.live().subscribe(room), app.stopping().clone())),
     }
@@ -547,7 +562,7 @@ pub(super) fn events_sequenced(
     stopping: CancellationToken,
     version: StreamVersion,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
-    events_sequenced_with_steps(hub, room, stopping, version, &[])
+    events_sequenced_with_steps(hub, room, stopping, version, &[], None)
 }
 
 fn events_sequenced_with_steps(
@@ -556,6 +571,7 @@ fn events_sequenced_with_steps(
     stopping: CancellationToken,
     version: StreamVersion,
     initial_task_steps: &[ThinkingStep],
+    sse_compress: Option<SseCompressMode>,
 ) -> impl Stream<Item = Result<Event, Infallible>> + use<> {
     let (tx, rx) = mpsc::channel::<Event>(128);
     // Subscribe before the response goes out, never inside the spawned relay: an event published
@@ -571,6 +587,7 @@ fn events_sequenced_with_steps(
         tx,
         version,
         (initial, bcast),
+        sse_compress,
     ));
     futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|event| (Ok(event), rx))
@@ -584,6 +601,7 @@ async fn relay_sequenced(
     tx: mpsc::Sender<Event>,
     version: StreamVersion,
     (initial, mut bcast): (LiveSnapshot, broadcast::Receiver<Streamed>),
+    sse_compress: Option<SseCompressMode>,
 ) {
     if tx
         .send(stream_event(&version.snapshot(initial)))
@@ -625,6 +643,7 @@ async fn relay_sequenced(
                     &mut deadline,
                     &mut bcast,
                     version,
+                    sse_compress,
                 )
                 .await
                 {
@@ -648,6 +667,7 @@ async fn handle_sequenced_recv(
     deadline: &mut Option<tokio::time::Instant>,
     bcast: &mut broadcast::Receiver<Streamed>,
     version: StreamVersion,
+    sse_compress: Option<SseCompressMode>,
 ) -> bool {
     let recv = match recv {
         // Another Agent's turn: only a stream that keeps a live turn per Agent hears of it.
@@ -705,7 +725,9 @@ async fn handle_sequenced_recv(
             {
                 return false;
             }
-            tx.send(stream_event(&other)).await.is_ok()
+            tx.send(stream_event_with_compression(&other, sse_compress))
+                .await
+                .is_ok()
         }
         Err(broadcast::error::RecvError::Lagged(_)) => {
             *buffered = None;
@@ -731,30 +753,43 @@ fn coalesced_event(item: Coalesced) -> Event {
 }
 
 fn stream_event(event: &RoomStreamEvent) -> Event {
-    let (name, json, sse_id) = match event {
-        RoomStreamEvent::Snapshot(snap) => (SNAPSHOT_EVENT, serde_json::to_string(snap), None),
-        RoomStreamEvent::Delta(delta) => (DELTA_EVENT, serde_json::to_string(delta), None),
-        RoomStreamEvent::Think(think) => (THINK_EVENT, serde_json::to_string(think), None),
-        RoomStreamEvent::Step(step) => (STEP_EVENT, serde_json::to_string(step), None),
-        RoomStreamEvent::Plan(plan) => (PLAN_EVENT, serde_json::to_string(plan), None),
-        RoomStreamEvent::Subagent(sub) => (SUBAGENT_EVENT, serde_json::to_string(sub), None),
-        RoomStreamEvent::Typing(typing) => (TYPING_EVENT, serde_json::to_string(typing), None),
-        RoomStreamEvent::Message(msg) => (
-            MESSAGE_EVENT,
-            serde_json::to_string(msg),
-            msg.seq.filter(|s| *s > 0),
-        ),
-        RoomStreamEvent::TurnEnd(end) => (TURN_END_EVENT, serde_json::to_string(end), None),
-        RoomStreamEvent::Queue(queue) => (QUEUE_EVENT, serde_json::to_string(queue), None),
-    };
-    let payload = json.unwrap_or_else(|_| "null".to_owned());
-    let mut sse = Event::default().event(name).data(payload);
-    if let Some(id) = sse_id {
-        sse = sse.id(id.to_string());
-    }
-    sse
+    stream_event_with_compression(event, None)
 }
 
+fn stream_event_with_compression(
+    event: &RoomStreamEvent,
+    sse_compress: Option<SseCompressMode>,
+) -> Event {
+    if let RoomStreamEvent::Message(msg) = event {
+        let payload = serde_json::to_string(msg).unwrap_or_else(|_| "null".to_owned());
+        return crate::services::sync::format_chat_message_sse(
+            payload,
+            msg.seq.filter(|s| *s > 0),
+            sse_compress,
+        );
+    }
+    let (name, json) = match event {
+        RoomStreamEvent::Snapshot(snap) => (SNAPSHOT_EVENT, serde_json::to_string(snap)),
+        RoomStreamEvent::Delta(delta) => (DELTA_EVENT, serde_json::to_string(delta)),
+        RoomStreamEvent::Think(think) => (THINK_EVENT, serde_json::to_string(think)),
+        RoomStreamEvent::Step(step) => (STEP_EVENT, serde_json::to_string(step)),
+        RoomStreamEvent::Plan(plan) => (PLAN_EVENT, serde_json::to_string(plan)),
+        RoomStreamEvent::Subagent(sub) => (SUBAGENT_EVENT, serde_json::to_string(sub)),
+        RoomStreamEvent::Typing(typing) => (TYPING_EVENT, serde_json::to_string(typing)),
+        RoomStreamEvent::Message(_) => {
+            return Event::default().event(MESSAGE_EVENT).data("null");
+        }
+        RoomStreamEvent::TurnEnd(end) => (TURN_END_EVENT, serde_json::to_string(end)),
+        RoomStreamEvent::Queue(queue) => (QUEUE_EVENT, serde_json::to_string(queue)),
+    };
+    let payload = json.unwrap_or_else(|_| "null".to_owned());
+    Event::default().event(name).data(payload)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "buffered room SSE relay setup including scope filter and optional frame compression"
+)]
 fn events_buffered_scoped(
     hub: LiveHub,
     room: RoomId,
@@ -763,6 +798,7 @@ fn events_buffered_scoped(
     default_agent_name: String,
     initial_task_steps: Vec<ThinkingStep>,
     scope: SyncAccessScope,
+    sse_compress: Option<SseCompressMode>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     let (tx, rx) = mpsc::channel::<Event>(128);
     let subscribed = hub.subscribe_v2(room);
@@ -776,6 +812,7 @@ fn events_buffered_scoped(
         initial_task_steps,
         subscribed,
         scope,
+        sse_compress,
     ));
     futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|event| (Ok(event), rx))
@@ -929,6 +966,7 @@ struct MultiplexedHomeConfig {
     version: StreamVersion,
     default_agent_name: Option<String>,
     workspace_broadcasts: Option<HomeWorkspaceBroadcasts>,
+    sse_compress: Option<SseCompressMode>,
     stopping: CancellationToken,
 }
 
@@ -1266,6 +1304,7 @@ fn multiplexed_home_stream(
         version,
         default_agent_name,
         workspace_broadcasts,
+        sse_compress,
         stopping,
     } = config;
     let task_stopping = stopping.clone();
@@ -1284,7 +1323,11 @@ fn multiplexed_home_stream(
             if seq > last_seq {
                 last_seq = seq;
             }
-            if tx.send(ev.to_sse_event_for_scope(&scope)).await.is_err() {
+            if tx
+                .send(ev.to_sse_event_for_scope_with_compression(&scope, sse_compress))
+                .await
+                .is_err()
+            {
                 return;
             }
         }
@@ -1396,7 +1439,11 @@ fn multiplexed_home_stream(
                         if seq > last_seq {
                             last_seq = seq;
                         }
-                        if tx.send(ev.to_sse_event_for_scope(&scope)).await.is_err() {
+                        if tx
+                            .send(ev.to_sse_event_for_scope_with_compression(&scope, sse_compress))
+                            .await
+                            .is_err()
+                        {
                             return;
                         }
                     }
@@ -1479,6 +1526,7 @@ fn sync_entity_stream(
     scope: SyncAccessScope,
     room_filter: Option<RoomId>,
     skip_live_chat_messages: bool,
+    sse_compress: Option<SseCompressMode>,
     stopping: CancellationToken,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     let (tx, out_rx) = mpsc::channel::<Event>(128);
@@ -1498,7 +1546,11 @@ fn sync_entity_stream(
             if seq > last_seq {
                 last_seq = seq;
             }
-            if tx.send(ev.to_sse_event_for_scope(&scope)).await.is_err() {
+            if tx
+                .send(ev.to_sse_event_for_scope_with_compression(&scope, sse_compress))
+                .await
+                .is_err()
+            {
                 return;
             }
         }
@@ -1524,7 +1576,11 @@ fn sync_entity_stream(
                         if seq > last_seq {
                             last_seq = seq;
                         }
-                        if tx.send(ev.to_sse_event_for_scope(&scope)).await.is_err() {
+                        if tx
+                            .send(ev.to_sse_event_for_scope_with_compression(&scope, sse_compress))
+                            .await
+                            .is_err()
+                        {
                             return;
                         }
                     }
@@ -1711,13 +1767,14 @@ async fn relay_buffered(
         initial_task_steps,
         subscribed,
         SyncAccessScope::OwnerWorkspace,
+        None,
     )
     .await;
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "buffered relay loop state with initial task steps and fail-closed ReadableScope filter"
+    reason = "buffered relay loop state with initial task steps, ReadableScope filter, and optional frame compression"
 )]
 async fn relay_buffered_scoped(
     hub: LiveHub,
@@ -1729,6 +1786,7 @@ async fn relay_buffered_scoped(
     initial_task_steps: Vec<ThinkingStep>,
     (initial, mut bcast): (LiveSnapshot, broadcast::Receiver<Streamed>),
     scope: SyncAccessScope,
+    sse_compress: Option<SseCompressMode>,
 ) {
     let origin = tokio::time::Instant::now();
     let mut tracker = BufferedRelayTracker::new("main", default_agent_name);
@@ -1799,6 +1857,7 @@ async fn relay_buffered_scoped(
                     &initial_task_steps,
                     now_ms,
                     &scope,
+                    sse_compress,
                 )
                 .await
                 {
@@ -1826,6 +1885,7 @@ async fn handle_buffered_recv(
     fallback_task_steps: &[ThinkingStep],
     now_ms: u64,
     scope: &SyncAccessScope,
+    sse_compress: Option<SseCompressMode>,
 ) -> bool {
     let fallback_started_at = opensecond_core::SystemClock.now().to_string();
     let event = match recv {
@@ -2009,9 +2069,12 @@ async fn handle_buffered_recv(
                     return false;
                 }
             }
-            tx.send(stream_event(&RoomStreamEvent::Message(msg)))
-                .await
-                .is_ok()
+            tx.send(stream_event_with_compression(
+                &RoomStreamEvent::Message(msg),
+                sse_compress,
+            ))
+            .await
+            .is_ok()
         }
         RoomStreamEvent::TurnEnd(end) => {
             pending_steps.remove(&end.turn);

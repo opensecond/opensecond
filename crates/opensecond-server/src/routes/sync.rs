@@ -17,7 +17,7 @@ use crate::extract::DeviceSessionOnly;
 use crate::services::sync::{SyncBuildOutcome, SyncRequest, SyncServiceError};
 
 const CACHE_CONTROL: &str = "private, no-cache";
-const VARY_VALUE: &str = "accept-encoding";
+const VARY_VALUE: &str = "accept-encoding, x-opensecond-zstd-dict";
 
 /// Returns a bootstrap snapshot (`since=0` or omitted), incremental delta page, or full-reset
 /// envelope (`reset: true`) when `since` fell behind retention or moved ahead of server head.
@@ -35,7 +35,10 @@ const VARY_VALUE: &str = "accept-encoding";
             status = 200,
             description = "Bootstrap, delta, or reset sync envelope",
             body = SyncResponse,
-            headers(("etag" = String, description = "Weak sync ETag for conditional requests"))
+            headers(
+                ("etag" = String, description = "Weak sync ETag for conditional requests"),
+                ("x-opensecond-zstd-dict" = Option<String>, description = "Static Zstd dictionary version used when negotiated")
+            )
         ),
         (
             status = 304,
@@ -98,6 +101,12 @@ pub(super) async fn sync(
             .get(header::ACCEPT_ENCODING)
             .and_then(|v| v.to_str().ok()),
     );
+    let dict_v1_requested = crate::services::sync_dict::requests_dict_v1(
+        headers
+            .get(opensecond_api::headers::OPENSECOND_ZSTD_DICT)
+            .and_then(|v| v.to_str().ok()),
+    );
+    let include_summaries = params.include_summaries.unwrap_or(false);
     match Box::pin(app.sync().build_sync(SyncRequest {
         since,
         requested_rooms,
@@ -106,6 +115,7 @@ pub(super) async fn sync(
         access_scope: &access_scope,
         rooms_limit: params.rooms_limit,
         messages_per_room: params.messages_per_room,
+        include_summaries,
     }))
     .await
     {
@@ -122,31 +132,7 @@ pub(super) async fn sync(
                 .unwrap_or_else(|_| ApiError::Internal.into_response())
         }
         Ok(SyncBuildOutcome::Envelope { cached }) => {
-            let (body, content_encoding) = match encoding {
-                ContentEncoding::Zstd => match cached.zstd_bytes() {
-                    Some(bytes) => (bytes, Some("zstd")),
-                    None => (cached.body.clone(), None),
-                },
-                ContentEncoding::Gzip => match cached.gzip_bytes() {
-                    Some(bytes) => (bytes, Some("gzip")),
-                    None => (cached.body.clone(), None),
-                },
-                ContentEncoding::Identity => (cached.body.clone(), None),
-            };
-            let mut builder = Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, "application/json")
-                .header(header::CACHE_CONTROL, CACHE_CONTROL)
-                .header(header::VARY, VARY_VALUE);
-            if let Ok(tag) = HeaderValue::from_str(&cached.etag) {
-                builder = builder.header(header::ETAG, tag);
-            }
-            if let Some(value) = content_encoding {
-                builder = builder.header(header::CONTENT_ENCODING, value);
-            }
-            builder
-                .body(axum::body::Body::from(body))
-                .unwrap_or_else(|_| ApiError::Internal.into_response())
+            encode_sync_envelope(&cached, encoding, dict_v1_requested)
         }
         Err(SyncServiceError::InvalidAgent(msg)) => bad_request(msg),
         Err(SyncServiceError::Denied(msg)) => forbidden(msg),
@@ -155,6 +141,52 @@ pub(super) async fn sync(
             ApiError::Internal.into_response()
         }
     }
+}
+
+fn encode_sync_envelope(
+    cached: &crate::services::sync::CachedSyncBody,
+    encoding: ContentEncoding,
+    dict_v1_requested: bool,
+) -> Response {
+    let (body, content_encoding, used_dict) = match encoding {
+        ContentEncoding::Zstd if dict_v1_requested => match cached.zstd_dict_v1_bytes() {
+            Some(bytes) => (
+                bytes,
+                Some("zstd"),
+                Some(opensecond_api::headers::OPENSECOND_ZSTD_DICT_V1),
+            ),
+            None => match cached.zstd_bytes() {
+                Some(bytes) => (bytes, Some("zstd"), None),
+                None => (cached.body.clone(), None, None),
+            },
+        },
+        ContentEncoding::Zstd => match cached.zstd_bytes() {
+            Some(bytes) => (bytes, Some("zstd"), None),
+            None => (cached.body.clone(), None, None),
+        },
+        ContentEncoding::Gzip => match cached.gzip_bytes() {
+            Some(bytes) => (bytes, Some("gzip"), None),
+            None => (cached.body.clone(), None, None),
+        },
+        ContentEncoding::Identity => (cached.body.clone(), None, None),
+    };
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CACHE_CONTROL, CACHE_CONTROL)
+        .header(header::VARY, VARY_VALUE);
+    if let Ok(tag) = HeaderValue::from_str(&cached.etag) {
+        builder = builder.header(header::ETAG, tag);
+    }
+    if let Some(value) = content_encoding {
+        builder = builder.header(header::CONTENT_ENCODING, value);
+    }
+    if let Some(dict_ver) = used_dict {
+        builder = builder.header(opensecond_api::headers::OPENSECOND_ZSTD_DICT, dict_ver);
+    }
+    builder
+        .body(axum::body::Body::from(body))
+        .unwrap_or_else(|_| ApiError::Internal.into_response())
 }
 
 fn parse_rooms_csv(raw: Option<&str>) -> Result<Vec<RoomId>, String> {

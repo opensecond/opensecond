@@ -4,16 +4,26 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::agents::AgentRow;
+use crate::agents::{AgentAvailabilityStatus, AgentPrincipalKind, AgentRow};
 use crate::approvals::Approval;
 use crate::canonical_threads::ThreadSummary;
 use crate::chat::ChatMessage;
-use crate::ids::{ApprovalId, RoomId};
+use crate::ids::{ApprovalId, ConfiguredAgentId, RoomId};
+use crate::room_context::RoomContextUsage;
+use crate::room_notifications::{NotificationMode, RoomNotificationPrefs};
 use crate::rooms::RoomRow;
-use crate::scopes::{GroupInfoResponse, GroupMemberView};
+use crate::scopes::{AgentMode, GroupInfoResponse, GroupMemberView};
 use crate::serde_util::is_false;
 use crate::spaces::SpaceView;
 use crate::time::Timestamp;
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if takes a reference"
+)]
+const fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
 
 /// SSE `event:` name for Agent Info updates or deletions on `v=5` streams.
 pub const AGENT_UPDATED_EVENT: &str = "agent_updated";
@@ -63,6 +73,14 @@ pub struct SyncQuery {
         skip_serializing_if = "Option::is_none"
     )]
     pub rooms_limit: Option<usize>,
+    /// When `true`, folds compact `agentSummaries`, `groupSummaries`, `roomContexts`,
+    /// `pinnedCounts`, and `roomNotifications` into the response to avoid N+1 client fetches.
+    #[serde(
+        default,
+        alias = "include_summaries",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub include_summaries: Option<bool>,
 }
 
 /// Entity families emitted in delta sync tombstones.
@@ -157,6 +175,92 @@ pub struct SyncMessage {
     pub is_guest_authored: bool,
 }
 
+/// Compact non-secret summary of a visible agent folded into `GET /api/sync?includeSummaries=true`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SyncAgentSummary {
+    /// Agent id.
+    pub agent_id: ConfiguredAgentId,
+    /// Display name.
+    pub name: String,
+    /// Optional concise role subtitle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// Whether the agent is enabled.
+    pub enabled: bool,
+    /// Live availability status.
+    pub availability_status: AgentAvailabilityStatus,
+    /// Security principal classification.
+    pub principal_kind: AgentPrincipalKind,
+    /// Owning Space id.
+    pub home_space_id: i64,
+    /// Human-readable model/compute label (no secrets or credentials).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_label: Option<String>,
+    /// Deduplicated non-secret capability tags (`tool:<name>`, `mcp:<name>`, `channel:<kind>`, `worker_shell`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+    /// Number of pending approval requests for this agent.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub pending_approvals: u32,
+    /// Default notification preference.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notification_mode: Option<NotificationMode>,
+}
+
+/// Compact member entry inside a [`SyncGroupSummary`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SyncGroupMemberSummary {
+    /// Member agent id.
+    pub agent_id: ConfiguredAgentId,
+    /// Member display name.
+    pub name: String,
+    /// Optional concise role subtitle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// Canonical turn-taking mode.
+    pub mode: AgentMode,
+    /// Whether this member is the designated group lead.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_lead: bool,
+    /// Whether this member participates as an isolated guest.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_guest: bool,
+    /// Live availability status.
+    pub availability_status: AgentAvailabilityStatus,
+}
+
+/// Compact room/group summary folded into `GET /api/sync?includeSummaries=true`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SyncGroupSummary {
+    /// Visible room id.
+    pub room_id: RoomId,
+    /// Total member count including the owner.
+    pub member_count: u32,
+    /// Count of agent members in the room.
+    pub agent_count: u32,
+    /// Count of guest agent members in the room.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub guest_count: u32,
+    /// Optional designated group lead agent id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_agent_id: Option<ConfiguredAgentId>,
+    /// Truncated single-line preview of the group brief.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_preview: Option<String>,
+    /// Monotonic group brief version counter.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub brief_version: u32,
+    /// Compact summaries for visible agent members in this room.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<SyncGroupMemberSummary>,
+}
+
 /// 1-RTT delta sync envelope returned by `GET /api/sync`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -200,6 +304,21 @@ pub struct SyncResponse {
     /// Deletion tombstones to remove from local mirrors.
     #[serde(default)]
     pub tombstones: Vec<SyncTombstone>,
+    /// Compact visible agent summaries populated when `includeSummaries=true`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_summaries: Vec<SyncAgentSummary>,
+    /// Compact visible room/group summaries populated when `includeSummaries=true`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_summaries: Vec<SyncGroupSummary>,
+    /// Compact per-room context usage keyed by decimal room id when `includeSummaries=true`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub room_contexts: BTreeMap<String, RoomContextUsage>,
+    /// Per-room visible pinned message counts keyed by decimal room id when `includeSummaries=true`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pinned_counts: BTreeMap<String, u32>,
+    /// Per-room notification preferences keyed by decimal room id when `includeSummaries=true`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub room_notifications: BTreeMap<String, RoomNotificationPrefs>,
 }
 
 /// Typed `event: agent_updated` SSE `v=5` payload.
@@ -336,6 +455,11 @@ mod tests {
                 room_id: Some(RoomId::new(14)),
                 seq: Some(41),
             }],
+            agent_summaries: Vec::new(),
+            group_summaries: Vec::new(),
+            room_contexts: BTreeMap::new(),
+            pinned_counts: BTreeMap::new(),
+            room_notifications: BTreeMap::new(),
         };
         let wire = serde_json::to_value(&resp).unwrap();
         for key in [
@@ -356,10 +480,137 @@ mod tests {
         ] {
             assert!(wire.get(key).is_some(), "missing key {key}");
         }
+        for absent in [
+            "agentSummaries",
+            "groupSummaries",
+            "roomContexts",
+            "pinnedCounts",
+            "roomNotifications",
+        ] {
+            assert!(
+                wire.get(absent).is_none(),
+                "expected empty summary field {absent} to be omitted"
+            );
+        }
         assert_eq!(wire["tombstones"][0]["entityKind"], "room_member");
         assert_eq!(wire["tombstones"][0]["entityId"], "14:researcher");
         assert_eq!(wire["tombstones"][0]["roomId"], 14);
         assert_eq!(wire["tombstones"][0]["seq"], 41);
+        assert_eq!(serde_json::from_value::<SyncResponse>(wire).unwrap(), resp);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "verifies SyncQuery aliases and all 5 folded summary fields in one round-trip test"
+    )]
+    fn sync_query_and_summary_fields_round_trip_in_camel_case() {
+        let camel: SyncQuery = serde_json::from_value(serde_json::json!({
+            "since": 5,
+            "includeSummaries": true
+        }))
+        .unwrap();
+        assert_eq!(camel.include_summaries, Some(true));
+        let snake: SyncQuery = serde_json::from_value(serde_json::json!({
+            "since": 5,
+            "include_summaries": true
+        }))
+        .unwrap();
+        assert_eq!(snake.include_summaries, Some(true));
+
+        let mut room_contexts = BTreeMap::new();
+        room_contexts.insert(
+            "14".to_owned(),
+            RoomContextUsage {
+                used_tokens: 1_200,
+                max_tokens: 200_000,
+                percent: 1,
+                input_tokens: None,
+                cache_read_tokens: None,
+                cache_write_tokens: None,
+                model: Some("auto".to_owned()),
+                estimated: false,
+                compacted_at: None,
+                updated_at: Timestamp::new("2026-12-25T12:00:00.000Z"),
+            },
+        );
+        let mut pinned_counts = BTreeMap::new();
+        pinned_counts.insert("14".to_owned(), 2);
+        let mut room_notifications = BTreeMap::new();
+        room_notifications.insert(
+            "14".to_owned(),
+            RoomNotificationPrefs {
+                mode: NotificationMode::Muted,
+                ..RoomNotificationPrefs::default()
+            },
+        );
+
+        let resp = SyncResponse {
+            seq: 10,
+            reset: false,
+            has_more: false,
+            server_time: Timestamp::new("2026-12-25T12:00:00.000Z"),
+            server_schema_epoch: "v1".to_owned(),
+            spaces: Vec::new(),
+            rooms: Vec::new(),
+            agents: Vec::new(),
+            room_members: Vec::new(),
+            messages_by_room: BTreeMap::new(),
+            threads: Vec::new(),
+            approvals: Vec::new(),
+            entities: Vec::new(),
+            tombstones: Vec::new(),
+            agent_summaries: vec![SyncAgentSummary {
+                agent_id: ConfiguredAgentId::new("helper-1"),
+                name: "Helper".to_owned(),
+                role: Some("Analyst".to_owned()),
+                enabled: true,
+                availability_status: AgentAvailabilityStatus::Active,
+                principal_kind: AgentPrincipalKind::InternalSpecialist,
+                home_space_id: 1,
+                model_label: Some("Auto".to_owned()),
+                capabilities: vec!["tool:search".to_owned()],
+                pending_approvals: 1,
+                notification_mode: Some(NotificationMode::Important),
+            }],
+            group_summaries: vec![SyncGroupSummary {
+                room_id: RoomId::new(14),
+                member_count: 2,
+                agent_count: 1,
+                guest_count: 0,
+                lead_agent_id: Some(ConfiguredAgentId::new("helper-1")),
+                brief_preview: Some("Shared workspace notes".to_owned()),
+                brief_version: 3,
+                members: vec![SyncGroupMemberSummary {
+                    agent_id: ConfiguredAgentId::new("helper-1"),
+                    name: "Helper".to_owned(),
+                    role: Some("Analyst".to_owned()),
+                    mode: AgentMode::Listen,
+                    is_lead: true,
+                    is_guest: false,
+                    availability_status: AgentAvailabilityStatus::Active,
+                }],
+            }],
+            room_contexts,
+            pinned_counts,
+            room_notifications,
+        };
+        let wire = serde_json::to_value(&resp).unwrap();
+        assert_eq!(wire["agentSummaries"][0]["agentId"], "helper-1");
+        assert_eq!(wire["agentSummaries"][0]["availabilityStatus"], "active");
+        assert_eq!(wire["agentSummaries"][0]["homeSpaceId"], 1);
+        assert_eq!(wire["agentSummaries"][0]["modelLabel"], "Auto");
+        assert_eq!(wire["groupSummaries"][0]["roomId"], 14);
+        assert_eq!(wire["groupSummaries"][0]["memberCount"], 2);
+        assert_eq!(wire["groupSummaries"][0]["agentCount"], 1);
+        assert_eq!(
+            wire["groupSummaries"][0]["briefPreview"],
+            "Shared workspace notes"
+        );
+        assert_eq!(wire["groupSummaries"][0]["members"][0]["isLead"], true);
+        assert_eq!(wire["roomContexts"]["14"]["usedTokens"], 1_200);
+        assert_eq!(wire["pinnedCounts"]["14"], 2);
+        assert_eq!(wire["roomNotifications"]["14"]["mode"], "muted");
         assert_eq!(serde_json::from_value::<SyncResponse>(wire).unwrap(), resp);
     }
 
