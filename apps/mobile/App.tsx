@@ -12,19 +12,24 @@ import { UndoToast } from "@/features/needsYou/UndoToast";
 import { inBackground } from "@/log";
 import { RootStack, linking } from "@/navigation/RootStack";
 import { navigationTheme } from "@/navigation/theme";
-import { foregroundEvery } from "@/health/sharing";
+import { attachMobileLifecycleObservers, dispatchMobileLifecycle, initMobileKernel } from "@/plugins";
 import {
   actionsStore,
+  activeServerId,
+  api,
+  connectionStore,
   fallbackStore,
   healthStore,
   liveActivities,
   mobileTransport,
   networkMonitor,
+  prefsStore,
   pushStore,
   roomSyncStore,
   sessionStore,
   stateSnapshot,
   syncEngine,
+  themeStore,
 } from "@/services";
 import { followAppFocus } from "@/state/appFocus";
 import { usePrefs, useSession } from "@/state/hooks";
@@ -35,10 +40,29 @@ import { currentTheme, shownTheme } from "@/state/theme";
 import { reduceTransparencyStore } from "@/ui";
 
 followAppFocus();
+initMobileKernel({
+  api,
+  syncEngine,
+  session: sessionStore,
+  connection: connectionStore,
+  prefs: prefsStore,
+  theme: themeStore,
+  push: pushStore,
+  health: healthStore,
+  liveActivities,
+});
+attachMobileLifecycleObservers({
+  sessionStore,
+  fallbackStore,
+  connectionStore,
+  roomSyncStore,
+  getActiveServerId: activeServerId,
+  getNetworkKind: () => networkMonitor.getSnapshot()?.kind,
+});
 inBackground(networkMonitor.start(), "App: network monitor");
 inBackground(sessionStore.getState().start(), "App: start");
-// With Share Health on, Health's changes are listened for from launch: Health wakes the app in the background for them.
-inBackground(healthStore.getState().start(), "App: health");
+// Boot plugin lifecycle hooks (including Health's launch listener when Share Health is on).
+inBackground(dispatchMobileLifecycle({ type: "boot", serverId: activeServerId() }), "App: kernel boot");
 // Live activities' tokens are listened for from launch too: the server's push that starts one wakes the app for its token.
 inBackground(liveActivities.start(), "App: live activities");
 // The server's health is checked only while the app is in front (src/state/fallback.ts).
@@ -50,6 +74,7 @@ const handleAppResume = createAppResumeHandler({
   onBackground: () => {
     roomSyncStore.getState().setSsePaused(true);
     syncEngine.setForeground(false);
+    inBackground(dispatchMobileLifecycle({ type: "background" }), "App: kernel background");
   },
   onResumeFromBackground: () => {
     roomSyncStore.getState().setSsePaused(false);
@@ -58,7 +83,7 @@ const handleAppResume = createAppResumeHandler({
   },
   onActive: () => {
     if (!pushStore.getState().registered) inBackground(pushStore.getState().sync(), "App: sync");
-    inBackground(healthStore.getState().sync(foregroundEvery), "App: health sync");
+    inBackground(dispatchMobileLifecycle({ type: "foreground" }), "App: kernel foreground");
     inBackground(mobileTransport.onForeground(), "App: foreground liveness");
   },
 });

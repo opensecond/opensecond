@@ -164,4 +164,37 @@ describe("client workspace microkernel boundaries (ADR 0049)", () => {
     }
     expect(violations).toEqual([]);
   });
+
+  it("prevents mobile plugins from importing sibling plugins directly", () => {
+    const pluginsRoot = path.join(REPO_ROOT, "apps", "mobile", "src", "plugins");
+    const pluginDirs = readdirSync(pluginsRoot).filter((name) => statSync(path.join(pluginsRoot, name)).isDirectory());
+    expect(pluginDirs.length).toBeGreaterThan(0);
+    const pluginSet = new Set(pluginDirs);
+    const violations: string[] = [];
+
+    for (const pluginName of pluginDirs) {
+      for (const file of walkSourceFiles(path.join(pluginsRoot, pluginName))) {
+        const rel = path.relative(REPO_ROOT, file);
+        const content = readFileSync(file, "utf8");
+        for (const spec of extractImportSpecifiers(content)) {
+          if (spec.startsWith("@/plugins/")) {
+            const aliasTop = spec.slice("@/plugins/".length).split("/")[0];
+            if (aliasTop && aliasTop !== pluginName && pluginSet.has(aliasTop)) {
+              violations.push(`${rel} -> ${spec} (sibling plugin "${aliasTop}")`);
+            }
+            continue;
+          }
+          if (!spec.startsWith(".")) continue;
+          const target = path.resolve(path.dirname(file), spec);
+          const relToPlugins = path.relative(pluginsRoot, target);
+          if (relToPlugins.startsWith("..")) continue;
+          const targetTop = relToPlugins.split(path.sep)[0];
+          if (targetTop && targetTop !== pluginName && pluginSet.has(targetTop)) {
+            violations.push(`${rel} -> ${spec} (sibling plugin "${targetTop}")`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });
