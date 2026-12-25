@@ -25,7 +25,13 @@ export async function decideIssue(
               status: "working" as const,
               action: undefined,
               decision: undefined,
-              live: issue.live ? { ...issue.live, state: "running" as const, doing: choice } : undefined,
+              live: {
+                ...(issue.live ?? { alarm: false }),
+                state: "running" as const,
+                threadGroup: "working" as const,
+                threadState: "running" as const,
+                doing: choice,
+              },
               last: choice,
             }
           : issue,

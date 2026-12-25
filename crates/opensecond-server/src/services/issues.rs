@@ -5,7 +5,7 @@
 //! Zero second store: every issue is a regular `thread_work` / `tasks` row with its existing
 //! backing Thread room, assignee, status, and decision prompt.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use opensecond_api::chat::MessageBlock;
 use opensecond_api::issues::{
@@ -266,9 +266,14 @@ impl IssuesService {
         }
         let by_id: BTreeMap<i64, &Task> = open_tasks.iter().map(|t| (t.id.get(), t)).collect();
         let task_ids: Vec<TaskId> = scored.iter().map(|s| TaskId::new(s.id)).collect();
-        let (thread_rooms, all_agents) = tokio::try_join!(
+        let matched_tasks: Vec<Task> = scored
+            .iter()
+            .filter_map(|s| by_id.get(&s.id).map(|t| (*t).clone()))
+            .collect();
+        let (thread_rooms, all_agents, running_ids) = tokio::try_join!(
             self.inner.rooms_store.of_tasks(&task_ids),
             self.inner.agents.list(),
+            self.inner.tasks.live_running_task_ids(&matched_tasks),
         )?;
         let agent_names = agent_name_map(&all_agents);
         let duplicates = scored
@@ -288,6 +293,7 @@ impl IssuesService {
                     agent_name,
                     thread_room: thread_rooms.get(&task.id).map(|r| room_to_api(r.id)),
                     channel_id: task.room.map(room_to_api),
+                    is_running: Some(running_ids.contains(&task.id)),
                     score_bps: s.score_bps,
                 })
             })
@@ -364,7 +370,12 @@ impl IssuesService {
                 .await?;
             let thread_rooms = self.inner.rooms_store.of_tasks(&[tid]).await?;
             let thread_room = thread_rooms.get(&tid).map(|r| room_to_api(r.id));
-            let card = build_issue_card(&task, &agent_names, thread_room);
+            let running_ids = self
+                .inner
+                .tasks
+                .live_running_task_ids(std::slice::from_ref(&task))
+                .await?;
+            let card = build_issue_card(&task, &agent_names, thread_room, &running_ids);
             self.inner
                 .talk
                 .emit_assistant_message_with_blocks(
@@ -496,7 +507,12 @@ impl IssuesService {
         };
 
         let thread_room_api = thread_room_id.map(room_to_api);
-        let card = build_issue_card(&task, &agent_names, thread_room_api);
+        let running_ids = self
+            .inner
+            .tasks
+            .live_running_task_ids(std::slice::from_ref(&task))
+            .await?;
+        let card = build_issue_card(&task, &agent_names, thread_room_api, &running_ids);
         let owner_word = agent_names
             .get(chosen_agent.as_str())
             .map_or("I am", String::as_str);
@@ -686,7 +702,10 @@ impl IssuesService {
             })
             .collect();
         let task_ids: Vec<TaskId> = all_tasks.iter().map(|t| t.id).collect();
-        let thread_rooms = self.inner.rooms_store.of_tasks(&task_ids).await?;
+        let (thread_rooms, running_ids) = tokio::try_join!(
+            self.inner.rooms_store.of_tasks(&task_ids),
+            self.inner.tasks.live_running_task_ids(&all_tasks),
+        )?;
 
         match intent {
             IssuesIntent::LookupKey(raw_id) => {
@@ -697,7 +716,15 @@ impl IssuesService {
                 };
                 if let Some(task) = found {
                     let tr = thread_rooms.get(&task.id).map(|r| room_to_api(r.id));
-                    let card = build_issue_card(&task, &agent_names, tr);
+                    let lookup_running = if all_tasks.iter().any(|t| t.id == task.id) {
+                        running_ids
+                    } else {
+                        self.inner
+                            .tasks
+                            .live_running_task_ids(std::slice::from_ref(&task))
+                            .await?
+                    };
+                    let card = build_issue_card(&task, &agent_names, tr, &lookup_running);
                     self.emit(
                         room,
                         task.key(),
@@ -727,7 +754,12 @@ impl IssuesService {
                         .into_iter()
                         .map(|t| {
                             let tr = thread_rooms.get(&t.id).map(|r| room_to_api(r.id));
-                            MessageBlock::IssueCard(Box::new(build_issue_card(t, &agent_names, tr)))
+                            MessageBlock::IssueCard(Box::new(build_issue_card(
+                                t,
+                                &agent_names,
+                                tr,
+                                &running_ids,
+                            )))
                         })
                         .collect();
                     self.emit(room, text, blocks).await?;
@@ -748,7 +780,8 @@ impl IssuesService {
                     self.emit(room, format!("Nothing open for {label}."), Vec::new())
                         .await?;
                 } else {
-                    let items = build_list_items(&open_for, &agent_names, &thread_rooms);
+                    let items =
+                        build_list_items(&open_for, &agent_names, &thread_rooms, &running_ids);
                     self.emit(
                         room,
                         format!("{label} has {} open.", items.len()),
@@ -770,7 +803,7 @@ impl IssuesService {
                     self.emit(room, "Nothing shipped yet.".to_owned(), Vec::new())
                         .await?;
                 } else {
-                    let items = build_list_items(&done, &agent_names, &thread_rooms);
+                    let items = build_list_items(&done, &agent_names, &thread_rooms, &running_ids);
                     self.emit(
                         room,
                         format!("{} resolved.", items.len()),
@@ -787,13 +820,13 @@ impl IssuesService {
                     .iter()
                     .filter(|t| !matches!(t.status, Status::Done | Status::Canceled))
                     .collect();
-                open.sort_by_key(|t| status_rank(t.status));
+                open.sort_by_key(|t| status_rank(t.status, running_ids.contains(&t.id)));
                 if open.is_empty() {
                     self.emit(room, "No open issues right now.".to_owned(), Vec::new())
                         .await?;
                 } else {
                     let needs = open.iter().filter(|t| t.status == Status::Waiting).count();
-                    let items = build_list_items(&open, &agent_names, &thread_rooms);
+                    let items = build_list_items(&open, &agent_names, &thread_rooms, &running_ids);
                     let text = if needs > 0 {
                         format!(
                             "{} open, {needs} need{} you.",
@@ -907,12 +940,13 @@ fn task_assignee_id(task: &Task) -> Option<String> {
         .or_else(|| (task.owner == Owner::Assistant).then(|| AgentId::MAIN.as_str().to_owned()))
 }
 
-fn status_rank(status: Status) -> u8 {
+fn status_rank(status: Status, is_running: bool) -> u8 {
     match status {
         Status::Waiting => 0,
-        Status::Working => 1,
-        Status::Todo => 2,
-        Status::Done | Status::Canceled => 3,
+        _ if is_running => 1,
+        Status::Working => 2,
+        Status::Todo => 3,
+        Status::Done | Status::Canceled => 4,
     }
 }
 
@@ -920,6 +954,7 @@ fn build_issue_card(
     task: &Task,
     agent_names: &BTreeMap<String, String>,
     thread_room: Option<opensecond_api::ids::RoomId>,
+    running_ids: &BTreeSet<TaskId>,
 ) -> IssueCardBlock {
     let assignee_id = task_assignee_id(task);
     let agent_name = assignee_id
@@ -942,6 +977,7 @@ fn build_issue_card(
         agent_name,
         thread_room,
         channel_id: task.room.map(room_to_api),
+        is_running: Some(running_ids.contains(&task.id)),
         decision,
     }
 }
@@ -950,6 +986,7 @@ fn build_list_items(
     tasks: &[&Task],
     agent_names: &BTreeMap<String, String>,
     thread_rooms: &BTreeMap<TaskId, opensecond_core::room::Room>,
+    running_ids: &BTreeSet<TaskId>,
 ) -> Vec<IssueListItem> {
     tasks
         .iter()
@@ -967,6 +1004,7 @@ fn build_list_items(
                 agent_name,
                 thread_room: thread_rooms.get(&task.id).map(|r| room_to_api(r.id)),
                 channel_id: task.room.map(room_to_api),
+                is_running: Some(running_ids.contains(&task.id)),
             }
         })
         .collect()

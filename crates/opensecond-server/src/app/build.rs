@@ -435,6 +435,7 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         Arc::clone(&clock),
         Arc::clone(&random),
     );
+    let live = LiveHub::default();
     let history = HistoryService::new(db.snapshots(), Arc::clone(&clock))
         .with_refs(db.message_refs())
         .with_traces(db.message_traces())
@@ -443,8 +444,9 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         .with_blocks(db.message_blocks())
         .with_tasks(db.tasks())
         .with_rooms(db.rooms())
-        .with_agents(db.agents());
-    let live = LiveHub::default();
+        .with_agents(db.agents())
+        .with_task_service(core.tasks.clone())
+        .with_live(live.clone());
     let plugins = PluginRegistry::new(
         db.clone(),
         live.clone(),

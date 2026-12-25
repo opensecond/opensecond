@@ -21,6 +21,7 @@ export interface IssueStoryModalProps {
 const STATE_LABEL: Record<RingIssueState, string> = {
   needs: "needs you",
   moving: "in progress",
+  paused: "paused",
   waiting: "up next",
 };
 

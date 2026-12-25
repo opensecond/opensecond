@@ -39130,6 +39130,13 @@
               }
             ]
           },
+          "isRunning": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the issue currently has an active live run, worker, watch, or detached unit\n(hydrated live on read; never inferred from stale DB `status == \"working\"`)."
+          },
           "scoreBps": {
             "type": "integer",
             "format": "int32",
@@ -46350,6 +46357,13 @@
               }
             ]
           },
+          "isRunning": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the issue currently has an active live run, worker, watch, or detached unit\n(hydrated live on read; never inferred from stale DB `status == \"working\"`)."
+          },
           "decision": {
             "oneOf": [
               {
@@ -46549,6 +46563,13 @@
                 "type": "null"
               }
             ]
+          },
+          "isRunning": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the issue currently has an active live run, worker, watch, or detached unit\n(hydrated live on read; never inferred from stale DB `status == \"working\"`)."
           }
         }
       },

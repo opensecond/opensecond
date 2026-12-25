@@ -47,6 +47,7 @@ export function IssueStatusGlyph({ state, className }: { state: RingIssueState |
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
+      data-state={state}
       aria-hidden="true"
       className={cn("h-4 w-4 shrink-0", tone, className)}
     >
@@ -59,6 +60,11 @@ export function IssueStatusGlyph({ state, className }: { state: RingIssueState |
         <>
           <circle cx="8" cy="8" r="5.8" strokeWidth="1.6" />
           <path d="M8 4.6a3.4 3.4 0 0 1 0 6.8z" fill="currentColor" stroke="none" />
+        </>
+      ) : state === "paused" ? (
+        <>
+          <circle cx="8" cy="8" r="6" strokeWidth="1.4" strokeDasharray="2.2 2.5" />
+          <path d="M6.6 5.7v4.6M9.4 5.7v4.6" strokeWidth="1.5" strokeLinecap="round" />
         </>
       ) : (
         <circle cx="8" cy="8" r="6" strokeWidth="1.4" strokeDasharray="2.2 2.5" />

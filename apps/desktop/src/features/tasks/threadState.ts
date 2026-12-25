@@ -18,7 +18,7 @@ export interface ThreadPhase {
  * Waiting for you, Blocked, In CI · X/Y, Merging…, Running, Ready, or Done.
  */
 export function resolveThreadPhase(input: {
-  group?: "waiting" | "working" | "idle" | "resolved";
+  group?: "waiting" | "working" | "paused" | "idle" | "resolved";
   state?: ThreadState;
   subtitle?: string | null;
   statusLabel?: string | null;
@@ -30,6 +30,9 @@ export function resolveThreadPhase(input: {
   }
   if (input.group === "waiting" || input.state === "waiting") {
     return { kind: "waiting", label: "Waiting for you" };
+  }
+  if (input.group === "paused") {
+    return { kind: "ready", label: "Paused" };
   }
   if (input.state === "failed" || /\b(blocked|blocker|failed|failing|error|crashed)\b/i.test(text)) {
     return { kind: "blocked", label: "Blocked" };

@@ -74,6 +74,16 @@ export function ThreadGlyph({ group }: { group: ThreadGroup }) {
       </Svg>
     );
   }
+  if (group === "paused") {
+    return (
+      <Svg testID="thread-glyph-paused" {...box}>
+        {DOTS.map(([x, y]) => (
+          <Circle key={`${x},${y}`} cx={x} cy={y} r={1.3} fill={colors.textTertiary} />
+        ))}
+        <Path d="M8.2 7.2 V12.8 M11.8 7.2 V12.8" stroke={colors.textTertiary} strokeWidth={1.7} strokeLinecap="round" fill="none" />
+      </Svg>
+    );
+  }
   return (
     <Svg testID="thread-glyph-idle" {...box}>
       {DOTS.map(([x, y]) => (

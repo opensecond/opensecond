@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { IssueCardBlock, IssueDuplicateBlock, IssueListBlock, TaskStatus } from "@/api/types.ts";
 import { CastTile, cn, useToast } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
@@ -6,11 +6,11 @@ import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { decideIssue } from "./decideIssue.ts";
 import { IssueStatusGlyph } from "./IssueIcons.tsx";
-import { RING_STATE_WORDS, ringIssueStateOf, type RingIssueState } from "./ringsModel.ts";
+import { RING_STATE_WORDS, ringIssueStateOf, ringLiveContextOf, type RingIssueState } from "./ringsModel.ts";
 
-function glyphStateOf(status: TaskStatus): RingIssueState | "done" {
+function glyphStateOf(status: TaskStatus, isRunning?: boolean | null): RingIssueState | "done" {
   if (status === "waiting") return "needs";
-  if (status === "working") return "moving";
+  if (status === "working") return isRunning === true ? "moving" : "paused";
   if (status === "done" || status === "canceled") return "done";
   return "waiting";
 }
@@ -38,13 +38,26 @@ function optionsOf(status: TaskStatus, decision: IssueCardBlock["decision"]) {
 export function IssueCardBlockView({ block, roomId }: { block: IssueCardBlock; roomId: number }) {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
-  const liveIssue = useWorkspace((s) => s.state?.issues?.find((i) => i.id === block.taskId));
-  const rooms = useWorkspace((s) => s.state?.rooms);
+  const state = useWorkspace((s) => s.state);
+  const liveIssue = state?.issues?.find((i) => i.id === block.taskId);
+  const rooms = state?.rooms;
   const [open, setOpen] = useState(true);
   const [busy, setBusy] = useState(false);
+  const liveCtx = useMemo(
+    () => ringLiveContextOf({ rooms: state?.rooms, executions: state?.executions, approvals: state?.approvals }),
+    [state?.approvals, state?.executions, state?.rooms],
+  );
 
   const status: TaskStatus = liveIssue?.status ?? block.status;
-  const gState = liveIssue ? (ringIssueStateOf(liveIssue) ?? "done") : glyphStateOf(status);
+  const gState = liveIssue
+    ? (ringIssueStateOf(
+        liveIssue,
+        liveCtx.pendingApprovalTaskIds,
+        liveCtx.liveRunningTaskIds,
+        liveCtx.busyRooms,
+        liveIssue.threadRoom ?? block.threadRoom ?? null,
+      ) ?? "done")
+    : glyphStateOf(status, block.isRunning);
   const title = liveIssue?.title ?? block.title;
   const decision = liveIssue?.decision ?? block.decision ?? null;
   const body =
@@ -136,7 +149,12 @@ export function IssueCardBlockView({ block, roomId }: { block: IssueCardBlock; r
 /** Inline issue list block rendered inside `# issues`. */
 export function IssueListBlockView({ block, roomId }: { block: IssueListBlock; roomId: number }) {
   const store = useWorkspaceStoreApi();
-  const issues = useWorkspace((s) => s.state?.issues);
+  const state = useWorkspace((s) => s.state);
+  const issues = state?.issues;
+  const liveCtx = useMemo(
+    () => ringLiveContextOf({ rooms: state?.rooms, executions: state?.executions, approvals: state?.approvals }),
+    [state?.approvals, state?.executions, state?.rooms],
+  );
   const items = block.items ?? [];
   const [expandedId, setExpandedId] = useState<number | null>(() => {
     const firstNeeds = items.find((i) => i.status === "waiting");
@@ -151,7 +169,15 @@ export function IssueListBlockView({ block, roomId }: { block: IssueListBlock; r
       {items.map((item, idx) => {
         const live = issues?.find((i) => i.id === item.taskId);
         const status: TaskStatus = live?.status ?? item.status;
-        const gState = live ? (ringIssueStateOf(live) ?? "done") : glyphStateOf(status);
+        const gState = live
+          ? (ringIssueStateOf(
+              live,
+              liveCtx.pendingApprovalTaskIds,
+              liveCtx.liveRunningTaskIds,
+              liveCtx.busyRooms,
+              live.threadRoom ?? item.threadRoom ?? null,
+            ) ?? "done")
+          : glyphStateOf(status, item.isRunning);
         const title = live?.title ?? item.title;
         const open = expandedId === item.taskId;
         const role = castRoleFor({ id: item.assigneeAgentId ?? "main", name: item.agentName ?? "Main" });

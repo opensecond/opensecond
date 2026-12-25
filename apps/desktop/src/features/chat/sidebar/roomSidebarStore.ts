@@ -5,7 +5,7 @@ import type { ChatFile, Fact, NodeCard, NodeLink, Note, RoomTarget } from "@/api
 
 /** Threads, Context, (W1.5) routines, or (W13) Group / Agent Info inspector. */
 export type RightSidebarTab = "threads" | "context" | "team" | "info";
-export type ThreadFilterMode = "all" | "waiting" | "working" | "idle" | "resolved";
+export type ThreadFilterMode = "all" | "waiting" | "working" | "paused" | "idle" | "resolved";
 
 export const SIDEBAR_LIST_DEFAULT_PX = 440;
 export const SIDEBAR_THREAD_DEFAULT_PX = 600;

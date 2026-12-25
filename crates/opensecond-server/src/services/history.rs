@@ -13,7 +13,9 @@ use opensecond_db::{
 };
 
 use crate::services::chat::chat_lines;
+use crate::services::live::LiveHub;
 use crate::services::task_threads::TaskThreadService;
+use crate::services::tasks::TaskService;
 
 /// Reads pages of a room's chat.
 #[derive(Clone, Debug)]
@@ -28,6 +30,8 @@ pub struct HistoryService {
     tasks: Option<TaskStore>,
     rooms: Option<RoomStore>,
     agents: Option<AgentStore>,
+    task_service: Option<TaskService>,
+    live: Option<LiveHub>,
     task_threads: Arc<OnceLock<TaskThreadService>>,
 }
 
@@ -46,8 +50,24 @@ impl HistoryService {
             tasks: None,
             rooms: None,
             agents: None,
+            task_service: None,
+            live: None,
             task_threads: Arc::default(),
         }
+    }
+
+    /// Binds [`TaskService`] so issue blocks hydrate live running state on history pages.
+    #[must_use]
+    pub fn with_task_service(mut self, task_service: TaskService) -> Self {
+        self.task_service = Some(task_service);
+        self
+    }
+
+    /// Binds [`LiveHub`] so issue blocks reflect active in-memory thread turns on history pages.
+    #[must_use]
+    pub fn with_live(mut self, live: LiveHub) -> Self {
+        self.live = Some(live);
+        self
     }
 
     /// Binds [`RoomStore`] so issue blocks hydrate live thread room links on history pages.
@@ -183,7 +203,12 @@ impl HistoryService {
             crate::services::message_blocks::hydrate_decisions(tasks, &mut chat).await?;
             if let (Some(rooms), Some(agents)) = (&self.rooms, &self.agents) {
                 crate::services::message_blocks::hydrate_issue_blocks(
-                    tasks, rooms, agents, &mut chat,
+                    tasks,
+                    rooms,
+                    agents,
+                    self.task_service.as_ref(),
+                    self.live.as_ref(),
+                    &mut chat,
                 )
                 .await?;
             }

@@ -436,6 +436,7 @@ fn issue_message_blocks_round_trip() {
             agent_name: Some("Theo".to_owned()),
             thread_room: Some(RoomId::new(9)),
             channel_id: Some(RoomId::new(4)),
+            is_running: None,
             decision: None,
         })),
         MessageBlock::IssueList(Box::new(IssueListBlock {
@@ -449,6 +450,7 @@ fn issue_message_blocks_round_trip() {
                 agent_name: Some("Juniper".to_owned()),
                 thread_room: None,
                 channel_id: Some(RoomId::new(4)),
+                is_running: Some(true),
             }],
         })),
         MessageBlock::IssueDuplicate(Box::new(IssueDuplicateBlock {
