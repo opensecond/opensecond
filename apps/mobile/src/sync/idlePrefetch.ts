@@ -1,5 +1,15 @@
+import {
+  DEFAULT_METADATA_FRESH_TTL_MS,
+  extractInlineImagePaths,
+  isMetadataFresh,
+  isRoomCacheFresh,
+  resolveNetworkPrefetchBudget,
+  selectPrefetchRoomIds,
+} from "@opensecond/client-sync/prefetchPolicy";
 import type { Agent, AgentInfoResponse, ChatPage, GroupInfoResponse, OpenSecondApi } from "@/api";
-import { ENTITY_KINDS, type MirrorChatMsg, type MirrorDb, type MirrorRoomRecord, type MirrorThreadRecord } from "@/mirror";
+import { ENTITY_KINDS, type MirrorDb, type MirrorRoomRecord, type MirrorThreadRecord } from "@/mirror";
+
+export { extractInlineImagePaths, isRoomCacheFresh, selectPrefetchRoomIds };
 
 export interface PrefetchImageLoader {
   load(path: string, options?: { thumbWidth?: number; thumbFormat?: "webp" | "jpeg" | null; signal?: AbortSignal }): Promise<string>;
@@ -10,6 +20,12 @@ export interface IdlePrefetchOptions {
   api: Pick<OpenSecondApi, "agents" | "scopes" | "chat">;
   imageLoader?: PrefetchImageLoader;
   isIdle?: () => boolean;
+  isCellular?: () => boolean;
+  isSlowConnection?: () => boolean;
+  getRttMs?: () => number | null;
+  hasActiveTurn?: () => boolean;
+  hasPendingSend?: () => boolean;
+  metadataFreshTtlMs?: number;
   concurrency?: number;
   idleDelayMs?: number;
   topRoomsCount?: number;
@@ -22,175 +38,39 @@ export interface IdlePrefetchOptions {
   timers?: Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
 }
 
-function parseMs(iso: string | null | undefined): number {
-  if (!iso) return 0;
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms) ? ms : 0;
-}
-
-function isThreadRoomRecord(room: MirrorRoomRecord): boolean {
-  return room.kind === "bounded" || room.taskId !== null || room.parentId !== null;
-}
-
-/**
- * Selects bounded prefetch targets prioritized as:
- * 1) Tier 1: active room + top `topRoomsCount` unarchived channels/DMs (also eligible for WebP thumbnails).
- * 2) Tier 2: remaining unarchived channels/DMs AND open/recent task threads (from `rooms` and `threads`)
- *    sorted by recency up to `maxPrefetchRooms`.
- */
-export function selectPrefetchRoomIds(params: {
-  rooms: readonly MirrorRoomRecord[];
-  threads: readonly MirrorThreadRecord[];
-  activeRoomId?: number;
-  topRoomsCount: number;
-  maxPrefetchRooms: number;
-}): { roomIds: number[]; thumbnailRoomIds: ReadonlySet<number> } {
-  const { rooms, threads, activeRoomId, topRoomsCount, maxPrefetchRooms } = params;
-  const roomById = new Map<number, MirrorRoomRecord>();
-  const archivedRoomIds = new Set<number>();
-  for (const room of rooms) {
-    roomById.set(room.id, room);
-    if (room.archived) archivedRoomIds.add(room.id);
-  }
-
-  const roomIds: number[] = [];
-  const added = new Set<number>();
-  const thumbnailRoomIds = new Set<number>();
-  const push = (roomId: number, withThumbs: boolean) => {
-    if (roomId <= 0 || archivedRoomIds.has(roomId) || added.has(roomId) || roomIds.length >= maxPrefetchRooms) return;
-    added.add(roomId);
-    roomIds.push(roomId);
-    if (withThumbs) thumbnailRoomIds.add(roomId);
-  };
-
-  if (activeRoomId !== undefined && activeRoomId > 0 && !archivedRoomIds.has(activeRoomId)) {
-    push(activeRoomId, true);
-  }
-
-  // Tier 1: top active non-thread channels and DMs.
-  const topNonThreads = rooms
-    .filter((r) => !r.archived && !isThreadRoomRecord(r))
-    .sort((a, b) => {
-      const aMs = Math.max(parseMs(a.lastMessageAt), parseMs(a.updatedAt));
-      const bMs = Math.max(parseMs(b.lastMessageAt), parseMs(b.updatedAt));
-      return bMs - aMs || b.id - a.id;
-    });
-  for (const room of topNonThreads) {
-    if (thumbnailRoomIds.size >= topRoomsCount) break;
-    push(room.id, true);
-  }
-
-  // Tier 2: remaining unarchived channels, DMs, AND open/recent task threads sorted by recency.
-  const candidates = new Map<number, { roomId: number; activityMs: number; needsYou: number }>();
-  for (const room of rooms) {
-    if (room.archived || added.has(room.id)) continue;
-    candidates.set(room.id, {
-      roomId: room.id,
-      activityMs: Math.max(parseMs(room.lastMessageAt), parseMs(room.updatedAt)),
-      needsYou: room.needsCount > 0 ? 1 : 0,
-    });
-  }
-  for (const thread of threads) {
-    const rid = thread.roomId ?? thread.id;
-    if (rid <= 0 || added.has(rid) || archivedRoomIds.has(rid) || thread.status === "archived") continue;
-    const room = roomById.get(rid);
-    const threadMs = Math.max(parseMs(thread.summary.lastAt), parseMs(thread.updatedAt));
-    const existing = candidates.get(rid);
-    if (existing) {
-      existing.activityMs = Math.max(existing.activityMs, threadMs);
-      existing.needsYou = Math.max(existing.needsYou, thread.needsYou ? 1 : 0);
-    } else {
-      candidates.set(rid, {
-        roomId: rid,
-        activityMs: Math.max(threadMs, parseMs(room?.lastMessageAt), parseMs(room?.updatedAt)),
-        needsYou: thread.needsYou ? 1 : 0,
-      });
-    }
-  }
-
-  const ordered = [...candidates.values()].sort((a, b) => b.activityMs - a.activityMs || b.needsYou - a.needsYou || b.roomId - a.roomId);
-  for (const candidate of ordered) {
-    if (roomIds.length >= maxPrefetchRooms) break;
-    push(candidate.roomId, false);
-  }
-
-  return { roomIds, thumbnailRoomIds };
-}
-
-/**
- * Whether local SQLite already holds the latest messages for a room/thread, avoiding redundant
- * `/api/history` fetches while still letting legacy snapshots without authoritative `lastId` refresh.
- */
-export function isRoomCacheFresh(
-  room: MirrorRoomRecord | null,
-  thread: MirrorThreadRecord | null,
-  cached: readonly MirrorChatMsg[],
-): boolean {
-  if (room !== null) {
-    const authoritativeLastId = room.data.lastId ?? null;
-    if (authoritativeLastId !== null) {
-      const effectiveLastId = Math.max(authoritativeLastId, room.lastMessageId ?? 0);
-      return room.newestLoadedMsgId !== null && room.newestLoadedMsgId >= effectiveLastId && cached.length > 0;
-    }
-    if (
-      cached.length === 0 &&
-      room.hasEarlier === false &&
-      room.lastMessageId === null &&
-      !room.lastMessageAt &&
-      !room.lastMessagePreview?.trim() &&
-      room.unreadCount === 0
-    ) {
-      return true;
-    }
-    return false;
-  }
-
-  if (thread !== null && cached.length > 0) {
-    const threadLastMs = parseMs(thread.summary.lastAt);
-    const cachedLastMs = parseMs(cached.at(-1)?.at);
-    const cachedCount = cached.filter((m) => !m.event).length;
-    return (threadLastMs === 0 || cachedLastMs >= threadLastMs) && cachedCount >= (thread.summary.replies ?? 0);
-  }
-
-  return false;
-}
-
 async function runBounded<T>(
   items: readonly T[],
   concurrency: number,
   signal: AbortSignal,
+  shouldStop: () => boolean,
   worker: (item: T) => Promise<void>,
-): Promise<void> {
+): Promise<boolean> {
   let cursor = 0;
+  let abortedForContention = false;
   const count = Math.max(1, Math.min(concurrency, items.length));
   await Promise.all(
     Array.from({ length: count }, async () => {
       while (!signal.aborted && cursor < items.length) {
+        if (shouldStop()) {
+          abortedForContention = true;
+          return;
+        }
         const idx = cursor;
         cursor += 1;
         await worker(items[idx]!);
       }
     }),
   );
-}
-
-/** Extracts unique inline `/uploads/...` image attachment paths from chat messages. */
-export function extractInlineImagePaths(messages: readonly { files?: readonly { kind?: string; url?: string }[] }[]): string[] {
-  const seen = new Set<string>();
-  for (const msg of messages) {
-    for (const file of msg.files ?? []) {
-      if (file.kind === "image" && typeof file.url === "string" && file.url.startsWith("/uploads/")) {
-        seen.add(file.url);
-      }
-    }
-  }
-  return [...seen];
+  return abortedForContention;
 }
 
 /**
- * Background idle prefetcher hydrating all Agent Info records, all Group Info rosters,
- * Tier-1 active channels/DMs (with inline WebP thumbnails), and Tier-2 recent rooms and
- * task threads (bounded at `maxPrefetchRooms`) into SQLite for 0 ms opens.
+ * Network-aware, non-contending background idle prefetcher hydrating Agent Info records, Group Info
+ * rosters, Tier-1 active channels/DMs (with optional WebP thumbnails), and Tier-2 recent rooms and
+ * task threads into SQLite using async bulk writes.
+ *
+ * Throttles/skips thumbnails and caps to top Tier-1 rooms on slow cellular / poor RTT, pauses
+ * immediately during active turns or pending sends, and avoids redundant N+1 metadata fetches while fresh.
  */
 export function createIdlePrefetcher(options: IdlePrefetchOptions) {
   const {
@@ -198,6 +78,12 @@ export function createIdlePrefetcher(options: IdlePrefetchOptions) {
     api,
     imageLoader,
     isIdle = () => true,
+    isCellular = () => false,
+    isSlowConnection = () => false,
+    getRttMs = () => null,
+    hasActiveTurn = () => false,
+    hasPendingSend = () => false,
+    metadataFreshTtlMs = DEFAULT_METADATA_FRESH_TTL_MS,
     concurrency = 2,
     idleDelayMs = 400,
     topRoomsCount = 5,
@@ -211,9 +97,14 @@ export function createIdlePrefetcher(options: IdlePrefetchOptions) {
   } = options;
 
   const lastCompletedAt = new Map<string, number>();
+  const lastAgentsListAt = new Map<string, number>();
   let pendingTimer: ReturnType<typeof setTimeout> | undefined;
   let activeController: AbortController | null = null;
   let activeRun: Promise<void> | null = null;
+
+  function isContending(): boolean {
+    return hasActiveTurn() || hasPendingSend();
+  }
 
   function cancel(): void {
     if (pendingTimer !== undefined) {
@@ -228,6 +119,8 @@ export function createIdlePrefetcher(options: IdlePrefetchOptions) {
 
   async function runNow(serverId: string, activeRoomId?: number, externalSignal?: AbortSignal): Promise<void> {
     if (activeRun) return activeRun;
+    if (isContending()) return;
+
     const controller = new AbortController();
     activeController = controller;
     const abortFromExternal = () => controller.abort(externalSignal?.reason);
@@ -236,79 +129,138 @@ export function createIdlePrefetcher(options: IdlePrefetchOptions) {
     const task = (async () => {
       const signal = controller.signal;
       let changed = false;
+      let contended = false;
 
-      // 1. All Agent Info records.
-      let agents: Agent[] = [];
-      try {
-        agents = await api.agents.list(signal);
-        if (agents.length > 0 && !signal.aborted) {
-          mirror.upsertAgents(serverId, agents);
-          changed = true;
+      const checkContention = (): boolean => {
+        if (signal.aborted) return true;
+        if (isContending()) {
+          contended = true;
+          controller.abort();
+          return true;
         }
-      } catch {
-        // Older server or transient error: fall back to already-mirrored agents.
+        return false;
+      };
+
+      const budget = resolveNetworkPrefetchBudget({
+        isCellular: isCellular(),
+        isSlowConnection: isSlowConnection(),
+        rttMs: getRttMs(),
+        defaultTopRooms: topRoomsCount,
+        defaultMaxRooms: maxPrefetchRooms,
+        defaultConcurrency: concurrency,
+      });
+
+      // 1. Agent Info metadata (skipped on slow/cellular when cached or while within freshness TTL).
+      const cachedAgents = mirror.listAgents(serverId);
+      const cachedAgentInfoById = new Map(
+        mirror.listEntitiesByKind<AgentInfoResponse>(serverId, ENTITY_KINDS.AGENT_INFO).map((e) => [e.entityKey, e]),
+      );
+      const shouldFetchAgentMetadata = budget.prefetchMetadataNPlusOne || cachedAgents.length === 0;
+      const nowMs = now();
+      const lastListMs = lastAgentsListAt.get(serverId);
+      const agentsListFresh =
+        cachedAgents.length > 0 &&
+        ((lastListMs !== undefined && isMetadataFresh(new Date(lastListMs).toISOString(), nowMs, metadataFreshTtlMs)) ||
+          cachedAgents.every((a) => isMetadataFresh(a.updatedAt, nowMs, metadataFreshTtlMs)));
+
+      if (shouldFetchAgentMetadata && !checkContention()) {
+        let agents: Agent[] = [];
+        if (!agentsListFresh) {
+          try {
+            agents = await api.agents.list(signal);
+            if (!signal.aborted) {
+              lastAgentsListAt.set(serverId, now());
+              if (agents.length > 0) {
+                mirror.upsertAgents(serverId, agents);
+                changed = true;
+              }
+            }
+          } catch {
+            // Older server or transient error: fall back to already-mirrored agents.
+          }
+        }
+        const agentIds = [...new Set([...agents.map((a) => a.id), ...cachedAgents.map((a) => a.id)])].filter((agentId) => {
+          const cachedInfo = cachedAgentInfoById.get(agentId);
+          return !isMetadataFresh(cachedInfo?.updatedAt, now(), metadataFreshTtlMs);
+        });
+        if (agentIds.length > 0) {
+          contended =
+            (await runBounded(agentIds, budget.concurrency, signal, checkContention, async (agentId) => {
+              try {
+                const info: AgentInfoResponse = await api.agents.info(agentId, signal);
+                if (!signal.aborted) {
+                  mirror.upsertAgents(serverId, [info]);
+                  mirror.upsertEntity(serverId, {
+                    kind: ENTITY_KINDS.AGENT_INFO,
+                    entityKey: agentId,
+                    roomId: info.dmRoomId ?? null,
+                    payload: info,
+                  });
+                  changed = true;
+                }
+              } catch {
+                // Individual agent info missing/404: continue prefetching others.
+              }
+            })) || contended;
+        }
       }
-      const agentIds = [...new Set([...agents.map((a) => a.id), ...mirror.listAgents(serverId).map((a) => a.id)])];
-      await runBounded(agentIds, concurrency, signal, async (agentId) => {
-        try {
-          const info: AgentInfoResponse = await api.agents.info(agentId, signal);
-          if (!signal.aborted) {
-            mirror.upsertAgents(serverId, [info]);
-            mirror.upsertEntity(serverId, {
-              kind: ENTITY_KINDS.AGENT_INFO,
-              entityKey: agentId,
-              roomId: info.dmRoomId ?? null,
-              payload: info,
-            });
-            changed = true;
-          }
-        } catch {
-          // Individual agent info missing/404: continue prefetching others.
-        }
-      });
 
-      if (signal.aborted) return;
+      if (checkContention()) return;
 
-      // 2. All Group Info rosters (room_members).
+      // 2. Group Info rosters (deduplicated and skipped when fresh or on slow/cellular links).
       const allRooms = mirror.listRooms(serverId).filter((r) => !r.archived);
-      const groupRooms = allRooms.filter((r) => r.kind === "ongoing");
-      await runBounded(groupRooms, concurrency, signal, async (room) => {
-        try {
-          const groupInfo: GroupInfoResponse = await api.scopes.groupInfo(room.id, signal);
-          if (!signal.aborted) {
-            mirror.upsertRooms(serverId, [
-              {
-                ...room.data,
-                id: groupInfo.room,
-                name: groupInfo.name,
-                kind: groupInfo.kind,
-                visibility: groupInfo.visibility,
-                space: groupInfo.spaceId,
-                active: !groupInfo.archived,
-                starred: groupInfo.starred,
-                groupBrief: groupInfo.groupBrief ?? null,
-                groupBriefVersion: groupInfo.groupBriefVersion ?? 0,
-                groupBriefUpdatedBy: groupInfo.groupBriefUpdatedBy ?? null,
-                leadAgentId: groupInfo.leadAgentId ?? null,
-              },
-            ]);
-            mirror.replaceRoomMembers(serverId, groupInfo.room, groupInfo.members);
-            mirror.upsertEntity(serverId, {
-              kind: ENTITY_KINDS.GROUP_INFO,
-              entityKey: String(groupInfo.room),
-              roomId: groupInfo.room,
-              payload: groupInfo,
-            });
-            changed = true;
-          }
-        } catch {
-          // Older server or inaccessible group: skip cleanly.
+      const cachedGroupInfoByRoom = new Map(
+        mirror.listEntitiesByKind<GroupInfoResponse>(serverId, ENTITY_KINDS.GROUP_INFO).map((e) => [e.entityKey, e]),
+      );
+      if (budget.prefetchMetadataNPlusOne) {
+        const seenGroupIds = new Set<number>();
+        const staleGroupRooms = allRooms.filter((r) => {
+          if (r.kind !== "ongoing" || seenGroupIds.has(r.id)) return false;
+          seenGroupIds.add(r.id);
+          const cachedInfo = cachedGroupInfoByRoom.get(String(r.id));
+          return !isMetadataFresh(cachedInfo?.updatedAt, now(), metadataFreshTtlMs);
+        });
+        if (staleGroupRooms.length > 0) {
+          contended =
+            (await runBounded(staleGroupRooms, budget.concurrency, signal, checkContention, async (room) => {
+              try {
+                const groupInfo: GroupInfoResponse = await api.scopes.groupInfo(room.id, signal);
+                if (!signal.aborted) {
+                  mirror.upsertRooms(serverId, [
+                    {
+                      ...room.data,
+                      id: groupInfo.room,
+                      name: groupInfo.name,
+                      kind: groupInfo.kind,
+                      visibility: groupInfo.visibility,
+                      space: groupInfo.spaceId,
+                      active: !groupInfo.archived,
+                      starred: groupInfo.starred,
+                      groupBrief: groupInfo.groupBrief ?? null,
+                      groupBriefVersion: groupInfo.groupBriefVersion ?? 0,
+                      groupBriefUpdatedBy: groupInfo.groupBriefUpdatedBy ?? null,
+                      leadAgentId: groupInfo.leadAgentId ?? null,
+                    },
+                  ]);
+                  mirror.replaceRoomMembers(serverId, groupInfo.room, groupInfo.members);
+                  mirror.upsertEntity(serverId, {
+                    kind: ENTITY_KINDS.GROUP_INFO,
+                    entityKey: String(groupInfo.room),
+                    roomId: groupInfo.room,
+                    payload: groupInfo,
+                  });
+                  changed = true;
+                }
+              } catch {
+                // Older server or inaccessible group: skip cleanly.
+              }
+            })) || contended;
         }
-      });
+      }
 
-      if (signal.aborted) return;
+      if (checkContention()) return;
 
-      // 3. Tier-1 channels/DMs (messages + inline WebP thumbnails) and Tier-2 recent rooms & task threads (messages only).
+      // 3. Tier-1 channels/DMs (messages + optional WebP thumbnails) and Tier-2 recent rooms & task threads.
       const allThreads = mirror.listThreads(serverId);
       const roomById = new Map<number, MirrorRoomRecord>();
       for (const r of allRooms) roomById.set(r.id, r);
@@ -321,58 +273,61 @@ export function createIdlePrefetcher(options: IdlePrefetchOptions) {
         rooms: allRooms,
         threads: allThreads,
         activeRoomId,
-        topRoomsCount,
-        maxPrefetchRooms,
+        topRoomsCount: budget.topRoomsCount,
+        maxPrefetchRooms: budget.maxPrefetchRooms,
       });
 
       const updatedRoomIds = new Set<number>();
       const imagePaths = new Set<string>();
-      await runBounded(prefetchRoomIds, concurrency, signal, async (roomId) => {
-        const room = roomById.get(roomId) ?? mirror.getRoom(serverId, roomId);
-        const thread = threadByRoomId.get(roomId) ?? null;
-        const cached = mirror.listMessages(serverId, roomId, targetMessagesPerRoom);
-        let msgs = cached;
-        if (!isRoomCacheFresh(room, thread, cached)) {
-          try {
-            const after =
-              cached.length >= targetMessagesPerRoom || (cached.length > 0 && room?.hasEarlier === false)
-                ? (room?.newestLoadedMsgId ?? cached.at(-1)?.id ?? 0)
-                : 0;
-            const page: ChatPage = await api.chat.history(roomId, { after }, signal);
-            if (!signal.aborted && page.chat.length > 0) {
-              mirror.upsertMessages(serverId, roomId, page.chat, {
-                hasEarlier: after === 0 ? page.chat.length >= 60 : undefined,
-              });
-              msgs = mirror.listMessages(serverId, roomId, targetMessagesPerRoom);
-              updatedRoomIds.add(roomId);
-              changed = true;
-            } else if (!signal.aborted && after === 0 && page.chat.length === 0 && room !== null) {
-              mirror.updateRoomPagination(serverId, roomId, { hasEarlier: false });
+      contended =
+        (await runBounded(prefetchRoomIds, budget.concurrency, signal, checkContention, async (roomId) => {
+          const room = roomById.get(roomId) ?? mirror.getRoom(serverId, roomId);
+          const thread = threadByRoomId.get(roomId) ?? null;
+          const cached = mirror.listMessages(serverId, roomId, targetMessagesPerRoom);
+          let msgs = cached;
+          if (!isRoomCacheFresh(room, thread, cached)) {
+            try {
+              const after =
+                cached.length >= targetMessagesPerRoom || (cached.length > 0 && room?.hasEarlier === false)
+                  ? (room?.newestLoadedMsgId ?? cached.at(-1)?.id ?? 0)
+                  : 0;
+              const page: ChatPage = await api.chat.history(roomId, { after }, signal);
+              if (!signal.aborted && page.chat.length > 0) {
+                await mirror.upsertMessagesAsync(serverId, roomId, page.chat, {
+                  hasEarlier: after === 0 ? page.chat.length >= 60 : undefined,
+                });
+                msgs = mirror.listMessages(serverId, roomId, targetMessagesPerRoom);
+                updatedRoomIds.add(roomId);
+                changed = true;
+              } else if (!signal.aborted && after === 0 && page.chat.length === 0 && room !== null) {
+                mirror.updateRoomPagination(serverId, roomId, { hasEarlier: false });
+              }
+            } catch {
+              // Skip room on error so remaining rooms and task threads still prefetch.
             }
-          } catch {
-            // Skip room on error so remaining rooms and task threads still prefetch.
           }
-        }
-        if (thumbnailRoomIds.has(roomId)) {
-          for (const path of extractInlineImagePaths(msgs)) {
-            imagePaths.add(path);
+          if (budget.prefetchThumbnails && thumbnailRoomIds.has(roomId)) {
+            for (const path of extractInlineImagePaths(msgs)) {
+              if (imagePaths.size >= budget.maxThumbnailCount) break;
+              imagePaths.add(path);
+            }
           }
-        }
-      });
+        })) || contended;
 
-      if (signal.aborted) return;
+      if (checkContention()) return;
 
-      if (imageLoader && imagePaths.size > 0) {
-        await runBounded([...imagePaths], concurrency, signal, async (path) => {
-          try {
-            await imageLoader.load(path, { thumbWidth, thumbFormat: "webp", signal });
-          } catch {
-            // Thumbnail prefetch is best-effort.
-          }
-        });
+      if (budget.prefetchThumbnails && imageLoader && imagePaths.size > 0) {
+        contended =
+          (await runBounded([...imagePaths], budget.concurrency, signal, checkContention, async (path) => {
+            try {
+              await imageLoader.load(path, { thumbWidth, thumbFormat: "webp", signal });
+            } catch {
+              // Thumbnail prefetch is best-effort.
+            }
+          })) || contended;
       }
 
-      if (!signal.aborted) {
+      if (!signal.aborted && !contended) {
         lastCompletedAt.set(serverId, now());
         if (changed) {
           onDataUpdated?.(serverId, [...updatedRoomIds]);
@@ -398,14 +353,19 @@ export function createIdlePrefetcher(options: IdlePrefetchOptions) {
     }
     pendingTimer = timers.setTimeout(() => {
       pendingTimer = undefined;
-      if (!isIdle()) return;
+      if (!isIdle() || isContending()) return;
       runNow(serverId, activeRoomId).catch(() => undefined);
     }, idleDelayMs);
   }
 
   function resetCooldown(serverId?: string): void {
-    if (serverId === undefined) lastCompletedAt.clear();
-    else lastCompletedAt.delete(serverId);
+    if (serverId === undefined) {
+      lastCompletedAt.clear();
+      lastAgentsListAt.clear();
+    } else {
+      lastCompletedAt.delete(serverId);
+      lastAgentsListAt.delete(serverId);
+    }
   }
 
   return {

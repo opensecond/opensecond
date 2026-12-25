@@ -1,9 +1,10 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApi, OpenSecondHttp } from "@/api";
+import { createApi, OpenSecondHttp, setLiveFocus, type RoomStreamEvent } from "@/api";
 import { createMirrorDb } from "@/mirror";
 import { createNodeSqliteAdapter } from "@/mirror/nodeSqliteAdapter";
 import { createChatStore } from "@/state/chat";
+import { applyRoomStreamEvent, createLiveStore, shouldUsePerRoomSse } from "@/state/live";
 import { effectiveStatePollMs, pollMs } from "@/state/statePolling";
 import { followHomeLive } from "./homeLive";
 import { createSseGapTracker } from "./sseGapTracker";
@@ -252,5 +253,192 @@ describe("SSE v5 monotonic seq, 250 ms gap coalescing & Global Home SSE", () => 
     expect(effectiveStatePollMs({ failing: false, following: false, homeFollowing: true })).toBe(false);
     expect(effectiveStatePollMs({ failing: false, following: false, homeFollowing: false })).toBe(pollMs);
     expect(effectiveStatePollMs({ failing: true, following: false, homeFollowing: true })).toBe(1_000);
+  });
+
+  it("multiplexes ephemeral room events over single Home SSE stream and updates focus via PUT /api/live/focus", async () => {
+    const seenUrls: string[] = [];
+    const receivedStreamEvents: { event: RoomStreamEvent; focusedRoomId: number | null }[] = [];
+    const focusPayloads: { streamId: string; room: number | null }[] = [];
+    const controller = new AbortController();
+    let readyStreamId = "";
+    let focusRoom: number | null = 10;
+
+    const http = new OpenSecondHttp({
+      baseUrl: () => "https://home.example.com",
+      fetch: (url, init) => {
+        const parsed = new URL(url);
+        seenUrls.push(url);
+        if (parsed.pathname === "/api/live") {
+          return Promise.resolve(
+            sseStreamResponse([
+              'event: snapshot\ndata: {"seq":1,"live":{"text":"Draft","doing":"Thinking","steps":[],"turn":7},"lanes":[]}\n\n',
+              'event: step\ndata: {"turn":7,"doing":"Searching","steps":[]}\n\n',
+              'event: typing\ndata: {"turn":7,"agentId":"main","agentName":"Core","state":"composing","startedAt":"2026-12-25T10:00:00Z","thinkingSteps":[]}\n\n',
+              'event: turn_end\ndata: {"turn":7,"reason":"replied"}\n\n',
+            ]),
+          );
+        }
+        if (parsed.pathname === "/api/live/focus" && init.method === "PUT") {
+          focusPayloads.push(JSON.parse(String(init.body)) as { streamId: string; room: number | null });
+          return Promise.resolve(
+            new Response(JSON.stringify({ ok: true, room: focusPayloads.at(-1)?.room ?? null, fullEphemeral: true }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      },
+      auth: { accessToken: () => Promise.resolve("tok"), currentAccess: () => "tok", noteResponse: () => undefined },
+    });
+
+    await followHomeLive(http, {
+      signal: controller.signal,
+      getSince: () => 0,
+      streamId: "mobile-stream-test",
+      getFocusRoom: () => focusRoom,
+      onStreamReady: (sid) => {
+        readyStreamId = sid;
+      },
+      onEvent: () => undefined,
+      onStreamEvent: (event, focused) => {
+        receivedStreamEvents.push({ event, focusedRoomId: focused });
+        if (event.kind === "turn_end") {
+          controller.abort();
+        }
+      },
+    });
+
+    expect(readyStreamId).toBe("mobile-stream-test");
+    expect(seenUrls[0]).toContain("streamId=mobile-stream-test");
+    expect(seenUrls[0]).toContain("focusRoom=10");
+    expect(receivedStreamEvents.map((e) => e.event.kind)).toEqual(["snapshot", "step", "typing", "turn_end"]);
+
+    const liveStore = createLiveStore();
+    liveStore.getState().setFollowing(10, true);
+    applyRoomStreamEvent({ room: 10, event: receivedStreamEvents[0]!.event, liveStore });
+    applyRoomStreamEvent({ room: 10, event: receivedStreamEvents[1]!.event, liveStore });
+    expect(liveStore.getState().byRoom[10]?.doing).toBe("Searching");
+    applyRoomStreamEvent({ room: 10, event: receivedStreamEvents[2]!.event, liveStore });
+    expect(liveStore.getState().typingStateByRoom[10]?.main).toBe("composing");
+    applyRoomStreamEvent({ room: 10, event: receivedStreamEvents[3]!.event, liveStore });
+    expect(liveStore.getState().byRoom[10]).toBeNull();
+
+    focusRoom = 22;
+    const focusRes = await setLiveFocus(http, { streamId: readyStreamId, room: focusRoom });
+    expect(focusRes).toEqual({ ok: true, room: 22, fullEphemeral: true });
+    expect(focusPayloads).toEqual([{ streamId: "mobile-stream-test", room: 22 }]);
+    expect(shouldUsePerRoomSse({ homeSseSupported: true, homeFocusSupported: true })).toBe(false);
+    expect(shouldUsePerRoomSse({ homeSseSupported: true, homeFocusSupported: null })).toBe(false);
+    expect(shouldUsePerRoomSse({ homeSseSupported: true, homeFocusSupported: false })).toBe(true);
+    expect(shouldUsePerRoomSse({ homeSseSupported: false, homeFocusSupported: true })).toBe(true);
+  });
+
+  it("parses fullEphemeral strictly as boolean true in setLiveFocus", async () => {
+    let payload: Record<string, unknown> = { ok: true, room: 10 };
+    const http = new OpenSecondHttp({
+      baseUrl: () => "https://home.example.com",
+      fetch: () => Promise.resolve(new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } })),
+      auth: { accessToken: () => Promise.resolve("tok"), currentAccess: () => "tok", noteResponse: () => undefined },
+    });
+
+    expect(await setLiveFocus(http, { streamId: "s1", room: 10 })).toEqual({ ok: true, room: 10, fullEphemeral: false });
+
+    payload = { ok: true, room: 10, fullEphemeral: false };
+    expect(await setLiveFocus(http, { streamId: "s1", room: 10 })).toEqual({ ok: true, room: 10, fullEphemeral: false });
+
+    payload = { ok: true, room: 10, fullEphemeral: "true" };
+    expect(await setLiveFocus(http, { streamId: "s1", room: 10 })).toEqual({ ok: true, room: 10, fullEphemeral: false });
+
+    payload = { ok: true, room: 10, fullEphemeral: true };
+    expect(await setLiveFocus(http, { streamId: "s1", room: 10 })).toEqual({ ok: true, room: 10, fullEphemeral: true });
+  });
+
+  it("gates single multiplexed Home SSE on PUT /api/live/focus returning fullEphemeral: true", async () => {
+    async function runProbe(focusBody: Record<string, unknown>) {
+      const adapter = createNodeSqliteAdapter(":memory:");
+      const mirror = createMirrorDb(adapter);
+      let focusCalls = 0;
+      const http = new OpenSecondHttp({
+        baseUrl: () => "https://home.example.com",
+        fetch: (url, init) => {
+          const parsed = new URL(url);
+          if (parsed.pathname === "/api/live") {
+            const body = new ReadableStream<Uint8Array>({
+              start(controller) {
+                init.signal?.addEventListener("abort", () => {
+                  try {
+                    controller.close();
+                  } catch {
+                    // Stream already closed.
+                  }
+                });
+              },
+            });
+            return Promise.resolve(new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+          }
+          if (parsed.pathname === "/api/live/focus" && init.method === "PUT") {
+            focusCalls += 1;
+            return Promise.resolve(
+              new Response(JSON.stringify(focusBody), { status: 200, headers: { "Content-Type": "application/json" } }),
+            );
+          }
+          return Promise.resolve(new Response(null, { status: 404 }));
+        },
+        auth: { accessToken: () => Promise.resolve("tok"), currentAccess: () => "tok", noteResponse: () => undefined },
+      });
+      const api = createApi(http);
+      const engine = createSyncEngine({
+        mirror,
+        api,
+        queryClient: new QueryClient(),
+        chatStore: createChatStore(api),
+        isForeground: () => true,
+      });
+
+      try {
+        engine.setFocusedRoom(10);
+        engine.startHomeStream("machine:focus-gate");
+        await vi.waitFor(() => {
+          expect(focusCalls).toBe(1);
+          expect(engine.isHomeFocusSupported()).not.toBeNull();
+        });
+        return {
+          homeSseSupported: engine.isHomeSseSupported(),
+          homeFocusSupported: engine.isHomeFocusSupported(),
+        };
+      } finally {
+        engine.dispose();
+        adapter.closeSync();
+      }
+    }
+
+    const legacy = await runProbe({ ok: true, room: 10 });
+    expect(legacy.homeFocusSupported).toBe(false);
+    expect(shouldUsePerRoomSse(legacy)).toBe(true);
+
+    const explicitFalse = await runProbe({ ok: true, room: 10, fullEphemeral: false });
+    expect(explicitFalse.homeFocusSupported).toBe(false);
+    expect(shouldUsePerRoomSse(explicitFalse)).toBe(true);
+
+    const full = await runProbe({ ok: true, room: 10, fullEphemeral: true });
+    expect(full.homeFocusSupported).toBe(true);
+    expect(shouldUsePerRoomSse(full)).toBe(false);
+  });
+
+  it("distinguishes transient stream-not-found 404 from unsupported older servers on PUT /api/live/focus", async () => {
+    let body = { error: "Active live stream not found." };
+    const http = new OpenSecondHttp({
+      baseUrl: () => "https://home.example.com",
+      fetch: () => Promise.resolve(new Response(JSON.stringify(body), { status: 404, headers: { "Content-Type": "application/json" } })),
+      auth: { accessToken: () => Promise.resolve("tok"), currentAccess: () => "tok", noteResponse: () => undefined },
+    });
+
+    const transient = await setLiveFocus(http, { streamId: "stream-a", room: 1 });
+    expect(transient).toEqual({ ok: false, unsupported: false, streamNotFound: true, status: 404 });
+
+    body = { error: "Not found" };
+    const legacy = await setLiveFocus(http, { streamId: "stream-a", room: 1 });
+    expect(legacy).toEqual({ ok: false, unsupported: true, streamNotFound: false, status: 404 });
   });
 });

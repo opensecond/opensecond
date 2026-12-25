@@ -12,6 +12,90 @@ import {
   type RoomPreviewLike,
 } from "./roomSync";
 
+const stateGetMock = vi.fn<() => Promise<OpenSecondState>>();
+const stateTagOfMock = vi.fn<(room: number) => string | null>(() => 'W/"state-1"');
+const syncRoomStateMock = vi.fn();
+const ingestLegacyStateMock = vi.fn();
+const getActiveServerIdMock = vi.fn(() => "machine:delta");
+const getSyncCapabilityMock = vi.fn(() => "supported");
+
+vi.mock("react-native", () => ({
+  AppState: { currentState: "active" },
+}));
+vi.mock("@/log", () => ({
+  inBackground: vi.fn(),
+}));
+vi.mock("@/push/native", () => ({
+  syncRoomNotificationChannels: vi.fn(async () => undefined),
+  syncRoomNotificationChannelsFromState: vi.fn(async () => undefined),
+}));
+vi.mock("@/features/diary/store", () => ({
+  isOlderServer: () => false,
+}));
+vi.mock("@/state/hooks", () => ({
+  useMirror: vi.fn(),
+  usePrefs: (sel: (s: { room: number }) => unknown) => sel({ room: 1 }),
+  useRoomSync: () => undefined,
+  useServerInUse: () => "https://opensecond.example",
+  useSession: (sel: (s: { status: string; serverUrl: string | null }) => unknown) =>
+    sel({ status: "signedIn", serverUrl: "https://opensecond.example" }),
+}));
+vi.mock("@/services", () => ({
+  api: {
+    state: {
+      get: (...args: []) => stateGetMock(...args),
+      tagOf: (room: number) => stateTagOfMock(room),
+    },
+  },
+  chatStore: {
+    getState: () => ({
+      chats: {},
+      hold: vi.fn(),
+      syncPinned: vi.fn(),
+    }),
+  },
+  connectionStore: {
+    getState: () => ({
+      noteSuccess: vi.fn(),
+      noteFailure: vi.fn(),
+      osOnline: true,
+      serverIsLoopback: false,
+    }),
+  },
+  diaryStore: { getState: () => ({}) },
+  liveStore: {
+    getState: () => ({
+      byRoom: {},
+      following: {},
+      lastEndedTurn: {},
+    }),
+  },
+  prefsStore: { getState: () => ({}) },
+  roomNotificationsStore: {
+    getState: () => ({
+      hydrateFromState: vi.fn(),
+    }),
+  },
+  serverKey: () => "server https://opensecond.example dev-1",
+  sessionStore: { getState: () => ({}) },
+  stateSnapshot: {
+    note: vi.fn(),
+    markStale: vi.fn(),
+    seed: () => undefined,
+    around: () => undefined,
+  },
+  syncEngine: {
+    getActiveServerId: () => getActiveServerIdMock(),
+    syncClient: { getCapability: () => getSyncCapabilityMock() },
+    syncRoomState: (...args: unknown[]) => syncRoomStateMock(...args),
+    ingestLegacyState: (...args: unknown[]) => ingestLegacyStateMock(...args),
+  },
+  talkStore: { getState: () => ({}) },
+  themeStore: { getState: () => ({ noteState: vi.fn() }) },
+}));
+
+const { fetchOpenSecondState } = await import("./queries");
+
 const msg = (id: number, extra: Partial<ChatMsg> = {}): ChatMsg => ({
   id,
   mine: false,
@@ -94,6 +178,79 @@ describe("shouldRefreshRoomOnOpen", () => {
     expect(shouldRefreshRoomOnOpen({ hasChat: false, previewAhead: false, seedStale: false })).toBe(true);
     expect(shouldRefreshRoomOnOpen({ hasChat: true, previewAhead: true, seedStale: false })).toBe(true);
     expect(shouldRefreshRoomOnOpen({ hasChat: true, previewAhead: false, seedStale: true })).toBe(true);
+    expect(shouldRefreshRoomOnOpen({ hasChat: true, previewAhead: false, seedStale: true, deltaSyncHealthy: true })).toBe(false);
+    expect(shouldRefreshRoomOnOpen({ hasChat: true, previewAhead: true, seedStale: false, deltaSyncHealthy: true })).toBe(true);
+  });
+});
+
+describe("fetchOpenSecondState", () => {
+  it("keeps calling api.state.get and ingestLegacyState on delta-capable servers to preserve live and workspace fields", async () => {
+    const raw = {
+      on: true,
+      room: 1,
+      busy: true,
+      unread: false,
+      earlier: false,
+      pending: 0,
+      chat: [msg(10, { text: "Hello" })],
+      rooms: [
+        {
+          id: 1,
+          name: "Main",
+          active: true,
+          busy: true,
+          doing: "Checking status",
+          working: [{ id: "main", name: "Core", doing: "Checking status" }],
+          needs: 0,
+          project: null,
+          unread: 0,
+          lastId: 10,
+        },
+      ],
+      agentsNow: [{ agent: "main", doing: "Checking status", room: 1 }],
+      executions: [{ id: "exec-1", title: "Build app", state: "running" }],
+      projects: [{ id: "proj-1", name: "Roadmap" }],
+      areas: [{ id: "area-1", name: "Product" }],
+      goals: [{ id: "goal-1", title: "Ship release" }],
+      settings: { compact: true },
+      pinned: [{ id: 10, text: "Hello", mine: false, at: "2026-12-22T10:00:00.000Z" }],
+      roomContext: {
+        usedTokens: 500,
+        maxTokens: 8000,
+        percent: 6,
+        estimated: true,
+        updatedAt: "2026-12-22T10:00:00.000Z",
+      },
+      queued: [{ id: 3, text: "Next message", at: "2026-12-22T10:00:01.000Z" }],
+      externalConnections: [{ id: "ext-1", label: "External partner" }],
+    } as unknown as OpenSecondState & Record<string, unknown>;
+
+    stateGetMock.mockReset();
+    stateTagOfMock.mockClear();
+    syncRoomStateMock.mockReset();
+    ingestLegacyStateMock.mockReset();
+    stateGetMock.mockResolvedValue(raw);
+
+    const result = (await fetchOpenSecondState(1, undefined)) as OpenSecondState & Record<string, unknown>;
+
+    expect(stateGetMock).toHaveBeenCalledWith({ room: 1, looking: true, signal: undefined });
+    expect(syncRoomStateMock).not.toHaveBeenCalled();
+    expect(ingestLegacyStateMock).toHaveBeenCalledWith("machine:delta", 1, raw, 'W/"state-1"');
+    expect(result.agentsNow).toEqual(raw.agentsNow);
+    expect(result.executions).toEqual(raw.executions);
+    expect(result.rooms?.[0]).toMatchObject({
+      busy: true,
+      doing: "Checking status",
+      working: [{ id: "main", name: "Core", doing: "Checking status" }],
+    });
+    expect(result.projects).toEqual(raw.projects);
+    expect(result.areas).toEqual(raw.areas);
+    expect(result.goals).toEqual(raw.goals);
+    expect(result.settings).toEqual({ compact: true });
+    expect(result.pinned).toEqual(raw.pinned);
+    expect(result.roomContext).toEqual(raw.roomContext);
+    expect(result.queued).toEqual(raw.queued);
+    expect(result.externalConnections).toEqual(raw.externalConnections);
   });
 });
 

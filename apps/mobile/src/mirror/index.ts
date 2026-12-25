@@ -1,9 +1,11 @@
 export {
+  deserializeMessage,
   ENTITY_KINDS,
   groupMemberToScopeAgent,
   isAgentInfoResponse,
   isFullAgent,
   normalizeAgentMode,
+  normalizeChatFile,
   normalizePrincipalKind,
   parseJsonSafe,
   previewOfText,
@@ -32,9 +34,11 @@ export {
   type MirrorSyncMeta,
   type MirrorThreadRecord,
   type OutboxStatus,
+  type RoomPatchResponse,
 } from "./mappers";
 export {
   createMirrorDb,
+  type ApplySyncEnvelopeOptions,
   type MirrorDb,
   type MirrorDbOptions,
   type MirrorMessageSearchHit,
@@ -45,7 +49,9 @@ export {
   type SyncEnvelopeTombstone,
 } from "./mirrorDb";
 export {
+  ensureMessagesFts,
   initializeMirrorSchema,
+  MESSAGES_FTS_TABLE,
   MIRROR_PRAGMAS,
   MIRROR_SCHEMA_VERSION,
   MIRROR_TABLES,
@@ -65,4 +71,4 @@ export {
   stripForbiddenSecrets,
   type DeriveServerIdInput,
 } from "./serverId";
-export type { RunResult, SqliteAdapter, SqlParam, SqlRow } from "./sqlite";
+export type { RunResult, SqliteAdapter, SqliteAsyncTransaction, SqlParam, SqlRow } from "./sqlite";

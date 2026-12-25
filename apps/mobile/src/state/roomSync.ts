@@ -53,7 +53,13 @@ export function staleRoomIdsFromState(
 }
 
 /** Whether opening a room should trigger a network refresh (never skips genuinely uncached, behind, or stale rooms). */
-export function shouldRefreshRoomOnOpen(params: { hasChat: boolean; previewAhead: boolean; seedStale: boolean }): boolean {
+export function shouldRefreshRoomOnOpen(params: {
+  hasChat: boolean;
+  previewAhead: boolean;
+  seedStale: boolean;
+  deltaSyncHealthy?: boolean;
+}): boolean {
+  if (params.deltaSyncHealthy && params.hasChat && !params.previewAhead) return false;
   return !params.hasChat || params.previewAhead || params.seedStale;
 }
 

@@ -144,6 +144,7 @@ export {
   DELTA_EVENT,
   GROUP_INFO_UPDATED_EVENT,
   LIVE_DELIVERY_BUFFERED,
+  LIVE_FOCUS_PATH,
   LIVE_STREAM_V2,
   LIVE_STREAM_V3,
   LIVE_STREAM_V4,
@@ -165,7 +166,9 @@ export {
   decodeRoomStreamEvent,
   followRoomLive,
   followSession,
+  setLiveFocus,
   type RoomEntityStreamEvent,
   type RoomLiveOptions,
+  type SetLiveFocusResult,
 } from "./live";
 export * from "./types";

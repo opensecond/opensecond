@@ -5,7 +5,16 @@ import { describe, expect, it } from "vitest";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
-const PURE_PACKAGES = ["api-types", "bot-icons", "connect", "content-core", "client-kernel", "design-tokens", "tool-lines"] as const;
+const PURE_PACKAGES = [
+  "api-types",
+  "bot-icons",
+  "connect",
+  "content-core",
+  "client-kernel",
+  "client-sync",
+  "design-tokens",
+  "tool-lines",
+] as const;
 
 const FORBIDDEN_PURE_NODE_IMPORTS = new Set([
   "node:fs",
@@ -20,6 +29,7 @@ const FORBIDDEN_PURE_NODE_IMPORTS = new Set([
   "https",
   "node:child_process",
   "child_process",
+  "node:sqlite",
 ]);
 
 const SOURCE_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
@@ -105,21 +115,25 @@ describe("client workspace microkernel boundaries (ADR 0049)", () => {
     expect(violations).toEqual([]);
   });
 
-  it("keeps @opensecond/client-kernel framework-neutral (no React, RN, Expo, or Electron)", () => {
+  it("keeps @opensecond/client-kernel and @opensecond/client-sync framework-neutral (no React, RN, Expo, Electron, or Node I/O)", () => {
     const violations: string[] = [];
-    const srcDir = path.join(REPO_ROOT, "packages", "client-kernel", "src");
-    for (const file of walkSourceFiles(srcDir)) {
-      const rel = path.relative(REPO_ROOT, file);
-      const content = readFileSync(file, "utf8");
-      for (const spec of extractImportSpecifiers(content)) {
-        if (
-          isPlatformImport(spec) ||
-          spec === "react" ||
-          spec.startsWith("react/") ||
-          spec === "react-dom" ||
-          spec.startsWith("react-dom/")
-        ) {
-          violations.push(`${rel} -> ${spec}`);
+    for (const pkg of ["client-kernel", "client-sync"] as const) {
+      const srcDir = path.join(REPO_ROOT, "packages", pkg, "src");
+      for (const file of walkSourceFiles(srcDir)) {
+        const rel = path.relative(REPO_ROOT, file);
+        const content = readFileSync(file, "utf8");
+        for (const spec of extractImportSpecifiers(content)) {
+          if (
+            isPlatformImport(spec) ||
+            FORBIDDEN_PURE_NODE_IMPORTS.has(spec) ||
+            spec.startsWith("node:") ||
+            spec === "react" ||
+            spec.startsWith("react/") ||
+            spec === "react-dom" ||
+            spec.startsWith("react-dom/")
+          ) {
+            violations.push(`${rel} -> ${spec}`);
+          }
         }
       }
     }
