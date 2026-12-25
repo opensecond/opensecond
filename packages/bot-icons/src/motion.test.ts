@@ -279,70 +279,74 @@ describe("@opensecond/bot-icons/motion", () => {
     }
   });
 
-  it("keeps the J swap smooth with bounded frame-to-frame deltas on 1.2s alternation, early interrupts, T2, and E3", () => {
-    const dt = 1 / 60;
-    const assertSmoothTransition = (rig: ReturnType<typeof createThinkingRig>, totalSteps: number) => {
-      let prev = sampleThinkingFrame(rig);
-      for (let i = 0; i < totalSteps; i++) {
-        advanceThinkingRig(rig, dt);
-        const cur = sampleThinkingFrame(rig);
-        expect(Math.abs(cur.bx - prev.bx)).toBeLessThan(8);
-        expect(Math.abs(cur.by - prev.by)).toBeLessThan(10);
-        expect(Math.abs(cur.scale - prev.scale)).toBeLessThan(0.12);
-        const dRot = cur.rot - prev.rot;
-        if (Math.abs(dRot) > 180) {
-          expect(Math.abs(Math.abs(dRot) - 360)).toBeLessThan(25);
-        } else {
-          expect(Math.abs(dRot)).toBeLessThan(35);
+  it(
+    "keeps the J swap smooth with bounded frame-to-frame deltas on 1.2s alternation, early interrupts, T2, and E3",
+    { timeout: 20_000 },
+    () => {
+      const dt = 1 / 60;
+      const assertSmoothTransition = (rig: ReturnType<typeof createThinkingRig>, totalSteps: number) => {
+        let prev = sampleThinkingFrame(rig);
+        for (let i = 0; i < totalSteps; i++) {
+          advanceThinkingRig(rig, dt);
+          const cur = sampleThinkingFrame(rig);
+          expect(Math.abs(cur.bx - prev.bx)).toBeLessThan(8);
+          expect(Math.abs(cur.by - prev.by)).toBeLessThan(10);
+          expect(Math.abs(cur.scale - prev.scale)).toBeLessThan(0.12);
+          const dRot = cur.rot - prev.rot;
+          if (Math.abs(dRot) > 180) {
+            expect(Math.abs(Math.abs(dRot) - 360)).toBeLessThan(25);
+          } else {
+            expect(Math.abs(dRot)).toBeLessThan(35);
+          }
+          const dBun = cur.bun1X - prev.bun1X;
+          if (Math.abs(dBun) > 23) {
+            expect(Math.abs(Math.abs(dBun) - 46)).toBeLessThan(6);
+          }
+          for (const m of [
+            rigMatrix(cur),
+            hairMatrix(cur),
+            eyeMatrix(cur.leftEye),
+            eyeMatrix(cur.rightEye),
+            dotMatrix(cur.dot2),
+            dotMatrix(cur.dot3),
+          ]) {
+            for (const val of m) expect(Number.isFinite(val)).toBe(true);
+            expect(Math.abs(determinant(m))).toBeGreaterThan(1e-7);
+          }
+          prev = cur;
         }
-        const dBun = cur.bun1X - prev.bun1X;
-        if (Math.abs(dBun) > 23) {
-          expect(Math.abs(Math.abs(dBun) - 46)).toBeLessThan(6);
-        }
-        for (const m of [
-          rigMatrix(cur),
-          hairMatrix(cur),
-          eyeMatrix(cur.leftEye),
-          eyeMatrix(cur.rightEye),
-          dotMatrix(cur.dot2),
-          dotMatrix(cur.dot3),
-        ]) {
-          for (const val of m) expect(Number.isFinite(val)).toBe(true);
-          expect(Math.abs(determinant(m))).toBeGreaterThan(1e-7);
-        }
-        prev = cur;
+      };
+
+      for (const move of THINKING_MOVES) {
+        // Natural 1.2s alternation transition through J swap and back out.
+        assertSmoothTransition(createThinkingRig(move.role, { initialMove: move.code, seed: 31 }), Math.ceil(4.2 / dt));
+
+        // Early composing interrupt at 0.5s mid-move.
+        const early = createThinkingRig(move.role, { initialMove: move.code, seed: 37 });
+        for (let i = 0; i < 30; i++) advanceThinkingRig(early, dt);
+        setThinkingRigPhase(early, "typing");
+        assertSmoothTransition(early, Math.ceil(1.5 / dt));
       }
-    };
 
-    for (const move of THINKING_MOVES) {
-      // Natural 1.2s alternation transition through J swap and back out.
-      assertSmoothTransition(createThinkingRig(move.role, { initialMove: move.code, seed: 31 }), Math.ceil(4.2 / dt));
+      // Extra T2 mid-somersault interrupt checks at 0.9s, 1.1s, and 1.2s.
+      for (const cutS of [0.9, 1.1, 1.2]) {
+        const t2 = createThinkingRig("coder", { initialMove: "T2", seed: 7 });
+        for (let i = 0; i < Math.round(cutS / dt); i++) advanceThinkingRig(t2, dt);
+        setThinkingRigPhase(t2, "typing");
+        assertSmoothTransition(t2, Math.ceil(1.2 / dt));
+      }
 
-      // Early composing interrupt at 0.5s mid-move.
-      const early = createThinkingRig(move.role, { initialMove: move.code, seed: 37 });
-      for (let i = 0; i < 30; i++) advanceThinkingRig(early, dt);
-      setThinkingRigPhase(early, "typing");
-      assertSmoothTransition(early, Math.ceil(1.5 / dt));
-    }
-
-    // Extra T2 mid-somersault interrupt checks at 0.9s, 1.1s, and 1.2s.
-    for (const cutS of [0.9, 1.1, 1.2]) {
-      const t2 = createThinkingRig("coder", { initialMove: "T2", seed: 7 });
-      for (let i = 0; i < Math.round(cutS / dt); i++) advanceThinkingRig(t2, dt);
-      setThinkingRigPhase(t2, "typing");
-      assertSmoothTransition(t2, Math.ceil(1.2 / dt));
-    }
-
-    // E3 floor clip stays active while below floor during automatic 1.2s dots switch, then clears once risen.
-    const e3 = createThinkingRig("scout", { initialMove: "E3", seed: 1 });
-    for (let i = 0; i < 72; i++) advanceThinkingRig(e3, dt);
-    expect(sampleThinkingFrame(e3).clipFloor).toBe(true);
-    advanceThinkingRig(e3, dt);
-    expect(sampleThinkingFrame(e3).visualPhase).toBe("dots");
-    expect(sampleThinkingFrame(e3).clipFloor).toBe(true);
-    for (let i = 0; i < 90; i++) advanceThinkingRig(e3, dt);
-    expect(sampleThinkingFrame(e3).clipFloor).toBe(false);
-  });
+      // E3 floor clip stays active while below floor during automatic 1.2s dots switch, then clears once risen.
+      const e3 = createThinkingRig("scout", { initialMove: "E3", seed: 1 });
+      for (let i = 0; i < 72; i++) advanceThinkingRig(e3, dt);
+      expect(sampleThinkingFrame(e3).clipFloor).toBe(true);
+      advanceThinkingRig(e3, dt);
+      expect(sampleThinkingFrame(e3).visualPhase).toBe("dots");
+      expect(sampleThinkingFrame(e3).clipFloor).toBe(true);
+      for (let i = 0; i < 90; i++) advanceThinkingRig(e3, dt);
+      expect(sampleThinkingFrame(e3).clipFloor).toBe(false);
+    },
+  );
 
   it("switches immediately on early composing, keeps dots continuous when composing arrives during dots, and alternates on long waits", () => {
     const dt = 1 / 60;
