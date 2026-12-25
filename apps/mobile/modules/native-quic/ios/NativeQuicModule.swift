@@ -291,6 +291,7 @@ private final class QuicSessionState {
   let enableMigration: Bool
   var controlStream: NWConnection?
   var connectStream: NWConnection?
+  var incomingStreams: [NWConnection] = []
   var wtSessionId: UInt64 = 0
   var streams: [String: NWConnection] = [:]
   var closed = false
@@ -361,7 +362,6 @@ public final class NativeQuicModule: Module {
 
         let quicOptions = NWProtocolQUIC.Options(alpn: alpn)
         quicOptions.direction = .bidirectional
-        quicOptions.isDatagram = true
         quicOptions.initialMaxStreamsBidirectional = H3Constants.maxBidiStreams
         quicOptions.initialMaxStreamsUnidirectional = H3Constants.maxUniStreams
         quicOptions.idleTimeout = H3Constants.idleTimeoutMs
@@ -414,6 +414,28 @@ public final class NativeQuicModule: Module {
             }
           }
 
+          group.newConnectionHandler = { [weak self] incoming in
+            guard let self, let active = self.sessions[sessionId], !active.closed else {
+              incoming.cancel()
+              return
+            }
+            active.incomingStreams.append(incoming)
+            incoming.stateUpdateHandler = { [weak self, weak incoming] state in
+              guard let self, let incoming else { return }
+              switch state {
+              case .ready:
+                incoming.stateUpdateHandler = nil
+                self.drainIncomingStream(sessionId: sessionId, conn: incoming)
+              case .failed, .cancelled:
+                incoming.stateUpdateHandler = nil
+                self.removeIncomingStream(sessionId: sessionId, conn: incoming)
+              default:
+                break
+              }
+            }
+            incoming.start(queue: self.queue)
+          }
+
           group.start(queue: self.queue)
         }
       }
@@ -430,11 +452,10 @@ public final class NativeQuicModule: Module {
           let streamId = UUID().uuidString.lowercased()
           let streamOptions = NWProtocolQUIC.Options(alpn: session.alpn)
           streamOptions.direction = .bidirectional
-          let streamParams = NWParameters(quic: streamOptions)
-          if session.enableMigration {
-            streamParams.multipathServiceType = .handover
+          guard let conn = session.group.extract(connectionTo: nil, using: streamOptions) else {
+            once.resume(throwing: NativeQuicError.handshakeFailed("failed to extract QUIC bidirectional stream"))
+            return
           }
-          let conn = NWConnection(from: session.group, using: streamParams)
           session.streams[streamId] = conn
 
           let prefix = encodeVarint(H3Constants.wtBidiStream) + encodeVarint(session.wtSessionId)
@@ -511,7 +532,12 @@ public final class NativeQuicModule: Module {
   ) {
     let ctrlOptions = NWProtocolQUIC.Options(alpn: session.alpn)
     ctrlOptions.direction = .unidirectional
-    let ctrlConn = NWConnection(from: session.group, using: NWParameters(quic: ctrlOptions))
+    guard let ctrlConn = session.group.extract(connectionTo: nil, using: ctrlOptions) else {
+      timeoutItem.cancel()
+      self.teardownSession(sessionId: session.id, closeCode: 1006, reason: "failed to extract HTTP/3 control stream")
+      once.resume(throwing: NativeQuicError.handshakeFailed("failed to extract HTTP/3 control stream"))
+      return
+    }
     session.controlStream = ctrlConn
     ctrlConn.stateUpdateHandler = { state in
       if case .ready = state {
@@ -522,7 +548,12 @@ public final class NativeQuicModule: Module {
 
     let connectOptions = NWProtocolQUIC.Options(alpn: session.alpn)
     connectOptions.direction = .bidirectional
-    let connectConn = NWConnection(from: session.group, using: NWParameters(quic: connectOptions))
+    guard let connectConn = session.group.extract(connectionTo: nil, using: connectOptions) else {
+      timeoutItem.cancel()
+      self.teardownSession(sessionId: session.id, closeCode: 1006, reason: "failed to extract HTTP/3 CONNECT stream")
+      once.resume(throwing: NativeQuicError.handshakeFailed("failed to extract HTTP/3 CONNECT stream"))
+      return
+    }
     session.connectStream = connectConn
     let connectFrame = buildWebTransportConnectFrame(authority: authority, path: path)
 
@@ -633,6 +664,27 @@ public final class NativeQuicModule: Module {
     }
   }
 
+  private func drainIncomingStream(sessionId: String, conn: NWConnection) {
+    conn.receive(minimumIncompleteLength: 1, maximumLength: H3Constants.maxReceiveChunk) { [weak self] _, _, isComplete, error in
+      guard let self else { return }
+      guard let session = self.sessions[sessionId], !session.closed else {
+        return
+      }
+      if error != nil || isComplete {
+        self.removeIncomingStream(sessionId: sessionId, conn: conn)
+        return
+      }
+      self.drainIncomingStream(sessionId: sessionId, conn: conn)
+    }
+  }
+
+  private func removeIncomingStream(sessionId: String, conn: NWConnection) {
+    guard let session = sessions[sessionId] else {
+      return
+    }
+    session.incomingStreams.removeAll { $0 === conn }
+  }
+
   private func receiveStreamLoop(sessionId: String, streamId: String, conn: NWConnection) {
     conn.receive(minimumIncompleteLength: 1, maximumLength: H3Constants.maxReceiveChunk) { [weak self] data, _, isComplete, error in
       guard let self else { return }
@@ -686,6 +738,11 @@ public final class NativeQuicModule: Module {
       }
       sendEvent("onStreamClosed", ["sessionId": sessionId, "streamId": streamId])
     }
+    for incoming in session.incomingStreams {
+      incoming.stateUpdateHandler = nil
+      incoming.cancel()
+    }
+    session.incomingStreams.removeAll()
     session.connectStream?.cancel()
     session.controlStream?.cancel()
     session.group.cancel()
