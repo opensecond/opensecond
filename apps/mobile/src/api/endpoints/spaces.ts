@@ -7,6 +7,8 @@ import type {
   InboundMemoryConfig,
   PrivacyIntake,
   SpacesPage,
+  SpaceView,
+  SpaceWrite,
   TeammateImport,
 } from "../types";
 
@@ -29,12 +31,24 @@ async function orMissing<T>(request: Promise<T>): Promise<T | null> {
 export const IMPORT_UNSUPPORTED =
   "This server can't add shared teammates yet. Update OpenSecond on your computer, then open the link again.";
 
+/** What a server one version behind says when creating a Space is unsupported. */
+export const SPACES_CREATE_UNSUPPORTED = "This server can't create Spaces yet. Update OpenSecond on your computer to add Spaces.";
+
 /** Spaces, the apps connected in them, what stays on your computer, and shared teammates. */
 export function spaceEndpoints(http: OpenSecondHttp) {
   return {
     /** GET /api/spaces: every Space, the Personal Space first; null from a server without Spaces. */
     list(signal?: AbortSignal): Promise<SpacesPage | null> {
       return orMissing(http.get<SpacesPage>("/api/spaces", undefined, { signal }));
+    },
+    /** POST /api/spaces: creates a new shared Space. */
+    async create(write: SpaceWrite): Promise<SpaceView> {
+      try {
+        return await http.post<SpaceView>("/api/spaces", write);
+      } catch (error) {
+        if (isMissingRoute(error)) throw new ApiError((error as ApiError).status, SPACES_CREATE_UNSUPPORTED, (error as ApiError).body);
+        throw error;
+      }
     },
     /** GET /api/connections: every app account (with `space`, only those usable there); null from an older server. */
     connections(query: { space?: number; kind?: string } = {}, signal?: AbortSignal): Promise<ConnectionsPage | null> {

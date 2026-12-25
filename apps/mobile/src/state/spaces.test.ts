@@ -76,3 +76,22 @@ describe("adding a shared teammate", () => {
     expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.allStates });
   });
 });
+
+describe("creating a Space", () => {
+  it("appends the new Space to the cache and refreshes spaces and state", async () => {
+    const { server, api } = fakeApi();
+    server.on("POST", "/api/spaces", (r) =>
+      json(201, { id: 4, name: (r.body as { name: string }).name, kind: "shared", personal: false, createdAt: "2026-12-25T10:00:00Z" }),
+    );
+    const c = client();
+    c.setQueryData(spaceKeys.spaces, {
+      spaces: [{ id: 1, name: "Personal", kind: "personal", personal: true, createdAt: "2026-12-01T00:00:00Z" }],
+    });
+    const spy = vi.spyOn(c, "invalidateQueries");
+    const created = await new MutationObserver(c, spaceMutations.createSpace(c, api.spaces)).mutate({ name: "Lab" });
+    expect(created.id).toBe(4);
+    expect((c.getQueryData(spaceKeys.spaces) as { spaces: { id: number }[] }).spaces.map((s) => s.id)).toEqual([1, 4]);
+    expect(spy).toHaveBeenCalledWith({ queryKey: spaceKeys.spaces });
+    expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.allStates });
+  });
+});

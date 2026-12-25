@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IMPORT_UNSUPPORTED, type ConnectionView } from "@/api";
+import { IMPORT_UNSUPPORTED, SPACES_CREATE_UNSUPPORTED, type ConnectionView } from "@/api";
 import { fakeApi, json } from "@/test/fakes";
 
 const slack = (id: string, account: string, spaces: number[]): ConnectionView => ({
@@ -77,5 +77,22 @@ describe("importing a teammate", () => {
   it("says in words when the server can't add shared teammates yet", async () => {
     const { api } = fakeApi();
     await expect(api.spaces.importTeammate({ slug: "scout" })).rejects.toThrow(IMPORT_UNSUPPORTED);
+  });
+});
+
+describe("creating a Space", () => {
+  it("posts the new Space and returns it", async () => {
+    const { server, api } = fakeApi();
+    server.on("POST", "/api/spaces", (r) =>
+      json(201, { id: 3, name: (r.body as { name: string }).name, kind: "shared", personal: false, createdAt: "2026-12-25T10:00:00Z" }),
+    );
+    const created = await api.spaces.create({ name: "Side Project" });
+    expect(created).toMatchObject({ id: 3, name: "Side Project", kind: "shared", personal: false });
+    expect(server.to("/api/spaces")[0]!.body).toEqual({ name: "Side Project" });
+  });
+
+  it("says in words when the server cannot create Spaces yet", async () => {
+    const { api } = fakeApi();
+    await expect(api.spaces.create({ name: "Side Project" })).rejects.toThrow(SPACES_CREATE_UNSUPPORTED);
   });
 });

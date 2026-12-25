@@ -1,5 +1,4 @@
-import type { NativeBottomTabScreenProps } from "@bottom-tabs/react-navigation";
-import type { CompositeScreenProps, NavigatorScreenParams } from "@react-navigation/native";
+import type { CompositeScreenProps, NavigationProp, NavigatorScreenParams, RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationOptions, NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { ChatFile } from "@/api";
 import type { ThreadsContextTab } from "@/features/chat/threadsContext";
@@ -7,8 +6,10 @@ import type { SettingsFocus, GroupId as SettingsGroupId } from "@/features/setti
 import type { PairRole } from "@/state/session";
 
 export type TabParamList = {
-  /** Your team: the Spaces switcher, the Waiting pill while something waits, your teammates and channels, the dock. */
+  /** Chats list with inline search, Space filter chips, and teammate face rings. */
   Home: undefined;
+  /** Profile, connected Apps, Notifications, Appearance, and Settings. */
+  You: undefined;
 };
 
 export interface ChatTeammateContext {
@@ -26,7 +27,7 @@ export type RootStackParamList = {
   Account: { reason?: "setupEnvironment" | "startLite" } | undefined;
   Tabs: NavigatorScreenParams<TabParamList> | undefined;
   /** A room's chat; without `room`, the one last open. `draft` starts the message box with it (Talk on a task). */
-  Chat: { room?: number; draft?: string; teammateContext?: ChatTeammateContext } | undefined;
+  Chat: { room?: number; draft?: string; teammateContext?: ChatTeammateContext; autoFocus?: boolean } | undefined;
   /** Profile and quick access to day, tools, settings and account. */
   More: undefined;
   /** A room's threads and context (or the Space's All issues tracker when `mode` is `"issues"`). */
@@ -117,7 +118,7 @@ export type RootStackParamList = {
 export type RootScreenProps<Name extends keyof RootStackParamList> = NativeStackScreenProps<RootStackParamList, Name>;
 
 type TabProps<Name extends keyof TabParamList> = CompositeScreenProps<
-  NativeBottomTabScreenProps<TabParamList, Name>,
+  { navigation: NavigationProp<TabParamList, Name>; route: RouteProp<TabParamList, Name> },
   NativeStackScreenProps<RootStackParamList>
 >;
 

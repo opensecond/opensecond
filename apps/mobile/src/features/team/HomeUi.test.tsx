@@ -46,6 +46,9 @@ vi.mock("@/theme", () => ({
       sunFill: "#FFF6E4",
       sunLine: "rgba(224, 148, 30, 0.42)",
       waitingInk: "#1B1712",
+      chipBg: "#F4F0E9",
+      chipSelectedBg: "#FFE9C2",
+      chipSelectedInk: "#8A5200",
       pillRadius: 999,
       dockHeight: 54,
     },
@@ -53,8 +56,6 @@ vi.mock("@/theme", () => ({
 }));
 
 vi.mock("@/ui", () => ({
-  GlassPill: box("div"),
-  GlassCircle: ({ testID, label }: Props & { label: string }) => <div data-testid={testID} aria-label={label} />,
   Icon: ({ name }: { name: string }) => <i data-icon={name} />,
   TeammateAvatar: ({ role, state }: { role: string; state: string }) => <b data-role={role} data-state={state} />,
   Text: box("span"),
@@ -82,7 +83,7 @@ vi.mock("@/features/notifications/ChannelIcon", () => ({
   ),
 }));
 
-const { HomeDock, HomeRowView, WaitingPill } = await import("./HomeParts");
+const { ChatsSearchBar, HomeRowView, SpaceChipsRow } = await import("./HomeParts");
 
 const row = (extra: Partial<HomeRow> = {}): HomeRow => ({
   key: "teammate:1",
@@ -101,35 +102,22 @@ const row = (extra: Partial<HomeRow> = {}): HomeRow => ({
   ...extra,
 });
 
-describe("Home", () => {
-  it("draws no Waiting pill while nothing waits", () => {
-    expect(renderToStaticMarkup(<WaitingPill count={0} onPress={() => undefined} />)).toBe("");
-  });
-
-  it("draws Waiting (N) edged in the sun, a sun dot, and who waits, while something waits", () => {
-    const html = renderToStaticMarkup(<WaitingPill count={3} summary="Coder, Calendar" onPress={() => undefined} />);
-    expect(html).toContain('data-testid="home-waiting-pill"');
-    expect(html).toContain("Waiting (3)");
-    expect(html).toContain(" · Coder, Calendar");
-    expect(html).toContain("#FFF6E4");
-    expect(html).toContain("rgba(224, 148, 30, 0.42)");
-    expect(html).toContain("#FFB84D");
-  });
-
-  it("puts a sun dot and the waiting line on a waiting teammate's row, and the last line on a quiet one", () => {
+describe("Chats UI parts", () => {
+  it("renders waiting dot, unread badge, draft preview, Space tag, and search highlight properly", () => {
     const waiting = renderToStaticMarkup(
       <HomeRowView row={row({ waiting: 1, waitingPreview: "Approve the invoice", state: "waiting" })} onPress={() => undefined} />,
     );
     expect(waiting).toContain('data-testid="home-row-dot-1"');
     expect(waiting).toContain('data-testid="home-row-ring-1"');
     expect(waiting).toContain("Approve the invoice");
-    // The sun dot sits at the row's right, not on the face.
     expect(waiting).toContain('data-state="idle"');
-    expect(waiting).not.toContain("Done with the draft");
 
-    const quiet = renderToStaticMarkup(<HomeRowView row={row()} onPress={() => undefined} />);
-    expect(quiet).not.toContain("home-row-dot-1");
-    expect(quiet).toContain("Done with the draft");
+    const unread = renderToStaticMarkup(<HomeRowView row={row({ room: 9, unread: 3 })} onPress={() => undefined} />);
+    expect(unread).toContain('data-testid="home-row-unread-9"');
+    expect(unread).toContain(">3<");
+
+    const muted = renderToStaticMarkup(<HomeRowView row={row({ room: 9, unread: 3 })} muted onPress={() => undefined} />);
+    expect(muted).not.toContain("home-row-unread-9");
 
     const drafted = renderToStaticMarkup(
       <HomeRowView
@@ -141,7 +129,29 @@ describe("Home", () => {
     expect(drafted).toContain('data-testid="home-row-draft-1"');
     expect(drafted).toContain("Draft: ");
     expect(drafted).toContain("Half typed");
-    expect(drafted).toContain('data-testid="home-row-dot-1"');
+
+    const disambiguated = renderToStaticMarkup(
+      <HomeRowView
+        row={row({ kind: "channel", room: 7, name: "issues", role: null, isIssues: true, waiting: 2 })}
+        spaceTag="Product Studio"
+        onPress={() => undefined}
+      />,
+    );
+    expect(disambiguated).toContain("# ");
+    expect(disambiguated).toContain("issues");
+    expect(disambiguated).toContain("Product Studio");
+    expect(disambiguated).not.toContain("home-row-dot-7");
+
+    const searched = renderToStaticMarkup(
+      <HomeRowView
+        row={row({ room: 5, name: "Launch" })}
+        query="typesense"
+        matchedSnippet="Pick Typesense today"
+        onPress={() => undefined}
+      />,
+    );
+    expect(searched).toContain("Typesense");
+    expect(searched).toContain("#8A5200");
   });
 
   it("draws a channel with its own icon, never a bot's face", () => {
@@ -152,13 +162,63 @@ describe("Home", () => {
     expect(html).toContain('data-icon-kind="badge"');
     expect(html).toContain('data-working="true"');
     expect(html).not.toContain("data-role=");
-    expect(html).toContain("# Team Updates");
   });
 
-  it("floats a dock of Apps and Search, and nothing else", () => {
-    const html = renderToStaticMarkup(<HomeDock query="" onQuery={() => undefined} onApps={() => undefined} bottom={20} />);
-    expect(html).toContain('data-testid="home-dock-apps"');
-    expect(html).toContain('placeholder="Search"');
-    expect(html).not.toMatch(/Needs you|Tasks/);
+  it("renders Space filter chips with counts and trailing + New Space chip", () => {
+    const html = renderToStaticMarkup(
+      <SpaceChipsRow
+        spaces={[
+          { id: 1, name: "Product Studio", kind: "shared", personal: false, createdAt: "2026-12-01T00:00:00Z" },
+          { id: 2, name: "Home", kind: "personal", personal: true, createdAt: "2026-12-01T00:00:00Z" },
+        ]}
+        counts={
+          new Map([
+            [1, 3],
+            [2, 0],
+          ])
+        }
+        value={null}
+        onChange={() => undefined}
+        onAddSpace={() => undefined}
+      />,
+    );
+    expect(html).toContain('data-testid="space-chip-all"');
+    expect(html).toContain('data-testid="space-chip-1"');
+    expect(html).toContain('data-testid="space-chip-count-1"');
+    expect(html).toContain('data-testid="space-chip-2"');
+    expect(html).not.toContain('data-testid="space-chip-count-2"');
+    expect(html).toContain('data-testid="space-chip-add"');
+    expect(html).toContain('aria-label="New Space"');
+  });
+
+  it("renders search bar with Cancel only while searching", () => {
+    const idle = renderToStaticMarkup(
+      <ChatsSearchBar
+        value=""
+        placeholder="Search"
+        accessibilityLabel="Search chats"
+        searching={false}
+        onFocus={() => undefined}
+        onChangeText={() => undefined}
+        onCancel={() => undefined}
+        onClear={() => undefined}
+      />,
+    );
+    expect(idle).not.toContain('data-testid="chats-search-cancel"');
+
+    const active = renderToStaticMarkup(
+      <ChatsSearchBar
+        value="jun"
+        placeholder="Search Home"
+        accessibilityLabel="Search chats in Home"
+        searching
+        onFocus={() => undefined}
+        onChangeText={() => undefined}
+        onCancel={() => undefined}
+        onClear={() => undefined}
+      />,
+    );
+    expect(active).toContain('data-testid="chats-search-cancel"');
+    expect(active).toContain('data-testid="chats-search-clear"');
   });
 });

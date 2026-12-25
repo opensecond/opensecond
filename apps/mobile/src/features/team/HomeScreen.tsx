@@ -1,57 +1,72 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FlatList, StyleSheet, View } from "react-native";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { Alert, FlatList, Keyboard, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { checkCompatibility, isUnsupportedThreadRoute } from "@/api";
+import { CreateChannelSheet } from "@/features/chat/ChannelSheets";
+import { assistantName } from "@/features/chat/channels";
+import { mainRoomOf } from "@/features/chat/rooms";
 import { UpdateNotice } from "@/features/connection/UpdateNotice";
+import { isRoomMuted } from "@/features/notifications/model";
+import { mainRoom } from "@/config";
+import { inBackground } from "@/log";
+import { bottomBarSpace } from "@/navigation/BottomBar";
 import { openTask, resolveThreadRoom } from "@/navigation/openTask";
+import { TabScrollTopContext } from "@/navigation/tabScroll";
 import { teammateImportSlug } from "@/navigation/teammateLink";
 import type { TabScreenProps } from "@/navigation/types";
-import { inBackground } from "@/log";
-import { api, prefsStore, probeInternetConnectivity, roomSyncStore } from "@/services";
+import { api, prefsStore, probeInternetConnectivity, roomSyncStore, syncEngine } from "@/services";
 import { selectActionGone } from "@/state/actions";
 import { connectionDiagnosis } from "@/state/connection";
 import { formatDraftPreview, selectServerDrafts } from "@/state/drafts";
-import { useActions, useConnection, useDraftStore, usePrefs, useServerKey, useSession } from "@/state/hooks";
-import { useOpenSecondState } from "@/state/queries";
-import { useSpaces } from "@/state/spaces";
-import { useTheme } from "@/theme";
 import {
-  ActionSheet,
-  EditorialHeading,
-  EmptyState,
-  FloatingTopBar,
-  GlassCircle,
-  ListRow,
-  Text,
-  TitleCapsule,
-  WarmGlow,
-  floatingTopInset,
-  usePullRefresh,
-} from "@/ui";
-import { HomeDock, HomeRowView, TeamDrawerPill, WaitingPill } from "./HomeParts";
+  useActions,
+  useChat,
+  useConnection,
+  useDraftStore,
+  useMirror,
+  usePrefs,
+  useRoomNotificationsStore,
+  useServerKey,
+  useSession,
+} from "@/state/hooks";
+import { useOpenSecondState } from "@/state/queries";
+import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
+import { useCreateSpace, useSpaces } from "@/state/spaces";
+import { minTap, useTheme } from "@/theme";
+import { Button, EmptyState, GlassCircle, Icon, ListRow, Sheet, TeammateAvatar, Text, TextField, WarmGlow, usePullRefresh } from "@/ui";
+import { ChatsSearchBar, HomeRowView, SpaceChipsRow } from "./HomeParts";
 import { HomeStandIn } from "./HomeStates";
 import { IssueStoryModal } from "./IssueStoryModal";
-import { homeRows, homeStage, partOfDay, searchRows, teamDrawerSummary, waitingCount, waitingSummary } from "./model";
+import { buildChatList, chatCountsSummary, duplicateChatNames, homeRows, homeStage, isMainRow } from "./model";
 import { buildTeammateRings, type TeammateRingSummary } from "./rings";
 import { openTeammateStory, stepStory, storyConfirmationText, type StorySession } from "./storyModel";
 
 /**
- * Home: your team, under iOS 26's floating chrome. Your profile at the top left, the Space you're in as the title
- * capsule (a tap picks another), a new chat at the right; then the greeting, the Waiting pill while something waits on
- * you, your teammates (each a face from the cast) and your channels. The floating dock holds Apps and Search. There are no
- * Needs you or Tasks tabs: what waits on you is the pill and the sun dots. The chrome is drawn whatever is known: before
- * your team is here (or with no computer linked at all) only the list gives way, to HomeStandIn.
+ * Chats tab: large title + New chat button, inline live search (over names and messages, including the main agent),
+ * Space filter chips (All, each Space with its count, and + New Space), and the chat list with approved face rings.
  */
 export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
-  const { spacing, warm } = useTheme();
+  const { colors, spacing, warm } = useTheme();
   const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion() === true;
+  const registerScrollTop = useContext(TabScrollTopContext);
+  const listRef = useRef<FlatList>(null);
+  const searchInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const ensuredSpacesRef = useRef<Set<string>>(new Set());
+  const confirmTokenRef = useRef(0);
+
   const state = useOpenSecondState();
   const spaces = useSpaces();
+  const createSpace = useCreateSpace();
   const pull = usePullRefresh(() => Promise.all([state.refetch(), spaces.refetch()]));
   const gone = useActions(selectActionGone);
   const space = usePrefs((s) => s.space);
   const activeServerKey = useServerKey();
   const serverDrafts = useDraftStore(useMemo(() => selectServerDrafts(activeServerKey), [activeServerKey]));
+  const chatMessages = useChat((s) => s.chats);
+  const mirrorRevision = useMirror((s) => s.revision ?? 0);
+  const notifState = useRoomNotificationsStore((s) => s);
   const starting = useSession((s) => s.status === "starting");
   const hasServer = useSession((s) => s.serverUrl !== null);
   const diagnosis = useConnection(connectionDiagnosis);
@@ -59,44 +74,109 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const slowConnecting = diagnosis === "slow_connecting";
   const offline = diagnosis === "server_unreachable";
   const homeName = usePrefs((s) => s.homeDeviceName) ?? "Home";
+
   const [query, setQuery] = useState("");
-  const [picking, setPicking] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [newChatOpen, setNewChatOpen] = useState(false);
+  const [newChannelOpen, setNewChannelOpen] = useState(false);
+  const [newSpaceOpen, setNewSpaceOpen] = useState(false);
+  const [newSpaceName, setNewSpaceName] = useState("");
   const [storySession, setStorySession] = useState<StorySession | null>(null);
-  const ensuredSpacesRef = useRef<Set<string>>(new Set());
-  const confirmTokenRef = useRef(0);
-  const rows = useMemo(() => homeRows(state.data, gone, space), [state.data, gone, space]);
-  const rings = useMemo(() => buildTeammateRings(state.data, gone, space), [state.data, gone, space]);
-  const orderedTeammates = useMemo(
-    () => rows.map((r) => (r.agentId ? rings.get(r.agentId) : undefined)).filter((s): s is TeammateRingSummary => s !== undefined),
-    [rows, rings],
+
+  const searching = searchFocused || query !== "";
+  const trimmedQuery = query.trim();
+
+  const spaceList = useMemo(() => spaces.data?.spaces ?? [], [spaces.data?.spaces]);
+  const spaceNameById = useMemo(() => new Map(spaceList.map((s) => [s.id, s.name])), [spaceList]);
+  const activeSpaceName = space === null ? "All Spaces" : (spaceNameById.get(space) ?? spaceList[0]?.name ?? "Personal");
+  const mainRoomId = useMemo(
+    () => mainRoomOf(state.data?.rooms ?? [], state.data?.agents ?? []) ?? mainRoom,
+    [state.data?.rooms, state.data?.agents],
   );
-  const shown = useMemo(() => searchRows(rows, query), [rows, query]);
-  const waiting = useMemo(() => waitingCount(state.data, gone), [state.data, gone]);
-  const summary = useMemo(() => waitingSummary(rows), [rows]);
-  const team = useMemo(() => teamDrawerSummary(state.data), [state.data]);
+  const mainName = assistantName(state.data);
+
+  const allRows = useMemo(() => homeRows(state.data, gone, null), [state.data, gone]);
+  const rings = useMemo(() => buildTeammateRings(state.data, gone, null), [state.data, gone]);
+  const mutedRooms = useMemo(() => {
+    const set = new Set<number>();
+    for (const r of state.data?.rooms ?? []) {
+      const prefs = selectRoomNotificationPrefs(notifState, r.id, r.notifications);
+      if (isRoomMuted(prefs)) set.add(r.id);
+    }
+    return set;
+  }, [state.data?.rooms, notifState]);
+
+  const counts = useMemo(
+    () =>
+      chatCountsSummary({
+        allRows,
+        spaces: spaceList,
+        mainRoomId,
+        mainRing: rings.get("main"),
+        mutedRooms,
+      }),
+    [allRows, spaceList, mainRoomId, rings, mutedRooms],
+  );
+  const dupNames = useMemo(() => duplicateChatNames(allRows), [allRows]);
+
+  const candidateRoomIds = useMemo(() => {
+    if (space === null) return undefined;
+    return allRows.filter((r) => isMainRow(r, mainRoomId) || r.space === null || r.space === space).map((r) => r.room);
+  }, [allRows, mainRoomId, space]);
+
+  const mirrorHits = useMemo(() => {
+    if (trimmedQuery === "" || mirrorRevision < 0) return undefined;
+    return syncEngine?.searchCachedMessages?.(trimmedQuery, candidateRoomIds);
+  }, [trimmedQuery, mirrorRevision, candidateRoomIds]);
+
+  const listResult = useMemo(
+    () =>
+      buildChatList({
+        allRows,
+        space,
+        query,
+        mainRoomId,
+        chatMessages,
+        mirrorHits,
+      }),
+    [allRows, space, query, mainRoomId, chatMessages, mirrorHits],
+  );
+
+  const orderedTeammates = useMemo(
+    () =>
+      listResult.entries
+        .map((entry) => (entry.row.agentId ? rings.get(entry.row.agentId) : undefined))
+        .filter((s): s is TeammateRingSummary => s !== undefined),
+    [listResult.entries, rings],
+  );
+
+  const newChatTeammates = useMemo(
+    () =>
+      allRows.filter(
+        (row) => row.kind === "teammate" && !isMainRow(row, mainRoomId) && (space === null || row.space === null || row.space === space),
+      ),
+    [allRows, mainRoomId, space],
+  );
+
   const importSlug = teammateImportSlug(query);
-  const list = useMemo(() => spaces.data?.spaces ?? [], [spaces.data?.spaces]);
-  const spaceName =
-    space === null
-      ? list.length > 1
-        ? "All Spaces"
-        : (list[0]?.name ?? "Personal")
-      : (list.find((s) => s.id === space)?.name ?? "Personal");
-
-  // The floating chrome is the page's own: no navigation bar over it.
-  useLayoutEffect(() => {
-    navigation.setOptions({ headerShown: false, title: spaceName });
-  }, [navigation, spaceName]);
-
   const stage = homeStage({ hasState: state.data !== undefined, starting, hasServer, offline, noInternet, slowConnecting });
   const refetchState = state.refetch;
+
+  const scrollToTop = useCallback(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: !reducedMotion });
+  }, [reducedMotion]);
+
+  useEffect(() => {
+    registerScrollTop("Home", scrollToTop);
+    return () => registerScrollTop("Home", null);
+  }, [registerScrollTop, scrollToTop]);
 
   useEffect(() => {
     if (stage !== "ready" || !hasServer || offline || noInternet) return;
     const ensure = api?.issues?.ensureChannel;
     if (!ensure) return;
-    if (rows.some((r) => r.isIssues)) return;
-    const targetSpace = space ?? list[0]?.id ?? 1;
+    const targetSpace = space ?? spaceList[0]?.id ?? 1;
+    if (allRows.some((r) => r.isIssues && (r.space === targetSpace || r.space === null))) return;
     const key = `${activeServerKey}:${targetSpace}`;
     if (ensuredSpacesRef.current.has(key)) return;
     ensuredSpacesRef.current.add(key);
@@ -104,15 +184,48 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
       ensure({ spaceId: targetSpace }).then((res) => (res.created ? refetchState() : undefined)),
       "HomeScreen: ensure # issues",
     );
-  }, [stage, hasServer, offline, noInternet, rows, space, list, activeServerKey, refetchState]);
+  }, [stage, hasServer, offline, noInternet, allRows, space, spaceList, activeServerKey, refetchState]);
 
   const openRoomChat = useCallback(
-    (room: number, unread = 0) => {
+    (room: number, unread = 0, matchedMessageId: number | null = null) => {
       if (unread > 0) roomSyncStore.getState().bumpRevealNewest(room);
+      if (matchedMessageId != null) roomSyncStore.getState().requestJumpToMessage(room, matchedMessageId);
       navigation.navigate("Chat", { room });
     },
     [navigation],
   );
+
+  const handleCancelSearch = useCallback(() => {
+    setQuery("");
+    setSearchFocused(false);
+    searchInputRef.current?.blur();
+    Keyboard.dismiss();
+  }, []);
+
+  const handleSelectSpace = useCallback(
+    (next: number | null) => {
+      prefsStore.getState().setSpace(next);
+      listRef.current?.scrollToOffset({ offset: 0, animated: !reducedMotion });
+    },
+    [reducedMotion],
+  );
+
+  const handleCreateSpace = useCallback(() => {
+    const trimmed = newSpaceName.trim();
+    if (!trimmed || createSpace.isPending) return;
+    createSpace
+      .mutateAsync({ name: trimmed })
+      .then((created) => {
+        setNewSpaceOpen(false);
+        setNewSpaceName("");
+        handleCancelSearch();
+        prefsStore.getState().setSpace(created.id);
+      })
+      .catch((error: unknown) => {
+        Alert.alert("Couldn't create Space", error instanceof Error ? error.message : "Try again.");
+      });
+  }, [newSpaceName, createSpace, handleCancelSearch]);
+
   const handleStoryPrev = useCallback(() => {
     setStorySession((cur) => (cur ? stepStory(cur, -1, orderedTeammates) : null));
   }, [orderedTeammates]);
@@ -157,135 +270,261 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
     },
     [navigation, state.data],
   );
-  const openChat = () => navigation.navigate("Chat", {});
-  const top = floatingTopInset(insets.top, warm.circle);
-  const dockSpace = warm.dockHeight + insets.bottom + spacing.xl;
-  const header = (
-    <View style={{ gap: spacing.md, paddingBottom: spacing.sm }}>
-      <EditorialHeading testID="home-greeting" lead={`Good ${partOfDay(new Date().getHours())},`} serif="team." style={styles.greeting} />
-      <UpdateNotice compatibility={checkCompatibility(state.data)} />
-      {query === "" ? <WaitingPill count={waiting} summary={summary} onPress={() => navigation.navigate("Waiting")} /> : null}
-      {query === "" ? (
-        <TeamDrawerPill
-          total={team.total}
-          tucked={team.tucked}
-          warnings={team.warnings}
-          brakes={team.brakes}
-          onPress={() => navigation.navigate("TeamDrawer")}
-        />
-      ) : null}
-      {importSlug ? (
-        <ListRow
-          icon="person-add-outline"
-          title="Add this teammate"
-          subtitle={importSlug}
-          opens
-          onPress={() => navigation.navigate("ImportTeammate", { slug: importSlug })}
-        />
-      ) : null}
-    </View>
-  );
+
+  const barClearance = bottomBarSpace(insets.bottom);
+  const searchPlaceholder = space === null ? "Search" : `Search ${activeSpaceName}`;
+  const searchAccessibilityLabel = space === null ? "Search chats" : `Search chats in ${activeSpaceName}`;
+  const compatibility = checkCompatibility(state.data);
+  const showChips = spaces.data !== null;
+
+  const listHeader =
+    compatibility !== "ok" || importSlug ? (
+      <View style={styles.listNotice}>
+        <UpdateNotice compatibility={compatibility} />
+        {importSlug ? (
+          <ListRow
+            icon="person-add-outline"
+            title="Add this teammate"
+            subtitle={importSlug}
+            opens
+            onPress={() => navigation.navigate("ImportTeammate", { slug: importSlug })}
+          />
+        ) : null}
+      </View>
+    ) : null;
 
   return (
-    <View style={[styles.fill, { backgroundColor: warm.paper }]}>
+    <View testID="chats-screen" style={[styles.fill, { backgroundColor: warm.paper }]}>
       <WarmGlow />
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+        {!searching ? (
+          <View style={styles.titleRow}>
+            <Text testID="chats-title" accessibilityRole="header" style={[styles.title, { color: colors.text }]}>
+              Chats
+            </Text>
+            <GlassCircle testID="chats-new-chat" icon="add-outline" label="New chat" onPress={() => setNewChatOpen(true)} />
+          </View>
+        ) : null}
+        <ChatsSearchBar
+          inputRef={searchInputRef}
+          value={query}
+          placeholder={searchPlaceholder}
+          accessibilityLabel={searchAccessibilityLabel}
+          searching={searching}
+          onFocus={() => setSearchFocused(true)}
+          onChangeText={setQuery}
+          onClear={() => setQuery("")}
+          onCancel={handleCancelSearch}
+        />
+        {showChips ? (
+          <SpaceChipsRow
+            spaces={spaceList}
+            counts={counts.bySpace}
+            value={space}
+            onChange={handleSelectSpace}
+            onAddSpace={() => {
+              setNewSpaceName("");
+              setNewSpaceOpen(true);
+            }}
+          />
+        ) : null}
+      </View>
+
       {stage === "ready" ? (
         <FlatList
+          ref={listRef}
           testID="home-list"
-          data={shown}
-          keyExtractor={(row) => row.key}
+          data={listResult.entries}
+          keyExtractor={(entry) => entry.row.key}
           renderItem={({ item }) => {
-            const ring = item.agentId ? rings.get(item.agentId) : undefined;
+            const { row, matchedSnippet, matchedMessageId } = item;
+            const ring = row.agentId ? rings.get(row.agentId) : undefined;
+            const showSpaceTag = space === null && row.space != null && dupNames.has(row.name.trim().toLowerCase());
+            const spaceTag = showSpaceTag ? (spaceNameById.get(row.space!) ?? null) : null;
             return (
               <HomeRowView
-                row={item}
+                row={row}
                 ring={ring}
-                draftPreview={formatDraftPreview(serverDrafts[item.room]?.text ?? "")}
-                onPress={() => openRoomChat(item.room, item.unread)}
+                spaceTag={spaceTag}
+                query={trimmedQuery}
+                matchedSnippet={matchedSnippet}
+                muted={mutedRooms.has(row.room)}
+                draftPreview={formatDraftPreview(serverDrafts[row.room]?.text ?? "")}
+                onPress={() => openRoomChat(row.room, row.unread, matchedMessageId)}
                 onRingPress={
-                  item.agentId
+                  row.agentId
                     ? () => {
-                        const opened = openTeammateStory(item.agentId!, rings);
+                        const opened = openTeammateStory(row.agentId!, rings);
                         if (opened) setStorySession(opened);
-                        else openRoomChat(item.room, item.unread);
+                        else openRoomChat(row.room, row.unread);
                       }
                     : undefined
                 }
               />
             );
           }}
-          ListHeaderComponent={header}
+          ListHeaderComponent={listHeader ?? undefined}
           ListEmptyComponent={
-            query !== "" ? (
-              <View style={{ padding: spacing.xl }}>
-                <Text tone="secondary" align="center">
-                  Nothing called “{query}”
+            trimmedQuery !== "" ? (
+              <View testID="chats-search-empty" style={styles.emptySearch}>
+                <Text style={[styles.emptyTitle, { color: colors.text }]}>
+                  {`Nothing for “${trimmedQuery}”${space !== null ? ` in ${activeSpaceName}` : ""}`}
                 </Text>
+                <Text style={[styles.emptyHint, { color: colors.textSecondary }]}>
+                  {listResult.otherSpacesCount > 0 ? "Try searching across every Space." : "Try a name, or a word from a message."}
+                </Text>
+                {listResult.otherSpacesCount > 0 ? (
+                  <Pressable
+                    testID="chats-search-other-spaces"
+                    onPress={() => handleSelectSpace(null)}
+                    accessibilityRole="button"
+                    style={[styles.otherSpacesBtn, { backgroundColor: warm.chipBg }]}
+                  >
+                    <Text style={[styles.otherSpacesText, { color: colors.text }]}>
+                      {`Show ${listResult.otherSpacesCount} from other Spaces`}
+                    </Text>
+                  </Pressable>
+                ) : null}
               </View>
             ) : (
               <EmptyState
-                icon="people-outline"
-                title="Your team gathers here"
-                message="Your assistant and every teammate you add show here."
+                icon="chatbubbles-outline"
+                title={space === null ? "No chats yet" : `No chats in ${activeSpaceName}`}
+                message="Start a channel or add a teammate with the + button."
               />
             )
           }
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          contentContainerStyle={{ paddingTop: top, paddingHorizontal: 18, paddingBottom: dockSpace }}
-          scrollIndicatorInsets={{ top, bottom: dockSpace }}
+          contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 2, paddingBottom: barClearance }}
+          scrollIndicatorInsets={{ bottom: barClearance }}
           {...pull}
         />
       ) : (
         <HomeStandIn
           stage={stage}
           homeName={homeName}
-          top={top}
-          bottom={dockSpace}
+          top={spacing.md}
+          bottom={barClearance}
           onRetry={() => {
             inBackground(probeInternetConnectivity(true), "HomeScreen: probe internet");
             inBackground(Promise.all([state.refetch(), spaces.refetch()]), "HomeScreen: refetch");
           }}
-          onLite={openChat}
+          onLite={() => navigation.navigate("Chat", { room: mainRoomId, autoFocus: true })}
           onLinkComputer={() => navigation.navigate("AddServer", { role: "server" })}
           onDevices={() => navigation.navigate("Machines")}
         />
       )}
-      <FloatingTopBar
-        testID="home-top-bar"
-        ground={warm.paper}
-        left={
-          <GlassCircle testID="home-more" icon="person-outline" label="Profile and Settings" onPress={() => navigation.navigate("More")} />
-        }
-        center={
-          <TitleCapsule
-            testID="home-space"
-            title={spaceName}
-            picker={list.length > 1}
-            onPress={list.length > 1 ? () => setPicking(true) : undefined}
-            accessibilityLabel={list.length > 1 ? `Space: ${spaceName}. Pick another` : spaceName}
+
+      <Sheet visible={newChatOpen} title="New chat" onClose={() => setNewChatOpen(false)}>
+        <View style={styles.sheetBody}>
+          {newChatTeammates.map((mate) => (
+            <Pressable
+              key={mate.key}
+              testID={`new-chat-teammate-${mate.room}`}
+              onPress={() => {
+                setNewChatOpen(false);
+                openRoomChat(mate.room, mate.unread);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Message ${mate.name}`}
+              style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surfaceL3 }]}
+            >
+              <View style={styles.sheetIcon}>
+                <TeammateAvatar role={mate.role ?? "coder"} name={mate.name} state={mate.state === "sleep" ? "sleep" : "idle"} size={36} />
+              </View>
+              <View style={styles.flex}>
+                <Text numberOfLines={1} style={[styles.sheetRowTitle, { color: colors.text }]}>
+                  {mate.name}
+                </Text>
+                {space === null && mate.space != null && spaceNameById.has(mate.space) ? (
+                  <Text variant="footnote" tone="secondary" numberOfLines={1}>
+                    {spaceNameById.get(mate.space)}
+                  </Text>
+                ) : null}
+              </View>
+            </Pressable>
+          ))}
+          <Pressable
+            testID="new-chat-channel"
+            onPress={() => {
+              setNewChatOpen(false);
+              setNewChannelOpen(true);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="New channel"
+            style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surfaceL3 }]}
+          >
+            <View style={[styles.sheetCircle, { backgroundColor: colors.surfaceL3 }]}>
+              <Icon name="people-outline" size={20} color={colors.text} />
+            </View>
+            <Text style={[styles.sheetRowTitle, { color: colors.text }]}>New channel</Text>
+          </Pressable>
+          <Pressable
+            testID="new-chat-teammate"
+            onPress={() => {
+              setNewChatOpen(false);
+              navigation.navigate("Chat", {
+                room: mainRoomId,
+                autoFocus: true,
+                teammateContext: {
+                  kind: "create",
+                  spaceName: space === null ? (spaceList[0]?.name ?? "Personal") : activeSpaceName,
+                },
+              });
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="New teammate"
+            style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surfaceL3 }]}
+          >
+            <View style={[styles.sheetCircle, { backgroundColor: colors.surfaceL3 }]}>
+              <Icon name="add-outline" size={20} color={colors.text} />
+            </View>
+            <Text style={[styles.sheetRowTitle, { color: colors.text }]}>New teammate</Text>
+          </Pressable>
+        </View>
+      </Sheet>
+
+      <CreateChannelSheet
+        visible={newChannelOpen}
+        onClose={() => setNewChannelOpen(false)}
+        onCreated={(scope) => {
+          setNewChannelOpen(false);
+          navigation.navigate("Chat", { room: scope.room });
+        }}
+        agents={state.data?.agents}
+        assistant={mainName}
+        space={space ?? spaceList[0]?.id ?? 1}
+      />
+
+      <Sheet visible={newSpaceOpen} title="New Space" onClose={() => setNewSpaceOpen(false)}>
+        <View testID="new-space-sheet" style={[styles.sheetBody, { gap: spacing.md }]}>
+          <Text variant="footnote" tone="secondary">
+            Its own chats and teammates
+          </Text>
+          <TextField
+            testID="new-space-name-input"
+            value={newSpaceName}
+            onChangeText={setNewSpaceName}
+            placeholder="Name"
+            accessibilityLabel="Space name"
+            maxLength={80}
+            autoFocus
+            returnKeyType="done"
+            onSubmitEditing={handleCreateSpace}
           />
-        }
-        right={<GlassCircle testID="home-new-chat" icon="add-outline" label="New chat" onPress={openChat} />}
-      />
-      <HomeDock query={query} onQuery={setQuery} onApps={() => navigation.navigate("Apps")} bottom={insets.bottom} />
-      <ActionSheet
-        visible={picking}
-        title="Show which Space?"
-        onClose={() => setPicking(false)}
-        actions={[
-          {
-            label: "All Spaces",
-            icon: space === null ? "checkmark-circle" : undefined,
-            onPress: () => prefsStore.getState().setSpace(null),
-          },
-          ...list.map((s) => ({
-            label: s.name,
-            icon: s.id === space ? ("checkmark-circle" as const) : undefined,
-            onPress: () => prefsStore.getState().setSpace(s.id),
-          })),
-        ]}
-      />
+          <View testID="new-space-submit">
+            <Button
+              label="Add Space"
+              block
+              loading={createSpace.isPending}
+              disabled={newSpaceName.trim() === "" || createSpace.isPending}
+              onPress={handleCreateSpace}
+            />
+          </View>
+        </View>
+      </Sheet>
+
       <IssueStoryModal
         session={storySession}
         onPrev={handleStoryPrev}
@@ -301,5 +540,87 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  greeting: { paddingLeft: 4 },
+  flex: { flex: 1 },
+  header: {
+    paddingHorizontal: 18,
+    paddingBottom: 2,
+    gap: 10,
+  },
+  titleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    minHeight: 44,
+  },
+  title: {
+    fontSize: 33,
+    lineHeight: 38,
+    fontWeight: "700",
+    letterSpacing: -1.1,
+    paddingLeft: 4,
+  },
+  listNotice: {
+    gap: 8,
+    paddingVertical: 8,
+  },
+  emptySearch: {
+    alignItems: "center",
+    paddingHorizontal: 24,
+    paddingVertical: 52,
+    gap: 8,
+  },
+  emptyTitle: {
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: "600",
+    textAlign: "center",
+  },
+  emptyHint: {
+    fontSize: 15,
+    lineHeight: 21,
+    textAlign: "center",
+  },
+  otherSpacesBtn: {
+    marginTop: 10,
+    minHeight: 46,
+    paddingHorizontal: 20,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  otherSpacesText: {
+    fontSize: 15.5,
+    lineHeight: 20,
+    fontWeight: "600",
+  },
+  sheetBody: {
+    paddingHorizontal: 18,
+    paddingBottom: 20,
+    gap: 4,
+  },
+  sheetRow: {
+    minHeight: minTap + 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 8,
+    borderRadius: 14,
+  },
+  sheetIcon: {
+    width: 38,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sheetCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sheetRowTitle: {
+    fontSize: 16,
+    lineHeight: 21,
+    fontWeight: "500",
+  },
 });

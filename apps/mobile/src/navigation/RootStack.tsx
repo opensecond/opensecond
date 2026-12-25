@@ -140,7 +140,7 @@ export const linking: LinkingOptions<RootStackParamList> = {
   config: {
     initialRouteName: "Tabs",
     screens: {
-      Tabs: { screens: { Home: "home" } },
+      Tabs: { screens: { Home: "home", You: "you" } },
       Chat: { path: "chat", parse: { room: Number } },
       More: "more",
       Task: { path: "task/:id", parse: { id: Number } },

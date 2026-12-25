@@ -1,126 +1,239 @@
+import type { ComponentRef, RefObject } from "react";
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import type { SpaceView } from "@/api";
 import { shortAgo } from "@/features/chat/rooms";
 import { ChannelIcon } from "@/features/notifications/ChannelIcon";
 import { minTap, useTheme } from "@/theme";
-import { GlassCircle, GlassPill, Icon, Text } from "@/ui";
+import { Icon, Text } from "@/ui";
 import { FaceRing } from "./FaceRing";
-import { DOCK_ITEMS, waitingPill, type HomeRow } from "./model";
+import { rowAttention, splitHighlight, type HomeRow } from "./model";
 import type { TeammateRingSummary } from "./rings";
 
-/**
- * The Waiting pill at the top of the home list: a full-width capsule edged in the sun, the sun dot, "Waiting (N)" and
- * who waits, and a tap to the deck where each waiting thing is a card to swipe or hold to approve. Nothing is drawn at
- * all while nothing waits.
- */
-export function WaitingPill({ count, summary, onPress }: { count: number; summary?: string | null; onPress: () => void }) {
-  const { colors, warm } = useTheme();
-  const pill = waitingPill(count);
-  if (!pill) return null;
+function HighlightedText({ text, query, highlightColor }: { text: string; query?: string; highlightColor: string }) {
+  const parts = splitHighlight(text, query ?? "");
+  if (parts.length === 1 && !parts[0]?.match) return <>{text}</>;
   return (
-    <Pressable
-      testID="home-waiting-pill"
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={summary ? `${pill.accessibilityLabel} ${summary}.` : pill.accessibilityLabel}
-      style={({ pressed }) => [
-        styles.waiting,
-        {
-          backgroundColor: pressed ? warm.sunSoft : warm.sunFill,
-          borderColor: warm.sunLine,
-          borderRadius: warm.pillRadius,
-        },
-      ]}
-    >
-      <View testID="home-waiting-dot" style={[styles.dot, { backgroundColor: warm.sun }]} />
-      <Text numberOfLines={1} style={[styles.waitingText, { color: colors.textSecondary }]}>
-        <Text style={[styles.waitingText, styles.waitingCount, { color: warm.waitingInk }]}>{pill.label}</Text>
-        {summary ? ` · ${summary}` : ""}
-      </Text>
-      <Icon name="chevron-forward" size={16} color={warm.waitingInk} />
-    </Pressable>
+    <>
+      {parts.map((part, idx) =>
+        part.match ? (
+          <Text key={idx} style={{ color: highlightColor, fontWeight: "600" }}>
+            {part.text}
+          </Text>
+        ) : (
+          <Text key={idx}>{part.text}</Text>
+        ),
+      )}
+    </>
   );
 }
 
-/** Calm pill on Home opening the Space-native Teammates view. */
-export function TeamDrawerPill({
-  total,
-  tucked,
-  warnings,
-  brakes,
-  onPress,
+/**
+ * Inline live search field with a Cancel action that clears the query and closes search mode.
+ */
+export function ChatsSearchBar({
+  inputRef,
+  value,
+  placeholder,
+  accessibilityLabel,
+  searching,
+  onFocus,
+  onChangeText,
+  onCancel,
+  onClear,
 }: {
-  total: number;
-  tucked: number;
-  warnings: number;
-  brakes: number;
-  onPress: () => void;
+  inputRef?: RefObject<ComponentRef<typeof TextInput> | null>;
+  value: string;
+  placeholder: string;
+  accessibilityLabel: string;
+  searching: boolean;
+  onFocus: () => void;
+  onChangeText: (text: string) => void;
+  onCancel: () => void;
+  onClear: () => void;
 }) {
   const { colors, warm } = useTheme();
-  if (tucked <= 0 && total <= 1) return null;
-  const label = `Teammates · ${total}`;
-  const dotColor = brakes > 0 ? colors.danger : warnings > 0 ? warm.sun : null;
   return (
-    <Pressable
-      testID="home-team-pill"
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      style={({ pressed }) => [
-        styles.waiting,
-        {
-          backgroundColor: pressed ? colors.surfaceL3 : colors.surface,
-          borderColor: brakes > 0 ? colors.danger : warnings > 0 ? warm.sunLine : colors.borderDefault,
-          borderRadius: warm.pillRadius,
-          height: 42,
-        },
-      ]}
-    >
-      {dotColor ? (
-        <View style={[styles.dot, { backgroundColor: dotColor }]} />
-      ) : (
-        <Icon name="people-outline" size={16} color={colors.textSecondary} />
-      )}
-      <Text numberOfLines={1} style={[styles.waitingText, { color: colors.text }]}>
-        {label}
-      </Text>
-      <Icon name="chevron-forward" size={16} color={colors.textTertiary} />
-    </Pressable>
+    <View testID="chats-search-row" style={styles.searchOuter}>
+      <View style={[styles.searchBox, { backgroundColor: colors.surfaceL3 }]}>
+        <Icon name="search-outline" size={18} color={colors.textSecondary} />
+        <TextInput
+          ref={inputRef}
+          testID="chats-search-input"
+          value={value}
+          onFocus={onFocus}
+          onChangeText={onChangeText}
+          placeholder={placeholder}
+          placeholderTextColor={colors.textTertiary}
+          accessibilityLabel={accessibilityLabel}
+          returnKeyType="search"
+          autoCorrect={false}
+          autoCapitalize="none"
+          style={[styles.flex, styles.searchInput, { color: colors.text }]}
+        />
+        {value !== "" ? (
+          <Pressable
+            testID="chats-search-clear"
+            onPress={onClear}
+            accessibilityRole="button"
+            accessibilityLabel="Clear search"
+            style={styles.clearButton}
+          >
+            <Icon name="close-circle" size={18} color={colors.textTertiary} />
+          </Pressable>
+        ) : null}
+      </View>
+      {searching ? (
+        <Pressable
+          testID="chats-search-cancel"
+          onPress={onCancel}
+          accessibilityRole="button"
+          accessibilityLabel="Cancel search"
+          style={styles.cancelButton}
+        >
+          <Text style={[styles.cancelText, { color: warm.chipSelectedInk }]}>Cancel</Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }
 
 /**
- * A row of the home list: a teammate's face (or a channel's own icon), its name and when it last spoke, then its last
- * line (or what it waits on) and, at the right, a sun dot while it waits on you. No dividers: the faces hold the rhythm.
+ * Horizontal Space filter chips on Chats: All, each Space with its active count, and a trailing + chip to add a Space.
+ */
+export function SpaceChipsRow({
+  spaces,
+  counts,
+  value,
+  onChange,
+  onAddSpace,
+}: {
+  spaces: readonly SpaceView[];
+  counts: ReadonlyMap<number, number>;
+  value: number | null;
+  onChange: (space: number | null) => void;
+  onAddSpace: () => void;
+}) {
+  const { colors, warm } = useTheme();
+  return (
+    <ScrollView
+      horizontal
+      testID="chats-space-chips"
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      accessibilityRole="tablist"
+      accessibilityLabel="Show chats from"
+      style={styles.chipsScroll}
+      contentContainerStyle={styles.chipsContent}
+    >
+      <Pressable
+        testID="space-chip-all"
+        onPress={() => onChange(null)}
+        accessibilityRole="tab"
+        accessibilityState={{ selected: value === null }}
+        accessibilityLabel="All Spaces"
+        style={styles.chipTouch}
+      >
+        <View style={[styles.chipPill, { backgroundColor: value === null ? warm.chipSelectedBg : warm.chipBg }]}>
+          <Text style={[styles.chipLabel, { color: value === null ? warm.chipSelectedInk : colors.textSecondary }]}>All</Text>
+        </View>
+      </Pressable>
+      {spaces.map((space) => {
+        const selected = value === space.id;
+        const count = counts.get(space.id) ?? 0;
+        const spoken = count > 0 ? `${space.name}, ${count} ${count === 1 ? "chat" : "chats"} with something new` : space.name;
+        return (
+          <Pressable
+            key={space.id}
+            testID={`space-chip-${space.id}`}
+            onPress={() => onChange(space.id)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            accessibilityLabel={spoken}
+            style={styles.chipTouch}
+          >
+            <View style={[styles.chipPill, { backgroundColor: selected ? warm.chipSelectedBg : warm.chipBg }]}>
+              <Text style={[styles.chipLabel, { color: selected ? warm.chipSelectedInk : colors.textSecondary }]}>{space.name}</Text>
+              {count > 0 ? (
+                <Text
+                  testID={`space-chip-count-${space.id}`}
+                  style={[styles.chipCount, { color: selected ? warm.chipSelectedInk : colors.textSecondary }]}
+                >
+                  {count}
+                </Text>
+              ) : null}
+            </View>
+          </Pressable>
+        );
+      })}
+      <Pressable
+        testID="space-chip-add"
+        onPress={onAddSpace}
+        accessibilityRole="button"
+        accessibilityLabel="New Space"
+        style={styles.chipTouch}
+      >
+        <View style={[styles.chipPill, styles.chipAddPill, { backgroundColor: warm.chipBg }]}>
+          <Icon name="add-outline" size={16} color={colors.textSecondary} />
+        </View>
+      </Pressable>
+    </ScrollView>
+  );
+}
+
+/**
+ * A row of the Chats list: a teammate's face ring (or a channel's icon), its name with optional Space disambiguation tag,
+ * timestamp, preview/search snippet, and waiting dot or unread count badge.
  */
 export function HomeRowView({
   row,
   draftPreview,
   ring,
+  spaceTag,
+  query,
+  matchedSnippet,
+  muted = false,
   onPress,
   onRingPress,
 }: {
   row: HomeRow;
   draftPreview?: string | null;
   ring?: TeammateRingSummary | null;
+  spaceTag?: string | null;
+  query?: string;
+  matchedSnippet?: string | null;
+  muted?: boolean;
   onPress: () => void;
   onRingPress?: () => void;
 }) {
   const { colors, warm } = useTheme();
   const ago = shortAgo(row.lastAt);
-  const waiting = row.waiting > 0;
-  const hasDraft = Boolean(draftPreview);
-  const line = waiting ? (row.waitingPreview ?? (row.waiting === 1 ? "Waiting on you" : `${row.waiting} waiting on you`)) : row.preview;
-  const label = [row.name, hasDraft ? `draft: ${draftPreview}` : waiting ? `waiting on you: ${line}` : row.preview]
+  const attn = rowAttention(row, muted);
+  const hasWaitingDot = attn?.kind === "waiting";
+  const unreadCount = attn?.kind === "unread" ? attn.count : 0;
+  const hasDraft = Boolean(draftPreview) && !matchedSnippet;
+  const line = matchedSnippet
+    ? matchedSnippet
+    : hasWaitingDot
+      ? (row.waitingPreview ?? (row.waiting === 1 ? "Waiting on you" : `${row.waiting} waiting on you`))
+      : row.preview;
+  const label = [
+    row.name,
+    spaceTag ? `in ${spaceTag}` : null,
+    hasDraft ? `draft: ${draftPreview}` : line,
+    hasWaitingDot ? "Waiting on you" : unreadCount > 0 ? `${unreadCount} unread` : null,
+  ]
     .filter(Boolean)
-    .join(", ");
+    .join(". ");
+
   const textContent = (
     <View style={styles.rowText}>
       <View style={styles.line}>
         <Text numberOfLines={1} style={[styles.name, { color: colors.text }]}>
-          {row.kind === "channel" ? `# ${row.name}` : row.name}
+          {row.kind === "channel" ? "# " : ""}
+          <HighlightedText text={row.name} query={query} highlightColor={warm.chipSelectedInk} />
+          {spaceTag ? <Text style={[styles.spaceTag, { color: colors.textTertiary }]}>{`  ${spaceTag}`}</Text> : null}
         </Text>
-        {ago ? <Text style={[styles.time, { color: colors.textTertiary }]}>{ago}</Text> : null}
+        {ago ? <Text style={[styles.time, { color: attn ? warm.chipSelectedInk : colors.textTertiary }]}>{ago}</Text> : null}
       </View>
       <View style={styles.line}>
         {hasDraft ? (
@@ -131,13 +244,13 @@ export function HomeRowView({
             {draftPreview}
           </Text>
         ) : line ? (
-          <Text numberOfLines={1} style={[styles.preview, { color: colors.textSecondary }]}>
-            {line}
+          <Text numberOfLines={1} style={[styles.preview, { color: unreadCount > 0 ? colors.text : colors.textSecondary }]}>
+            {matchedSnippet ? <HighlightedText text={matchedSnippet} query={query} highlightColor={warm.chipSelectedInk} /> : line}
           </Text>
         ) : (
           <View style={styles.flex} />
         )}
-        {waiting ? (
+        {hasWaitingDot ? (
           <View
             testID={`home-row-dot-${row.room}`}
             accessible
@@ -145,6 +258,16 @@ export function HomeRowView({
             accessibilityLabel="Waiting on you"
             style={[styles.dot, { backgroundColor: warm.sun }]}
           />
+        ) : unreadCount > 0 ? (
+          <View
+            testID={`home-row-unread-${row.room}`}
+            accessible
+            accessibilityRole="text"
+            accessibilityLabel={`${unreadCount} unread`}
+            style={[styles.unreadBadge, { backgroundColor: warm.sun }]}
+          >
+            <Text style={[styles.unreadLabel, { color: warm.sunInk }]}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
+          </View>
         ) : null}
       </View>
     </View>
@@ -190,8 +313,8 @@ export function HomeRowView({
 }
 
 /**
- * The Spaces switcher: All, then each Space as a chip with its colour; the one picked is ink-filled. Hidden while there
- * is only the Personal Space (or a server without Spaces).
+ * The Spaces switcher used by Apps: All, then each Space as a chip with its colour; the one picked is ink-filled.
+ * Hidden while there is only the Personal Space (or a server without Spaces).
  */
 export function SpacesSwitcher({
   spaces,
@@ -248,71 +371,104 @@ export function SpacesSwitcher({
   );
 }
 
-/**
- * The floating dock: a glass circle for Apps, and Search as a glass capsule you type into; the list below filters as you
- * type. Its own glass floats over the list's end, so nothing else holds the bottom of the screen.
- */
-export function HomeDock({
-  query,
-  onQuery,
-  onApps,
-  bottom,
-}: {
-  query: string;
-  onQuery: (text: string) => void;
-  onApps: () => void;
-  /** The safe area under it. */
-  bottom: number;
-}) {
-  const { colors, warm } = useTheme();
-  const [apps, search] = DOCK_ITEMS;
-  return (
-    <View testID="home-dock" pointerEvents="box-none" style={[styles.dock, { bottom: Math.max(bottom - 4, 12) }]}>
-      <GlassCircle testID="home-dock-apps" icon={apps.icon} label={apps.label} onPress={onApps} size={warm.dockHeight} />
-      <GlassPill style={[styles.flex, { height: warm.dockHeight }]}>
-        <View style={styles.searchRow}>
-          <Icon name={search.icon} size={18} color={colors.text} />
-          <TextInput
-            testID="home-dock-search"
-            value={query}
-            onChangeText={onQuery}
-            placeholder={search.label}
-            placeholderTextColor={colors.textTertiary}
-            accessibilityLabel="Search teammates and channels"
-            returnKeyType="search"
-            autoCorrect={false}
-            clearButtonMode="while-editing"
-            style={[styles.flex, styles.searchInput, { color: colors.text, minHeight: minTap }]}
-          />
-        </View>
-      </GlassPill>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  waiting: {
+  searchOuter: {
     flexDirection: "row",
     alignItems: "center",
-    height: 48,
     gap: 10,
-    paddingLeft: 17,
-    paddingRight: 13,
-    borderWidth: 1,
   },
-  waitingText: { flex: 1, fontSize: 15, lineHeight: 20 },
-  waitingCount: { fontWeight: "600" },
+  searchBox: {
+    flex: 1,
+    minWidth: 0,
+    height: minTap,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingLeft: 16,
+    paddingRight: 4,
+  },
+  searchInput: {
+    height: minTap,
+    fontSize: 16,
+    paddingVertical: 0,
+  },
+  clearButton: {
+    width: minTap,
+    height: minTap,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cancelButton: {
+    minHeight: minTap,
+    paddingHorizontal: 6,
+    justifyContent: "center",
+  },
+  cancelText: {
+    fontSize: 16,
+    fontWeight: "600",
+  },
+  chipsScroll: {
+    marginHorizontal: -18,
+    marginTop: 7,
+  },
+  chipsContent: {
+    paddingHorizontal: 18,
+    gap: 7,
+    alignItems: "center",
+  },
+  chipTouch: {
+    minWidth: minTap,
+    height: minTap,
+    justifyContent: "center",
+  },
+  chipPill: {
+    height: 35,
+    minWidth: minTap,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  chipAddPill: {
+    paddingHorizontal: 0,
+  },
+  chipLabel: {
+    fontSize: 15,
+    lineHeight: 19,
+    fontWeight: "500",
+  },
+  chipCount: {
+    fontSize: 14,
+    lineHeight: 18,
+    fontWeight: "500",
+    fontVariant: ["tabular-nums"],
+  },
   row: { flexDirection: "row", alignItems: "center", gap: 14, height: 81, paddingHorizontal: 4, borderRadius: 16 },
   rowBody: { flex: 1, alignSelf: "stretch", justifyContent: "center", borderRadius: 14, paddingHorizontal: 4 },
   rowText: { flex: 1, minWidth: 0, justifyContent: "center" },
   line: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   name: { flex: 1, fontSize: 17, lineHeight: 22, fontWeight: "600", letterSpacing: -0.37 },
+  spaceTag: { fontSize: 13.5, lineHeight: 18, fontWeight: "400", letterSpacing: -0.1 },
   time: { fontSize: 13.5, lineHeight: 18 },
   preview: { flex: 1, fontSize: 15, lineHeight: 21, marginTop: 2 },
   dot: { width: 8, height: 8, borderRadius: 4 },
+  unreadBadge: {
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 6,
+    borderRadius: 99,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  unreadLabel: {
+    fontSize: 12.5,
+    lineHeight: 15,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
   chip: { flexDirection: "row", alignItems: "center", minHeight: 34 },
-  dock: { position: "absolute", left: 18, right: 18, flexDirection: "row", alignItems: "center", gap: 12 },
-  searchRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: 11, paddingHorizontal: 19 },
-  searchInput: { fontSize: 17 },
 });

@@ -201,6 +201,17 @@ export interface WarmChrome {
   ringTrack: string;
   /** Full-screen issue story backdrop tint per cast role. */
   storySurface: Readonly<Record<CastRole, string>>;
+  /** Space filter chips on the Chats list. */
+  chipBg: string;
+  chipSelectedBg: string;
+  chipSelectedInk: string;
+  /** Floating bottom navigation capsule glass, rim, selected pill, and solid fallback. */
+  barGlassTint: string;
+  barGlassAndroidTint: string;
+  barGlassSolid: string;
+  barPillSelected: string;
+  barRimTop: string;
+  barRimEdge: string;
   /** How round a floating pill is, a glass circle's size, the title capsule's height, the dock's height, a sheet's top radius. */
   pillRadius: number;
   circle: number;
@@ -244,6 +255,15 @@ export function warmChrome(scheme: "light" | "dark"): WarmChrome {
     storySurface: dark
       ? { lead: "#2A2012", coder: "#17242F", scout: "#211C33", everyday: "#301B18", guard: "#152820" }
       : { lead: "#FBEBCF", coder: "#DCEBF7", scout: "#E9E3FB", everyday: "#FBE1DC", guard: "#DCF3E7" },
+    chipBg: dark ? "#1E1E1E" : "#F4F0E9",
+    chipSelectedBg: dark ? "#3A2C14" : "#FFE9C2",
+    chipSelectedInk: dark ? "#FFC872" : "#8A5200",
+    barGlassTint: dark ? "rgba(46, 46, 46, 0.34)" : "rgba(255, 255, 255, 0.52)",
+    barGlassAndroidTint: dark ? "rgba(38, 38, 42, 0.52)" : "rgba(255, 255, 255, 0.62)",
+    barGlassSolid: dark ? "#262626" : "#FBF9F5",
+    barPillSelected: dark ? "rgba(0, 0, 0, 0.36)" : "rgba(50, 34, 10, 0.10)",
+    barRimTop: dark ? "rgba(255, 255, 255, 0.42)" : "rgba(255, 255, 255, 0.95)",
+    barRimEdge: dark ? "rgba(255, 255, 255, 0.16)" : "rgba(60, 40, 10, 0.14)",
     pillRadius: 999,
     circle: 44,
     capsule: 44,

@@ -28,6 +28,7 @@ import {
   type MirrorAgentRecord,
   type MirrorChatMsg,
   type MirrorDb,
+  type MirrorMessageSearchHit,
   type MirrorRoomMemberRecord,
   type MirrorRoomRecord,
   type MirrorSpaceRecord,
@@ -1519,6 +1520,10 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     ingestThreads,
     ingestThreadDetail,
     readCachedRoomChat,
+    searchCachedMessages: (query: string, roomIds?: readonly number[]): Map<number, MirrorMessageSearchHit> => {
+      if (!activeServerId) return new Map();
+      return mirror.searchMessages(activeServerId, query, roomIds);
+    },
     hydrateRoom,
     getMirrorRoomRow,
     seedState,

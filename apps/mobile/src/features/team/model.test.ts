@@ -1,7 +1,24 @@
 import { describe, expect, it } from "vitest";
 import type { AgentRow, OpenSecondState, RoomRow } from "@/api";
 import { TAB_SCREENS } from "@/navigation/tabScreens";
-import { DOCK_ITEMS, homeRows, partOfDay, searchRows, shortWaiting, waitingCount, waitingPill, waitingSummary } from "./model";
+import {
+  DOCK_ITEMS,
+  buildChatList,
+  chatCountsSummary,
+  duplicateChatNames,
+  formatSearchSnippet,
+  homeRows,
+  isMainRow,
+  partOfDay,
+  rowAttention,
+  searchRows,
+  shortWaiting,
+  sortChatsByRecency,
+  splitHighlight,
+  waitingCount,
+  waitingPill,
+  waitingSummary,
+} from "./model";
 
 const room = (id: number, extra: Partial<RoomRow> = {}): RoomRow => ({
   id,
@@ -102,9 +119,9 @@ describe("the Waiting pill", () => {
 });
 
 describe("the bottom of the screen", () => {
-  it("is a dock of Apps and Search, with no Needs you or Tasks tab anywhere", () => {
+  it("lists Chats (Home) and You tabs, with no Chat, More, NeedsYou, or Tasks tab", () => {
     expect(DOCK_ITEMS.map((d) => d.label)).toEqual(["Apps", "Search"]);
-    expect(TAB_SCREENS).toEqual(["Home"]);
+    expect(TAB_SCREENS).toEqual(["Home", "You"]);
     const names: readonly string[] = TAB_SCREENS;
     expect(names).not.toContain("Chat");
     expect(names).not.toContain("More");
@@ -185,5 +202,113 @@ describe("calm Home supervision filtering", () => {
     expect(lint.waitingPreview).toBe("Budget brake reached");
     const lead = rows.find((r) => r.name === "Eng Lead")!;
     expect(lead.preview).toContain("2 reports");
+  });
+});
+
+describe("chats bottom bar counts, disambiguation, and live search", () => {
+  const multiState = (): OpenSecondState =>
+    ({
+      rooms: [
+        room(1, { project: null, name: "Main", unread: 2, last: "Search vendor quote?", lastAt: "2026-12-25T10:00:00Z" }),
+        room(10, { name: "groceries", space: 2, unread: 2, last: "Milk and coffee", lastAt: "2026-12-25T09:30:00Z" }),
+        room(11, { name: "launch", space: 1, unread: 0, last: "Ready to ship", lastAt: "2026-12-25T09:20:00Z" }),
+        room(12, { name: "issues", space: 1, unread: 0, lastAt: "2026-12-25T09:10:00Z" }),
+        room(13, { name: "issues", space: 3, unread: 0, lastAt: "2026-12-25T08:10:00Z" }),
+        room(14, { name: "design", space: 1, unread: 1, last: "Updated drawer", lastAt: "2026-12-25T07:40:00Z" }),
+      ],
+      agents: [],
+      issues: [
+        { id: 101, key: "OS-101", title: "Space 1 ask", status: "waiting", owner: "assistant", spaceId: 1, channelId: 11 },
+        { id: 102, key: "OS-102", title: "Space 3 work", status: "todo", owner: "assistant", spaceId: 3, channelId: 13 },
+      ],
+      emberName: { name: "Juniper", custom: true },
+    }) as unknown as OpenSecondState;
+
+  it("scopes each # issues row to its own Space even in All view", () => {
+    const rows = homeRows(multiState(), new Set(), null);
+    const s1Issues = rows.find((r) => r.room === 12)!;
+    const s3Issues = rows.find((r) => r.room === 13)!;
+    expect(s1Issues.preview).toBe("1 needs you, 1 open");
+    expect(s3Issues.preview).toBe("1 open, nothing needs you");
+  });
+
+  it("counts Chats badge and Space chips consistently, excluding main and # issues aggregate waiting", () => {
+    const rows = homeRows(multiState(), new Set(), null).map((r) => (r.room === 11 ? { ...r, waiting: 1 } : r));
+    const counts = chatCountsSummary({
+      allRows: rows,
+      spaces: [{ id: 1 }, { id: 2 }, { id: 3 }],
+      mainRoomId: 1,
+      mainRing: { needsCount: 2 },
+    });
+    expect(counts.chatsBadge).toBe(3); // groceries (unread), launch (waiting), design (unread)
+    expect(counts.bySpace.get(1)).toBe(2); // launch + design (issues excluded from double-count)
+    expect(counts.bySpace.get(2)).toBe(1); // groceries
+    expect(counts.bySpace.get(3)).toBe(0);
+    expect(counts.mainWaiting).toBe(2);
+    expect(counts.mainUnread).toBe(2);
+
+    // Muting a room clears its unread attention.
+    const muted = chatCountsSummary({
+      allRows: rows,
+      spaces: [{ id: 1 }, { id: 2 }, { id: 3 }],
+      mainRoomId: 1,
+      mutedRooms: new Set([10, 1]),
+    });
+    expect(muted.chatsBadge).toBe(2);
+    expect(muted.bySpace.get(2)).toBe(0);
+    expect(muted.mainUnread).toBe(0);
+    expect(rowAttention({ isIssues: true, waiting: 3, unread: 0 })).toBeNull();
+    expect(rowAttention({ isIssues: false, waiting: 1, unread: 2 })).toEqual({ kind: "waiting", count: 1 });
+  });
+
+  it("flags only duplicate chat names for Space tags", () => {
+    const rows = homeRows(multiState(), new Set(), null);
+    const dupes = duplicateChatNames(rows);
+    expect([...dupes]).toEqual(["issues"]);
+  });
+
+  it("excludes main in browse, includes main in search, respects Space chip, and ranks name hits first", () => {
+    const rows = homeRows(multiState(), new Set(), null);
+    const browseAll = buildChatList({ allRows: rows, space: null, query: "", mainRoomId: 1 });
+    expect(browseAll.entries.some((e) => isMainRow(e.row, 1))).toBe(false);
+    expect(browseAll.entries.map((e) => e.row.room)).toEqual([10, 11, 12, 13, 14]);
+
+    const searchMain = buildChatList({ allRows: rows, space: 2, query: "jun", mainRoomId: 1 });
+    expect(searchMain.entries.map((e) => e.row.name)).toEqual(["Juniper"]);
+
+    const searchMsg = buildChatList({
+      allRows: rows,
+      space: null,
+      query: "typesense",
+      mainRoomId: 1,
+      chatMessages: {
+        11: [{ id: 500, text: "Let's evaluate Typesense pricing for search today", mine: false, at: "2026-12-25T09:15:00Z", time: "9:15" }],
+      },
+      mirrorHits: new Map([
+        [14, { roomId: 14, messageId: 600, text: "Typesense icons look sharp", mine: true, createdAt: "2026-12-25T09:00:00Z" }],
+      ]),
+    });
+    expect(searchMsg.entries.map((e) => [e.row.room, e.matchedMessageId])).toEqual([
+      [11, 500],
+      [14, 600],
+    ]);
+    expect(searchMsg.entries[1]!.matchedSnippet).toBe("You: Typesense icons look sharp");
+
+    const emptyInSpace = buildChatList({ allRows: rows, space: 2, query: "design", mainRoomId: 1 });
+    expect(emptyInSpace.entries).toEqual([]);
+    expect(emptyInSpace.otherSpacesCount).toBe(1);
+  });
+
+  it("sorts by recency, trims long snippets cleanly, and splits highlight ranges", () => {
+    const rows = homeRows(multiState(), new Set(), null);
+    expect(sortChatsByRecency([rows[3]!, rows[0]!]).map((r) => r.room)).toEqual([1, 12]);
+    expect(formatSearchSnippet("a long intro sentence before the word Typesense appears right here", "typesense", false)).toMatch(
+      /^….*Typesense/,
+    );
+    expect(splitHighlight("Hello Typesense world", "typesense")).toEqual([
+      { text: "Hello ", match: false },
+      { text: "Typesense", match: true },
+      { text: " world", match: false },
+    ]);
   });
 });

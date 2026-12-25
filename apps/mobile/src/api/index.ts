@@ -103,7 +103,7 @@ export {
 } from "./compat";
 export { ApiError, StorageError, errorCodeOf, failureKindOf, type ApiErrorOptions } from "./errors";
 export { SCOPES_UNSUPPORTED } from "./endpoints/scopes";
-export { IMPORT_UNSUPPORTED, isMissingRoute } from "./endpoints/spaces";
+export { IMPORT_UNSUPPORTED, SPACES_CREATE_UNSUPPORTED, isMissingRoute } from "./endpoints/spaces";
 export { isUnsupportedThreadRoute } from "./endpoints/threads";
 export { isServerPath, isTimeoutAbort, markTimeoutAbort, TimeoutAbortError, type Fetch, type UploadFile } from "./fetch";
 export { OpenSecondHttp, type RequestAuth } from "./http";
