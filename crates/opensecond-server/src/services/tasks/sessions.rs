@@ -7,7 +7,7 @@
 //! already linked (by `thread_start`, or while plans were on) keeps its turns as its task's
 //! runs either way (ADR 0044), so a task worked by a session always shows running.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use opensecond_core::RoomId;
 use opensecond_core::task::live::{NewRun, RunKind};
@@ -149,6 +149,16 @@ impl TaskService {
                 self.tasks.reconcile_plan_parents(task, now).await?;
                 if closed {
                     self.emit_task_live_snapshot(task).await;
+                    let still_running = if let Some(row) = self.tasks.get(task).await? {
+                        self.live_running_task_ids(std::slice::from_ref(&row))
+                            .await?
+                            .contains(&task)
+                    } else {
+                        false
+                    };
+                    if !still_running {
+                        self.clear_orphaned_relay_turn(task).await;
+                    }
                     if let Err(error) = self.workers.drain_queued().await {
                         tracing::warn!(%error, task = task.get(), "failed draining queued runner tasks after turn stopped");
                     }
@@ -157,6 +167,25 @@ impl TaskService {
             SessionTurn::Unknown => {}
         }
         Ok(())
+    }
+
+    async fn clear_orphaned_relay_turn(&self, task: TaskId) {
+        let Some(hub) = self.room_live.get() else {
+            return;
+        };
+        let Ok(Some(room)) = self.rooms.of_task(task).await else {
+            return;
+        };
+        if let Some(live) = hub.now(room.id)
+            && live.agent_id.is_none()
+        {
+            hub.end_turn(
+                room.id,
+                live.turn,
+                opensecond_api::live::TurnEndReason::Idle,
+                None,
+            );
+        }
     }
 
     /// Closes, as `lost`, every open run with no process behind it any more, on a server that
@@ -186,6 +215,23 @@ impl TaskService {
                 from = run.from.as_str(),
                 "no process was behind a run any more: closed as lost"
             );
+        }
+        let closed_tasks: Vec<TaskId> = report
+            .closed
+            .iter()
+            .filter_map(|run| run.task)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if !closed_tasks.is_empty() {
+            let task_rows = self.tasks.many(&closed_tasks).await?;
+            let still_running = self.live_running_task_ids(&task_rows).await?;
+            for task_id in closed_tasks {
+                self.emit_task_live_snapshot(task_id).await;
+                if !still_running.contains(&task_id) {
+                    self.clear_orphaned_relay_turn(task_id).await;
+                }
+            }
         }
         if !report.closed.is_empty()
             && let Err(error) = self.workers.drain_queued().await

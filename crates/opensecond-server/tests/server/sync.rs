@@ -969,3 +969,151 @@ pub(crate) async fn talk_returns_committed_id_and_deduplicates_client_id() {
         0
     );
 }
+
+#[tokio::test]
+pub(crate) async fn bootstrap_prioritizes_most_recent_rooms_and_active_task_threads() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let max_rooms = opensecond_core::sync::MAX_SYNC_ROOMS;
+
+    // Create older channels with low room IDs (exceeding MAX_SYNC_ROOMS).
+    let base_ts = "2026-12-20T08:00:00Z".parse::<jiff::Timestamp>().unwrap();
+    let mut oldest_rooms = Vec::new();
+    for i in 0..(max_rooms - 3) {
+        let ch: ScopeView = app
+            .call(
+                Call::post(paths::CHANNELS)
+                    .token(&session)
+                    .json(&json!({ "name": format!("old-ch-{i}"), "visibility": "private" })),
+            )
+            .await
+            .read_as();
+        let rid = RoomId::new(ch.room.get());
+        db.messages()
+            .append(
+                NewMessage {
+                    room: rid,
+                    author: Author::User,
+                    text: format!("old-{i}"),
+                    reply_to: None,
+                },
+                base_ts + jiff::SignedDuration::from_secs(i64::try_from(i).unwrap()),
+            )
+            .await
+            .unwrap();
+        oldest_rooms.push(rid);
+    }
+
+    // Create 2 empty channels that must NOT consume bootstrap hydration slots.
+    let mut empty_rooms = Vec::new();
+    for i in 0..2 {
+        let ch: ScopeView = app
+            .call(
+                Call::post(paths::CHANNELS)
+                    .token(&session)
+                    .json(&json!({ "name": format!("empty-ch-{i}"), "visibility": "private" })),
+            )
+            .await
+            .read_as();
+        empty_rooms.push(RoomId::new(ch.room.get()));
+    }
+
+    // Create 6 newer channels (high IDs > MAX_SYNC_ROOMS) with newer timestamps.
+    let newer_base = base_ts + jiff::SignedDuration::from_secs(10_000);
+    let mut newer_channels = Vec::new();
+    for i in 0..6 {
+        let ch: ScopeView = app
+            .call(
+                Call::post(paths::CHANNELS)
+                    .token(&session)
+                    .json(&json!({ "name": format!("new-ch-{i}"), "visibility": "private" })),
+            )
+            .await
+            .read_as();
+        let rid = RoomId::new(ch.room.get());
+        db.messages()
+            .append(
+                NewMessage {
+                    room: rid,
+                    author: Author::User,
+                    text: format!("new-{i}"),
+                    reply_to: None,
+                },
+                newer_base + jiff::SignedDuration::from_secs(i64::from(i)),
+            )
+            .await
+            .unwrap();
+        newer_channels.push(rid);
+    }
+
+    // Create 3 active task threads under the newest channel with the newest message timestamps.
+    let thread_base = newer_base + jiff::SignedDuration::from_secs(1_000);
+    let host_channel = newer_channels[0];
+    let mut thread_rooms = Vec::new();
+    for i in 0..3 {
+        let created = app
+            .call(Call::post(paths::THREADS).token(&session).json(&json!({
+                "channelId": host_channel.get(),
+                "title": format!("Active task thread {i}"),
+            })))
+            .await;
+        assert_eq!(created.status, 200, "{}", created.text);
+        let thread_json: Value = serde_json::from_str(&created.text).unwrap();
+        let tid = RoomId::new(thread_json["id"].as_i64().unwrap());
+        db.messages()
+            .append(
+                NewMessage {
+                    room: tid,
+                    author: Author::User,
+                    text: format!("thread-msg-{i}"),
+                    reply_to: None,
+                },
+                thread_base + jiff::SignedDuration::from_secs(i64::from(i)),
+            )
+            .await
+            .unwrap();
+        thread_rooms.push(tid);
+    }
+
+    let boot: SyncResponse = app
+        .call(Call::get(paths::SYNC).query("since=0").token(&session))
+        .await
+        .read_as();
+
+    assert!(boot.messages_by_room.len() <= max_rooms);
+    assert_eq!(boot.messages_by_room.len(), max_rooms);
+
+    for rid in &newer_channels {
+        assert!(
+            boot.messages_by_room.contains_key(&rid.get().to_string()),
+            "expected recent channel {} in bootstrap messagesByRoom",
+            rid.get()
+        );
+    }
+    for tid in &thread_rooms {
+        assert!(
+            boot.messages_by_room.contains_key(&tid.get().to_string()),
+            "expected active task thread {} in bootstrap messagesByRoom",
+            tid.get()
+        );
+    }
+    for empty_id in &empty_rooms {
+        assert!(
+            !boot
+                .messages_by_room
+                .contains_key(&empty_id.get().to_string()),
+            "empty room {} must not occupy bootstrap hydration slot",
+            empty_id.get()
+        );
+    }
+    // The oldest rooms beyond the cap must have been evicted first.
+    let evicted = oldest_rooms
+        .iter()
+        .filter(|rid| !boot.messages_by_room.contains_key(&rid.get().to_string()))
+        .count();
+    assert!(
+        evicted >= 6,
+        "expected oldest low-activity rooms to be evicted past cap {max_rooms}, evicted={evicted}"
+    );
+}

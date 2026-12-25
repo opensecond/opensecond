@@ -103,6 +103,28 @@ const ISSUES: Issue[] = [
     priority: 0,
     today: false,
     updated: "2026-12-24T19:20:00Z",
+    live: {
+      state: "running",
+      alarm: false,
+      doing: "Profiling startup",
+      run: { machine: "pc", thread: "r-21", worker: true },
+    },
+  },
+  {
+    id: 25,
+    key: "T-25",
+    title: "Stale task with no live run",
+    status: "working",
+    owner: "assistant",
+    assigneeAgentId: "sam",
+    spaceId: 1,
+    priority: 0,
+    today: false,
+    updated: "2026-12-20T18:00:00Z",
+    live: {
+      state: "stalled",
+      alarm: false,
+    },
   },
   {
     id: 24,
@@ -180,20 +202,32 @@ describe("Desktop Rings on faces & sidebar", () => {
 
     // # issues tile is square and displays live counts.
     expect(screen.getByTestId("sidebar-issues-tile")).toBeInTheDocument();
-    expect(screen.getByTestId("sidebar-row-21")).toHaveTextContent("2 need you, 4 open");
+    expect(screen.getByTestId("sidebar-row-21")).toHaveTextContent("2 need you, 5 open");
+
+    // Sam has only a stale status=working task with no active run: NO green working arc.
+    const samRing = screen.getByTestId("sidebar-row-ring-13");
+    expect(samRing).toHaveAttribute("aria-label", "Sam's issues: 1 paused");
+    expect(samRing.querySelector(".eh-ring-arc-moving")).toBeNull();
+    expect(samRing.querySelector(".eh-ring-arc-paused")).not.toBeNull();
 
     // Clicking the rest of Theo's row opens Theo's chat without opening the popover.
     fireEvent.click(screen.getByTestId("sidebar-row-chat-11"));
     expect(store.getState().activeRoom).toBe(11);
     expect(screen.queryByTestId("teammate-issues-popover")).not.toBeInTheDocument();
 
-    // Clicking Sam's empty ring opens Sam's chat directly.
+    // Clicking an empty teammate ring opens their chat directly (use an empty state override).
+    cleanup();
+    const emptyStore = makeStore({ issues: ISSUES.filter((i) => i.id !== 25) });
+    renderWithApp(<UnifiedSidebar isMac={false} />, emptyStore);
     fireEvent.click(screen.getByTestId("sidebar-row-ring-13"));
-    expect(store.getState().activeRoom).toBe(13);
+    expect(emptyStore.getState().activeRoom).toBe(13);
     expect(screen.queryByTestId("teammate-issues-popover")).not.toBeInTheDocument();
+    cleanup();
+    renderWithApp(<UnifiedSidebar isMac={false} />);
+    const theoRingAgain = screen.getByTestId("sidebar-row-ring-11");
 
     // Clicking Theo's ring opens the popover and supports keyboard Arrow/Escape restoration.
-    fireEvent.click(theoRing);
+    fireEvent.click(theoRingAgain);
     const pop = await screen.findByTestId("teammate-issues-popover");
     expect(pop).toHaveAttribute("aria-label", "Theo's issues");
     expect(within(pop).getByText("Push tokens expire overnight on iOS")).toBeInTheDocument();
@@ -201,7 +235,7 @@ describe("Desktop Rings on faces & sidebar", () => {
 
     fireEvent.keyDown(pop, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("teammate-issues-popover")).not.toBeInTheDocument());
-    expect(theoRing).toHaveFocus();
+    expect(theoRingAgain).toHaveFocus();
   });
 
   it("answers an issue inside the popover, shows confirmation, and navigates Next without looping", async () => {
@@ -400,7 +434,7 @@ describe("Desktop # issues channel, message menu & Threads All issues", () => {
     expect(onIsNew).toHaveBeenCalledTimes(1);
   });
 
-  it("defaults # issues Threads pane to All issues with Up next and Search issues", () => {
+  it("defaults # issues Threads pane to All issues with Working vs Paused truth, Up next, and Search issues", () => {
     const store = makeStore();
     renderWithApp(
       <RoomRightSidebarSplit roomId={21} isMac={false} onOpenExternal={vi.fn()}>
@@ -414,7 +448,33 @@ describe("Desktop # issues channel, message menu & Threads All issues", () => {
     expect(screen.getByPlaceholderText("Search issues")).toBeInTheDocument();
     expect(screen.getByTestId("threads-section-toggle-idle")).toHaveTextContent("Up next");
     expect(screen.getByTestId("threads-section-toggle-resolved")).toHaveAttribute("aria-expanded", "false");
+    const workingSection = screen.getByTestId("threads-section-working");
+    expect(workingSection).toHaveTextContent("T-21");
+    expect(workingSection).not.toHaveTextContent("T-25");
+    expect(within(workingSection).getByTestId("thread-status-pill")).toHaveTextContent("Running");
+
+    const pausedSection = screen.getByTestId("threads-section-paused");
+    expect(pausedSection).toHaveTextContent("T-25");
+    expect(pausedSection).toHaveTextContent("Paused · no active run");
+    expect(within(pausedSection).getByTestId("thread-glyph-paused")).toBeInTheDocument();
+    expect(within(pausedSection).queryByTestId("thread-status-pill")).not.toBeInTheDocument();
     expect(list).toHaveTextContent("T-19");
     expect(list).toHaveTextContent("T-24");
+  });
+
+  it("renders paused vs working status honestly on issue cards and list blocks when live state is absent", () => {
+    renderWithApp(
+      <IssueListBlockView
+        roomId={21}
+        block={{
+          items: [
+            { taskId: 51, key: "T-51", title: "Active run item", status: "working", isRunning: true, agentName: "Theo" },
+            { taskId: 52, key: "T-52", title: "Stale item", status: "working", isRunning: false, agentName: "Sam" },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("issue-list-item-51")).toHaveTextContent("working");
+    expect(screen.getByTestId("issue-list-item-52")).toHaveTextContent("paused");
   });
 });

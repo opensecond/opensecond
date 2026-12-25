@@ -52,6 +52,11 @@ export function staleRoomIdsFromState(
   return stale;
 }
 
+/** Whether opening a room should trigger a network refresh (never skips genuinely uncached, behind, or stale rooms). */
+export function shouldRefreshRoomOnOpen(params: { hasChat: boolean; previewAhead: boolean; seedStale: boolean }): boolean {
+  return !params.hasChat || params.previewAhead || params.seedStale;
+}
+
 /** Extracts a positive safe room id from an app deep link such as `opensecond://chat?room=4` or `opensecond://room/4`. */
 export function roomIdFromAppLink(url: string | null | undefined): number | null {
   if (!url) return null;

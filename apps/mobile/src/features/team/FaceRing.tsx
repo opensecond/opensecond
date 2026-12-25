@@ -49,6 +49,7 @@ export function FaceRing({ role, name, room, ring, lead = false, asleep = false,
   const stateColors: Record<RingIssueState, string> = {
     needs: warm.ringNeeds ?? warm.sun,
     moving: warm.ringMoving ?? warm.okDot,
+    paused: warm.ringUpNext ?? "rgba(128,128,128,0.3)",
     waiting: warm.ringUpNext ?? "rgba(128,128,128,0.3)",
   };
   const trackColor = warm.ringTrack ?? "rgba(128,128,128,0.18)";

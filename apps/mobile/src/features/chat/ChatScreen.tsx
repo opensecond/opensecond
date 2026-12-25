@@ -166,6 +166,7 @@ import { useSeen } from "./useSeen";
 import { WarmChat } from "./warmChat";
 
 const EMPTY_TYPING_STATES: Readonly<Record<string, LiveTypingState>> = {};
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 /** Main or a project's room: its conversation, OpenSecond's step while it works, and the message box. */
 export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
@@ -175,10 +176,13 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const room = asked ?? held;
   const focused = useIsFocused();
   useEffect(() => {
-    if (focused && asked !== undefined && asked !== prefsStore.getState().room) {
-      prefsStore.getState().setRoom(asked);
+    if (focused) {
+      syncEngine?.setActiveRoomId?.(room);
+      if (asked !== undefined && asked !== prefsStore.getState().room) {
+        prefsStore.getState().setRoom(asked);
+      }
     }
-  }, [asked, focused]);
+  }, [asked, focused, room]);
 
   const state = useOpenSecondState(room);
   useRoomLive(room);
@@ -196,8 +200,20 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const data = state.data;
   // Just switched, the state on hand is the last room's until the next answer.
   const here = data !== undefined && (data.room === null || data.room === undefined || data.room === room);
-  const chat = useChat((s) => s.chats[room]);
+  const storeChat = useChat((s) => s.chats[room]);
+  const mirrorRevision = useMirror((s) => s.revision ?? 0);
+  const cachedRoom = useMemo(
+    () => (storeChat === undefined && mirrorRevision >= 0 ? syncEngine?.readCachedRoomChat?.(room) : undefined),
+    [room, storeChat, mirrorRevision],
+  );
+  const chat = storeChat ?? cachedRoom?.messages;
   const complete = useChat((s) => s.complete[room] ?? false);
+
+  useIsomorphicLayoutEffect(() => {
+    if (mirrorRevision >= 0) {
+      syncEngine?.hydrateRoom?.(room, undefined, cachedRoom);
+    }
+  }, [room, mirrorRevision, cachedRoom]);
   const thread = here ? (data?.thread ?? null) : null;
   const threadIssue = thread ? data?.issues?.find((t) => t.id === thread.task) : undefined;
   const threadData = useThread(thread?.room ?? null, thread?.task ?? null, thread?.running === true);
@@ -1253,7 +1269,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             agent={ownLiveAgent}
             lanes={laneTurns}
             laneAgent={laneAgent}
-            hasEarlier={here && data?.earlier === true && !complete}
+            hasEarlier={((here && data?.earlier === true) || (!here && cachedRoom?.hasEarlier === true)) && !complete}
             onLoadEarlier={handleLoadEarlier}
             onReply={handleReply}
             onQuoteText={setQuoteMsg}

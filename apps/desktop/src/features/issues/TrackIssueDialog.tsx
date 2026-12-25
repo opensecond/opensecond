@@ -11,11 +11,12 @@ export interface TrackDuplicateView {
   title: string;
   status: TaskStatus;
   agentName?: string | null;
+  isRunning?: boolean | null;
 }
 
-function glyphStateOf(status: TaskStatus): RingIssueState | "done" {
+function glyphStateOf(status: TaskStatus, isRunning?: boolean | null): RingIssueState | "done" {
   if (status === "waiting") return "needs";
-  if (status === "working") return "moving";
+  if (status === "working") return isRunning === true ? "moving" : "paused";
   if (status === "done" || status === "canceled") return "done";
   return "waiting";
 }
@@ -71,7 +72,7 @@ export function TrackIssueDialog({ message, duplicate, anchorRect, busy = false,
   const rawTop = anchorRect ? anchorRect.bottom + 8 : Math.round((vh - height) / 2);
   const left = Math.max(8, Math.min(rawLeft, vw - width - 8));
   const top = anchorRect && rawTop + height + 8 > vh ? Math.max(8, anchorRect.top - height - 8) : Math.max(8, rawTop);
-  const gState = glyphStateOf(duplicate.status);
+  const gState = glyphStateOf(duplicate.status, duplicate.isRunning);
 
   const node = (
     <div

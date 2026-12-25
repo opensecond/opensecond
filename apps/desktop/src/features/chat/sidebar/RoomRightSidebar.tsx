@@ -148,9 +148,11 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
         issues: state?.issues ?? EMPTY_ISSUES,
         rooms: state?.rooms ?? [],
         agents: state?.agents,
+        executions: state?.executions,
+        approvals: state?.approvals,
         taskLiveById,
       }),
-    [activeSpaceId, sharedSpaces.length, state?.agents, state?.issues, state?.rooms, taskLiveById],
+    [activeSpaceId, sharedSpaces.length, state?.agents, state?.approvals, state?.executions, state?.issues, state?.rooms, taskLiveById],
   );
   const isDirectDm = isDirectDmRoom(currentRoom, state?.agents);
   const dmAgent = roomAgent(roomId, state?.rooms ?? [], state?.agents);

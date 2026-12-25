@@ -83,7 +83,7 @@ import { delivered } from "./talk";
 import { clearPolledRoomLive, reconcilePolledState } from "./live";
 import { usePrefs, useRoomSync, useServerInUse, useSession } from "./hooks";
 import { normalizeAcpRegistryQuery, normalizeFailoverHistoryQuery, queryClient, queryKeys } from "./query";
-import { isRoomChatStale, staleRoomIdsFromState, type RoomPreviewLike } from "./roomSync";
+import { isRoomChatStale, shouldRefreshRoomOnOpen, staleRoomIdsFromState, type RoomPreviewLike } from "./roomSync";
 import { coalesced, effectiveStatePollMs } from "./statePolling";
 import { applyRoomNotificationsToState } from "./roomNotifications";
 import { METADATA_GC_TIME_MS, METADATA_STALE_TIME_MS } from "./metadataCache";
@@ -258,12 +258,15 @@ export function useRoomOpenRefresh(
     if (lastOpenKey.current === openKey) return;
     lastOpenKey.current = openKey;
     const queryState = client.getQueryState<OpenSecondState>(queryKeys.state(room));
-    const cachedRow = client.getQueryData<OpenSecondState>(queryKeys.state(room))?.rooms?.find((r) => r.id === room) ?? currentRow;
-    const held = chatStore.getState().chats[room];
+    const cachedRow =
+      client.getQueryData<OpenSecondState>(queryKeys.state(room))?.rooms?.find((r) => r.id === room) ??
+      currentRow ??
+      syncEngine?.getMirrorRoomRow?.(room);
+    const held = chatStore.getState().chats[room] ?? syncEngine?.readCachedRoomChat?.(room)?.messages;
     const hasChat = held !== undefined;
     const previewAhead = isRoomChatStale(cachedRow, held);
     const seedStale = stateSnapshot.seed(room)?.stale === true;
-    if (!hasChat || previewAhead || seedStale) {
+    if (shouldRefreshRoomOnOpen({ hasChat, previewAhead, seedStale })) {
       stateSnapshot.markStale(room);
       if (previewAhead || queryState?.fetchStatus !== "fetching") {
         inBackground(client.invalidateQueries({ queryKey: queryKeys.state(room) }), "queries: roomOpenRefresh");

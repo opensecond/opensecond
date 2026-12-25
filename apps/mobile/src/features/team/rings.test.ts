@@ -42,11 +42,27 @@ const issue = (id: number, extra: Partial<Issue> = {}): Issue => ({
   ...extra,
 });
 
+const liveRun = (machine = "pc", thread = "r-1") => ({
+  state: "running" as const,
+  alarm: false,
+  run: { machine, thread, worker: true },
+});
+
 describe("teammate issue rings", () => {
-  it("classifies waiting, moving, up-next, and excludes findings/done/canceled/archived", () => {
+  it("classifies waiting, live-moving, paused-working, up-next, and excludes findings/done/canceled/archived", () => {
     expect(ringIssueStateOf(issue(1, { status: "waiting" }), new Set())).toBe("needs");
     expect(ringIssueStateOf(issue(1, { status: "waiting" }), new Set([1]))).toBe("waiting");
-    expect(ringIssueStateOf(issue(2, { status: "working" }), new Set())).toBe("moving");
+    expect(ringIssueStateOf(issue(2, { status: "working", live: liveRun("pc", "r-2") }), new Set())).toBe("moving");
+    expect(ringIssueStateOf(issue(20, { status: "working" }), new Set())).toBe("paused");
+    expect(ringIssueStateOf(issue(21, { status: "working", live: { state: "stalled", alarm: false } }), new Set())).toBe("paused");
+    expect(ringIssueStateOf(issue(22, { status: "working", live: { state: "between", alarm: false } }), new Set())).toBe("paused");
+    expect(
+      ringIssueStateOf(issue(23, { status: "working", live: { state: "running", alarm: false, runner: "unit:job" } }), new Set()),
+    ).toBe("moving");
+    expect(ringIssueStateOf(issue(24, { status: "working" }), new Set(), new Set(), new Set([24]))).toBe("moving");
+    expect(ringIssueStateOf(issue(25, { status: "working", threadRoom: 77 }), new Set(), new Set(), new Set(), new Set([77]))).toBe(
+      "moving",
+    );
     expect(ringIssueStateOf(issue(3, { status: "todo" }), new Set())).toBe("waiting");
     expect(ringIssueStateOf(issue(4, { kind: "finding", status: "waiting" }), new Set())).toBeNull();
     expect(ringIssueStateOf(issue(5, { status: "done" }), new Set())).toBeNull();
@@ -61,6 +77,7 @@ describe("teammate issue rings", () => {
 
   it("builds spoken labels that never rely on color alone", () => {
     expect(ringAccessibilityLabel("Maya", { needs: 1, moving: 2, waiting: 0 })).toBe("Maya, 1 needs you, 2 working");
+    expect(ringAccessibilityLabel("Maya", { needs: 0, moving: 0, paused: 2, waiting: 1 })).toBe("Maya, 2 paused, 1 up next");
     expect(ringAccessibilityLabel("Theo", { needs: 0, moving: 0, waiting: 3 })).toBe("Theo, 3 up next");
     expect(ringAccessibilityLabel("Sam", { needs: 0, moving: 0, waiting: 0 })).toBe("Sam, no open issues");
   });
@@ -69,12 +86,14 @@ describe("teammate issue rings", () => {
     const many = [
       ...Array.from({ length: 10 }, () => "waiting" as const),
       ...Array.from({ length: 5 }, () => "moving" as const),
+      "paused" as const,
       "needs" as const,
     ];
     const compressed = compressRingStates(many);
     expect(compressed).toHaveLength(MAX_RING_SEGMENTS);
     expect(compressed[0]).toBe("needs");
     expect(compressed).toContain("moving");
+    expect(compressed).toContain("paused");
     expect(compressed).toContain("waiting");
   });
 
@@ -111,7 +130,20 @@ describe("teammate issue rings", () => {
           assigneeAgentId: "maya",
           decision: { question: "Send release notes?", options: ["Send it", "Leave it"], recommend: 0 },
         } as Partial<Issue>),
-        issue(102, { title: "Polish onboarding", status: "working", spaceId: 1, assigneeAgentId: "maya" } as Partial<Issue>),
+        issue(102, {
+          title: "Polish onboarding",
+          status: "working",
+          spaceId: 1,
+          assigneeAgentId: "maya",
+          live: liveRun("pc", "r-102"),
+        } as Partial<Issue>),
+        issue(104, {
+          title: "Old zombie task",
+          status: "working",
+          spaceId: 1,
+          assigneeAgentId: "maya",
+          live: { state: "stalled", alarm: false },
+        } as Partial<Issue>),
         issue(103, { title: "Run migration", status: "todo", spaceId: 2, assigneeAgentId: "theo" } as Partial<Issue>),
       ],
       approvals: [{ id: 50, state: "pending", waitsOnOwner: true, task: 103, agent: "theo" }],
@@ -121,15 +153,44 @@ describe("teammate issue rings", () => {
     expect(space1.get("maya")).toMatchObject({
       needsCount: 1,
       movingCount: 1,
+      pausedCount: 1,
       waitingCount: 0,
-      spokenLabel: "Maya, 1 needs you, 1 working",
+      spokenLabel: "Maya, 1 needs you, 1 working, 1 paused",
     });
-    expect(space1.get("maya")!.issues.map((i) => i.taskId)).toEqual([101, 102]);
+    expect(space1.get("maya")!.issues.map((i) => i.taskId)).toEqual([101, 102, 104]);
+    expect(space1.get("maya")!.issues[2]!.body).toBe("Paused · no active run");
     expect(space1.get("maya")!.issues[0]!.options[0]).toEqual({ label: "Send it", choiceValue: "Send it", recommended: true });
     expect(space1.get("theo")!.issues).toEqual([]);
 
     const allSpaces = buildTeammateRings(state, new Set(), null);
     expect(allSpaces.get("theo")!.needsCount).toBe(1);
     expect(allSpaces.get("theo")!.spokenLabel).toBe("Theo, 1 needs you");
+  });
+
+  it("never lights up movingCount when an agent only has stale status=working tasks", () => {
+    const state = {
+      rooms: [room(1, { name: "Main" }), room(10, { name: "Maya", space: 1 })],
+      agents: [agent("maya", 10, "Maya")],
+      issues: [
+        issue(201, {
+          title: "Stopped days ago",
+          status: "working",
+          spaceId: 1,
+          assigneeAgentId: "maya",
+          live: { state: "stalled", alarm: false },
+        } as Partial<Issue>),
+      ],
+      approvals: [],
+    } as unknown as OpenSecondState;
+
+    const rings = buildTeammateRings(state, new Set(), 1);
+    expect(rings.get("maya")).toMatchObject({
+      needsCount: 0,
+      movingCount: 0,
+      pausedCount: 1,
+      waitingCount: 0,
+      spokenLabel: "Maya, 1 paused",
+    });
+    expect(rings.get("maya")!.issues.map((i) => i.state)).toEqual(["paused"]);
   });
 });

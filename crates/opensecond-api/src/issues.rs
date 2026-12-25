@@ -77,6 +77,10 @@ pub struct DuplicateIssueMatch {
     /// Host channel room id, when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_id: Option<RoomId>,
+    /// Whether the issue currently has an active live run, worker, watch, or detached unit
+    /// (hydrated live on read; never inferred from stale DB `status == "working"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_running: Option<bool>,
     /// Match strength in basis points (`0..=10_000`).
     pub score_bps: u32,
 }
@@ -214,6 +218,10 @@ pub struct IssueCardBlock {
     /// Host channel room id, when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_id: Option<RoomId>,
+    /// Whether the issue currently has an active live run, worker, watch, or detached unit
+    /// (hydrated live on read; never inferred from stale DB `status == "working"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_running: Option<bool>,
     /// Open decision prompt hydrated live when `status == waiting`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<Decision>,
@@ -244,6 +252,10 @@ pub struct IssueListItem {
     /// Host channel room id, when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_id: Option<RoomId>,
+    /// Whether the issue currently has an active live run, worker, watch, or detached unit
+    /// (hydrated live on read; never inferred from stale DB `status == "working"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_running: Option<bool>,
 }
 
 /// Inline list of issues rendered in `# issues`.

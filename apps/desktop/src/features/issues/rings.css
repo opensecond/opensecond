@@ -53,6 +53,7 @@
   stroke-width: 2;
 }
 
+.eh-ring-arc-paused,
 .eh-ring-arc-waiting {
   stroke: var(--eh-text-faint);
   stroke-width: 2;

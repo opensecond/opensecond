@@ -32,6 +32,7 @@ export interface ThreadsListViewProps {
 const SECTION_META: readonly { key: ThreadGroupKey; label: string }[] = [
   { key: "waiting", label: "Waiting on you" },
   { key: "working", label: "Working" },
+  { key: "paused", label: "Paused" },
   { key: "idle", label: "Idle" },
   { key: "resolved", label: "Resolved" },
 ];
@@ -39,6 +40,7 @@ const SECTION_META: readonly { key: ThreadGroupKey; label: string }[] = [
 const ISSUES_SECTION_META: readonly { key: ThreadGroupKey; label: string }[] = [
   { key: "waiting", label: "Waiting on you" },
   { key: "working", label: "Working" },
+  { key: "paused", label: "Paused" },
   { key: "idle", label: "Up next" },
   { key: "resolved", label: "Resolved" },
 ];
@@ -47,6 +49,7 @@ const FILTER_OPTIONS: readonly { value: ThreadFilterMode; label: string }[] = [
   { value: "all", label: "All" },
   { value: "waiting", label: "Waiting" },
   { value: "working", label: "Working" },
+  { value: "paused", label: "Paused" },
   { value: "idle", label: "Idle" },
   { value: "resolved", label: "Resolved" },
 ];
@@ -121,6 +124,20 @@ function ThreadStatusGlyph({ group }: { group: ThreadGroupKey }) {
   if (group === "waiting") {
     return <span aria-hidden="true" className="mt-[8px] h-[8px] w-[8px] shrink-0 rounded-full bg-[var(--eh-sun)]" />;
   }
+  if (group === "paused") {
+    return (
+      <svg
+        data-testid="thread-glyph-paused"
+        viewBox="0 0 18 18"
+        fill="none"
+        aria-hidden="true"
+        className={cn(box, "text-[var(--eh-text-faint)]")}
+      >
+        <circle cx="9" cy="9" r="7" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2.2 2.6" />
+        <path d="M7.3 6.5v5M10.7 6.5v5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className={cn(box, "text-[var(--eh-text-faint)]")}>
       <circle cx="9" cy="9" r="7" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2.2 2.6" />
@@ -154,6 +171,7 @@ export function ThreadsListView({
   const [expanded, setExpanded] = useState<Record<ThreadGroupKey, boolean>>({
     waiting: true,
     working: true,
+    paused: true,
     idle: true,
     resolved: false,
   });

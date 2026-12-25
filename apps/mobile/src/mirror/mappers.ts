@@ -21,6 +21,7 @@ import type {
   RoomRow,
   ScopeAgent,
   SpaceView,
+  ThreadMeta,
   ThreadSummary,
 } from "@/api";
 import { safeMirrorJson } from "./serverId";
@@ -638,11 +639,17 @@ export function projectOpenSecondState(hydrated: HydratedMirrorState, roomId: nu
   const notifEntity = hydrated.entities.find((e) => e.kind === ENTITY_KINDS.ROOM_NOTIFICATIONS && e.entityKey === String(roomId));
   const notifPage = notifEntity?.payload as RoomNotificationPage | undefined;
 
+  const sameBaseRoom = baseEnvelope?.room === roomId;
+
   const contextEntity = hydrated.entities.find((e) => e.kind === ENTITY_KINDS.ROOM_CONTEXT && e.entityKey === String(roomId));
-  const roomContext = contextEntity ? (contextEntity.payload as RoomContextUsage | null) : (baseEnvelope?.roomContext ?? null);
+  const roomContext = contextEntity
+    ? (contextEntity.payload as RoomContextUsage | null)
+    : sameBaseRoom
+      ? (baseEnvelope?.roomContext ?? null)
+      : null;
 
   const pinnedEntity = hydrated.entities.find((e) => e.kind === ENTITY_KINDS.PINNED_MESSAGES && e.entityKey === String(roomId));
-  const pinned = pinnedEntity ? (pinnedEntity.payload as PinnedMessage[]) : (baseEnvelope?.pinned ?? []);
+  const pinned = pinnedEntity ? (pinnedEntity.payload as PinnedMessage[]) : sameBaseRoom ? (baseEnvelope?.pinned ?? []) : [];
 
   const roomRows: RoomRow[] = hydrated.rooms.map((room) => {
     const members = hydrated.roomMembersByRoom[room.id];
@@ -675,6 +682,28 @@ export function projectOpenSecondState(hydrated: HydratedMirrorState, roomId: nu
   });
 
   const activeRoom = hydrated.rooms.find((r) => r.id === roomId);
+  const activeThreadRecord = hydrated.threads.find((t) => t.id === roomId || t.roomId === roomId);
+  const threadTaskId = activeRoom?.taskId ?? activeThreadRecord?.taskId ?? activeThreadRecord?.summary.work?.taskId ?? null;
+  const threadParentId =
+    activeRoom?.parentId ??
+    activeThreadRecord?.parentRoomId ??
+    activeThreadRecord?.summary.parentThreadId ??
+    activeThreadRecord?.summary.channelId ??
+    null;
+  const projectedThread: ThreadMeta | null =
+    sameBaseRoom && baseEnvelope?.thread && baseEnvelope.thread.room === roomId
+      ? { ...baseEnvelope.thread, running: false }
+      : threadTaskId !== null
+        ? {
+            room: roomId,
+            parent: threadParentId ?? 1,
+            parentName: hydrated.rooms.find((r) => r.id === (threadParentId ?? 1))?.name ?? "Main",
+            task: threadTaskId,
+            anchor: activeRoom?.data.anchor ?? activeThreadRecord?.summary.anchorMessageId ?? null,
+            anchorPreview: activeThreadRecord?.summary.anchorPreview ?? null,
+            running: false,
+          }
+        : null;
   const agents: AgentRow[] = hydrated.agents.map(toAgentRow);
   const starred = hydrated.rooms.filter((r) => r.starred).map((r) => r.id);
   const committedMessages = hydrated.activeMessages.filter((m) => m.id > 0);
@@ -694,6 +723,7 @@ export function projectOpenSecondState(hydrated: HydratedMirrorState, roomId: nu
     executions: [],
     queued: [],
     starred,
+    thread: projectedThread,
     ...(approvals ? { approvals } : {}),
     ...(notifPage ? { roomNotifications: notifPage } : {}),
     roomContext,

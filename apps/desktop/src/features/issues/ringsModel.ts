@@ -1,16 +1,18 @@
-import type { AgentRow, Decision, Issue, OpenSecondState, RoomRow } from "@/api/types.ts";
+import type { AgentRow, Approval, Decision, Execution, Issue, OpenSecondState, RoomRow } from "@/api/types.ts";
 import type { TeammateRole } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import { agentDmRoomId, listSidebarRooms, MAIN_AGENT_ID } from "@/features/shell/sidebarRooms.ts";
+import { hasActiveRunner, isTraceMoment } from "@/features/tasks/threadState.ts";
 
 /** Ordered issue state displayed as ring segments around each teammate's face. */
-export type RingIssueState = "needs" | "moving" | "waiting";
+export type RingIssueState = "needs" | "moving" | "paused" | "waiting";
 
-export const RING_STATE_ORDER: readonly RingIssueState[] = ["needs", "moving", "waiting"];
+export const RING_STATE_ORDER: readonly RingIssueState[] = ["needs", "moving", "paused", "waiting"];
 
 export const RING_STATE_WORDS: Readonly<Record<RingIssueState | "done", string>> = {
   needs: "needs you",
   moving: "working",
+  paused: "paused",
   waiting: "up next",
   done: "done",
 };
@@ -46,6 +48,7 @@ export interface TeammateRingSummary {
   issues: readonly RingIssue[];
   needsCount: number;
   movingCount: number;
+  pausedCount: number;
   waitingCount: number;
   countsText: string;
   signature: string;
@@ -96,11 +99,51 @@ function hostRoom(roomId: number, byId: ReadonlyMap<number, RoomRow>): number {
   return id;
 }
 
+function planComplete(issue: Pick<Issue, "plan">): boolean {
+  const total = issue.plan?.total ?? 0;
+  return total > 0 && (issue.plan?.done ?? 0) >= total;
+}
+
+/**
+ * Returns `true` only when an open issue genuinely has a live active run right now
+ * (active runner session, worker, watch, detached unit, live execution, or busy thread room).
+ * Never treats bare DB `status === "working"` as running.
+ */
+export function isIssueLiveRunning(
+  issue: Pick<Issue, "id" | "status" | "live" | "plan" | "section" | "threadRoom">,
+  liveRunningTaskIds?: ReadonlySet<number>,
+  busyRooms?: ReadonlySet<number>,
+  resolvedThreadRoom?: number | null,
+): boolean {
+  if (issue.status === "done" || issue.status === "canceled" || issue.section === "archived" || issue.status === "waiting") {
+    return false;
+  }
+  const threadRoom = resolvedThreadRoom ?? issue.threadRoom ?? null;
+  if (threadRoom != null && busyRooms?.has(threadRoom)) return true;
+  if (liveRunningTaskIds?.has(issue.id)) return true;
+  if (hasActiveRunner(issue)) return true;
+  const live = issue.live;
+  if (live?.threadGroup != null) return live.threadGroup === "working";
+  if (live?.threadState != null) return live.threadState === "running";
+  const liveState = live?.state;
+  if (liveState === "running" || liveState === "queued") {
+    return !planComplete(issue) || Boolean(live?.run);
+  }
+  if (live == null && issue.section === "running") return true;
+  return false;
+}
+
 /**
  * Classifies an open, non-finding issue into a ring state, or `null` when it is closed,
  * archived, or excluded from rings.
  */
-export function ringIssueStateOf(issue: Issue, pendingApprovalTaskIds: ReadonlySet<number> = new Set()): RingIssueState | null {
+export function ringIssueStateOf(
+  issue: Issue,
+  pendingApprovalTaskIds: ReadonlySet<number> = new Set(),
+  liveRunningTaskIds?: ReadonlySet<number>,
+  busyRooms?: ReadonlySet<number>,
+  resolvedThreadRoom?: number | null,
+): RingIssueState | null {
   if (issue.kind === "finding" || issue.status === "done" || issue.status === "canceled" || issue.section === "archived") {
     return null;
   }
@@ -110,8 +153,11 @@ export function ringIssueStateOf(issue: Issue, pendingApprovalTaskIds: ReadonlyS
   ) {
     return "needs";
   }
-  if (issue.status === "working" || issue.live?.state === "running" || issue.section === "running") {
+  if (isIssueLiveRunning(issue, liveRunningTaskIds, busyRooms, resolvedThreadRoom)) {
     return "moving";
+  }
+  if (issue.status === "working") {
+    return "paused";
   }
   return "waiting";
 }
@@ -149,10 +195,11 @@ export function resolveIssueAgentId(issue: Issue, agents: readonly AgentRow[], r
 }
 
 /** Human-readable and screen-reader count summary matching desktop prototype TDGZESJv1Y. */
-export function formatRingCounts(counts: { needs: number; moving: number; waiting: number }): string {
+export function formatRingCounts(counts: { needs: number; moving: number; paused?: number; waiting: number }): string {
   const parts: string[] = [];
   if (counts.needs > 0) parts.push(`${counts.needs} ${counts.needs > 1 ? "need" : "needs"} you`);
   if (counts.moving > 0) parts.push(`${counts.moving} ${RING_STATE_WORDS.moving}`);
+  if ((counts.paused ?? 0) > 0) parts.push(`${counts.paused} ${RING_STATE_WORDS.paused}`);
   if (counts.waiting > 0) parts.push(`${counts.waiting} ${RING_STATE_WORDS.waiting}`);
   return parts.join(", ") || "Nothing open";
 }
@@ -189,6 +236,40 @@ function leadNameOf(state: OpenSecondState): string {
   return main?.name?.trim() || "OpenSecond";
 }
 
+export interface RingLiveContext {
+  pendingApprovalTaskIds: Set<number>;
+  busyRooms: Set<number>;
+  liveRunningTaskIds: Set<number>;
+}
+
+/** Collects live execution, busy thread room, and pending approval task id sets for ring classification. */
+export function ringLiveContextOf(input: {
+  rooms?: readonly RoomRow[] | null;
+  executions?: readonly Execution[] | null;
+  approvals?: readonly Approval[] | null;
+}): RingLiveContext {
+  const pendingApprovalTaskIds = new Set<number>();
+  for (const a of input.approvals ?? []) {
+    if (a.state === "pending" && a.waitsOnOwner && a.task != null) pendingApprovalTaskIds.add(a.task);
+  }
+  const busyRooms = new Set<number>();
+  for (const r of input.rooms ?? []) if (r.busy) busyRooms.add(r.id);
+  const liveRunningTaskIds = new Set<number>();
+  for (const e of input.executions ?? []) {
+    if (e.task != null && (e.state === "running" || e.state === "queued")) liveRunningTaskIds.add(e.task);
+  }
+  return { pendingApprovalTaskIds, busyRooms, liveRunningTaskIds };
+}
+
+/** Formats the calm subtitle shown for a stale `status == "working"` issue with no active run. */
+export function pausedIssueSummary(issue: Pick<Issue, "last" | "live">): string {
+  const waitingOn = issue.live?.waitingOn?.trim();
+  if (waitingOn) return `Paused · waiting on ${waitingOn}`;
+  const lastText = issue.last?.trim();
+  const note = (lastText && !isTraceMoment({ who: "assistant", text: lastText }) ? lastText : null) || issue.live?.idle?.message?.trim();
+  return `Paused · ${note || "no active run"}`;
+}
+
 /**
  * Builds per-teammate ring summaries from existing `state.issues`, `state.agents`, `state.rooms`,
  * and `state.approvals` — zero duplicate client store.
@@ -206,13 +287,7 @@ export function buildTeammateRings(
   const roomById = new Map(rooms.map((r) => [r.id, r]));
   const mainRoom = listSidebarRooms(rooms, agents).mainRoom?.id ?? 1;
   const leadName = leadNameOf(state);
-
-  const pendingApprovalTaskIds = new Set<number>();
-  for (const approval of state.approvals ?? []) {
-    if (approval.state === "pending" && approval.waitsOnOwner && approval.task != null) {
-      pendingApprovalTaskIds.add(approval.task);
-    }
-  }
+  const { pendingApprovalTaskIds, busyRooms, liveRunningTaskIds } = ringLiveContextOf(state);
 
   const meta = new Map<string, { name: string; role: TeammateRole; room: number }>();
   meta.set(MAIN_AGENT_ID, { name: leadName, role: "lead", room: mainRoom });
@@ -232,19 +307,21 @@ export function buildTeammateRings(
 
   for (const issue of state.issues ?? []) {
     if (hasSharedSpaces && spaceId !== null && issue.spaceId != null && issue.spaceId !== spaceId) continue;
-    const ringState = ringIssueStateOf(issue, pendingApprovalTaskIds);
+    const threadRoom = issue.threadRoom ?? state.taskThreads?.find((t) => t.task === issue.id)?.room ?? null;
+    const ringState = ringIssueStateOf(issue, pendingApprovalTaskIds, liveRunningTaskIds, busyRooms, threadRoom);
     if (!ringState) continue;
     const resolvedId = resolveIssueAgentId(issue, agents, rooms);
     if (!resolvedId) continue;
     const bucketKey = meta.has(resolvedId) ? resolvedId : MAIN_AGENT_ID;
     const info = meta.get(bucketKey)!;
-    const threadRoom = issue.threadRoom ?? state.taskThreads?.find((t) => t.task === issue.id)?.room ?? null;
     const channelRow = issue.channelId != null ? roomById.get(issue.channelId) : undefined;
     const isChannel = Boolean(channelRow && channelRow.kind !== "direct" && channelRow.id !== info.room && channelRow.id !== mainRoom);
     const body =
       ringState === "needs"
         ? issue.decision?.question?.trim() || issue.action?.trim() || issue.body?.trim() || ""
-        : issue.live?.doing?.trim() || issue.plan?.current?.title?.trim() || issue.body?.trim() || issue.last?.trim() || "";
+        : ringState === "paused"
+          ? pausedIssueSummary(issue)
+          : issue.live?.doing?.trim() || issue.plan?.current?.title?.trim() || issue.body?.trim() || issue.last?.trim() || "";
 
     buckets.get(bucketKey)!.push({
       taskId: issue.id,
@@ -268,6 +345,7 @@ export function buildTeammateRings(
     const issues = (buckets.get(agentId) ?? []).sort((a, b) => RING_STATE_ORDER.indexOf(a.state) - RING_STATE_ORDER.indexOf(b.state));
     const needsCount = issues.filter((i) => i.state === "needs").length;
     const movingCount = issues.filter((i) => i.state === "moving").length;
+    const pausedCount = issues.filter((i) => i.state === "paused").length;
     const waitingCount = issues.filter((i) => i.state === "waiting").length;
     result.set(agentId, {
       agentId,
@@ -277,8 +355,9 @@ export function buildTeammateRings(
       issues,
       needsCount,
       movingCount,
+      pausedCount,
       waitingCount,
-      countsText: formatRingCounts({ needs: needsCount, moving: movingCount, waiting: waitingCount }),
+      countsText: formatRingCounts({ needs: needsCount, moving: movingCount, paused: pausedCount, waiting: waitingCount }),
       signature: issues.map((i) => `${i.taskId}:${i.state}`).join("|"),
     });
   }

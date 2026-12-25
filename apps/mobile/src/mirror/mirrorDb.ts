@@ -1529,12 +1529,20 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
     }
   }
 
-  function applySyncEnvelope(serverId: string, envelope: SyncEnvelopeInput, etag?: string | null): MirrorSyncMeta {
+  function applySyncEnvelope(
+    serverId: string,
+    envelope: SyncEnvelopeInput,
+    etag?: string | null,
+    opts?: { isBootstrap?: boolean },
+  ): MirrorSyncMeta {
     const sid = assertServerId(serverId);
     const ts = envelope.serverTime ?? now();
     return runBatch(() =>
       adapter.withTransactionSync(() => {
         const existing = getSyncMeta(sid);
+        const isFullBootstrap =
+          (opts?.isBootstrap ?? (envelope.reset === true || existing === null || existing.bootstrapAt === null)) &&
+          envelope.hasMore !== true;
         if (envelope.reset === true) {
           // Transactional replacement of server-synced tables only: drafts, pending outbox, and media_cache survive!
           for (const table of SERVER_SYNCED_TABLES) {
@@ -1557,17 +1565,41 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
             upsertRoomMember(sid, item.roomId, item.member);
           }
         }
+        const messageRoomKeys = new Set<string>();
         if (envelope.messagesByRoom) {
           for (const [roomKey, msgs] of Object.entries(envelope.messagesByRoom)) {
             const roomId = Number(roomKey);
             if (!Number.isFinite(roomId)) continue;
             if (msgs.length > 0) {
-              upsertMessages(sid, roomId, msgs);
+              messageRoomKeys.add(String(roomId));
+              upsertMessages(sid, roomId, msgs, {
+                hasEarlier: isFullBootstrap ? msgs.length >= 50 : undefined,
+              });
             }
           }
         }
         if (envelope.threads && envelope.threads.length > 0) {
           upsertThreads(sid, envelope.threads);
+        }
+        if (isFullBootstrap && envelope.rooms && envelope.rooms.length > 0) {
+          const threadsWithActivity = new Set<number>();
+          for (const thread of envelope.threads ?? []) {
+            if ((thread.replies ?? 0) > 0 || Boolean(thread.lastMessage?.trim()) || Boolean(thread.lastAt)) {
+              threadsWithActivity.add(thread.id);
+            }
+          }
+          for (const room of envelope.rooms) {
+            if (messageRoomKeys.has(String(room.id))) continue;
+            const roomHasActivity =
+              room.lastId != null ||
+              Boolean(room.lastAt) ||
+              Boolean(room.last?.trim()) ||
+              (room.unread ?? 0) > 0 ||
+              threadsWithActivity.has(room.id);
+            if (!roomHasActivity && listMessages(sid, room.id, 1).length === 0) {
+              updateRoomPagination(sid, room.id, { hasEarlier: false });
+            }
+          }
         }
         if (envelope.approvals && envelope.approvals.length > 0) {
           for (const approval of envelope.approvals) {
@@ -1708,7 +1740,8 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
       getMediaTotalBytes: () => getMediaTotalBytes(sid),
       listMediaEntries: () => listMediaEntries(sid),
       evictMediaLru: (budgetBytes: number, keepMediaKey?: string) => evictMediaLru(sid, budgetBytes, keepMediaKey),
-      applySyncEnvelope: (envelope: SyncEnvelopeInput, etag?: string | null) => applySyncEnvelope(sid, envelope, etag),
+      applySyncEnvelope: (envelope: SyncEnvelopeInput, etag?: string | null, opts?: { isBootstrap?: boolean }) =>
+        applySyncEnvelope(sid, envelope, etag, opts),
       hydrateColdState: (activeRoomId: number, messageLimit?: number) => hydrateColdState(sid, activeRoomId, messageLimit),
       wipe: () => wipeServer(sid),
     };

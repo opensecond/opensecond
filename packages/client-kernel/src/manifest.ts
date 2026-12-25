@@ -1,0 +1,104 @@
+/** Target client shells supported by a client plugin. */
+export type ClientPlatform = "mobile" | "desktop" | "web";
+
+/** Explicit capability declarations checked by the client microkernel before invoking privileged hooks. */
+export type ClientCapability = "ui_slots" | "lifecycle" | "services" | "sync" | "storage" | "commands";
+
+/** Well-known UI mount slots exposed by client shells. */
+export type ClientSlotKind =
+  | "tab_bar"
+  | "sidebar_section"
+  | "right_rail"
+  | "settings_panel"
+  | "task_badge"
+  | "command_palette"
+  | "chat_message_action"
+  | "chat_header_action"
+  | "composer_action";
+
+/** Static declaration for one UI slot contributed by a client plugin. */
+export interface ClientUiSlotDecl {
+  readonly slot: ClientSlotKind;
+  readonly slotId: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly route?: string;
+  readonly priority: number;
+}
+
+/** Static, serializable manifest describing a client microkernel plugin. */
+export interface ClientPluginManifest {
+  readonly id: string;
+  readonly name: string;
+  readonly version: string;
+  readonly description: string;
+  readonly platforms?: readonly ClientPlatform[];
+  readonly capabilities: readonly ClientCapability[];
+  readonly dependsOn?: readonly string[];
+  readonly uiSlots?: readonly ClientUiSlotDecl[];
+  readonly defaultEnabled?: boolean;
+}
+
+const KEBAB_ID_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+/** Raised when a plugin manifest violates the client microkernel contract. */
+export class ManifestValidationError extends Error {
+  readonly pluginId: string;
+
+  constructor(pluginId: string, message: string) {
+    super(`Invalid client plugin manifest "${pluginId}": ${message}`);
+    this.name = "ManifestValidationError";
+    this.pluginId = pluginId;
+  }
+}
+
+/** Validates a static client plugin manifest and throws [`ManifestValidationError`] on any violation. */
+export function validateClientManifest(manifest: ClientPluginManifest): void {
+  const id = manifest.id.trim();
+  if (id === "" || id !== manifest.id || !KEBAB_ID_RE.test(id)) {
+    throw new ManifestValidationError(manifest.id, "id must be non-empty kebab-case (lowercase letters, digits, hyphens).");
+  }
+  if (manifest.name.trim() === "") {
+    throw new ManifestValidationError(id, "name must be non-empty.");
+  }
+  if (manifest.version.trim() === "") {
+    throw new ManifestValidationError(id, "version must be non-empty.");
+  }
+
+  const uiSlots = manifest.uiSlots ?? [];
+  if (uiSlots.length > 0 && !manifest.capabilities.includes("ui_slots")) {
+    throw new ManifestValidationError(id, 'plugins declaring uiSlots must include the "ui_slots" capability.');
+  }
+
+  const seenSlotIds = new Set<string>();
+  for (const decl of uiSlots) {
+    const slotId = decl.slotId.trim();
+    if (slotId === "" || slotId !== decl.slotId) {
+      throw new ManifestValidationError(id, "uiSlots entries must have a non-empty trimmed slotId.");
+    }
+    if (seenSlotIds.has(slotId)) {
+      throw new ManifestValidationError(id, `duplicate slotId "${slotId}".`);
+    }
+    seenSlotIds.add(slotId);
+    if (decl.title.trim() === "") {
+      throw new ManifestValidationError(id, `uiSlot "${slotId}" must have a non-empty title.`);
+    }
+    if (!Number.isFinite(decl.priority)) {
+      throw new ManifestValidationError(id, `uiSlot "${slotId}" priority must be a finite number.`);
+    }
+  }
+
+  const seenDeps = new Set<string>();
+  for (const dep of manifest.dependsOn ?? []) {
+    if (dep === id) {
+      throw new ManifestValidationError(id, "plugin cannot depend on itself.");
+    }
+    if (dep.trim() === "" || dep !== dep.trim()) {
+      throw new ManifestValidationError(id, `dependency id "${dep}" must be non-empty and trimmed.`);
+    }
+    if (seenDeps.has(dep)) {
+      throw new ManifestValidationError(id, `duplicate dependency "${dep}".`);
+    }
+    seenDeps.add(dep);
+  }
+}

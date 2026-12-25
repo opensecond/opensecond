@@ -35,6 +35,7 @@ import {
 } from "@/mirror";
 import type { ChatState } from "@/state/chat";
 import { queryKeys } from "@/state/query";
+import { isRoomChatStale } from "@/state/roomSync";
 import type { Pending } from "@/state/talk";
 import { followHomeLive } from "./homeLive";
 import { createIdlePrefetcher, type PrefetchImageLoader } from "./idlePrefetch";
@@ -54,8 +55,13 @@ import type { GroupBriefConflict, SyncSseEvent } from "./types";
 
 const SPACES_QUERY_KEY = ["spaces"] as const;
 const MAX_DELTA_PAGES = 50;
-const TOP_ROOMS_HYDRATED = 5;
-const ACTIVE_ROOM_MESSAGE_LIMIT = 50;
+const TOP_ROOMS_HYDRATED = 16;
+const ACTIVE_ROOM_MESSAGE_LIMIT = 60;
+
+export interface CachedRoomChat {
+  messages: ChatMsg[];
+  hasEarlier: boolean;
+}
 
 export interface MirrorStoreState {
   serverId: string | null;
@@ -122,15 +128,51 @@ function stripTransientState(state: OpenSecondState): Partial<OpenSecondState> {
   };
 }
 
+function parseActivityMs(iso: string | null | undefined): number {
+  if (!iso) return 0;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 function pickTopRoomIds(mirror: MirrorDb, serverId: string, activeRoomId?: number): number[] {
+  const rooms = mirror.listRooms(serverId);
+  const threads = mirror.listThreads(serverId);
+  const archivedRoomIds = new Set(rooms.filter((r) => r.archived).map((r) => r.id));
+  const candidates = new Map<number, { roomId: number; activityMs: number; needsYou: number }>();
+
+  for (const room of rooms) {
+    if (room.archived) continue;
+    candidates.set(room.id, {
+      roomId: room.id,
+      activityMs: Math.max(parseActivityMs(room.lastMessageAt), parseActivityMs(room.updatedAt)),
+      needsYou: room.needsCount > 0 ? 1 : 0,
+    });
+  }
+  for (const thread of threads) {
+    const rid = thread.roomId ?? thread.id;
+    if (rid <= 0 || archivedRoomIds.has(rid) || thread.status === "archived") continue;
+    const threadMs = Math.max(parseActivityMs(thread.summary.lastAt), parseActivityMs(thread.updatedAt));
+    const existing = candidates.get(rid);
+    if (existing) {
+      existing.activityMs = Math.max(existing.activityMs, threadMs);
+      existing.needsYou = Math.max(existing.needsYou, thread.needsYou ? 1 : 0);
+    } else {
+      candidates.set(rid, {
+        roomId: rid,
+        activityMs: threadMs,
+        needsYou: thread.needsYou ? 1 : 0,
+      });
+    }
+  }
+
   const ids: number[] = [];
-  if (activeRoomId !== undefined && activeRoomId > 0) {
+  if (activeRoomId !== undefined && activeRoomId > 0 && !archivedRoomIds.has(activeRoomId)) {
     ids.push(activeRoomId);
   }
-  for (const room of mirror.listRooms(serverId)) {
-    if (room.archived) continue;
+  const sorted = [...candidates.values()].sort((a, b) => b.activityMs - a.activityMs || b.needsYou - a.needsYou || b.roomId - a.roomId);
+  for (const item of sorted) {
     if (ids.length >= TOP_ROOMS_HYDRATED) break;
-    if (!ids.includes(room.id)) ids.push(room.id);
+    if (!ids.includes(item.roomId)) ids.push(item.roomId);
   }
   return ids;
 }
@@ -384,7 +426,54 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     });
   }
 
-  function publishFromMirror(serverId: string, opts?: { refreshQueryCache?: boolean; targetRoomId?: number }): void {
+  function readCachedRoomChat(roomId: number, serverId: string | null = activeServerId): CachedRoomChat | undefined {
+    if (!serverId || roomId <= 0) return undefined;
+    const committed = sameMessageAtRest(mirror.listMessages(serverId, roomId, ACTIVE_ROOM_MESSAGE_LIMIT));
+    const room = mirror.getRoom(serverId, roomId);
+    if (committed.length > 0) {
+      return { messages: committed, hasEarlier: room ? room.hasEarlier : false };
+    }
+    if (!room) return undefined;
+    const roomHasKnownActivity =
+      room.lastMessageId !== null || Boolean(room.lastMessageAt) || Boolean(room.lastMessagePreview?.trim()) || room.unreadCount > 0;
+    if (roomHasKnownActivity) return undefined;
+    const thread = mirror.getThread(serverId, roomId);
+    if (
+      thread !== null &&
+      ((thread.summary.replies ?? 0) > 0 || Boolean(thread.summary.lastMessage?.trim()) || Boolean(thread.summary.lastAt))
+    ) {
+      return undefined;
+    }
+    if (room.hasEarlier === false) {
+      return { messages: [], hasEarlier: false };
+    }
+    return undefined;
+  }
+
+  function hydrateRoom(roomId: number, serverId: string | null = activeServerId, preloaded?: CachedRoomChat): CachedRoomChat | undefined {
+    const cached = preloaded ?? readCachedRoomChat(roomId, serverId);
+    if (!cached) return undefined;
+    const known = chatStore.getState().chats[roomId];
+    if (known === undefined) {
+      chatStore.getState().hold(roomId, cached.messages);
+    } else if (cached.messages.length > 0) {
+      const knownIds = new Set(known.map((m) => m.id));
+      if (cached.messages.some((m) => !knownIds.has(m.id))) {
+        chatStore.getState().hold(roomId, cached.messages);
+      }
+    }
+    return cached;
+  }
+
+  function getMirrorRoomRow(roomId: number, serverId: string | null = activeServerId): RoomRow | undefined {
+    if (!serverId || roomId <= 0) return undefined;
+    return mirror.getRoom(serverId, roomId)?.data;
+  }
+
+  function publishFromMirror(
+    serverId: string,
+    opts?: { refreshQueryCache?: boolean; targetRoomId?: number; updatedMessageRoomIds?: readonly number[]; reset?: boolean },
+  ): void {
     const targetRoom = opts?.targetRoomId ?? activeRoomId;
     const hydrated = mirror.hydrateColdState(serverId, targetRoom, ACTIVE_ROOM_MESSAGE_LIMIT);
     mirrorStore.setState((prev) => {
@@ -406,9 +495,45 @@ export function createSyncEngine(deps: SyncEngineDeps) {
       };
     });
 
-    const committedMessages = sameMessageAtRest(hydrated.activeMessages);
-    if (committedMessages.length > 0) {
-      chatStore.getState().hold(targetRoom, committedMessages);
+    hydrateRoom(targetRoom, serverId);
+
+    if (opts?.reset === true) {
+      const heldIds = Object.keys(chatStore.getState().chats).map(Number);
+      for (const heldId of heldIds) {
+        if (!Number.isFinite(heldId) || heldId <= 0) continue;
+        if (mirror.getRoom(serverId, heldId) === null && mirror.listMessages(serverId, heldId, 1).length === 0) {
+          chatStore.getState().forgetRoom(heldId);
+        } else if (heldId !== targetRoom) {
+          const committed = sameMessageAtRest(mirror.listMessages(serverId, heldId, ACTIVE_ROOM_MESSAGE_LIMIT));
+          if (committed.length > 0) {
+            chatStore.getState().hold(heldId, committed);
+          }
+        }
+      }
+    }
+
+    if (opts?.updatedMessageRoomIds && opts.updatedMessageRoomIds.length > 0) {
+      const seenUpdated = new Set<number>();
+      for (const updatedRoomId of opts.updatedMessageRoomIds) {
+        if (!Number.isFinite(updatedRoomId) || updatedRoomId <= 0 || updatedRoomId === targetRoom || seenUpdated.has(updatedRoomId)) {
+          continue;
+        }
+        seenUpdated.add(updatedRoomId);
+        if (chatStore.getState().chats[updatedRoomId] === undefined) continue;
+        const committed = sameMessageAtRest(mirror.listMessages(serverId, updatedRoomId, ACTIVE_ROOM_MESSAGE_LIMIT));
+        if (committed.length > 0) {
+          chatStore.getState().hold(updatedRoomId, committed);
+        }
+        if (opts?.refreshQueryCache !== false && queryClient.getQueryData(queryKeys.state(updatedRoomId)) !== undefined) {
+          const updatedState = projectOpenSecondState(
+            mirror.hydrateColdState(serverId, updatedRoomId, ACTIVE_ROOM_MESSAGE_LIMIT),
+            updatedRoomId,
+          );
+          if (updatedState) {
+            queryClient.setQueryData<OpenSecondState>(queryKeys.state(updatedRoomId), updatedState);
+          }
+        }
+      }
     }
 
     if (opts?.refreshQueryCache !== false) {
@@ -789,9 +914,9 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     idleDelayMs,
     now,
     timers,
-    onDataUpdated: (serverId) => {
+    onDataUpdated: (serverId, updatedRoomIds) => {
       if (serverId === activeServerId) {
-        publishFromMirror(serverId);
+        publishFromMirror(serverId, { updatedMessageRoomIds: updatedRoomIds });
       }
     },
   });
@@ -818,6 +943,8 @@ export function createSyncEngine(deps: SyncEngineDeps) {
         mirror.upsertMessages(serverId, roomId, state.chat, {
           hasEarlier: state.earlier,
         });
+      } else if (state.chat && state.chat.length === 0 && state.earlier === false) {
+        mirror.updateRoomPagination(serverId, roomId, { hasEarlier: false });
       }
       if (state.approvals) {
         const existing = mirror.listEntitiesByKind(serverId, ENTITY_KINDS.APPROVALS);
@@ -1015,11 +1142,20 @@ export function createSyncEngine(deps: SyncEngineDeps) {
           break;
         }
 
-        const updatedMeta = mirror.applySyncEnvelope(serverId, result.envelope, result.etag);
+        const isBootstrap = since === 0 || result.envelope.reset === true;
+        const updatedMeta = mirror.applySyncEnvelope(serverId, result.envelope, result.etag, { isBootstrap });
+        const updatedMessageRoomIds = Object.entries(result.envelope.messagesByRoom ?? {})
+          .filter(([, msgs]) => msgs.length > 0)
+          .map(([key]) => Number(key))
+          .filter((id) => Number.isFinite(id) && id > 0);
         gapTracker.setAppliedSeq(updatedMeta.lastSeq);
         since = updatedMeta.lastSeq;
         etag = updatedMeta.etag;
-        publishFromMirror(serverId, { targetRoomId: targetRoom });
+        publishFromMirror(serverId, {
+          targetRoomId: targetRoom,
+          updatedMessageRoomIds,
+          reset: result.envelope.reset === true,
+        });
 
         if (result.envelope.hasMore !== true) {
           break;
@@ -1222,6 +1358,11 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     const hydrated = mirror.hydrateColdState(serverId, roomId, ACTIVE_ROOM_MESSAGE_LIMIT);
     const projected = projectOpenSecondState(hydrated, roomId);
     if (!projected) return undefined;
+    const cached = readCachedRoomChat(roomId, serverId);
+    const roomRow = projected.rooms?.find((r) => r.id === roomId);
+    if (!cached || isRoomChatStale(roomRow, cached.messages)) {
+      return { state: projected, at: 0 };
+    }
     const updatedAt = hydrated.syncMeta?.updatedAt ? Date.parse(hydrated.syncMeta.updatedAt) : now();
     return { state: projected, at: Number.isFinite(updatedAt) ? updatedAt : now() };
   }
@@ -1377,6 +1518,9 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     ingestGroupInfo,
     ingestThreads,
     ingestThreadDetail,
+    readCachedRoomChat,
+    hydrateRoom,
+    getMirrorRoomRow,
     seedState,
     aroundState,
     seedSpaces,

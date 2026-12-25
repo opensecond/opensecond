@@ -554,6 +554,16 @@ impl StateService {
             .map(|agent| (agent.name.clone(), agent.id.as_str().to_owned()))
             .collect();
         for issue in &mut plan.issues {
+            if let Some(thread_room) = issue.thread_room {
+                let rid = crate::convert::room_from_api(thread_room);
+                let live_now = self.live.now(rid).filter(|l| l.agent_id.is_some());
+                if live_now.is_some() || !self.live.lanes(rid).is_empty() {
+                    crate::services::tasks::promote_live_room_turn(
+                        issue,
+                        live_now.and_then(|l| l.doing),
+                    );
+                }
+            }
             crate::services::executions::apply_issue_projection(
                 &supervision_tree,
                 &name_to_id,
@@ -936,6 +946,8 @@ impl StateService {
             self.sections.tasks.store(),
             &self.rooms,
             self.sections.agents.store(),
+            Some(&self.sections.tasks),
+            Some(&self.live),
             &mut chat,
         )
         .await?;
