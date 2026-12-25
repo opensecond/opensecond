@@ -540,6 +540,62 @@ describe("mobileTransport", () => {
     await transport.reset();
   });
 
+  it("throws RelayCloseError(4503) instead of falling back to plain HTTP when the relay reports Home offline", async () => {
+    const storage = createMemoryStorage();
+    const machineKey = generateEd25519Key();
+    const machineId = machineIdOf(machineKey.publicKey);
+    const serverAddress = createServerAddress(storage);
+    const relayUrl = `wss://relay.example/v1/sealed/${machineId}`;
+    await serverAddress.save("https://relay.example");
+
+    const relayStore = createRelayStore(storage);
+    await relayStore.saveRelayPin(machineId, machineKey.publicKey, relayUrl, []);
+    const coldRelayStore = createRelayStore(storage);
+
+    const nativeUrls: string[] = [];
+    const offlineFactory = () => {
+      let readyState = 0;
+      const ws: WebSocketLike = {
+        binaryType: "arraybuffer",
+        get readyState() {
+          return readyState;
+        },
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send: () => {},
+        close: () => {
+          readyState = 3;
+        },
+      };
+      queueMicrotask(() => {
+        readyState = 3;
+        ws.onclose?.({ code: 4503, reason: "reason=offline" });
+      });
+      return ws;
+    };
+    const transport = createMobileTransport({
+      serverAddress,
+      nativeFetch: (url) => {
+        nativeUrls.push(url);
+        return Promise.reject(new Error("nativeFetch must not be called for relay 4503"));
+      },
+      nativeUploadFile: () => Promise.reject(new Error("unused")),
+      deviceKeyStore: createDeviceKeyStore(storage),
+      relayStore: coldRelayStore,
+      webSocketFactory: offlineFactory,
+    });
+
+    await expect(transport.fetch("https://relay.example/api/state", { method: "GET" })).rejects.toMatchObject({
+      name: "RelayCloseError",
+      code: 4503,
+      reasonText: "reason=offline",
+    });
+    expect(nativeUrls).toEqual([]);
+    await transport.reset();
+  });
+
   describe("pairing on the account, with no code", () => {
     function setupAccount(account: { status: number; error?: string }) {
       const storage = createMemoryStorage();

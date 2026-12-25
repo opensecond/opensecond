@@ -36,6 +36,7 @@ export function MoreScreen({ navigation }: RootScreenProps<"More">) {
   const homeDeviceName = usePrefs((s) => s.homeDeviceName);
   const diagnosis = useConnection(connectionDiagnosis);
   const noInternet = diagnosis === "offline_no_internet";
+  const slowConnecting = diagnosis === "slow_connecting";
   const offline = diagnosis === "server_unreachable";
   const evening = scheme === "dark";
   const lists = todayLists(state.data, gone);
@@ -45,7 +46,7 @@ export function MoreScreen({ navigation }: RootScreenProps<"More">) {
   // Handed to you, the browser waits on you (the sun); otherwise it is open while Chrome is connected.
   const browserWaits = handoffLine(state.data?.browser, device) !== null;
   const browserOpen = state.data?.browser?.connected === true;
-  const home = homeState(offline, state.data !== undefined, noInternet);
+  const home = homeState(offline, state.data !== undefined, noInternet, slowConnecting);
   const subline = spacesLine((spaces.data?.spaces ?? []).map((s) => s.name));
   const footBottom = Math.max(insets.bottom - 4, 16);
 
@@ -81,7 +82,7 @@ export function MoreScreen({ navigation }: RootScreenProps<"More">) {
                         ? warm.okDot
                         : home === "offline"
                           ? colors.statusError
-                          : home === "noInternet"
+                          : home === "noInternet" || home === "reconnecting"
                             ? colors.warning
                             : colors.textTertiary,
                   },

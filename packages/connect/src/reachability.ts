@@ -1,6 +1,8 @@
 export type InternetReachability = "unknown" | "online" | "offline";
 
-export type ConnectivityDiagnosis = "online" | "offline_no_internet" | "server_unreachable";
+export type ConnectivityDiagnosis = "online" | "offline_no_internet" | "slow_connecting" | "server_unreachable";
+
+export type ServerFailureKind = "home_offline" | "timeout" | "transport";
 
 export interface ConnectivityDiagnosisInput {
   serverUnreachable: boolean;
@@ -8,6 +10,9 @@ export interface ConnectivityDiagnosisInput {
   isLoopback?: boolean;
   osOnline: boolean;
   internetProbe: InternetReachability;
+  /** Positive server/relay/directory confirmation that Home itself is offline (never set on client timeout). */
+  homeOfflineConfirmed?: boolean;
+  failureKind?: ServerFailureKind | null;
 }
 
 export interface ReachabilityProbeTarget {
@@ -51,8 +56,74 @@ export interface InternetProbeControllerOptions {
   onResult?: (reachable: boolean, result: InternetProbeResult) => void;
 }
 
-const DEFAULT_PROBE_TIMEOUT_MS = 3_500;
+const DEFAULT_PROBE_TIMEOUT_MS = 8_000;
 const DEFAULT_MIN_INTERVAL_MS = 4_000;
+
+const HOME_OFFLINE_RE = /^(home|machine|server|uplink)_offline$/;
+const TIMEOUT_NAME_RE = /^(TimeoutAbort|Abort|Timeout)Error$/;
+const TIMEOUT_CODE_RE = /^(etimedout|timeout|abort_err|und_err_(connect|headers|body)_timeout)$/i;
+const TRANSPORT_CODE_RE = /^(transport_error|network_error|unavailable|busy|rate_limited)$/;
+const TIMEOUT_MESSAGE_RE = /\b(timed?\s*out|timeout|etimedout)\b|took longer/i;
+
+function classifySingleError(err: unknown): ServerFailureKind | null {
+  if (typeof err !== "object" || err === null) {
+    return typeof err === "string" && TIMEOUT_MESSAGE_RE.test(err) ? "timeout" : null;
+  }
+  const rec = err as {
+    name?: unknown;
+    message?: unknown;
+    code?: unknown;
+    status?: unknown;
+    timedOut?: unknown;
+    body?: unknown;
+  };
+  if (rec.code === 4503) return "home_offline";
+
+  const rawCode =
+    typeof rec.code === "string"
+      ? rec.code
+      : typeof rec.body === "object" && rec.body !== null && "code" in rec.body && typeof (rec.body as { code?: unknown }).code === "string"
+        ? (rec.body as { code: string }).code
+        : null;
+  const code = rawCode?.trim().toLowerCase() ?? "";
+  if (HOME_OFFLINE_RE.test(code)) return "home_offline";
+
+  const name = typeof rec.name === "string" ? rec.name : "";
+  if (
+    TIMEOUT_NAME_RE.test(name) ||
+    (name === "DOMException" && (rec.code === 23 || rec.code === 20)) ||
+    rec.code === 4410 ||
+    rec.code === 4411 ||
+    TIMEOUT_CODE_RE.test(code) ||
+    rec.status === 504 ||
+    rec.status === 408 ||
+    rec.timedOut === true ||
+    (typeof rec.message === "string" && TIMEOUT_MESSAGE_RE.test(rec.message))
+  ) {
+    return "timeout";
+  }
+  if (TRANSPORT_CODE_RE.test(code)) return "transport";
+  return rec.status === 502 || rec.status === 503 ? "home_offline" : null;
+}
+
+/** Classifies a failed request or relay close into confirmed home offline, client/gateway timeout, or transport failure. */
+export function classifyServerFailure(err: unknown): ServerFailureKind {
+  let cur: unknown = err;
+  for (let depth = 0; depth <= 2 && cur !== undefined && cur !== null; depth += 1) {
+    const kind = classifySingleError(cur);
+    if (kind !== null) return kind;
+    cur = typeof cur === "object" && "cause" in cur ? (cur as { cause?: unknown }).cause : undefined;
+  }
+  return "transport";
+}
+
+export function isTimeoutError(err: unknown): boolean {
+  return classifyServerFailure(err) === "timeout";
+}
+
+export function isConfirmedHomeOfflineError(err: unknown): boolean {
+  return classifyServerFailure(err) === "home_offline";
+}
 
 /** Returns true only for loopback hosts (`localhost`, `127.x.x.x`, `[::1]`). */
 export function isLoopbackUrl(url: string | null | undefined): boolean {
@@ -128,12 +199,16 @@ export function buildReachabilityProbeTargets(input: ProbeTargetsInput): Reachab
 }
 
 /**
- * Separates device internet loss from a Home server outage.
- * Fail-closed: `server_unreachable` requires positive internet reachability evidence.
+ * Separates device internet loss, slow/reconnecting links, and positively confirmed Home outages.
+ * Fail-closed: `server_unreachable` requires positive confirmation that Home itself is offline;
+ * client timeouts and unconfirmed stalls with internet reachability classify as `slow_connecting`.
  */
 export function diagnoseConnectivity(input: ConnectivityDiagnosisInput): ConnectivityDiagnosis {
+  const confirmedOffline = input.homeOfflineConfirmed === true || input.failureKind === "home_offline";
   if (input.isLoopback === true) {
-    return input.serverUnreachable ? "server_unreachable" : "online";
+    if (!input.serverUnreachable) return "online";
+    if (input.failureKind === "timeout" && !confirmedOffline) return "slow_connecting";
+    return "server_unreachable";
   }
   if (!input.osOnline) {
     return "offline_no_internet";
@@ -143,7 +218,13 @@ export function diagnoseConnectivity(input: ConnectivityDiagnosisInput): Connect
     return "offline_no_internet";
   }
   if (input.serverUnreachable) {
-    return input.internetProbe === "online" ? "server_unreachable" : "offline_no_internet";
+    if (confirmedOffline && input.internetProbe !== "offline") {
+      return "server_unreachable";
+    }
+    if (input.internetProbe === "online" || input.failureKind === "timeout") {
+      return "slow_connecting";
+    }
+    return "offline_no_internet";
   }
   return "online";
 }

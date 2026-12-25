@@ -42,6 +42,17 @@ export function HomeStandIn({ stage, homeName, top, bottom, onRetry, onLite, onL
             </View>
           }
         />
+      ) : stage === "slowConnecting" ? (
+        <EmptyState
+          icon="refresh-outline"
+          title="Slow connection"
+          message={`Still reaching ${homeName}… Your team appears as soon as the connection clears.`}
+          action={
+            <View style={[styles.actions, { gap: spacing.sm }]}>
+              <Button label="Try again" icon="refresh-outline" onPress={onRetry} block />
+            </View>
+          }
+        />
       ) : stage === "noServer" ? (
         <EmptyState
           icon="people-outline"

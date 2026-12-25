@@ -82,12 +82,21 @@ export class ApiTransport {
   }
 
   async request(path: string, init: RequestInit & { query?: QueryParams; timeoutMs?: number } = {}): Promise<Response> {
-    const { query, timeoutMs = 20_000, signal: externalSignal, headers: extraHeaders, ...rest } = init;
+    const { query, timeoutMs = 25_000, signal: externalSignal, headers: extraHeaders, ...rest } = init;
     const send = async (): Promise<{ res: Response; token: string | null }> => {
       const controller = new AbortController();
-      const abort = () => controller.abort();
-      externalSignal?.addEventListener("abort", abort, { once: true });
-      const timer = timeoutMs > 0 ? setTimeout(abort, timeoutMs) : undefined;
+      let timedOut = false;
+      const timeoutErr = new Error("Request timed out");
+      timeoutErr.name = "TimeoutAbortError";
+      const onExternalAbort = () => controller.abort(externalSignal?.reason);
+      externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+      const timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              timedOut = true;
+              controller.abort(timeoutErr);
+            }, timeoutMs)
+          : undefined;
       const token = this.getAccessToken();
       try {
         const res = await this.fetchFn(this.resolveUrl(path, query), {
@@ -96,9 +105,14 @@ export class ApiTransport {
           signal: controller.signal,
         });
         return { res, token };
+      } catch (err) {
+        if (timedOut && !externalSignal?.aborted) {
+          throw timeoutErr;
+        }
+        throw err;
       } finally {
         if (timer !== undefined) clearTimeout(timer);
-        externalSignal?.removeEventListener("abort", abort);
+        externalSignal?.removeEventListener("abort", onExternalAbort);
       }
     };
     const first = await send();

@@ -9,10 +9,18 @@ function hostOfUrl(url: string): string {
   }
 }
 
-export type ConnectionKind = "noInternet" | "mobileFirstLite" | "homeAsleepLite" | "fallback" | "targetOffline" | "syncing" | "synced";
+export type ConnectionKind =
+  "noInternet" | "slowConnecting" | "mobileFirstLite" | "homeAsleepLite" | "fallback" | "targetOffline" | "syncing" | "synced";
 
-/** Kinds that say something can't be reached: no internet, your home computer, or the device the room runs on. */
-const UNREACHABLE: ReadonlySet<ConnectionKind> = new Set(["noInternet", "mobileFirstLite", "homeAsleepLite", "fallback", "targetOffline"]);
+/** Kinds that say something can't be reached: no internet, slow connection, your home computer, or the device the room runs on. */
+const UNREACHABLE: ReadonlySet<ConnectionKind> = new Set([
+  "noInternet",
+  "slowConnecting",
+  "mobileFirstLite",
+  "homeAsleepLite",
+  "fallback",
+  "targetOffline",
+]);
 
 /**
  * Whether the chat shows the pill: only while a computer it needs can't be reached (or none is linked). While all is well
@@ -111,6 +119,24 @@ export function resolveConnectionStatus(input: ConnectionStatusInput): Connectio
         showLinkComputer: true,
         showDownloadLink: true,
         showOpenDevices: true,
+      },
+    };
+  }
+
+  if (input.diagnosis === "slow_connecting" && !input.onFallback) {
+    return {
+      kind: "slowConnecting",
+      tone: "warning",
+      icon: "refresh-outline",
+      pillText: `Slow connection · Reconnecting…${queuedSuffix(input.queuedCount)}`,
+      title: `Slow connection to ${home}`,
+      detail:
+        input.queuedCount > 0
+          ? `Your connection is slow, so ${home} is taking longer to answer. ${input.queuedCount} queued ${captureNoun(input.queuedCount)} and any new messages stay saved here and send as soon as the connection clears.`
+          : `Your connection is slow, so ${home} is taking longer to answer. Messages stay queued and deliver as soon as the connection clears.`,
+      queuedCount: input.queuedCount,
+      actions: {
+        showRetry: true,
       },
     };
   }

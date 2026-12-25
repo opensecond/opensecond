@@ -176,4 +176,34 @@ describe("WorkspaceHeader calm channel layout", () => {
     expect(screen.queryByText("Switch device")).not.toBeInTheDocument();
     expect(screen.queryByText("Offline")).not.toBeInTheDocument();
   });
+
+  it("shows Slow connection · Reconnecting… (not Offline) in sidebar footer when failover health is slow_connecting", () => {
+    const store = createWorkspaceStore({ demoMode: "preview" });
+    store.setState({
+      connectionMode: "reconnecting",
+      failover: {
+        role: "primary",
+        health: "slow_connecting",
+        activeUrl: "https://home.example.com",
+        primaryUrl: "https://home.example.com",
+        fallbackUrl: null,
+        consecutiveFailures: 2,
+        failureKind: "timeout",
+        lastError: "Slow connection · Reconnecting…",
+        checkedAt: Date.now(),
+      },
+    });
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={store}>
+            <SidebarFooter />
+          </WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByText("Slow connection · Reconnecting…")).toBeInTheDocument();
+    expect(screen.queryByText("Offline")).not.toBeInTheDocument();
+  });
 });

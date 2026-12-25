@@ -186,7 +186,9 @@ export function SidebarFooter({ children, bottom }: { children?: ReactNode; bott
       : connectionMode === "fallback"
         ? "Fallback"
         : connectionMode === "reconnecting"
-          ? "Reconnecting…"
+          ? failover?.health === "slow_connecting"
+            ? "Slow connection · Reconnecting…"
+            : "Reconnecting…"
           : connectionMode === "signed_out"
             ? "Signed out"
             : "Offline";

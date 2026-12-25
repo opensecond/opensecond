@@ -55,6 +55,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const hasServer = useSession((s) => s.serverUrl !== null);
   const diagnosis = useConnection(connectionDiagnosis);
   const noInternet = diagnosis === "offline_no_internet";
+  const slowConnecting = diagnosis === "slow_connecting";
   const offline = diagnosis === "server_unreachable";
   const homeName = usePrefs((s) => s.homeDeviceName) ?? "Home";
   const [query, setQuery] = useState("");
@@ -86,7 +87,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
     navigation.setOptions({ headerShown: false, title: spaceName });
   }, [navigation, spaceName]);
 
-  const stage = homeStage({ hasState: state.data !== undefined, starting, hasServer, offline, noInternet });
+  const stage = homeStage({ hasState: state.data !== undefined, starting, hasServer, offline, noInternet, slowConnecting });
   const refetchState = state.refetch;
 
   useEffect(() => {

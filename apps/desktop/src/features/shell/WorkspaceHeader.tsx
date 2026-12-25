@@ -137,6 +137,7 @@ export function WorkspaceHeader({
   const activeRoom = useWorkspace((s) => s.activeRoom);
   const roomSidebarOpen = useRoomSidebar((s) => s.open);
   const connectionMode = useWorkspace((s) => s.connectionMode);
+  const failover = useWorkspace((s) => s.failover);
   const roomNotificationsByRoom = useWorkspace((s) => s.roomNotificationsByRoom);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -203,7 +204,7 @@ export function WorkspaceHeader({
       : connectionMode === "offline"
         ? { label: "Offline", tone: "danger" as const }
         : connectionMode === "reconnecting"
-          ? { label: "Reconnecting…", tone: "warn" as const }
+          ? { label: failover?.health === "slow_connecting" ? "Slow connection · Reconnecting…" : "Reconnecting…", tone: "warn" as const }
           : connectionMode === "fallback"
             ? { label: "Fallback", tone: "warn" as const }
             : null;

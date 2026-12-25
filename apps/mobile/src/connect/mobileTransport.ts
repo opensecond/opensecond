@@ -1,10 +1,12 @@
 import {
+  DeviceWsCloseCode,
   isRelayRoute,
   decodeBase64Url,
   defaultRandomBytes,
   machineIdOf,
   parseRelayUrl,
   parseRouteList,
+  RelayCloseError,
   RouteManager,
   routeEntriesFromUrls,
   SealedSessionClient,
@@ -331,7 +333,7 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
       if (!userAborted) {
         mgr.reportRelayFailure(route.route.url);
         if (timedOut) {
-          void route.session.probeLiveness().catch(() => {});
+          void route.session.probeLiveness(cellularNow() ? 8_000 : undefined).catch(() => {});
         } else if (await maybeRefreshRelayUrl(mgr)) {
           const retried = await mgr.resolveRoute();
           if (retried?.type === "relay") {
@@ -363,6 +365,13 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
       route = await mgr.resolveRoute();
     }
     if (route === null) {
+      const lastErr = mgr.getLastResolveError();
+      if (lastErr instanceof RelayCloseError && lastErr.code === DeviceWsCloseCode.Offline) {
+        throw lastErr;
+      }
+      if (lastErr && isRelayHostUrl(url, options.relayStore.getState().routes)) {
+        throw lastErr;
+      }
       return options.nativeFetch(url, init);
     }
 
@@ -543,7 +552,7 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
 
   async function onForeground(): Promise<boolean> {
     foreground(true);
-    return probeLiveness();
+    return probeLiveness(cellularNow() ? 8_000 : undefined);
   }
 
   function setNetworkKind(kind: NetworkLinkKind): void {

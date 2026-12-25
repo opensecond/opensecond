@@ -94,6 +94,7 @@ export function NeedsYouScreen() {
   const gone = useActions(selectActionGone);
   const diagnosis = useConnection(connectionDiagnosis);
   const noInternet = diagnosis === "offline_no_internet";
+  const slowConnecting = diagnosis === "slow_connecting";
   const serverAsleep = diagnosis === "server_unreachable";
   const offline = useConnection(offlineReason);
   const grouping = usePrefs(selectNeedsGrouping);
@@ -190,6 +191,23 @@ export function NeedsYouScreen() {
   );
 
   if (!state.data) {
+    if (slowConnecting) {
+      return (
+        <WaitingShell top={top} onBack={navigation.goBack}>
+          <ConnectionPill onRetry={hasServer ? () => inBackground(state.refetch(), "NeedsYouScreen: refetch") : undefined} />
+          <View style={[styles.fill, { paddingBottom: dotsBand }]}>
+            <EmptyState
+              icon="refresh-outline"
+              title="Slow connection"
+              message={`Still reaching ${homeName}… Approvals and decisions appear automatically as soon as the connection clears.`}
+              action={
+                <Button label="Try again" icon="refresh-outline" onPress={() => inBackground(state.refetch(), "NeedsYouScreen: refetch")} />
+              }
+            />
+          </View>
+        </WaitingShell>
+      );
+    }
     if (noInternet || !hasServer || serverAsleep) {
       return (
         <WaitingShell top={top} onBack={navigation.goBack}>

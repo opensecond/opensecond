@@ -104,6 +104,7 @@ export interface SyncEngineDeps {
   legacySnapshot?: LegacySnapshotAdapter;
   canNetwork?: () => boolean;
   isDeviceOffline?: () => boolean;
+  isSlowConnection?: () => boolean;
   onNetworkFailure?: (error: unknown) => void;
   isForeground?: () => boolean;
   isRoomLiveFollowing?: (roomId: number) => boolean;
@@ -243,6 +244,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     legacySnapshot,
     canNetwork = () => true,
     isDeviceOffline = () => false,
+    isSlowConnection = () => false,
     onNetworkFailure,
     isForeground = () => true,
     isRoomLiveFollowing = () => false,
@@ -334,18 +336,24 @@ export function createSyncEngine(deps: SyncEngineDeps) {
       }
 
       const deviceOffline = isDeviceOffline();
+      const slowConnection = !deviceOffline && isSlowConnection();
       let failed = false;
       let note: string | null = null;
       if (outboxItem?.status === "failed") {
         failed = true;
         note = deviceOffline
           ? "Waiting for internet…"
-          : outboxItem.lastError
-            ? `Not sent: ${outboxItem.lastError}`
-            : "Not sent · tap to send again";
+          : slowConnection
+            ? "Slow connection · Retrying…"
+            : outboxItem.lastError
+              ? `Not sent: ${outboxItem.lastError}`
+              : "Not sent · tap to send again";
       } else if (deviceOffline && outboxItem?.status === "pending") {
         failed = false;
         note = "Waiting for internet…";
+      } else if (slowConnection && outboxItem?.status === "pending") {
+        failed = false;
+        note = "Slow connection · Retrying…";
       } else if (outboxItem?.status === "pending" && outboxItem.attempts > 0) {
         failed = false;
         note = outboxItem.lastError ? `Retrying… (${outboxItem.lastError})` : "Retrying…";

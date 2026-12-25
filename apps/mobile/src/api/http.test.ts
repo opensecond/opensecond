@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, CONTRACT_TASK_KEY_PREFIX, isServerPath, taskKey, type AuthEvent } from "@/api";
+import { ApiError, CONTRACT_TASK_KEY_PREFIX, isServerPath, OpenSecondHttp, taskKey, type AuthEvent } from "@/api";
 import { fakeApi, json, memoryStorage, tokens } from "@/test/fakes";
 
 describe("OpenSecondHttp", () => {
@@ -142,6 +142,40 @@ describe("the session stays on OpenSecond's server", () => {
     expect(api.files.source("/uploads/a.png")).toEqual({
       uri: "http://opensecond.test:18990/uploads/a.png",
       headers: { Authorization: "Bearer access-1" },
+    });
+  });
+
+  it("classifies client timeouts and relay 4503 offline errors distinctly in ApiError", async () => {
+    const auth = { accessToken: () => Promise.resolve(null), currentAccess: () => null, noteResponse: () => {} };
+    const slowHttp = new OpenSecondHttp({
+      baseUrl: () => "http://opensecond.test:18990",
+      auth,
+      fetch: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        }),
+    });
+    await expect(slowHttp.send("/api/state", { timeoutMs: 15 })).rejects.toMatchObject({
+      status: 0,
+      failureKind: "timeout",
+      timedOut: true,
+      homeOfflineConfirmed: false,
+    });
+
+    const offlineHttp = new OpenSecondHttp({
+      baseUrl: () => "http://opensecond.test:18990",
+      auth,
+      fetch: () => Promise.reject(Object.assign(new Error("Relay closed (4503): reason=offline"), { code: 4503 })),
+    });
+    await expect(offlineHttp.send("/api/state")).rejects.toMatchObject({
+      status: 503,
+      failureKind: "home_offline",
+      homeOfflineConfirmed: true,
+      timedOut: false,
     });
   });
 });
