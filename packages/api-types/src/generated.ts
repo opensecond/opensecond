@@ -2277,7 +2277,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Updates the focused room subscribed for ephemeral typing/step frames on an active multiplexed
+         * Updates the focused room subscribed for ephemeral live events on an active multiplexed
          *     Home SSE `v=5` stream opened with `?scope=home&streamId=...`.
          */
         put: operations["focus"];
@@ -15739,6 +15739,12 @@ export interface components {
         };
         /** @description Response body for `PUT /api/live/focus`. */
         LiveFocusReply: {
+            /**
+             * @description Whether the multiplexed Home SSE stream forwards the full set of focused-room ephemeral
+             *     events (`snapshot`, `delta`, `think`, `step`, `plan`, `subagent`, `typing`, `queue`,
+             *     `turn_end`) and workspace-level live broadcasts.
+             */
+            fullEphemeral?: boolean;
             /** @description Always `true`. */
             ok: boolean;
             room?: components["schemas"]["RoomId"] | null;
