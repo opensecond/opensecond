@@ -1,4 +1,5 @@
 import type {
+  AgentRow,
   AnchorThread,
   AttentionSurface,
   ChatFile,
@@ -18,6 +19,7 @@ import type {
   ThreadDetail,
   ThreadSummary,
 } from "@/api/types.ts";
+import { resolveIssueAgentId, ringIssueStateOf } from "@/features/issues/ringsModel.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
 import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
 import { hasActiveRunner, threadState } from "@/features/tasks/threadState.ts";
@@ -813,4 +815,69 @@ export function threadDetailToTaskPage(d: ThreadDetail): TaskPage | null {
         }
       : null,
   };
+}
+
+/** Collects every non-finding issue across the active Space for the Threads "All issues" tracker view. */
+export function collectSpaceIssues(input: {
+  spaceId: number | null;
+  hasSharedSpaces: boolean;
+  issues: readonly (Issue & Partial<TaskPage>)[];
+  rooms: readonly RoomRow[];
+  agents: readonly AgentRow[] | null | undefined;
+  taskLiveById?: Record<number, TaskLiveEvent>;
+  nowMs?: number;
+}): ChannelThreadItem[] {
+  const nowMs = input.nowMs ?? Date.now();
+  const agents = input.agents ?? [];
+  const items: ChannelThreadItem[] = [];
+
+  for (const raw of input.issues) {
+    if (raw.kind === "finding") continue;
+    if (input.hasSharedSpaces && input.spaceId !== null && raw.spaceId != null && raw.spaceId !== input.spaceId) continue;
+    const evt = input.taskLiveById?.[raw.id];
+    const issue: Issue & Partial<TaskPage> = evt ? { ...raw, ...applyTaskLiveOverlay(raw, evt) } : raw;
+    const ringState = ringIssueStateOf(issue);
+    const group: ThreadGroupKey =
+      ringState === "needs" ? "waiting" : ringState === "moving" ? "working" : ringState === "waiting" ? "idle" : "resolved";
+    const resolvedAgentId = resolveIssueAgentId(issue, agents, input.rooms) ?? "main";
+    const detail =
+      group === "waiting"
+        ? issue.decision?.question?.trim() || issue.action?.trim() || issue.body?.trim() || "Waiting for your decision"
+        : group === "working"
+          ? issue.live?.doing?.trim() || issue.plan?.current?.title?.trim() || issue.body?.trim() || "Working…"
+          : group === "resolved"
+            ? issue.last?.trim() || "Resolved"
+            : issue.body?.trim() || issue.last?.trim() || "Up next";
+    const subtitle = `${issue.key} · ${detail}`;
+    items.push({
+      id: `task:${issue.id}`,
+      kind: "task",
+      group,
+      title: issue.title,
+      subtitle,
+      taskId: issue.id,
+      roomId: issue.threadRoom ?? null,
+      sessionId: issue.live?.run?.session ?? null,
+      parentRoomId: issue.channelId ?? 1,
+      prNumber: null,
+      planDone: issue.plan?.done ?? null,
+      planTotal: issue.plan?.total ?? null,
+      progressFraction: issue.plan && issue.plan.total > 0 ? Math.min(1, issue.plan.done / issue.plan.total) : null,
+      unread: group === "waiting",
+      updatedAt: issue.updated,
+      timeLabel: formatRelativeShort(issue.updated, nowMs),
+      repliesCount: (issue.history ?? []).length,
+      teammate: resolvedAgentId,
+      assigneeAgentId: resolvedAgentId,
+      decision: issue.decision
+        ? {
+            question: issue.decision.question ?? "Decision needed",
+            context: issue.decision.context ?? null,
+            options: (issue.decision.options ?? []).length > 0 ? (issue.decision.options ?? []) : ["Approve", "Request changes"],
+          }
+        : null,
+    });
+  }
+
+  return items;
 }

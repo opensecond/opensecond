@@ -42,6 +42,7 @@ mod health;
 mod history;
 mod inbound;
 mod intake_privacy;
+mod issues;
 mod jobs;
 mod link;
 pub(crate) mod live;
@@ -131,6 +132,19 @@ const BEARER: &str = "bearer";
         opensecond_api::sync::SpaceUpdatedEvent,
         opensecond_api::rooms::RoomPatchBody,
         opensecond_api::rooms::GroupBriefConflictBody,
+        opensecond_api::issues::EnsureIssuesChannelRequest,
+        opensecond_api::issues::EnsureIssuesChannelResponse,
+        opensecond_api::issues::CheckDuplicateRequest,
+        opensecond_api::issues::CheckDuplicateResponse,
+        opensecond_api::issues::DuplicateIssueMatch,
+        opensecond_api::issues::TrackIssueRequest,
+        opensecond_api::issues::TrackIssueReply,
+        opensecond_api::issues::DuplicateResolutionAction,
+        opensecond_api::issues::ResolveDuplicateRequest,
+        opensecond_api::issues::IssueCardBlock,
+        opensecond_api::issues::IssueListItem,
+        opensecond_api::issues::IssueListBlock,
+        opensecond_api::issues::IssueDuplicateBlock,
     )),
     tags(
         (name = "auth", description = "Pairing a device and renewing its session"),
@@ -367,6 +381,10 @@ fn task_and_goal_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppSta
         .routes(routes!(delegation::list))
         .routes(routes!(delegation::cancel))
         .routes(routes!(tasks::list, tasks::create))
+        .routes(routes!(issues::ensure_channel))
+        .routes(routes!(issues::check_duplicate))
+        .routes(routes!(issues::track))
+        .routes(routes!(issues::resolve_duplicate))
         .routes(routes!(tasks::detail, tasks::rename))
         .routes(routes!(tasks::message))
         .routes(routes!(tasks::artifact))

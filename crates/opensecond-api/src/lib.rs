@@ -80,6 +80,7 @@ pub mod ids;
 pub mod inbound;
 pub mod intake_privacy;
 pub mod interrupt;
+pub mod issues;
 pub mod jobs;
 pub mod lab;
 pub mod live;

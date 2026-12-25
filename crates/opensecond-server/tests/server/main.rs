@@ -80,6 +80,7 @@ mod family;
 mod health_routes;
 mod history_route;
 mod intake_privacy_route;
+mod issues_route;
 mod lab_route;
 mod live_activity;
 mod live_route;

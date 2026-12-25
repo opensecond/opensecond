@@ -6,31 +6,38 @@ import { chatTitle, customEmberName, emberName } from "@/features/ember/name";
 import { openRoomThread } from "@/navigation/openTask";
 import type { RootScreenProps } from "@/navigation/types";
 import { prefsStore, roomSyncStore } from "@/services";
-import { useChat, useLive, useLiveTurns } from "@/state/hooks";
+import { selectActionGone } from "@/state/actions";
+import { useActions, useChat, useLive, useLiveTurns } from "@/state/hooks";
 import { liveLine } from "@/state/live";
 import { useOpenSecondState } from "@/state/queries";
 import { assistantName, rosterName, rosterOf } from "./channels";
+import { isIssuesChannel } from "./issuesChannel";
 import { liveAgentLabel } from "./liveAgents";
-import { listedThreads, type ListedThread } from "./roomThreads";
+import { ISSUES_THREAD_GROUPS, listedSpaceIssues, listedThreads, type ListedThread } from "./roomThreads";
 import { chatFiles, discussion, pinnedChips } from "./threadsContext";
 import { ThreadsPage } from "./ThreadsView";
 
 /** A room's Threads & Context pushed on the root stack so native iOS left-edge swipe-back returns to the chat. */
 export function ThreadsScreen({ route, navigation }: RootScreenProps<"Threads">) {
-  const { room, initialTab } = route.params;
+  const { room, initialTab, mode } = route.params;
   const state = useOpenSecondState(room);
   const data = state.data;
+  const gone = useActions(selectActionGone);
   const here = data !== undefined && (data.room === null || data.room === undefined || data.room === room);
   const chat = useChat((s) => s.chats[room]);
   const thread = here ? (data?.thread ?? null) : null;
   const current = data?.rooms?.find((r) => r.id === room);
+  const issuesMode = mode === "issues" || (!thread && isIssuesChannel(current));
   const agent = useMemo(() => agentsByRoom(data?.agents).get(room), [data?.agents, room]);
   const assistant = assistantName(data);
   const noticer = agent ? visible(agent.name) : emberName(data);
   const name = thread
     ? (data?.issues?.find((t) => t.id === thread.task)?.title ?? current?.name ?? "Thread")
     : chatTitle({ main: room === mainRoom, name: current?.name }, agent ? visible(agent.name) : undefined, customEmberName(data));
-  const threads = useMemo(() => (thread || !here ? [] : listedThreads(data, room)), [thread, here, data, room]);
+  const threads = useMemo(
+    () => (thread || !here ? [] : issuesMode ? listedSpaceIssues(data, current?.space ?? null, gone) : listedThreads(data, room)),
+    [thread, here, issuesMode, data, current?.space, gone, room],
+  );
   const live = useLive((s) => liveLine(s, room, here ? data?.live : null));
   const liveTurnsHere = useLiveTurns(room, here ? data?.live : null);
   const roomContext = here ? (data?.roomContext ?? live?.context ?? null) : null;
@@ -58,9 +65,13 @@ export function ThreadsScreen({ route, navigation }: RootScreenProps<"Threads">)
         navigation.goBack();
         return;
       }
+      if (issuesMode && t.threadRoom == null) {
+        navigation.navigate("Chat", { room, draft: `How is ${t.key}?` });
+        return;
+      }
       openRoomThread(navigation, prefsStore.getState().setRoom, t, data, { replace: true });
     },
-    [data, navigation, room],
+    [data, issuesMode, navigation, room],
   );
 
   const onJumpPinned = useCallback(
@@ -75,7 +86,11 @@ export function ThreadsScreen({ route, navigation }: RootScreenProps<"Threads">)
     <ThreadsPage
       onClose={() => navigation.goBack()}
       threads={thread ? null : threads}
-      initialTab={initialTab}
+      initialTab={issuesMode ? "threads" : initialTab}
+      titleOverride={issuesMode ? "All issues" : undefined}
+      groups={issuesMode ? ISSUES_THREAD_GROUPS : undefined}
+      emptyMessage={issuesMode ? "No open issues yet." : undefined}
+      searchPlaceholder={issuesMode ? "Search issues" : undefined}
       usage={roomContext}
       agents={roster.map((a) => rosterName(a, data?.agents, assistant))}
       onOpenThread={onOpenThread}

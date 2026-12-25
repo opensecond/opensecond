@@ -2,6 +2,7 @@ import type { AgentRow, OpenSecondState, RoomNotificationIcon, RoomRow } from "@
 import { visible } from "@/features/approvals/model";
 import { assistantName } from "@/features/chat/channels";
 import { isArchived, isTaskThread, mainRoomOf, roomNeeds, roomNeedsTo, roomPreview, splitAgentRooms } from "@/features/chat/rooms";
+import { ISSUES_CHANNEL_DEFAULT_ICON, isIssuesChannel, issuesChannelSummary } from "@/features/chat/issuesChannel";
 import { needsRows, needsSummary } from "@/features/needsYou/model";
 import type { CastRole } from "@/theme/warm";
 import { castRoleFor, type CastState } from "@/ui/cast";
@@ -32,6 +33,10 @@ export interface HomeRow {
   lastAt: string | null;
   /** Its Space (null: an older server that has none). */
   space: number | null;
+  /** Accountable agent id for teammate rows (`"main"` for lead, slug for configured teammates). */
+  agentId?: string | null;
+  /** True for the Space's canonical `# issues` tracker channel. */
+  isIssues?: boolean;
 }
 
 /** What Home has to show: your team, or why not (still reaching it, no internet, no computer linked, or yours out of reach). */
@@ -211,10 +216,12 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
   const row = (room: RoomRow, role: CastRole | null, agent?: AgentRow): HomeRow => {
     const brake = agent?.budget?.brake === "hard_brake";
     const escalated = Boolean(agent?.escalationNote) || Boolean(brake);
-    const waiting = Math.max(needs.get(room.id) ?? 0, escalated ? 1 : 0);
+    const isIssues = role === null && isIssuesChannel(room);
+    const issueSum = isIssues ? issuesChannelSummary(state.issues, gone, space) : null;
+    const waiting = isIssues ? issueSum!.needsCount : Math.max(needs.get(room.id) ?? 0, escalated ? 1 : 0);
     const kind = role ? "teammate" : "channel";
     const descendants = agent?.workSummary?.descendants ?? 0;
-    const basePreview = roomPreview(room);
+    const basePreview = isIssues ? issueSum!.preview : roomPreview(room);
     const preview =
       waiting === 0 && descendants > 0 && !room.busy
         ? `${descendants} ${descendants === 1 ? "report" : "reports"}${basePreview ? ` · ${basePreview}` : ""}`
@@ -225,12 +232,15 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
       name: room.name,
       kind,
       role,
-      icon: role ? null : (room.notifications?.icon ?? null),
+      icon: role ? null : (room.notifications?.icon ?? (isIssues ? ISSUES_CHANNEL_DEFAULT_ICON : null)),
       state: stateOf(room, waiting, agent),
       preview,
       waiting,
-      waitingPreview:
-        waiting > 0
+      waitingPreview: isIssues
+        ? waiting > 0
+          ? issueSum!.preview
+          : null
+        : waiting > 0
           ? shortWaiting(
               agent?.escalationNote ??
                 (brake ? "Budget brake reached" : room.ask) ??
@@ -240,6 +250,8 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
       unread: room.unread,
       lastAt: room.lastAt ?? null,
       space: room.space ?? null,
+      agentId: role === "lead" ? "main" : (agent?.id ?? null),
+      isIssues,
     };
   };
 

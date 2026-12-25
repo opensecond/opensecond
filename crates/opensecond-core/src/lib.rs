@@ -36,6 +36,7 @@ pub mod guard;
 pub mod health_data;
 pub mod http_encoding;
 mod ids;
+pub mod issues;
 pub mod lag;
 pub mod live_activity;
 pub mod live_delivery;

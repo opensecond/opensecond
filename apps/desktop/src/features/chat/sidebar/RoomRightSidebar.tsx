@@ -14,6 +14,8 @@ import type { Issue, RunnerSession, ThreadSummary } from "@/api/types.ts";
 import { Icon, IconButton, cn } from "@/design-system/index.ts";
 import { clampFixedPaneWidth } from "@/design-system/primitives/splitPaneMath.ts";
 import { isDirectDmRoom, roomAgent } from "@/features/shell/sidebarRooms.ts";
+import { useWorkspaceSpaces } from "@/features/shell/spaces.ts";
+import { isIssuesChannel } from "@/features/issues/issuesChannel.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { ContextTabView } from "./ContextTabView.tsx";
 import { demoThreadsForRoom } from "./demoData.ts";
@@ -38,7 +40,7 @@ import { ThreadPane } from "./ThreadPane.tsx";
 import { TeamRoutinesPanel } from "./TeamRoutinesPanel.tsx";
 import { ThreadsListView } from "./ThreadsListView.tsx";
 import { tryThreadRoute } from "./sendToThread.ts";
-import { collectChannelThreads, filterAndGroupThreads, synthesizeActiveThread } from "./threadModel.ts";
+import { collectChannelThreads, collectSpaceIssues, filterAndGroupThreads, synthesizeActiveThread } from "./threadModel.ts";
 
 const LazyGroupInfoInspector = lazy(() => import("./GroupInfoInspector.tsx").then((m) => ({ default: m.GroupInfoInspector })));
 const LazyAgentInfoInspector = lazy(() => import("./AgentInfoInspector.tsx").then((m) => ({ default: m.AgentInfoInspector })));
@@ -128,11 +130,28 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
   const [extraSessions, setExtraSessions] = useState<RunnerSession[]>([]);
   const [canonicalThreads, setCanonicalThreads] = useState<ThreadSummary[] | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [scopeOverride, setScopeOverride] = useState<"room" | "issues" | null>(null);
+  const taskLiveById = useWorkspace((s) => s.taskLiveById);
+  const { sharedSpaces, activeSpaceId } = useWorkspaceSpaces();
 
   const isPreview = connectionMode === "preview";
   const isDemo = isPreview && isRightSidebarDemo(demoVariant);
   const { state, threads: collectedThreads } = useRoomCollectedThreads(roomId, extraTasks, extraSessions, canonicalThreads, edits);
   const currentRoom = state?.rooms?.find((r) => r.id === roomId);
+  const isIssuesRoom = isIssuesChannel(currentRoom);
+  const effectiveScope: "room" | "issues" = isIssuesRoom ? "issues" : (scopeOverride ?? "room");
+  const spaceIssues = useMemo(
+    () =>
+      collectSpaceIssues({
+        spaceId: activeSpaceId,
+        hasSharedSpaces: sharedSpaces.length > 0,
+        issues: state?.issues ?? EMPTY_ISSUES,
+        rooms: state?.rooms ?? [],
+        agents: state?.agents,
+        taskLiveById,
+      }),
+    [activeSpaceId, sharedSpaces.length, state?.agents, state?.issues, state?.rooms, taskLiveById],
+  );
   const isDirectDm = isDirectDmRoom(currentRoom, state?.agents);
   const dmAgent = roomAgent(roomId, state?.rooms ?? [], state?.agents);
   const roomName = currentRoom?.name ?? (roomId === 1 ? "OpenSecond" : `Channel ${roomId}`);
@@ -193,8 +212,8 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
   }, [isPreview, refreshTick, roomId, store]);
 
   const threads = useMemo(
-    () => (isDemo ? demoThreadsForRoom(roomId, demoVariant, edits) : collectedThreads),
-    [collectedThreads, demoVariant, edits, isDemo, roomId],
+    () => (isDemo ? demoThreadsForRoom(roomId, demoVariant, edits) : effectiveScope === "issues" ? spaceIssues : collectedThreads),
+    [collectedThreads, demoVariant, edits, effectiveScope, isDemo, roomId, spaceIssues],
   );
 
   const activeThread = useMemo(() => {
@@ -305,6 +324,10 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
       onCreated={() => setRefreshTick((t) => t + 1)}
       activeThreadId={activeThread?.id ?? null}
       onStartCreate={w1 ? () => setCreatingThread(true) : undefined}
+      issuesMode={effectiveScope === "issues"}
+      scopeMode={effectiveScope}
+      onScopeChange={(next) => setScopeOverride(next)}
+      hideScopeToggle={isIssuesRoom}
     />
   );
 

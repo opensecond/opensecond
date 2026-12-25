@@ -11,7 +11,9 @@ use opensecond_api::chat::{ChatMessage, DecisionCardBlock, DecisionCardState, Me
 use opensecond_core::guard::key_mask::mask as mask_secrets;
 use opensecond_core::task::{AskId, Status, TaskId};
 use opensecond_core::{MessageId, RoomId};
-use opensecond_db::{DbError, MessageBlockStore, NewMessageBlock, TaskStore};
+use opensecond_db::{
+    AgentStore, DbError, MessageBlockStore, NewMessageBlock, RoomStore, TaskStore,
+};
 
 use crate::convert::{
     message_from_api, message_to_api, room_to_api, task_to_api, timestamp_to_api,
@@ -307,6 +309,122 @@ pub async fn hydrate_decisions(
                     card.answered_choice = None;
                     card.answered_at = Some(timestamp_to_api(row.updated));
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Hydrates inline [`MessageBlock::IssueCard`] and [`MessageBlock::IssueList`] payloads from live
+/// `TaskStore`, `RoomStore`, and `AgentStore` rows so `# issues` messages always reflect current
+/// status, title, assignee, thread room, and open decision prompts.
+///
+/// Makes zero database queries when no issue blocks appear in `lines`.
+///
+/// # Errors
+///
+/// [`DbError`] when reading task, room, or agent rows fails.
+pub async fn hydrate_issue_blocks(
+    tasks: &TaskStore,
+    rooms: &RoomStore,
+    agents: &AgentStore,
+    lines: &mut [ChatMessage],
+) -> Result<(), DbError> {
+    let mut task_ids = BTreeSet::new();
+    for line in lines.iter() {
+        for block in &line.blocks {
+            match block {
+                MessageBlock::IssueCard(card) => {
+                    task_ids.insert(TaskId::new(card.task_id.get()));
+                }
+                MessageBlock::IssueList(list) => {
+                    for item in &list.items {
+                        task_ids.insert(TaskId::new(item.task_id.get()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if task_ids.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<TaskId> = task_ids.into_iter().collect();
+    let (task_rows, thread_rooms, agent_rows) =
+        tokio::try_join!(tasks.many(&ids), rooms.of_tasks(&ids), agents.list(),)?;
+    let by_id: std::collections::BTreeMap<TaskId, opensecond_core::task::Task> =
+        task_rows.into_iter().map(|t| (t.id, t)).collect();
+    let agent_names: std::collections::BTreeMap<String, String> = agent_rows
+        .into_iter()
+        .map(|a| (a.id.as_str().to_owned(), a.name))
+        .collect();
+
+    for line in lines.iter_mut() {
+        for block in &mut line.blocks {
+            match block {
+                MessageBlock::IssueCard(card) => {
+                    let tid = TaskId::new(card.task_id.get());
+                    let Some(task) = by_id.get(&tid) else {
+                        continue;
+                    };
+                    card.key = task.key();
+                    card.title = mask_secrets(&task.title, &[], None);
+                    card.status = api::tasks::TaskStatus::from(task.status.as_str());
+                    card.assignee_agent_id = task
+                        .assignee_agent_id
+                        .as_ref()
+                        .map(|id| id.as_str().to_owned())
+                        .or_else(|| {
+                            (task.owner == opensecond_core::task::Owner::Assistant)
+                                .then(|| opensecond_core::agents::AgentId::MAIN.as_str().to_owned())
+                        });
+                    card.agent_name = card
+                        .assignee_agent_id
+                        .as_deref()
+                        .and_then(|id| agent_names.get(id).cloned());
+                    card.thread_room = thread_rooms
+                        .get(&tid)
+                        .map(|r| room_to_api(r.id))
+                        .or(card.thread_room);
+                    card.channel_id = task.room.map(room_to_api).or(card.channel_id);
+                    card.decision = if task.status == Status::Waiting {
+                        task.decision
+                            .as_deref()
+                            .and_then(|raw| serde_json::from_str::<api::tasks::Decision>(raw).ok())
+                    } else {
+                        None
+                    };
+                }
+                MessageBlock::IssueList(list) => {
+                    for item in &mut list.items {
+                        let tid = TaskId::new(item.task_id.get());
+                        let Some(task) = by_id.get(&tid) else {
+                            continue;
+                        };
+                        item.key = task.key();
+                        item.title = mask_secrets(&task.title, &[], None);
+                        item.status = api::tasks::TaskStatus::from(task.status.as_str());
+                        item.assignee_agent_id = task
+                            .assignee_agent_id
+                            .as_ref()
+                            .map(|id| id.as_str().to_owned())
+                            .or_else(|| {
+                                (task.owner == opensecond_core::task::Owner::Assistant).then(|| {
+                                    opensecond_core::agents::AgentId::MAIN.as_str().to_owned()
+                                })
+                            });
+                        item.agent_name = item
+                            .assignee_agent_id
+                            .as_deref()
+                            .and_then(|id| agent_names.get(id).cloned());
+                        item.thread_room = thread_rooms
+                            .get(&tid)
+                            .map(|r| room_to_api(r.id))
+                            .or(item.thread_room);
+                        item.channel_id = task.room.map(room_to_api).or(item.channel_id);
+                    }
+                }
+                _ => {}
             }
         }
     }

@@ -537,6 +537,55 @@ impl TalkService {
     /// # Errors
     ///
     /// [`TalkError::Database`].
+    pub(crate) async fn emit_assistant_message_with_blocks(
+        &self,
+        room: RoomId,
+        author_agent_id: &opensecond_core::agents::AgentId,
+        text: String,
+        blocks: Vec<MessageBlock>,
+    ) -> Result<Message, TalkError> {
+        let now = self.inner.clock.now();
+        let stored = self
+            .inner
+            .messages
+            .append_attributed(
+                NewMessage {
+                    room,
+                    author: Author::Assistant,
+                    text,
+                    reply_to: None,
+                },
+                Some(author_agent_id),
+                0,
+                None,
+                now,
+            )
+            .await?;
+        if let Err(error) =
+            crate::services::message_blocks::keep(&self.inner.blocks, stored.id, &blocks, now).await
+        {
+            tracing::warn!(%error, id = %stored.id, "issue message blocks could not be stored");
+        }
+        self.push_committed_reply_message(
+            room,
+            None,
+            &stored,
+            &[],
+            Vec::new(),
+            None,
+            Vec::new(),
+            blocks,
+            false,
+        )
+        .await;
+        Ok(stored)
+    }
+
+    /// Appends a user chat message directly to `room` without starting an assistant turn.
+    ///
+    /// # Errors
+    ///
+    /// [`TalkError::Database`].
     pub async fn post_user_message(
         &self,
         room: RoomId,

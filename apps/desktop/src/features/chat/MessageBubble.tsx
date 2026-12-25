@@ -41,6 +41,8 @@ import { canQuoteMessage, readDomMessageSelection } from "./quoteSelection.ts";
 import { messageQuotesOf } from "./quoteTargets.ts";
 import { buildOpsMenuDescriptor, getOpsReportReceiptBlock, hasIncidentReportBlock } from "./opsBlocks.ts";
 import type { DesktopOpsOutboxEntry } from "./opsOutbox.ts";
+import { IssueEmblem } from "@/features/issues/IssueIcons.tsx";
+import { linkedIssueIdOf } from "@/features/issues/issuesChannel.ts";
 
 const LazyMessageBlocks = lazy(() => import("./MessageBlocks.tsx").then((m) => ({ default: m.MessageBlocks })));
 const LazyOpsReportReceiptPill = lazy(() => import("./OpsReportReceiptPill.tsx").then((m) => ({ default: m.OpsReportReceiptPill })));
@@ -95,6 +97,8 @@ export interface MessageBubbleProps {
   onRetryOpsReport?: (messageId: number) => void;
   /** Opens the Report to Ops dialog from a resolved incident card. */
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
+  /** Tracks this message as an issue in `# issues` (or opens its linked issue). */
+  onTrackAsIssue?: (message: ChatMsg) => void;
 }
 
 /** A chat turn: the assistant's 14/22 prose under a quiet mark · name · time header (with its "Worked for" recap inline), an r18 bubble for the user. */
@@ -128,6 +132,7 @@ export function MessageBubble({
   onReportToOps,
   onRetryOpsReport,
   onReportAgainFromCard,
+  onTrackAsIssue,
 }: MessageBubbleProps) {
   const store = useWorkspaceStoreApi();
   const issues = useWorkspace((s) => s.state?.issues);
@@ -360,6 +365,30 @@ export function MessageBubble({
         onSelect: () => onOpenTrace(message.id),
       });
     }
+    const extraEntries = buildExtraMessageMenuEntries({
+      message,
+      onCopyLink: (url) => {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(url).catch(() => undefined);
+        }
+        pushToast({ title: "Link copied", tone: "info" });
+      },
+      onExplainSimply,
+      onBranchAsTask,
+    });
+    entries.push(...extraEntries);
+    const hasTrailingSep = extraEntries.some((entry) => entry.kind === "separator");
+    if ((canTrackIssue || canReportMessage) && !hasTrailingSep) {
+      entries.push({ kind: "separator", id: "issue-ops-sep" });
+    }
+    if (canTrackIssue) {
+      entries.push({
+        id: "track-issue",
+        label: linkedIssueId != null ? `Open T-${linkedIssueId}` : "Track as issue",
+        icon: <IssueEmblem size={14} />,
+        onSelect: () => onTrackAsIssue?.(message),
+      });
+    }
     if (canReportMessage) {
       const desc = buildOpsMenuDescriptor(opsReceipt, localOpsReport);
       entries.push({
@@ -385,19 +414,6 @@ export function MessageBubble({
         },
       });
     }
-    entries.push(
-      ...buildExtraMessageMenuEntries({
-        message,
-        onCopyLink: (url) => {
-          if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-            navigator.clipboard.writeText(url).catch(() => undefined);
-          }
-          pushToast({ title: "Link copied", tone: "info" });
-        },
-        onExplainSimply,
-        onBranchAsTask,
-      }),
-    );
     return entries;
   };
 
@@ -496,6 +512,8 @@ export function MessageBubble({
 
   const isIncidentCard = hasIncidentReportBlock(message.blocks);
   const opsReceipt = getOpsReportReceiptBlock(message.blocks);
+  const linkedIssueId = linkedIssueIdOf(message);
+  const canTrackIssue = Boolean(onTrackAsIssue && !message.event && message.id > 0 && !isIncidentCard);
   const canReportMessage = Boolean(canReport && onReportToOps && !message.event && message.id > 0 && !isIncidentCard);
   const opsReceiptPill =
     localOpsReport || opsReceipt ? (
@@ -511,8 +529,8 @@ export function MessageBubble({
       </Suspense>
     ) : null;
 
-  // Quiet actions (time, copy, quote, more menu): persisted turns only, revealed on hover or focus. Pin,
-  // branch, and Report to Ops live in the menu.
+  // Quiet actions (time, copy, quote, track as issue, more menu): persisted turns only, revealed on hover or focus.
+  // Pin, branch, Track as issue, and Report to Ops live in the menu.
   const quietActions = (
     <div
       data-testid={`message-footer-${message.id}`}
@@ -535,6 +553,17 @@ export function MessageBubble({
         icon={<Icon name="quote" className="h-4 w-4" />}
         onClick={replyWhole}
       />
+      {canTrackIssue && (
+        <IconButton
+          size="sm"
+          variant="ghost"
+          data-testid={`track-issue-btn-${message.id}`}
+          aria-label={linkedIssueId != null ? `Open T-${linkedIssueId}` : "Track as issue"}
+          tooltip={linkedIssueId != null ? `Open T-${linkedIssueId}` : "Track as issue"}
+          icon={<IssueEmblem size={16} />}
+          onClick={() => onTrackAsIssue?.(message)}
+        />
+      )}
       <DropdownMenu
         align={message.mine ? "end" : "start"}
         items={buildMenuItems()}
@@ -574,6 +603,7 @@ export function MessageBubble({
                 <LazyMessageBlocks
                   blocks={message.blocks}
                   roomId={roomId ?? 1}
+                  messageId={message.id}
                   messageText={message.text}
                   onReportAgain={onReportAgainFromCard}
                   onNavigate={onNavigate}
@@ -721,6 +751,7 @@ export function MessageBubble({
                 <LazyMessageBlocks
                   blocks={message.blocks}
                   roomId={roomId ?? 1}
+                  messageId={message.id}
                   messageText={message.text}
                   onReportAgain={onReportAgainFromCard}
                   onNavigate={onNavigate}

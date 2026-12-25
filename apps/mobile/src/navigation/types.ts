@@ -29,8 +29,8 @@ export type RootStackParamList = {
   Chat: { room?: number; draft?: string; teammateContext?: ChatTeammateContext } | undefined;
   /** Profile and quick access to day, tools, settings and account. */
   More: undefined;
-  /** A room's threads and context on a pushed screen above Chat. */
-  Threads: { room: number; initialTab?: ThreadsContextTab };
+  /** A room's threads and context (or the Space's All issues tracker when `mode` is `"issues"`). */
+  Threads: { room: number; initialTab?: ThreadsContextTab; mode?: "threads" | "issues" };
   /** The room switcher. */
   Rooms: undefined;
   /** What waits on you, a card at a time: swipe or hold to approve (from the Waiting pill). */

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { ASSISTANT, OWNER, taskKey, type AnchorThread, type OpenSecondState, type Issue, type RoomRow } from "@/api";
 import {
+  ISSUES_THREAD_GROUPS,
   artifactLabel,
+  listedSpaceIssues,
   listedThreads,
   roomThreadSummary,
   roomThreads,
@@ -332,5 +334,31 @@ describe("the Threads page's list", () => {
     const ago = (minutes: number) => threadAge(new Date(now.getTime() - minutes * 60_000), now);
     expect([0, 2, 60, 2 * 1440, 13 * 1440, 35 * 1440, 400 * 1440].map(ago)).toEqual(["now", "2m", "1h", "2d", "13d", "5w", "1y"]);
     expect(threadAge(null, now)).toBeNull();
+  });
+
+  it("lists Space issues grouped for All issues with Waiting on you first and assignee avatars", () => {
+    const spaceState = {
+      rooms: [room(1, { name: "Main" }), room(10, { name: "Maya", space: 1 })],
+      agents: [{ id: "maya", name: "Maya", principal: "You", room: 10, dmRoomId: 10, enabled: true, pendingApprovals: 0 }],
+      issues: [
+        issue(1, { title: "Approve copy", status: "waiting", spaceId: 1, assigneeAgentId: "maya" } as Partial<Issue>),
+        issue(2, { title: "Write tests", status: "working", spaceId: 1, assigneeAgentId: "maya" } as Partial<Issue>),
+        issue(3, { title: "Later cleanup", status: "todo", spaceId: 1, assigneeAgentId: "main" } as Partial<Issue>),
+        issue(4, { title: "Old bug", status: "done", spaceId: 1, assigneeAgentId: "maya" } as Partial<Issue>),
+        issue(5, { title: "Other space", status: "waiting", spaceId: 2 }),
+        issue(6, { title: "Finding", kind: "finding", status: "waiting", spaceId: 1 }),
+      ],
+    } as unknown as OpenSecondState;
+
+    const all = listedSpaceIssues(spaceState, 1, new Set());
+    const sections = threadSections(all, ISSUES_THREAD_GROUPS);
+    expect(sections.map((s) => [s.label, s.threads.map((t) => t.title), s.collapsed])).toEqual([
+      ["Waiting on you", ["Approve copy"], false],
+      ["Working", ["Write tests"], false],
+      ["Up next", ["Later cleanup"], false],
+      ["Resolved", ["Old bug"], true],
+    ]);
+    expect(all.find((i) => i.task === 1)).toMatchObject({ assigneeRole: "coder", assigneeName: "Maya" });
+    expect(all.find((i) => i.task === 3)).toMatchObject({ assigneeRole: "lead", assigneeName: "Main" });
   });
 });

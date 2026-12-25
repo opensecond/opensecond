@@ -9206,6 +9206,250 @@
         ]
       }
     },
+    "/api/issues/channel": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Ensures the requested Space has an active `# issues` channel (idempotent).",
+        "operationId": "ensure_channel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnsureIssuesChannelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The Space's # issues channel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnsureIssuesChannelResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid Space id or malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/issues/check-duplicate": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Checks whether candidate text resembles an existing open issue.",
+        "operationId": "check_duplicate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckDuplicateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ranked likely duplicate open issues",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckDuplicateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Blank text or malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/issues/track": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Tracks a message or text report as an issue (or merges it into an existing open issue).",
+        "operationId": "track",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackIssueRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Tracked, merged, or paused on duplicate match",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackIssueReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing text/messageId or malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Referenced message or merge task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/issues/resolve-duplicate": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Resolves an inline duplicate-check prompt (`merge` or `create_new`).",
+        "operationId": "resolve_duplicate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveDuplicateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Settled duplicate resolution",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackIssueReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body or corrupt block",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Duplicate prompt message not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/tasks/{id}": {
       "get": {
         "tags": [
@@ -32506,6 +32750,51 @@
           "bubbles"
         ]
       },
+      "CheckDuplicateRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/issues/check-duplicate`.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Candidate issue text to match against open issues."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional Space scope (defaults to all visible open issues when omitted)."
+          },
+          "excludeTaskId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskId",
+                "description": "Optional task id to exclude from matches."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CheckDuplicateResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/issues/check-duplicate`.",
+        "properties": {
+          "duplicates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateIssueMatch"
+            },
+            "description": "Ranked likely duplicate open issues (up to 3)."
+          }
+        }
+      },
       "Checkin": {
         "type": "object",
         "description": "A check-in the assistant scheduled: at `at` it is woken with `why`, in the room that asked.",
@@ -38778,6 +39067,85 @@
           }
         }
       },
+      "DuplicateIssueMatch": {
+        "type": "object",
+        "description": "One likely duplicate open issue match.",
+        "required": [
+          "id",
+          "key",
+          "title",
+          "status",
+          "scoreBps"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId",
+            "description": "Existing task id."
+          },
+          "key": {
+            "type": "string",
+            "description": "Display key (`T-<n>`)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Existing issue title."
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus",
+            "description": "Current status."
+          },
+          "assigneeAgentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Accountable agent id, when assigned."
+          },
+          "agentName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Accountable agent display name, when assigned."
+          },
+          "threadRoom": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Backing thread room id, when present."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "channelId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Host channel room id, when present."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scoreBps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Match strength in basis points (`0..=10_000`).",
+            "minimum": 0
+          }
+        }
+      },
+      "DuplicateResolutionAction": {
+        "type": "string",
+        "description": "Resolution choice for an inline duplicate-check card in `# issues`.",
+        "enum": [
+          "merge",
+          "create_new"
+        ]
+      },
       "EmberName": {
         "type": "object",
         "description": "The ember's name as every device shows it.",
@@ -39099,6 +39467,49 @@
           "failed",
           "skipped"
         ]
+      },
+      "EnsureIssuesChannelRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/issues/channel`.",
+        "properties": {
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Target Space id (defaults to Personal Space `1`)."
+          }
+        }
+      },
+      "EnsureIssuesChannelResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/issues/channel`.",
+        "required": [
+          "room",
+          "name",
+          "spaceId",
+          "created"
+        ],
+        "properties": {
+          "room": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "The `# issues` channel room id."
+          },
+          "name": {
+            "type": "string",
+            "description": "The channel's display name (`\"issues\"`)."
+          },
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Owning Space id."
+          },
+          "created": {
+            "type": "boolean",
+            "description": "`true` when this call created the channel; `false` when reused or restored."
+          }
+        }
       },
       "EnvAction": {
         "type": "object",
@@ -45842,6 +46253,13 @@
             ],
             "description": "The configured agent whose task it is (made in its room), by name: what it asks is for\nthat agent and its approvers to answer, so it never waits on the person."
           },
+          "assigneeAgentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Explicit accountable agent id (`\"main\"` or configured agent slug), when assigned to an agent."
+          },
           "spaceId": {
             "type": [
               "integer",
@@ -45855,6 +46273,277 @@
               {
                 "$ref": "#/components/schemas/RoomId",
                 "description": "The Channel (room) it was made in or moved to, when it has one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "IssueCardBlock": {
+        "type": "object",
+        "description": "Inline issue card rendered in `# issues` and source chats.",
+        "required": [
+          "taskId",
+          "key",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "taskId": {
+            "$ref": "#/components/schemas/TaskId",
+            "description": "Backing task id."
+          },
+          "key": {
+            "type": "string",
+            "description": "Display key (`T-<n>`)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Issue title."
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise description or status line."
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus",
+            "description": "Current status (hydrated live on read)."
+          },
+          "assigneeAgentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Accountable agent id, when assigned."
+          },
+          "agentName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Accountable agent display name, when assigned."
+          },
+          "threadRoom": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Backing thread room id, when present."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "channelId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Host channel room id, when present."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Decision",
+                "description": "Open decision prompt hydrated live when `status == waiting`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "IssueDuplicateBlock": {
+        "type": "object",
+        "description": "Inline duplicate check prompt rendered in `# issues` when a report resembles an open issue.",
+        "required": [
+          "candidateText",
+          "existingTaskId",
+          "existingKey",
+          "existingTitle",
+          "existingStatus"
+        ],
+        "properties": {
+          "candidateText": {
+            "type": "string",
+            "description": "Raw report text held until the owner picks \"Same thing\" or \"It is new\"."
+          },
+          "existingTaskId": {
+            "$ref": "#/components/schemas/TaskId",
+            "description": "Existing open task id that matched."
+          },
+          "existingKey": {
+            "type": "string",
+            "description": "Existing task display key (`T-<n>`)."
+          },
+          "existingTitle": {
+            "type": "string",
+            "description": "Existing task title."
+          },
+          "existingStatus": {
+            "$ref": "#/components/schemas/TaskStatus",
+            "description": "Existing task status."
+          },
+          "existingAssigneeAgentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Existing task's accountable agent id, when assigned."
+          },
+          "existingAgentName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Existing task's accountable agent display name, when assigned."
+          },
+          "existingThreadRoom": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Existing task's backing thread room id, when present."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceRoomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Optional source room id where the report originated."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceMessageId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageId",
+                "description": "Optional source message id where the report originated."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolvedAction": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Settled action (`\"merged\"` or `\"created_new\"`) once resolved."
+          },
+          "createdTaskId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskId",
+                "description": "Task id created when resolved as `\"created_new\"`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Task display key created when resolved as `\"created_new\"`."
+          }
+        }
+      },
+      "IssueListBlock": {
+        "type": "object",
+        "description": "Inline list of issues rendered in `# issues`.",
+        "properties": {
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional heading for the list."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IssueListItem"
+            },
+            "description": "Issues in display order."
+          }
+        }
+      },
+      "IssueListItem": {
+        "type": "object",
+        "description": "Compact issue row inside an [`IssueListBlock`].",
+        "required": [
+          "taskId",
+          "key",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "taskId": {
+            "$ref": "#/components/schemas/TaskId",
+            "description": "Backing task id."
+          },
+          "key": {
+            "type": "string",
+            "description": "Display key (`T-<n>`)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Issue title."
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus",
+            "description": "Current status (hydrated live on read)."
+          },
+          "assigneeAgentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Accountable agent id, when assigned."
+          },
+          "agentName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Accountable agent display name, when assigned."
+          },
+          "threadRoom": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Backing thread room id, when present."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "channelId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Host channel room id, when present."
               },
               {
                 "type": "null"
@@ -52452,6 +53141,60 @@
               },
               "payload": {
                 "$ref": "#/components/schemas/OpsReportReceiptBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "issue_card"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/IssueCardBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "issue_list"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/IssueListBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "issue_duplicate"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/IssueDuplicateBlock"
               }
             }
           },
@@ -60640,6 +61383,24 @@
           "how": {
             "type": "string",
             "description": "How it was marked as theirs, in words."
+          }
+        }
+      },
+      "ResolveDuplicateRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/issues/resolve-duplicate`.",
+        "required": [
+          "messageId",
+          "action"
+        ],
+        "properties": {
+          "messageId": {
+            "$ref": "#/components/schemas/MessageId",
+            "description": "Message id carrying the `issue_duplicate` block."
+          },
+          "action": {
+            "$ref": "#/components/schemas/DuplicateResolutionAction",
+            "description": "Chosen resolution (`merge` or `create_new`)."
           }
         }
       },
@@ -69457,6 +70218,150 @@
             "format": "int32",
             "description": "The commands it ran.",
             "minimum": 0
+          }
+        }
+      },
+      "TrackIssueReply": {
+        "type": "object",
+        "description": "Response body for `POST /api/issues/track` and `POST /api/issues/resolve-duplicate`.",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "Always `true` on success."
+          },
+          "merged": {
+            "type": "boolean",
+            "description": "`true` when appended to an existing issue."
+          },
+          "duplicateFound": {
+            "type": "boolean",
+            "description": "`true` when creation paused because a likely duplicate was found."
+          },
+          "duplicate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DuplicateIssueMatch",
+                "description": "The top duplicate candidate when `duplicateFound` is `true`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "task": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskId",
+                "description": "Created or merged task id."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Created or merged task display key (`T-<n>`)."
+          },
+          "room": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Backing thread room id for the created or merged issue."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "issuesRoom": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "The Space's `# issues` channel room id."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "TrackIssueRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/issues/track`.",
+        "properties": {
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Issue description text (optional when `messageId` is provided)."
+          },
+          "messageId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageId",
+                "description": "Source message id when tracking from an existing chat message."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Target Space id (inferred from message/channel when omitted)."
+          },
+          "channelId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Source or host channel room id."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assigneeAgentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Explicit accountable agent id (`\"main\"` or configured agent slug)."
+          },
+          "mergeIntoTaskId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskId",
+                "description": "Existing task id to merge this report into as a note."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "forceNew": {
+            "type": "boolean",
+            "description": "When `true`, skips duplicate detection and creates a new issue immediately."
+          },
+          "start": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "When `true`, requests starting a worker on the newly tracked issue."
           }
         }
       },

@@ -11,6 +11,7 @@ import { engineSetupEndpoints } from "./endpoints/engineSetup";
 import { fileEndpoints } from "./endpoints/files";
 import { focusEndpoints } from "./endpoints/focus";
 import { healthDataEndpoints } from "./endpoints/healthData";
+import { issueEndpoints } from "./endpoints/issues";
 import { liveScreenEndpoints } from "./endpoints/liveScreen";
 import { machineEndpoints } from "./endpoints/machines";
 import { noteEndpoints } from "./endpoints/notes";
@@ -42,6 +43,7 @@ export function createApi(http: OpenSecondHttp, options: ApiOptions = {}) {
     chat: chatEndpoints(http, options.liteToken),
     files: fileEndpoints(http),
     tasks: taskEndpoints(http),
+    issues: issueEndpoints(http),
     threads: threadEndpoints(http),
     taskViews: taskViewEndpoints(http),
     settings: settingsEndpoints(http),

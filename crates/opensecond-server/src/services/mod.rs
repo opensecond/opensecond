@@ -50,6 +50,7 @@ pub mod health;
 pub mod health_data;
 pub mod history;
 pub mod intake_privacy;
+pub mod issues;
 pub mod jobs;
 pub mod lab;
 pub mod learning;

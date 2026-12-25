@@ -391,6 +391,7 @@ function UserBubble({
             <LazyMessageBlocks
               blocks={message.blocks}
               roomId={roomId}
+              messageId={message.messageId}
               messageText={text}
               onReportAgain={onReportAgainFromCard}
               onNavigate={onNavigate}
@@ -547,6 +548,7 @@ function ThreadTurn({
               <LazyMessageBlocks
                 blocks={message.blocks}
                 roomId={roomId}
+                messageId={message.messageId}
                 messageText={message.text}
                 onDecisionAnswered={onDecisionAnswered}
                 onReportAgain={onReportAgainFromCard}

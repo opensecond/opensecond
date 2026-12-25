@@ -46,6 +46,8 @@ import { SunMoonToggle } from "./SunMoonToggle.tsx";
 import { castRoleFor } from "./castRole.ts";
 import { useShellCounts } from "./useShellCounts.ts";
 import { useScopeActions } from "./useScopeActions.ts";
+import { useWorkspaceSpaces } from "./spaces.ts";
+import { isIssuesChannel, issuesChannelSummary } from "@/features/issues/issuesChannel.ts";
 
 export interface WorkspaceHeaderProps {
   isMac: boolean;
@@ -164,11 +166,22 @@ export function WorkspaceHeader({
       : routeTitle(route, state);
 
   const { needsCount } = useShellCounts();
+  const { sharedSpaces, activeSpaceId } = useWorkspaceSpaces();
   const openTab = useRoomSidebarOpenTab(activeRoom);
   // With a thread open (W1.2) the thread pane carries the Morning / Evening switch, and the header stays short.
   const threadOpen = useRoomSidebarThreadOpen(activeRoom) && roomSidebarOpen;
   const roomMessages = useWorkspace((s) => s.roomMessages[activeRoom]);
-  const threads = useMemo(() => openThreadsOf(roomMessages ?? []), [roomMessages]);
+  const isIssuesRoom = isIssuesChannel(room);
+  const issuesBadge = useMemo(
+    () => (isIssuesRoom ? issuesChannelSummary(state?.issues, activeSpaceId, sharedSpaces.length > 0) : null),
+    [activeSpaceId, isIssuesRoom, sharedSpaces.length, state?.issues],
+  );
+  const threads = useMemo(() => {
+    if (issuesBadge) {
+      return { count: issuesBadge.needsCount > 0 ? issuesBadge.needsCount : issuesBadge.openCount, waiting: issuesBadge.needsCount > 0 };
+    }
+    return openThreadsOf(roomMessages ?? []);
+  }, [issuesBadge, roomMessages]);
   const teammates = useMemo(() => roomTeammates(state, activeRoom, mainRoomId), [state, activeRoom, mainRoomId]);
   // A channel with only the Lead in it still shows its face, so its roster stays one click away.
   const isChannel = activeRoom !== mainRoomId && !isDirectDm && (state?.rooms ?? []).some((r) => r.id === activeRoom);

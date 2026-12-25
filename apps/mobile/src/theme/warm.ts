@@ -194,6 +194,13 @@ export interface WarmChrome {
   mintLine: string;
   mintInk: string;
   mintSub: string;
+  /** Ring segment colors on teammate faces and the subtle empty ring track. */
+  ringNeeds: string;
+  ringMoving: string;
+  ringUpNext: string;
+  ringTrack: string;
+  /** Full-screen issue story backdrop tint per cast role. */
+  storySurface: Readonly<Record<CastRole, string>>;
   /** How round a floating pill is, a glass circle's size, the title capsule's height, the dock's height, a sheet's top radius. */
   pillRadius: number;
   circle: number;
@@ -230,6 +237,13 @@ export function warmChrome(scheme: "light" | "dark"): WarmChrome {
     mintLine: dark ? "rgba(127, 217, 174, 0.20)" : "rgba(31, 122, 77, 0.18)",
     mintInk: dark ? "#A9E8CB" : "#17603C",
     mintSub: dark ? "#B5C2BB" : "#3F5A4C",
+    ringNeeds: SUN,
+    ringMoving: dark ? "#5FC48D" : "#3BA56E",
+    ringUpNext: dark ? "rgba(255, 255, 255, 0.24)" : "rgba(40, 28, 12, 0.20)",
+    ringTrack: dark ? "#2A2A2A" : "#E7E1D7",
+    storySurface: dark
+      ? { lead: "#2A2012", coder: "#17242F", scout: "#211C33", everyday: "#301B18", guard: "#152820" }
+      : { lead: "#FBEBCF", coder: "#DCEBF7", scout: "#E9E3FB", everyday: "#FBE1DC", guard: "#DCF3E7" },
     pillRadius: 999,
     circle: 44,
     capsule: 44,

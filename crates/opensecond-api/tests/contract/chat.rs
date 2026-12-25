@@ -415,3 +415,70 @@ fn decision_card_block_round_trips_ask_link_fields_and_accepts_legacy_payload() 
     assert_eq!(legacy.answered_choice, None);
     assert_eq!(legacy.answered_at, None);
 }
+
+#[test]
+fn issue_message_blocks_round_trip() {
+    use opensecond_api::chat::{ChatMessage, MessageBlock};
+    use opensecond_api::issues::{
+        IssueCardBlock, IssueDuplicateBlock, IssueListBlock, IssueListItem,
+    };
+    use opensecond_api::tasks::TaskStatus;
+    use serde_json::json;
+
+    let blocks = vec![
+        MessageBlock::IssueCard(Box::new(IssueCardBlock {
+            task_id: TaskId::new(19),
+            key: "T-19".to_owned(),
+            title: "Push tokens expire overnight on iOS".to_owned(),
+            body: Some("Fixed and ready for TestFlight.".to_owned()),
+            status: TaskStatus::Waiting,
+            assignee_agent_id: Some("theo".to_owned()),
+            agent_name: Some("Theo".to_owned()),
+            thread_room: Some(RoomId::new(9)),
+            channel_id: Some(RoomId::new(4)),
+            decision: None,
+        })),
+        MessageBlock::IssueList(Box::new(IssueListBlock {
+            title: Some("Open issues".to_owned()),
+            items: vec![IssueListItem {
+                task_id: TaskId::new(19),
+                key: "T-19".to_owned(),
+                title: "Push tokens expire overnight on iOS".to_owned(),
+                status: TaskStatus::Working,
+                assignee_agent_id: Some("main".to_owned()),
+                agent_name: Some("Juniper".to_owned()),
+                thread_room: None,
+                channel_id: Some(RoomId::new(4)),
+            }],
+        })),
+        MessageBlock::IssueDuplicate(Box::new(IssueDuplicateBlock {
+            candidate_text: "iOS push notifications keep expiring".to_owned(),
+            existing_task_id: TaskId::new(19),
+            existing_key: "T-19".to_owned(),
+            existing_title: "Push tokens expire overnight on iOS".to_owned(),
+            existing_status: TaskStatus::Waiting,
+            existing_assignee_agent_id: Some("theo".to_owned()),
+            existing_agent_name: Some("Theo".to_owned()),
+            existing_thread_room: Some(RoomId::new(9)),
+            source_room_id: Some(RoomId::new(4)),
+            source_message_id: Some(MessageId::new(101)),
+            resolved_action: None,
+            created_task_id: None,
+            created_key: None,
+        })),
+    ];
+
+    let msg: ChatMessage = from_value(json!({
+        "id": 200,
+        "mine": false,
+        "text": "2 open",
+        "time": "now",
+        "at": "2026-12-24T19:00:00.000Z"
+    }));
+    let with_blocks = ChatMessage { blocks, ..msg };
+    let encoded = serde_json::to_value(&with_blocks).unwrap();
+    assert_eq!(encoded["blocks"][0]["kind"], "issue_card");
+    assert_eq!(encoded["blocks"][1]["kind"], "issue_list");
+    assert_eq!(encoded["blocks"][2]["kind"], "issue_duplicate");
+    assert_eq!(from_value::<ChatMessage>(encoded), with_blocks);
+}

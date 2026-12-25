@@ -662,6 +662,24 @@ pub(super) fn assemble_inner(
     tm.rooms.use_sync(sync.clone());
     f.agents.use_sync(sync.clone());
     f.approvals.use_sync(sync.clone());
+    tm.talk
+        .use_issues(crate::services::issues::IssuesService::new(
+            crate::services::issues::IssuesParts {
+                tasks_store: db.tasks(),
+                tasks: f.core.tasks.clone(),
+                task_threads: inputs.runners.task_threads.clone(),
+                rooms_store: db.rooms(),
+                rooms: tm.rooms.clone(),
+                scopes: db.scopes(),
+                agents: db.agents(),
+                messages: db.messages(),
+                blocks: db.message_blocks(),
+                room_notifications: db.room_notifications(),
+                talk: tm.talk.clone(),
+                versioner: sb.state.versioner().clone(),
+                clock: Arc::clone(&deps.clock),
+            },
+        ));
     let waitlist =
         crate::services::waitlist::WaitlistService::new(db.settings(), Arc::clone(&deps.clock));
     let (room_targets, task_threads, proposals, agent_turns, execution, runners) =

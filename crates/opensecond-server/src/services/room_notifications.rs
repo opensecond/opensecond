@@ -100,6 +100,12 @@ impl RoomNotificationService {
         }
     }
 
+    /// Underlying room notification store.
+    #[must_use]
+    pub fn store(&self) -> &RoomNotificationStore {
+        &self.store
+    }
+
     /// Broadcast channel for live SSE `room_notifications` events.
     #[must_use]
     pub fn events(&self) -> &RoomNotificationEvents {

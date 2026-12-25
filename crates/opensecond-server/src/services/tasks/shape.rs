@@ -158,6 +158,8 @@ pub(crate) struct Extras {
     pub(crate) thread_room: Option<api::ids::RoomId>,
     /// The configured agent whose task it is, by name.
     pub(crate) agent: Option<String>,
+    /// Explicit accountable agent id (`"main"` or configured agent slug), when assigned to an agent.
+    pub(crate) assignee_agent_id: Option<String>,
 }
 
 fn decision_urgency(
@@ -270,6 +272,7 @@ pub(crate) fn issue(
         section: None,
         thread_room: extras.thread_room,
         agent: extras.agent,
+        assignee_agent_id: extras.assignee_agent_id,
         space_id: t.space.map(opensecond_core::SpaceId::get),
         channel_id: t.room.map(|room| api::ids::RoomId::new(room.get())),
     };

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import type {
   AccountPickerBlock,
   AgentsIntroBlock,
@@ -9,6 +9,9 @@ import type {
   HostingChoicesBlock,
   HowTasksWorkBlock,
   IncidentReportBlock,
+  IssueCardBlock,
+  IssueDuplicateBlock,
+  IssueListBlock,
   MemoryIntroBlock,
   MessageBlock,
   OnboardingStepId,
@@ -26,6 +29,12 @@ import { markForConnector } from "@/features/connections/connectorMarks.ts";
 import { QrMatrixSvg } from "@/features/settings/QrMatrixSvg.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { openThreadInPane } from "./sidebar/openThread.ts";
+
+const LazyIssueCardBlockView = lazy(() => import("@/features/issues/IssueBlocks.tsx").then((m) => ({ default: m.IssueCardBlockView })));
+const LazyIssueListBlockView = lazy(() => import("@/features/issues/IssueBlocks.tsx").then((m) => ({ default: m.IssueListBlockView })));
+const LazyIssueDuplicateBlockView = lazy(() =>
+  import("@/features/issues/IssueBlocks.tsx").then((m) => ({ default: m.IssueDuplicateBlockView })),
+);
 
 const CARD = "overflow-hidden rounded-[var(--eh-radius-lg)] border border-[var(--eh-border)] bg-[var(--eh-card-bg)]";
 const PILL_BTN =
@@ -623,6 +632,7 @@ function HowTasksWorkCard({ block, roomId }: { block: HowTasksWorkBlock; roomId:
 export interface MessageBlocksProps {
   blocks: readonly MessageBlock[];
   roomId: number;
+  messageId?: number;
   messageText?: string;
   onDecisionAnswered?: () => void;
   onReportAgain?: (block: IncidentReportBlock) => void;
@@ -634,6 +644,7 @@ export interface MessageBlocksProps {
 export function MessageBlocks({
   blocks,
   roomId,
+  messageId,
   messageText,
   onDecisionAnswered,
   onReportAgain,
@@ -695,6 +706,24 @@ export function MessageBlocks({
                 block={block.payload as IncidentReportBlock}
                 onReportAgain={onReportAgain}
               />
+            );
+          case "issue_card":
+            return (
+              <Suspense key={`${block.kind}-${(block.payload as IssueCardBlock).taskId}-${idx}`} fallback={null}>
+                <LazyIssueCardBlockView block={block.payload as IssueCardBlock} roomId={roomId} />
+              </Suspense>
+            );
+          case "issue_list":
+            return (
+              <Suspense key={`${block.kind}-${idx}`} fallback={null}>
+                <LazyIssueListBlockView block={block.payload as IssueListBlock} roomId={roomId} />
+              </Suspense>
+            );
+          case "issue_duplicate":
+            return (
+              <Suspense key={`${block.kind}-${messageId ?? idx}`} fallback={null}>
+                <LazyIssueDuplicateBlockView messageId={messageId ?? 0} block={block.payload as IssueDuplicateBlock} roomId={roomId} />
+              </Suspense>
             );
           case "ops_report_receipt":
             return null;

@@ -154,6 +154,11 @@ export interface MessageListProps {
   onExplain: (m: ChatMsg) => void;
   /** "Branch as task…": promote this message into a task thread. */
   onBranch?: (m: ChatMsg) => void;
+  /** "Track in # issues": track this message as a Space issue with duplicate check. */
+  onTrackIssue?: (m: ChatMsg) => void;
+  onOpenIssueThread?: (taskId: number, key: string, threadRoom: number | null) => void;
+  onPickIssueDecision?: (taskId: number, threadRoom: number | null, choice: string) => void;
+  onResolveDuplicate?: (messageId: number, action: "merge" | "create_new") => void;
   /** Open an anchored task thread by room id. */
   onOpenThread?: (room: number) => void;
   pinnedIds?: ReadonlySet<number>;
@@ -640,6 +645,9 @@ export function MessageList(props: MessageListProps) {
     onOpenThread: propsOnOpenThread,
     onCancelDelegation: propsOnCancelDelegation,
     onPickDecision: propsOnPickDecision,
+    onOpenIssueThread: propsOnOpenIssueThread,
+    onPickIssueDecision: propsOnPickIssueDecision,
+    onResolveDuplicate: propsOnResolveDuplicate,
     mentions: propsMentions,
     onMentionPress: propsOnMentionPress,
     onReply: propsOnReply,
@@ -716,6 +724,9 @@ export function MessageList(props: MessageListProps) {
               onOpenThread={propsOnOpenThread}
               onCancelDelegation={propsOnCancelDelegation}
               onPickDecision={propsOnPickDecision}
+              onOpenIssueThread={propsOnOpenIssueThread}
+              onPickIssueDecision={propsOnPickIssueDecision}
+              onResolveDuplicate={propsOnResolveDuplicate}
               onLink={onLink}
               onOpenMenu={handleOpenMenu}
               onQuote={jump}
@@ -767,6 +778,9 @@ export function MessageList(props: MessageListProps) {
       propsOnOpenThread,
       propsOnCancelDelegation,
       propsOnPickDecision,
+      propsOnOpenIssueThread,
+      propsOnPickIssueDecision,
+      propsOnResolveDuplicate,
       handleOpenMenu,
       propsOnReply,
       propsOnJumpToRoomMessage,
@@ -826,6 +840,9 @@ export function MessageList(props: MessageListProps) {
         ...(menu.mine
           ? []
           : [{ label: "Explain simply", icon: "chatbubble-ellipses-outline" as const, onPress: () => props.onExplain(menu) }]),
+        ...(props.onTrackIssue && !menu.event && menu.text.trim() !== "" && !hasIncidentReportBlock(menu.blocks)
+          ? [{ label: "Track as issue", icon: "alert-circle-outline" as const, onPress: () => props.onTrackIssue?.(menu) }]
+          : []),
         ...(propsCanReport && propsOnReportToOps && !menu.event && menu.id > 0 && !hasIncidentReportBlock(menu.blocks)
           ? (() => {
               const receipt = getOpsReportReceiptBlock(menu.blocks);
@@ -1020,6 +1037,9 @@ const MessageRow = memo(function MessageRow({
   onOpenThread,
   onCancelDelegation,
   onPickDecision,
+  onOpenIssueThread,
+  onPickIssueDecision,
+  onResolveDuplicate,
   onLink,
   onOpenMenu,
   onQuote,
@@ -1056,6 +1076,9 @@ const MessageRow = memo(function MessageRow({
   onOpenThread?: (room: number) => void;
   onCancelDelegation?: (parentThreadId: number) => void | Promise<void>;
   onPickDecision?: (block: DecisionCardBlock, choice: string) => Promise<void> | void;
+  onOpenIssueThread?: (taskId: number, key: string, threadRoom: number | null) => void;
+  onPickIssueDecision?: (taskId: number, threadRoom: number | null, choice: string) => void;
+  onResolveDuplicate?: (messageId: number, action: "merge" | "create_new") => void;
   onLink: (url: string) => void;
   onOpenMenu: (m: ChatMsg) => void;
   onQuote: (id: number) => void;
@@ -1139,6 +1162,9 @@ const MessageRow = memo(function MessageRow({
       agents={agents}
       onCancelDelegation={onCancelDelegation}
       onPickDecision={onPickDecision}
+      onOpenIssueThread={onOpenIssueThread}
+      onPickIssueDecision={onPickIssueDecision}
+      onResolveDuplicate={onResolveDuplicate}
       at={msg.at}
       replyingTo={replyLine}
       justArrived={justArrived}
