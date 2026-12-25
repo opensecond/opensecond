@@ -193,4 +193,54 @@ describe("teammate issue rings", () => {
     });
     expect(rings.get("maya")!.issues.map((i) => i.state)).toEqual(["paused"]);
   });
+
+  it("never prints raw briefs or live.doing tool noise, prefers statusSummary, and cleans markdown", () => {
+    const longBrief = `Backlog note for the worker.\n\n- Do not touch billing.\n- Check **draft notes** first.`;
+    const state = {
+      rooms: [room(1, { name: "Main" }), room(10, { name: "Maya", space: 1 })],
+      agents: [agent("maya", 10, "Maya")],
+      issues: [
+        issue(201, {
+          title: "Shared calendar for both offices (two teams, one calendar, each in their own time zone)",
+          status: "todo",
+          assigneeAgentId: "maya",
+          body: longBrief,
+          live: { state: "idle", doing: "Reading prices.csv", statusSummary: "Waiting for Theo's **list**." },
+        } as Partial<Issue>),
+        issue(202, {
+          title: "Spring price list",
+          status: "working",
+          assigneeAgentId: "maya",
+          body: longBrief,
+          live: { ...liveRun("pc", "r-202"), doing: "Reading prices.csv" },
+          last: "New York is done.",
+        } as Partial<Issue>),
+        issue(203, {
+          title: "Unclaimed item with only a brief",
+          status: "todo",
+          assigneeAgentId: "maya",
+          body: longBrief,
+          live: { state: "idle", statusSummary: "Not started" },
+          last: "Moved to todo",
+        } as Partial<Issue>),
+        issue(204, {
+          title: "Personal errand",
+          owner: "owner",
+          status: "todo",
+          assigneeAgentId: "maya",
+          body: "Bring the **sample cards** on Monday.",
+        } as Partial<Issue>),
+      ],
+      approvals: [],
+    } as unknown as OpenSecondState;
+
+    const maya = buildTeammateRings(state, new Set(), 1).get("maya")!;
+    const byId = new Map(maya.issues.map((i) => [i.taskId, i]));
+
+    expect(byId.get(201)?.title).toBe("Shared calendar for both offices");
+    expect(byId.get(201)?.body).toBe("Waiting for Theo's list.");
+    expect(byId.get(202)?.body).toBe("New York is done.");
+    expect(byId.get(203)?.body).toBe("");
+    expect(byId.get(204)?.body).toBe("Bring the sample cards on Monday.");
+  });
 });

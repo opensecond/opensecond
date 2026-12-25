@@ -211,6 +211,9 @@ importers:
       '@opensecond/connect':
         specifier: workspace:*
         version: link:../../packages/connect
+      '@opensecond/content-core':
+        specifier: workspace:*
+        version: link:../../packages/content-core
       '@opensecond/tool-lines':
         specifier: workspace:*
         version: link:../../packages/tool-lines

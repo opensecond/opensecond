@@ -477,4 +477,37 @@ describe("Desktop # issues channel, message menu & Threads All issues", () => {
     expect(screen.getByTestId("issue-list-item-51")).toHaveTextContent("working");
     expect(screen.getByTestId("issue-list-item-52")).toHaveTextContent("paused");
   });
+
+  it("clamps expanded issue titles to 2 lines and body text to 3 lines without printing raw briefs", async () => {
+    const store = makeStore({
+      issues: [
+        {
+          id: 50,
+          key: "T-50",
+          title: "Shared calendar for both offices (two teams, one calendar, each in their own time zone)",
+          body: "Internal worker brief.\n- Do not print **raw markdown** bullets.",
+          status: "todo",
+          owner: "assistant",
+          assigneeAgentId: "elena",
+          spaceId: 1,
+          priority: 0,
+          today: false,
+          updated: "2026-12-24T18:00:00Z",
+          live: {
+            state: "idle",
+            statusSummary: "Waiting for **Theo's** list of meetings.",
+          },
+        },
+      ],
+    });
+    renderWithApp(<UnifiedSidebar isMac={false} />, store);
+    fireEvent.click(screen.getByTestId("sidebar-row-ring-12"));
+    const pop = await screen.findByTestId("teammate-issues-popover");
+    const toggle = within(pop).getByTestId("ring-issue-toggle-50");
+    expect(toggle).toHaveTextContent("Shared calendar for both offices");
+    expect(toggle.querySelector(".line-clamp-2")).toBeTruthy();
+    expect(within(pop).queryByText(/Internal worker brief/)).not.toBeInTheDocument();
+    const body = within(pop).getByText("Waiting for Theo's list of meetings.");
+    expect(body).toHaveClass("line-clamp-3");
+  });
 });

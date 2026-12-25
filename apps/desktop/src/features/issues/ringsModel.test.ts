@@ -148,6 +148,47 @@ describe("ringsModel", () => {
     expect(nextTeammateNeedingYou("theo", order, rings, new Set(["theo"]))).toBe("main");
     expect(nextTeammateNeedingYou("theo", order, rings, new Set(["theo", "main"]))).toBeNull();
   });
+
+  it("uses the shared story text rule: hides raw briefs and live.doing, cleans markdown, and trims long title asides", () => {
+    const rawBrief = `Backlog item for worker.\n\n- Check **draft notes** first.\n- Keep it short.`;
+    const state = {
+      rooms: ROOMS,
+      agents: AGENTS,
+      emberName: { name: "Maya", custom: true, at: null },
+      issues: [
+        makeIssue(30, {
+          assigneeAgentId: "theo",
+          status: "todo",
+          title: "Shared calendar for both offices (two teams, one calendar, each in their own time zone)",
+          body: rawBrief,
+          live: { state: "idle", doing: "Reading prices.csv", statusSummary: "Waiting for **Elena's** notes." },
+        }),
+        makeIssue(31, {
+          assigneeAgentId: "theo",
+          status: "todo",
+          title: "Backlog item with brief only",
+          body: rawBrief,
+          live: { state: "idle", statusSummary: "Not started" },
+          last: "Moved to todo",
+        }),
+        makeIssue(32, {
+          assigneeAgentId: "elena",
+          owner: "owner",
+          status: "todo",
+          title: "Call the Toronto studio",
+          body: "Confirm the **Monday** slot.",
+        }),
+      ],
+      approvals: [],
+    } as unknown as OpenSecondState;
+
+    const rings = buildTeammateRings(state, 1, false);
+    const theoById = new Map(rings.get("theo")!.issues.map((i) => [i.taskId, i]));
+    expect(theoById.get(30)?.title).toBe("Shared calendar for both offices");
+    expect(theoById.get(30)?.body).toBe("Waiting for Elena's notes.");
+    expect(theoById.get(31)?.body).toBe("");
+    expect(rings.get("elena")?.issues[0]?.body).toBe("Confirm the Monday slot.");
+  });
 });
 
 describe("issuesChannel helpers", () => {

@@ -3,6 +3,7 @@ import { FlatList, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { checkCompatibility, isUnsupportedThreadRoute } from "@/api";
 import { UpdateNotice } from "@/features/connection/UpdateNotice";
+import { openTask, resolveThreadRoom } from "@/navigation/openTask";
 import { teammateImportSlug } from "@/navigation/teammateLink";
 import type { TabScreenProps } from "@/navigation/types";
 import { inBackground } from "@/log";
@@ -149,11 +150,12 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
     [refetchState],
   );
   const handleStoryOpenChat = useCallback(
-    (room: number) => {
+    (taskId: number, threadRoom: number | null) => {
       setStorySession(null);
-      openRoomChat(room);
+      const targetRoom = threadRoom ?? resolveThreadRoom(state.data, taskId);
+      openTask(navigation, prefsStore.getState().setRoom, taskId, targetRoom);
     },
-    [openRoomChat],
+    [navigation, state.data],
   );
   const openChat = () => navigation.navigate("Chat", {});
   const top = floatingTopInset(insets.top, warm.circle);

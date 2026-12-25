@@ -10,6 +10,7 @@ const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/serve
 const env = vi.hoisted(() => ({
   reduced: false,
   scheme: "dark" as "light" | "dark",
+  window: { width: 393, height: 852, fontScale: 1, scale: 3 },
   press: new Map<string, () => void>(),
   panHandlers: {} as Record<string, unknown>,
   modalAnim: undefined as string | undefined,
@@ -20,6 +21,7 @@ type Props = { children?: ReactNode; testID?: string; pointerEvents?: string; st
 
 vi.mock("react-native", () => ({
   StyleSheet: { create: <T,>(s: T) => s, absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } },
+  useWindowDimensions: () => env.window,
   View: ({ children, testID, pointerEvents, style }: Props) => {
     if (pointerEvents && testID) env.pointerEvents.set(testID, pointerEvents);
     return (
@@ -77,7 +79,19 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 
 vi.mock("@/features/chat/LivingHairBot", () => ({
-  LivingHairBot: ({ role, happy }: { role: string; happy: boolean }) => <i data-bot={role} data-happy={String(happy)} />,
+  LivingHairBot: ({
+    role,
+    happy,
+    still,
+    size,
+    orbSize,
+  }: {
+    role: string;
+    happy: boolean;
+    still?: boolean;
+    size?: number;
+    orbSize?: number;
+  }) => <i data-bot={role} data-happy={String(happy)} data-still={String(Boolean(still))} data-size={size} data-orb-size={orbSize} />,
 }));
 
 vi.mock("@/theme", () => ({
@@ -107,7 +121,16 @@ vi.mock("@/ui", () => ({
   GlassPill: ({ children }: Props) => <div>{children}</div>,
   Icon: ({ name }: { name: string }) => <i data-icon={name} />,
   TeammateAvatar: ({ role }: { role: string }) => <b data-avatar={role} />,
-  Text: ({ children }: Props) => <span>{children}</span>,
+  Text: ({
+    children,
+    testID,
+    numberOfLines,
+    maxFontSizeMultiplier,
+  }: Props & { numberOfLines?: number; maxFontSizeMultiplier?: number }) => (
+    <span data-testid={testID} data-lines={numberOfLines} data-max-scale={maxFontSizeMultiplier}>
+      {children}
+    </span>
+  ),
 }));
 
 const { IssueStoryModal, STORY_PAN_CONFIG } = await import("./IssueStoryModal");
@@ -140,6 +163,7 @@ const needsSession: StorySession = {
 beforeEach(() => {
   env.reduced = false;
   env.scheme = "dark";
+  env.window = { width: 393, height: 852, fontScale: 1, scale: 3 };
   env.press.clear();
   env.panHandlers = {};
   env.modalAnim = undefined;
@@ -181,6 +205,12 @@ describe("IssueStoryModal touch safety", () => {
     expect(html).toContain('data-testid="story-option-0"');
     expect(html).toContain('data-testid="story-option-1"');
     expect(html).toContain("#17242F");
+    expect(html).toContain('data-still="true"');
+    expect(html).toContain('data-size="204" data-orb-size="204"');
+    expect(html).toContain('data-testid="story-title" data-lines="2" data-max-scale="1.35"');
+    expect(html).toContain('data-testid="story-body" data-lines="3" data-max-scale="1.6"');
+    // Short uncut question hides the quiet "Open the chat" link.
+    expect(html).not.toContain('data-testid="story-open-chat"');
 
     env.press.get("story-tap-prev")!();
     env.press.get("story-tap-next")!();
@@ -230,6 +260,91 @@ describe("IssueStoryModal touch safety", () => {
     expect(html).toContain("#E9E3FB");
     expect(html).toContain('data-testid="story-open-chat"');
     env.press.get("story-open-chat")!();
-    expect(onOpenChat).toHaveBeenCalledWith(15);
+    expect(onOpenChat).toHaveBeenCalledWith(43, 15);
+  });
+
+  it("shows quiet Open the chat on needs-you stories when the question was cut or missing, and renders happy eyes for done", () => {
+    const cutNeeds: StorySession = {
+      ...needsSession,
+      queue: [
+        {
+          ...needsSession.queue[0]!,
+          body: "Shall I sign it today?",
+          bodySource:
+            "The studio sent the final contract with updated pricing, options for two extra days, and revised terms. Shall I sign it today?",
+          bodyCut: true,
+        },
+      ],
+    };
+    const onOpenChat = vi.fn();
+    const cutHtml = renderToStaticMarkup(
+      <IssueStoryModal
+        session={cutNeeds}
+        onPrev={() => undefined}
+        onNext={() => undefined}
+        onClose={() => undefined}
+        onAnswer={async () => undefined}
+        onOpenChat={onOpenChat}
+        onAutoAdvance={() => undefined}
+      />,
+    );
+    expect(cutHtml).toContain('data-testid="story-open-chat"');
+    env.press.get("story-open-chat")!();
+    expect(onOpenChat).toHaveBeenCalledWith(42, 12);
+
+    const noQuestionNeeds: StorySession = {
+      ...needsSession,
+      queue: [{ ...needsSession.queue[0]!, body: "", bodySource: "", bodyCut: false }],
+    };
+    const noQHtml = renderToStaticMarkup(
+      <IssueStoryModal
+        session={noQuestionNeeds}
+        onPrev={() => undefined}
+        onNext={() => undefined}
+        onClose={() => undefined}
+        onAnswer={async () => undefined}
+        onOpenChat={() => undefined}
+        onAutoAdvance={() => undefined}
+      />,
+    );
+    expect(noQHtml).toContain('data-testid="story-open-chat"');
+    expect(noQHtml).not.toContain('data-testid="story-body"');
+
+    const doneSession: StorySession = {
+      teammateId: "elena",
+      index: 0,
+      confirmation: null,
+      queue: [
+        {
+          taskId: 44,
+          key: "T-44",
+          title: "Kraftfahrzeughaftpflichtversicherung und Datenschutzgrundverordnung",
+          body: "All three refunds went out this morning.",
+          state: "done",
+          teammateId: "elena",
+          teammateName: "Elena",
+          role: "scout",
+          threadRoom: null,
+          chatRoom: 12,
+          decision: null,
+          options: [],
+        },
+      ],
+    };
+    const doneHtml = renderToStaticMarkup(
+      <IssueStoryModal
+        session={doneSession}
+        onPrev={() => undefined}
+        onNext={() => undefined}
+        onClose={() => undefined}
+        onAnswer={async () => undefined}
+        onOpenChat={() => undefined}
+        onAutoAdvance={() => undefined}
+      />,
+    );
+    expect(doneHtml).toContain('data-happy="true"');
+    expect(doneHtml).toContain('data-still="true"');
+    expect(doneHtml).toContain("T-44, done");
+    expect(doneHtml).toContain("Kraftfahrzeughaftpflichtversicherung");
   });
 });

@@ -53,7 +53,7 @@ export function FaceRing({ role, name, room, ring, lead = false, asleep = false,
     waiting: warm.ringUpNext ?? "rgba(128,128,128,0.3)",
   };
   const trackColor = warm.ringTrack ?? "rgba(128,128,128,0.18)";
-  const states = (ring?.issues ?? []).map((i) => i.state);
+  const states: RingIssueState[] = (ring?.issues ?? []).map((i) => i.state).filter((s): s is RingIssueState => s !== "done");
   const segments = ringArcSegments(states, RING_RADIUS);
   const hasOpen = (ring?.issues.length ?? 0) > 0;
   const center = RING_BOX / 2;

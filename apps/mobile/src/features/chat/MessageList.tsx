@@ -32,7 +32,7 @@ import { inBackground } from "@/log";
 import { OWN_LIVE_KEY, liveAgentKey, type TurnOutcome } from "@/state/live";
 import type { Pending } from "@/state/talk";
 import { MOTION, makeUpwardSettle, useTheme } from "@/theme";
-import { ActionSheet, Button, Icon, Loading, Text, type MentionMeta, type SheetAction } from "@/ui";
+import { ActionSheet, Button, Icon, Loading, Markdown, Text, type MentionMeta, type SheetAction } from "@/ui";
 import { copyText } from "@/ui/markdownParse";
 import { USER_TURN_GAP, workedDurationMs } from "./agentSurfaces";
 import { AssistantBubble, Stamp, UserBubble } from "./Bubbles";
@@ -204,6 +204,8 @@ export interface MessageListProps {
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
   onJumpToRoomMessage?: (roomId: number, messageId: number) => void;
   onJumpNotFound?: (messageId: number) => void;
+  /** Full task description rendered at the top of a task thread chat (one tap from the ring story). */
+  threadBrief?: string | null;
 }
 
 /**
@@ -941,25 +943,38 @@ export function MessageList(props: MessageListProps) {
       // One View: the inverted list flips it back upright through its style; a bare element, a Fragment or a component
       // that takes no style (Welcome) would show upside down.
       <View style={styles.fill}>
-        {opening ? (props.waiting ?? <Loading label="Opening the chat" />) : <Welcome onStarter={props.onStarter} />}
+        {opening ? (
+          (props.waiting ?? <Loading label="Opening the chat" />)
+        ) : props.threadBrief ? (
+          <ThreadBriefCard brief={props.threadBrief} onLink={onLink} />
+        ) : (
+          <Welcome onStarter={props.onStarter} />
+        )}
       </View>
     ),
-    [opening, props.waiting, props.onStarter],
+    [opening, props.waiting, props.threadBrief, props.onStarter, onLink],
   );
-  const listFooter = useMemo(
-    () =>
-      !opening && hasEarlier && rows.length > 0 ? (
-        <View style={styles.earlier}>
-          <Button
-            label="Show earlier messages"
-            variant="plain"
-            loading={loading}
-            onPress={() => inBackground(earlier(), "MessageList: earlier")}
-          />
-        </View>
-      ) : undefined,
-    [opening, hasEarlier, rows.length, loading, earlier],
-  );
+  const listFooter = useMemo(() => {
+    if (opening) return undefined;
+    const showEarlier = hasEarlier && rows.length > 0;
+    const showBrief = Boolean(props.threadBrief) && items.length > 0;
+    if (!showEarlier && !showBrief) return undefined;
+    return (
+      <View style={[styles.footer, showEarlier && showBrief && { gap: rowGap }, showBrief && { paddingBottom: rowGap }]}>
+        {showBrief ? <ThreadBriefCard brief={props.threadBrief!} onLink={onLink} /> : null}
+        {showEarlier ? (
+          <View style={styles.earlier}>
+            <Button
+              label="Show earlier messages"
+              variant="plain"
+              loading={loading}
+              onPress={() => inBackground(earlier(), "MessageList: earlier")}
+            />
+          </View>
+        ) : null}
+      </View>
+    );
+  }, [opening, hasEarlier, rows.length, props.threadBrief, items.length, rowGap, loading, earlier, onLink]);
 
   return (
     <View style={styles.fill}>
@@ -1262,10 +1277,41 @@ function PendingRow({
   );
 }
 
+function ThreadBriefCard({ brief, onLink }: { brief: string; onLink: (url: string) => void }) {
+  const { colors, spacing } = useTheme();
+  return (
+    <View
+      testID="thread-brief-card"
+      style={[
+        styles.briefCard,
+        {
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
+          paddingHorizontal: spacing.md + 2,
+          paddingVertical: spacing.md,
+          gap: spacing.xs,
+        },
+      ]}
+    >
+      <Text variant="footnote" tone="secondary" weight="600">
+        The full description
+      </Text>
+      <Markdown text={brief} onLink={onLink} selectable />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   grow: { flexGrow: 1 },
+  footer: { width: "100%" },
   earlier: { alignItems: "center", paddingBottom: 4 },
+  briefCard: {
+    width: "100%",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 20,
+    borderBottomLeftRadius: 8,
+  },
   note: { alignSelf: "flex-end" },
   pill: {
     position: "absolute",

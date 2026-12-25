@@ -257,7 +257,7 @@ export function TeammateIssuesPopover({
             <span className="eh-ring-reply-hop shrink-0">
               <TeammateAvatar role={ring.role} state="happy" size={44} decorative />
             </span>
-            <span className="min-w-0 flex-1 text-[var(--eh-text)]">{confirmation.text}</span>
+            <span className="line-clamp-2 min-w-0 flex-1 text-[var(--eh-text)]">{confirmation.text}</span>
           </div>
         )}
         {remainingIssues.length === 0 && !confirmation ? (
@@ -288,7 +288,12 @@ export function TeammateIssuesPopover({
                 >
                   <IssueStatusGlyph state={issue.state} />
                   <span
-                    className={cn("min-w-0 flex-1", open ? "text-chat leading-5 font-semibold whitespace-normal" : "truncate font-medium")}
+                    className={cn(
+                      "min-w-0 flex-1",
+                      open
+                        ? "line-clamp-2 text-chat leading-5 font-semibold [overflow-wrap:anywhere] [hyphens:auto]"
+                        : "truncate font-medium",
+                    )}
                   >
                     {issue.title}
                   </span>
@@ -296,7 +301,7 @@ export function TeammateIssuesPopover({
                 </button>
                 {open && (
                   <div className="px-4 pb-3.5 pl-[42px] text-body text-[var(--eh-text-muted)]">
-                    {issue.body && <p>{issue.body}</p>}
+                    {issue.body && <p className="line-clamp-3 [overflow-wrap:anywhere] [hyphens:auto]">{issue.body}</p>}
                     {issue.state === "needs" && issue.options.length > 0 && (
                       <div data-ring-group="true" role="group" aria-label="Answer" className="mt-3 flex flex-wrap gap-2">
                         {issue.options.map((opt, optIdx) => {
