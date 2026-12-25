@@ -1,16 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Image, StyleSheet, View, type ImageLoadEvent, type ImageStyle, type StyleProp } from "react-native";
 import { isServerPath } from "@/api";
 import { api, serverImageLoader } from "@/services";
 import { useTheme } from "@/theme";
 import { Icon } from "@/ui";
-import { withThumbWidth } from "./serverImageLoader";
+import { resolveImageAspectRatio, resolveThumbHashPlaceholder, withThumbWidth } from "./serverImageLoader";
 
 export interface ServerImageProps {
   /** A server path (/uploads/…, /api/artifacts/<id>) or an https address. */
   path: string;
   /** Optional target pixel width for `/uploads/` thumbnails when supported by the server. */
   thumbWidth?: number;
+  /** Optional intrinsic width in pixels for frame-0 aspect ratio reservation. */
+  width?: number | null;
+  /** Optional intrinsic height in pixels for frame-0 aspect ratio reservation. */
+  height?: number | null;
+  /** Optional base64-encoded ThumbHash placeholder shown immediately until the image loads. */
+  thumbhash?: string | null;
   style?: StyleProp<ImageStyle>;
   resizeMode?: "cover" | "contain";
   accessibilityLabel?: string;
@@ -20,9 +26,20 @@ export interface ServerImageProps {
 
 /**
  * A picture from OpenSecond's server, loaded over the authenticated transport tunnel when on relay
- * (or directly with session headers on LAN), with automatic fallback and a spinner until it lands.
+ * (or directly with session headers on LAN), reserving aspect ratio at frame 0 and showing an
+ * instant blurred ThumbHash placeholder when available (or a spinner otherwise).
  */
-export function ServerImage({ path, thumbWidth, style, resizeMode = "cover", accessibilityLabel, onImageSize }: ServerImageProps) {
+export function ServerImage({
+  path,
+  thumbWidth,
+  width,
+  height,
+  thumbhash,
+  style,
+  resizeMode = "cover",
+  accessibilityLabel,
+  onImageSize,
+}: ServerImageProps) {
   const { colors } = useTheme();
   const isHttps = /^https:\/\//.test(path);
   const serverPath = isServerPath(path);
@@ -66,6 +83,8 @@ export function ServerImage({ path, thumbWidth, style, resizeMode = "cover", acc
   const hasAttempt = isHttps || serverPath;
   const [imgState, setImgState] = useState<{ key: string; status: "shown" | "failed" } | null>(null);
   const effectiveState = !hasAttempt || transportFailed ? "failed" : imgState?.key === requestPath ? imgState.status : "loading";
+  const aspectRatio = useMemo(() => resolveImageAspectRatio({ width, height, thumbhash }), [width, height, thumbhash]);
+  const placeholderUri = useMemo(() => resolveThumbHashPlaceholder(thumbhash), [thumbhash]);
 
   const handleLoad = (e: ImageLoadEvent) => {
     setImgState({ key: requestPath, status: "shown" });
@@ -79,7 +98,16 @@ export function ServerImage({ path, thumbWidth, style, resizeMode = "cover", acc
   };
 
   return (
-    <View style={[styles.frame, { backgroundColor: colors.surfaceRaised }, style]}>
+    <View style={[styles.frame, { backgroundColor: colors.surfaceRaised }, aspectRatio !== null ? { aspectRatio } : undefined, style]}>
+      {effectiveState === "loading" && placeholderUri !== null && (
+        <Image
+          testID="server-image-placeholder"
+          source={{ uri: placeholderUri }}
+          style={StyleSheet.absoluteFill}
+          resizeMode={resizeMode}
+          blurRadius={2}
+        />
+      )}
       {source && (
         <Image
           source={source}
@@ -90,7 +118,7 @@ export function ServerImage({ path, thumbWidth, style, resizeMode = "cover", acc
           accessibilityLabel={accessibilityLabel}
         />
       )}
-      {effectiveState !== "shown" && (
+      {effectiveState !== "shown" && (effectiveState === "failed" || placeholderUri === null) && (
         <View style={[StyleSheet.absoluteFill, styles.center]} pointerEvents="none">
           {effectiveState === "loading" ? (
             <ActivityIndicator color={colors.textTertiary} />

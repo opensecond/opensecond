@@ -1,3 +1,12 @@
+import { resolveImageAspectRatio, thumbHashToDataUri } from "./thumbHash";
+
+export { resolveImageAspectRatio };
+
+/** Resolves a ThumbHash string into a cached blurred PNG data URI placeholder for frame-0 rendering. */
+export function resolveThumbHashPlaceholder(thumbhash?: string | null): string | null {
+  return thumbHashToDataUri(thumbhash);
+}
+
 /** Appends `?w=<px>` (and optional `&fmt=<format>`) to `/uploads/...` paths when absent. */
 export function withThumbWidth(path: string, thumbWidth?: number, thumbFormat?: "webp" | "jpeg" | null): string {
   if (!thumbWidth || !Number.isFinite(thumbWidth) || thumbWidth <= 0) return path;

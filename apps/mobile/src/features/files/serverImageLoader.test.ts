@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createServerImageLoader, withThumbWidth } from "./serverImageLoader";
+import { createServerImageLoader, resolveImageAspectRatio, resolveThumbHashPlaceholder, withThumbWidth } from "./serverImageLoader";
 
 function binaryResponse(bytes: Uint8Array, status = 200, contentType = "image/png") {
   return {
@@ -58,5 +58,12 @@ describe("serverImageLoader", () => {
     expect(await loader.load("/uploads/cached.png", { thumbWidth: 320 })).toBe("file:///cache/thumb.png");
     expect(fetchResponse).not.toHaveBeenCalled();
     expect(diskCache.put).not.toHaveBeenCalled();
+  });
+
+  it("exposes ThumbHash placeholder and aspect ratio helpers", () => {
+    expect(resolveThumbHashPlaceholder(null)).toBeNull();
+    expect(resolveThumbHashPlaceholder("invalid")).toBeNull();
+    expect(resolveImageAspectRatio({ width: 800, height: 400 })).toBe(2);
+    expect(resolveImageAspectRatio({ width: null, height: null, thumbhash: null })).toBeNull();
   });
 });

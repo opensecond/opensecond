@@ -1,7 +1,14 @@
-import { useEffect, useId, useMemo, useRef, useState, type ComponentRef } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentType } from "react";
 import { AppState, StyleSheet, View } from "react-native";
-import { useReducedMotion } from "react-native-reanimated";
-import Svg, { Circle, ClipPath, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop } from "react-native-svg";
+import Animated, {
+  runOnJS,
+  useAnimatedProps,
+  useFrameCallback,
+  useReducedMotion,
+  useSharedValue,
+  type FrameInfo,
+} from "react-native-reanimated";
+import Svg, { Circle, ClipPath, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop, type GProps } from "react-native-svg";
 import {
   BOT_BODY_GRADIENT_GEOMETRY,
   BOT_BODY_RADIUS,
@@ -20,24 +27,22 @@ import {
   BOT_MOTION_VIEW_BOX,
   SPACE_BUN_LEFT_PATH,
   SPACE_BUN_RIGHT_PATH,
-  advanceThinkingRig,
-  createThinkingRig,
-  dotMatrix,
-  eyeMatrix,
   formatMatrixSvg,
-  hairMatrix,
   isSpaceBunsStyle,
-  rigMatrix,
-  sampleThinkingFrame,
-  setThinkingRigPhase,
   staticThinkingFrame,
-  translateMatrix,
-  type ThinkingFrame,
   type ThinkingMoveCode,
   type ThinkingPhase,
-  type ThinkingRigState,
 } from "@opensecond/bot-icons/motion";
 import { useTheme, type CastRole } from "@/theme";
+import {
+  advanceWorkletRig,
+  buildStaticWorkletFrameMatrices,
+  createWorkletRig,
+  sampleWorkletFrameMatrices,
+  setWorkletRigPhase,
+  type WorkletFrameMatrices,
+  type WorkletRigState,
+} from "./hairBotWorklet";
 
 export interface LivingHairBotProps {
   role: CastRole;
@@ -55,16 +60,30 @@ export interface LivingHairBotProps {
   happy?: boolean;
   /** Renders a calm static character inside compact badges such as `ThinkingSheet`. */
   still?: boolean;
-  /** Pauses `requestAnimationFrame` playback when off screen, unfocused, or covered. */
+  /** Pauses UI-thread animation playback when off screen, unfocused, or covered. */
   paused?: boolean;
   /** Optional explicit move override for tests and previews. */
   initialMove?: ThinkingMoveCode;
+  /** Optional initial move clock offset in seconds for deterministic pose seeding. */
+  clockOffset?: number;
   /** Optional ambient aura ring (off by default in W12.6 waiting row). */
   showAura?: boolean;
   testID?: string;
 }
 
-type SvgGroupRef = ComponentRef<typeof G>;
+type AnimatedSvgGroupProps = GProps & { matrix?: number[]; opacity?: number };
+type AnimatedGroupComponent = ComponentType<GProps & { animatedProps?: Partial<AnimatedSvgGroupProps> }>;
+
+const AnimatedG: AnimatedGroupComponent =
+  typeof Animated?.createAnimatedComponent === "function"
+    ? (Animated.createAnimatedComponent(G) as unknown as AnimatedGroupComponent)
+    : (G as unknown as AnimatedGroupComponent);
+
+const useFrameCallbackSafe: typeof useFrameCallback =
+  typeof useFrameCallback === "function" ? useFrameCallback : () => ({ setActive: () => undefined, isActive: false, callbackId: -1 });
+
+const useAnimatedPropsSafe: typeof useAnimatedProps =
+  typeof useAnimatedProps === "function" ? useAnimatedProps : <Props extends object>(updater: () => Partial<Props>) => updater();
 
 function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, "") || "lhb";
@@ -133,8 +152,9 @@ export function hairBotPalette(
 
 /**
  * Animated official `@opensecond/bot-icons` Hair Bot running W12.6 moves on the shared
- * `THINKING_CADENCE` (1.2s move / 2.4s J-swap plain typing dots) via `setNativeProps({ matrix, opacity })`
- * on an expanded headroom SVG viewBox so native surfaces never clip hops, flips, bun swaps, or trailing dots.
+ * `THINKING_CADENCE` (1.2s move / 2.4s J-swap plain typing dots) on the Reanimated UI thread
+ * via `useFrameCallback` and `useAnimatedProps` on an expanded headroom SVG viewBox so native
+ * surfaces never clip hops, flips, bun swaps, or trailing dots even during heavy JS sync work.
  */
 export function LivingHairBot({
   role,
@@ -148,6 +168,7 @@ export function LivingHairBot({
   still = false,
   paused = false,
   initialMove,
+  clockOffset,
   showAura = false,
   testID,
 }: LivingHairBotProps) {
@@ -167,22 +188,45 @@ export function LivingHairBot({
     typeof AppState?.currentState === "string" ? AppState.currentState === "active" : true,
   );
 
-  const rigGroupRef = useRef<SvgGroupRef | null>(null);
-  const hairRef = useRef<SvgGroupRef | null>(null);
-  const bun1Ref = useRef<SvgGroupRef | null>(null);
-  const bun2Ref = useRef<SvgGroupRef | null>(null);
-  const leftEyeRef = useRef<SvgGroupRef | null>(null);
-  const rightEyeRef = useRef<SvgGroupRef | null>(null);
-  const happyRef = useRef<SvgGroupRef | null>(null);
-  const dot2Ref = useRef<SvgGroupRef | null>(null);
-  const dot3Ref = useRef<SvgGroupRef | null>(null);
-  const rigStateRef = useRef<ThinkingRigState | null>(null);
-  const rigKeyRef = useRef<string>("");
-
-  const initialFrame = useMemo(() => staticThinkingFrame(resolved.role, activePhase), [resolved.role, activePhase]);
-  const [clipFloor, setClipFloor] = useState(initialFrame.clipFloor);
-  const shouldAnimate = !reduced && !still && !paused && appActive;
   const staticDots = reduced && activePhase === "typing";
+  const shouldAnimate = !reduced && !still && !paused && appActive;
+  const rigKey = `${resolved.role}:${initialMove ?? ""}:${index}:${clockOffset ?? ""}`;
+  const rigKeyRef = useRef<string>(rigKey);
+
+  const initialRig = useMemo(
+    () =>
+      createWorkletRig(resolved.role, {
+        phase: activePhase,
+        initialMove,
+        seed: 17 + index * 97,
+        clockOffset,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- initial frame-0 seed; updates are synced in effect
+    [],
+  );
+  const initialMatrices = useMemo<WorkletFrameMatrices>(
+    () =>
+      reduced || still
+        ? buildStaticWorkletFrameMatrices(staticThinkingFrame(resolved.role, activePhase), staticDots)
+        : sampleWorkletFrameMatrices(
+            createWorkletRig(resolved.role, {
+              phase: activePhase,
+              initialMove,
+              seed: 17 + index * 97,
+              clockOffset,
+            }),
+            false,
+          ),
+    [activePhase, clockOffset, index, initialMove, reduced, resolved.role, staticDots, still],
+  );
+
+  const [clipFloor, setClipFloor] = useState(initialMatrices.clipFloor);
+  const effectiveClipFloor = reduced || still ? false : clipFloor;
+
+  const rigSV = useSharedValue<WorkletRigState>(initialRig);
+  const frameSV = useSharedValue<WorkletFrameMatrices>(initialMatrices);
+  const activeSV = useSharedValue<boolean>(shouldAnimate);
+  const clipFloorSV = useSharedValue<boolean>(initialMatrices.clipFloor);
 
   useEffect(() => {
     if (typeof AppState?.addEventListener !== "function") return undefined;
@@ -194,80 +238,130 @@ export function LivingHairBot({
     };
   }, []);
 
-  useEffect(() => {
-    const applyFrame = (frame: ThinkingFrame, calmTypingDots: boolean) => {
-      setClipFloor((prev) => (prev === frame.clipFloor ? prev : frame.clipFloor));
-      rigGroupRef.current?.setNativeProps?.({
-        matrix: [...rigMatrix(frame)],
-        opacity: calmTypingDots ? 0.55 : 1,
-      });
-      hairRef.current?.setNativeProps?.({
-        matrix: [...hairMatrix(frame)],
-        opacity: frame.hairOpacity,
-      });
-      bun1Ref.current?.setNativeProps?.({
-        matrix: [...translateMatrix(frame.bun1X, frame.bun1Y)],
-      });
-      bun2Ref.current?.setNativeProps?.({
-        matrix: [...translateMatrix(frame.bun2X, frame.bun2Y)],
-      });
-      leftEyeRef.current?.setNativeProps?.({
-        matrix: [...eyeMatrix(frame.leftEye)],
-        opacity: frame.leftEye.opacity,
-      });
-      rightEyeRef.current?.setNativeProps?.({
-        matrix: [...eyeMatrix(frame.rightEye)],
-        opacity: frame.rightEye.opacity,
-      });
-      happyRef.current?.setNativeProps?.({
-        matrix: [...translateMatrix(frame.happyTx, frame.happyTy)],
-        opacity: frame.happyOpacity,
-      });
-      dot2Ref.current?.setNativeProps?.({
-        matrix: [...dotMatrix(frame.dot2)],
-        opacity: frame.dot2.visible ? (calmTypingDots ? 0.78 : 1) : 0,
-      });
-      dot3Ref.current?.setNativeProps?.({
-        matrix: [...dotMatrix(frame.dot3)],
-        opacity: frame.dot3.visible ? 1 : 0,
-      });
-    };
+  const notifyClipFloor = useCallback((next: boolean) => {
+    setClipFloor((prev) => (prev === next ? prev : next));
+  }, []);
 
-    const rigKey = `${resolved.role}:${initialMove ?? ""}:${index}`;
-    if (!rigStateRef.current || rigKeyRef.current !== rigKey) {
+  const onFrame = useCallback(
+    (frameInfo: FrameInfo) => {
+      "worklet";
+      if (!activeSV.value) return;
+      const dtSec =
+        frameInfo.timeSincePreviousFrame !== null && frameInfo.timeSincePreviousFrame > 0 ? frameInfo.timeSincePreviousFrame / 1000 : 0;
+      const rig = rigSV.value;
+      if (dtSec > 0) advanceWorkletRig(rig, dtSec);
+      const nextFrame = sampleWorkletFrameMatrices(rig, false);
+      if (nextFrame.clipFloor !== clipFloorSV.value) {
+        /* eslint-disable-next-line react-hooks/immutability -- Reanimated SharedValue instances are updated on the UI thread by design */
+        clipFloorSV.value = nextFrame.clipFloor;
+        if (typeof runOnJS === "function") {
+          runOnJS(notifyClipFloor)(nextFrame.clipFloor);
+        }
+      }
+      /* eslint-disable-next-line react-hooks/immutability -- Reanimated SharedValue instances are updated on the UI thread by design */
+      frameSV.value = nextFrame;
+    },
+    [activeSV, clipFloorSV, frameSV, notifyClipFloor, rigSV],
+  );
+
+  const frameCallback = useFrameCallbackSafe(onFrame, false);
+
+  useEffect(() => {
+    /* eslint-disable-next-line react-hooks/immutability -- Reanimated SharedValue activation flag is written in an effect by design */
+    activeSV.value = shouldAnimate;
+    frameCallback.setActive(shouldAnimate);
+  }, [activeSV, frameCallback, shouldAnimate]);
+
+  useEffect(() => {
+    if (reduced || still) {
+      const staticFrame = buildStaticWorkletFrameMatrices(
+        staticThinkingFrame(resolved.role, activePhase),
+        reduced && activePhase === "typing",
+      );
+      /* eslint-disable-next-line react-hooks/immutability -- Reanimated SharedValue update syncs external animation runtime */
+      frameSV.value = staticFrame;
+      /* eslint-disable-next-line react-hooks/immutability -- Reanimated SharedValue update syncs external animation runtime */
+      clipFloorSV.value = false;
+      return;
+    }
+
+    if (rigKeyRef.current !== rigKey) {
       rigKeyRef.current = rigKey;
-      rigStateRef.current = createThinkingRig(resolved.role, {
+      const fresh = createWorkletRig(resolved.role, {
         phase: activePhase,
         initialMove,
         seed: 17 + index * 97,
+        clockOffset,
+      });
+      /* eslint-disable-next-line react-hooks/immutability -- Reanimated SharedValue update syncs external animation runtime */
+      rigSV.value = fresh;
+      const sampled = sampleWorkletFrameMatrices(fresh, false);
+      frameSV.value = sampled;
+      clipFloorSV.value = sampled.clipFloor;
+      queueMicrotask(() => notifyClipFloor(sampled.clipFloor));
+      return;
+    }
+
+    if (typeof rigSV.modify === "function") {
+      rigSV.modify((rig) => {
+        "worklet";
+        setWorkletRigPhase(rig, activePhase);
+        return rig;
       });
     } else {
-      setThinkingRigPhase(rigStateRef.current, activePhase);
+      const updated = rigSV.value;
+      setWorkletRigPhase(updated, activePhase);
+      rigSV.value = updated;
     }
+    const sampled = sampleWorkletFrameMatrices(rigSV.value, false);
+    frameSV.value = sampled;
+    clipFloorSV.value = sampled.clipFloor;
+    queueMicrotask(() => notifyClipFloor(sampled.clipFloor));
+  }, [activePhase, clipFloorSV, clockOffset, frameSV, index, initialMove, notifyClipFloor, reduced, resolved.role, rigKey, rigSV, still]);
 
-    if (reduced || still) {
-      applyFrame(staticThinkingFrame(resolved.role, activePhase), reduced && activePhase === "typing");
-      return undefined;
-    }
-
-    const rig = rigStateRef.current;
-    applyFrame(sampleThinkingFrame(rig), false);
-    if (!shouldAnimate || typeof requestAnimationFrame !== "function") return undefined;
-
-    let rafId = 0;
-    let lastTs: number | null = null;
-    const tick = (ts: number) => {
-      const dt = lastTs === null ? 0 : Math.max(0, (ts - lastTs) / 1000);
-      lastTs = ts;
-      if (dt > 0) advanceThinkingRig(rig, dt);
-      applyFrame(sampleThinkingFrame(rig), false);
-      rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => {
-      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
-    };
-  }, [activePhase, index, initialMove, reduced, resolved.role, shouldAnimate, still]);
+  const rigAnimatedProps = useAnimatedPropsSafe<AnimatedSvgGroupProps>(() => {
+    "worklet";
+    const f = frameSV.value;
+    return { matrix: [...f.rigMatrix], opacity: f.rigOpacity };
+  });
+  const hairAnimatedProps = useAnimatedPropsSafe<AnimatedSvgGroupProps>(() => {
+    "worklet";
+    const f = frameSV.value;
+    return { matrix: [...f.hairMatrix], opacity: f.hairOpacity };
+  });
+  const bun1AnimatedProps = useAnimatedPropsSafe<AnimatedSvgGroupProps>(() => {
+    "worklet";
+    return { matrix: [...frameSV.value.bun1Matrix] };
+  });
+  const bun2AnimatedProps = useAnimatedPropsSafe<AnimatedSvgGroupProps>(() => {
+    "worklet";
+    return { matrix: [...frameSV.value.bun2Matrix] };
+  });
+  const leftEyeAnimatedProps = useAnimatedPropsSafe<AnimatedSvgGroupProps>(() => {
+    "worklet";
+    const f = frameSV.value;
+    return { matrix: [...f.leftEyeMatrix], opacity: f.leftEyeOpacity };
+  });
+  const rightEyeAnimatedProps = useAnimatedPropsSafe<AnimatedSvgGroupProps>(() => {
+    "worklet";
+    const f = frameSV.value;
+    return { matrix: [...f.rightEyeMatrix], opacity: f.rightEyeOpacity };
+  });
+  const happyAnimatedProps = useAnimatedPropsSafe<AnimatedSvgGroupProps>(() => {
+    "worklet";
+    const f = frameSV.value;
+    return { matrix: [...f.happyMatrix], opacity: f.happyOpacity };
+  });
+  const dot2AnimatedProps = useAnimatedPropsSafe<AnimatedSvgGroupProps>(() => {
+    "worklet";
+    const f = frameSV.value;
+    return { matrix: [...f.dot2Matrix], opacity: f.dot2Opacity };
+  });
+  const dot3AnimatedProps = useAnimatedPropsSafe<AnimatedSvgGroupProps>(() => {
+    "worklet";
+    const f = frameSV.value;
+    return { matrix: [...f.dot3Matrix], opacity: f.dot3Opacity };
+  });
 
   const expanded = !still && !reduced;
   const svgSize = expanded ? size * (152 / 104) : size;
@@ -336,45 +430,65 @@ export function LivingHairBot({
               <Stop offset="1" stopColor={hairBot} />
             </LinearGradient>
           </Defs>
-          <G clipPath={clipFloor ? `url(#${uid}-floor)` : undefined}>
-            <G
-              ref={dot2Ref}
-              transform={formatMatrixSvg(dotMatrix(initialFrame.dot2))}
-              opacity={initialFrame.dot2.visible ? (staticDots ? 0.78 : 1) : 0}
+          <G clipPath={effectiveClipFloor ? `url(#${uid}-floor)` : undefined}>
+            <AnimatedG
+              animatedProps={dot2AnimatedProps}
+              transform={formatMatrixSvg(initialMatrices.dot2Matrix)}
+              opacity={initialMatrices.dot2Opacity}
             >
               <Circle r={BOT_DOT_RADIUS} fill={`url(#${uid}-body)`} />
-            </G>
-            <G ref={dot3Ref} transform={formatMatrixSvg(dotMatrix(initialFrame.dot3))} opacity={initialFrame.dot3.visible ? 1 : 0}>
+            </AnimatedG>
+            <AnimatedG
+              animatedProps={dot3AnimatedProps}
+              transform={formatMatrixSvg(initialMatrices.dot3Matrix)}
+              opacity={initialMatrices.dot3Opacity}
+            >
               <Circle r={BOT_DOT_RADIUS} fill={`url(#${uid}-body)`} />
-            </G>
-            <G ref={rigGroupRef} transform={formatMatrixSvg(rigMatrix(initialFrame))} opacity={staticDots ? 0.55 : 1}>
-              <G ref={hairRef} transform={formatMatrixSvg(hairMatrix(initialFrame))} opacity={initialFrame.hairOpacity}>
+            </AnimatedG>
+            <AnimatedG
+              animatedProps={rigAnimatedProps}
+              transform={formatMatrixSvg(initialMatrices.rigMatrix)}
+              opacity={initialMatrices.rigOpacity}
+            >
+              <AnimatedG
+                animatedProps={hairAnimatedProps}
+                transform={formatMatrixSvg(initialMatrices.hairMatrix)}
+                opacity={initialMatrices.hairOpacity}
+              >
                 {isBuns ? (
                   <>
-                    <G ref={bun1Ref} transform={formatMatrixSvg(translateMatrix(initialFrame.bun1X, initialFrame.bun1Y))}>
+                    <AnimatedG animatedProps={bun1AnimatedProps} transform={formatMatrixSvg(initialMatrices.bun1Matrix)}>
                       <Path d={SPACE_BUN_LEFT_PATH} fill={`url(#${uid}-hair)`} />
-                    </G>
-                    <G ref={bun2Ref} transform={formatMatrixSvg(translateMatrix(initialFrame.bun2X, initialFrame.bun2Y))}>
+                    </AnimatedG>
+                    <AnimatedG animatedProps={bun2AnimatedProps} transform={formatMatrixSvg(initialMatrices.bun2Matrix)}>
                       <Path d={SPACE_BUN_RIGHT_PATH} fill={`url(#${uid}-hair)`} />
-                    </G>
+                    </AnimatedG>
                   </>
                 ) : (
                   <Path d={resolved.hairstyle.path} fill={`url(#${uid}-hair)`} />
                 )}
-              </G>
+              </AnimatedG>
               <Circle r={BOT_BODY_RADIUS} fill={`url(#${uid}-body)`} />
-              <G ref={leftEyeRef} transform={formatMatrixSvg(eyeMatrix(initialFrame.leftEye))} opacity={initialFrame.leftEye.opacity}>
+              <AnimatedG
+                animatedProps={leftEyeAnimatedProps}
+                transform={formatMatrixSvg(initialMatrices.leftEyeMatrix)}
+                opacity={initialMatrices.leftEyeOpacity}
+              >
                 <Ellipse rx={5.2} ry={6.6} fill={BOT_FACE_INK} />
                 <Circle cx={-1.7} cy={-2.6} r={1.86} fill={BOT_FACE_SPARK} />
-              </G>
-              <G ref={rightEyeRef} transform={formatMatrixSvg(eyeMatrix(initialFrame.rightEye))} opacity={initialFrame.rightEye.opacity}>
+              </AnimatedG>
+              <AnimatedG
+                animatedProps={rightEyeAnimatedProps}
+                transform={formatMatrixSvg(initialMatrices.rightEyeMatrix)}
+                opacity={initialMatrices.rightEyeOpacity}
+              >
                 <Ellipse rx={5.2} ry={6.6} fill={BOT_FACE_INK} />
                 <Circle cx={-1.7} cy={-2.6} r={1.86} fill={BOT_FACE_SPARK} />
-              </G>
-              <G
-                ref={happyRef}
-                transform={formatMatrixSvg(translateMatrix(initialFrame.happyTx, initialFrame.happyTy))}
-                opacity={initialFrame.happyOpacity}
+              </AnimatedG>
+              <AnimatedG
+                animatedProps={happyAnimatedProps}
+                transform={formatMatrixSvg(initialMatrices.happyMatrix)}
+                opacity={initialMatrices.happyOpacity}
               >
                 <Path
                   testID={activePhase === "done" ? (testID ? `${testID}-happy-eyes` : "living-hair-bot-happy-eyes") : undefined}
@@ -384,8 +498,8 @@ export function LivingHairBot({
                   strokeLinecap="round"
                   fill="none"
                 />
-              </G>
-            </G>
+              </AnimatedG>
+            </AnimatedG>
           </G>
         </Svg>
       </View>

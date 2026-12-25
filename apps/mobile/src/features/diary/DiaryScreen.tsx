@@ -1,5 +1,6 @@
+import { FlashList } from "@shopify/flash-list";
 import { useLayoutEffect, useState } from "react";
-import { Alert, Platform, Pressable, RefreshControl, SectionList, StyleSheet, View } from "react-native";
+import { Alert, Platform, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import type { Note } from "@/api";
 import { ConnectionPill } from "@/features/connection/ConnectionPill";
 import { emberName } from "@/features/ember/name";
@@ -25,11 +26,38 @@ export function confirmDelete(uid: string): void {
   ]);
 }
 
-interface Group {
+export interface DiaryGroup {
   key: string;
   title: string;
   data: Note[];
 }
+
+export type DiaryListItem =
+  | { kind: "header"; dayKey: string; title: string }
+  | { kind: "entry"; note: Note; first: boolean }
+  | { kind: "note"; note: Note; first: boolean; last: boolean };
+
+/** Flattens day sections into FlashList items while preserving rounded card grouping flags. */
+export function flattenDiaryGroups(groups: readonly DiaryGroup[]): DiaryListItem[] {
+  if (groups.length === 0) return [];
+  const items: DiaryListItem[] = [];
+  for (const group of groups) {
+    items.push({ kind: "header", dayKey: group.key, title: group.title });
+    const ownCount = group.data.filter((n) => !isAssistants(n)).length;
+    group.data.forEach((note, index) => {
+      if (isAssistants(note)) {
+        items.push({ kind: "entry", note, first: index === 0 });
+      } else {
+        items.push({ kind: "note", note, first: index === 0, last: index === ownCount - 1 });
+      }
+    });
+  }
+  return items;
+}
+
+export const diaryListItemKey = (item: DiaryListItem): string => (item.kind === "header" ? `header:${item.dayKey}` : item.note.uid);
+
+export const getDiaryListItemType = (item: DiaryListItem): DiaryListItem["kind"] => item.kind;
 
 /**
  * The diary: one section a day, newest on top (`Today`, `Yesterday`, `Wednesday`, `Saturday 25 October`), your notes
@@ -47,7 +75,8 @@ export function DiaryScreen({ navigation }: RootScreenProps<"Diary">) {
   const ember = emberName(useOpenSecondState().data);
   const [menu, setMenu] = useState<Note | null>(null);
   const now = new Date();
-  const groups: Group[] = days(book).map((d) => ({ key: d.day, title: dayTitle(d.day, now), data: d.notes }));
+  const groups: DiaryGroup[] = days(book).map((d) => ({ key: d.day, title: dayTitle(d.day, now), data: d.notes }));
+  const flatItems = flattenDiaryGroups(groups);
 
   useLayoutEffect(() => {
     const write = () => navigation.navigate("QuickNote");
@@ -95,12 +124,13 @@ export function DiaryScreen({ navigation }: RootScreenProps<"Diary">) {
 
   return (
     <>
-      <SectionList<Note, Group>
-        sections={groups}
+      <FlashList<DiaryListItem>
+        data={flatItems}
+        extraData={{ book, ember }}
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={[{ padding: spacing.lg, paddingBottom: spacing.xxl }, groups.length === 0 && styles.grow]}
-        stickySectionHeadersEnabled={false}
-        keyExtractor={(note) => note.uid}
+        contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing.xxl, ...(flatItems.length === 0 ? { flexGrow: 1 } : {}) }}
+        keyExtractor={diaryListItemKey}
+        getItemType={getDiaryListItemType}
         refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.accent} />}
         ListHeaderComponent={banner ?? undefined}
         ListEmptyComponent={
@@ -111,40 +141,43 @@ export function DiaryScreen({ navigation }: RootScreenProps<"Diary">) {
             action={<Button label="New note" icon="create-outline" onPress={() => navigation.navigate("QuickNote")} />}
           />
         }
-        renderSectionHeader={({ section }) => (
-          <Text
-            variant="headline"
-            weight="600"
-            accessibilityRole="header"
-            style={{ paddingHorizontal: spacing.xs, paddingTop: spacing.lg, paddingBottom: spacing.sm }}
-          >
-            {section.title}
-          </Text>
-        )}
-        renderItem={({ item, index, section }) => {
-          if (isAssistants(item)) return <Entry note={item} ember={ember} first={index === 0} />;
+        renderItem={({ item }) => {
+          if (item.kind === "header") {
+            return (
+              <Text
+                variant="headline"
+                weight="600"
+                accessibilityRole="header"
+                style={{ paddingHorizontal: spacing.xs, paddingTop: spacing.lg, paddingBottom: spacing.sm }}
+              >
+                {item.title}
+              </Text>
+            );
+          }
+          if (item.kind === "entry") {
+            return <Entry note={item.note} ember={ember} first={item.first} />;
+          }
           // Your notes as one rounded group, a hairline between them; the assistant's entry, last, stands apart.
-          const own = section.data.filter((n) => !isAssistants(n));
-          const first = index === 0;
-          const last = index === own.length - 1;
           return (
             <View
               style={{
                 backgroundColor: colors.surface,
                 overflow: "hidden",
-                borderTopLeftRadius: first ? radius.lg : 0,
-                borderTopRightRadius: first ? radius.lg : 0,
-                borderBottomLeftRadius: last ? radius.lg : 0,
-                borderBottomRightRadius: last ? radius.lg : 0,
+                borderTopLeftRadius: item.first ? radius.lg : 0,
+                borderTopRightRadius: item.first ? radius.lg : 0,
+                borderBottomLeftRadius: item.last ? radius.lg : 0,
+                borderBottomRightRadius: item.last ? radius.lg : 0,
               }}
             >
-              {first ? null : <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: spacing.lg }} />}
+              {item.first ? null : (
+                <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: spacing.lg }} />
+              )}
               <NoteRow
-                note={item}
-                unsent={isUnsent(book, item.uid)}
-                refused={refusal(book, item.uid)}
-                onPress={() => navigation.navigate("QuickNote", { uid: item.uid })}
-                onLongPress={() => setMenu(item)}
+                note={item.note}
+                unsent={isUnsent(book, item.note.uid)}
+                refused={refusal(book, item.note.uid)}
+                onPress={() => navigation.navigate("QuickNote", { uid: item.note.uid })}
+                onLongPress={() => setMenu(item.note)}
               />
             </View>
           );
@@ -258,7 +291,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "flex-start" },
   center: { alignItems: "center" },
   fill: { flex: 1 },
-  grow: { flexGrow: 1 },
   time: { width: 64, fontVariant: ["tabular-nums"] },
   rtl: { writingDirection: "rtl", textAlign: "right" },
   banner: { flexDirection: "row", alignItems: "center" },

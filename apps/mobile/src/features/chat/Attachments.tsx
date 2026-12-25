@@ -5,12 +5,28 @@ import type { ChatFile } from "@/api";
 import { readText } from "@/features/files/fileOut";
 import { isReport, reportTitle, stem } from "@/features/files/files";
 import { ServerImage } from "@/features/files/ServerImage";
+import { resolveImageAspectRatio } from "@/features/files/serverImageLoader";
 import { queryKeys } from "@/state/query";
 import { useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
 
 /** A file as a message or a step carries it; a step's have no server path of their own. */
-export type ShownFile = Pick<ChatFile, "name" | "url" | "kind">;
+export type ShownFile = Pick<ChatFile, "name" | "url" | "kind" | "width" | "height" | "thumbhash">;
+
+/** Reserves an attachment photo's exact clamped frame at frame 0 to prevent layout jumps. */
+export function computeAttachmentFrame(
+  file: Pick<ShownFile, "width" | "height" | "thumbhash">,
+  single: boolean,
+): { width: number; height: number } {
+  if (!single) return { width: 120, height: 120 };
+  const ratio = resolveImageAspectRatio(file);
+  if (ratio === null) return { width: 220, height: 220 };
+  const clamped = Math.max(0.45, Math.min(2.4, ratio));
+  if (clamped >= 1) {
+    return { width: 240, height: Math.round(Math.max(110, 240 / clamped)) };
+  }
+  return { width: Math.round(Math.max(120, 260 * clamped)), height: 260 };
+}
 
 /**
  * What a message carries: pictures inline, HTML reports as cards, videos and other files as chips. A tap opens one full
@@ -44,10 +60,17 @@ function useOpen(file: ShownFile) {
 function Picture({ file, single }: { file: ShownFile; single: boolean }) {
   const { radius } = useTheme();
   const open = useOpen(file);
-  const size = single ? 220 : 120;
+  const frame = computeAttachmentFrame(file, single);
   return (
     <Pressable onPress={open} accessibilityRole="imagebutton" accessibilityLabel={`Picture ${file.name}`}>
-      <ServerImage path={file.url} thumbWidth={Math.round(size * 2)} style={{ width: size, height: size, borderRadius: radius.md }} />
+      <ServerImage
+        path={file.url}
+        thumbWidth={Math.round(frame.width * 2)}
+        width={file.width}
+        height={file.height}
+        thumbhash={file.thumbhash}
+        style={{ width: frame.width, height: frame.height, borderRadius: radius.md }}
+      />
     </Pressable>
   );
 }

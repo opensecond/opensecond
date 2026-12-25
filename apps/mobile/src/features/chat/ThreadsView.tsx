@@ -1,15 +1,6 @@
+import { FlashList } from "@shopify/flash-list";
 import { useMemo, useState } from "react";
-import {
-  Modal,
-  Pressable,
-  ScrollView,
-  SectionList,
-  StyleSheet,
-  TextInput,
-  View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import Animated, { FadeIn, SlideInRight, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { minTap, useTheme } from "@/theme";
@@ -49,6 +40,28 @@ export interface ThreadsViewProps extends ContextPanelProps {
   initialScrollY?: number;
   now?: Date;
 }
+
+export type ThreadListItem = { kind: "header"; section: ThreadSection } | { kind: "thread"; thread: ListedThread };
+
+/** Flattens thread sections into FlashList items while preserving folded headers and empty-list behavior. */
+export function flattenThreadSections(sections: readonly ThreadSection[], isOpen: (s: ThreadSection) => boolean): ThreadListItem[] {
+  if (sections.length === 0) return [];
+  const out: ThreadListItem[] = [];
+  for (const section of sections) {
+    out.push({ kind: "header", section });
+    if (isOpen(section)) {
+      for (const thread of section.threads) {
+        out.push({ kind: "thread", thread });
+      }
+    }
+  }
+  return out;
+}
+
+export const threadListItemKey = (item: ThreadListItem): string =>
+  item.kind === "header" ? `header:${item.section.key}` : `thread:${item.thread.id}`;
+
+export const getThreadListItemType = (item: ThreadListItem): ThreadListItem["kind"] => item.kind;
 
 /** Scrolled this far, the large title has gone under the top bar, which then carries the title itself. */
 const TITLE_GONE = 28;
@@ -95,6 +108,7 @@ export function ThreadsPage({
   const listing = tab === "threads";
   // A search opens every section, so no match hides in a folded one.
   const isOpen = (s: ThreadSection) => searching || s.collapsed === toggled.has(s.key);
+  const flatItems = flattenThreadSections(sections, isOpen);
   const toggle = (key: ThreadGroup) =>
     setToggled((cur) => {
       const next = new Set(cur);
@@ -128,12 +142,13 @@ export function ThreadsPage({
   const body = (
     <>
       {listing ? (
-        <SectionList
+        <FlashList<ThreadListItem>
           testID="threads-list"
           {...scrolling}
-          sections={sections.map((s) => ({ ...s, data: isOpen(s) ? s.threads : [] }))}
-          keyExtractor={(t) => t.id}
-          stickySectionHeadersEnabled={false}
+          data={flatItems}
+          extraData={{ toggled, searching, now }}
+          keyExtractor={threadListItemKey}
+          getItemType={getThreadListItemType}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -151,10 +166,17 @@ export function ThreadsPage({
                 : (emptyMessage ?? "No threads here yet. Work that gets a thread of its own shows up here.")}
             </Text>
           }
-          renderSectionHeader={({ section }) => (
-            <SectionHeader section={section} open={isOpen(section)} onPress={searching ? undefined : () => toggle(section.key)} />
-          )}
-          renderItem={({ item }) => <ThreadRow thread={item} now={now} onPress={() => onOpenThread(item)} />}
+          renderItem={({ item }) =>
+            item.kind === "header" ? (
+              <SectionHeader
+                section={item.section}
+                open={isOpen(item.section)}
+                onPress={searching ? undefined : () => toggle(item.section.key)}
+              />
+            ) : (
+              <ThreadRow thread={item.thread} now={now} onPress={() => onOpenThread(item.thread)} />
+            )
+          }
         />
       ) : (
         <ScrollView testID="threads-context" {...scrolling} showsVerticalScrollIndicator={false} contentContainerStyle={content}>

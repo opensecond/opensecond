@@ -1,6 +1,21 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { createStore } from "zustand/vanilla";
-import type { OpenSecondApi, SettingsChange } from "@/api";
+import type { Approval, ChatMsg, OpenSecondApi, RoomNotificationPatch, SettingsChange } from "@/api";
+import type { ApprovalAction } from "@/features/approvals/decision";
+import type { NormalizedRoomNotificationPrefs } from "@/features/notifications/model";
 import { inBackground } from "@/log";
+import {
+  runOptimisticApprovalDecision,
+  runOptimisticDecisionResponse,
+  runOptimisticMarkRoomRead,
+  runOptimisticMessagePin,
+  runOptimisticRoomMute,
+  runOptimisticRoomStatus,
+  type OptimisticChatStore,
+  type OptimisticDecisionCardInput,
+  type OptimisticRoomNotificationsStore,
+  type OptimisticRoomStatusInput,
+} from "./optimisticMutations";
 
 /** How long a tap on a task waits, undoable, before it is sent. */
 export const undoMs = 4_000;
@@ -40,6 +55,14 @@ export interface ActionsState {
   later: (task: number, now?: Date) => void;
   archive: (task: number) => void;
   unarchive: (task: number) => void;
+  showError: (text: string, task?: number) => void;
+  pinMessage: (room: number, message: ChatMsg) => Promise<boolean>;
+  unpinMessage: (room: number, messageId: number) => Promise<boolean>;
+  setRoomStatus: (input: OptimisticRoomStatusInput) => Promise<boolean>;
+  setRoomMute: (room: number, patch: RoomNotificationPatch, currentPrefs?: NormalizedRoomNotificationPrefs) => Promise<boolean>;
+  markRoomRead: (room: number, send?: () => Promise<unknown>) => Promise<boolean>;
+  decideApproval: (id: number, action: ApprovalAction) => Promise<Approval | null>;
+  respondDecisionCard: (input: OptimisticDecisionCardInput) => Promise<boolean>;
 }
 
 const closing = /^(leave it|not now|no)$/i;
@@ -49,6 +72,9 @@ export interface ActionsOptions {
   onApplied?: () => void;
   /** After a held action is canceled via Undo. */
   onUndo?: (task: number) => void;
+  queryClient?: QueryClient;
+  chat?: OptimisticChatStore;
+  roomNotifications?: OptimisticRoomNotificationsStore;
 }
 
 /**
@@ -97,6 +123,21 @@ export function createActionsStore(api: OpenSecondApi, options: ActionsOptions =
         toast: failed ?? (s.toast?.id === toast.id ? null : s.toast),
       }));
       if (failed) setTimeout(() => get().toast?.id === failed.id && set({ toast: null }), failedMs);
+    }
+
+    function showFailureToast(text: string, task = 0): void {
+      const failed: Toast = {
+        id: nextId++,
+        task,
+        text,
+        warn: false,
+        sending: false,
+        failed: true,
+        startedAt: Date.now(),
+        durationMs: failedMs,
+      };
+      set({ toast: failed });
+      setTimeout(() => get().toast?.id === failed.id && set({ toast: null }), failedMs);
     }
 
     function act(task: number, text: string, change: SettingsChange, failure: string, warn = false): void {
@@ -157,6 +198,94 @@ export function createActionsStore(api: OpenSecondApi, options: ActionsOptions =
 
       unarchive(task) {
         act(task, "Back in to do", { taskUnarchive: task }, "Not unarchived");
+      },
+
+      showError(text, task = 0) {
+        showFailureToast(text, task);
+      },
+
+      async pinMessage(room, message) {
+        if (!options.queryClient) return false;
+        return runOptimisticMessagePin({
+          api,
+          queryClient: options.queryClient,
+          chat: options.chat,
+          room,
+          message,
+          pinned: true,
+          onError: (msg) => showFailureToast(`Couldn't pin message: ${msg}`),
+        });
+      },
+
+      async unpinMessage(room, messageId) {
+        if (!options.queryClient) return false;
+        const held = options.chat?.getState().chats[room]?.find((m) => m.id === messageId);
+        const placeholder: ChatMsg = held ?? { id: messageId, mine: false, text: "", time: "", at: new Date().toISOString() };
+        return runOptimisticMessagePin({
+          api,
+          queryClient: options.queryClient,
+          chat: options.chat,
+          room,
+          message: placeholder,
+          pinned: false,
+          onError: (msg) => showFailureToast(`Couldn't unpin message: ${msg}`),
+        });
+      },
+
+      async setRoomStatus(input) {
+        if (!options.queryClient) return false;
+        return runOptimisticRoomStatus({
+          api,
+          queryClient: options.queryClient,
+          ...input,
+          onError: (msg) => showFailureToast(`Couldn't update channel: ${msg}`),
+        });
+      },
+
+      async setRoomMute(room, patch, currentPrefs) {
+        if (!options.queryClient) return false;
+        return runOptimisticRoomMute({
+          api,
+          queryClient: options.queryClient,
+          roomNotifications: options.roomNotifications,
+          room,
+          patch,
+          currentPrefs,
+          onError: (msg) => showFailureToast(`Couldn't update notifications: ${msg}`),
+        });
+      },
+
+      async markRoomRead(room, send) {
+        if (!options.queryClient) return false;
+        return runOptimisticMarkRoomRead({
+          api,
+          queryClient: options.queryClient,
+          room,
+          send,
+          onError: (msg) => showFailureToast(`Couldn't mark channel read: ${msg}`),
+        });
+      },
+
+      async decideApproval(id, action) {
+        if (!options.queryClient) return null;
+        return runOptimisticApprovalDecision({
+          api,
+          queryClient: options.queryClient,
+          id,
+          action,
+          onError: (msg) => showFailureToast(msg),
+        });
+      },
+
+      async respondDecisionCard(input) {
+        if (!options.queryClient) return false;
+        return runOptimisticDecisionResponse({
+          api,
+          queryClient: options.queryClient,
+          chat: options.chat,
+          ...input,
+          onError: (msg) => showFailureToast(`Answer not sent: ${msg}`, input.taskId ?? 0),
+        });
       },
     };
   });

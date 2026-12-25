@@ -551,6 +551,9 @@ export const talkStore = createTalkStore({
 export const actionsStore = createActionsStore(api, {
   onApplied: () => inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allStates }), "services: invalidateQueries"),
   onUndo: (task) => needsUiStore.getState().unrecordResolvedByTask(task),
+  queryClient,
+  chat: chatStore,
+  roomNotifications: roomNotificationsStore,
 });
 
 // The diary and the quick note: kept on this phone with what the server hasn't taken yet (src/features/diary/store.ts).
