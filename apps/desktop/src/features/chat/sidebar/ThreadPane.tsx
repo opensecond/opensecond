@@ -17,6 +17,7 @@ import {
   Button,
   CastTile,
   Checkbox,
+  ContextMenu,
   DropdownMenu,
   Icon,
   IconButton,
@@ -383,7 +384,34 @@ function UserBubble({
   const isIncident = hasIncidentReportBlock(message?.blocks);
   const reportable = Boolean(canReport && onReport && message?.messageId && message.messageId > 0 && !isIncident);
   const opsDesc = reportable ? buildOpsMenuDescriptor(receipt, localOpsReport) : null;
-  return (
+  const opsMenuItems =
+    opsDesc && message
+      ? [
+          {
+            id: "report-ops",
+            label: opsDesc.label,
+            subtitle: opsDesc.subtitle,
+            disabled: opsDesc.disabled,
+            icon: <Icon name="bug" className="h-3.5 w-3.5" />,
+            onSelect: () => {
+              if ((opsDesc.kind === "open" || opsDesc.kind === "investigating") && receipt) {
+                store
+                  .getState()
+                  .jumpToMessage(receipt.targetRoomId, receipt.reportMessageId)
+                  .then((found) => {
+                    if (!found) pushToast({ title: "The message was deleted", tone: "info" });
+                  })
+                  .catch(() => undefined);
+              } else if (opsDesc.kind === "report_again" && receipt) {
+                onReport?.(message, { previousReportId: receipt.reportId });
+              } else {
+                onReport?.(message, { localEntry: localOpsReport });
+              }
+            },
+          },
+        ]
+      : null;
+  const bubbleBody = (
     <div className="group flex flex-col items-end gap-1">
       {isIncident && message?.blocks?.length && roomId != null && onNavigate ? (
         <div className="w-full max-w-[460px]">
@@ -416,35 +444,12 @@ function UserBubble({
           />
         </Suspense>
       )}
-      {opsDesc && message && (
+      {opsMenuItems && message && (
         <div className="flex h-6 items-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
           <DropdownMenu
             align="end"
             aria-label="Message actions"
-            items={[
-              {
-                id: "report-ops",
-                label: opsDesc.label,
-                subtitle: opsDesc.subtitle,
-                disabled: opsDesc.disabled,
-                icon: <Icon name="bug" className="h-3.5 w-3.5" />,
-                onSelect: () => {
-                  if ((opsDesc.kind === "open" || opsDesc.kind === "investigating") && receipt) {
-                    store
-                      .getState()
-                      .jumpToMessage(receipt.targetRoomId, receipt.reportMessageId)
-                      .then((found) => {
-                        if (!found) pushToast({ title: "The message was deleted", tone: "info" });
-                      })
-                      .catch(() => undefined);
-                  } else if (opsDesc.kind === "report_again" && receipt) {
-                    onReport?.(message, { previousReportId: receipt.reportId });
-                  } else {
-                    onReport?.(message, { localEntry: localOpsReport });
-                  }
-                },
-              },
-            ]}
+            items={opsMenuItems}
             trigger={({ toggle, "aria-expanded": expanded, "aria-haspopup": haspopup }) => (
               <IconButton
                 size="sm"
@@ -462,6 +467,12 @@ function UserBubble({
         </div>
       )}
     </div>
+  );
+  if (!opsMenuItems) return bubbleBody;
+  return (
+    <ContextMenu items={() => opsMenuItems} aria-label="Message actions">
+      {bubbleBody}
+    </ContextMenu>
   );
 }
 
@@ -504,7 +515,33 @@ function ThreadTurn({
   const isIncident = hasIncidentReportBlock(message.blocks);
   const reportable = Boolean(canReport && onReport && message.messageId && message.messageId > 0 && !isIncident);
   const opsDesc = reportable ? buildOpsMenuDescriptor(receipt, localOpsReport) : null;
-  return (
+  const opsMenuItems = opsDesc
+    ? [
+        {
+          id: "report-ops",
+          label: opsDesc.label,
+          subtitle: opsDesc.subtitle,
+          disabled: opsDesc.disabled,
+          icon: <Icon name="bug" className="h-3.5 w-3.5" />,
+          onSelect: () => {
+            if ((opsDesc.kind === "open" || opsDesc.kind === "investigating") && receipt) {
+              store
+                .getState()
+                .jumpToMessage(receipt.targetRoomId, receipt.reportMessageId)
+                .then((found) => {
+                  if (!found) pushToast({ title: "The message was deleted", tone: "info" });
+                })
+                .catch(() => undefined);
+            } else if (opsDesc.kind === "report_again" && receipt) {
+              onReport?.(message, { previousReportId: receipt.reportId });
+            } else {
+              onReport?.(message, { localEntry: localOpsReport });
+            }
+          },
+        },
+      ]
+    : null;
+  const turnBody = (
     <div className="group flex gap-[13px]" data-author-agent-id={message.authorAgentId ?? undefined}>
       <TurnAvatar name={teammate ?? message.authorAgentId ?? message.author} isLead={message.role === "Lead"} />
       <div className="min-w-0 flex-1">
@@ -570,35 +607,12 @@ function ThreadTurn({
             />
           </Suspense>
         )}
-        {opsDesc && (
+        {opsMenuItems && (
           <div className="mt-0.5 flex h-6 items-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
             <DropdownMenu
               align="start"
               aria-label="Message actions"
-              items={[
-                {
-                  id: "report-ops",
-                  label: opsDesc.label,
-                  subtitle: opsDesc.subtitle,
-                  disabled: opsDesc.disabled,
-                  icon: <Icon name="bug" className="h-3.5 w-3.5" />,
-                  onSelect: () => {
-                    if ((opsDesc.kind === "open" || opsDesc.kind === "investigating") && receipt) {
-                      store
-                        .getState()
-                        .jumpToMessage(receipt.targetRoomId, receipt.reportMessageId)
-                        .then((found) => {
-                          if (!found) pushToast({ title: "The message was deleted", tone: "info" });
-                        })
-                        .catch(() => undefined);
-                    } else if (opsDesc.kind === "report_again" && receipt) {
-                      onReport?.(message, { previousReportId: receipt.reportId });
-                    } else {
-                      onReport?.(message, { localEntry: localOpsReport });
-                    }
-                  },
-                },
-              ]}
+              items={opsMenuItems}
               trigger={({ toggle, "aria-expanded": expanded, "aria-haspopup": haspopup }) => (
                 <IconButton
                   size="sm"
@@ -618,6 +632,12 @@ function ThreadTurn({
         {children}
       </div>
     </div>
+  );
+  if (!opsMenuItems) return turnBody;
+  return (
+    <ContextMenu items={() => opsMenuItems} aria-label="Message actions">
+      {turnBody}
+    </ContextMenu>
   );
 }
 
@@ -1097,9 +1117,8 @@ export function ThreadPane({
   const navigateRoute = (route: DesktopRoute) => store.getState().navigate(route);
   const canReportInThread = Boolean(
     fetchedDetail?.canReport ??
-    (threadRoomId != null
-      ? state?.rooms?.find((r) => r.id === threadRoomId)?.canReport
-      : state?.rooms?.find((r) => r.id === roomId)?.canReport),
+    (threadRoomId != null ? state?.rooms?.find((r) => r.id === threadRoomId)?.canReport : undefined) ??
+    state?.rooms?.find((r) => r.id === roomId)?.canReport,
   );
   const serverUnreachable = connectionMode === "offline";
   const openReportForThreadMessage = (

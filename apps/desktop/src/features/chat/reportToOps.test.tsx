@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeOpsReportDigest, type OpsDigestAuthorKind } from "@opensecond/connect/ops-digest";
 import { ApiError, type OpenSecondApiClient } from "@/api/client.ts";
@@ -196,6 +196,7 @@ describe("Desktop Report to Ops", () => {
     const store = makeLiveStore({ opsReportPreview, reportMessageToOps });
     const onClose = vi.fn();
     const msg: ChatMsg = { id: 42, mine: false, text: "raw secret text", time: "19:25", at: "2026-12-24T19:25:00.000Z" };
+    store.setState({ roomMessages: { 14: [msg] } });
 
     render(
       <ThemeProvider>
@@ -225,8 +226,9 @@ describe("Desktop Report to Ops", () => {
     expect(runChip).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByTestId("ops-detail-panel-run")).toHaveTextContent("Studio Mini");
     expect(screen.getByTestId("ops-detail-panel-run")).toHaveTextContent("sess-8");
+    expect(screen.getByTestId("ops-detail-panel-run")).toHaveTextContent("(only the number)");
 
-    // Enter in note submits with client-computed SHA-256 digest.
+    // Enter in note submits with client-computed SHA-256 digest and immediately patches receipt.
     const noteInput = screen.getByTestId("ops-note-input");
     fireEvent.change(noteInput, { target: { value: "Stalled reply" } });
     fireEvent.keyDown(noteInput, { key: "Enter" });
@@ -250,6 +252,57 @@ describe("Desktop Report to Ops", () => {
       reporterName: "Alex",
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+    const patched = store.getState().roomMessages[14]?.find((m) => m.id === 42);
+    expect(patched?.blocks?.some((b) => b.kind === "ops_report_receipt")).toBe(true);
+  });
+
+  it("keeps note on send failure, shows Try again/Close/Discard, and does not toast Already reported on retry", async () => {
+    const opsReportPreview = vi.fn().mockResolvedValue(samplePreview());
+    const reportMessageToOps = vi.fn().mockRejectedValueOnce(new ApiError(500, "Temporary failure")).mockResolvedValueOnce({
+      ok: true,
+      alreadyReported: true,
+      reportId: 7,
+      targetRoomId: 20,
+      targetRoomName: "ops",
+      reportMessageId: 500,
+      sourceRoomId: 14,
+      sourceMessageId: 42,
+      receipt: sampleReceipt(),
+      incident: sampleIncident(),
+    });
+    const store = makeLiveStore({ opsReportPreview, reportMessageToOps });
+    const onClose = vi.fn();
+
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={store}>
+            <ReportToOpsDialog
+              message={{ id: 42, mine: false, text: "hello", time: "19:25", at: "2026-12-24T19:25:00.000Z" }}
+              roomId={14}
+              onClose={onClose}
+            />
+          </WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(opsReportPreview).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByTestId("ops-note-input"), { target: { value: "keep this note" } });
+    fireEvent.click(screen.getByTestId("ops-report-submit"));
+
+    await waitFor(() => expect(screen.getByTestId("ops-report-error")).toHaveTextContent("Didn't send. Your note is kept."));
+    expect(screen.getByTestId("ops-note-input")).toHaveValue("keep this note");
+    expect(screen.getByTestId("ops-report-submit")).toHaveTextContent("Try again");
+    expect(screen.getByTestId("ops-discard-report")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+
+    // Retrying our own failed send with Cmd+Enter succeeds without false "Already reported".
+    fireEvent.keyDown(screen.getByTestId("report-to-ops-dialog"), { key: "Enter", metaKey: true });
+    await waitFor(() => expect(reportMessageToOps).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText("Already reported")).toBeNull();
+    expect(screen.getByText("Reported to #ops")).toBeTruthy();
   });
 
   it("blocks send when online preview fails and offers Try again", async () => {
@@ -316,7 +369,7 @@ describe("Desktop Report to Ops", () => {
               digest: "new-digest-2",
               fields: [],
               excerpt: "Edited again",
-              note: "my [secret]",
+              note: "my [secret-2]",
               context: [],
               preview: samplePreview({ source: { ...samplePreview().source, excerpt: "Edited again" } }),
             },
@@ -351,6 +404,8 @@ describe("Desktop Report to Ops", () => {
     fireEvent.click(screen.getByTestId("ops-report-submit"));
     await waitFor(() => expect(screen.getByTestId("ops-mismatch-banner")).toHaveTextContent(opsMismatchBanner("message_changed")));
     expect(screen.getByTestId("ops-message-changed-badge")).toHaveTextContent("Changed");
+    // Simultaneous redaction updates note even when primary mismatch reason is message_changed.
+    expect(screen.getByTestId("ops-note-input")).toHaveValue("my [secret-2]");
   });
 
   it("queues offline reports, handles review/discard on reconnect, and clears on sign-out", async () => {
@@ -400,14 +455,72 @@ describe("Desktop Report to Ops", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(store.getState().opsOutboxByMessage[42]?.status).toBe("pending");
 
+    // Reconnect while dialog is open for a pending entry: drain must HOLD it until close.
+    const pendingEntry = store.getState().opsOutboxByMessage[42]!;
+    const holdReportSpy = vi.fn().mockResolvedValue({
+      ok: true,
+      alreadyReported: false,
+      reportId: 7,
+      targetRoomId: 20,
+      targetRoomName: "ops",
+      reportMessageId: 500,
+      sourceRoomId: 14,
+      sourceMessageId: 42,
+      receipt: sampleReceipt(),
+      incident: sampleIncident(),
+    });
+    const holdStore = makeLiveStore({ reportMessageToOps: holdReportSpy }, "live");
+    holdStore.setState({ opsOutboxByMessage: { 42: pendingEntry } });
+    const { unmount: unmountHeld } = render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={holdStore}>
+            <ReportToOpsDialog
+              message={{ id: 42, mine: false, text: "offline msg", time: "19:25", at: "2026-12-24T19:25:00.000Z" }}
+              roomId={14}
+              roomName="general"
+              localEntry={pendingEntry}
+              onClose={vi.fn()}
+            />
+          </WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+    await holdStore.getState().drainOpsOutbox();
+    expect(holdReportSpy).not.toHaveBeenCalled();
+    unmountHeld();
+    await waitFor(() => expect(holdReportSpy).toHaveBeenCalledTimes(1));
+
     // Reconnect and drain -> 409 puts entry into review.
     store.setState({ connectionMode: "live" });
     await store.getState().drainOpsOutbox();
     expect(store.getState().opsOutboxByMessage[42]?.status).toBe("review");
     expect(store.getState().opsOutboxByMessage[42]?.payload.reviewReason).toBe("message_changed");
 
+    // Verify saved offline telemetry is preserved across reconnect when opening a queued/review entry.
+    const reviewEntry = store.getState().opsOutboxByMessage[42]!;
+    cleanup();
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={store}>
+            <ReportToOpsDialog
+              message={{ id: 42, mine: false, text: "offline msg", time: "19:25", at: "2026-12-24T19:25:00.000Z" }}
+              roomId={14}
+              roomName="general"
+              localEntry={reviewEntry}
+              onClose={vi.fn()}
+            />
+          </WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("ops-detail-chip-network")).toHaveTextContent("Offline");
+
     // Clear on sign-out wipes localStorage and store map.
-    store.getState().clearOpsOutbox();
+    act(() => {
+      store.getState().clearOpsOutbox();
+    });
     expect(store.getState().opsOutboxByMessage).toEqual({});
   });
 
@@ -488,11 +601,31 @@ describe("Desktop Report to Ops", () => {
         <ToastProvider>
           <WorkspaceStoreProvider value={store}>
             <OpsReportReceiptPill receipt={sampleReceipt({ reportId: 13, status: "resolved" })} />
+            <OpsReportReceiptPill
+              localEntry={{
+                clientId: "rev-1",
+                status: "review",
+                lastError: "Changed",
+                payload: {
+                  roomId: 14,
+                  messageId: 99,
+                  includeContext: false,
+                  digestVersion: 1,
+                  previewDigest: "d",
+                  clientReportId: "rev-1",
+                  clientReportedAt: "2026-12-24T19:30:00.000Z",
+                  reviewReason: "message_changed",
+                  reviewMessage: "The message changed.",
+                },
+              }}
+              onOpenReview={noop}
+            />
           </WorkspaceStoreProvider>
         </ToastProvider>
       </ThemeProvider>,
     );
     expect(screen.getByTestId("ops-receipt-pill-13")).toHaveTextContent("Resolved in #ops");
+    expect(screen.getByTestId("ops-review-pill-99")).toHaveAttribute("aria-label", "Review before sending. The message changed.");
   });
 
   it("renders polished IncidentReportCard, omits Model/Run when runtime is null, supports Report again, and transitions forward", async () => {
@@ -511,7 +644,14 @@ describe("Desktop Report to Ops", () => {
       <ThemeProvider>
         <ToastProvider>
           <WorkspaceStoreProvider value={store}>
-            <IncidentReportCard block={sampleIncident({ source: { ...sampleIncident().source, authorIsGuest: true } })} />
+            <IncidentReportCard
+              block={sampleIncident({
+                source: { ...sampleIncident().source, authorIsGuest: true },
+                context: [
+                  { messageId: 41, at: "2026-12-24T19:20:00Z", authorKind: "owner", authorLabel: "Alex", excerpt: "Context before" },
+                ],
+              })}
+            />
           </WorkspaceStoreProvider>
         </ToastProvider>
       </ThemeProvider>,
@@ -526,6 +666,11 @@ describe("Desktop Report to Ops", () => {
     fireEvent.click(detailsToggle);
     expect(detailsToggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Studio Mini")).toBeTruthy();
+    const nearbyToggle = screen.getByTestId("incident-nearby-toggle-7");
+    expect(nearbyToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(nearbyToggle);
+    expect(nearbyToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("incident-nearby-list-7")).toHaveTextContent("Context before");
 
     fireEvent.click(screen.getByTestId("incident-jump-source-7"));
     await waitFor(() => expect(jumpSpy).toHaveBeenCalledWith(14, 42));

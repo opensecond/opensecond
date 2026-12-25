@@ -360,6 +360,7 @@ export function MessageBubble({
       entries.push({
         id: "track-issue",
         label: linkedIssueId != null ? `Open T-${linkedIssueId}` : "Track as issue",
+        subtitle: linkedIssueId != null ? "Tracked for your team" : "Something for your team to do",
         icon: <IssueEmblem size={14} />,
         onSelect: () => onTrackAsIssue?.(message),
       });

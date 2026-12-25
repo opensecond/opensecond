@@ -73,6 +73,7 @@ vi.mock("@/theme", () => ({
 }));
 vi.mock("react-native", () => ({
   AccessibilityInfo: { announceForAccessibility: vi.fn() },
+  ActivityIndicator: () => <span data-activity-indicator="true" />,
   Linking: { openURL: vi.fn(async () => undefined) },
   Platform: { OS: "ios" },
   StyleSheet: { hairlineWidth: 1, create: <T,>(s: T) => s },
@@ -260,7 +261,8 @@ describe("Mobile Report to Ops", () => {
     });
     expect(agentChips.map((c) => c.id)).toEqual(["room", "model", "run", "app", "network"]);
     expect(agentChips.find((c) => c.id === "run")?.rows).toContainEqual({ label: "Computer", value: "Studio Mini" });
-    expect(agentChips.find((c) => c.id === "run")?.rows).toContainEqual({ label: "Steps", value: "7" });
+    expect(agentChips.find((c) => c.id === "run")?.rows).toContainEqual({ label: "Steps", value: "7 (only the number)" });
+    expect(agentChips.find((c) => c.id === "app")?.label).toBe("0.1.0 on iOS");
 
     const humanChips = buildOpsDetailChips({
       source: { ...incident.source, authorKind: "owner" },
@@ -332,8 +334,15 @@ describe("Mobile Report to Ops", () => {
     expect(renderToStaticMarkup(<OpsReportReceiptPill localEntry={{ ...localBase, status: "review" }} />)).toContain(
       "Review before sending",
     );
+    expect(renderToStaticMarkup(<OpsReportReceiptPill localEntry={{ ...localBase, status: "review" }} />)).toContain("eye-outline");
+    expect(renderToStaticMarkup(<OpsReportReceiptPill localEntry={{ ...localBase, status: "pending" }} />)).toContain("time-outline");
+    expect(renderToStaticMarkup(<OpsReportReceiptPill localEntry={{ ...localBase, status: "failed" }} />)).toContain("refresh-outline");
     expect(renderToStaticMarkup(<OpsReportReceiptPill localEntry={{ ...localBase, status: "failed" }} />)).toContain("Try again");
-    expect(renderToStaticMarkup(<OpsReportReceiptPill receipt={receipt} />)).toContain('data-hitslop-top="11"');
+    const openPillHtml = renderToStaticMarkup(<OpsReportReceiptPill receipt={{ ...receipt, status: "open" }} />);
+    expect(openPillHtml).toContain("Reported to #ops");
+    expect(openPillHtml).toContain("bug");
+    expect(openPillHtml).toContain("chevron-forward");
+    expect(openPillHtml).toContain('data-hitslop-top="11"');
 
     const userReceiptHtml = renderToStaticMarkup(
       <UserBubble messageId={1} text="hello" onLink={() => undefined} blocks={[{ kind: "ops_report_receipt", payload: receipt }]} />,
@@ -359,6 +368,7 @@ describe("Mobile Report to Ops", () => {
           pickedUpBy: "Theo",
           note: undefined,
           runtime: null,
+          context: [{ messageId: 10, at: "2026-12-24T19:20:00Z", authorKind: "owner", authorLabel: "Alex", excerpt: "Earlier line" }],
         }}
         onJumpToMessage={() => undefined}
       />,
@@ -369,6 +379,8 @@ describe("Mobile Report to Ops", () => {
     expect(cardHtml).toContain("Problem with Lead&#x27;s message");
     expect(cardHtml).toContain("Guest");
     expect(cardHtml).toContain("All details");
+    expect(cardHtml).toContain("1 nearby message");
+    expect(cardHtml).toContain("0.1.0 on iOS");
     expect(cardHtml).toContain("Go to message");
     expect(cardHtml).not.toContain("Model");
     expect(cardHtml).not.toContain("run:");
@@ -397,13 +409,28 @@ describe("Mobile Report to Ops", () => {
         onJumpToRoomMessage={() => undefined}
       />,
     );
-    expect(offlineHtml).toContain("#ops gets your name and only this");
+    expect(offlineHtml).toContain("#ops gets your name and this");
     expect(offlineHtml).toContain("Add a note (optional)");
     expect(offlineHtml).toContain("0/280");
     expect(offlineHtml).toContain("You&#x27;re offline. It sends when you&#x27;re back.");
     expect(offlineHtml).toContain("Added when it sends: model, what it runs on");
     expect(offlineHtml).toContain("Send to #ops");
     expect(offlineHtml).not.toContain("ops-include-context");
+
+    const humanOfflineHtml = renderToStaticMarkup(
+      <ReportToOpsSheet
+        message={{ id: 100, mine: true, text: "My own message", time: "19:25", at: "2026-12-24T19:25:00.000Z" }}
+        roomId={14}
+        roomName="general"
+        spaceName="Workspace"
+        noInternet
+        serverUnreachable={false}
+        onFallback={false}
+        onClose={() => undefined}
+        onJumpToRoomMessage={() => undefined}
+      />,
+    );
+    expect(humanOfflineHtml).toContain("Added when it sends: linked task. Keys and passwords are hidden.");
 
     const deletedEntry: LocalOpsReportEntry = {
       clientId: "cid-del",
