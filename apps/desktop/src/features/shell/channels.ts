@@ -297,7 +297,7 @@ export function mentionCandidates(options: {
   bounded: boolean;
 }): MentionCandidate[] {
   const q = options.query.trim().toLowerCase();
-  const matches = (label: string) => !q || label.toLowerCase().includes(q);
+  const matches = (label: string) => !q || (/\s/.test(q) ? label.toLowerCase().startsWith(q) : label.toLowerCase().includes(q));
   const inRoster = new Set(options.roster.map((r) => r.agent));
   const out: MentionCandidate[] = [];
   for (const entry of options.roster) {

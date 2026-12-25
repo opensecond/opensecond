@@ -34,10 +34,20 @@ const composer = <Composer roomId={2} roomName="Desktop Shell" isWorking={false}
 const input = () => screen.getByLabelText<HTMLTextAreaElement>("Message Desktop Shell");
 
 describe("several teammates in one chat (W4.3)", () => {
-  it("invites you to bring someone in and shows who answers", () => {
+  it("invites you to bring someone in without a To: picker", () => {
     renderWithStore(composer);
     expect(input()).toHaveAttribute("placeholder", "Message Desktop Shell · type @ to bring someone in");
-    expect(screen.getByTestId("composer-to")).toHaveAccessibleName("To: OpenSecond");
+    expect(screen.queryByTestId("composer-to")).not.toBeInTheDocument();
+
+    const plus = screen.getByLabelText("Attach files");
+    const grid = screen.getByTestId("composer-templates");
+    const at = screen.getByTestId("composer-mention");
+    const mic = screen.getByLabelText("Dictate");
+    const send = screen.getByTestId("send-message-button");
+    expect(plus.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(grid.compareDocumentPosition(at) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(at.compareDocumentPosition(mic) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mic.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("the @ button starts a mention", async () => {
@@ -62,16 +72,34 @@ describe("several teammates in one chat (W4.3)", () => {
     expect(roomAgents(store)).toBe(before);
   });
 
-  it("picking a teammate in To: addresses it at the start of the draft", async () => {
-    const store = renderWithStore(composer);
-    fireEvent.change(input(), { target: { value: "what do you think?", selectionStart: 18 } });
-    fireEvent.click(screen.getByTestId("composer-to"));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Researcher" }));
-    expect(store.getState().drafts[2]).toBe("@Researcher what do you think?");
-    expect(screen.getByTestId("composer-to")).toHaveAccessibleName("To: Researcher");
-    fireEvent.click(screen.getByTestId("composer-to"));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "OpenSecond" }));
-    expect(store.getState().drafts[2]).toBe("what do you think?");
+  it("omits the To: picker in no-tag, one-tag, and two-tag states across dark and light themes and while working", () => {
+    for (const scheme of ["dark", "light"] as const) {
+      localStorage.setItem("opensecond:appearance", scheme);
+      for (const isWorking of [false, true]) {
+        const store = createWorkspaceStore({ demoMode: "preview" });
+        const base = store.getState().state!;
+        store.setState({ state: { ...base, emberName: { name: "OpenSecond", custom: false, at: null } } });
+        const { unmount } = render(
+          <ThemeProvider>
+            <ToastProvider>
+              <WorkspaceStoreProvider value={store}>
+                <Composer roomId={2} roomName="Desktop Shell" isWorking={isWorking} voiceSupported={false} />
+              </WorkspaceStoreProvider>
+            </ToastProvider>
+          </ThemeProvider>,
+        );
+        for (const text of ["", "@Researcher check this", "@Researcher and @Proof check this"]) {
+          fireEvent.change(input(), { target: { value: text, selectionStart: text.length } });
+          expect(screen.queryByTestId("composer-to")).not.toBeInTheDocument();
+          expect(screen.queryByText(/^To:/)).not.toBeInTheDocument();
+        }
+        if (isWorking) {
+          expect(screen.getByTestId("stop-turn-button")).toBeInTheDocument();
+        }
+        expect(screen.getByTestId("send-message-button")).toBeInTheDocument();
+        unmount();
+      }
+    }
   });
 
   it("shows a second opinion with both ways to go, each saying so in the chat", () => {

@@ -178,16 +178,18 @@ describe("desktop inline mention tags", () => {
     expect(msgs.at(-1)?.text).toBe("@Product-Designer and @Dr. Ada check");
   });
 
-  it("tracks To: picker by first tag, supports Option-Backspace, skips Cmd-Backspace and IME, and announces changes", () => {
+  it("omits To: picker across tag states, supports Option-Backspace, skips Cmd-Backspace and IME, and announces changes", () => {
     const store = createStoreWithAgents();
     renderWithStore(store, <Composer roomId={2} roomName="general" isWorking={false} voiceSupported={false} />);
+    expect(screen.queryByTestId("composer-to")).not.toBeInTheDocument();
 
     fireEvent.change(input(), { target: { value: "@Research", selectionStart: 9 } });
     fireEvent.keyDown(input(), { key: "Enter" });
     expect(screen.getByTestId("composer-mention-live")).toHaveTextContent("Researcher tagged");
+    expect(screen.queryByTestId("composer-to")).not.toBeInTheDocument();
 
     fireEvent.change(input(), { target: { value: `@Researcher and @Product${NBSP}Designer `, selectionStart: 34 } });
-    expect(screen.getByTestId("composer-to")).toHaveTextContent("To: Researcher");
+    expect(screen.queryByTestId("composer-to")).not.toBeInTheDocument();
 
     // IME composition should ignore Enter/Backspace handling.
     fireEvent.compositionStart(input());
@@ -205,6 +207,35 @@ describe("desktop inline mention tags", () => {
     fireEvent.keyDown(input(), { key: "Backspace", altKey: true });
     expect(store.getState().drafts[2]).toBe("@Researcher and ");
     expect(screen.getByTestId("composer-mention-live")).toHaveTextContent("Product Designer removed");
+  });
+
+  it("sends expected wire payloads for no tag, one tag, and two tags without rendering To: in dark or light mode", async () => {
+    for (const scheme of ["dark", "light"] as const) {
+      localStorage.setItem("opensecond:appearance", scheme);
+      const store = createStoreWithAgents();
+      const { unmount } = render(
+        <ThemeProvider>
+          <ToastProvider>
+            <WorkspaceStoreProvider value={store}>
+              <Composer roomId={2} roomName="general" isWorking={false} voiceSupported={false} />
+            </WorkspaceStoreProvider>
+          </ToastProvider>
+        </ThemeProvider>,
+      );
+
+      for (const [draft, expected] of [
+        ["Check the banner", "Check the banner"],
+        [`@Product${NBSP}Designer check the banner`, "@Product-Designer check the banner"],
+        [`@Product${NBSP}Designer and @Researcher check the banner`, "@Product-Designer and @Researcher check the banner"],
+      ] as const) {
+        fireEvent.change(input(), { target: { value: draft, selectionStart: draft.length } });
+        expect(screen.queryByTestId("composer-to")).not.toBeInTheDocument();
+        await store.getState().sendMessage(2);
+        expect((store.getState().roomMessages[2] ?? []).at(-1)?.text).toBe(expected);
+      }
+
+      unmount();
+    }
   });
 
   it("uses updated human mention tag colors in light and dark schemes", () => {

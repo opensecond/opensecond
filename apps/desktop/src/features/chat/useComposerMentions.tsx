@@ -67,8 +67,6 @@ function measureTextFits(el: HTMLTextAreaElement | null, name: string): boolean 
   return ctx.measureText(`@${name}`).width <= el.clientWidth - padLeft - padRight - 2;
 }
 
-const escapeName = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 export interface MentionProfile {
   id: string;
   name: string;
@@ -237,7 +235,6 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
   }, [agents, roster, people, serverCandidates, addedProfiles]);
   const spans = useMemo(() => findMentionSpans(draft, mentionEntries), [draft, mentionEntries]);
   const textDir = useMemo(() => mentionDirection(draft, spans), [draft, spans]);
-  const mentioned = useMemo(() => [...new Set(spans.map((s) => s.entry.name))], [spans]);
 
   const profileByName = useMemo(() => {
     const map = new Map<string, MentionProfile>();
@@ -787,30 +784,7 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
   const dialogs: ReactNode =
     roomId === null ? null : <AddExternalPeopleDialog open={inviting} onOpenChange={setInviting} roomId={roomId} />;
 
-  const toOptions = useMemo(() => roster.map((r) => ({ id: r.agent, label: rosterName(r, agents) })), [roster, agents]);
-  const lead = state?.emberName?.name?.trim() || agents.find((a) => a.id === MAIN_AGENT_ID)?.name || "OpenSecond";
-  const addressed = mentioned
-    .map((n) => toOptions.find((o) => o.id !== MAIN_AGENT_ID && normalizeMentionKey(o.label) === normalizeMentionKey(n)))
-    .find((o): o is NonNullable<typeof o> => Boolean(o));
-  const to =
-    roomId !== null && !bounded && toOptions.filter((o) => o.id !== MAIN_AGENT_ID).length > 0
-      ? {
-          current: addressed?.label ?? lead,
-          options: [{ id: MAIN_AGENT_ID, label: lead }, ...toOptions.filter((o) => o.id !== MAIN_AGENT_ID)],
-          pick: (label: string) => {
-            const stripped = addressed
-              ? draft.replace(
-                  new RegExp(`(^|\\s)\\u2068?@${escapeName(addressed.label).replace(/ /g, "[ \\u00A0-]+")}\\u2069?\\s?`, "iu"),
-                  "$1",
-                )
-              : draft;
-            const body = stripped.replace(/^\s+/, "");
-            const token = formatMentionToken(label, { keepTogether: fitsLine(label), rtl: RTL_RE.test(body) });
-            setDraft(label === lead ? body : `${token} ${body}`);
-            textareaRef.current?.focus();
-          },
-        }
-      : null;
+  const canMention = roomId !== null && !bounded && roster.some((r) => r.agent !== MAIN_AGENT_ID);
 
   return {
     open,
@@ -832,7 +806,7 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
     textDir,
     dialogs,
     ask,
-    to,
+    canMention,
     close: () => {
       lastActionRef.current = "esc";
       setAt(null);

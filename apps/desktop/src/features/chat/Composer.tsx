@@ -509,7 +509,7 @@ export function Composer({
         ? "Add a follow-up…"
         : stacked
           ? "Work on anything"
-          : mentions.to
+          : mentions.canMention
             ? `Message ${roomName} · type @ to bring someone in`
             : `Message ${roomName}`);
   // A target without a way to stop keeps Send while its work runs.
@@ -560,8 +560,8 @@ export function Composer({
     />
   );
 
-  // W4.3: in a chat with several teammates, @ brings someone in and To: says who answers next.
-  const mentionButton = mentions.to ? (
+  // W4.3: in a chat with several teammates, @ brings someone in.
+  const mentionButton = mentions.canMention ? (
     <Tooltip content="Mention a teammate">
       <button
         type="button"
@@ -583,27 +583,6 @@ export function Composer({
         <Icon name="at-sign" className="h-[19px] w-[19px]" aria-hidden="true" />
       </button>
     </Tooltip>
-  ) : null;
-  const toPicker = mentions.to ? (
-    <DropdownMenu
-      aria-label="Who answers"
-      side="top"
-      align="end"
-      items={mentions.to.options.map((o) => ({ id: o.id, label: o.label, onSelect: () => mentions.to?.pick(o.label) }))}
-      trigger={({ toggle, ...aria }) => (
-        <button
-          type="button"
-          data-testid="composer-to"
-          aria-label={`To: ${mentions.to?.current ?? ""}`}
-          onClick={toggle}
-          className="mr-1.5 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--eh-border-subtle)] px-3 text-list text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-border-heavy)]"
-          {...aria}
-        >
-          To: <b className="font-semibold text-[var(--eh-text)]">{mentions.to?.current}</b>
-          <Icon name="chevron-down" className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-      )}
-    />
   ) : null;
 
   const dictateButton = (
@@ -952,11 +931,11 @@ export function Composer({
           <>
             {/* Zone 1: the roomy text zone. */}
             {input}
-            {/* Zone 2: attach and templates on the left; model, context, queue mode, dictation and the action on the right. */}
+            {/* Zone 2: attach, templates and @ on the left; model, context, queue mode, dictation and the action on the right. */}
             <div className="flex items-center gap-1 px-2.5 pt-1 pb-2.5">
               {attachButton}
-              {!target && mentionButton}
               {!target && templatesButton}
+              {!target && mentionButton}
               <span className="flex-1" />
               {roomId !== null && (
                 // At rest the toolbar is as quiet as W1 draws it; the model and context show while you write or point at it.
@@ -968,7 +947,6 @@ export function Composer({
                   <ContextIndicator roomId={roomId} />
                 </span>
               )}
-              {!target && toPicker}
               {busyToggle}
               {dictateButton}
               {primaryAction}

@@ -1890,4 +1890,74 @@ mod tests {
             "at most one Smart agent wins: {verdicts:?}"
         );
     }
+
+    #[test]
+    fn routing_reaches_default_single_or_multiple_tagged_agents() {
+        let known = vec![
+            (AgentId::MAIN, "Maya".to_owned()),
+            (
+                AgentId::parse("designer").unwrap(),
+                "Product Designer".to_owned(),
+            ),
+            (AgentId::parse("theo").unwrap(), "Theo".to_owned()),
+        ];
+        let members = turns::Roster::new()
+            .with_member(
+                agent_id(&AgentId::MAIN).unwrap(),
+                turns::ParticipationMode::Active,
+                turns::LanePolicy::PerChannel,
+            )
+            .with_member(
+                turns::AgentId::new("designer").unwrap(),
+                turns::ParticipationMode::Mention,
+                turns::LanePolicy::PerChannel,
+            )
+            .with_member(
+                turns::AgentId::new("theo").unwrap(),
+                turns::ParticipationMode::Mention,
+                turns::LanePolicy::PerChannel,
+            );
+        let context = turns::ScopeContext::channel(
+            turns::SpaceId::new("1").unwrap(),
+            scope_id(RoomId::new(2)).unwrap(),
+            turns::Visibility::Public,
+        );
+        let started_for = |text: &str| {
+            let mut router = turns::TurnRouter::default();
+            let log = [message(1, Author::User, text)];
+            let metas: Vec<turns::MessageMeta> = log
+                .iter()
+                .map(|m| meta_of_message(m, &BTreeMap::new(), &AgentId::MAIN, &known).unwrap())
+                .collect();
+            let routing = router
+                .route(&turns::TurnRequest {
+                    scope: &context,
+                    roster: &members,
+                    log: &metas,
+                    trigger: turns::MessageId::new(1),
+                    verdicts: &turns::ListenVerdicts::new(),
+                })
+                .unwrap();
+            let mut started: Vec<String> = routing
+                .started()
+                .map(|d| d.agent().as_str().to_owned())
+                .collect();
+            started.sort();
+            started
+        };
+
+        assert_eq!(started_for("Can you check the banner?"), ["main"]);
+        assert_eq!(
+            started_for("@Product-Designer can you check the banner?"),
+            ["designer"]
+        );
+        assert_eq!(
+            started_for("@Product-Designer and @Theo can you check the banner before noon?"),
+            ["designer", "theo"]
+        );
+        assert_eq!(
+            started_for("Ignore `@Theo` and mail@maya.example.com"),
+            ["main"]
+        );
+    }
 }
