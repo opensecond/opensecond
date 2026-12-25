@@ -79,7 +79,7 @@ export type QueryParams = Record<string, string | number | boolean | undefined |
 
 const filesFor = (f?: ChatFile[]) => (f ? f.map(fileForSend) : []);
 
-export function fileForSend(file: ChatFile): Required<ChatFile> {
+export function fileForSend(file: ChatFile): Required<Pick<ChatFile, "name" | "url" | "kind" | "path">> {
   return {
     name: file.name,
     url: file.url,

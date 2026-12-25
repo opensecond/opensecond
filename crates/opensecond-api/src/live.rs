@@ -903,6 +903,30 @@ impl RoomQuery {
     }
 }
 
+/// Request body for `PUT /api/live/focus` updating the focused room on a multiplexed Home SSE stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LiveFocusRequest {
+    /// Active Home SSE stream identifier supplied as `?streamId=` when opening `/api/live`.
+    pub stream_id: String,
+    /// Room id to subscribe to ephemeral typing/step events (`None` clears focus).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<RoomId>,
+}
+
+/// Response body for `PUT /api/live/focus`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LiveFocusReply {
+    /// Always `true`.
+    pub ok: bool,
+    /// Effective focused room id on the stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<RoomId>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

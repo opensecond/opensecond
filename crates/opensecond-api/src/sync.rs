@@ -49,6 +49,20 @@ pub struct SyncQuery {
     /// Optional narrowing agent id used to apply fail-closed `ReadableScope` projection.
     #[serde(default, alias = "as_agent", skip_serializing_if = "Option::is_none")]
     pub as_agent: Option<String>,
+    /// Optional cap on messages hydrated per room during bootstrap (`0..=50`, default `50`).
+    #[serde(
+        default,
+        alias = "messages_per_room",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub messages_per_room: Option<usize>,
+    /// Optional cap on rooms hydrated with messages during bootstrap (`0..=48`, default `48`).
+    #[serde(
+        default,
+        alias = "rooms_limit",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rooms_limit: Option<usize>,
 }
 
 /// Entity families emitted in delta sync tombstones.

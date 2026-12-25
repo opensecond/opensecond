@@ -451,6 +451,9 @@ async fn multi_quotes_preserve_order_same_and_cross_message_and_load_all_targets
                 name: "first.png".to_owned(),
                 kind: FileKind::Image,
                 size: 10,
+                width: None,
+                height: None,
+                thumbhash: None,
             },
             at(0),
         )
@@ -463,6 +466,9 @@ async fn multi_quotes_preserve_order_same_and_cross_message_and_load_all_targets
                 name: "second.png".to_owned(),
                 kind: FileKind::Image,
                 size: 20,
+                width: None,
+                height: None,
+                thumbhash: None,
             },
             at(0),
         )
@@ -1038,6 +1044,9 @@ async fn append_attributed_with_files_is_atomic_and_clears_non_assistant() {
                 name: "notes.txt".to_owned(),
                 kind: FileKind::File,
                 size: 12,
+                width: None,
+                height: None,
+                thumbhash: None,
             },
             at(3),
         )

@@ -1,11 +1,15 @@
 //! Delta sync service (`GET /api/sync`), fail-closed `ReadableScope` projection, typed SSE `v=5`
 //! entity event hub (`GET /api/live?v=5&scope=home`), and periodic `sync_changes` pruning.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, OnceLock, Weak};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::io::Write as _;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
+use axum::body::Bytes;
 use axum::response::sse::Event;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use jiff::Timestamp;
 use opensecond_api::agents::AgentRow;
 use opensecond_api::approvals::Approval;
@@ -31,8 +35,8 @@ use opensecond_core::room::Room;
 use opensecond_core::space::Space;
 use opensecond_core::sync::{
     DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM, MAX_SYNC_ROOMS, RetentionPolicy, SyncCursor,
-    SyncEntityKind, SyncOp, SyncPlan, is_change_visible_in_scope, is_message_visible_in_scope,
-    plan_sync, slice_change_page,
+    SyncEntityKind, SyncOp, SyncPlan, clamp_bootstrap_messages_per_room, clamp_bootstrap_rooms,
+    is_change_visible_in_scope, is_message_visible_in_scope, plan_sync, slice_change_page,
 };
 use opensecond_core::{ApprovalId, Clock, MessageId, RoomId, SpaceId};
 use opensecond_db::{Database, DbError, StoredSyncChange, SyncChangeStore};
@@ -56,6 +60,105 @@ const ROOM_LAST_PREVIEW_CHARS: usize = 120;
 
 /// Maximum rows hydrated in a single SSE `Last-Event-ID` replay window.
 const SSE_REPLAY_LIMIT: usize = 500;
+
+/// Maximum serialized sync envelopes cached in memory for repeat/pre-compressed hits.
+const SYNC_CACHE_MAX_ENTRIES: usize = 64;
+
+/// Minimum raw payload size (bytes) eligible for cached `zstd`/`gzip` pre-compression.
+const SYNC_PRECOMPRESS_MIN_BYTES: usize = 1024;
+
+/// Cached serialized `GET /api/sync` response with lazy `zstd`/`gzip` variants.
+#[derive(Debug)]
+pub struct CachedSyncBody {
+    /// Weak `ETag` header value.
+    pub etag: String,
+    /// Raw JSON payload bytes.
+    pub body: Bytes,
+    gzip: OnceLock<Option<Bytes>>,
+    zstd: OnceLock<Option<Bytes>>,
+}
+
+impl CachedSyncBody {
+    #[must_use]
+    fn new(etag: String, body: Bytes) -> Self {
+        Self {
+            etag,
+            body,
+            gzip: OnceLock::new(),
+            zstd: OnceLock::new(),
+        }
+    }
+
+    /// Returns cached gzip-compressed bytes when `body` meets the pre-compression threshold.
+    #[must_use]
+    pub fn gzip_bytes(&self) -> Option<Bytes> {
+        self.gzip
+            .get_or_init(|| {
+                if self.body.len() < SYNC_PRECOMPRESS_MIN_BYTES {
+                    return None;
+                }
+                let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+                encoder.write_all(&self.body).ok()?;
+                let compressed = encoder.finish().ok()?;
+                (compressed.len() < self.body.len()).then(|| Bytes::from(compressed))
+            })
+            .clone()
+    }
+
+    /// Returns cached zstd-compressed bytes when `body` meets the pre-compression threshold.
+    #[must_use]
+    pub fn zstd_bytes(&self) -> Option<Bytes> {
+        self.zstd
+            .get_or_init(|| {
+                if self.body.len() < SYNC_PRECOMPRESS_MIN_BYTES {
+                    return None;
+                }
+                let compressed = zstd::bulk::compress(&self.body, 3).ok()?;
+                (compressed.len() < self.body.len()).then(|| Bytes::from(compressed))
+            })
+            .clone()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct SyncCacheKey {
+    scope: String,
+    schema_epoch: String,
+    since: u64,
+    requested_rooms: Vec<RoomId>,
+    limit: usize,
+    rooms_limit: usize,
+    messages_per_room: usize,
+    head_seq: u64,
+}
+
+#[derive(Debug, Default)]
+struct SyncResponseCache {
+    order: VecDeque<SyncCacheKey>,
+    entries: HashMap<SyncCacheKey, Arc<CachedSyncBody>>,
+}
+
+impl SyncResponseCache {
+    fn get(&self, key: &SyncCacheKey) -> Option<Arc<CachedSyncBody>> {
+        self.entries.get(key).cloned()
+    }
+
+    fn insert(&mut self, key: SyncCacheKey, value: Arc<CachedSyncBody>) {
+        if let std::collections::hash_map::Entry::Occupied(mut entry) =
+            self.entries.entry(key.clone())
+        {
+            entry.insert(value);
+            return;
+        }
+        while self.order.len() >= SYNC_CACHE_MAX_ENTRIES {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, value);
+    }
+}
 
 /// Authorization and visibility scope applied before hydrating or serializing sync payloads.
 #[derive(Clone, Debug)]
@@ -429,6 +532,10 @@ pub struct SyncRequest<'a> {
     pub if_none_match: Option<&'a str>,
     /// Pre-resolved access scope.
     pub access_scope: &'a SyncAccessScope,
+    /// Optional cap on rooms hydrated with messages during bootstrap (`0..=MAX_SYNC_ROOMS`).
+    pub rooms_limit: Option<usize>,
+    /// Optional cap on messages hydrated per room during bootstrap.
+    pub messages_per_room: Option<usize>,
 }
 
 /// Result of serving `GET /api/sync`.
@@ -439,12 +546,10 @@ pub enum SyncBuildOutcome {
         /// Weak `ETag` header value.
         etag: String,
     },
-    /// Hydrated sync envelope with weak `ETag`.
+    /// Cached serialized envelope with lazy `zstd`/`gzip` variants and weak `ETag`.
     Envelope {
-        /// Weak `ETag` header value.
-        etag: String,
-        /// Delta or bootstrap response payload.
-        response: Box<SyncResponse>,
+        /// Serialized and lazily pre-compressible sync envelope.
+        cached: Arc<CachedSyncBody>,
     },
 }
 
@@ -454,6 +559,7 @@ pub struct SyncService {
     db: Database,
     clock: Arc<dyn Clock>,
     events: broadcast::Sender<SyncLiveEvent>,
+    cache: Arc<Mutex<SyncResponseCache>>,
     inner: Arc<OnceLock<Weak<Inner>>>,
 }
 
@@ -466,6 +572,7 @@ impl SyncService {
             db,
             clock,
             events,
+            cache: Arc::default(),
             inner: Arc::default(),
         }
     }
@@ -512,7 +619,7 @@ impl SyncService {
     }
 
     /// Computes the weak `ETag` for a sync response without baking `since` into the tag so a
-    /// bootstrap response's `ETag` matches a subsequent `since=<head_seq>` poll.
+    /// full bootstrap response's `ETag` matches a subsequent `since=<head_seq>` poll.
     #[must_use]
     pub fn compute_etag(
         schema_epoch: &str,
@@ -520,9 +627,35 @@ impl SyncService {
         scope: &SyncAccessScope,
         has_more: bool,
     ) -> String {
-        let suffix = if has_more { ":p" } else { "" };
+        Self::compute_etag_for_shape(
+            schema_epoch,
+            seq,
+            scope,
+            has_more,
+            MAX_SYNC_ROOMS,
+            DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM,
+        )
+    }
+
+    #[must_use]
+    fn compute_etag_for_shape(
+        schema_epoch: &str,
+        seq: u64,
+        scope: &SyncAccessScope,
+        has_more: bool,
+        rooms_limit: usize,
+        messages_per_room: usize,
+    ) -> String {
+        let page_suffix = if has_more { ":p" } else { "" };
+        let shape_suffix = if rooms_limit == MAX_SYNC_ROOMS
+            && messages_per_room == DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM
+        {
+            String::new()
+        } else {
+            format!(":r{rooms_limit}m{messages_per_room}")
+        };
         format!(
-            "W/\"sync:{schema_epoch}:{seq}:{}{suffix}\"",
+            "W/\"sync:{schema_epoch}:{seq}:{}{page_suffix}{shape_suffix}\"",
             scope.etag_scope_key()
         )
     }
@@ -600,7 +733,67 @@ impl SyncService {
         })
     }
 
+    async fn render_sync_envelope(
+        &self,
+        plan: SyncPlan,
+        head_seq: u64,
+        schema_epoch: &str,
+        access_scope: &SyncAccessScope,
+        eff_rooms_limit: usize,
+        eff_messages_per_room: usize,
+    ) -> Result<Arc<CachedSyncBody>, SyncServiceError> {
+        let response = match plan {
+            SyncPlan::Bootstrap { rooms, .. } => {
+                Box::pin(self.build_full_envelope(
+                    head_seq,
+                    false,
+                    schema_epoch,
+                    &rooms,
+                    access_scope,
+                    eff_rooms_limit,
+                    eff_messages_per_room,
+                ))
+                .await?
+            }
+            SyncPlan::ResetRequired { rooms, .. } => {
+                Box::pin(self.build_full_envelope(
+                    head_seq,
+                    true,
+                    schema_epoch,
+                    &rooms,
+                    access_scope,
+                    eff_rooms_limit,
+                    eff_messages_per_room,
+                ))
+                .await?
+            }
+            SyncPlan::Delta { since, limit, .. } => {
+                Box::pin(self.build_delta_envelope(
+                    since.get(),
+                    head_seq,
+                    limit,
+                    schema_epoch,
+                    access_scope,
+                ))
+                .await?
+            }
+        };
+        let etag = Self::compute_etag_for_shape(
+            schema_epoch,
+            response.seq,
+            access_scope,
+            response.has_more,
+            eff_rooms_limit,
+            eff_messages_per_room,
+        );
+        let body = Bytes::from(serde_json::to_vec(&response).map_err(|err| {
+            SyncServiceError::Denied(format!("failed to serialize sync envelope: {err}"))
+        })?);
+        Ok(Arc::new(CachedSyncBody::new(etag, body)))
+    }
+
     /// Serves `GET /api/sync` using parallel read-only queries and a fast-path `304 Not Modified`.
+    /// Builds a `GET /api/sync` response (bootstrap or delta) or returns `304 Not Modified`.
     ///
     /// # Errors
     ///
@@ -618,8 +811,21 @@ impl SyncService {
             &req.requested_rooms,
             Some(req.limit),
         );
-        let head_etag =
-            Self::compute_etag(&metadata.schema_epoch, head_seq, req.access_scope, false);
+        let (eff_rooms_limit, eff_messages_per_room) = match &plan {
+            SyncPlan::Delta { .. } => (MAX_SYNC_ROOMS, DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM),
+            SyncPlan::Bootstrap { .. } | SyncPlan::ResetRequired { .. } => (
+                clamp_bootstrap_rooms(req.rooms_limit),
+                clamp_bootstrap_messages_per_room(req.messages_per_room),
+            ),
+        };
+        let head_etag = Self::compute_etag_for_shape(
+            &metadata.schema_epoch,
+            head_seq,
+            req.access_scope,
+            false,
+            eff_rooms_limit,
+            eff_messages_per_room,
+        );
         let can_fast_304 = match &plan {
             SyncPlan::Bootstrap { .. } => true,
             SyncPlan::Delta { since, .. } => since.get() == head_seq,
@@ -633,48 +839,48 @@ impl SyncService {
             return Ok(SyncBuildOutcome::NotModified { etag: head_etag });
         }
 
-        let response = match plan {
-            SyncPlan::Bootstrap { rooms, .. } => {
-                Box::pin(self.build_full_envelope(
-                    head_seq,
-                    false,
-                    &metadata.schema_epoch,
-                    &rooms,
-                    req.access_scope,
-                ))
-                .await?
-            }
-            SyncPlan::ResetRequired { rooms, .. } => {
-                Box::pin(self.build_full_envelope(
-                    head_seq,
-                    true,
-                    &metadata.schema_epoch,
-                    &rooms,
-                    req.access_scope,
-                ))
-                .await?
-            }
-            SyncPlan::Delta { since, limit, .. } => {
-                Box::pin(self.build_delta_envelope(
-                    since.get(),
-                    head_seq,
-                    limit,
-                    &metadata.schema_epoch,
-                    req.access_scope,
-                ))
-                .await?
-            }
+        let cache_key = SyncCacheKey {
+            scope: req.access_scope.etag_scope_key(),
+            schema_epoch: metadata.schema_epoch.clone(),
+            since: req.since,
+            requested_rooms: req.requested_rooms.clone(),
+            limit: req.limit,
+            rooms_limit: eff_rooms_limit,
+            messages_per_room: eff_messages_per_room,
+            head_seq,
         };
-        let etag = Self::compute_etag(
-            &metadata.schema_epoch,
-            response.seq,
-            req.access_scope,
-            response.has_more,
-        );
-        Ok(SyncBuildOutcome::Envelope {
-            etag,
-            response: Box::new(response),
-        })
+        if let Some(cached) = self
+            .cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&cache_key)
+        {
+            if req
+                .if_none_match
+                .is_some_and(|hdr| weak_etag_matches(hdr, &cached.etag))
+            {
+                return Ok(SyncBuildOutcome::NotModified {
+                    etag: cached.etag.clone(),
+                });
+            }
+            return Ok(SyncBuildOutcome::Envelope { cached });
+        }
+
+        let cached = self
+            .render_sync_envelope(
+                plan,
+                head_seq,
+                &metadata.schema_epoch,
+                req.access_scope,
+                eff_rooms_limit,
+                eff_messages_per_room,
+            )
+            .await?;
+        self.cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(cache_key, Arc::clone(&cached));
+        Ok(SyncBuildOutcome::Envelope { cached })
     }
 
     /// Replays persisted `sync_changes` strictly after `since` into ascending-`seq` live events,
@@ -1011,6 +1217,7 @@ impl SyncService {
 
     #[expect(
         clippy::too_many_lines,
+        clippy::too_many_arguments,
         reason = "parallel bootstrap/reset envelope assembly across all Wave 2B mirror tables"
     )]
     async fn build_full_envelope(
@@ -1020,6 +1227,8 @@ impl SyncService {
         schema_epoch: &str,
         requested_rooms: &[RoomId],
         scope: &SyncAccessScope,
+        rooms_limit: usize,
+        messages_per_room: usize,
     ) -> Result<SyncResponse, SyncServiceError> {
         let Some(app) = self.app() else {
             return Err(SyncServiceError::Denied("sync service unbound".to_owned()));
@@ -1093,19 +1302,23 @@ impl SyncService {
         let all_visible_ids: Vec<RoomId> = visible_rooms.iter().map(|r| r.id).collect();
         let messages_store = self.db.messages();
         let last_per_room = messages_store.latest_per_rooms(&all_visible_ids, 1).await?;
-        let message_rooms = select_bootstrap_message_rooms(
-            requested_rooms,
-            &visible_rooms,
-            &last_per_room,
-            &threads_page,
-            scope,
-            MAX_SYNC_ROOMS,
-        );
-        let messages_raw = if message_rooms.is_empty() {
+        let message_rooms = if rooms_limit == 0 || messages_per_room == 0 {
+            Vec::new()
+        } else {
+            select_bootstrap_message_rooms(
+                requested_rooms,
+                &visible_rooms,
+                &last_per_room,
+                &threads_page,
+                scope,
+                rooms_limit,
+            )
+        };
+        let messages_raw = if message_rooms.is_empty() || messages_per_room == 0 {
             BTreeMap::new()
         } else {
             messages_store
-                .latest_per_rooms(&message_rooms, DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM as u64)
+                .latest_per_rooms(&message_rooms, messages_per_room as u64)
                 .await?
         };
 

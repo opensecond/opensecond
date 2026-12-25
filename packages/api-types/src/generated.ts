@@ -2268,6 +2268,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/live/focus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Updates the focused room subscribed for ephemeral typing/step frames on an active multiplexed
+         *     Home SSE `v=5` stream opened with `?scope=home&streamId=...`.
+         */
+        put: operations["focus"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/loop": {
         parameters: {
             query?: never;
@@ -5900,6 +5920,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/uploads/chunks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Appends a raw byte chunk to a resumable upload session and finalizes the file when
+         *     `complete=true`. On offset mismatch, returns `409 Conflict` with the authoritative byte offset.
+         */
+        post: operations["upload_chunk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/uploads/chunks/{upload_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reports the durable byte offset received so far for an in-progress resumable upload session. */
+        get: operations["upload_chunk_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/usage/check": {
         parameters: {
             query?: never;
@@ -8871,14 +8928,26 @@ export interface components {
          *     `path` is in its uploads folder.
          */
         ChatFile: {
+            /**
+             * Format: int32
+             * @description Optional intrinsic image height in pixels.
+             */
+            height?: number | null;
             /** @description Picture, video or other. */
             kind: components["schemas"]["FileKind"];
             /** @description Its name, as shown. */
             name: string;
             /** @description Where it is on the server. Required when sent back, and never with `..` in it. */
             path?: string | null;
+            /** @description Optional base64-encoded `ThumbHash` placeholder for instant frame-0 image layout. */
+            thumbhash?: string | null;
             /** @description Where to fetch it, relative to the server (`/uploads/...`); behind the same sign-in. */
             url: string;
+            /**
+             * Format: int32
+             * @description Optional intrinsic image width in pixels.
+             */
+            width?: number | null;
         };
         /** @description One chat message. */
         ChatMessage: {
@@ -15667,6 +15736,18 @@ export interface components {
              * @description Monotonic server turn id for correlating deltas and committed messages.
              */
             turn?: number | null;
+        };
+        /** @description Response body for `PUT /api/live/focus`. */
+        LiveFocusReply: {
+            /** @description Always `true`. */
+            ok: boolean;
+            room?: components["schemas"]["RoomId"] | null;
+        };
+        /** @description Request body for `PUT /api/live/focus` updating the focused room on a multiplexed Home SSE stream. */
+        LiveFocusRequest: {
+            room?: components["schemas"]["RoomId"] | null;
+            /** @description Active Home SSE stream identifier supplied as `?streamId=` when opening `/api/live`. */
+            streamId: string;
         };
         /**
          * @description One of: read, search, edit, run, subagent, mcp, web, system, tool. A newer server may send another word; clients keep it as it is.
@@ -22575,8 +22656,12 @@ export interface components {
             asAgent?: string | null;
             /** @description Optional maximum change rows returned per page (`1..=1000`, default `250`). */
             limit?: number | null;
+            /** @description Optional cap on messages hydrated per room during bootstrap (`0..=50`, default `50`). */
+            messagesPerRoom?: number | null;
             /** @description Optional comma-separated prioritized room IDs for `messagesByRoom` hydration. */
             rooms?: string | null;
+            /** @description Optional cap on rooms hydrated with messages during bootstrap (`0..=48`, default `48`). */
+            roomsLimit?: number | null;
             /**
              * Format: int64
              * @description Last applied monotonic `sync_seq` (`0` or omitted requests a bootstrap snapshot).
@@ -24181,6 +24266,43 @@ export interface components {
             ultra?: boolean | null;
             /** @description Updated progress unit. */
             unit?: string | null;
+        };
+        /** @description `409 Conflict` body returned when a chunk's `offset` does not match the server's stored offset. */
+        UploadChunkConflict: {
+            /** @description Human-readable error message. */
+            error: string;
+            /** @description Always `false`. */
+            ok: boolean;
+            /**
+             * Format: int64
+             * @description Authoritative server byte offset from which the client should resume.
+             */
+            receivedBytes: number;
+            /** @description Resumable upload session id. */
+            uploadId: string;
+        };
+        /** @description `POST /api/uploads/chunks` response after accepting a chunk or finalizing the file. */
+        UploadChunkReply: {
+            file?: components["schemas"]["ChatFile"] | null;
+            /** @description `true` when the chunk was accepted. */
+            ok: boolean;
+            /**
+             * Format: int64
+             * @description Total bytes durably stored for this upload session so far.
+             */
+            receivedBytes: number;
+            /** @description Resumable upload session id to pass on subsequent chunks. */
+            uploadId: string;
+        };
+        /** @description `GET /api/uploads/chunks/{upload_id}` response reporting the current resumable byte offset. */
+        UploadChunkStatus: {
+            /**
+             * Format: int64
+             * @description Total bytes durably stored on the server so far.
+             */
+            receivedBytes: number;
+            /** @description Resumable upload session id. */
+            uploadId: string;
         };
         /**
          * @description `POST /api/uploads`'s answer: the stored file. A refusal (over [`MAX_SIZE`], or the server
@@ -32198,6 +32320,57 @@ export interface operations {
             };
             /** @description Execution token rejected or requested agent scope denied */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    focus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiveFocusRequest"];
+            };
+        };
+        responses: {
+            /** @description Focused room updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveFocusReply"];
+                };
+            };
+            /** @description Invalid streamId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No active stream matches streamId */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -41450,8 +41623,12 @@ export interface operations {
                 asAgent?: string;
                 /** @description Optional maximum change rows returned per page (`1..=1000`, default `250`). */
                 limit?: number;
+                /** @description Optional cap on messages hydrated per room during bootstrap (`0..=50`, default `50`). */
+                messagesPerRoom?: number;
                 /** @description Optional comma-separated prioritized room IDs for `messagesByRoom` hydration. */
                 rooms?: string;
+                /** @description Optional cap on rooms hydrated with messages during bootstrap (`0..=48`, default `48`). */
+                roomsLimit?: number;
                 /** @description Last applied monotonic `sync_seq` (`0` or omitted requests a bootstrap snapshot). */
                 since?: number;
             };
@@ -43068,6 +43245,117 @@ export interface operations {
             };
         };
     };
+    upload_chunk: {
+        parameters: {
+            query?: {
+                /** @description `true` on the final chunk to finalize the upload and register it in chat storage. */
+                complete?: boolean;
+                /** @description Original file name, extension included. */
+                name?: string;
+                /** @description Byte offset where this chunk starts (must match the server's stored byte count). */
+                offset?: number;
+                /** @description Existing upload session id returned by the first chunk (omit to start a new session). */
+                uploadId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Raw byte slice for this chunk */
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            /** @description Chunk stored (and finalized when complete=true) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadChunkReply"];
+                };
+            };
+            /** @description Invalid upload session id, over 500 MB, or interrupted chunk */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Sign-in is enforced and there is no session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Chunk offset mismatch; resume from receivedBytes */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadChunkConflict"];
+                };
+            };
+        };
+    };
+    upload_chunk_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resumable upload session id */
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current durable byte offset */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadChunkStatus"];
+                };
+            };
+            /** @description Invalid upload session id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Sign-in is enforced and there is no session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No upload session found for that id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     check_usage: {
         parameters: {
             query?: never;
@@ -44409,6 +44697,8 @@ export interface operations {
     file: {
         parameters: {
             query?: {
+                /** @description Optional thumbnail format preference (`auto`, `webp`, or `jpeg`) */
+                fmt?: string;
                 /** @description Optional thumbnail target width in pixels (clamped to 64..=1600) for resizable image uploads */
                 w?: number;
             };

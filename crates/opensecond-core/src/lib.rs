@@ -74,6 +74,7 @@ pub mod task;
 pub mod theme;
 pub mod thread;
 pub mod thread_phase;
+pub mod thumbhash;
 mod token;
 pub mod trace;
 pub mod transcripts;

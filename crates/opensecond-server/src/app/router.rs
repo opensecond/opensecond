@@ -80,6 +80,11 @@ fn with_middleware(routes: Router<AppState>, state: AppState, request_timeout: D
             time_limit,
         ));
     routes
+        .layer(
+            ServiceBuilder::new()
+                .layer(tower_http::decompression::RequestDecompressionLayer::new())
+                .map_request(|req: Request<_>| req.map(Body::new)),
+        )
         .layer(axum::middleware::from_fn_with_state(state.clone(), measure))
         .layer(middleware)
         .with_state(state)
@@ -166,6 +171,7 @@ async fn time_limit(State(limit): State<Duration>, request: Request<Body>, next:
     let unlimited = (request.method() == Method::POST
         && [
             paths::UPLOADS,
+            paths::UPLOADS_CHUNKS,
             paths::WORKSPACE_EXPORT,
             paths::WORKSPACE_RESTORE,
         ]

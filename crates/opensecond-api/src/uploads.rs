@@ -80,6 +80,76 @@ pub struct UploadReply {
     pub file: ChatFile,
 }
 
+/// `POST /api/uploads/chunks` query parameters for resumable chunked uploads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(
+    feature = "openapi",
+    derive(utoipa::ToSchema, utoipa::IntoParams),
+    into_params(parameter_in = Query)
+)]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct UploadChunkQuery {
+    /// Existing upload session id returned by the first chunk (omit to start a new session).
+    #[serde(default, alias = "upload_id", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub upload_id: Option<String>,
+    /// Original file name, extension included.
+    #[serde(default = "UploadQuery::unnamed")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub name: String,
+    /// Byte offset where this chunk starts (must match the server's stored byte count).
+    #[serde(default)]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub offset: u64,
+    /// `true` on the final chunk to finalize the upload and register it in chat storage.
+    #[serde(default)]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub complete: bool,
+}
+
+/// `POST /api/uploads/chunks` response after accepting a chunk or finalizing the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct UploadChunkReply {
+    /// `true` when the chunk was accepted.
+    pub ok: bool,
+    /// Resumable upload session id to pass on subsequent chunks.
+    pub upload_id: String,
+    /// Total bytes durably stored for this upload session so far.
+    pub received_bytes: u64,
+    /// Populated only once `complete=true` finalizes the upload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<ChatFile>,
+}
+
+/// `409 Conflict` body returned when a chunk's `offset` does not match the server's stored offset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct UploadChunkConflict {
+    /// Always `false`.
+    pub ok: bool,
+    /// Human-readable error message.
+    pub error: String,
+    /// Resumable upload session id.
+    pub upload_id: String,
+    /// Authoritative server byte offset from which the client should resume.
+    pub received_bytes: u64,
+}
+
+/// `GET /api/uploads/chunks/{upload_id}` response reporting the current resumable byte offset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct UploadChunkStatus {
+    /// Resumable upload session id.
+    pub upload_id: String,
+    /// Total bytes durably stored on the server so far.
+    pub received_bytes: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

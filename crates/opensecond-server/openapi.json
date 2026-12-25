@@ -1112,6 +1112,26 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "messagesPerRoom",
+            "in": "query",
+            "description": "Optional cap on messages hydrated per room during bootstrap (`0..=50`, default `50`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "roomsLimit",
+            "in": "query",
+            "description": "Optional cap on rooms hydrated with messages during bootstrap (`0..=48`, default `48`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -1272,6 +1292,72 @@
           },
           "403": {
             "description": "Execution token rejected or requested agent scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/live/focus": {
+      "put": {
+        "tags": [
+          "live"
+        ],
+        "summary": "Updates the focused room subscribed for ephemeral typing/step frames on an active multiplexed\nHome SSE `v=5` stream opened with `?scope=home&streamId=...`.",
+        "operationId": "focus",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveFocusRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Focused room updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveFocusReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid streamId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No active stream matches streamId",
             "content": {
               "application/json": {
                 "schema": {
@@ -5106,6 +5192,185 @@
         ]
       }
     },
+    "/api/uploads/chunks": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Appends a raw byte chunk to a resumable upload session and finalizes the file when\n`complete=true`. On offset mismatch, returns `409 Conflict` with the authoritative byte offset.",
+        "operationId": "upload_chunk",
+        "parameters": [
+          {
+            "name": "uploadId",
+            "in": "query",
+            "description": "Existing upload session id returned by the first chunk (omit to start a new session).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Original file name, extension included.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Byte offset where this chunk starts (must match the server's stored byte count).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "complete",
+            "in": "query",
+            "description": "`true` on the final chunk to finalize the upload and register it in chat storage.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Raw byte slice for this chunk",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Chunk stored (and finalized when complete=true)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadChunkReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid upload session id, over 500 MB, or interrupted chunk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Chunk offset mismatch; resume from receivedBytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadChunkConflict"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/uploads/chunks/{upload_id}": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Reports the durable byte offset received so far for an in-progress resumable upload session.",
+        "operationId": "upload_chunk_status",
+        "parameters": [
+          {
+            "name": "upload_id",
+            "in": "path",
+            "description": "Resumable upload session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current durable byte offset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadChunkStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid upload session id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No upload session found for that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/uploads/{path}": {
       "get": {
         "tags": [
@@ -5132,6 +5397,15 @@
               "type": "integer",
               "format": "int32",
               "minimum": 0
+            }
+          },
+          {
+            "name": "fmt",
+            "in": "query",
+            "description": "Optional thumbnail format preference (`auto`, `webp`, or `jpeg`)",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -32589,6 +32863,31 @@
               "null"
             ],
             "description": "Where it is on the server. Required when sent back, and never with `..` in it."
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Optional intrinsic image width in pixels.",
+            "minimum": 0
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Optional intrinsic image height in pixels.",
+            "minimum": 0
+          },
+          "thumbhash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional base64-encoded `ThumbHash` placeholder for instant frame-0 image layout."
           }
         }
       },
@@ -49550,6 +49849,54 @@
             }
           }
         ]
+      },
+      "LiveFocusReply": {
+        "type": "object",
+        "description": "Response body for `PUT /api/live/focus`.",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "Always `true`."
+          },
+          "room": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Effective focused room id on the stream."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "LiveFocusRequest": {
+        "type": "object",
+        "description": "Request body for `PUT /api/live/focus` updating the focused room on a multiplexed Home SSE stream.",
+        "required": [
+          "streamId"
+        ],
+        "properties": {
+          "streamId": {
+            "type": "string",
+            "description": "Active Home SSE stream identifier supplied as `?streamId=` when opening `/api/live`."
+          },
+          "room": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Room id to subscribe to ephemeral typing/step events (`None` clears focus)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "LiveGroupKind": {
         "type": "string",
@@ -67243,6 +67590,22 @@
               "null"
             ],
             "description": "Optional narrowing agent id used to apply fail-closed `ReadableScope` projection."
+          },
+          "messagesPerRoom": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Optional cap on messages hydrated per room during bootstrap (`0..=50`, default `50`).",
+            "minimum": 0
+          },
+          "roomsLimit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Optional cap on rooms hydrated with messages during bootstrap (`0..=48`, default `48`).",
+            "minimum": 0
           }
         }
       },
@@ -71656,6 +72019,92 @@
               "null"
             ],
             "description": "Answer an open decision card inline with the selected option label."
+          }
+        }
+      },
+      "UploadChunkConflict": {
+        "type": "object",
+        "description": "`409 Conflict` body returned when a chunk's `offset` does not match the server's stored offset.",
+        "required": [
+          "ok",
+          "error",
+          "uploadId",
+          "receivedBytes"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "Always `false`."
+          },
+          "error": {
+            "type": "string",
+            "description": "Human-readable error message."
+          },
+          "uploadId": {
+            "type": "string",
+            "description": "Resumable upload session id."
+          },
+          "receivedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Authoritative server byte offset from which the client should resume.",
+            "minimum": 0
+          }
+        }
+      },
+      "UploadChunkReply": {
+        "type": "object",
+        "description": "`POST /api/uploads/chunks` response after accepting a chunk or finalizing the file.",
+        "required": [
+          "ok",
+          "uploadId",
+          "receivedBytes"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "`true` when the chunk was accepted."
+          },
+          "uploadId": {
+            "type": "string",
+            "description": "Resumable upload session id to pass on subsequent chunks."
+          },
+          "receivedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total bytes durably stored for this upload session so far.",
+            "minimum": 0
+          },
+          "file": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChatFile",
+                "description": "Populated only once `complete=true` finalizes the upload."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "UploadChunkStatus": {
+        "type": "object",
+        "description": "`GET /api/uploads/chunks/{upload_id}` response reporting the current resumable byte offset.",
+        "required": [
+          "uploadId",
+          "receivedBytes"
+        ],
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "description": "Resumable upload session id."
+          },
+          "receivedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total bytes durably stored on the server so far.",
+            "minimum": 0
           }
         }
       },

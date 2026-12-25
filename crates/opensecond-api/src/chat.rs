@@ -51,6 +51,18 @@ pub struct ChatFile {
         garde(required, custom(crate::rules::no_parent_segments))
     )]
     pub path: Option<String>,
+    /// Optional intrinsic image width in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub width: Option<u32>,
+    /// Optional intrinsic image height in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub height: Option<u32>,
+    /// Optional base64-encoded `ThumbHash` placeholder for instant frame-0 image layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub thumbhash: Option<String>,
 }
 
 impl ChatFile {
@@ -949,6 +961,9 @@ mod tests {
             url: "/uploads/x".to_owned(),
             kind: FileKind::from(kind),
             path: None,
+            width: None,
+            height: None,
+            thumbhash: None,
         };
         assert!(file("report.HTML", "file").is_html());
         assert!(file("notes.htm", "file").is_html());

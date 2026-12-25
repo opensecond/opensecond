@@ -137,6 +137,9 @@ pub(crate) async fn pinning_changes_state_etag_and_preserves_older_pinned_messag
                 name: "architecture.png".to_owned(),
                 kind: FileKind::Image,
                 size: 256,
+                width: None,
+                height: None,
+                thumbhash: None,
             },
             app.clock_now(),
         )

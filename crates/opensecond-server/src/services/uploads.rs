@@ -19,8 +19,8 @@ use opensecond_api as api;
 use opensecond_api::chat::ChatFile;
 use opensecond_api::uploads::MAX_SIZE;
 use opensecond_core::upload::{
-    self, FileKind, NewFile, StoredFile, UNKNOWN_TYPE, is_pulled_name, is_stored_name, stored_name,
-    url_of,
+    self, FileKind, NewFile, StoredFile, ThumbnailFormat, UNKNOWN_TYPE, is_pulled_name,
+    is_stored_name, is_valid_upload_session_id, stored_name, url_of,
 };
 use opensecond_core::{Clock, RandomError, RandomSource};
 use opensecond_db::{DbError, FileStore};
@@ -34,8 +34,14 @@ pub const FOLDER: &str = "uploads";
 /// Bounded cache folder inside uploads holding resized image thumbnails.
 const THUMBNAILS_DIR: &str = ".thumbnails";
 
+/// Staging folder inside uploads holding in-progress resumable chunked upload `.part` files.
+const STAGING_DIR: &str = ".staging";
+
+/// Maximum age of an abandoned resumable upload `.part` file (24 hours).
+const STAGING_MAX_AGE: Duration = Duration::from_hours(24);
+
 /// JPEG quality used when encoding opaque resized thumbnails.
-const THUMBNAIL_JPEG_QUALITY: u8 = 82;
+const THUMBNAIL_JPEG_QUALITY: u8 = 80;
 
 /// The longest wait for the next part of an upload's body: an upload has no overall time
 /// limit (a phone video takes minutes), but one that stops arriving is given up.
@@ -75,6 +81,20 @@ pub enum UploadError {
     /// tokens and tools' configuration live.
     #[error("that file is hidden, or in a hidden folder")]
     Hidden,
+    /// Invalid resumable upload session id.
+    #[error("invalid upload session id")]
+    InvalidSession,
+    /// No resumable upload session found for that id.
+    #[error("upload session not found")]
+    SessionNotFound,
+    /// Supplied chunk offset did not match the server's durable byte count.
+    #[error("chunk offset mismatch")]
+    OffsetMismatch {
+        /// Upload session id.
+        upload_id: String,
+        /// Authoritative byte count stored by the server.
+        received_bytes: u64,
+    },
 }
 
 /// A file of a message, for the assistant: what the chat shows of it and where it is on disk.
@@ -204,6 +224,12 @@ impl UploadService {
                 return Err(error);
             }
         };
+        let kind = FileKind::of(name);
+        let (width, height, thumbhash) = if kind == FileKind::Image {
+            extract_image_metadata_async(path.clone()).await
+        } else {
+            (None, None, None)
+        };
         let noted = self
             .inner
             .files
@@ -211,8 +237,11 @@ impl UploadService {
                 NewFile {
                     stored_name: stored,
                     name: name.to_owned(),
-                    kind: FileKind::of(name),
+                    kind,
                     size,
+                    width,
+                    height,
+                    thumbhash,
                 },
                 self.inner.clock.now(),
             )
@@ -292,15 +321,24 @@ impl UploadService {
         } else {
             display_name.trim()
         };
+        let kind = FileKind::of(clean_name);
+        let (width, height, thumbhash) = if kind == FileKind::Image {
+            extract_image_metadata_async(real.clone()).await
+        } else {
+            (None, None, None)
+        };
         Ok(self
             .inner
             .files
             .add(
                 NewFile {
                     stored_name: stored_name.to_owned(),
-                    kind: FileKind::of(clean_name),
+                    kind,
                     name: clean_name.to_owned(),
                     size: meta.len(),
+                    width,
+                    height,
+                    thumbhash,
                 },
                 self.inner.clock.now(),
             )
@@ -370,15 +408,24 @@ impl UploadService {
                 return Err(error);
             }
         };
+        let kind = FileKind::of(&name);
+        let (width, height, thumbhash) = if kind == FileKind::Image {
+            extract_image_metadata_async(path.clone()).await
+        } else {
+            (None, None, None)
+        };
         let noted = self
             .inner
             .files
             .add(
                 NewFile {
                     stored_name: stored,
-                    kind: FileKind::of(&name),
+                    kind,
                     name,
                     size,
+                    width,
+                    height,
+                    thumbhash,
                 },
                 self.inner.clock.now(),
             )
@@ -460,6 +507,169 @@ impl UploadService {
         }))
     }
 
+    /// Returns the durable byte offset received so far for a resumable upload session.
+    ///
+    /// # Errors
+    ///
+    /// [`UploadError::InvalidSession`], [`UploadError::SessionNotFound`], or
+    /// [`UploadError::Storage`].
+    pub async fn chunk_status(&self, upload_id: &str) -> Result<u64, UploadError> {
+        if !is_valid_upload_session_id(upload_id) {
+            return Err(UploadError::InvalidSession);
+        }
+        let part_path = self
+            .inner
+            .dir
+            .join(STAGING_DIR)
+            .join(format!("{upload_id}.part"));
+        match tokio::fs::metadata(&part_path).await {
+            Ok(meta) if meta.is_file() => Ok(meta.len()),
+            Ok(_) => Err(UploadError::SessionNotFound),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Err(UploadError::SessionNotFound),
+            Err(err) => Err(UploadError::Storage(err)),
+        }
+    }
+
+    /// Appends one byte chunk to a resumable upload session, optionally finalizing it when
+    /// `complete` is `true`. Returns `(upload_id, received_bytes, finalized_file)`.
+    ///
+    /// # Errors
+    ///
+    /// [`UploadError::InvalidSession`], [`UploadError::OffsetMismatch`],
+    /// [`UploadError::TooLarge`], [`UploadError::Interrupted`], [`UploadError::Storage`],
+    /// [`UploadError::Random`], or [`UploadError::Database`].
+    pub async fn receive_chunk<S, E>(
+        &self,
+        upload_id: Option<&str>,
+        name: &str,
+        offset: u64,
+        complete: bool,
+        length: Option<u64>,
+        mut body: S,
+    ) -> Result<(String, u64, Option<StoredFile>), UploadError>
+    where
+        S: Stream<Item = Result<Bytes, E>> + Unpin,
+        E: std::error::Error + Send + Sync + 'static,
+    {
+        if length.is_some_and(|l| offset.saturating_add(l) > MAX_SIZE) {
+            return Err(UploadError::TooLarge);
+        }
+        let staging_dir = self.inner.dir.join(STAGING_DIR);
+        tokio::fs::create_dir_all(&staging_dir)
+            .await
+            .map_err(UploadError::Storage)?;
+
+        let session_id = match upload_id {
+            Some(existing) if !existing.trim().is_empty() => {
+                if !is_valid_upload_session_id(existing) {
+                    return Err(UploadError::InvalidSession);
+                }
+                existing.to_owned()
+            }
+            _ => {
+                prune_stale_staging(&staging_dir).await;
+                let mut raw = [0_u8; 16];
+                self.inner.random.fill(&mut raw)?;
+                raw.iter().fold(String::with_capacity(32), |mut acc, b| {
+                    use std::fmt::Write as _;
+                    let _ok = write!(acc, "{b:02x}").is_ok();
+                    acc
+                })
+            }
+        };
+        let part_path = staging_dir.join(format!("{session_id}.part"));
+        let current_len = match tokio::fs::metadata(&part_path).await {
+            Ok(meta) if meta.is_file() => meta.len(),
+            Ok(_) => 0,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => 0,
+            Err(err) => return Err(UploadError::Storage(err)),
+        };
+        if offset != current_len {
+            return Err(UploadError::OffsetMismatch {
+                upload_id: session_id,
+                received_bytes: current_len,
+            });
+        }
+
+        let mut file = tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&part_path)
+            .await
+            .map_err(UploadError::Storage)?;
+        let mut total = current_len;
+        loop {
+            let next = tokio::time::timeout(IDLE, body.next()).await.map_err(|_| {
+                UploadError::Interrupted(Box::new(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "chunk stalled",
+                )))
+            })?;
+            let Some(chunk_res) = next else {
+                break;
+            };
+            let chunk = chunk_res.map_err(|err| UploadError::Interrupted(Box::new(err)))?;
+            let next_total = total.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+            if next_total > MAX_SIZE {
+                return Err(UploadError::TooLarge);
+            }
+            file.write_all(&chunk).await.map_err(UploadError::Storage)?;
+            total = next_total;
+        }
+        file.flush().await.map_err(UploadError::Storage)?;
+        drop(file);
+
+        if !complete {
+            return Ok((session_id, total, None));
+        }
+        let noted = self.finalize_chunk(&part_path, name, total).await?;
+        Ok((session_id, total, Some(noted)))
+    }
+
+    async fn finalize_chunk(
+        &self,
+        part_path: &Path,
+        name: &str,
+        total: u64,
+    ) -> Result<StoredFile, UploadError> {
+        let clean_name = if name.trim().is_empty() {
+            UNNAMED
+        } else {
+            name
+        };
+        let stored = stored_name(self.inner.random.as_ref(), clean_name)?;
+        let final_path = self.inner.dir.join(&stored);
+        tokio::fs::rename(part_path, &final_path)
+            .await
+            .map_err(UploadError::Storage)?;
+        let kind = FileKind::of(clean_name);
+        let (width, height, thumbhash) = if kind == FileKind::Image {
+            extract_image_metadata_async(final_path.clone()).await
+        } else {
+            (None, None, None)
+        };
+        let noted = self
+            .inner
+            .files
+            .add(
+                NewFile {
+                    stored_name: stored,
+                    name: clean_name.to_owned(),
+                    kind,
+                    size: total,
+                    width,
+                    height,
+                    thumbhash,
+                },
+                self.inner.clock.now(),
+            )
+            .await;
+        if noted.is_err() {
+            remove(&final_path).await;
+        }
+        Ok(noted?)
+    }
+
     /// Returns a resized thumbnail for `stored_name` clamped to
     /// [`upload::THUMBNAIL_MIN_WIDTH`]..=[`upload::THUMBNAIL_MAX_WIDTH`], cached inside
     /// `<uploads>/.thumbnails/`. Non-images, SVGs, images already smaller than the target width,
@@ -472,6 +682,7 @@ impl UploadService {
         &self,
         stored_name: &str,
         requested_width: u32,
+        format: ThumbnailFormat,
     ) -> io::Result<Option<Served>> {
         let Some((src_path, meta)) = self.resolve_existing_file(stored_name).await else {
             return Ok(None);
@@ -487,14 +698,15 @@ impl UploadService {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0_u128, |d| d.as_millis());
         let hash = opensecond_db::prefix_sha256(&format!(
-            "{stored_name}:{}:{mtime_ms}:w{target_w}",
-            meta.len()
+            "{stored_name}:{}:{mtime_ms}:w{target_w}:{}",
+            meta.len(),
+            format.as_str()
         ));
         let key = &hash[..16];
         let cache_dir = self.inner.dir.join(THUMBNAILS_DIR);
         let jpg_path = cache_dir.join(format!("{key}.jpg"));
         let webp_path = cache_dir.join(format!("{key}.webp"));
-        for (candidate, ct) in [(&jpg_path, "image/jpeg"), (&webp_path, "image/webp")] {
+        for (candidate, ct) in [(&webp_path, "image/webp"), (&jpg_path, "image/jpeg")] {
             if let Ok(cached_meta) = tokio::fs::symlink_metadata(candidate).await
                 && cached_meta.is_file()
             {
@@ -505,7 +717,13 @@ impl UploadService {
         let cache_dir_for_job = cache_dir.clone();
         let key_owned = key.to_owned();
         let built = tokio::task::spawn_blocking(move || {
-            build_thumbnail_file(&src_for_job, &cache_dir_for_job, &key_owned, target_w)
+            build_thumbnail_file(
+                &src_for_job,
+                &cache_dir_for_job,
+                &key_owned,
+                target_w,
+                format,
+            )
         })
         .await
         .map_err(|err| io::Error::other(format!("thumbnail worker failed: {err}")))?;
@@ -575,6 +793,9 @@ pub fn chat_file(file: &StoredFile) -> ChatFile {
         url: url_of(&file.stored_name),
         kind: api::chat::FileKind::from(file.kind.as_str()),
         path: None,
+        width: file.width,
+        height: file.height,
+        thumbhash: file.thumbhash.clone(),
     }
 }
 
@@ -666,11 +887,87 @@ async fn remove(path: &Path) {
     }
 }
 
+async fn extract_image_metadata_async(path: PathBuf) -> (Option<u32>, Option<u32>, Option<String>) {
+    tokio::task::spawn_blocking(move || extract_image_metadata(&path))
+        .await
+        .unwrap_or((None, None, None))
+}
+
+fn extract_image_metadata(path: &Path) -> (Option<u32>, Option<u32>, Option<String>) {
+    let Ok(reader) =
+        image::ImageReader::open(path).and_then(image::ImageReader::with_guessed_format)
+    else {
+        return (None, None, None);
+    };
+    let Ok(img) = reader.decode() else {
+        return (None, None, None);
+    };
+    let orig_w = img.width();
+    let orig_h = img.height();
+    let max_dim = orig_w.max(orig_h);
+    let small = if max_dim > 100 {
+        img.thumbnail(100, 100)
+    } else {
+        img
+    };
+    let rgba = small.to_rgba8();
+    let hash = opensecond_core::thumbhash::encode_thumbhash_base64(
+        rgba.width() as usize,
+        rgba.height() as usize,
+        rgba.as_raw(),
+    );
+    (Some(orig_w), Some(orig_h), hash)
+}
+
+async fn prune_stale_staging(staging_dir: &Path) {
+    let Ok(mut entries) = tokio::fs::read_dir(staging_dir).await else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("part") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata().await else {
+            continue;
+        };
+        if let Ok(modified) = meta.modified()
+            && now
+                .duration_since(modified)
+                .is_ok_and(|age| age > STAGING_MAX_AGE)
+        {
+            remove(&path).await;
+        }
+    }
+}
+
+fn encode_jpeg(resized: &image::DynamicImage, width: u32, height: u32) -> io::Result<Vec<u8>> {
+    let rgb = resized.to_rgb8();
+    let mut encoded = Vec::new();
+    let mut jpeg_enc =
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, THUMBNAIL_JPEG_QUALITY);
+    jpeg_enc
+        .encode(rgb.as_raw(), width, height, image::ExtendedColorType::Rgb8)
+        .map_err(|err| io::Error::other(err.to_string()))?;
+    Ok(encoded)
+}
+
+fn encode_webp(resized: &image::DynamicImage) -> io::Result<Vec<u8>> {
+    let mut encoded = Vec::new();
+    let mut cursor = io::Cursor::new(&mut encoded);
+    resized
+        .write_to(&mut cursor, image::ImageFormat::WebP)
+        .map_err(|err| io::Error::other(err.to_string()))?;
+    Ok(encoded)
+}
+
 fn build_thumbnail_file(
     src_path: &Path,
     cache_dir: &Path,
     key: &str,
     target_w: u32,
+    format: ThumbnailFormat,
 ) -> io::Result<Option<(PathBuf, u64, &'static str)>> {
     let reader = image::ImageReader::open(src_path)?.with_guessed_format()?;
     let Ok(img) = reader.decode() else {
@@ -681,23 +978,22 @@ fn build_thumbnail_file(
         return Ok(None);
     };
     let resized = img.resize_exact(new_w, new_h, image::imageops::FilterType::Triangle);
-    let mut encoded = Vec::new();
-    let (ext, content_type) = if resized.color().has_alpha() {
-        let mut cursor = io::Cursor::new(&mut encoded);
-        resized
-            .write_to(&mut cursor, image::ImageFormat::WebP)
-            .map_err(|err| io::Error::other(err.to_string()))?;
-        ("webp", "image/webp")
-    } else {
-        let rgb = resized.to_rgb8();
-        let mut jpeg_enc = image::codecs::jpeg::JpegEncoder::new_with_quality(
-            &mut encoded,
-            THUMBNAIL_JPEG_QUALITY,
-        );
-        jpeg_enc
-            .encode(rgb.as_raw(), new_w, new_h, image::ExtendedColorType::Rgb8)
-            .map_err(|err| io::Error::other(err.to_string()))?;
-        ("jpg", "image/jpeg")
+    let has_alpha = resized.color().has_alpha();
+    let (encoded, ext, content_type) = match format {
+        ThumbnailFormat::Jpeg if !has_alpha => {
+            (encode_jpeg(&resized, new_w, new_h)?, "jpg", "image/jpeg")
+        }
+        ThumbnailFormat::Webp if !has_alpha => {
+            let webp = encode_webp(&resized)?;
+            let jpeg = encode_jpeg(&resized, new_w, new_h)?;
+            if webp.len() < jpeg.len() {
+                (webp, "webp", "image/webp")
+            } else {
+                (jpeg, "jpg", "image/jpeg")
+            }
+        }
+        _ if has_alpha => (encode_webp(&resized)?, "webp", "image/webp"),
+        _ => (encode_jpeg(&resized, new_w, new_h)?, "jpg", "image/jpeg"),
     };
     std::fs::create_dir_all(cache_dir)?;
     let final_path = cache_dir.join(format!("{key}.{ext}"));

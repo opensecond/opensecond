@@ -104,6 +104,6 @@ export function chatEndpoints(http: OpenSecondHttp, liteToken?: () => string | n
 }
 
 /** A file as every send endpoint takes it back. */
-export function fileForSend(file: ChatFile): Required<ChatFile> {
+export function fileForSend(file: ChatFile): Required<Pick<ChatFile, "name" | "url" | "kind" | "path">> {
   return { name: file.name, url: file.url, kind: file.kind, path: file.path ?? "" };
 }
