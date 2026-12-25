@@ -25,14 +25,29 @@ function box(tag: "div" | "span") {
   return Box;
 }
 
-interface ListProps {
-  sections: { key: string; data: { id: string }[] }[];
-  renderItem: (row: { item: { id: string } }) => ReactNode;
-  renderSectionHeader: (row: { section: unknown }) => ReactNode;
+interface FlatListProps {
+  data: { kind: string; section?: { key: string }; thread?: { id: string } }[];
+  renderItem: (row: { item: FlatListProps["data"][number]; index: number }) => ReactNode;
+  keyExtractor?: (item: FlatListProps["data"][number], index: number) => string;
+  getItemType?: (item: FlatListProps["data"][number], index: number) => string;
   ListHeaderComponent?: ReactNode;
   ListEmptyComponent?: ReactNode;
   testID?: string;
 }
+
+vi.mock("@shopify/flash-list", () => ({
+  FlashList: ({ data, renderItem, keyExtractor, getItemType, ListHeaderComponent, ListEmptyComponent, testID }: FlatListProps) => (
+    <div data-testid={testID} data-flash-list="true">
+      {ListHeaderComponent}
+      {data.length === 0 ? ListEmptyComponent : null}
+      {data.map((item, index) => (
+        <div key={keyExtractor ? keyExtractor(item, index) : index} data-item-type={getItemType ? getItemType(item, index) : undefined}>
+          {renderItem({ item, index })}
+        </div>
+      ))}
+    </div>
+  ),
+}));
 
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
@@ -41,20 +56,6 @@ vi.mock("react-native", () => ({
   Pressable: box("div"),
   ScrollView: box("div"),
   TextInput: ({ testID, value }: { testID?: string; value?: string }) => <input data-testid={testID} defaultValue={value} />,
-  SectionList: ({ sections, renderItem, renderSectionHeader, ListHeaderComponent, ListEmptyComponent, testID }: ListProps) => (
-    <div data-testid={testID}>
-      {ListHeaderComponent}
-      {sections.length === 0 ? ListEmptyComponent : null}
-      {sections.map((section) => (
-        <section key={section.key}>
-          {renderSectionHeader({ section })}
-          {section.data.map((item) => (
-            <div key={item.id}>{renderItem({ item })}</div>
-          ))}
-        </section>
-      ))}
-    </div>
-  ),
   ActivityIndicator: () => <i data-spinner="true" />,
   Modal: ({ children, visible }: { children?: ReactNode; visible: boolean }) => (visible ? <section>{children}</section> : null),
   useWindowDimensions: () => ({ width: 390, height: 844 }),
@@ -180,7 +181,7 @@ const { ChatTitle } = await import("./ChatTitle");
 const { LivePlanDock } = await import("./LivePlanDock");
 const { AnchorThreadLine } = await import("./AnchorThreadLine");
 const { ProposalCards } = await import("./ProposalCards");
-const { ThreadsView } = await import("./ThreadsView");
+const { ThreadsView, flattenThreadSections, getThreadListItemType, threadListItemKey } = await import("./ThreadsView");
 const { ThreadGlyph } = await import("./ThreadGlyphs");
 const { chatMenuItems } = await import("./chatHeader");
 const { openRoomThread } = await import("@/navigation/openTask");
@@ -509,5 +510,21 @@ describe("the Threads page", () => {
     const html = view({ threads: null });
     expect(html).toContain('data-testid="threads-context"');
     expect(seen.props.get("threads-title")!.disabled).toBe(true);
+  });
+
+  it("flattens sections into typed FlashList rows while preserving folded headers and empty lists", () => {
+    const html = view();
+    expect(html).toContain('data-flash-list="true"');
+    expect(html).toContain('data-item-type="header"');
+    expect(html).toContain('data-item-type="thread"');
+
+    const sections = [
+      { key: "working" as const, label: "Working", collapsed: false, threads: [threads[0]!] },
+      { key: "resolved" as const, label: "Resolved", collapsed: true, threads: [threads[3]!] },
+    ];
+    expect(flattenThreadSections([], () => true)).toEqual([]);
+    const flat = flattenThreadSections(sections, (s) => !s.collapsed);
+    expect(flat.map((item) => threadListItemKey(item))).toEqual(["header:working", "thread:task:1", "header:resolved"]);
+    expect(flat.map((item) => getThreadListItemType(item))).toEqual(["header", "thread", "header"]);
   });
 });

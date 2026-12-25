@@ -1,5 +1,6 @@
+import { FlashList } from "@shopify/flash-list";
 import { useState } from "react";
-import { FlatList, Modal, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { TaskArtifact } from "@/api";
 import { Video } from "@/features/files/FileScreen";
@@ -10,6 +11,8 @@ import { groupResultRounds, humanizeFileName, roundCount, roundState, shownRound
 import { mediaKind } from "./threadState";
 
 const isVideo = (a: TaskArtifact) => mediaKind(a) === "video";
+/** Classifies viewer slides into video vs image recycling pools. */
+export const getMediaViewerItemType = (artifact: TaskArtifact): "video" | "image" => (isVideo(artifact) ? "video" : "image");
 /** What it shows: its caption, else its file name made readable. */
 const label = (a: TaskArtifact) => a.caption?.trim() || humanizeFileName(a.name);
 
@@ -298,15 +301,17 @@ export function MediaViewer({
               <Icon name="close" size={26} color="#FFFFFF" />
             </Pressable>
           </View>
-          <FlatList
+          <FlashList<TaskArtifact>
             data={items as TaskArtifact[]}
             keyExtractor={(a) => String(a.id)}
+            getItemType={getMediaViewerItemType}
+            extraData={{ index, width, height, top: insets.top }}
             horizontal
             pagingEnabled
             showsHorizontalScrollIndicator={false}
             initialScrollIndex={index}
-            getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
-            onMomentumScrollEnd={(e) => onIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
+            maintainVisibleContentPosition={{ disabled: true }}
+            onMomentumScrollEnd={(e) => onIndex(Math.round(e.nativeEvent.contentOffset.x / Math.max(1, width)))}
             renderItem={({ item: a, index: i }) => (
               <View style={{ width, height: height - insets.top - 64 }}>
                 {isVideo(a) && i === index ? (

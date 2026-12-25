@@ -1,7 +1,8 @@
+import { FlashList } from "@shopify/flash-list";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
-import { Alert, Pressable, SectionList, StyleSheet, View } from "react-native";
+import { Alert, Pressable, StyleSheet, View } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
 import type { AgentRow, RoomRow } from "@/api";
 import { AgentConfigSheet } from "@/features/agents/AgentConfigSheet";
@@ -15,6 +16,7 @@ import { api, prefsStore } from "@/services";
 import { needsRows, needsSummary } from "@/features/needsYou/model";
 import { formatDraftPreview, selectServerDrafts } from "@/state/drafts";
 import { useActions, useDraftStore, usePrefs, useRoomNotificationsStore, useServerKey } from "@/state/hooks";
+import { runOptimisticRoomStatus } from "@/state/optimisticMutations";
 import { useOpenSecondState, useDeleteRoom } from "@/state/queries";
 import { queryKeys } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
@@ -37,24 +39,64 @@ import {
 } from "./channels";
 import { isArchived, isPaused, mainRoomOf, roomActions, roomNeeds, roomNeedsTo, roomsSections, splitAgentRooms } from "./rooms";
 
-type SectionKey = "starred" | "external" | "channels" | "paused" | "agents";
+export type RoomsSectionKey = "starred" | "external" | "channels" | "paused" | "agents";
 
-/** One line of the list: a Scope, an Agent's own Channel, a person from outside, or a quiet placeholder or action. */
+/** One line of a section before flattening into FlashList rows. */
 type Line =
   | { kind: "room"; room: RoomRow; agent?: AgentRow; main?: boolean }
   | { kind: "person"; person: ExternalPerson }
   | { kind: "note"; text: string }
   | { kind: "addExternal" };
 
-interface ListSection {
-  key: SectionKey;
+export interface RoomsListSection {
+  key: RoomsSectionKey;
   title: string;
   icon?: IconName;
   data: Line[];
 }
 
-const lineKey = (line: Line, index: number): string =>
-  line.kind === "room" ? `r${line.room.id}` : line.kind === "person" ? `p${line.person.key}` : `${line.kind}${index}`;
+/** One flattened FlashList row for the Channels screen. */
+export type RoomsListItem =
+  | { kind: "header"; sectionKey: RoomsSectionKey; title: string; icon?: IconName }
+  | { kind: "room"; room: RoomRow; agent?: AgentRow; main?: boolean }
+  | { kind: "person"; person: ExternalPerson }
+  | { kind: "note"; id: string; text: string }
+  | { kind: "addExternal" };
+
+/** Flattens grouped room sections into a single FlashList data array while preserving header order. */
+export function flattenRoomsSections(sections: readonly RoomsListSection[]): RoomsListItem[] {
+  const out: RoomsListItem[] = [];
+  for (const section of sections) {
+    out.push({ kind: "header", sectionKey: section.key, title: section.title, icon: section.icon });
+    section.data.forEach((line, index) => {
+      if (line.kind === "note") {
+        out.push({ kind: "note", id: `${section.key}:note:${index}`, text: line.text });
+      } else {
+        out.push(line);
+      }
+    });
+  }
+  return out;
+}
+
+export const roomsListItemKey = (item: RoomsListItem): string => {
+  switch (item.kind) {
+    case "header":
+      return `header:${item.sectionKey}`;
+    case "room":
+      return `r${item.room.id}`;
+    case "person":
+      return `p${item.person.key}`;
+    case "note":
+      return `note:${item.id}`;
+    case "addExternal":
+      return "addExternal";
+  }
+};
+
+/** Keeps the filter-bearing Channels header in its own recycling pool. */
+export const getRoomsListItemType = (item: RoomsListItem): string =>
+  item.kind === "header" && item.sectionKey === "channels" ? "header-channels" : item.kind;
 
 /**
  * Channels, Slack's way, inside the Personal Space: Starred; External connections with `+ Add external people`; Channels
@@ -67,7 +109,7 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
   const showAgents = usePrefs((s) => s.showAgents);
   const agentsPlace = usePrefs((s) => s.agentsPlace);
   const state = useOpenSecondState(room);
-  const [folded, setFolded] = useState<Record<SectionKey, boolean>>({
+  const [folded, setFolded] = useState<Record<RoomsSectionKey, boolean>>({
     starred: false,
     external: false,
     channels: false,
@@ -86,8 +128,25 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
   const [configAgent, setConfigAgent] = useState<{ id: string; name: string; room: number } | null>(null);
   const client = useQueryClient();
   const change = useMutation({
-    mutationFn: (projectSet: { id: number; status: string; pausedUntil?: string }) => api.settings.apply({ projectSet }),
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.allStates }),
+    mutationFn: async (projectSet: { id: number; status: string; pausedUntil?: string }) => {
+      let failure: unknown = null;
+      const roomId = state.data?.rooms?.find((r) => r.project === projectSet.id)?.id;
+      const ok = await runOptimisticRoomStatus({
+        api,
+        queryClient: client,
+        roomId,
+        projectId: projectSet.id,
+        status: projectSet.status,
+        pausedUntil: projectSet.pausedUntil,
+        onError: (_msg, err) => {
+          failure = err;
+        },
+      });
+      if (!ok) {
+        throw failure instanceof Error ? failure : new Error("Couldn't update channel");
+      }
+    },
+    onError: (error) => Alert.alert("Couldn't update channel", error instanceof Error ? error.message : undefined),
   });
   const star = useMutation({
     mutationFn: ({ id, on }: { id: number; on: boolean }) => (on ? api.scopes.star(id) : api.scopes.unstar(id)),
@@ -127,7 +186,7 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
     ...(showAgents ? split.agents.map((a): Line => ({ kind: "room", room: a.room, agent: a.agent })) : []),
   ];
   const order = roomsSections(true, agentsPlace).map((k) => (k === "open" ? "channels" : k));
-  const sections: ListSection[] = [
+  const sections: RoomsListSection[] = [
     {
       key: "starred",
       title: "Starred",
@@ -144,7 +203,7 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
       icon: "business-outline",
       data: folded.external ? [] : [...people.map((person): Line => ({ kind: "person", person })), { kind: "addExternal" }],
     },
-    ...order.flatMap((key): ListSection[] => {
+    ...order.flatMap((key): RoomsListSection[] => {
       switch (key) {
         case "channels":
           return [
@@ -168,23 +227,73 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
     }),
   ];
 
+  const flatItems = flattenRoomsSections(sections);
+  const listExtra = { folded, filtering, filter, room, workingAgents, needs, notifState, serverDrafts };
+
   const open = (id: number) => {
     inBackground(Haptics.selectionAsync(), "RoomsScreen: selectionAsync");
     prefsStore.getState().setRoom(id);
     openChat(navigation, { room: id });
   };
-  const fold = (key: SectionKey) => setFolded((cur) => ({ ...cur, [key]: !cur[key] }));
+  const fold = (key: RoomsSectionKey) => setFolded((cur) => ({ ...cur, [key]: !cur[key] }));
   const check = (on: boolean): IconName | undefined => (on ? "checkmark" : undefined);
 
   return (
     <Screen padded={false} edges={["bottom"]} transparent>
-      <SectionList<Line, ListSection>
-        sections={sections}
-        keyExtractor={lineKey}
-        stickySectionHeadersEnabled={false}
+      <FlashList<RoomsListItem>
+        data={flatItems}
+        keyExtractor={roomsListItemKey}
+        getItemType={getRoomsListItemType}
+        extraData={listExtra}
         keyboardShouldPersistTaps="handled"
         renderItem={({ item }) => {
           switch (item.kind) {
+            case "header":
+              return (
+                <View>
+                  <SectionHead
+                    title={item.title}
+                    icon={item.icon}
+                    open={!folded[item.sectionKey]}
+                    onToggle={() => fold(item.sectionKey)}
+                    actions={
+                      item.sectionKey === "channels"
+                        ? [
+                            { icon: "add", label: "Create a channel", onPress: () => setCreating(true) },
+                            {
+                              icon: "search-outline",
+                              label: filtering ? "Close the filter" : "Filter channels",
+                              onPress: () => {
+                                setFiltering((on) => !on);
+                                setFilter("");
+                              },
+                            },
+                            { icon: "ellipsis-vertical", label: "Channel options", onPress: () => setChannelsMenu(true) },
+                          ]
+                        : item.sectionKey === "agents"
+                          ? [
+                              { icon: "add", label: "Add an agent", onPress: () => navigation.navigate("Agents") },
+                              { icon: "ellipsis-vertical", label: "Manage agents", onPress: () => navigation.navigate("Agents") },
+                            ]
+                          : []
+                    }
+                  />
+                  {item.sectionKey === "channels" && filtering && !folded.channels && (
+                    <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }}>
+                      <TextField
+                        value={filter}
+                        onChangeText={setFilter}
+                        placeholder="Filter channels"
+                        autoFocus
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        accessibilityLabel="Filter channels"
+                        returnKeyType="done"
+                      />
+                    </View>
+                  )}
+                </View>
+              );
             case "note":
               return <QuietLine text={item.text} />;
             case "addExternal":
@@ -211,51 +320,6 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
             }
           }
         }}
-        renderSectionHeader={({ section }) => (
-          <View>
-            <SectionHead
-              title={section.title}
-              icon={section.icon}
-              open={!folded[section.key]}
-              onToggle={() => fold(section.key)}
-              actions={
-                section.key === "channels"
-                  ? [
-                      { icon: "add", label: "Create a channel", onPress: () => setCreating(true) },
-                      {
-                        icon: "search-outline",
-                        label: filtering ? "Close the filter" : "Filter channels",
-                        onPress: () => {
-                          setFiltering((on) => !on);
-                          setFilter("");
-                        },
-                      },
-                      { icon: "ellipsis-vertical", label: "Channel options", onPress: () => setChannelsMenu(true) },
-                    ]
-                  : section.key === "agents"
-                    ? [
-                        { icon: "add", label: "Add an agent", onPress: () => navigation.navigate("Agents") },
-                        { icon: "ellipsis-vertical", label: "Manage agents", onPress: () => navigation.navigate("Agents") },
-                      ]
-                    : []
-              }
-            />
-            {section.key === "channels" && filtering && !folded.channels && (
-              <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }}>
-                <TextField
-                  value={filter}
-                  onChangeText={setFilter}
-                  placeholder="Filter channels"
-                  autoFocus
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  accessibilityLabel="Filter channels"
-                  returnKeyType="done"
-                />
-              </View>
-            )}
-          </View>
-        )}
         ListFooterComponent={
           <Text variant="footnote" tone="tertiary" style={{ padding: spacing.lg }}>
             Long-press a channel to star it, change its agents or notifications, pause or archive it.

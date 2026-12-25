@@ -131,4 +131,36 @@ describe("chat store", () => {
     expect(store.getState().chats[1]?.[1]?.pinned).toBe(true);
     expect(store.getState().chats[1]?.[2]?.pinned).toBeUndefined();
   });
+
+  it("patches inline decision blocks optimistically and restores snapshots cleanly", () => {
+    const { api } = fakeApi();
+    const store = createChatStore(api);
+    const decisionMsg: ChatMsg = {
+      ...msg(10, "Which option?"),
+      blocks: [
+        {
+          kind: "decision",
+          payload: { question: "Ship?", options: ["Yes", "No"], state: "open", taskId: 77, threadId: 9 },
+        },
+      ],
+    };
+    store.getState().hold(1, [decisionMsg]);
+
+    // Non-matching target preserves identity and returns null.
+    const unchangedBefore = store.getState().chats;
+    expect(store.getState().patchDecisionBlock(1, { taskId: 999 }, "Yes")).toBeNull();
+    expect(store.getState().chats).toBe(unchangedBefore);
+
+    const snapshot = store.getState().patchDecisionBlock(1, { taskId: 77 }, "Yes");
+    expect(snapshot).not.toBeNull();
+    expect(store.getState().chats[1]?.[0]?.blocks?.[0]?.payload).toMatchObject({
+      state: "answered",
+      answeredChoice: "Yes",
+    });
+
+    store.getState().restoreRoomMessages(1, snapshot!);
+    expect(store.getState().chats[1]?.[0]?.blocks?.[0]?.payload).toMatchObject({
+      state: "open",
+    });
+  });
 });

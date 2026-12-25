@@ -1,33 +1,37 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Approval } from "@/api";
-import { inBackground } from "@/log";
 import { api } from "@/services";
-import { queryKeys } from "@/state/query";
-import { afterAnswer, OneAtATime, type AfterAnswer, type ApprovalAction } from "./decision";
+import { runOptimisticApprovalDecision } from "@/state/optimisticMutations";
+import { OneAtATime, type ApprovalAction } from "./decision";
 
 export type { ApprovalAction } from "./decision";
 
 /**
- * Sends a decision or a withdrawal for request `id`, one at a time: `send` refuses a second while one is out, and `turn`
- * lets the screen hold the turn while it asks (a second tap opens no second question). What the caches do after is
- * `afterAnswer`'s: the answer replaces the page's copy, a refusal that means the request changed reads it again, a 404
- * lets it go, and the lists and the states are read again.
+ * Sends a decision or a withdrawal for request `id`, one at a time, applying immediate optimistic
+ * cache updates across detail, list, and state counts with clean rollback and 404/409 refresh on error.
  */
 export function useDecision(id: number) {
   const client = useQueryClient();
   // One guard for the screen's life: made once, never replaced.
   const [turn] = useState(() => new OneAtATime());
-  const apply = (after: AfterAnswer) => {
-    if (after.set) client.setQueryData(queryKeys.approval(id), after.set);
-    if (after.remove) client.removeQueries({ queryKey: queryKeys.approval(id), exact: true });
-    for (const queryKey of after.invalidate) inBackground(client.invalidateQueries({ queryKey }), "useDecision: invalidateQueries");
-  };
   const mutation = useMutation({
-    mutationFn: (action: ApprovalAction): Promise<Approval> =>
-      action.kind === "decide" ? api.approvals.decide(id, action.decision, action.payloadHash) : api.approvals.withdraw(id),
-    onSuccess: (approval) => apply(afterAnswer(id, { ok: approval })),
-    onError: (error) => apply(afterAnswer(id, { error })),
+    mutationFn: async (action: ApprovalAction): Promise<Approval> => {
+      let failure: unknown = null;
+      const updated = await runOptimisticApprovalDecision({
+        api,
+        queryClient: client,
+        id,
+        action,
+        onError: (_msg, err) => {
+          failure = err;
+        },
+      });
+      if (!updated) {
+        throw failure ?? new Error("Couldn't record decision.");
+      }
+      return updated;
+    },
     onSettled: () => turn.release(),
   });
   /** Sends `action` if no answer is out (the caller may hold the turn already, for its question); whether it went. */

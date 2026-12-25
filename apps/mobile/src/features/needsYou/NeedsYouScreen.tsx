@@ -1,7 +1,7 @@
+import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { useNavigation } from "@react-navigation/native";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  FlatList,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -74,6 +74,11 @@ import {
 } from "./store";
 import { DeckPageDots, NextCardRow } from "./WaitingParts";
 
+/** Classifies deck cards into task vs approval recycling pools. */
+export function getNeedsDeckItemType(item: NeedsItem): NeedsItem["kind"] {
+  return item.kind;
+}
+
 /** The deck's side margins, and the space under it for the page dots (above the home indicator). */
 const DECK_SIDE = 18;
 const DOTS_BAND = 32;
@@ -120,7 +125,7 @@ export function NeedsYouScreen() {
 
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
-  const pagerRef = useRef<FlatList<NeedsItem> | null>(null);
+  const pagerRef = useRef<FlashListRef<NeedsItem> | null>(null);
   const lastSnappedRef = useRef(0);
 
   const agentName = agentDisplayName(state.data);
@@ -484,11 +489,22 @@ export function NeedsYouScreen() {
               </View>
             ) : (
               <View style={{ height: viewport.pageHeight, overflow: "hidden" }}>
-                <FlatList
+                {/* Disable FlashList v2's default MVCP and drive snaps with scrollToOffset rather than
+                    scrollToIndex so resolving/skipping cards never fights vertical pagingEnabled snapping. */}
+                <FlashList<NeedsItem>
                   testID="needs-deck-pager"
                   ref={pagerRef}
                   data={deckItems}
                   keyExtractor={(it) => it.itemKey}
+                  getItemType={getNeedsDeckItemType}
+                  extraData={{
+                    pageHeight: viewport.pageHeight,
+                    isFocused,
+                    byProject,
+                    hiddenProjects,
+                    agentName,
+                    deckLen: deckItems.length,
+                  }}
                   pagingEnabled
                   snapToInterval={viewport.pageHeight}
                   snapToAlignment="start"
@@ -496,11 +512,7 @@ export function NeedsYouScreen() {
                   disableIntervalMomentum
                   showsVerticalScrollIndicator={false}
                   nestedScrollEnabled
-                  getItemLayout={(_, index) => ({
-                    length: viewport.pageHeight,
-                    offset: viewport.pageHeight * index,
-                    index,
-                  })}
+                  maintainVisibleContentPosition={{ disabled: true }}
                   onMomentumScrollEnd={handleSnapEnd}
                   onScrollEndDrag={handleSnapEnd}
                   refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.accent} />}

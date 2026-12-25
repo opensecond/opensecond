@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { TaskArtifact } from "@/api";
-import { MediaGalleryView, MediaViewer, RoundSwitcher } from "./MediaGallery";
+import { MediaGalleryView, MediaViewer, RoundSwitcher, getMediaViewerItemType } from "./MediaGallery";
 import { groupResultRounds } from "./resultRounds";
 import { mediaKind, splitOutputs } from "./threadState";
 
@@ -11,6 +11,16 @@ const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/serve
 };
 
 type Props = { children?: ReactNode; testID?: string; accessibilityLabel?: string };
+
+vi.mock("@shopify/flash-list", () => ({
+  FlashList: ({ data, renderItem }: { data: TaskArtifact[]; renderItem: (i: { item: TaskArtifact; index: number }) => ReactNode }) => (
+    <div data-testid="flashlist">
+      {data.map((item, index) => (
+        <div key={item.id}>{renderItem({ item, index })}</div>
+      ))}
+    </div>
+  ),
+}));
 
 vi.mock("react-native", () => ({
   StyleSheet: { create: <T extends Record<string, unknown>>(styles: T) => styles, absoluteFill: {} },
@@ -22,9 +32,6 @@ vi.mock("react-native", () => ({
     </button>
   ),
   Modal: ({ children }: Props) => <dialog open>{children}</dialog>,
-  FlatList: ({ data, renderItem }: { data: TaskArtifact[]; renderItem: (i: { item: TaskArtifact; index: number }) => ReactNode }) => (
-    <div data-testid="flatlist">{data.map((item, index) => renderItem({ item, index }))}</div>
-  ),
   useWindowDimensions: () => ({ width: 390, height: 844 }),
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
@@ -132,6 +139,16 @@ describe("a task's media gallery", () => {
     expect(v.onClose).toHaveBeenCalledTimes(1);
     v.onClose.mockClear();
     const list = elements(tree).find((e) => typeof e.props.onMomentumScrollEnd === "function")!;
+    expect(list.props).toMatchObject({
+      horizontal: true,
+      pagingEnabled: true,
+      initialScrollIndex: 1,
+      maintainVisibleContentPosition: { disabled: true },
+      getItemType: getMediaViewerItemType,
+      extraData: { index: 1, width: 390, height: 844, top: 0 },
+    });
+    expect(getMediaViewerItemType(items[0]!)).toBe("image");
+    expect(getMediaViewerItemType(items[1]!)).toBe("video");
     (list.props.onMomentumScrollEnd as (e: unknown) => void)({ nativeEvent: { contentOffset: { x: 780 } } });
     expect(v.onIndex).toHaveBeenCalledWith(2);
     (find(tree, "accessibilityLabel", "Close")!.props.onPress as () => void)();

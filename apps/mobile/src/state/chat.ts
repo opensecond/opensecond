@@ -1,5 +1,5 @@
 import { createStore } from "zustand/vanilla";
-import type { ChatMsg, OpenSecondApi } from "@/api";
+import type { ChatMsg, DecisionCardBlock, OpenSecondApi } from "@/api";
 
 /** The server's page size for /api/history and the state's chat. */
 export const pageSize = 60;
@@ -30,6 +30,14 @@ export interface ChatState {
   setPinned: (room: number, messageId: number, pinned: boolean) => void;
   /** Synchronizes pinned flags across all held non-event messages in a room. */
   syncPinned: (room: number, pinnedIds: ReadonlySet<number>) => void;
+  /** Optimistically marks a matching inline decision card answered, returning the prior snapshot for rollback. */
+  patchDecisionBlock: (
+    room: number,
+    target: { messageId?: number; taskId?: number | null; threadId?: number | null },
+    choice: string,
+  ) => ChatMsg[] | null;
+  /** Restores a room's held message array snapshot after an optimistic mutation rolls back. */
+  restoreRoomMessages: (room: number, snapshot: ChatMsg[]) => void;
   /** Drops a deleted room's cached chat history. */
   forgetRoom: (room: number) => void;
   /** What a room got since the last message held (none held: its newest page). */
@@ -87,6 +95,40 @@ export function createChatStore(api: OpenSecondApi) {
         });
         return changed ? { chats: { ...s.chats, [room]: next } } : s;
       });
+    },
+
+    patchDecisionBlock(room, target, choice) {
+      const held = get().chats[room];
+      if (!held) return null;
+      let changed = false;
+      const next = held.map((m) => {
+        if (!m.blocks || m.blocks.length === 0) return m;
+        let blockChanged = false;
+        const nextBlocks = m.blocks.map((block) => {
+          if (block.kind !== "decision") return block;
+          const payload = block.payload as DecisionCardBlock | undefined;
+          if (!payload) return block;
+          const matchMessage = target.messageId !== undefined && m.id === target.messageId;
+          const matchTask = target.taskId != null && payload.taskId === target.taskId;
+          const matchThread = target.threadId != null && payload.threadId === target.threadId;
+          if (!matchMessage && !matchTask && !matchThread) return block;
+          blockChanged = true;
+          return {
+            ...block,
+            payload: { ...payload, state: "answered" as const, answeredChoice: choice },
+          };
+        });
+        if (!blockChanged) return m;
+        changed = true;
+        return { ...m, blocks: nextBlocks };
+      });
+      if (!changed) return null;
+      set((s) => ({ chats: { ...s.chats, [room]: next } }));
+      return held;
+    },
+
+    restoreRoomMessages(room, snapshot) {
+      set((s) => ({ chats: { ...s.chats, [room]: snapshot } }));
     },
 
     forgetRoom(room) {

@@ -18,7 +18,19 @@ const world = vi.hoisted(() => ({
   spacesRefetch: vi.fn(async () => undefined),
   probeInternetConnectivity: vi.fn(async () => false),
   pullRefetch: null as (() => Promise<unknown>) | null,
+  flashListProps: null as Record<string, unknown> | null,
   press: new Map<string, () => void>(),
+}));
+
+vi.mock("@shopify/flash-list", () => ({
+  FlashList: (props: Props & { data: unknown[]; ListEmptyComponent: ReactNode }) => {
+    world.flashListProps = props;
+    return (
+      <div data-testid={props.testID} data-flash-list="true">
+        {props.data.length === 0 ? props.ListEmptyComponent : props.data.length}
+      </div>
+    );
+  },
 }));
 
 vi.mock("react-native", () => {
@@ -38,9 +50,6 @@ vi.mock("react-native", () => {
     },
     ScrollView: View,
     TextInput: ({ testID, placeholder }: Props) => <input data-testid={testID} placeholder={placeholder as string} />,
-    FlatList: ({ testID, data, ListEmptyComponent }: Props & { data: unknown[]; ListEmptyComponent: ReactNode }) => (
-      <div data-testid={testID}>{data.length === 0 ? ListEmptyComponent : data.length}</div>
-    ),
   };
 });
 vi.mock("react-native-reanimated", () => ({ useReducedMotion: () => false }));
@@ -137,7 +146,7 @@ vi.mock("./HomeParts", () => ({
 }));
 vi.mock("./IssueStoryModal", () => ({ IssueStoryModal: () => null }));
 
-const { HomeScreen } = await import("./HomeScreen");
+const { HomeScreen, getHomeListItemType } = await import("./HomeScreen");
 const { homeStage } = await import("./model");
 
 const navigate = vi.fn();
@@ -168,6 +177,7 @@ beforeEach(() => {
   world.probeInternetConnectivity.mockClear();
   world.diagnosis = "online";
   world.pullRefetch = null;
+  world.flashListProps = null;
   world.state = undefined;
   world.session = { status: "signedIn", serverUrl: "https://home.example.com" };
   world.offline = null;
@@ -248,6 +258,23 @@ describe("Chats screen before data arrives", () => {
     await world.pullRefetch!();
     expect(world.refetch).toHaveBeenCalledOnce();
     expect(world.spacesRefetch).toHaveBeenCalledOnce();
+  });
+
+  it("renders chats in FlashList with bottom bar clearance, scroll indicator insets, and typed recycling pools", () => {
+    world.state = {};
+    const html = draw();
+    expect(html).toContain('data-flash-list="true"');
+    expect(world.flashListProps).not.toBeNull();
+    expect(world.flashListProps?.contentContainerStyle).toEqual({
+      paddingHorizontal: 18,
+      paddingTop: 2,
+      paddingBottom: 96,
+    });
+    expect(world.flashListProps?.scrollIndicatorInsets).toEqual({ bottom: 96 });
+    expect(world.flashListProps?.getItemType).toBe(getHomeListItemType);
+    expect(world.flashListProps?.extraData).toBeDefined();
+    expect(getHomeListItemType({ row: { kind: "teammate" }, matchedSnippet: null })).toBe("teammate:plain");
+    expect(getHomeListItemType({ row: { kind: "channel" }, matchedSnippet: "match" })).toBe("channel:match");
   });
 });
 

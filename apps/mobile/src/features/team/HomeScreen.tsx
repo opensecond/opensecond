@@ -1,8 +1,9 @@
+import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import { Alert, FlatList, Keyboard, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { Alert, Keyboard, Pressable, StyleSheet, TextInput, View } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { checkCompatibility, isUnsupportedThreadRoute } from "@/api";
+import { checkCompatibility } from "@/api";
 import { CreateChannelSheet } from "@/features/chat/ChannelSheets";
 import { assistantName } from "@/features/chat/channels";
 import { mainRoomOf } from "@/features/chat/rooms";
@@ -30,7 +31,9 @@ import {
   useServerKey,
   useSession,
 } from "@/state/hooks";
+import { runOptimisticDecisionResponse } from "@/state/optimisticMutations";
 import { useOpenSecondState } from "@/state/queries";
+import { queryClient } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { useCreateSpace, useSpaces } from "@/state/spaces";
 import { minTap, useTheme } from "@/theme";
@@ -38,9 +41,14 @@ import { Button, EmptyState, GlassCircle, Icon, ListRow, Sheet, TeammateAvatar, 
 import { ChatsSearchBar, HomeRowView, SpaceChipsRow } from "./HomeParts";
 import { HomeStandIn } from "./HomeStates";
 import { IssueStoryModal } from "./IssueStoryModal";
-import { buildChatList, chatCountsSummary, duplicateChatNames, homeRows, homeStage, isMainRow } from "./model";
+import { buildChatList, chatCountsSummary, duplicateChatNames, homeRows, homeStage, isMainRow, type ChatListEntry } from "./model";
 import { buildTeammateRings, type TeammateRingSummary } from "./rings";
 import { openTeammateStory, stepStory, storyConfirmationText, type StorySession } from "./storyModel";
+
+/** Splits Home chat rows by row kind and whether a search snippet is shown. */
+export function getHomeListItemType(entry: { row: { kind: string }; matchedSnippet?: string | null }): string {
+  return `${entry.row.kind}:${entry.matchedSnippet ? "match" : "plain"}`;
+}
 
 /**
  * Chats tab: large title + New chat button, inline live search (over names and messages, including the main agent),
@@ -51,7 +59,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion() === true;
   const registerScrollTop = useContext(TabScrollTopContext);
-  const listRef = useRef<FlatList>(null);
+  const listRef = useRef<FlashListRef<ChatListEntry>>(null);
   const searchInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const ensuredSpacesRef = useRef<Set<string>>(new Set());
   const confirmTokenRef = useRef(0);
@@ -243,24 +251,26 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   );
   const handleStoryAnswer = useCallback(
     async (taskId: number, threadRoom: number | null, choice: string) => {
-      try {
-        if (threadRoom != null) {
-          await api.threads.updateWork(threadRoom, { decideChoice: choice });
-        } else {
-          await api.settings.apply({ taskDecide: taskId, choice });
-        }
-      } catch (err) {
-        if (threadRoom != null && isUnsupportedThreadRoute(err)) {
-          await api.settings.apply({ taskDecide: taskId, choice });
-        } else {
-          throw err;
-        }
+      let failure: unknown = null;
+      const ok = await runOptimisticDecisionResponse({
+        api,
+        queryClient,
+        roomId: threadRoom ?? mainRoomId,
+        threadRoom,
+        taskId,
+        choice,
+        onError: (_msg, err) => {
+          failure = err;
+        },
+      });
+      if (!ok) {
+        throw failure instanceof Error ? failure : new Error("Could not record your answer");
       }
       const token = ++confirmTokenRef.current;
       setStorySession((cur) => (cur ? { ...cur, confirmation: { text: storyConfirmationText(choice), token } } : null));
       inBackground(refetchState(), "HomeScreen: story answer refetch");
     },
-    [refetchState],
+    [mainRoomId, refetchState],
   );
   const handleStoryOpenChat = useCallback(
     (taskId: number, threadRoom: number | null) => {
@@ -331,11 +341,13 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
       </View>
 
       {stage === "ready" ? (
-        <FlatList
+        <FlashList<ChatListEntry>
           ref={listRef}
           testID="home-list"
           data={listResult.entries}
           keyExtractor={(entry) => entry.row.key}
+          getItemType={getHomeListItemType}
+          extraData={{ rings, mutedRooms, serverDrafts, trimmedQuery, space, dupNames }}
           renderItem={({ item }) => {
             const { row, matchedSnippet, matchedMessageId } = item;
             const ring = row.agentId ? rings.get(row.agentId) : undefined;

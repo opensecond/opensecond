@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ASSISTANT, taskKey, type Approval, type OpenSecondState, type Issue, type Project, type WorkRow } from "@/api";
 import { buildNeedsItems, type DecisionWeight } from "./model";
 import { NeedsCard } from "./NeedsCard";
-import { NeedsYouScreen } from "./NeedsYouScreen";
+import { NeedsYouScreen, getNeedsDeckItemType } from "./NeedsYouScreen";
 import { FiltersSheet, NeedsTopBar, ProjectClosureCard, ProjectStacksSheet, WeightFilterBar } from "./ProjectFocusChrome";
 import { createNeedsUiStore, type NeedsViewMode } from "./store";
 import { UndoToast } from "./UndoToast";
@@ -12,6 +12,35 @@ import { UndoToast } from "./UndoToast";
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
   renderToStaticMarkup: (element: ReactNode) => string;
 };
+
+const flashListMock = vi.hoisted(() => ({
+  props: null as Record<string, unknown> | null,
+}));
+
+vi.mock("@shopify/flash-list", () => ({
+  FlashList: <T,>(props: {
+    data: readonly T[];
+    renderItem: (info: { item: T; index: number }) => ReactNode;
+    keyExtractor?: (item: T, index: number) => string;
+    testID?: string;
+    pagingEnabled?: boolean;
+    snapToInterval?: number;
+  }) => {
+    flashListMock.props = props as Record<string, unknown>;
+    return (
+      <div
+        data-testid={props.testID}
+        data-flash-list="true"
+        data-paging={String(Boolean(props.pagingEnabled))}
+        data-snap-interval={props.snapToInterval}
+      >
+        {props.data.map((item, index) => (
+          <div key={props.keyExtractor ? props.keyExtractor(item, index) : index}>{props.renderItem({ item, index })}</div>
+        ))}
+      </div>
+    );
+  },
+}));
 
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
@@ -25,27 +54,6 @@ vi.mock("react-native", () => ({
   ScrollView: ({ children, horizontal, testID }: { children?: ReactNode; horizontal?: boolean; testID?: string }) => (
     <div data-testid={testID} data-scroll-dir={horizontal ? "horizontal" : "vertical"}>
       {children}
-    </div>
-  ),
-  FlatList: <T,>({
-    data,
-    renderItem,
-    keyExtractor,
-    testID,
-    pagingEnabled,
-    snapToInterval,
-  }: {
-    data: readonly T[];
-    renderItem: (info: { item: T; index: number }) => ReactNode;
-    keyExtractor?: (item: T, index: number) => string;
-    testID?: string;
-    pagingEnabled?: boolean;
-    snapToInterval?: number;
-  }) => (
-    <div data-testid={testID} data-paging={String(Boolean(pagingEnabled))} data-snap-interval={snapToInterval}>
-      {data.map((item, index) => (
-        <div key={keyExtractor ? keyExtractor(item, index) : index}>{renderItem({ item, index })}</div>
-      ))}
     </div>
   ),
   RefreshControl: () => null,
@@ -952,6 +960,7 @@ describe("NeedsYouScreen Deck snap pager, List toggle, UndoToast, and Zeigarnik 
     mockState.emberState = sampleState;
     mockState.focusedProject = null;
     mockState.viewMode = "deck";
+    flashListMock.props = null;
     const deckHtml = renderToStaticMarkup(<NeedsYouScreen />);
     expect(deckHtml).toContain('data-testid="needs-top-bar"');
     expect(deckHtml).toContain("Waiting · 2");
@@ -959,7 +968,19 @@ describe("NeedsYouScreen Deck snap pager, List toggle, UndoToast, and Zeigarnik 
     // The focus progress bar shows only while one project is in focus.
     expect(deckHtml).not.toContain('data-testid="deck-progress-bar"');
     expect(deckHtml).toContain('data-testid="needs-deck-pager"');
+    expect(deckHtml).toContain('data-flash-list="true"');
     expect(deckHtml).toContain('data-paging="true"');
+    expect(flashListMock.props).toMatchObject({
+      pagingEnabled: true,
+      snapToAlignment: "start",
+      decelerationRate: "fast",
+      disableIntervalMomentum: true,
+      maintainVisibleContentPosition: { disabled: true },
+      getItemType: getNeedsDeckItemType,
+    });
+    expect(typeof (flashListMock.props as Record<string, unknown> | null)?.snapToInterval).toBe("number");
+    expect(getNeedsDeckItemType({ kind: "task" } as Parameters<typeof getNeedsDeckItemType>[0])).toBe("task");
+    expect(getNeedsDeckItemType({ kind: "approval" } as Parameters<typeof getNeedsDeckItemType>[0])).toBe("approval");
     expect(deckHtml).toContain('data-testid="deck-page-dots"');
     expect(deckHtml).toContain('data-testid="thumb-dock-task:t50"');
     // The next card peeks under the front one as a compact row.

@@ -77,6 +77,7 @@ import {
   useTalk,
 } from "@/state/hooks";
 import { isRoomWorking, liveLine } from "@/state/live";
+import { runOptimisticDecisionResponse } from "@/state/optimisticMutations";
 import {
   useAddGroupMembers,
   useApplySettings,
@@ -1086,8 +1087,20 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     }
     inBackground(talkStore.getState().retry(room), "ChatScreen: retry");
   }, [outboxPendingClientId, room]);
-  const handlePin = useCallback((m: ChatMsg) => pin.mutate(m), [pin]);
-  const handleUnpin = useCallback((m: ChatMsg) => unpin.mutate(m.id), [unpin]);
+  const handlePin = useCallback(
+    (m: ChatMsg) =>
+      pin.mutate(m, {
+        onError: (err) => Alert.alert("Couldn't pin message", err instanceof Error ? err.message : "Try again."),
+      }),
+    [pin],
+  );
+  const handleUnpin = useCallback(
+    (m: ChatMsg) =>
+      unpin.mutate(m.id, {
+        onError: (err) => Alert.alert("Couldn't unpin message", err instanceof Error ? err.message : "Try again."),
+      }),
+    [unpin],
+  );
   const handleQuickReply = useCallback((words: string) => send(words, []), [send]);
   const handleDismissOutcome = useCallback(() => liveStore.getState().clearOutcome(room), [room]);
   const handleRetryOutcome = useCallback(() => {
@@ -1117,23 +1130,25 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
         await talkStore.getState().send(targetRoom, { text: choice, files: [], isThread: true });
         return;
       }
-      try {
-        await api.threads.updateWork(targetRoom, { decideChoice: choice });
-      } catch (err) {
-        if (targetTask != null && isUnsupportedThreadRoute(err)) {
+      let failure: unknown = null;
+      const ok = await runOptimisticDecisionResponse({
+        api,
+        queryClient,
+        chat: chatStore,
+        roomId: room,
+        threadRoom: targetRoom,
+        taskId: targetTask,
+        choice,
+        onError: (_msg, err) => {
+          failure = err;
+        },
+      });
+      if (!ok) {
+        if (targetTask != null && isUnsupportedThreadRoute(failure)) {
           actionsStore.getState().decide(targetTask, choice);
           return;
         }
-        throw err;
-      }
-      inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.thread(room) }), "ChatScreen: decision thread");
-      if (targetRoom !== room) {
-        inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.thread(targetRoom) }), "ChatScreen: decision target thread");
-      }
-      inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allThreads }), "ChatScreen: decision threads");
-      inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allStates }), "ChatScreen: decision states");
-      if (targetTask != null) {
-        inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.task(targetTask) }), "ChatScreen: decision task");
+        throw failure instanceof Error ? failure : new Error("Could not record your answer");
       }
       inBackground(
         api.chat.history(room, { after: 0 }).then((page) => chatStore.getState().hold(room, page.chat)),
@@ -1206,27 +1221,22 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const handlePickIssueDecision = useCallback(
     (taskId: number, threadRoom: number | null, choice: string) => {
       inBackground(
-        (async () => {
-          try {
-            if (threadRoom != null) {
-              await api.threads.updateWork(threadRoom, { decideChoice: choice });
-            } else {
-              await api.settings.apply({ taskDecide: taskId, choice });
-            }
-          } catch (err) {
-            if (threadRoom != null && isUnsupportedThreadRoute(err)) {
-              await api.settings.apply({ taskDecide: taskId, choice });
-            } else {
-              throw err;
-            }
-          }
-          refreshIssueViews();
-          inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) }), "ChatScreen: issue task");
-        })(),
+        runOptimisticDecisionResponse({
+          api,
+          queryClient,
+          chat: chatStore,
+          roomId: room,
+          threadRoom,
+          taskId,
+          choice,
+          onError: (msg) => Alert.alert("Answer not sent", msg),
+        }).then((ok) => {
+          if (ok) refreshIssueViews();
+        }),
         "ChatScreen: issue decision",
       );
     },
-    [queryClient, refreshIssueViews],
+    [queryClient, refreshIssueViews, room],
   );
   const handleResolveDuplicate = useCallback(
     (messageId: number, action: "merge" | "create_new") => {

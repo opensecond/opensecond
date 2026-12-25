@@ -4,15 +4,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View, type ScrollViewInstance } from "react-native";
 import type { ApprovalDecision, DecisionChoice, OpenSecondState } from "@/api";
-import { afterAnswer } from "@/features/approvals/decision";
-import { amountText, decisionFailure, fileLine, kindName, shortHash } from "@/features/approvals/model";
+import { amountText, fileLine, kindName, shortHash } from "@/features/approvals/model";
 import { ServerImage } from "@/features/files/ServerImage";
 import { copyDraftFor } from "@/features/tasks/copyDraft";
 import { DeadlineChip } from "@/features/tasks/DeadlineChip";
 import { inBackground } from "@/log";
 import { openTask, resolveThreadRoom } from "@/navigation/openTask";
 import { actionsStore, api, prefsStore } from "@/services";
-import { queryKeys } from "@/state/query";
+import { runOptimisticApprovalDecision } from "@/state/optimisticMutations";
 import { minTap, monoFont, useTheme } from "@/theme";
 import { ActionSheet, Button, Chip, Icon, TeammateAvatar, Text, type SheetAction } from "@/ui";
 import { HoldToConfirmButton } from "./HoldToConfirmButton";
@@ -161,24 +160,22 @@ export function NeedsCard({
     inBackground(
       (async () => {
         try {
-          const updated = await api.approvals.decide(approval.id, decisionKind, approval.payloadHash);
-          const after = afterAnswer(approval.id, { ok: updated });
-          if (after.set) queryClient.setQueryData(queryKeys.approval(approval.id), after.set);
-          for (const queryKey of after.invalidate) {
-            inBackground(queryClient.invalidateQueries({ queryKey }), "NeedsCard: invalidateQueries");
-          }
-          onResolved?.(item.projectKey, {
-            itemKey: item.itemKey,
-            taskId: approval.task ?? null,
-            keyLabel: item.keyLabel,
-            headline: item.headline,
-            outcome: decisionKind === "approve" ? (isTier3 ? "Authorized via 1.2s hold" : "Approved") : "Rejected",
-            gate: item.gate,
+          const updated = await runOptimisticApprovalDecision({
+            api,
+            queryClient,
+            id: approval.id,
+            action: { kind: "decide", decision: decisionKind, payloadHash: approval.payloadHash },
+            onError: (msg) => setApprovalError(msg),
           });
-        } catch (error) {
-          setApprovalError(decisionFailure(error).message);
-          for (const queryKey of afterAnswer(approval.id, { error }).invalidate) {
-            inBackground(queryClient.invalidateQueries({ queryKey }), "NeedsCard: invalidateAfterError");
+          if (updated) {
+            onResolved?.(item.projectKey, {
+              itemKey: item.itemKey,
+              taskId: approval.task ?? null,
+              keyLabel: item.keyLabel,
+              headline: item.headline,
+              outcome: decisionKind === "approve" ? (isTier3 ? "Authorized via 1.2s hold" : "Approved") : "Rejected",
+              gate: item.gate,
+            });
           }
         } finally {
           setApprovalBusy(false);

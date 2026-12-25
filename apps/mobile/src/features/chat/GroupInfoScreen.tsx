@@ -5,7 +5,8 @@ import type { GroupInfoResponse, GroupMemberView } from "@/api";
 import { inBackground } from "@/log";
 import { openChat } from "@/navigation/openChat";
 import type { RootScreenProps } from "@/navigation/types";
-import { api, syncEngine } from "@/services";
+import { api, roomNotificationsStore, syncEngine } from "@/services";
+import { runOptimisticRoomMute } from "@/state/optimisticMutations";
 import { useDeleteRoom, useGroupInfo, useOpenAgentDm, useOpenSecondState, usePatchRoom } from "@/state/queries";
 import { queryKeys } from "@/state/query";
 import { useQueryClient } from "@tanstack/react-query";
@@ -425,10 +426,14 @@ export function GroupInfoScreen({ route, navigation }: RootScreenProps<"GroupInf
 
   const toggleMute = () => {
     inBackground(
-      api.roomNotifications
-        .patchRoomNotifications(room, { mode: info.muted ? "all" : "muted" })
-        .then(() => queryClient.invalidateQueries({ queryKey: queryKeys.groupInfo(room) }))
-        .catch((err: unknown) => Alert.alert("Couldn't update notifications", err instanceof Error ? err.message : "Try again.")),
+      runOptimisticRoomMute({
+        api,
+        queryClient,
+        roomNotifications: roomNotificationsStore,
+        room,
+        patch: { mode: info.muted ? "all" : "muted" },
+        onError: (msg) => Alert.alert("Couldn't update notifications", msg),
+      }),
       "GroupInfo: toggle mute",
     );
   };

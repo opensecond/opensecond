@@ -12,6 +12,16 @@ const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/serve
 
 type Props = { children?: ReactNode | ((state: { pressed: boolean }) => ReactNode); testID?: string; accessibilityLabel?: string };
 
+vi.mock("@shopify/flash-list", () => ({
+  FlashList: ({ data, renderItem }: { data: unknown[]; renderItem: (i: { item: unknown; index: number }) => ReactNode }) => (
+    <div data-testid="flashlist">
+      {data.map((item, index) => (
+        <div key={index}>{renderItem({ item, index })}</div>
+      ))}
+    </div>
+  ),
+}));
+
 vi.mock("react-native", () => ({
   StyleSheet: { create: <T extends Record<string, unknown>>(styles: T) => styles, hairlineWidth: 1, absoluteFill: {} },
   View: ({ children, testID, accessibilityLabel }: Props) => (

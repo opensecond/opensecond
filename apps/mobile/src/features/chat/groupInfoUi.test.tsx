@@ -84,6 +84,10 @@ vi.mock("@/services", () => ({
     scopes: { star: vi.fn(), unstar: vi.fn() },
   },
   chatStore: { getState: () => ({ hold: vi.fn() }) },
+  roomNotificationsStore: {
+    getState: () => ({ byRoom: {}, updatedAtByRoom: {}, applyUpdate: vi.fn() }),
+    setState: vi.fn(),
+  },
 }));
 vi.mock("./deleteChannel", () => ({ confirmDeleteChannel: vi.fn() }));
 
