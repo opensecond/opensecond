@@ -384,6 +384,15 @@ impl Assistant for EngineSwitch {
         Box::pin(self.cli.inline_prompt_for(room, agent, is_guest))
     }
 
+    fn room_prompt_fingerprint<'a>(
+        &'a self,
+        _room: RoomId,
+        agent: &'a opensecond_core::agents::AgentId,
+        is_guest: bool,
+    ) -> BoxFuture<'a, Result<Option<String>, DbError>> {
+        Box::pin(self.cli.prompt_fingerprint_for(agent, is_guest))
+    }
+
     fn use_nodes(&self, nodes: crate::services::nodes::NodeService) {
         self.cli.use_nodes(nodes.clone());
         if let Some(acp) = &self.acp {

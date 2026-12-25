@@ -391,6 +391,15 @@ impl Assistant for ClaudeAssistant {
         Box::pin(self.inline_prompt_for(room, agent, is_guest))
     }
 
+    fn room_prompt_fingerprint<'a>(
+        &'a self,
+        _room: RoomId,
+        agent: &'a opensecond_core::agents::AgentId,
+        is_guest: bool,
+    ) -> BoxFuture<'a, Result<Option<String>, DbError>> {
+        Box::pin(self.prompt_fingerprint_for(agent, is_guest))
+    }
+
     fn use_nodes(&self, nodes: crate::services::nodes::NodeService) {
         Self::use_nodes(self, nodes);
     }

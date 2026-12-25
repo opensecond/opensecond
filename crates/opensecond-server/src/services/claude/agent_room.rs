@@ -305,42 +305,105 @@ impl AgentRooms {
     }
 }
 
-/// `agent`'s system prompt: who it is, its persona, then the fixed core.
-pub(super) fn prompt(agent: &Agent) -> String {
-    let mut prompt = format!(
-        "You are {}, an agent working for {}.",
-        agent.name, agent.principal
-    );
+fn base_identity_and_persona(agent: &Agent, specialist: bool) -> String {
+    let mut prompt = if specialist {
+        format!("You are {}, working for {}.", agent.name, agent.principal)
+    } else {
+        format!(
+            "You are {}, an agent working for {}.",
+            agent.name, agent.principal
+        )
+    };
     if let Some(persona) = agent.persona.as_deref().filter(|p| !p.trim().is_empty()) {
         prompt.push_str("\n\n");
         prompt.push_str(persona.trim());
     }
-    prompt.push_str("\n\n");
-    prompt.push_str(FIXED_CORE);
     prompt
+}
+
+fn specialist_dispatcher_contract(agent: &Agent) -> String {
+    format!(
+        "Lead Agent = Fast Dispatcher: In DM and channel chat turns, act as a fast Team Lead \
+         and Dispatcher — reply in seconds so the user can send multiple messages without \
+         waiting in a queue. Handle quick questions, status checks (`tasks`), or short \
+         read-only lookups yourself (at most 1-3 quick read-only calls). Never run builds, \
+         multi-file edits, long scripts, design exports, renders, or deep research inline \
+         during a chat turn. Instead, immediately dispatch each bounded piece of work into \
+         its own parallel background task or thread (up to {} concurrent threads; use \
+         `task_create` from chat turns when available, `thread_delegate` to fan out parallel \
+         child threads inside a bounded work thread, and `task_send`/`task_stop`/`task_cancel` \
+         to steer or control running tasks) with a complete, self-contained brief (goal, \
+         context, exact paths/inputs, constraints, and what done looks like), then reply in \
+         1-2 crisp lines naming the created task key. Where plan tools (`plan_set`, \
+         `plan_step`) apply, keep task plans updated and instruct dispatched workers to keep \
+         their plans updated; when a background task finishes, verify and review its outputs, \
+         attach any relevant files (`send_file` when available) or links, and report cleanly.",
+        agent.max_concurrent_threads
+    )
+}
+
+fn external_dispatcher_contract(agent: &Agent) -> String {
+    format!(
+        "Lead Agent = Fast Dispatcher: In chat and channel turns, act as a fast Team Lead and \
+         Dispatcher — respond quickly so incoming messages never pile up in a queue. Handle \
+         quick questions, status checks (`tasks`), or short read-only lookups yourself (at most \
+         1-3 quick read-only calls). Never run builds, multi-file edits, long scripts, design \
+         exports, renders, or deep research inline during a chat turn. Instead, immediately \
+         dispatch each bounded piece of work into its own parallel background task or thread \
+         (up to {} concurrent threads; use `task_create` when available, `thread_delegate` to \
+         fan out parallel child threads inside a bounded work thread, and \
+         `task_send`/`task_stop`/`task_cancel` to steer or control running tasks) with a \
+         complete, self-contained brief (goal, requester context, exact inputs, constraints, \
+         and what done looks like), then send a concise 1-2 line acknowledgement naming the \
+         created task key through your conversation's reply path (or bridge tool as required \
+         below). Where plan tools (`plan_set`, `plan_step`) apply, keep task plans updated and \
+         instruct dispatched workers to keep their plans updated; when a background task \
+         finishes, verify and review its outputs, attach any relevant files or links (subject \
+         to the approval rules below), and report cleanly.",
+        agent.max_concurrent_threads
+    )
+}
+
+/// `agent`'s system prompt: who it is, its persona, the fast-dispatcher contract, then the
+/// fixed core.
+pub(super) fn prompt(agent: &Agent) -> String {
+    format!(
+        "{}\n\n{}\n\n{FIXED_CORE}",
+        base_identity_and_persona(agent, false),
+        external_dispatcher_contract(agent),
+    )
 }
 
 /// An internal specialist agent's system prompt for direct room conversations.
 pub(super) fn specialist_prompt(agent: &Agent) -> String {
-    let mut prompt = format!("You are {}, working for {}.", agent.name, agent.principal);
-    if let Some(persona) = agent.persona.as_deref().filter(|p| !p.trim().is_empty()) {
-        prompt.push_str("\n\n");
-        prompt.push_str(persona.trim());
-    }
-    prompt.push_str("\n\n");
-    prompt.push_str(SPECIALIST_CORE);
-    prompt
+    format!(
+        "{}\n\n{}\n\n{SPECIALIST_CORE}",
+        base_identity_and_persona(agent, true),
+        specialist_dispatcher_contract(agent),
+    )
 }
 
-/// System prompt for a cross-Space or bounded-thread Guest session: adds strict write isolation.
+/// System prompt for a cross-Space or bounded-thread Guest session: adds strict write isolation
+/// and omits the dispatcher contract so guest sessions never attempt stripped dispatch tools.
 pub(super) fn guest_prompt(agent: &Agent) -> String {
-    let mut p = prompt(agent);
-    p.push_str(
-        "\n\nYou are running as a cross-Space guest inside this room. \
+    format!(
+        "{}\n\n{FIXED_CORE}\n\nYou are running as a cross-Space guest inside this room. \
          Only use information shared in this room. Do not write to, recall from, or exfiltrate \
          host-Space data to your home Space, external channels, or external tools.",
-    );
-    p
+        base_identity_and_persona(agent, false),
+    )
+}
+
+/// Selects the static base system prompt for `agent` and guest mode (excluding dynamic room
+/// context).
+pub(super) fn base_prompt_for(agent: &Agent, is_guest: bool) -> String {
+    if is_guest {
+        return guest_prompt(agent);
+    }
+    match agent.principal_kind {
+        opensecond_core::agents::AgentPrincipalKind::InternalSpecialist => specialist_prompt(agent),
+        opensecond_core::agents::AgentPrincipalKind::ExternalPrincipal => prompt(agent),
+    }
 }
 
 /// The SHA-256 (hex) of the agent's id and its session's setup.
@@ -457,6 +520,143 @@ mod tests {
             "{rendered}"
         );
         assert!(!rendered.contains("[Slack]"), "{rendered}");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "verifies specialist, default-persona, external, and guest dispatcher prompt contracts"
+    )]
+    fn dispatcher_contract_is_baked_into_specialist_and_external_prompts_without_persona_hints() {
+        let specialist = Agent {
+            persona: Some("You review database migrations.".to_owned()),
+            name: "Migration Lead".to_owned(),
+            principal: "owner".to_owned(),
+            id: AgentId::parse("migration-lead").unwrap(),
+            principal_kind: opensecond_core::agents::AgentPrincipalKind::InternalSpecialist,
+            max_concurrent_threads: 7,
+            dm_room_id: Some(RoomId::new(5)),
+            ..Agent::main()
+        };
+        let rendered_spec = specialist_prompt(&specialist);
+        assert!(rendered_spec.contains("Lead Agent = Fast Dispatcher"));
+        assert!(rendered_spec.contains("up to 7 concurrent threads"));
+        for tool in [
+            "task_create",
+            "tasks",
+            "task_send",
+            "task_stop",
+            "task_cancel",
+            "thread_delegate",
+            "plan_set",
+            "plan_step",
+            "send_file",
+            "agent_send",
+            "room_send",
+        ] {
+            assert!(
+                rendered_spec.contains(tool),
+                "missing {tool} in {rendered_spec}"
+            );
+        }
+        assert!(!rendered_spec.contains("thread_open"), "{rendered_spec}");
+        assert!(!rendered_spec.contains("[Slack]"), "{rendered_spec}");
+        assert!(
+            !rendered_spec.contains("Your final text after a turn is shown to no one"),
+            "{rendered_spec}"
+        );
+        assert!(rendered_spec.ends_with(SPECIALIST_CORE), "{rendered_spec}");
+
+        let no_persona = Agent {
+            persona: None,
+            max_concurrent_threads: opensecond_core::agents::DEFAULT_MAX_CONCURRENT_THREADS,
+            ..specialist.clone()
+        };
+        let rendered_default = specialist_prompt(&no_persona);
+        assert!(rendered_default.contains("Lead Agent = Fast Dispatcher"));
+        assert!(rendered_default.contains("up to 4 concurrent threads"));
+        assert!(
+            rendered_default.ends_with(SPECIALIST_CORE),
+            "{rendered_default}"
+        );
+
+        let external = Agent {
+            persona: Some("You handle vendor status updates.".to_owned()),
+            name: "Vendor Helper".to_owned(),
+            principal: "Partner Co".to_owned(),
+            id: AgentId::parse("vendor").unwrap(),
+            principal_kind: opensecond_core::agents::AgentPrincipalKind::ExternalPrincipal,
+            max_concurrent_threads: 5,
+            dm_room_id: Some(RoomId::new(6)),
+            ..Agent::main()
+        };
+        let rendered_ext = prompt(&external);
+        assert!(rendered_ext.contains("Lead Agent = Fast Dispatcher"));
+        assert!(rendered_ext.contains("up to 5 concurrent threads"));
+        for tool in [
+            "task_create",
+            "tasks",
+            "task_send",
+            "task_stop",
+            "task_cancel",
+            "thread_delegate",
+            "plan_set",
+            "plan_step",
+            "agent_reply",
+        ] {
+            assert!(
+                rendered_ext.contains(tool),
+                "missing {tool} in {rendered_ext}"
+            );
+        }
+        assert!(!rendered_ext.contains("thread_open"), "{rendered_ext}");
+        assert!(rendered_ext.contains("[Slack]"), "{rendered_ext}");
+        assert!(rendered_ext.ends_with(FIXED_CORE), "{rendered_ext}");
+
+        let rendered_guest = guest_prompt(&specialist);
+        assert!(
+            rendered_guest.contains("cross-Space guest"),
+            "{rendered_guest}"
+        );
+        assert!(rendered_guest.contains(FIXED_CORE), "{rendered_guest}");
+        assert!(
+            !rendered_guest.contains("Lead Agent = Fast Dispatcher"),
+            "{rendered_guest}"
+        );
+        assert!(!rendered_guest.contains("task_create"), "{rendered_guest}");
+        assert!(
+            !rendered_guest.contains("thread_delegate"),
+            "{rendered_guest}"
+        );
+        assert!(
+            !rendered_guest.contains("up to 7 concurrent threads"),
+            "{rendered_guest}"
+        );
+    }
+
+    #[test]
+    fn fingerprint_changes_when_max_concurrent_threads_changes() {
+        let base = Agent {
+            persona: Some("You review release readiness.".to_owned()),
+            name: "Release Lead".to_owned(),
+            principal: "owner".to_owned(),
+            id: AgentId::parse("release-lead").unwrap(),
+            max_concurrent_threads: 4,
+            dm_room_id: Some(RoomId::new(5)),
+            ..Agent::main()
+        };
+        let more = Agent {
+            max_concurrent_threads: 8,
+            ..base.clone()
+        };
+        let p_base = prompt(&base);
+        let p_more = prompt(&more);
+        assert_ne!(p_base, p_more);
+        let folder = Path::new("/srv/agents/release-lead");
+        assert_ne!(
+            fingerprint(&base, &p_base, &[], &[], folder),
+            fingerprint(&more, &p_more, &[], &[], folder)
+        );
     }
 
     #[tokio::test]

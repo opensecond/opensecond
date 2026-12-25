@@ -947,3 +947,205 @@ async fn switching_room_agent_discards_kept_hut_session_while_same_agent_reuses(
         vec![(room, Some(lead), false), (room, Some(peer), false),]
     );
 }
+
+#[derive(Debug)]
+struct UnusedCliSpawner;
+
+impl crate::services::claude::CliSpawner for UnusedCliSpawner {
+    fn spawn(
+        &self,
+        launch: &crate::services::claude::Launch,
+    ) -> Result<crate::services::claude::CliPipes, crate::services::claude::SpawnError> {
+        Err(crate::services::claude::SpawnError {
+            program: launch.program.display().to_string(),
+            source: std::io::Error::other("unused in hut prompt refresh test"),
+        })
+    }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies pre-upgrade reopen with handover history, steady-state reuse, and config-change reopen"
+)]
+async fn warm_specialist_hut_session_reopens_with_handover_on_prompt_fingerprint_change() {
+    use crate::services::claude::{AgentRooms, ClaudeAssistant, ClaudeConfig, SPECIALIST_CORE};
+    use opensecond_core::agents::{Agent, AgentPrincipalKind};
+
+    let dir = tempfile::tempdir().unwrap();
+    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let now = Timestamp::from_second(1_770_000_000).unwrap();
+    let clock = Arc::new(MutableClock(Mutex::new(now)));
+    let runner = Arc::new(FakeHutRunner::new(false));
+    let (service, _targets, room, live) = setup_huts(&db, runner.clone(), clock.clone()).await;
+
+    let specialist = db
+        .agents()
+        .create_in_new_room(
+            &Agent {
+                id: AgentId::parse("lead").unwrap(),
+                name: "Release Lead".to_owned(),
+                principal: "owner".to_owned(),
+                principal_kind: AgentPrincipalKind::InternalSpecialist,
+                persona: Some("Reviews rollout readiness.".to_owned()),
+                max_concurrent_threads: 6,
+                dm_room_id: Some(RoomId::MAIN),
+                ..Agent::main()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+
+    let real_assistant = Arc::new(
+        ClaudeAssistant::new(
+            ClaudeConfig {
+                command: std::path::PathBuf::from("agent-cli"),
+                args: Vec::new(),
+                model: None,
+                workdir: None,
+                permission_mode: None,
+                accounts: Vec::new(),
+                mcp_url: format!("http://127.0.0.1:8080{}", opensecond_api::paths::MCP_ROOM),
+                prompt: None,
+                max_sessions: 4,
+                task_plans: false,
+            },
+            Arc::new(UnusedCliSpawner),
+            db.settings(),
+            db.rooms(),
+            clock,
+        )
+        .with_agents(AgentRooms::new(
+            db.agents(),
+            dir.path().join("secrets"),
+            dir.path().to_path_buf(),
+        )),
+    );
+    let assistant_trait: Arc<dyn Assistant> = real_assistant.clone();
+    service.use_assistant(Arc::downgrade(&assistant_trait));
+
+    // Seed earlier conversation history and a warm pre-upgrade hut session without a prompt hash.
+    append_owner_msg(&db, room, "Earlier user question", now).await;
+    db.messages()
+        .append_attributed(
+            NewMessage {
+                room,
+                author: Author::Assistant,
+                text: "Earlier lead answer".to_owned(),
+                reply_to: None,
+            },
+            Some(&specialist.id),
+            1,
+            None,
+            now,
+        )
+        .await
+        .unwrap();
+    db.settings()
+        .set(
+            &kept_key(room),
+            &crate::services::claude::KeptSession {
+                agent: Some("lead".to_owned()),
+                huts: BTreeMap::from([("workstation".to_owned(), "sess-demo-1".to_owned())]),
+                hut_prompt_hashes: BTreeMap::new(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let count_calls = |method: &str, path: &str| -> usize {
+        runner
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, p, _)| m == method && p == path)
+            .count()
+    };
+    let open_bodies = || -> Vec<Value> {
+        runner
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, p, _)| m == "POST" && p == "/sessions")
+            .filter_map(|(_, _, b)| b.clone())
+            .collect()
+    };
+
+    // Turn 1: missing prompt hash triggers stop + fresh open with dispatcher prompt & handover history.
+    let m1 = append_owner_msg(&db, room, "Current question", now).await;
+    let t1 = Turn {
+        lane: crate::services::agent_turns::direct_dm_lane(room, specialist.id.clone()),
+        ..owner_turn(room, m1, "Current question")
+    };
+    service
+        .respond(t1, LiveSink::new(live.clone(), room))
+        .await
+        .unwrap();
+    assert_eq!(count_calls("POST", "/sessions/sess-demo-1/stop"), 1);
+    assert_eq!(count_calls("POST", "/sessions"), 1);
+    assert_eq!(count_calls("POST", "/sessions/sess-demo-1/send"), 0);
+    let opens = open_bodies();
+    let sys1 = opens[0]["system"].as_str().unwrap();
+    assert!(sys1.contains("Lead Agent = Fast Dispatcher"), "{sys1}");
+    assert!(sys1.contains("up to 6 concurrent threads"), "{sys1}");
+    assert!(sys1.contains(SPECIALIST_CORE), "{sys1}");
+    let prompt1 = opens[0]["prompt"].as_str().unwrap();
+    assert!(prompt1.contains("Earlier user question"), "{prompt1}");
+    assert!(prompt1.contains("Earlier lead answer"), "{prompt1}");
+    assert!(prompt1.contains("Current question"), "{prompt1}");
+    let kept1 = db.settings().get(&kept_key(room)).await.unwrap().unwrap();
+    let fp1 = kept1
+        .hut_prompt_hashes
+        .get("workstation")
+        .cloned()
+        .expect("stored prompt hash after open");
+
+    // Turn 2: unchanged prompt reuses the warm session without reopening or stopping.
+    let m2 = append_owner_msg(&db, room, "Follow-up", now).await;
+    let t2 = Turn {
+        lane: crate::services::agent_turns::direct_dm_lane(room, specialist.id.clone()),
+        ..owner_turn(room, m2, "Follow-up")
+    };
+    service
+        .respond(t2, LiveSink::new(live.clone(), room))
+        .await
+        .unwrap();
+    assert_eq!(count_calls("POST", "/sessions/sess-demo-1/stop"), 1);
+    assert_eq!(count_calls("POST", "/sessions"), 1);
+    assert_eq!(count_calls("POST", "/sessions/sess-demo-1/send"), 1);
+
+    // Turn 3: changing max_concurrent_threads invalidates the hash and reopens with the updated prompt.
+    let mut changed = specialist.clone();
+    changed.max_concurrent_threads = 10;
+    db.agents().update(&changed, now).await.unwrap();
+    let m3 = append_owner_msg(&db, room, "After update", now).await;
+    let t3 = Turn {
+        lane: crate::services::agent_turns::direct_dm_lane(room, specialist.id.clone()),
+        ..owner_turn(room, m3, "After update")
+    };
+    service
+        .respond(t3, LiveSink::new(live, room))
+        .await
+        .unwrap();
+    assert_eq!(count_calls("POST", "/sessions/sess-demo-1/stop"), 2);
+    assert_eq!(count_calls("POST", "/sessions"), 2);
+    assert_eq!(count_calls("POST", "/sessions/sess-demo-1/send"), 1);
+    let opens = open_bodies();
+    let sys2 = opens[1]["system"].as_str().unwrap();
+    assert!(sys2.contains("up to 10 concurrent threads"), "{sys2}");
+    let prompt2 = opens[1]["prompt"].as_str().unwrap();
+    assert!(prompt2.contains("Follow-up"), "{prompt2}");
+    assert!(prompt2.contains("After update"), "{prompt2}");
+    let kept2 = db.settings().get(&kept_key(room)).await.unwrap().unwrap();
+    let fp2 = kept2
+        .hut_prompt_hashes
+        .get("workstation")
+        .cloned()
+        .expect("updated prompt hash after reopen");
+    assert_ne!(fp1, fp2);
+}
