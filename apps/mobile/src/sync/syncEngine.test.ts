@@ -658,4 +658,289 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
     h.engine.dispose();
     h.adapter.closeSync();
   });
+
+  it("updates rooms already held in chatStore on /api/sync deltas and idlePrefetch, and hydrates prefetched rooms at 0 ms", async () => {
+    let phase: "bootstrap" | "delta" = "bootstrap";
+    const historyHits: number[] = [];
+    const h = buildHarness((url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === "/api/sync") {
+        if (phase === "bootstrap") {
+          return Promise.resolve(
+            jsonRes(
+              200,
+              {
+                seq: 1,
+                hasMore: false,
+                rooms: [
+                  {
+                    id: 1,
+                    name: "Main",
+                    active: true,
+                    busy: false,
+                    needs: 0,
+                    project: null,
+                    unread: 0,
+                    space: 1,
+                    kind: "ongoing",
+                    lastId: 10,
+                  },
+                  {
+                    id: 2,
+                    name: "Ops",
+                    active: true,
+                    busy: false,
+                    needs: 0,
+                    project: null,
+                    unread: 0,
+                    space: 1,
+                    kind: "ongoing",
+                    lastId: 20,
+                  },
+                  {
+                    id: 3,
+                    name: "Design",
+                    active: true,
+                    busy: false,
+                    needs: 0,
+                    project: null,
+                    unread: 0,
+                    space: 1,
+                    kind: "ongoing",
+                    lastId: 30,
+                  },
+                ],
+                messagesByRoom: {
+                  "1": [{ id: 10, text: "Main hello", mine: false, at: "2026-12-25T10:00:00Z", time: "1m" }],
+                  "2": [{ id: 20, text: "Ops v1", mine: false, at: "2026-12-25T10:01:00Z", time: "1m" }],
+                },
+              },
+              { ETag: 'W/"sync-1"' },
+            ),
+          );
+        }
+        return Promise.resolve(
+          jsonRes(
+            200,
+            {
+              seq: 2,
+              hasMore: false,
+              rooms: [
+                {
+                  id: 2,
+                  name: "Ops",
+                  active: true,
+                  busy: false,
+                  needs: 0,
+                  project: null,
+                  unread: 1,
+                  space: 1,
+                  kind: "ongoing",
+                  lastId: 21,
+                },
+              ],
+              messagesByRoom: {
+                "2": [{ id: 21, text: "Ops delta", mine: false, at: "2026-12-25T10:02:00Z", time: "now" }],
+              },
+            },
+            { ETag: 'W/"sync-2"' },
+          ),
+        );
+      }
+      if (parsed.pathname === "/api/history") {
+        const room = Number(parsed.searchParams.get("room"));
+        historyHits.push(room);
+        if (room === 3) {
+          return Promise.resolve(
+            jsonRes(200, { chat: [{ id: 30, text: "Design prefetched", mine: false, at: "2026-12-25T10:03:00Z", time: "now" }] }),
+          );
+        }
+        return Promise.resolve(jsonRes(200, { chat: [] }));
+      }
+      return Promise.resolve(jsonRes(404, {}));
+    });
+
+    const sid = "machine:delta-held";
+    await h.engine.syncNow(sid, { activeRoomId: 1, triggerPrefetch: false });
+    // User visits room 2 so it is held in chatStore, then switches back to active room 1.
+    expect(h.engine.hydrateRoom(2, sid)?.messages.map((m) => m.id)).toEqual([20]);
+    h.engine.setActiveRoomId(1);
+
+    // /api/sync delta brings message 21 for room 2 while activeRoomId is 1.
+    phase = "delta";
+    await h.engine.syncNow(sid, { activeRoomId: 1, triggerPrefetch: false });
+    expect(h.chatStore.getState().chats[2]?.map((m) => m.id)).toEqual([20, 21]);
+
+    // idlePrefetch warms room 3 (not yet held in chatStore), then opening room 3 reads from SQLite at 0 ms.
+    expect(h.chatStore.getState().chats[3]).toBeUndefined();
+    await h.engine.idlePrefetch.runNow(sid, 1);
+    expect(historyHits).toEqual([3]);
+    expect(h.engine.readCachedRoomChat(3, sid)?.messages.map((m) => m.id)).toEqual([30]);
+    expect(h.engine.hydrateRoom(3, sid)?.messages.map((m) => m.id)).toEqual([30]);
+
+    // Repeat run issues 0 redundant /api/history fetches because rooms 1, 2, 3 are all fresh.
+    historyHits.length = 0;
+    h.engine.idlePrefetch.resetCooldown(sid);
+    await h.engine.idlePrefetch.runNow(sid, 1);
+    expect(historyHits).toEqual([]);
+
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
+
+  it("idlePrefetch warms active room, top channels/DMs, and task threads beyond top 5, skips archived/fresh rooms, and honors abort", async () => {
+    const fetchedRooms: number[] = [];
+    const abortController = new AbortController();
+    let abortAfterRoom: number | null = null;
+
+    const h = buildHarness((url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === "/api/agents") return Promise.resolve(jsonRes(200, { agents: [] }));
+      if (parsed.pathname === "/api/history") {
+        const room = Number(parsed.searchParams.get("room"));
+        fetchedRooms.push(room);
+        if (abortAfterRoom !== null && fetchedRooms.length >= abortAfterRoom) {
+          abortController.abort();
+        }
+        return Promise.resolve(
+          jsonRes(200, {
+            chat: [{ id: room * 100 + 1, text: `msg-${room}`, mine: false, at: "2026-12-25T10:10:00Z", time: "now" }],
+          }),
+        );
+      }
+      return Promise.resolve(jsonRes(404, {}));
+    });
+
+    const sid = "machine:prefetch-coverage";
+    const rooms = [
+      // 7 active non-thread channels/DMs (beyond top 5).
+      ...Array.from({ length: 7 }, (_, i) => ({
+        id: i + 1,
+        name: `Channel ${i + 1}`,
+        active: true,
+        busy: false,
+        needs: 0,
+        project: null,
+        unread: 0,
+        space: 1,
+        kind: "ongoing" as const,
+        lastId: (i + 1) * 100 + 1,
+        lastAt: `2026-12-25T10:0${6 - i}:00Z`,
+      })),
+      // Task thread room in rooms table (id=20).
+      {
+        id: 20,
+        name: "Bounded Task Thread",
+        active: true,
+        busy: false,
+        needs: 0,
+        project: null,
+        unread: 0,
+        space: 1,
+        kind: "bounded" as const,
+        parent: 1,
+        task: 9,
+        lastId: 2001,
+        lastAt: "2026-12-25T10:08:00Z",
+      },
+      // Archived room (id=99) must be skipped.
+      {
+        id: 99,
+        name: "Archived",
+        active: false,
+        busy: false,
+        needs: 0,
+        project: null,
+        unread: 0,
+        space: 1,
+        kind: "ongoing" as const,
+        lastId: 9901,
+        lastAt: "2026-12-25T10:09:00Z",
+      },
+    ];
+    h.mirror.upsertRooms(sid, rooms);
+    // Task thread present only in threads table (id=30, e.g., pre-delta server) + archived thread (id=31).
+    h.mirror.upsertThreads(sid, [
+      {
+        id: 30,
+        handle: "thread-30",
+        title: "Thread only in threads table",
+        spaceId: 1,
+        channelId: 1,
+        status: "working",
+        activity: "idle",
+        threadGroup: "working",
+        threadState: "running",
+        surface: "default",
+        statusLabel: "Working",
+        statusSummary: "",
+        unread: 0,
+        replies: 1,
+        lastAt: "2026-12-25T10:07:30Z",
+        createdAt: "2026-12-25T10:00:00Z",
+        updatedAt: "2026-12-25T10:07:30Z",
+      },
+      {
+        id: 31,
+        handle: "thread-31",
+        title: "Archived thread",
+        spaceId: 1,
+        channelId: 1,
+        status: "archived",
+        activity: "idle",
+        threadGroup: "resolved",
+        threadState: "done",
+        surface: "default",
+        statusLabel: "Archived",
+        statusSummary: "",
+        unread: 0,
+        replies: 1,
+        lastAt: "2026-12-25T10:09:30Z",
+        createdAt: "2026-12-25T10:00:00Z",
+        updatedAt: "2026-12-25T10:09:30Z",
+      },
+    ]);
+
+    await h.engine.idlePrefetch.runNow(sid, 1);
+    expect(fetchedRooms).toContain(1);
+    expect(fetchedRooms).toContain(6);
+    expect(fetchedRooms).toContain(7);
+    expect(fetchedRooms).toContain(20);
+    expect(fetchedRooms).toContain(30);
+    expect(fetchedRooms).not.toContain(99);
+    expect(fetchedRooms).not.toContain(31);
+    // Tier 1 order starts with active room 1 before Tier 2 task threads.
+    expect(fetchedRooms[0]).toBe(1);
+
+    // Repeat run issues 0 redundant requests because every cached room and thread is now fresh.
+    fetchedRooms.length = 0;
+    h.engine.idlePrefetch.resetCooldown(sid);
+    await h.engine.idlePrefetch.runNow(sid, 1);
+    expect(fetchedRooms).toEqual([]);
+
+    // Abort mid-run stops remaining history fetches.
+    h.mirror.upsertRooms(sid, [
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: 200 + i,
+        name: `Abort Ch ${i}`,
+        active: true,
+        busy: false,
+        needs: 0,
+        project: null,
+        unread: 0,
+        space: 1,
+        kind: "ongoing" as const,
+        lastId: 5000 + i,
+        lastAt: `2026-12-25T11:0${i}:00Z`,
+      })),
+    ]);
+    abortAfterRoom = 2;
+    fetchedRooms.length = 0;
+    h.engine.idlePrefetch.resetCooldown(sid);
+    await h.engine.idlePrefetch.runNow(sid, 200, abortController.signal);
+    expect(fetchedRooms.length).toBeLessThan(6);
+
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
 });

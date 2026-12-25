@@ -25,8 +25,8 @@ import { LITE_TOKEN_HEADER } from "../wire";
 export function chatEndpoints(http: OpenSecondHttp, liteToken?: () => string | null) {
   return {
     /** The 60 messages before `before`, or the newest 60 after `after` (0: the newest page). */
-    history(room: number, page: { before: number } | { after: number }): Promise<ChatPage> {
-      return http.get<ChatPage>("/api/history", { room, ...page });
+    history(room: number, page: { before: number } | { after: number }, signal?: AbortSignal): Promise<ChatPage> {
+      return http.get<ChatPage>("/api/history", { room, ...page }, signal ? { signal } : undefined);
     },
     /** The whole file objects go back: the server only accepts files from its uploads folder. */
     talk(request: TalkRequest): Promise<TalkResult> {

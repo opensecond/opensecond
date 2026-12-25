@@ -2,6 +2,8 @@ export { decodeSyncEntityFrame, followHomeLive, type FollowHomeLiveOptions } fro
 export {
   createIdlePrefetcher,
   extractInlineImagePaths,
+  isRoomCacheFresh,
+  selectPrefetchRoomIds,
   type IdlePrefetchOptions,
   type IdlePrefetcher,
   type PrefetchImageLoader,
@@ -30,6 +32,7 @@ export {
 export { createSyncClient, type SyncCapability, type SyncClient, type SyncFetchOptions, type SyncFetchResult } from "./syncEndpoint";
 export {
   createSyncEngine,
+  type CachedRoomChat,
   type LegacySnapshotAdapter,
   type MirrorStoreState,
   type SyncEngine,

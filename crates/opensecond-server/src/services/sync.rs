@@ -1090,30 +1090,24 @@ impl SyncService {
             opensecond_core::room_notifications::RoomNotificationPrefs,
         > = notifs_raw.into_iter().map(|n| (n.room, n.prefs)).collect();
 
-        // Pick prioritized/active rooms capped at MAX_SYNC_ROOMS for bootstrap message hydration.
-        let mut message_rooms: Vec<RoomId> = Vec::new();
-        for &rid in requested_rooms {
-            if scope.allows_room(rid) && !message_rooms.contains(&rid) {
-                message_rooms.push(rid);
-            }
-        }
-        for r in &visible_rooms {
-            if message_rooms.len() >= MAX_SYNC_ROOMS {
-                break;
-            }
-            if !r.is_archived() && !message_rooms.contains(&r.id) {
-                message_rooms.push(r.id);
-            }
-        }
-        message_rooms.truncate(MAX_SYNC_ROOMS);
-
         let all_visible_ids: Vec<RoomId> = visible_rooms.iter().map(|r| r.id).collect();
         let messages_store = self.db.messages();
-        let (last_per_room, messages_raw) = tokio::try_join!(
-            messages_store.latest_per_rooms(&all_visible_ids, 1),
+        let last_per_room = messages_store.latest_per_rooms(&all_visible_ids, 1).await?;
+        let message_rooms = select_bootstrap_message_rooms(
+            requested_rooms,
+            &visible_rooms,
+            &last_per_room,
+            &threads_page,
+            scope,
+            MAX_SYNC_ROOMS,
+        );
+        let messages_raw = if message_rooms.is_empty() {
+            BTreeMap::new()
+        } else {
             messages_store
-                .latest_per_rooms(&message_rooms, DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM as u64),
-        )?;
+                .latest_per_rooms(&message_rooms, DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM as u64)
+                .await?
+        };
 
         let stars: BTreeSet<RoomId> = app
             .agent_turns()
@@ -2147,7 +2141,253 @@ pub fn weak_etag_matches(header_value: &str, candidate: &str) -> bool {
     })
 }
 
+/// Selects rooms whose recent messages are hydrated on `/api/sync` bootstrap/reset:
+/// honors `requested_rooms` first, then fills up to `cap` with unarchived visible rooms
+/// (channels, DMs, and active/recent task threads) that have at least one visible message,
+/// ordered by newest activity descending.
+fn select_bootstrap_message_rooms(
+    requested_rooms: &[RoomId],
+    visible_rooms: &[&Room],
+    last_per_room: &BTreeMap<RoomId, Vec<Message>>,
+    threads: &[ThreadSummary],
+    scope: &SyncAccessScope,
+    cap: usize,
+) -> Vec<RoomId> {
+    let mut selected: Vec<RoomId> = Vec::with_capacity(cap);
+    for &rid in requested_rooms {
+        if selected.len() >= cap {
+            return selected;
+        }
+        if scope.allows_room(rid) && !selected.contains(&rid) {
+            selected.push(rid);
+        }
+    }
+
+    let mut thread_activity: BTreeMap<RoomId, Timestamp> = BTreeMap::new();
+    for t in threads {
+        let rid = RoomId::new(t.id.get());
+        let raw_ts = t.last_at.as_ref().unwrap_or(&t.updated_at);
+        if let Ok(ts) = raw_ts.as_str().parse::<Timestamp>() {
+            thread_activity
+                .entry(rid)
+                .and_modify(|prev| {
+                    if ts > *prev {
+                        *prev = ts;
+                    }
+                })
+                .or_insert(ts);
+        }
+    }
+
+    let mut candidates: Vec<(Timestamp, i64, RoomId)> = Vec::new();
+    for r in visible_rooms {
+        if r.is_archived() || selected.contains(&r.id) {
+            continue;
+        }
+        let Some(last) = last_per_room
+            .get(&r.id)
+            .and_then(|v| v.last())
+            .filter(|m| scope.allows_message(r.id, m.id, m.created_at))
+        else {
+            continue;
+        };
+        let activity_at = thread_activity
+            .get(&r.id)
+            .copied()
+            .map_or(last.created_at, |t_ts| t_ts.max(last.created_at));
+        candidates.push((activity_at, last.id.get(), r.id));
+    }
+
+    candidates.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| b.2.cmp(&a.2))
+    });
+    for (_, _, rid) in candidates {
+        if selected.len() >= cap {
+            break;
+        }
+        selected.push(rid);
+    }
+    selected
+}
+
 fn strip_weak_tag(raw: &str) -> &str {
     let trimmed = raw.trim();
     trimmed.strip_prefix("W/").unwrap_or(trimmed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensecond_api::execution::{
+        AttentionSurface, ExecutionActivity, ThreadGroup, ThreadState, ThreadStatus,
+    };
+    use opensecond_core::memory::recall::HistoryCutoff;
+
+    fn test_room(id: i64, archived: bool) -> Room {
+        let now = "2026-12-20T00:00:00Z".parse::<Timestamp>().unwrap();
+        Room {
+            id: RoomId::new(id),
+            name: format!("room-{id}"),
+            created_at: now,
+            seen_at: None,
+            seen_through: None,
+            project: None,
+            parent: (id != 1).then_some(RoomId::MAIN),
+            task: None,
+            anchor: None,
+            archived_at: archived.then_some(now),
+            group_brief: None,
+            group_brief_version: 0,
+            group_brief_updated_by: None,
+            lead_agent_id: None,
+        }
+    }
+
+    fn test_msg(room_id: i64, msg_id: i64, at: &str) -> Message {
+        Message {
+            id: MessageId::new(msg_id),
+            room: RoomId::new(room_id),
+            author: Author::User,
+            text: format!("msg-{msg_id}"),
+            created_at: at.parse::<Timestamp>().unwrap(),
+            reply_to: None,
+            author_agent_id: None,
+            author_is_guest: false,
+            client_id: None,
+            hop: 0,
+            run_id: None,
+        }
+    }
+
+    fn test_thread(room_id: i64, updated_at: &str, last_at: Option<&str>) -> ThreadSummary {
+        ThreadSummary {
+            id: room_to_api(RoomId::new(room_id)),
+            handle: format!("thread-{room_id}"),
+            title: format!("Thread {room_id}"),
+            space_id: 1,
+            channel_id: room_to_api(RoomId::MAIN),
+            parent_thread_id: None,
+            anchor_message_id: None,
+            anchor_preview: None,
+            status: ThreadStatus::Active,
+            activity: ExecutionActivity::Idle,
+            work_state: None,
+            thread_group: ThreadGroup::Working,
+            thread_state: ThreadState::Running,
+            surface: AttentionSurface::HomeDirect,
+            drawer_lead: None,
+            status_label: "Working".to_owned(),
+            status_summary: String::new(),
+            phase: None,
+            agent_id: None,
+            assignee_kind: None,
+            assignee_agent_id: None,
+            fence_token: None,
+            pinned: false,
+            unread: 0,
+            replies: 1,
+            last_message: Some("hi".to_owned()),
+            last_at: last_at.map(opensecond_api::time::Timestamp::new),
+            created_at: opensecond_api::time::Timestamp::new("2026-12-20T00:00:00Z"),
+            updated_at: opensecond_api::time::Timestamp::new(updated_at),
+            work: None,
+            execution: None,
+        }
+    }
+
+    #[test]
+    fn select_bootstrap_message_rooms_sorts_by_recency_threads_and_skips_empty_or_archived() {
+        let r1 = test_room(1, false);
+        let r2 = test_room(2, false);
+        let r3 = test_room(3, true); // archived
+        let r4 = test_room(4, false); // empty
+        let r5 = test_room(5, false); // task thread with newer updated_at
+        let r6 = test_room(6, false); // explicitly requested
+        let visible = vec![&r1, &r2, &r3, &r4, &r5, &r6];
+
+        let mut last_per_room = BTreeMap::new();
+        last_per_room.insert(
+            RoomId::new(1),
+            vec![test_msg(1, 10, "2026-12-20T10:00:00Z")],
+        );
+        last_per_room.insert(
+            RoomId::new(2),
+            vec![test_msg(2, 20, "2026-12-20T12:00:00Z")],
+        );
+        last_per_room.insert(
+            RoomId::new(3),
+            vec![test_msg(3, 30, "2026-12-20T15:00:00Z")],
+        );
+        last_per_room.insert(
+            RoomId::new(5),
+            vec![test_msg(5, 50, "2026-12-20T11:00:00Z")],
+        );
+        last_per_room.insert(
+            RoomId::new(6),
+            vec![test_msg(6, 60, "2026-12-20T09:00:00Z")],
+        );
+
+        let threads = vec![test_thread(5, "2026-12-20T14:00:00Z", None)];
+
+        let picked = select_bootstrap_message_rooms(
+            &[RoomId::new(6)],
+            &visible,
+            &last_per_room,
+            &threads,
+            &SyncAccessScope::OwnerWorkspace,
+            3,
+        );
+        // Requested room 6 first, then thread 5 (updated 14:00), then room 2 (12:00).
+        // Archived room 3 and empty room 4 are excluded.
+        assert_eq!(picked, vec![RoomId::new(6), RoomId::new(5), RoomId::new(2)]);
+    }
+
+    #[test]
+    fn select_bootstrap_message_rooms_enforces_scoped_message_cutoff() {
+        let r1 = test_room(1, false);
+        let r2 = test_room(2, false);
+        let visible = vec![&r1, &r2];
+        let mut last_per_room = BTreeMap::new();
+        last_per_room.insert(RoomId::new(1), vec![test_msg(1, 5, "2026-12-20T10:00:00Z")]);
+        last_per_room.insert(
+            RoomId::new(2),
+            vec![test_msg(2, 100, "2026-12-20T09:00:00Z")],
+        );
+
+        let guest = AgentId::parse("guest").unwrap();
+        let mut room_scopes = BTreeMap::new();
+        room_scopes.insert(
+            RoomId::new(1),
+            ReadableScope::GuestRoom {
+                room: RoomId::new(1),
+                agent_id: guest.clone(),
+                cutoff: Some(HistoryCutoff::AfterMessage(MessageId::new(10))),
+            },
+        );
+        room_scopes.insert(
+            RoomId::new(2),
+            ReadableScope::GuestRoom {
+                room: RoomId::new(2),
+                agent_id: guest.clone(),
+                cutoff: None,
+            },
+        );
+        let scope = SyncAccessScope::Scoped {
+            agent: guest,
+            home_space: None,
+            room_scopes,
+        };
+        let picked = select_bootstrap_message_rooms(
+            &[],
+            &visible,
+            &last_per_room,
+            &[],
+            &scope,
+            MAX_SYNC_ROOMS,
+        );
+        // Room 1's latest message (id=5) is before cutoff (10), so it must not be selected.
+        assert_eq!(picked, vec![RoomId::new(2)]);
+    }
 }

@@ -7,6 +7,7 @@ import {
   isRoomChatStale,
   latestSaidMessage,
   roomIdFromAppLink,
+  shouldRefreshRoomOnOpen,
   staleRoomIdsFromState,
   type RoomPreviewLike,
 } from "./roomSync";
@@ -84,6 +85,15 @@ describe("staleRoomIdsFromState", () => {
     };
 
     expect(staleRoomIdsFromState(state, heldChats)).toEqual([2]);
+  });
+});
+
+describe("shouldRefreshRoomOnOpen", () => {
+  it("skips forced refetch when chat is held and up to date, and refreshes when uncached, behind, or stale", () => {
+    expect(shouldRefreshRoomOnOpen({ hasChat: true, previewAhead: false, seedStale: false })).toBe(false);
+    expect(shouldRefreshRoomOnOpen({ hasChat: false, previewAhead: false, seedStale: false })).toBe(true);
+    expect(shouldRefreshRoomOnOpen({ hasChat: true, previewAhead: true, seedStale: false })).toBe(true);
+    expect(shouldRefreshRoomOnOpen({ hasChat: true, previewAhead: false, seedStale: true })).toBe(true);
   });
 });
 

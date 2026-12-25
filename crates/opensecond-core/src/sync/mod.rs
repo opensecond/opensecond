@@ -20,7 +20,7 @@ pub const DEFAULT_SYNC_LIMIT: usize = 250;
 pub const MAX_SYNC_LIMIT: usize = 1_000;
 
 /// Maximum number of room IDs accepted in a single delta sync `rooms=` parameter.
-pub const MAX_SYNC_ROOMS: usize = 32;
+pub const MAX_SYNC_ROOMS: usize = 48;
 
 /// Default number of recent messages hydrated per prioritized room on bootstrap/reset.
 pub const DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM: usize = 50;
@@ -688,11 +688,14 @@ mod tests {
 
     #[test]
     fn room_list_cap_and_pagination_slicing() {
-        let many: Vec<RoomId> = (1..=50).map(RoomId::new).collect();
+        let many: Vec<RoomId> = (1..=80).map(RoomId::new).collect();
         let normalized = normalize_room_list(&many);
         assert_eq!(normalized.len(), MAX_SYNC_ROOMS);
         assert_eq!(normalized[0], RoomId::new(1));
-        assert_eq!(normalized[MAX_SYNC_ROOMS - 1], RoomId::new(32));
+        assert_eq!(
+            normalized[MAX_SYNC_ROOMS - 1],
+            RoomId::new(i64::try_from(MAX_SYNC_ROOMS).unwrap())
+        );
 
         let (page, has_more) = slice_change_page(vec![1, 2, 3], 2);
         assert_eq!(page, vec![1, 2]);
