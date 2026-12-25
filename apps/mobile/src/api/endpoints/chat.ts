@@ -103,7 +103,17 @@ export function chatEndpoints(http: OpenSecondHttp, liteToken?: () => string | n
   };
 }
 
-/** A file as every send endpoint takes it back. */
-export function fileForSend(file: ChatFile): Required<Pick<ChatFile, "name" | "url" | "kind" | "path">> {
-  return { name: file.name, url: file.url, kind: file.kind, path: file.path ?? "" };
+/** A file as every send endpoint takes it back, preserving optional image dimensions and ThumbHash metadata. */
+export function fileForSend(
+  file: ChatFile,
+): Required<Pick<ChatFile, "name" | "url" | "kind" | "path">> & Pick<ChatFile, "width" | "height" | "thumbhash"> {
+  return {
+    name: file.name,
+    url: file.url,
+    kind: file.kind,
+    path: file.path ?? "",
+    ...(typeof file.width === "number" && Number.isFinite(file.width) && file.width > 0 ? { width: file.width } : {}),
+    ...(typeof file.height === "number" && Number.isFinite(file.height) && file.height > 0 ? { height: file.height } : {}),
+    ...(typeof file.thumbhash === "string" && file.thumbhash.length > 0 ? { thumbhash: file.thumbhash } : {}),
+  };
 }

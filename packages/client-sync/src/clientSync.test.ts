@@ -1,0 +1,411 @@
+import { describe, expect, it, vi } from "vitest";
+import { createNodeSqliteAdapter } from "../test/nodeSqliteAdapter";
+import {
+  createMirrorDb,
+  DEFAULT_METADATA_FRESH_TTL_MS,
+  deriveServerId,
+  isMetadataFresh,
+  MESSAGES_FTS_TABLE,
+  MIRROR_SCHEMA_VERSION,
+  MIRROR_TABLES,
+  planStage2RoomBatches,
+  resolveNetworkPrefetchBudget,
+  type MirrorRoomRecord,
+  type MirrorThreadRecord,
+  type SqliteAdapter,
+} from "./index";
+
+function makeRoomRecord(overrides: Partial<MirrorRoomRecord> & { id: number }): MirrorRoomRecord {
+  return {
+    serverId: "machine:test",
+    spaceId: 1,
+    parentId: null,
+    taskId: null,
+    name: `Room ${overrides.id}`,
+    kind: "ongoing",
+    visibility: "public",
+    archived: false,
+    starred: false,
+    unreadCount: 0,
+    needsCount: 0,
+    lastMessageId: null,
+    lastMessagePreview: null,
+    lastMessageAt: null,
+    lastMine: false,
+    leadAgentId: null,
+    groupBrief: null,
+    groupBriefVersion: 0,
+    groupBriefUpdatedBy: null,
+    notificationMode: null,
+    oldestLoadedMsgId: null,
+    newestLoadedMsgId: null,
+    hasEarlier: true,
+    data: {
+      id: overrides.id,
+      name: `Room ${overrides.id}`,
+      active: !overrides.archived,
+      busy: false,
+      needs: overrides.needsCount ?? 0,
+      project: null,
+      unread: overrides.unreadCount ?? 0,
+    },
+    updatedAt: "2026-12-25T10:00:00Z",
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+describe("@opensecond/client-sync", () => {
+  it("applies tuning pragmas and builds FTS5 index with backfill, triggers, and integrity check", () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+
+    // Simulate a pre-FTS5 database containing messages before upgrading schema in place.
+    adapter.execSync(`
+      CREATE TABLE messages (
+        server_id         TEXT NOT NULL,
+        room_id           INTEGER NOT NULL,
+        id                INTEGER NOT NULL,
+        client_id         TEXT,
+        sender_kind       TEXT NOT NULL,
+        sender_id         TEXT,
+        agent_id          TEXT,
+        author_name       TEXT,
+        body_text         TEXT NOT NULL DEFAULT '',
+        blocks_json       TEXT NOT NULL DEFAULT '[]',
+        reply_to_id       INTEGER,
+        is_guest_authored INTEGER NOT NULL DEFAULT 0,
+        created_at        TEXT NOT NULL,
+        updated_at        TEXT NOT NULL,
+        deleted_at        TEXT,
+        PRIMARY KEY (server_id, room_id, id)
+      );
+      INSERT INTO messages (server_id, room_id, id, sender_kind, body_text, blocks_json, created_at, updated_at)
+      VALUES ('s1', 1, 1, 'owner', 'Legacy vendor agreement alpha', '{}', '2026-12-25T08:00:00Z', '2026-12-25T08:00:00Z');
+    `);
+
+    const db = createMirrorDb(adapter, { targetVersion: MIRROR_SCHEMA_VERSION });
+    expect(db.fts5Enabled).toBe(true);
+    expect(db.migration.fts5Enabled).toBe(true);
+
+    expect(Number(adapter.getFirstSync<{ temp_store: number }>("PRAGMA temp_store")?.temp_store)).toBe(2); // MEMORY
+    expect(Number(adapter.getFirstSync<{ cache_size: number }>("PRAGMA cache_size")?.cache_size)).toBe(-16000);
+    expect(Number(adapter.getFirstSync<{ foreign_keys: number }>("PRAGMA foreign_keys")?.foreign_keys)).toBe(1);
+    expect(Number(adapter.getFirstSync<{ synchronous: number }>("PRAGMA synchronous")?.synchronous)).toBe(1);
+
+    const baseTables = adapter
+      .getAllSync<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'messages_fts%'",
+      )
+      .map((r) => r.name)
+      .sort();
+    expect(baseTables).toEqual([...MIRROR_TABLES].sort());
+    expect(
+      adapter.getFirstSync<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", [MESSAGES_FTS_TABLE]),
+    ).not.toBeNull();
+
+    // Backfilled legacy row is searchable via FTS5 immediately.
+    expect(db.searchMessages("s1", "legacy vendor").get(1)?.messageId).toBe(1);
+
+    // Insert trigger + update trigger + delete trigger + prefix match + punctuation filter.
+    db.upsertMessages("s1", 1, [
+      { id: 2, text: "Quarterly budget projection 100%_final", mine: false, at: "2026-12-25T09:00:00Z", time: "9:00" },
+      { id: 3, text: "Soft deleted budget note", mine: false, at: "2026-12-25T09:01:00Z", time: "9:01" },
+    ]);
+    db.upsertMessages("s1", 2, [
+      { id: 20, text: "Quarterly budget projection 1000Xfinal", mine: false, at: "2026-12-25T09:02:00Z", time: "9:02" },
+    ]);
+    adapter.runSync("UPDATE messages SET deleted_at = '2026-12-25T09:05:00Z' WHERE server_id = 's1' AND room_id = 1 AND id = 3");
+
+    expect(db.searchMessages("s1", "proj").get(1)?.messageId).toBe(2);
+    expect([...db.searchMessages("s1", "100%_final").keys()]).toEqual([1]);
+
+    // Update body_text removes old term and indexes new term.
+    db.upsertMessages("s1", 1, [{ id: 2, text: "Revised timeline memo", mine: false, at: "2026-12-25T09:00:00Z", time: "9:00" }]);
+    expect(db.searchMessages("s1", "quarterly").get(1)).toBeUndefined();
+    expect(db.searchMessages("s1", "timeline").get(1)?.messageId).toBe(2);
+
+    // Delete removes row from FTS5 index cleanly.
+    db.deleteMessage("s1", 1, 2);
+    expect(db.searchMessages("s1", "timeline").size).toBe(0);
+
+    // FTS5 integrity check passes.
+    expect(() => adapter.execSync("INSERT INTO messages_fts(messages_fts) VALUES('integrity-check');")).not.toThrow();
+    adapter.closeSync();
+  });
+
+  it("falls back cleanly to LIKE search when FTS5 is unavailable", () => {
+    const raw = createNodeSqliteAdapter(":memory:");
+    const noFtsAdapter: SqliteAdapter = {
+      ...raw,
+      execSync(sql: string) {
+        if (sql.includes("USING fts5")) {
+          throw new Error("no such module: fts5");
+        }
+        raw.execSync(sql);
+      },
+    };
+    const db = createMirrorDb(noFtsAdapter);
+    expect(db.fts5Enabled).toBe(false);
+    expect(db.migration.fts5Enabled).toBe(false);
+    db.upsertMessages("s1", 4, [{ id: 1, text: "Offline fallback match 100%_ok", mine: true, at: "2026-12-25T10:00:00Z", time: "now" }]);
+    expect(db.searchMessages("s1", "fallback match").get(4)?.messageId).toBe(1);
+    expect(db.searchMessages("s1", "100%_ok").get(4)?.messageId).toBe(1);
+    raw.closeSync();
+  });
+
+  it("preserves ChatFile width, height, and thumbhash metadata across messages, sync envelopes, drafts, and cold hydration", async () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const db = createMirrorDb(adapter, { yieldTurn: () => Promise.resolve() });
+    const sid = "machine:media";
+
+    const imageFile = {
+      name: "diagram.png",
+      url: "/uploads/diagram.png",
+      kind: "image" as const,
+      path: "diagram.png",
+      width: 1280,
+      height: 720,
+      thumbhash: "1QcSHQRnh493V4dIh4eXh1h4kJUI",
+    };
+
+    await db.applySyncEnvelopeAsync(
+      sid,
+      {
+        seq: 12,
+        rooms: [{ id: 1, name: "Design", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1 }],
+        messagesByRoom: {
+          "1": [
+            {
+              id: 50,
+              text: "Latest mockup",
+              mine: false,
+              at: "2026-12-25T10:00:00Z",
+              time: "10:00",
+              files: [imageFile],
+            },
+          ],
+        },
+      },
+      'W/"sync-12"',
+      { isBootstrap: true, messagesPerRoom: 25 },
+    );
+
+    db.upsertDraft(sid, 1, { text: "Draft with image", quotes: [], attachments: [imageFile] });
+    const hydrated = db.hydrateColdState(sid, 1, 25);
+    expect(hydrated.activeMessages[0]?.files?.[0]).toEqual(imageFile);
+    expect(hydrated.drafts[0]?.attachments[0]).toEqual(imageFile);
+    adapter.closeSync();
+  });
+
+  it("chunks async bulk writes, yields between chunks, honors messagesPerRoom for hasEarlier, and commits sync_meta last", async () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const yieldSpy = vi.fn(() => Promise.resolve());
+    const db = createMirrorDb(adapter, { bulkWriteChunkSize: 10, yieldTurn: yieldSpy });
+    const sid = "machine:chunked";
+
+    const messages = Array.from({ length: 25 }, (_, idx) => ({
+      id: idx + 1,
+      text: `Message ${idx + 1}`,
+      mine: idx % 2 === 0,
+      at: `2026-12-25T10:00:${String(idx).padStart(2, "0")}Z`,
+      time: "10:00",
+    }));
+
+    const meta = await db.applySyncEnvelopeAsync(
+      sid,
+      {
+        seq: 30,
+        rooms: [{ id: 7, name: "Busy Room", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1 }],
+        messagesByRoom: { "7": messages },
+      },
+      'W/"sync-30"',
+      { isBootstrap: true, messagesPerRoom: 25 },
+    );
+
+    expect(yieldSpy).toHaveBeenCalledTimes(2); // 25 rows / 10 per chunk = 3 chunks -> 2 yields
+    expect(meta.lastSeq).toBe(30);
+    expect(db.listMessages(sid, 7, 50)).toHaveLength(25);
+    expect(db.getRoom(sid, 7)?.hasEarlier).toBe(true);
+
+    // Fewer than messagesPerRoom marks hasEarlier = false.
+    await db.applySyncEnvelopeAsync(
+      sid,
+      {
+        seq: 31,
+        rooms: [{ id: 8, name: "Short Room", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1 }],
+        messagesByRoom: { "8": messages.slice(0, 5) },
+      },
+      'W/"sync-31"',
+      { isBootstrap: true, messagesPerRoom: 25 },
+    );
+    expect(db.getRoom(sid, 8)?.hasEarlier).toBe(false);
+    adapter.closeSync();
+  });
+
+  it("plans Stage-2 batches, resolves network prefetch budgets, checks metadata freshness, and derives server IDs", () => {
+    const rooms: MirrorRoomRecord[] = [
+      makeRoomRecord({ id: 1, lastMessageId: 10, lastMessageAt: "2026-12-25T12:00:00Z" }),
+      makeRoomRecord({ id: 2, lastMessageId: 20, lastMessageAt: "2026-12-25T11:50:00Z" }),
+      makeRoomRecord({ id: 3, lastMessageId: 30, lastMessageAt: "2026-12-25T11:40:00Z" }),
+      makeRoomRecord({ id: 4, archived: true, lastMessageId: 40, lastMessageAt: "2026-12-25T12:10:00Z" }),
+      makeRoomRecord({ id: 5 }), // empty room with no activity
+      makeRoomRecord({ id: 6, lastMessageId: 60, lastMessageAt: "2026-12-25T11:30:00Z" }),
+    ];
+    const threads: MirrorThreadRecord[] = [
+      {
+        serverId: "machine:test",
+        id: 7,
+        roomId: 7,
+        spaceId: 1,
+        parentRoomId: 1,
+        taskId: 9,
+        title: "Active thread",
+        status: "working",
+        phase: null,
+        urgencyTier: null,
+        assigneeAgentId: null,
+        needsYou: true,
+        summary: {
+          id: 7,
+          handle: "thread-7",
+          title: "Active thread",
+          status: "working",
+          statusLabel: "Working",
+          statusSummary: "",
+          surface: "default",
+          threadGroup: "working",
+          threadState: "running",
+          activity: "idle",
+          channelId: 1,
+          spaceId: 1,
+          replies: 2,
+          lastAt: "2026-12-25T11:45:00Z",
+          createdAt: "2026-12-25T10:00:00Z",
+          updatedAt: "2026-12-25T11:45:00Z",
+        },
+        detailJson: null,
+        etag: null,
+        detailFetchedAt: null,
+        updatedAt: "2026-12-25T11:45:00Z",
+        deletedAt: null,
+      },
+    ];
+    expect(
+      planStage2RoomBatches({
+        rooms,
+        threads,
+        hydratedRoomIds: new Set([1]),
+        maxRooms: 10,
+        batchSize: 2,
+      }),
+    ).toEqual([
+      [2, 7],
+      [3, 6],
+    ]);
+
+    expect(resolveNetworkPrefetchBudget({ isCellular: true, rttMs: 450 })).toMatchObject({
+      tier: "slow",
+      prefetchThumbnails: false,
+      maxThumbnailCount: 0,
+      prefetchMetadataNPlusOne: false,
+    });
+    expect(resolveNetworkPrefetchBudget({ isCellular: true, rttMs: 120 })).toMatchObject({
+      tier: "cellular",
+      prefetchThumbnails: true,
+      maxThumbnailCount: 6,
+      maxPrefetchRooms: 12,
+      prefetchMetadataNPlusOne: false,
+    });
+    expect(resolveNetworkPrefetchBudget({ isCellular: false, rttMs: 40 })).toMatchObject({
+      tier: "fast",
+      prefetchThumbnails: true,
+      prefetchMetadataNPlusOne: true,
+    });
+
+    const nowMs = Date.parse("2026-12-25T12:00:00Z");
+    expect(isMetadataFresh("2026-12-25T11:57:00Z", nowMs, DEFAULT_METADATA_FRESH_TTL_MS)).toBe(true);
+    expect(isMetadataFresh("2026-12-25T11:50:00Z", nowMs, DEFAULT_METADATA_FRESH_TTL_MS)).toBe(false);
+
+    expect(deriveServerId({ machineId: "abc" })).toBe("machine:abc");
+    expect(deriveServerId({ serverUrl: "https://Home.Example.com/", slot: "fallback" })).toBe(
+      "opensecond.fallback.https://home.example.com",
+    );
+  });
+
+  it("leaves sync_meta untouched when preserveCursor is true in both sync and async writers", async () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const db = createMirrorDb(adapter, { yieldTurn: () => Promise.resolve() });
+    const historyEnvelope = {
+      seq: 103,
+      messagesByRoom: {
+        "2": [{ id: 200, text: "Stage 2 history", mine: false, at: "2026-12-25T10:05:00Z", time: "10:05" }],
+      },
+    };
+    const bootstrapEnvelope = {
+      seq: 100,
+      serverSchemaEpoch: "epoch-1",
+      serverTime: "2026-12-25T10:00:00Z",
+      rooms: [
+        { id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1 },
+        { id: 2, name: "Second", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1 },
+      ],
+    };
+
+    // Sync writer with existing sync_meta.
+    const syncSid = "machine:preserve-sync";
+    const syncInitial = db.applySyncEnvelope(syncSid, bootstrapEnvelope, 'W/"sync-100"', { isBootstrap: true });
+    const syncAfter = db.applySyncEnvelope(syncSid, historyEnvelope, 'W/"sync-103"', {
+      isBootstrap: true,
+      messagesPerRoom: 30,
+      preserveCursor: true,
+    });
+    expect(db.listMessages(syncSid, 2).map((m) => m.id)).toEqual([200]);
+    expect(syncAfter).toEqual(syncInitial);
+    expect(db.getSyncMeta(syncSid)).toEqual({
+      ...syncInitial,
+      lastSeq: 100,
+      etag: 'W/"sync-100"',
+      serverSchemaEpoch: "epoch-1",
+    });
+
+    // Async writer with existing sync_meta.
+    const asyncSid = "machine:preserve-async";
+    const asyncInitial = await db.applySyncEnvelopeAsync(asyncSid, bootstrapEnvelope, 'W/"sync-100"', { isBootstrap: true });
+    const asyncAfter = await db.applySyncEnvelopeAsync(asyncSid, historyEnvelope, 'W/"sync-103"', {
+      isBootstrap: true,
+      messagesPerRoom: 30,
+      preserveCursor: true,
+    });
+    expect(db.listMessages(asyncSid, 2).map((m) => m.id)).toEqual([200]);
+    expect(asyncAfter).toEqual(asyncInitial);
+    expect(db.getSyncMeta(asyncSid)).toEqual({
+      ...asyncInitial,
+      lastSeq: 100,
+      etag: 'W/"sync-100"',
+      serverSchemaEpoch: "epoch-1",
+    });
+
+    // Sync and async writers on empty DB leave sync_meta null.
+    const emptySyncSid = "machine:preserve-empty-sync";
+    const emptySyncMeta = db.applySyncEnvelope(emptySyncSid, historyEnvelope, 'W/"sync-103"', {
+      isBootstrap: true,
+      messagesPerRoom: 30,
+      preserveCursor: true,
+    });
+    expect(db.listMessages(emptySyncSid, 2).map((m) => m.id)).toEqual([200]);
+    expect(emptySyncMeta).toMatchObject({ lastSeq: 0, bootstrapAt: null, etag: null, serverSchemaEpoch: null });
+    expect(db.getSyncMeta(emptySyncSid)).toBeNull();
+
+    const emptyAsyncSid = "machine:preserve-empty-async";
+    const emptyAsyncMeta = await db.applySyncEnvelopeAsync(emptyAsyncSid, historyEnvelope, 'W/"sync-103"', {
+      isBootstrap: true,
+      messagesPerRoom: 30,
+      preserveCursor: true,
+    });
+    expect(db.listMessages(emptyAsyncSid, 2).map((m) => m.id)).toEqual([200]);
+    expect(emptyAsyncMeta).toMatchObject({ lastSeq: 0, bootstrapAt: null, etag: null, serverSchemaEpoch: null });
+    expect(db.getSyncMeta(emptyAsyncSid)).toBeNull();
+
+    adapter.closeSync();
+  });
+});

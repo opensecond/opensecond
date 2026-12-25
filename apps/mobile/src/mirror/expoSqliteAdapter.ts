@@ -1,5 +1,5 @@
 import { openDatabaseSync, type SQLiteBindValue, type SQLiteDatabase } from "expo-sqlite";
-import type { RunResult, SqliteAdapter, SqlParam, SqlRow } from "./sqlite";
+import type { RunResult, SqliteAdapter, SqliteAsyncTransaction, SqlParam, SqlRow } from "./sqlite";
 
 /** Default on-device filename for the normalized local-first SQLite mirror. */
 export const DEFAULT_MIRROR_DB_NAME = "opensecond-mirror.db";
@@ -15,12 +15,14 @@ function toExpoParams(params: readonly SqlParam[] | undefined): SQLiteBindValue[
 }
 
 /**
- * Native Expo SQLite adapter wrapping `expo-sqlite`'s synchronous API.
+ * Native Expo SQLite adapter wrapping `expo-sqlite`'s synchronous API for frame-0 paint and
+ * serialized `withExclusiveTransactionAsync` for non-blocking background bulk writes.
  * Imported only from `src/services.ts` so Node/Vitest never loads native Expo modules.
  */
 export function createExpoSqliteAdapter(dbName: string = DEFAULT_MIRROR_DB_NAME): SqliteAdapter {
   const db: SQLiteDatabase = openDatabaseSync(dbName);
   let txDepth = 0;
+  let asyncTxQueue: Promise<void> = Promise.resolve();
 
   return {
     execSync(sql: string): void {
@@ -79,6 +81,42 @@ export function createExpoSqliteAdapter(dbName: string = DEFAULT_MIRROR_DB_NAME)
       } finally {
         txDepth = 0;
       }
+    },
+
+    withTransactionAsync<T>(fn: (tx: SqliteAsyncTransaction) => Promise<T>): Promise<T> {
+      const run = async (): Promise<T> => {
+        let outcome!: T;
+        await db.withExclusiveTransactionAsync(async (txn) => {
+          const txHandle: SqliteAsyncTransaction = {
+            execAsync: (sql) => txn.execAsync(sql),
+            async runAsync(sql, params) {
+              const bound = toExpoParams(params);
+              const result = bound.length > 0 ? await txn.runAsync(sql, bound) : await txn.runAsync(sql);
+              return {
+                changes: Number(result.changes),
+                lastInsertRowid: Number(result.lastInsertRowId),
+              };
+            },
+            async getFirstAsync<TRow extends SqlRow = SqlRow>(sql: string, params?: readonly SqlParam[]) {
+              const bound = toExpoParams(params);
+              const row = bound.length > 0 ? await txn.getFirstAsync<TRow>(sql, bound) : await txn.getFirstAsync<TRow>(sql);
+              return row ?? null;
+            },
+            getAllAsync<TRow extends SqlRow = SqlRow>(sql: string, params?: readonly SqlParam[]) {
+              const bound = toExpoParams(params);
+              return bound.length > 0 ? txn.getAllAsync<TRow>(sql, bound) : txn.getAllAsync<TRow>(sql);
+            },
+          };
+          outcome = await fn(txHandle);
+        });
+        return outcome;
+      };
+      const next = asyncTxQueue.then(run, run);
+      asyncTxQueue = next.then(
+        () => undefined,
+        () => undefined,
+      );
+      return next;
     },
 
     closeSync(): void {

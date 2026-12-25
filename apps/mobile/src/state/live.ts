@@ -14,6 +14,7 @@ import type {
   LiveTypingEvent,
   LiveTypingState,
   RoomContextUsage,
+  RoomStreamEvent,
   ThinkingStep,
 } from "@/api";
 
@@ -644,4 +645,97 @@ export function reconcilePolledState<T extends PolledRoomLiveState>(s: LiveState
   const staleTurn = isStalePolledLive(s, room, state.live);
   if (!liveIdleWhileFollowing && !staleTurn) return state;
   return clearPolledRoomLive(room, state) ?? state;
+}
+
+/**
+ * Whether clients should open a separate per-room SSE stream instead of multiplexing ephemeral
+ * room frames over the single Home SSE connection via `PUT /api/live/focus`.
+ */
+export function shouldUsePerRoomSse(params: { homeSseSupported: boolean; homeFocusSupported: boolean | null }): boolean {
+  return !params.homeSseSupported || params.homeFocusSupported === false;
+}
+
+export interface ApplyRoomStreamEventParams {
+  room: number;
+  event: RoomStreamEvent;
+  liveStore: { getState(): LiveState };
+  onUpdateContext?: (room: number, context: RoomContextUsage | null) => void;
+  onClearCachedLive?: (room: number) => void;
+  onChatMessage?: (
+    room: number,
+    message: Extract<RoomStreamEvent, { kind: "chat_message" }>["payload"]["message"],
+    meta: { turn?: number | null; agentId?: string | null },
+  ) => void;
+  onQueue?: (room: number, queued: Extract<RoomStreamEvent, { kind: "queue" }>["payload"]["queued"]) => void;
+  onRefreshNeeded?: (room: number) => void;
+  hasMessage?: (room: number, messageId: number) => boolean;
+}
+
+/**
+ * Applies a decoded room live SSE event (`snapshot`, `delta`, `think`, `step`, `plan`,
+ * `subagent`, `typing`, `chat_message`, `queue`, `turn_end`) identically whether delivered
+ * over the multiplexed Home SSE stream or a legacy per-room SSE fallback.
+ */
+export function applyRoomStreamEvent(params: ApplyRoomStreamEventParams): void {
+  const { room, event, liveStore } = params;
+  const state = liveStore.getState();
+  switch (event.kind) {
+    case "snapshot": {
+      const before = state.byRoom[room] ?? null;
+      const turnChanged = before?.turn !== undefined && event.payload.live?.turn !== undefined && before.turn !== event.payload.live.turn;
+      state.applySnapshot(room, event.payload);
+      if (event.payload.live?.context !== undefined) {
+        params.onUpdateContext?.(room, event.payload.live.context ?? null);
+      }
+      if (event.payload.live === null) {
+        params.onClearCachedLive?.(room);
+        if (before !== null) {
+          params.onRefreshNeeded?.(room);
+        }
+      } else if (turnChanged) {
+        params.onRefreshNeeded?.(room);
+      }
+      break;
+    }
+    case "delta":
+      state.applyDelta(room, event.payload);
+      break;
+    case "think":
+      state.applyThink(room, event.payload);
+      break;
+    case "step":
+      state.applyStep(room, event.payload);
+      break;
+    case "plan":
+      state.applyPlan(room, event.payload);
+      break;
+    case "subagent":
+      state.applySubagent(room, event.payload);
+      break;
+    case "typing":
+      state.applyTyping(room, event.payload);
+      break;
+    case "chat_message": {
+      params.onChatMessage?.(room, event.payload.message, {
+        turn: event.payload.turn,
+        agentId: event.payload.agentId,
+      });
+      break;
+    }
+    case "queue":
+      params.onQueue?.(room, event.payload.queued);
+      break;
+    case "turn_end": {
+      state.endTurn(room, event.payload.turn, event.payload.agentId, event.payload.reason);
+      if ((liveStore.getState().byRoom[room] ?? null) === null) {
+        params.onClearCachedLive?.(room);
+      }
+      const expectedId = event.payload.messageId;
+      const missingMessage = expectedId != null && params.hasMessage !== undefined && !params.hasMessage(room, expectedId);
+      if (missingMessage) {
+        params.onRefreshNeeded?.(room);
+      }
+      break;
+    }
+  }
 }

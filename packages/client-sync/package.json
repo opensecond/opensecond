@@ -1,0 +1,49 @@
+{
+  "name": "@opensecond/client-sync",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Domain-neutral client sync engine core: modular SQLite mirror stores, FTS5 search, 2-phase bootstrap planner, gap tracking, and prefetch policy",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./sqlite": "./src/sqlite.ts",
+    "./schema": "./src/schema.ts",
+    "./serverId": "./src/serverId.ts",
+    "./mappers": "./src/mappers.ts",
+    "./mirrorDb": "./src/mirrorDb.ts",
+    "./bootstrap": "./src/bootstrap.ts",
+    "./prefetchPolicy": "./src/prefetchPolicy.ts",
+    "./sseGapTracker": "./src/sseGapTracker.ts",
+    "./syncTypes": "./src/syncTypes.ts"
+  },
+  "engines": {
+    "node": "^22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm test"
+  },
+  "dependencies": {
+    "@noble/hashes": "^2.4.0",
+    "@opensecond/api-types": "workspace:*"
+  },
+  "devDependencies": {
+    "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",
+    "@eslint/js": "^9.39.5",
+    "@types/node": "~22.18.13",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^3.2.7"
+  }
+}

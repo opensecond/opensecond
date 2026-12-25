@@ -6,6 +6,7 @@ import {
   createMirrorDb,
   deriveServerId,
   ENTITY_KINDS,
+  MESSAGES_FTS_TABLE,
   MIRROR_SCHEMA_VERSION,
   MIRROR_TABLES,
   safeMirrorJson,
@@ -95,12 +96,22 @@ describe("mirrorDb (real node:sqlite)", () => {
     expect(Number(fk?.foreign_keys)).toBe(1);
     const syncMode = adapter.getFirstSync<{ synchronous: number }>("PRAGMA synchronous");
     expect(Number(syncMode?.synchronous)).toBe(1); // NORMAL
+    const tempStore = adapter.getFirstSync<{ temp_store: number }>("PRAGMA temp_store");
+    expect(Number(tempStore?.temp_store)).toBe(2); // MEMORY
+    const cacheSize = adapter.getFirstSync<{ cache_size: number }>("PRAGMA cache_size");
+    expect(Number(cacheSize?.cache_size)).toBe(-16000);
+    expect(db.migration.fts5Enabled).toBe(true);
 
     const tables = adapter
-      .getAllSync<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+      .getAllSync<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'messages_fts%'",
+      )
       .map((r) => r.name)
       .sort();
     expect(tables).toEqual([...MIRROR_TABLES].sort());
+    expect(
+      adapter.getFirstSync<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", [MESSAGES_FTS_TABLE]),
+    ).not.toBeNull();
 
     const indexes = adapter
       .getAllSync<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%'")
@@ -335,7 +346,7 @@ describe("mirrorDb (real node:sqlite)", () => {
     adapter.closeSync();
   });
 
-  it("searches synced messages case-insensitively with LIKE escaping, room filter, and newest hit per room", () => {
+  it("searches synced messages case-insensitively with LIKE escaping, room filter, and newest hit per room", async () => {
     const adapter = createNodeSqliteAdapter(":memory:");
     const db = createMirrorDb(adapter);
     const sid = "s1";
@@ -365,6 +376,46 @@ describe("mirrorDb (real node:sqlite)", () => {
     const wildcardHits = db.searchMessages(sid, "100%_final");
     expect([...wildcardHits.keys()]).toEqual([1]);
     expect(wildcardHits.get(1)?.messageId).toBe(12);
+
+    // Preserves ChatFile.{width,height,thumbhash} across async message persistence.
+    await db.applySyncEnvelopeAsync(
+      sid,
+      {
+        seq: 99,
+        messagesByRoom: {
+          "1": [
+            {
+              id: 30,
+              text: "Image preview",
+              mine: false,
+              at: "2026-12-25T09:20:00Z",
+              time: "9:20",
+              files: [
+                {
+                  name: "photo.webp",
+                  url: "/uploads/photo.webp",
+                  kind: "image",
+                  path: "photo.webp",
+                  width: 800,
+                  height: 600,
+                  thumbhash: "1QcSHQRnh493V4dIh4eXh1h4kJUI",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      'W/"sync-99"',
+    );
+    expect(db.listMessages(sid, 1).find((m) => m.id === 30)?.files?.[0]).toEqual({
+      name: "photo.webp",
+      url: "/uploads/photo.webp",
+      kind: "image",
+      path: "photo.webp",
+      width: 800,
+      height: 600,
+      thumbhash: "1QcSHQRnh493V4dIh4eXh1h4kJUI",
+    });
 
     adapter.closeSync();
   });

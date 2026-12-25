@@ -4,6 +4,7 @@ import type { OpenSecondHttp } from "@/api/http";
 import {
   AGENT_UPDATED_EVENT,
   APPROVAL_UPDATED_EVENT,
+  decodeRoomStreamEvent,
   GROUP_INFO_UPDATED_EVENT,
   LIVE_DELIVERY_BUFFERED,
   MESSAGE_EVENT,
@@ -22,11 +23,13 @@ import {
   type GroupMemberView,
   type RoomPatchResponse,
   type RoomRow,
+  type RoomStreamEvent,
   type SpaceView,
   type ThreadDetail,
   type ThreadSummary,
 } from "@/api/types";
 import type { MirrorChatMsg } from "@/mirror";
+import { generateClientId } from "./outbox";
 import { extractRoomId, parseSseSeq, type SyncSseEvent } from "./types";
 
 function parseJsonObject(data: string): Record<string, unknown> | null {
@@ -189,6 +192,16 @@ export interface FollowHomeLiveOptions {
   signal: AbortSignal;
   getSince: () => number;
   onEvent: (event: SyncSseEvent) => void;
+  /** Optional explicit stream ID (defaults to a fresh UUID per connection). */
+  streamId?: string;
+  /** Optional factory producing valid ASCII stream IDs for multiplexed Home SSE. */
+  createStreamId?: () => string;
+  /** Returns the currently focused room id for multiplexed ephemeral live frames. */
+  getFocusRoom?: () => number | null;
+  /** Fired as soon as a multiplexed Home SSE connection opens with its active `streamId`. */
+  onStreamReady?: (streamId: string) => void;
+  /** Receives ephemeral room live events (`snapshot`, `step`, `turn_end`, `typing`, etc.) multiplexed onto Home SSE. */
+  onStreamEvent?: (event: RoomStreamEvent, focusedRoomId: number | null) => void;
   onConnection?: (connected: boolean) => void;
   onUnsupported?: () => void;
   retryMs?: number;
@@ -208,9 +221,11 @@ function waitMs(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /**
- * Connects to the lightweight Global Home SSE stream (`GET /api/live?v=5&scope=home&delivery=buffered`).
- * Sends `Last-Event-ID` and `?since=` on reconnects, and stops cleanly on `400`/`404`/`405` so pre-delta
- * servers fall back to standard polling without retry spam.
+ * Connects to the single multiplexed Global Home SSE stream
+ * (`GET /api/live?v=5&scope=home&delivery=buffered&streamId=<uuid>&focusRoom=<opt>`).
+ * Sends `Last-Event-ID` and `?since=` on reconnects, dispatches both typed entity frames and
+ * focused-room ephemeral live frames over one connection, and stops cleanly on `400`/`404`/`405`
+ * so pre-delta servers fall back to standard polling without retry spam.
  */
 export async function followHomeLive(http: OpenSecondHttp, options: FollowHomeLiveOptions): Promise<void> {
   const { signal } = options;
@@ -230,6 +245,8 @@ export async function followHomeLive(http: OpenSecondHttp, options: FollowHomeLi
     try {
       resetIdle();
       const since = Math.max(lastEventId, options.getSince());
+      const streamId = options.streamId ?? options.createStreamId?.() ?? generateClientId();
+      const focusRoom = options.getFocusRoom?.() ?? null;
       const headers: Record<string, string> = { Accept: "text/event-stream" };
       if (since > 0) {
         headers["Last-Event-ID"] = String(since);
@@ -239,6 +256,8 @@ export async function followHomeLive(http: OpenSecondHttp, options: FollowHomeLi
           v: LIVE_STREAM_V5,
           scope: "home",
           delivery: LIVE_DELIVERY_BUFFERED,
+          streamId,
+          ...(focusRoom !== null && focusRoom > 0 ? { focusRoom } : {}),
           ...(since > 0 ? { since } : {}),
         },
         timeoutMs: 0,
@@ -256,6 +275,7 @@ export async function followHomeLive(http: OpenSecondHttp, options: FollowHomeLi
       }
 
       connected = true;
+      options.onStreamReady?.(streamId);
       options.onConnection?.(true);
 
       for await (const msg of parseSse(response.body, { onChunk: resetIdle, signal: idle.signal })) {
@@ -269,6 +289,13 @@ export async function followHomeLive(http: OpenSecondHttp, options: FollowHomeLi
             lastEventId = event.seq;
           }
           options.onEvent(event);
+          continue;
+        }
+        if (options.onStreamEvent) {
+          const streamEvent = decodeRoomStreamEvent(http, msg.event, msg.data);
+          if (streamEvent !== undefined && streamEvent.kind !== "chat_message") {
+            options.onStreamEvent(streamEvent, options.getFocusRoom?.() ?? null);
+          }
         }
       }
     } catch {

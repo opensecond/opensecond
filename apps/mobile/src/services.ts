@@ -253,7 +253,12 @@ export const syncEngine = createSyncEngine({
   imageLoader: serverImageLoader,
   legacySnapshot: legacySnapshotStorage,
   isDeviceOffline: () => isNoInternet(connectionStore.getState()),
+  isCellular: () => networkMonitor.isCellular(),
   isSlowConnection: () => isSlowConnecting(connectionStore.getState()),
+  hasActiveTurn: () =>
+    Object.values(liveStore.getState().byRoom).some((line) => line !== null) ||
+    Object.values(liveStore.getState().lanes).some((lanes) => Object.keys(lanes).length > 0),
+  hasPendingSend: () => Object.keys(talkStore.getState().pending).length > 0,
   canNetwork: () => sessionStore.getState().status === "signedIn" && !isNoInternet(connectionStore.getState()),
   onNetworkFailure: (err) => {
     const kind = failureKindOf(err);

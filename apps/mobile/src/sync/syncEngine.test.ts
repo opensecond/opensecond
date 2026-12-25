@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApi, OpenSecondHttp, type Fetch, type GroupInfoResponse, type AgentInfoResponse } from "@/api";
+import { createApi, OpenSecondHttp, type Fetch, type GroupInfoResponse, type AgentInfoResponse, type OpenSecondState } from "@/api";
 import { createMirrorDb } from "@/mirror";
 import { createNodeSqliteAdapter } from "@/mirror/nodeSqliteAdapter";
 import { createChatStore } from "@/state/chat";
@@ -22,6 +22,10 @@ function buildHarness(
     debounceMs?: number;
     canNetwork?: () => boolean;
     isDeviceOffline?: () => boolean;
+    isCellular?: () => boolean;
+    isSlowConnection?: () => boolean;
+    hasActiveTurn?: () => boolean;
+    hasPendingSend?: () => boolean;
     isRoomLiveFollowing?: (roomId: number) => boolean;
   },
 ) {
@@ -74,6 +78,10 @@ function buildHarness(
     isForeground: () => true,
     canNetwork: options?.canNetwork ?? (() => true),
     isDeviceOffline: options?.isDeviceOffline,
+    isCellular: options?.isCellular,
+    isSlowConnection: options?.isSlowConnection,
+    hasActiveTurn: options?.hasActiveTurn,
+    hasPendingSend: options?.hasPendingSend,
     isRoomLiveFollowing: options?.isRoomLiveFollowing,
   });
 
@@ -939,6 +947,485 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
     h.engine.idlePrefetch.resetCooldown(sid);
     await h.engine.idlePrefetch.runNow(sid, 200, abortController.signal);
     expect(fetchedRooms.length).toBeLessThan(6);
+
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
+
+  it("performs 2-phase /api/sync bootstrap and preserves baseEnvelope and live fields across delta sync and syncRoomState", async () => {
+    const syncRequests: { since: string | null; rooms: string | null; roomsLimit: string | null; messagesPerRoom: string | null }[] = [];
+    let stateHits = 0;
+
+    const h = buildHarness((url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === "/api/state") {
+        stateHits += 1;
+        return Promise.resolve(jsonRes(500, { error: "should not call /api/state" }));
+      }
+      if (parsed.pathname === "/api/sync") {
+        syncRequests.push({
+          since: parsed.searchParams.get("since"),
+          rooms: parsed.searchParams.get("rooms"),
+          roomsLimit: parsed.searchParams.get("roomsLimit"),
+          messagesPerRoom: parsed.searchParams.get("messagesPerRoom"),
+        });
+        if (parsed.searchParams.get("roomsLimit") === "3") {
+          return Promise.resolve(
+            jsonRes(
+              200,
+              {
+                seq: 10,
+                hasMore: false,
+                rooms: [
+                  {
+                    id: 1,
+                    name: "Main",
+                    active: true,
+                    busy: false,
+                    needs: 0,
+                    project: null,
+                    unread: 0,
+                    space: 1,
+                    lastId: 100,
+                    lastAt: "2026-12-25T10:00:00Z",
+                  },
+                  {
+                    id: 2,
+                    name: "Second",
+                    active: true,
+                    busy: false,
+                    needs: 0,
+                    project: null,
+                    unread: 0,
+                    space: 1,
+                    lastId: 200,
+                    lastAt: "2026-12-25T09:50:00Z",
+                  },
+                ],
+                messagesByRoom: {
+                  "1": [{ id: 100, text: "Stage 1 msg", mine: false, at: "2026-12-25T10:00:00Z", time: "10:00" }],
+                },
+              },
+              { ETag: 'W/"sync-10"' },
+            ),
+          );
+        }
+        return Promise.resolve(
+          jsonRes(200, {
+            seq: 10,
+            hasMore: false,
+            messagesByRoom: {
+              "2": [{ id: 200, text: "Stage 2 msg", mine: false, at: "2026-12-25T09:50:00Z", time: "9:50" }],
+            },
+          }),
+        );
+      }
+      return Promise.resolve(jsonRes(404, {}));
+    });
+
+    const sid = "machine:two-phase";
+    await h.engine.syncNow(sid, { activeRoomId: 1, triggerPrefetch: false });
+    expect(syncRequests[0]).toEqual({ since: "0", rooms: "1", roomsLimit: "3", messagesPerRoom: "25" });
+    expect(h.mirror.listMessages(sid, 1).map((m) => m.id)).toEqual([100]);
+    expect(h.mirror.getRoom(sid, 1)?.hasEarlier).toBe(false);
+    expect(h.mirror.listMessages(sid, 2)).toEqual([]);
+
+    // Seed workspace and live fields from /api/state before Stage 2 / delta sync / syncRoomState.
+    const liveState = {
+      on: true,
+      room: 1,
+      busy: true,
+      unread: false,
+      earlier: false,
+      pending: 0,
+      live: { text: "Drafting", doing: "Working", steps: [], turn: 9 },
+      chat: [{ id: 100, text: "Stage 1 msg", mine: false, at: "2026-12-25T10:00:00Z", time: "10:00" }],
+      rooms: [
+        {
+          id: 1,
+          name: "Main",
+          active: true,
+          busy: true,
+          doing: "Working",
+          working: [{ id: "main", name: "Core", doing: "Working" }],
+          needs: 0,
+          project: null,
+          unread: 0,
+          space: 1,
+          lastId: 100,
+          lastAt: "2026-12-25T10:00:00Z",
+        },
+        {
+          id: 2,
+          name: "Second",
+          active: true,
+          busy: false,
+          needs: 0,
+          project: null,
+          unread: 0,
+          space: 1,
+          lastId: 200,
+          lastAt: "2026-12-25T09:50:00Z",
+        },
+      ],
+      agentsNow: [{ agent: "main", doing: "Working", room: 1 }],
+      executions: [{ id: "exec-1", title: "Run build", state: "running" }],
+      queued: [{ id: 5, text: "Follow-up", at: "2026-12-25T10:01:00Z" }],
+      projects: [{ id: "proj-1", name: "Launch" }],
+      areas: [{ id: "area-1", name: "Core" }],
+      goals: [{ id: "goal-1", title: "Ship v2" }],
+      settings: { theme: "dark" },
+      pinned: [{ id: 100, text: "Stage 1 msg", mine: false, at: "2026-12-25T10:00:00Z" }],
+      roomContext: {
+        usedTokens: 1200,
+        maxTokens: 10000,
+        percent: 12,
+        estimated: true,
+        updatedAt: "2026-12-25T10:00:00Z",
+      },
+      externalConnections: [{ id: "conn-1", label: "Partner" }],
+    } as unknown as OpenSecondState;
+
+    h.engine.ingestLegacyState(sid, 1, liveState, 'W/"state-1"');
+    h.queryClient.setQueryData(queryKeys.state(1), liveState);
+
+    // Stage 2 hydrates remaining active room 2 in background without calling /api/state or zeroing live fields.
+    await h.engine.runStage2Bootstrap(sid, 1);
+    expect(syncRequests[1]).toEqual({ since: "0", rooms: "2", roomsLimit: "1", messagesPerRoom: "30" });
+    expect(h.mirror.listMessages(sid, 2).map((m) => m.id)).toEqual([200]);
+
+    const cachedAfterStage2 = h.queryClient.getQueryData<OpenSecondState & Record<string, unknown>>(queryKeys.state(1));
+    expect(cachedAfterStage2?.agentsNow).toEqual(liveState.agentsNow);
+    expect(cachedAfterStage2?.executions).toEqual(liveState.executions);
+    expect(cachedAfterStage2?.queued).toEqual(liveState.queued);
+    expect(cachedAfterStage2?.busy).toBe(true);
+    expect(cachedAfterStage2?.live).toEqual(liveState.live);
+    expect(cachedAfterStage2?.rooms?.[0]).toMatchObject({
+      busy: true,
+      doing: "Working",
+      working: [{ id: "main", name: "Core", doing: "Working" }],
+    });
+
+    // syncRoomState preserves baseEnvelope workspace fields and cached live fields while syncing messages.
+    const projected = (await h.engine.syncRoomState(sid, 1)) as (OpenSecondState & Record<string, unknown>) | undefined;
+    expect(projected?.chat.map((m) => m.id)).toEqual([100]);
+    expect(projected?.agentsNow).toEqual(liveState.agentsNow);
+    expect(projected?.executions).toEqual(liveState.executions);
+    expect(projected?.queued).toEqual(liveState.queued);
+    expect(projected?.busy).toBe(true);
+    expect(projected?.rooms?.[0]).toMatchObject({
+      busy: true,
+      doing: "Working",
+      working: [{ id: "main", name: "Core", doing: "Working" }],
+    });
+    expect(projected?.projects).toEqual(liveState.projects);
+    expect(projected?.areas).toEqual(liveState.areas);
+    expect(projected?.goals).toEqual(liveState.goals);
+    expect(projected?.settings).toEqual({ theme: "dark" });
+    expect(projected?.pinned).toEqual(liveState.pinned);
+    expect(projected?.roomContext).toEqual(liveState.roomContext);
+    expect(projected?.externalConnections).toEqual(liveState.externalConnections);
+    expect(stateHits).toBe(0);
+
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
+
+  it("throttles thumbnails and N+1 metadata on slow cellular, pauses on active turns, and skips fresh metadata", async () => {
+    let agentListHits = 0;
+    let agentInfoHits = 0;
+    let groupInfoHits = 0;
+    let slow = true;
+    let activeTurn = false;
+
+    const h = buildHarness(
+      (url) => {
+        const path = new URL(url).pathname;
+        if (path === "/api/agents") {
+          agentListHits += 1;
+          return Promise.resolve(jsonRes(200, { agents: [{ id: "main", name: "Core", enabled: true, homeSpace: 1, principal: "owner" }] }));
+        }
+        if (path === "/api/agents/main/info") {
+          agentInfoHits += 1;
+          return Promise.resolve(
+            jsonRes(200, {
+              id: "main",
+              name: "Core",
+              role: "Lead",
+              instructions: "Help",
+              homeSpaceId: 1,
+              homeSpaceName: "Personal",
+              principal: "owner",
+              principalKind: "internal_specialist",
+              active: true,
+              availabilityStatus: "active",
+              dmRoomId: 1,
+              notifications: "all",
+              counts: { media: 0, memory: 0, starred: 0, threads: 0 },
+              appsTools: { count: 0, items: [] },
+              approvalsLimits: {
+                escalationPolicy: "direct_owner",
+                exemptionsCount: 0,
+                maxConcurrentThreads: 4,
+                pendingApprovals: 0,
+                summary: "Default",
+                workerShell: true,
+              },
+              modelCompute: { brain: null, defaultModel: "auto", defaultProvider: "auto", label: "auto" },
+              monthlyLimit: {
+                brake: "ok",
+                limitCents: null,
+                periodMonth: "2026-12",
+                reservedCents: 0,
+                spentCents: 0,
+                utilizationPct: null,
+              },
+              groupsInCommon: [],
+              availableGroups: [],
+            }),
+          );
+        }
+        if (path.endsWith("/info") && path.startsWith("/api/rooms/")) {
+          groupInfoHits += 1;
+          const roomId = Number(path.split("/")[3]);
+          return Promise.resolve(
+            jsonRes(200, {
+              room: roomId,
+              name: `Room ${roomId}`,
+              kind: "ongoing",
+              visibility: "public",
+              spaceId: 1,
+              spaceName: "Personal",
+              archived: false,
+              starred: false,
+              muted: false,
+              notifications: { room: roomId, effectiveMode: "all", notifications: { mode: "all" } },
+              members: [],
+              agentCount: 0,
+              guestCount: 0,
+              memberCount: 1,
+              counts: { appsTools: 0, media: 0, pinned: 0, threads: 0 },
+            }),
+          );
+        }
+        if (path === "/api/history") {
+          const roomId = Number(new URL(url).searchParams.get("room"));
+          return Promise.resolve(
+            jsonRes(200, {
+              chat: [
+                {
+                  id: roomId * 10,
+                  text: "Img",
+                  mine: false,
+                  at: "2026-12-25T10:00:00Z",
+                  time: "10:00",
+                  files: [{ name: `pic-${roomId}.png`, url: `/uploads/pic-${roomId}.png`, kind: "image" }],
+                },
+              ],
+            }),
+          );
+        }
+        return Promise.resolve(jsonRes(404, {}));
+      },
+      {
+        isCellular: () => slow,
+        isSlowConnection: () => slow,
+        hasActiveTurn: () => activeTurn,
+      },
+    );
+
+    const sid = "machine:net-aware";
+    h.mirror.upsertAgents(sid, [{ id: "main", name: "Core", enabled: true, homeSpace: 1, principal: "owner" }]);
+    h.mirror.upsertRooms(
+      sid,
+      Array.from({ length: 5 }, (_, i) => ({
+        id: i + 1,
+        name: `Room ${i + 1}`,
+        active: true,
+        busy: false,
+        needs: 0,
+        project: null,
+        unread: 0,
+        space: 1,
+        kind: "ongoing" as const,
+        lastId: (i + 1) * 10,
+        lastAt: `2026-12-25T10:0${5 - i}:00Z`,
+      })),
+    );
+
+    // Slow cellular: skips thumbnails and N+1 metadata fan-out, caps to Tier-1 (3 rooms).
+    await h.engine.idlePrefetch.runNow(sid, 1);
+    expect(agentListHits).toBe(0);
+    expect(agentInfoHits).toBe(0);
+    expect(groupInfoHits).toBe(0);
+    expect(h.imageLoads).toEqual([]);
+    expect(h.mirror.listMessages(sid, 4)).toEqual([]);
+
+    // Active turn pauses prefetch entirely.
+    activeTurn = true;
+    h.engine.idlePrefetch.resetCooldown(sid);
+    await h.engine.idlePrefetch.runNow(sid, 1);
+    expect(h.mirror.listMessages(sid, 5)).toEqual([]);
+
+    // Fast link fetches agent/group metadata once, then skips redundant N+1 calls on repeat run while fresh.
+    activeTurn = false;
+    slow = false;
+    h.engine.idlePrefetch.resetCooldown(sid);
+    await h.engine.idlePrefetch.runNow(sid, 1);
+    const firstCounts = { agentListHits, agentInfoHits, groupInfoHits };
+    expect(firstCounts.agentInfoHits).toBe(1);
+    expect(firstCounts.groupInfoHits).toBe(5);
+    expect(h.imageLoads.length).toBeGreaterThan(0);
+
+    h.engine.idlePrefetch.resetCooldown(sid);
+    await h.engine.idlePrefetch.runNow(sid, 1);
+    expect({ agentListHits, agentInfoHits, groupInfoHits }).toEqual(firstCounts);
+
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
+
+  it("does not skip non-message deltas after Stage 2 history prefetch when SSE is disconnected", async () => {
+    const syncCalls: {
+      since: string | null;
+      roomsLimit: string | null;
+      ifNoneMatch: string | null;
+    }[] = [];
+
+    const h = buildHarness((url, init) => {
+      const parsed = new URL(url);
+      if (parsed.pathname !== "/api/sync") return Promise.resolve(jsonRes(404, {}));
+      const since = parsed.searchParams.get("since");
+      const roomsLimit = parsed.searchParams.get("roomsLimit");
+      const ifNoneMatch = new Headers(init.headers).get("If-None-Match");
+      syncCalls.push({ since, roomsLimit, ifNoneMatch });
+
+      if (since === "0" && roomsLimit === "3") {
+        return Promise.resolve(
+          jsonRes(
+            200,
+            {
+              seq: 100,
+              hasMore: false,
+              rooms: [
+                {
+                  id: 1,
+                  name: "Main",
+                  active: true,
+                  busy: false,
+                  needs: 0,
+                  project: null,
+                  unread: 0,
+                  space: 1,
+                  lastId: 100,
+                  lastAt: "2026-12-25T10:00:00Z",
+                },
+                {
+                  id: 2,
+                  name: "Second",
+                  active: true,
+                  busy: false,
+                  needs: 0,
+                  project: null,
+                  unread: 0,
+                  space: 1,
+                  lastId: 200,
+                  lastAt: "2026-12-25T09:50:00Z",
+                },
+              ],
+              messagesByRoom: {
+                "1": [{ id: 100, text: "Stage 1 msg", mine: false, at: "2026-12-25T10:00:00Z", time: "10:00" }],
+              },
+            },
+            { ETag: 'W/"sync-100"' },
+          ),
+        );
+      }
+
+      if (since === "0" && roomsLimit === "1") {
+        return Promise.resolve(
+          jsonRes(
+            200,
+            {
+              seq: 103,
+              hasMore: false,
+              messagesByRoom: {
+                "2": [{ id: 200, text: "Stage 2 msg", mine: false, at: "2026-12-25T09:50:00Z", time: "9:50" }],
+              },
+            },
+            { ETag: 'W/"sync-103"' },
+          ),
+        );
+      }
+
+      if (since === "100") {
+        return Promise.resolve(
+          jsonRes(
+            200,
+            {
+              seq: 103,
+              hasMore: false,
+              approvals: [
+                {
+                  id: 501,
+                  agent: "helper",
+                  approver: "owner",
+                  createdAt: "2026-12-25T10:01:00Z",
+                  kind: "action",
+                  state: "pending",
+                  title: "Pending approval",
+                },
+              ],
+              rooms: [
+                {
+                  id: 2,
+                  name: "Second Updated",
+                  active: true,
+                  busy: false,
+                  needs: 0,
+                  project: null,
+                  unread: 1,
+                  space: 1,
+                  lastId: 200,
+                  lastAt: "2026-12-25T10:02:00Z",
+                },
+              ],
+            },
+            { ETag: 'W/"sync-103"' },
+          ),
+        );
+      }
+
+      if (since === "103") {
+        return Promise.resolve(new Response(null, { status: 304, headers: { ETag: 'W/"sync-103"' } }));
+      }
+
+      return Promise.resolve(jsonRes(500, { error: `unexpected call: ${url}` }));
+    });
+
+    const sid = "machine:stage2-cursor";
+    // SSE is intentionally disconnected (startHomeStream not called).
+    await h.engine.syncNow(sid, { activeRoomId: 1, triggerPrefetch: false });
+    const stage1Meta = h.mirror.getSyncMeta(sid);
+    expect(stage1Meta?.lastSeq).toBe(100);
+    expect(stage1Meta?.etag).toBe('W/"sync-100"');
+
+    // Stage 2 returns seq=103 with room 2 messages -> cursor must stay at seq=100 / W/"sync-100".
+    await h.engine.runStage2Bootstrap(sid, 1);
+    expect(h.mirror.listMessages(sid, 2).map((m) => m.id)).toEqual([200]);
+    expect(h.mirror.getSyncMeta(sid)).toEqual(stage1Meta);
+
+    // Resume delta sync -> must ask since=100 with Stage 1 ETag and persist both 101 (approval) and 102 (room update).
+    await h.engine.syncNow(sid, { activeRoomId: 1, triggerPrefetch: false });
+    expect(syncCalls[2]).toEqual({ since: "100", roomsLimit: null, ifNoneMatch: 'W/"sync-100"' });
+    expect(h.mirror.getEntity(sid, "approvals", "501")).not.toBeNull();
+    expect(h.mirror.getRoom(sid, 2)?.name).toBe("Second Updated");
+    expect(h.mirror.getSyncMeta(sid)?.lastSeq).toBe(103);
+    expect(h.mirror.getSyncMeta(sid)?.etag).toBe('W/"sync-103"');
+
+    // Subsequent sync requests since=103 so 101 and 102 are neither skipped nor reapplied.
+    await h.engine.syncNow(sid, { activeRoomId: 1, triggerPrefetch: false });
+    expect(syncCalls[3]).toEqual({ since: "103", roomsLimit: null, ifNoneMatch: 'W/"sync-103"' });
 
     h.engine.dispose();
     h.adapter.closeSync();

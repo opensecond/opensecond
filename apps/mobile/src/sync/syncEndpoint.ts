@@ -8,6 +8,8 @@ export interface SyncFetchOptions {
   since: number;
   rooms?: readonly number[];
   limit?: number;
+  roomsLimit?: number;
+  messagesPerRoom?: number;
   etag?: string | null;
   signal?: AbortSignal;
 }
@@ -50,6 +52,8 @@ export function createSyncClient(http: OpenSecondHttp) {
         since: options.since,
         ...(options.rooms && options.rooms.length > 0 ? { rooms: options.rooms.join(",") } : {}),
         ...(options.limit !== undefined ? { limit: options.limit } : {}),
+        ...(options.roomsLimit !== undefined ? { roomsLimit: options.roomsLimit } : {}),
+        ...(options.messagesPerRoom !== undefined ? { messagesPerRoom: options.messagesPerRoom } : {}),
       };
 
       const response = await http.send("/api/sync", {

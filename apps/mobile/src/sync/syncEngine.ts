@@ -1,7 +1,19 @@
 import type { QueryClient } from "@tanstack/react-query";
+import {
+  planStage2RoomBatches,
+  resolveNetworkPrefetchBudget,
+  STAGE1_MESSAGES_PER_ROOM,
+  STAGE1_ROOMS_LIMIT,
+  STAGE2_BATCH_SIZE,
+  STAGE2_MAX_ROOMS_CELLULAR,
+  STAGE2_MAX_ROOMS_FAST,
+  STAGE2_MAX_ROOMS_SLOW,
+  STAGE2_MESSAGES_PER_ROOM,
+} from "@opensecond/client-sync";
 import { createStore } from "zustand/vanilla";
 import {
   isUnsupportedThreadRoute,
+  setLiveFocus,
   type Agent,
   type AgentInfoResponse,
   type ChatMsg,
@@ -11,6 +23,7 @@ import {
   type OpenSecondState,
   type RoomPatchResponse,
   type RoomRow,
+  type RoomStreamEvent,
   type SpaceView,
   type SpacesPage,
   type ThreadDetail,
@@ -51,7 +64,7 @@ import {
   type SendMessageOutboxPayload,
 } from "./outbox";
 import { createSseGapTracker, DEFAULT_GAP_GRACE_MS } from "./sseGapTracker";
-import { createSyncClient } from "./syncEndpoint";
+import { createSyncClient, type SyncFetchOptions } from "./syncEndpoint";
 import type { GroupBriefConflict, SyncSseEvent } from "./types";
 
 const SPACES_QUERY_KEY = ["spaces"] as const;
@@ -72,6 +85,8 @@ export interface MirrorStoreState {
   syncSupported: boolean;
   homeFollowing: boolean;
   homeSseSupported: boolean;
+  /** `null` while unprobed, `true` after `PUT /api/live/focus` confirms `fullEphemeral: true`, `false` on older servers without full ephemeral forwarding (or 404/405). */
+  homeFocusSupported: boolean | null;
   spaces: MirrorSpaceRecord[];
   rooms: MirrorRoomRecord[];
   agents: MirrorAgentRecord[];
@@ -105,7 +120,10 @@ export interface SyncEngineDeps {
   legacySnapshot?: LegacySnapshotAdapter;
   canNetwork?: () => boolean;
   isDeviceOffline?: () => boolean;
+  isCellular?: () => boolean;
   isSlowConnection?: () => boolean;
+  hasActiveTurn?: () => boolean;
+  hasPendingSend?: () => boolean;
   onNetworkFailure?: (error: unknown) => void;
   isForeground?: () => boolean;
   isRoomLiveFollowing?: (roomId: number) => boolean;
@@ -126,6 +144,38 @@ function stripTransientState(state: OpenSecondState): Partial<OpenSecondState> {
     busy: false,
     agentsNow: [],
     executions: [],
+  };
+}
+
+function mergeMirrorStateWithLive(prev: OpenSecondState | undefined, projected: OpenSecondState): OpenSecondState {
+  if (!prev) return projected;
+  const sameRoom = prev.room === projected.room;
+  const prevRoomsById = new Map((prev.rooms ?? []).map((r) => [r.id, r]));
+  const mergedRooms = (projected.rooms ?? []).map((row) => {
+    const prevRow = prevRoomsById.get(row.id);
+    if (!prevRow) return row;
+    return {
+      ...prevRow,
+      ...row,
+      busy: prevRow.busy,
+      ...(prevRow.doing !== undefined ? { doing: prevRow.doing } : {}),
+      ...(prevRow.working !== undefined ? { working: prevRow.working } : {}),
+    };
+  });
+  const mergedThread =
+    sameRoom && prev.thread && projected.thread && prev.thread.room === projected.thread.room
+      ? { ...projected.thread, running: prev.thread.running }
+      : projected.thread;
+  return {
+    ...prev,
+    ...projected,
+    rooms: mergedRooms,
+    busy: sameRoom ? prev.busy : projected.busy,
+    live: sameRoom ? prev.live : projected.live,
+    queued: sameRoom ? (prev.queued ?? projected.queued) : projected.queued,
+    agentsNow: prev.agentsNow ?? projected.agentsNow,
+    executions: prev.executions ?? projected.executions,
+    thread: mergedThread,
   };
 }
 
@@ -245,7 +295,10 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     legacySnapshot,
     canNetwork = () => true,
     isDeviceOffline = () => false,
+    isCellular = () => false,
     isSlowConnection = () => false,
+    hasActiveTurn = () => false,
+    hasPendingSend = () => false,
     onNetworkFailure,
     isForeground = () => true,
     isRoomLiveFollowing = () => false,
@@ -268,6 +321,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     syncSupported: true,
     homeFollowing: false,
     homeSseSupported: true,
+    homeFocusSupported: null,
     spaces: [],
     rooms: [],
     agents: [],
@@ -282,12 +336,77 @@ export function createSyncEngine(deps: SyncEngineDeps) {
 
   let activeServerId: string | null = null;
   let activeRoomId = 1;
+  let focusedRoomId: number | null = null;
+  let activeHomeStreamId: string | null = null;
+  let focusSyncSeq = 0;
+  let estimatedRttMs: number | null = null;
   let foreground = isForeground();
   let homeController: AbortController | null = null;
+  let stage2Timer: ReturnType<typeof setTimeout> | undefined;
+  let stage2Controller: AbortController | null = null;
+  let stage2InFlight: Promise<void> | null = null;
   let legacyMigrated = false;
   const syncInFlight = new Map<string, Promise<void>>();
   const syncQueued = new Set<string>();
   const pendingAfterByClientId = new Map<string, number>();
+  const focusedLiveListeners = new Set<(roomId: number, event: RoomStreamEvent) => void>();
+  const focusedMessageListeners = new Set<(event: Extract<SyncSseEvent, { kind: "chat_message" }>) => void>();
+
+  function recordRttSample(ms: number): void {
+    if (!Number.isFinite(ms) || ms < 0) return;
+    estimatedRttMs = estimatedRttMs === null ? ms : estimatedRttMs * 0.7 + ms * 0.3;
+  }
+
+  async function fetchDeltaWithRtt(serverId: string, options: SyncFetchOptions) {
+    const startMs = now();
+    const result = await syncClient.fetchDelta(serverId, options);
+    if (result.kind !== "unsupported") {
+      recordRttSample(now() - startMs);
+    }
+    return result;
+  }
+
+  function hasPendingSendMessage(): boolean {
+    if (hasPendingSend()) return true;
+    if (!activeServerId) return false;
+    return mirror.listOutbox(activeServerId, ["pending", "sending"]).some((item) => item.kind === "send_message");
+  }
+
+  function isContending(): boolean {
+    return hasActiveTurn() || hasPendingSendMessage();
+  }
+
+  function cancelStage2Bootstrap(): void {
+    if (stage2Timer !== undefined) {
+      timers.clearTimeout(stage2Timer);
+      stage2Timer = undefined;
+    }
+    if (stage2Controller) {
+      stage2Controller.abort();
+      stage2Controller = null;
+    }
+  }
+
+  async function pushFocusToServer(streamId: string, roomId: number | null): Promise<void> {
+    const seq = ++focusSyncSeq;
+    try {
+      const result = await setLiveFocus(api.http, { streamId, room: roomId });
+      if (seq !== focusSyncSeq || activeHomeStreamId !== streamId) return;
+      if (result.ok) {
+        const supported = result.fullEphemeral === true;
+        if (mirrorStore.getState().homeFocusSupported !== supported) {
+          mirrorStore.setState({ homeFocusSupported: supported });
+        }
+      } else if (result.unsupported) {
+        if (mirrorStore.getState().homeFocusSupported !== false) {
+          mirrorStore.setState({ homeFocusSupported: false });
+        }
+      }
+      // Transient "Active live stream not found." 404 leaves homeFocusSupported intact for the next reconnect.
+    } catch {
+      // Network blip leaves focus capability unchanged until the next stream ready/focus update.
+    }
+  }
 
   function computePendingProjection(
     serverId: string,
@@ -531,7 +650,13 @@ export function createSyncEngine(deps: SyncEngineDeps) {
             updatedRoomId,
           );
           if (updatedState) {
-            queryClient.setQueryData<OpenSecondState>(queryKeys.state(updatedRoomId), updatedState);
+            if (opts?.reset === true) {
+              queryClient.setQueryData<OpenSecondState>(queryKeys.state(updatedRoomId), updatedState);
+            } else {
+              queryClient.setQueryData<OpenSecondState>(queryKeys.state(updatedRoomId), (prev) =>
+                mergeMirrorStateWithLive(prev, updatedState),
+              );
+            }
           }
         }
       }
@@ -540,7 +665,11 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     if (opts?.refreshQueryCache !== false) {
       const projectedState = projectOpenSecondState(hydrated, targetRoom);
       if (projectedState) {
-        queryClient.setQueryData<OpenSecondState>(queryKeys.state(targetRoom), projectedState);
+        if (opts?.reset === true) {
+          queryClient.setQueryData<OpenSecondState>(queryKeys.state(targetRoom), projectedState);
+        } else {
+          queryClient.setQueryData<OpenSecondState>(queryKeys.state(targetRoom), (prev) => mergeMirrorStateWithLive(prev, projectedState));
+        }
       }
       if (hydrated.spaces.length > 0) {
         queryClient.setQueryData<SpacesPage>(SPACES_QUERY_KEY, {
@@ -574,6 +703,9 @@ export function createSyncEngine(deps: SyncEngineDeps) {
         mirror.upsertMessages(serverId, event.roomId, [event.message]);
         if (event.message.id > 0) {
           chatStore.getState().hold(event.roomId, [event.message]);
+        }
+        for (const listener of focusedMessageListeners) {
+          listener(event);
         }
         break;
       }
@@ -730,6 +862,8 @@ export function createSyncEngine(deps: SyncEngineDeps) {
       publishFromMirror(serverId, { targetRoomId: roomId });
     },
     onSendEnqueued: (serverId, roomId) => {
+      idlePrefetch.cancel();
+      cancelStage2Bootstrap();
       draftStore?.clearDraft?.(serverId, roomId);
     },
     onSendSettled: (_serverId, roomId, _clientId, outcome) => {
@@ -912,6 +1046,11 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     api,
     imageLoader,
     isIdle: () => foreground && canNetwork() && !mirrorStore.getState().syncing,
+    isCellular,
+    isSlowConnection,
+    getRttMs: () => estimatedRttMs,
+    hasActiveTurn,
+    hasPendingSend: hasPendingSendMessage,
     idleDelayMs,
     now,
     timers,
@@ -1115,8 +1254,87 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     publishFromMirror(serverId, { targetRoomId: targetRoom });
   }
 
+  async function runStage2Bootstrap(serverId: string, targetRoom: number, excludeRoomIds?: ReadonlySet<number>): Promise<void> {
+    if (stage2InFlight) return stage2InFlight;
+    if (!foreground || !canNetwork() || isContending()) return;
+    if (syncClient.getCapability(serverId) !== "supported") return;
+
+    const controller = new AbortController();
+    stage2Controller = controller;
+    const task = (async () => {
+      const budget = resolveNetworkPrefetchBudget({
+        isCellular: isCellular(),
+        isSlowConnection: isSlowConnection(),
+        rttMs: estimatedRttMs,
+      });
+      const maxRooms =
+        budget.tier === "slow" ? STAGE2_MAX_ROOMS_SLOW : budget.tier === "cellular" ? STAGE2_MAX_ROOMS_CELLULAR : STAGE2_MAX_ROOMS_FAST;
+      const rooms = mirror.listRooms(serverId);
+      const hydratedRoomIds = new Set<number>();
+      for (const room of rooms) {
+        if (mirror.listMessages(serverId, room.id, 1).length > 0) {
+          hydratedRoomIds.add(room.id);
+        }
+      }
+      const batches = planStage2RoomBatches({
+        rooms,
+        threads: mirror.listThreads(serverId),
+        hydratedRoomIds,
+        excludeRoomIds,
+        maxRooms,
+        batchSize: STAGE2_BATCH_SIZE,
+      });
+      for (const batch of batches) {
+        if (controller.signal.aborted || !foreground || !canNetwork() || isContending()) return;
+        try {
+          const result = await fetchDeltaWithRtt(serverId, {
+            since: 0,
+            rooms: batch,
+            roomsLimit: batch.length,
+            messagesPerRoom: STAGE2_MESSAGES_PER_ROOM,
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted || result.kind !== "ok") continue;
+          const messagesByRoom = result.envelope.messagesByRoom;
+          if (!messagesByRoom) continue;
+          const updatedMessageRoomIds = Object.entries(messagesByRoom)
+            .filter(([, msgs]) => msgs.length > 0)
+            .map(([key]) => Number(key))
+            .filter((id) => Number.isFinite(id) && id > 0);
+          if (updatedMessageRoomIds.length === 0) continue;
+          await mirror.applySyncEnvelopeAsync(serverId, { seq: result.envelope.seq, messagesByRoom }, undefined, {
+            isBootstrap: true,
+            messagesPerRoom: STAGE2_MESSAGES_PER_ROOM,
+            preserveCursor: true,
+          });
+          if (!controller.signal.aborted && serverId === activeServerId) {
+            publishFromMirror(serverId, { targetRoomId: targetRoom, updatedMessageRoomIds });
+          }
+        } catch {
+          if (controller.signal.aborted) return;
+        }
+      }
+    })().finally(() => {
+      if (stage2Controller === controller) stage2Controller = null;
+      stage2InFlight = null;
+    });
+    stage2InFlight = task;
+    return task;
+  }
+
+  function scheduleStage2Bootstrap(serverId: string, targetRoom: number, excludeRoomIds: ReadonlySet<number>): void {
+    cancelStage2Bootstrap();
+    stage2Timer = timers.setTimeout(() => {
+      stage2Timer = undefined;
+      if (!foreground || !canNetwork() || isContending() || activeServerId !== serverId) return;
+      runStage2Bootstrap(serverId, targetRoom, excludeRoomIds).catch(() => undefined);
+    }, 0);
+  }
+
   async function runSync(serverId: string, targetRoom: number, triggerPrefetch: boolean): Promise<void> {
     mirrorStore.setState({ syncing: true });
+    let wasBootstrap = false;
+    const stage1HydratedRoomIds = new Set<number>();
     try {
       const meta = mirror.getSyncMeta(serverId);
       let since = meta?.lastSeq ?? 0;
@@ -1126,9 +1344,12 @@ export function createSyncEngine(deps: SyncEngineDeps) {
 
       while (pages < MAX_DELTA_PAGES) {
         pages += 1;
-        const result = await syncClient.fetchDelta(serverId, {
+        const isStage1 = since === 0;
+        const stage1Rooms = isStage1 ? (rooms.length > 0 ? rooms : targetRoom > 0 ? [targetRoom] : []).slice(0, STAGE1_ROOMS_LIMIT) : rooms;
+        const result = await fetchDeltaWithRtt(serverId, {
           since,
-          rooms,
+          rooms: stage1Rooms,
+          ...(isStage1 ? { roomsLimit: STAGE1_ROOMS_LIMIT, messagesPerRoom: STAGE1_MESSAGES_PER_ROOM } : {}),
           etag: pages === 1 ? etag : null,
         });
 
@@ -1144,11 +1365,18 @@ export function createSyncEngine(deps: SyncEngineDeps) {
         }
 
         const isBootstrap = since === 0 || result.envelope.reset === true;
-        const updatedMeta = mirror.applySyncEnvelope(serverId, result.envelope, result.etag, { isBootstrap });
+        if (isBootstrap) wasBootstrap = true;
+        const updatedMeta = await mirror.applySyncEnvelopeAsync(serverId, result.envelope, result.etag, {
+          isBootstrap,
+          ...(isStage1 ? { messagesPerRoom: STAGE1_MESSAGES_PER_ROOM } : {}),
+        });
         const updatedMessageRoomIds = Object.entries(result.envelope.messagesByRoom ?? {})
           .filter(([, msgs]) => msgs.length > 0)
           .map(([key]) => Number(key))
           .filter((id) => Number.isFinite(id) && id > 0);
+        if (isStage1) {
+          for (const rid of updatedMessageRoomIds) stage1HydratedRoomIds.add(rid);
+        }
         gapTracker.setAppliedSeq(updatedMeta.lastSeq);
         since = updatedMeta.lastSeq;
         etag = updatedMeta.etag;
@@ -1169,7 +1397,10 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     if (canNetwork()) {
       outbox.drain(serverId).catch(() => undefined);
     }
-    if (triggerPrefetch && foreground && canNetwork()) {
+    if (wasBootstrap && triggerPrefetch && foreground && canNetwork() && syncClient.getCapability(serverId) === "supported") {
+      scheduleStage2Bootstrap(serverId, targetRoom, stage1HydratedRoomIds);
+    }
+    if (triggerPrefetch && foreground && canNetwork() && !isContending()) {
       idlePrefetch.schedule(serverId, targetRoom);
     }
   }
@@ -1200,6 +1431,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
   }
 
   function stopHomeStream(): void {
+    activeHomeStreamId = null;
     if (homeController) {
       homeController.abort();
       homeController = null;
@@ -1218,19 +1450,131 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     followHomeLive(api.http, {
       signal: controller.signal,
       getSince: () => Math.max(gapTracker.getAppliedSeq(), mirror.getSyncMeta(serverId)?.lastSeq ?? 0),
+      getFocusRoom: () => focusedRoomId,
+      onStreamReady: (streamId) => {
+        if (activeServerId !== serverId || controller.signal.aborted) return;
+        activeHomeStreamId = streamId;
+        pushFocusToServer(streamId, focusedRoomId).catch(() => undefined);
+      },
       onEvent: (event) => {
         if (activeServerId !== serverId || controller.signal.aborted) return;
         gapTracker.receive(event.seq, event);
       },
+      onStreamEvent: (event, streamFocusRoom) => {
+        if (activeServerId !== serverId || controller.signal.aborted) return;
+        const roomId = focusedRoomId ?? streamFocusRoom;
+        if (roomId === null || roomId <= 0) return;
+        if (
+          (event.kind === "snapshot" && event.payload.live !== null) ||
+          (event.kind === "typing" && event.payload.state !== "idle") ||
+          event.kind === "step"
+        ) {
+          idlePrefetch.cancel();
+          cancelStage2Bootstrap();
+        }
+        for (const listener of focusedLiveListeners) {
+          listener(roomId, event);
+        }
+      },
       onConnection: (connected) => {
         if (controller.signal.aborted) return;
+        if (!connected) activeHomeStreamId = null;
         mirrorStore.setState({ homeFollowing: connected, homeSseSupported: true });
       },
       onUnsupported: () => {
         if (controller.signal.aborted) return;
+        activeHomeStreamId = null;
         mirrorStore.setState({ homeFollowing: false, homeSseSupported: false });
       },
     }).catch(() => undefined);
+  }
+
+  function setFocusedRoom(roomId: number | null): void {
+    focusedRoomId = roomId;
+    if (roomId !== null && roomId > 0) {
+      activeRoomId = roomId;
+    }
+    if (activeHomeStreamId !== null && mirrorStore.getState().homeFollowing && mirrorStore.getState().homeFocusSupported !== false) {
+      pushFocusToServer(activeHomeStreamId, roomId).catch(() => undefined);
+    }
+  }
+
+  function clearFocusedRoom(roomId: number): void {
+    if (focusedRoomId === roomId) {
+      setFocusedRoom(null);
+    }
+  }
+
+  function subscribeFocusedLive(listener: (roomId: number, event: RoomStreamEvent) => void): () => void {
+    focusedLiveListeners.add(listener);
+    return () => {
+      focusedLiveListeners.delete(listener);
+    };
+  }
+
+  function subscribeFocusedMessage(listener: (event: Extract<SyncSseEvent, { kind: "chat_message" }>) => void): () => void {
+    focusedMessageListeners.add(listener);
+    return () => {
+      focusedMessageListeners.delete(listener);
+    };
+  }
+
+  function isDeltaSyncCapable(serverId: string | null = activeServerId): boolean {
+    if (!serverId) return false;
+    return syncClient.getCapability(serverId) !== "unsupported";
+  }
+
+  /**
+   * Explicit delta room-message sync helper: syncs room metadata/messages via `/api/sync` + `/api/history`
+   * and projects from the local SQLite mirror while preserving `baseEnvelope` workspace fields and cached
+   * live fields. Does not replace `/api/state` for live/workspace fields until `/api/sync` carries them.
+   */
+  async function syncRoomState(serverId: string, roomId: number, opts?: { signal?: AbortSignal }): Promise<OpenSecondState | undefined> {
+    await syncNow(serverId, { activeRoomId: roomId, triggerPrefetch: false });
+    const capability = syncClient.getCapability(serverId);
+    if (capability === "unsupported") {
+      return undefined;
+    }
+    if (capability === "supported") {
+      const cached = readCachedRoomChat(roomId, serverId);
+      const roomRec = mirror.getRoom(serverId, roomId);
+      if (!cached || isRoomChatStale(roomRec?.data, cached.messages)) {
+        const after = cached && cached.messages.length > 0 ? (roomRec?.newestLoadedMsgId ?? cached.messages.at(-1)?.id ?? 0) : 0;
+        const page = await api.chat.history(roomId, { after }, opts?.signal);
+        if (page.chat.length > 0) {
+          await mirror.upsertMessagesAsync(serverId, roomId, page.chat, {
+            hasEarlier: after === 0 ? page.chat.length >= 60 : undefined,
+          });
+          chatStore.getState().hold(roomId, page.chat);
+        } else if (after === 0 && roomRec !== null) {
+          mirror.updateRoomPagination(serverId, roomId, { hasEarlier: false });
+        }
+        publishFromMirror(serverId, { targetRoomId: roomId, refreshQueryCache: false });
+      }
+      const projected = projectOpenSecondState(mirror.hydrateColdState(serverId, roomId, ACTIVE_ROOM_MESSAGE_LIMIT), roomId);
+      const prev = queryClient.getQueryData<OpenSecondState>(queryKeys.state(roomId));
+      if (projected) return mergeMirrorStateWithLive(prev, projected);
+      return mergeMirrorStateWithLive(prev, {
+        on: true,
+        room: roomId,
+        busy: false,
+        live: null,
+        unread: false,
+        earlier: false,
+        chat: [],
+        rooms: [],
+        agents: [],
+        agentsNow: [],
+        executions: [],
+        queued: [],
+        starred: [],
+        thread: null,
+        roomContext: null,
+        pinned: [],
+        pending: 0,
+      } as OpenSecondState);
+    }
+    return undefined;
   }
 
   async function migrateLegacySnapshotIfPresent(serverId: string, targetRoom: number): Promise<boolean> {
@@ -1286,6 +1630,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     foreground = isNowForeground;
     if (!isNowForeground) {
       idlePrefetch.cancel();
+      cancelStage2Bootstrap();
       stopHomeStream();
       return;
     }
@@ -1326,15 +1671,20 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     if (activeServerId === serverId) {
       stopHomeStream();
       idlePrefetch.cancel();
+      cancelStage2Bootstrap();
       gapTracker.reset(0);
       pendingAfterByClientId.clear();
       activeServerId = null;
+      focusedRoomId = null;
+      estimatedRttMs = null;
       mirrorStore.setState({
         serverId: null,
         hydrated: false,
         lastSeq: 0,
         syncing: false,
         homeFollowing: false,
+        homeSseSupported: true,
+        homeFocusSupported: null,
         spaces: [],
         rooms: [],
         agents: [],
@@ -1485,6 +1835,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     unsubscribeMessages();
     stopHomeStream();
     idlePrefetch.cancel();
+    cancelStage2Bootstrap();
     gapTracker.dispose();
     outbox.stop();
   }
@@ -1498,8 +1849,14 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     hydrateSync,
     start,
     syncNow,
+    syncRoomState,
+    runStage2Bootstrap,
     startHomeStream,
     stopHomeStream,
+    setFocusedRoom,
+    clearFocusedRoom,
+    subscribeFocusedLive,
+    subscribeFocusedMessage,
     setForeground,
     onNetworkChanged,
     onConnectivityChanged,
@@ -1508,6 +1865,9 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     wipeServer,
     isHomeFollowing: () => mirrorStore.getState().homeFollowing,
     isHomeSseSupported: () => mirrorStore.getState().homeSseSupported,
+    isHomeFocusSupported: () => mirrorStore.getState().homeFocusSupported,
+    isDeltaSyncCapable,
+    getEstimatedRttMs: () => estimatedRttMs,
     getActiveServerId: () => activeServerId,
     setActiveRoomId: (roomId: number) => {
       activeRoomId = roomId;
