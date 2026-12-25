@@ -814,21 +814,69 @@
 }
 
 /* The composer's text zone: roomy padding, the 14/22 chat voice, up to 40% of the window before it scrolls. */
+.eh-composer-editor {
+  position: relative;
+}
+
+.eh-composer-mirror {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  pointer-events: none;
+  overflow: hidden;
+  padding: 14px 16px 6px;
+  font-family: inherit;
+  font-weight: 400;
+  letter-spacing: normal;
+  font-size: var(--text-chat);
+  line-height: 22px;
+  color: var(--eh-text);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  tab-size: 4;
+  text-align: start;
+}
+
+.eh-composer-mirror-tall {
+  min-height: 64px;
+}
+
 .eh-composer-input textarea {
-  min-height: 46px;
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  min-height: 42px;
   max-height: 40vh;
   overflow-y: auto;
   padding: 14px 16px 6px;
   border-radius: 0;
   box-shadow: none;
   outline: none;
+  font-family: inherit;
+  font-weight: 400;
+  letter-spacing: normal;
   font-size: var(--text-chat);
   line-height: 22px;
-  color: var(--eh-text);
+  background: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--eh-text);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  tab-size: 4;
+  text-align: start;
 }
 
 .eh-composer-input textarea::placeholder {
   color: var(--eh-text-faint);
+  -webkit-text-fill-color: var(--eh-text-faint);
+  opacity: 1;
+}
+
+.eh-composer-input textarea::selection {
+  background: color-mix(in srgb, var(--eh-text) 24%, transparent);
 }
 
 .eh-composer-tall textarea {

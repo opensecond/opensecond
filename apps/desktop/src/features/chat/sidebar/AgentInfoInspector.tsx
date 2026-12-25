@@ -84,6 +84,18 @@ export function AgentInfoInspector({ roomId, agentId, canReturnToGroup = false, 
     return () => ctrl.abort();
   }, [isLive, loadInfo]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      setRoomSidebarOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const data = info ?? previewInfo;
   const isMain = data.id === "main";
   const groups = data.groupsInCommon ?? [];

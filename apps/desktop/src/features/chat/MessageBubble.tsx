@@ -2,21 +2,21 @@ import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import type { AnchorThread, ChatFile, ChatMsg, IncidentReportBlock, MessageRef } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
 import {
-  AgentMentionChip,
   Badge,
   CastTile,
   ContextMenu,
   DropdownMenu,
   IconButton,
   Markdown,
-  MentionAvatar,
-  Popover,
   cn,
+  mentionTagColor,
+  useTheme,
   useToast,
   type MenuEntry,
   type TeammateRole,
   Icon,
 } from "@/design-system/index.ts";
+import { normalizeMentionKey } from "./mentionTags.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import { roomAgent } from "@/features/shell/sidebarRooms.ts";
 import { resolveMessageAuthor } from "./messageAuthor.ts";
@@ -149,86 +149,61 @@ export function MessageBubble({
     return () => clearTimeout(timer);
   }, [justArrived]);
   const resolveTaskTitle = useCallback((taskId: number) => issues?.find((issue) => issue.id === taskId)?.title, [issues]);
+  const { scheme } = useTheme();
   const rooms = useWorkspace((s) => s.state?.rooms);
   const agents = useWorkspace((s) => s.state?.agents);
   const mentionProfiles = useMentionProfiles(roomId);
   const renderMention = useCallback(
     (name: string, _raw: string, key: string) => {
-      const profile = mentionProfiles.get(name.toLowerCase());
-      const role = profile?.role ?? castRoleFor({ id: name, name });
-      const presence = profile?.presence;
-      const presenceText = presence === "waiting" ? "Waiting for you" : presence === "busy" ? "Busy" : "Online";
-      const detail = profile?.detail ?? (role === "human" ? "Member" : "Teammate");
-      const tooltipText = `${name} · ${detail}`;
+      const normalized = normalizeMentionKey(name);
+      const profile = mentionProfiles.get(normalized);
+      const displayName = profile?.name ?? name.replace(/[ \u00A0-]+/g, " ");
+      const role = profile?.role ?? castRoleFor({ id: displayName, name: displayName });
+      const canOpenInfo = profile?.kind === "agent" && roomId != null;
+      const focusKey = roomId != null ? `${roomId}:${message.id}:${key}` : undefined;
+      const openInfo = (el: HTMLElement | null) => {
+        if (canOpenInfo) openRoomSidebarAgentInfo(roomId, profile.id, el, focusKey);
+      };
       return (
-        <Popover
+        <bdi
           key={key}
-          align="start"
-          side="top"
-          className="w-[240px] p-3"
-          trigger={({ toggle, open, "aria-controls": controls }) => (
-            <AgentMentionChip
-              name={name}
-              role={role}
-              size="inline"
-              presence={presence}
-              onUserBubble={message.mine}
-              tooltip={tooltipText}
-              aria-expanded={open}
-              aria-controls={controls}
-              data-testid="mention-chip"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggle();
-              }}
-            />
+          data-testid="mention-tag"
+          data-mention-focus-key={focusKey}
+          data-role={role}
+          role={canOpenInfo ? "button" : undefined}
+          tabIndex={canOpenInfo ? 0 : undefined}
+          aria-label={canOpenInfo ? `${displayName}. Opens agent info` : `@${displayName}`}
+          style={{ color: mentionTagColor(role, scheme) }}
+          onClick={
+            canOpenInfo
+              ? (e) => {
+                  e.stopPropagation();
+                  openInfo(e.currentTarget);
+                }
+              : undefined
+          }
+          onKeyDown={
+            canOpenInfo
+              ? (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openInfo(e.currentTarget);
+                  }
+                }
+              : undefined
+          }
+          className={cn(
+            "rounded-[4px] transition-opacity duration-[90ms] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-text)]",
+            canOpenInfo && "cursor-pointer hover:underline hover:underline-offset-[3px] hover:decoration-1 active:opacity-60",
+            displayName.length < 25 && "whitespace-nowrap",
           )}
         >
-          {(close) => (
-            <div data-testid="mention-profile-popover" className="flex flex-col gap-2.5">
-              <div className="flex items-center gap-2.5">
-                <MentionAvatar role={role} name={name} size={28} presence={presence} />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-list font-semibold text-[var(--eh-text)]">@{name}</div>
-                  <div className="truncate text-caption text-[var(--eh-text-muted)]">
-                    {detail} · {presenceText}
-                  </div>
-                </div>
-              </div>
-              {profile?.kind === "agent" && roomId != null && (
-                <button
-                  type="button"
-                  data-testid="mention-popover-info"
-                  onClick={() => {
-                    close();
-                    openRoomSidebarAgentInfo(roomId, profile.id);
-                  }}
-                  className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-3 text-caption font-medium text-[var(--eh-text)] transition-colors hover:bg-[var(--eh-hover)]"
-                >
-                  <Icon name="user" className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Agent info</span>
-                </button>
-              )}
-              {profile?.dmRoomId != null && (
-                <button
-                  type="button"
-                  data-testid="mention-popover-dm"
-                  onClick={() => {
-                    close();
-                    store.getState().selectRoom(profile.dmRoomId!);
-                  }}
-                  className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-full bg-[var(--eh-cta)] px-3 text-caption font-semibold text-[var(--eh-cta-fg)] transition-opacity hover:opacity-90"
-                >
-                  <Icon name="message" className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Send DM</span>
-                </button>
-              )}
-            </div>
-          )}
-        </Popover>
+          @{displayName}
+        </bdi>
       );
     },
-    [mentionProfiles, message.mine, roomId, store],
+    [mentionProfiles, message.id, roomId, scheme],
   );
   // A thread is drawn as whoever works it: the teammate whose room it runs in, else the one writing.
   const threadRole = (t: AnchorThread): TeammateRole => {

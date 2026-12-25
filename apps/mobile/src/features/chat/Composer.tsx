@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -10,13 +11,37 @@ import {
   type SetStateAction,
 } from "react";
 import * as Haptics from "expo-haptics";
-import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import {
+  ActivityIndicator,
+  Image,
+  Linking,
+  Text as NativeText,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+  type TextInputSelectionChangeEvent,
+} from "react-native";
+import * as RN from "react-native";
 import type { BusySendMode, ChatFile, ChatQuote } from "@/api";
 import { inBackground } from "@/log";
 import { monoFont, useTheme } from "@/theme";
-import { ActionSheet, AgentMentionChip, GlassPill, Icon, Text, castRoleFor, type IconName } from "@/ui";
+import { ActionSheet, GlassPill, Icon, Text, castRoleFor, mentionTagColor, type IconName, type MentionChipRole } from "@/ui";
 import { appendSaid, busySendHint, sendAction, slashMatches, slopFor, type SlashShortcut } from "./composerText";
-import { extractMentions, insertMention, mentionAt, removeMentionHandle, trailingMentionToken, type MentionCandidate } from "./mentions";
+import {
+  RTL_RE,
+  applyMentionTextChange,
+  findMentionSpans,
+  formatMentionToken,
+  insertMention,
+  mentionAt,
+  mentionDirection,
+  prepareMentionTextForSend,
+  snapSelectionOutsideMentions,
+  tidyMentionText,
+  type MentionCandidate,
+} from "./mentions";
 import { MentionList } from "./MentionList";
 import { errorBannerSurfaceStyle, sendButtonTone, uploadStripSurfaceStyle } from "./composerSurface";
 import { ComposerImageLightbox } from "./ComposerImageLightbox";
@@ -27,6 +52,8 @@ import { useUploads, type UploadError } from "./useUploads";
 import { ListeningPill, VoiceBar } from "./VoiceBar";
 
 export type { SlashShortcut } from "./composerText";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface ComposerProps {
   /** What's typed, held by the screen: a starter or a "talk about this" can write into it. */
@@ -120,10 +147,49 @@ export function Composer({
   onMentionOutside,
   onInviteOutside,
 }: ComposerProps) {
-  const { colors, spacing } = useTheme();
+  const { colors, scheme, spacing } = useTheme();
+  const resolvedScheme: "light" | "dark" = scheme === "dark" ? "dark" : "light";
   const [attaching, setAttaching] = useState(false);
-  const [armedHandle, setArmedHandle] = useState<string | null>(null);
   const [previewUploadId, setPreviewUploadId] = useState<string | null>(null);
+  const localInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const assignInputRef = useCallback(
+    (node: ComponentRef<typeof TextInput> | null) => {
+      localInputRef.current = node;
+      if (inputRef) inputRef.current = node;
+    },
+    [inputRef],
+  );
+  const caretRef = useRef(text.length);
+  const [caret, setCaret] = useState(text.length);
+  const [syncedInput, setSyncedInput] = useState<{ text: string; rev: number; tick: number }>({
+    text,
+    rev: 0,
+    tick: 0,
+  });
+  const targetSyncTickRef = useRef(0);
+  const committedSyncTickRef = useRef(0);
+  const pendingOutOfBandEchoRef = useRef<{ rawNext: string; tick: number } | null>(null);
+  const pendingNativeSelectionRef = useRef<[number, number] | null>(null);
+  const prevSelRef = useRef<[number, number] | null>(null);
+  const autoSpacePosRef = useRef<number | null>(null);
+  const lastActionRef = useRef<"init" | "type" | "pick" | "del" | "move">("init");
+  const pendingSelectionRef = useRef<number | null>(null);
+  const [canShowMentions, setCanShowMentions] = useState(false);
+  const [inputWidth, setInputWidth] = useState(0);
+  const pixelRatio = "PixelRatio" in RN ? (RN.PixelRatio as { getFontScale?: () => number } | undefined) : undefined;
+  const fontScale = typeof pixelRatio?.getFontScale === "function" ? pixelRatio.getFontScale() : 1;
+  const keepTogether = useCallback(
+    (name: string) => {
+      if (inputWidth <= 0) return name.length < 25;
+      return `@${name}`.length * 16.5 * fontScale * 0.56 <= inputWidth - 10;
+    },
+    [inputWidth, fontScale],
+  );
+  const announce = useCallback((message: string) => {
+    const a11y =
+      "AccessibilityInfo" in RN ? (RN.AccessibilityInfo as { announceForAccessibility?: (msg: string) => void } | undefined) : undefined;
+    a11y?.announceForAccessibility?.(message);
+  }, []);
   const uploads = useUploads();
   const seenUploadUrls = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -166,33 +232,231 @@ export function Composer({
   });
   // A turn runs and something is typed: the round button gives way to Stop, Queue and Send now under the box.
   const shortcuts = slashMatches(text, slash);
-  const typing = mentionables ? mentionAt(text) : null;
+  const allCandidates = useMemo(() => (mentionables ? mentionables("") : []), [mentionables]);
+  const mentionSpans = useMemo(() => (mentionables ? findMentionSpans(text, allCandidates) : []), [mentionables, text, allCandidates]);
+  const inputText = mentionables ? syncedInput.text : text;
+  const inputSpans = useMemo(
+    () => (mentionables ? findMentionSpans(inputText, allCandidates) : []),
+    [mentionables, inputText, allCandidates],
+  );
+  const inputDir = useMemo(() => mentionDirection(inputText, inputSpans), [inputText, inputSpans]);
+  const typing = mentionables && canShowMentions ? mentionAt(text, Math.min(caret, text.length), allCandidates) : null;
   const typingQuery = typing?.query ?? null;
   useEffect(() => {
     onMentionQueryChange?.(typingQuery);
   }, [onMentionQueryChange, typingQuery]);
   const mentions = typing && mentionables ? mentionables(typing.query) : [];
-  const allCandidates = useMemo(() => (mentionables ? mentionables("") : []), [mentionables]);
-  const mentionedCandidates = useMemo(() => extractMentions(text, allCandidates), [text, allCandidates]);
-  const mentionedHandles = useMemo(() => mentionedCandidates.map((c) => c.handle), [mentionedCandidates]);
 
-  const handleChangeText = (next: string) => {
-    // Atomic Backspace for trailing `@handle`: first press arms/selects the chip, second deletes the whole token.
-    if (next.length === text.length - 1 && text.startsWith(next) && mentionedHandles.length > 0) {
-      const hit = trailingMentionToken(text, mentionedHandles);
-      if (hit) {
-        if (armedHandle && armedHandle.toLowerCase() === hit.handle.toLowerCase()) {
-          setText(text.slice(0, hit.start));
-          setArmedHandle(null);
-          return;
-        }
-        setArmedHandle(hit.handle);
+  // Keep external text changes (room switch, starter tap, route draft, dictation) mirrored into `syncedInput`
+  // only when no `onChange` DefaultLane commit is in flight so children and `mostRecentEventCount` stay batched.
+  useEffect(() => {
+    if (!mentionables) return;
+    if (syncedInput.tick < targetSyncTickRef.current) return;
+    setSyncedInput((prev) => (prev.text === text ? prev : { text, rev: prev.rev, tick: prev.tick }));
+  }, [mentionables, text, syncedInput.tick]);
+
+  useEffect(() => {
+    if (!mentionables || !text || allCandidates.length === 0) return;
+    if (syncedInput.tick < targetSyncTickRef.current) return;
+    const curCaret = Math.min(caretRef.current, text.length);
+    const tidied = tidyMentionText(text, allCandidates, curCaret, keepTogether);
+    if (tidied.text !== text) {
+      caretRef.current = tidied.caret;
+      setCaret(tidied.caret);
+      prevSelRef.current = [tidied.caret, tidied.caret];
+      setSyncedInput((prev) => ({ text: tidied.text, rev: prev.rev, tick: prev.tick }));
+      setText(tidied.text);
+    }
+  }, [mentionables, text, allCandidates, keepTogether, setText, syncedInput.tick]);
+
+  const setNativeSelection = useCallback((start: number, end = start) => {
+    const apply = () => {
+      localInputRef.current?.setSelection?.(start, end);
+      if (start === end && pendingSelectionRef.current === end) {
+        pendingSelectionRef.current = null;
+      }
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(apply);
+    else setTimeout(apply, 0);
+  }, []);
+
+  useIsomorphicLayoutEffect(() => {
+    committedSyncTickRef.current = syncedInput.tick;
+    if (pendingOutOfBandEchoRef.current && syncedInput.tick >= pendingOutOfBandEchoRef.current.tick) {
+      pendingOutOfBandEchoRef.current = null;
+    }
+    if (syncedInput.tick < targetSyncTickRef.current) return;
+    const pendingSel = pendingNativeSelectionRef.current;
+    if (pendingSel) {
+      pendingNativeSelectionRef.current = null;
+      setNativeSelection(pendingSel[0], pendingSel[1]);
+    }
+  }, [syncedInput.tick, syncedInput.text, syncedInput.rev, setNativeSelection]);
+
+  const handleSelectionChange = (e: TextInputSelectionChangeEvent) => {
+    if (!mentionables) return;
+    const { start, end } = e.nativeEvent.selection;
+    if (pendingSelectionRef.current !== null) {
+      if (start === end && end === pendingSelectionRef.current) {
+        pendingSelectionRef.current = null;
+      } else if (start === end) {
+        // Ignore stale pre-update selection events emitted right after picking a mention or out-of-band edit.
         return;
+      } else {
+        pendingSelectionRef.current = null;
       }
     }
-    setArmedHandle(null);
-    setText(next);
+    const snapped = snapSelectionOutsideMentions(start, end, prevSelRef.current, mentionSpans);
+    if (snapped.snapped) {
+      caretRef.current = snapped.end;
+      setCaret(snapped.end);
+      prevSelRef.current = [snapped.start, snapped.end];
+      setNativeSelection(snapped.start, snapped.end);
+      return;
+    }
+    const prev = prevSelRef.current;
+    const moved = !prev || prev[0] !== snapped.start || prev[1] !== snapped.end;
+    if (moved) {
+      if (autoSpacePosRef.current !== null && autoSpacePosRef.current !== snapped.end) {
+        autoSpacePosRef.current = null;
+      }
+      if (lastActionRef.current !== "type" && lastActionRef.current !== "pick") {
+        lastActionRef.current = "move";
+        setCanShowMentions(false);
+      } else if (lastActionRef.current === "type" && snapped.end !== caretRef.current) {
+        lastActionRef.current = "move";
+        setCanShowMentions(false);
+      }
+    }
+    caretRef.current = snapped.end;
+    setCaret(snapped.end);
+    prevSelRef.current = [snapped.start, snapped.end];
   };
+
+  const handleChangeText = (next: string) => {
+    const isGrowingOrEditing = next.length >= text.length;
+    if (!mentionables) {
+      pendingSelectionRef.current = null;
+      lastActionRef.current = isGrowingOrEditing ? "type" : "del";
+      setCanShowMentions(isGrowingOrEditing);
+      caretRef.current = next.length;
+      setCaret(next.length);
+      autoSpacePosRef.current = null;
+      setText(next);
+      return;
+    }
+    // iOS multiline Fabric emits a second `onChange` from `textViewDidChangeSelection` with the exact same
+    // pre-rewrite text before React commits an out-of-band edit; ignore that echo so it can't overwrite `syncedInput`,
+    // clear `pendingSelectionRef`, or advance `targetSyncTickRef`.
+    const pendingEcho = pendingOutOfBandEchoRef.current;
+    if (pendingEcho && committedSyncTickRef.current < pendingEcho.tick && next === pendingEcho.rawNext) {
+      return;
+    }
+    pendingSelectionRef.current = null;
+    // Defer the `<TextInput>` children update onto React's DefaultLane (`setSyncedInput`) so Fabric commits it
+    // together with `InternalTextInput`'s `setMostRecentEventCount` rather than on Zustand's SyncLane.
+    const nextTick = targetSyncTickRef.current + 1;
+    targetSyncTickRef.current = nextTick;
+    if (allCandidates.length === 0) {
+      pendingOutOfBandEchoRef.current = null;
+      lastActionRef.current = isGrowingOrEditing ? "type" : "del";
+      setCanShowMentions(isGrowingOrEditing);
+      caretRef.current = next.length;
+      setCaret(next.length);
+      autoSpacePosRef.current = null;
+      setSyncedInput((prev) => ({ text: next, rev: prev.rev, tick: nextTick }));
+      setText(next);
+      return;
+    }
+    const result = applyMentionTextChange(text, next, allCandidates, autoSpacePosRef.current, keepTogether);
+    pendingOutOfBandEchoRef.current = result.changedOutOfBand ? { rawNext: next, tick: nextTick } : null;
+    if (result.removedNames.length > 0) {
+      announce(`${result.removedNames.join(", ")} removed`);
+    }
+    const shouldShow = result.removedNames.length === 0 && next.length >= text.length;
+    lastActionRef.current = shouldShow ? "type" : "del";
+    setCanShowMentions(shouldShow);
+    caretRef.current = result.selection;
+    setCaret(result.selection);
+    prevSelRef.current = [result.selection, result.selection];
+    autoSpacePosRef.current = result.autoSpacePos;
+    if (result.changedOutOfBand) {
+      pendingSelectionRef.current = result.selection;
+      pendingNativeSelectionRef.current = [result.selection, result.selection];
+    }
+    setSyncedInput((prev) => ({
+      text: result.text,
+      rev: result.changedOutOfBand && result.text === prev.text && result.text.length > 0 ? prev.rev + 1 : prev.rev,
+      tick: nextTick,
+    }));
+    setText(result.text);
+  };
+
+  const inlineMentionNodes = useMemo(() => {
+    if (!mentionables || inputText.length === 0) return undefined;
+    // Flip fragment count on odd `rev` so Fabric's `isContentEqual` still re-applies `_setAttributedString:`
+    // when an out-of-band normalization resolves back to the same string as the previous commit.
+    const splitFirst = syncedInput.rev % 2 === 1;
+    let didSplit = false;
+    const renderRun = (slice: string, keyPrefix: string, color: string, split: boolean) => {
+      if (!split) return slice;
+      return (
+        <>
+          <NativeText key={`${keyPrefix}-a`} style={{ color }}>
+            {slice.slice(0, 1)}
+          </NativeText>
+          <NativeText key={`${keyPrefix}-b`} style={{ color }}>
+            {slice.slice(1)}
+          </NativeText>
+        </>
+      );
+    };
+    if (inputSpans.length === 0) {
+      return (
+        <NativeText style={{ color: colors.text }}>
+          {renderRun(inputText, "p-0", colors.text, splitFirst && inputText.length >= 2)}
+        </NativeText>
+      );
+    }
+    const nodes: React.ReactNode[] = [];
+    let cursor = 0;
+    for (let i = 0; i < inputSpans.length; i += 1) {
+      const span = inputSpans[i]!;
+      if (span.start > cursor) {
+        const plain = inputText.slice(cursor, span.start);
+        const shouldSplit = splitFirst && !didSplit && plain.length >= 2;
+        if (shouldSplit) didSplit = true;
+        nodes.push(
+          <NativeText key={`p-${cursor}`} style={{ color: colors.text }}>
+            {renderRun(plain, `p-${cursor}`, colors.text, shouldSplit)}
+          </NativeText>,
+        );
+      }
+      const role: MentionChipRole =
+        span.candidate.kind === "person" ? "human" : castRoleFor({ id: span.candidate.id, name: span.candidate.name });
+      const tagColor = mentionTagColor(role, resolvedScheme);
+      const tokenText = inputText.slice(span.start, span.end);
+      const shouldSplitTag = splitFirst && !didSplit && tokenText.length >= 2;
+      if (shouldSplitTag) didSplit = true;
+      nodes.push(
+        <NativeText key={`m-${span.start}`} testID="composer-inline-mention" style={{ color: tagColor }}>
+          {renderRun(tokenText, `m-${span.start}`, tagColor, shouldSplitTag)}
+        </NativeText>,
+      );
+      cursor = span.end;
+    }
+    if (cursor < inputText.length) {
+      const tail = inputText.slice(cursor);
+      const shouldSplitTail = splitFirst && !didSplit && tail.length >= 2;
+      if (shouldSplitTail) didSplit = true;
+      nodes.push(
+        <NativeText key={`p-${cursor}`} style={{ color: colors.text }}>
+          {renderRun(tail, `p-${cursor}`, colors.text, shouldSplitTail)}
+        </NativeText>,
+      );
+    }
+    return <NativeText style={{ color: colors.text }}>{nodes}</NativeText>;
+  }, [mentionables, inputText, inputSpans, syncedInput.rev, colors.text, resolvedScheme]);
   // A shortcut being picked isn't a message yet: Queue and Send now wait for it, and Stop stays.
   const choosing = turn !== null && action === "send" && shortcuts.length === 0;
   const stopOnly = turn !== null && (action === "stop" || (action === "send" && shortcuts.length > 0));
@@ -205,11 +469,26 @@ export function Composer({
       return;
     }
     if (action !== "send") return;
-    const words = text.trim();
+    const words = mentionables ? prepareMentionTextForSend(text, allCandidates) : text.trim();
     const sentIds = uploads.uploads.filter((u) => u.status === "sent").map((u) => u.id);
     // Only what went: words typed and files picked while a slow send was on its way stay in the box.
     const clear = () => {
-      setText((now) => (now.trim() === words ? "" : now));
+      setText((now) => {
+        const next = (mentionables ? prepareMentionTextForSend(now, allCandidates) : now.trim()) === words ? "" : now;
+        if (mentionables && next === "") {
+          setSyncedInput((prev) => ({ text: "", rev: prev.rev, tick: prev.tick }));
+        }
+        return next;
+      });
+      lastActionRef.current = "init";
+      setCanShowMentions(false);
+      pendingSelectionRef.current = null;
+      pendingOutOfBandEchoRef.current = null;
+      caretRef.current = 0;
+      setCaret(0);
+      prevSelRef.current = [0, 0];
+      autoSpacePosRef.current = null;
+      localInputRef.current?.clear?.();
       sentIds.forEach(uploads.remove);
       onDraftAttachmentsChange?.([]);
       voice.discard();
@@ -231,15 +510,45 @@ export function Composer({
 
   return (
     <View style={[styles.dock, { gap: spacing.xs + 2 }]}>
-      {shortcuts.length > 0 && <Shortcuts items={shortcuts} onPick={(s) => setText(s.text)} />}
+      {shortcuts.length > 0 && (
+        <Shortcuts
+          items={shortcuts}
+          onPick={(s) => {
+            if (mentionables) {
+              setSyncedInput((prev) => ({ text: s.text, rev: prev.rev, tick: prev.tick }));
+            }
+            setText(s.text);
+          }}
+        />
+      )}
       {typing && (mentions.length > 0 || onInviteOutside) && (
         <MentionList
           items={mentions}
           onPick={(c) => {
+            lastActionRef.current = "pick";
+            setCanShowMentions(false);
             setText((now) => {
-              const at = mentionAt(now);
-              return at ? insertMention(now, at.start, c.handle) : now;
+              const curCaret = Math.min(caretRef.current, now.length);
+              const at = mentionAt(now, curCaret, allCandidates);
+              if (!at) return now;
+              const token = formatMentionToken(c.name, {
+                keepTogether: keepTogether(c.name),
+                rtl: RTL_RE.test(now),
+              });
+              const updated = insertMention(now, at.start, token, curCaret);
+              const rawNextCaret = at.start + token.length + 1;
+              const tidied = tidyMentionText(updated, allCandidates, rawNextCaret, keepTogether);
+              caretRef.current = tidied.caret;
+              setCaret(tidied.caret);
+              prevSelRef.current = [tidied.caret, tidied.caret];
+              autoSpacePosRef.current = tidied.caret;
+              pendingSelectionRef.current = tidied.caret;
+              pendingOutOfBandEchoRef.current = null;
+              setSyncedInput((prev) => ({ text: tidied.text, rev: prev.rev, tick: prev.tick }));
+              setNativeSelection(tidied.caret, tidied.caret);
+              return tidied.text;
             });
+            announce(`${c.name} tagged`);
             if (!c.here) onMentionOutside?.(c);
           }}
           onInviteOutside={onInviteOutside}
@@ -265,31 +574,6 @@ export function Composer({
           messages and pictures under it and can't be read. So the glass (and the field in it, whose text is the screen's)
           is made afresh once the box is shown, at full opacity. */}
       <GlassPill key={hidden ? "hidden" : "shown"} style={styles.composerBox}>
-        {mentionedCandidates.length > 0 && (
-          <View testID="composer-mention-chips" style={styles.mentionChipStrip}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.mentionChipScroll}
-            >
-              {mentionedCandidates.map((c) => (
-                <AgentMentionChip
-                  key={`${c.kind}:${c.id}`}
-                  testID="composer-mention-chip"
-                  name={c.name}
-                  role={c.kind === "person" ? "human" : castRoleFor({ id: c.id, name: c.name })}
-                  size="composer"
-                  selected={armedHandle?.toLowerCase() === c.handle.toLowerCase()}
-                  onRemove={() => {
-                    setText((now) => removeMentionHandle(now, c.handle));
-                    setArmedHandle(null);
-                  }}
-                />
-              ))}
-            </ScrollView>
-          </View>
-        )}
         {activeQuotes.length > 0 && (
           <View testID="composer-reply-bar" style={styles.quoteTray}>
             <ScrollView
@@ -340,14 +624,23 @@ export function Composer({
               disabled={disabled}
             />
             <TextInput
-              ref={inputRef}
-              value={text}
+              ref={assignInputRef}
+              {...(mentionables && inputText.length > 0 ? { children: inlineMentionNodes } : { value: inputText })}
               onChangeText={handleChangeText}
+              onSelectionChange={mentionables ? handleSelectionChange : undefined}
+              onLayout={(e) => {
+                const w = Math.floor(e.nativeEvent.layout.width);
+                setInputWidth((prev) => (prev === w ? prev : w));
+              }}
               placeholder={placeholder}
               placeholderTextColor={colors.textTertiary}
               multiline
               editable={!disabled}
-              style={[styles.input, { color: colors.text }]}
+              style={[
+                styles.input,
+                { color: colors.text },
+                mentionables ? (inputDir === "rtl" ? styles.inputRtl : styles.inputLtr) : undefined,
+              ]}
               accessibilityLabel={placeholder}
             />
             {dictation && (
@@ -709,8 +1002,6 @@ const styles = StyleSheet.create({
   dock: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 6 },
   // A capsule while it holds one line; its corners stay round (27) as it grows.
   composerBox: { flexDirection: "column", borderRadius: 27 },
-  mentionChipStrip: { paddingTop: 10, paddingBottom: 2 },
-  mentionChipScroll: { paddingHorizontal: 12, gap: 6, alignItems: "center" },
   quoteTray: { paddingTop: 10, paddingBottom: 2 },
   quoteScroll: { paddingHorizontal: 10, alignItems: "flex-start" },
   clearAllPill: {
@@ -727,6 +1018,8 @@ const styles = StyleSheet.create({
   // 40 + 2×7: the 54pt single-row capsule, 8 before the + and 7 after the round button.
   field: { flexDirection: "row", alignItems: "flex-end", minHeight: 54, paddingLeft: 8, paddingRight: 7, paddingVertical: 7 },
   input: { flex: 1, maxHeight: 140, minHeight: 40, fontSize: 16.5, lineHeight: 21, paddingTop: 9, paddingBottom: 9, paddingHorizontal: 4 },
+  inputLtr: { writingDirection: "ltr", textAlign: "left" },
+  inputRtl: { writingDirection: "rtl", textAlign: "right" },
   inline: { width: inlineSize, height: inlineSize, marginBottom: 1, alignItems: "center", justifyContent: "center" },
   send: {
     width: goSize,

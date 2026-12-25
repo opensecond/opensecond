@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type Ref } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type Ref } from "react";
 import type { BusySendMode } from "@/api/types.ts";
 import {
   BotIconMark,
@@ -259,12 +259,19 @@ export function Composer({
         .catch(() => undefined);
   };
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const mirrorRef = useRef<HTMLDivElement | null>(null);
   const assignInput = (node: HTMLTextAreaElement | null) => {
     textareaRef.current = node;
     if (typeof inputRef === "function") inputRef(node);
     else if (inputRef && typeof inputRef === "object") (inputRef as { current: HTMLTextAreaElement | null }).current = node;
   };
   const mentions = useComposerMentions({ roomId, draft, setDraft, textareaRef });
+
+  useLayoutEffect(() => {
+    if (mirrorRef.current && textareaRef.current) {
+      mirrorRef.current.scrollTop = textareaRef.current.scrollTop;
+    }
+  }, [draft, mentions.textDir]);
 
   // Dictation lands after a pause: read the newest draft then, not the one it started with.
   const latestDraftRef = useRef(draft);
@@ -569,7 +576,7 @@ export function Composer({
             if (!el) return;
             el.focus();
             el.setSelectionRange(next.length, next.length);
-            mentions.track(next, next.length);
+            mentions.openAt(next, next.length);
           });
         }}
       >
@@ -728,37 +735,62 @@ export function Composer({
     );
 
   const input = (
-    <Textarea
-      ref={assignInput}
-      data-testid="composer-input"
-      aria-label={target?.label ?? `Message ${roomName}`}
-      placeholder={resolvedPlaceholder}
-      rows={1}
-      maxRows={8}
-      value={draft}
-      onChange={(e) => {
-        setDraft(e.target.value);
-        mentions.track(e.target.value, e.target.selectionStart);
-      }}
-      onSelect={(e) => mentions.track(e.currentTarget.value, e.currentTarget.selectionStart)}
-      onBlur={() => mentions.close()}
-      onKeyDown={(e) => {
-        mentions.onKeyDown(e);
-      }}
-      aria-expanded={mentions.open || undefined}
-      onSubmitEnter={
-        mentions.open
-          ? undefined
-          : () => {
-              // A room's own send settles empty drafts and uploads itself; a target only hears a ready message.
-              if (!target || canSubmit) send();
-            }
-      }
-      className={cn(
-        "eh-composer-input min-w-0 flex-1 gap-0 [&_textarea]:border-0 [&_textarea]:bg-transparent [&_textarea]:focus:ring-0",
-        stacked && "eh-composer-tall",
-      )}
-    />
+    <div className="eh-composer-editor relative min-w-0 flex-1">
+      <div
+        ref={mirrorRef}
+        aria-hidden="true"
+        dir={mentions.textDir}
+        className={cn("eh-composer-mirror", stacked && "eh-composer-mirror-tall")}
+      >
+        {mentions.mirror}
+      </div>
+      <div className="sr-only" role="status" aria-live="polite" data-testid="composer-mention-live">
+        {mentions.announcement}
+      </div>
+      <Textarea
+        ref={assignInput}
+        data-testid="composer-input"
+        aria-label={target?.label ?? `Message ${roomName}`}
+        placeholder={resolvedPlaceholder}
+        rows={1}
+        maxRows={8}
+        dir={mentions.textDir}
+        value={draft}
+        onChange={(e) => {
+          mentions.onChange(e.target.value, e.target.selectionStart);
+        }}
+        onPointerDown={() => mentions.onPointerDown()}
+        onSelect={(e) => mentions.onSelect(e.currentTarget)}
+        onMouseUp={(e) => mentions.onMouseUp(e.currentTarget)}
+        onKeyUp={(e) => mentions.onKeyUp(e.currentTarget)}
+        onCompositionStart={() => mentions.onCompositionStart()}
+        onCompositionEnd={(e) => mentions.onCompositionEnd(e.currentTarget)}
+        onCopy={(e) => mentions.onCopyCut(e, "copy")}
+        onCut={(e) => mentions.onCopyCut(e, "cut")}
+        onScroll={(e) => {
+          if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop;
+        }}
+        onBlur={() => mentions.close()}
+        onKeyDown={(e) => {
+          mentions.onKeyDown(e);
+        }}
+        aria-expanded={mentions.open || undefined}
+        aria-controls={mentions.open ? "composer-mention-listbox" : undefined}
+        aria-activedescendant={mentions.open ? `composer-mention-opt-${mentions.activeIndex}` : undefined}
+        onSubmitEnter={
+          mentions.open
+            ? undefined
+            : () => {
+                // A room's own send settles empty drafts and uploads itself; a target only hears a ready message.
+                if (!target || canSubmit) send();
+              }
+        }
+        className={cn(
+          "eh-composer-input min-w-0 flex-1 gap-0 [&_textarea]:border-0 [&_textarea]:bg-transparent [&_textarea]:focus:ring-0",
+          stacked && "eh-composer-tall",
+        )}
+      />
+    </div>
   );
 
   return (
@@ -799,7 +831,6 @@ export function Composer({
         className="eh-composer-plane group/composer relative mx-auto flex w-full max-w-column flex-col rounded-[var(--eh-radius-composer)] bg-[var(--eh-composer-bg)]"
       >
         {mentions.popup}
-        {mentions.chips}
         {replies.length > 0 && (
           <div data-testid="composer-reply-strip" className="flex items-start gap-2 px-3 pt-3 pb-0.5">
             <div

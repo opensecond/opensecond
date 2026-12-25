@@ -2,7 +2,9 @@ import { type CSSProperties, type MouseEvent } from "react";
 import {
   MENTION_AVATAR_COLORS,
   MENTION_CHIP_PALETTE,
+  MENTION_TAG_COLORS,
   mentionPresenceColor,
+  mentionTagColor,
   type MentionChipRole,
   type MentionPaletteEntry,
   type MentionPresence,
@@ -13,7 +15,15 @@ import { cn } from "../utils/cn.ts";
 import { BotIconMark } from "./TeammateAvatar.tsx";
 import { Tooltip } from "./Tooltip.tsx";
 
-export { MENTION_CHIP_PALETTE, type MentionChipRole, type MentionPaletteEntry, type MentionPresence, type MentionToneTokens };
+export {
+  MENTION_CHIP_PALETTE,
+  MENTION_TAG_COLORS,
+  mentionTagColor,
+  type MentionChipRole,
+  type MentionPaletteEntry,
+  type MentionPresence,
+  type MentionToneTokens,
+};
 export type MentionChipSize = "inline" | "composer" | "header";
 
 const PRESENCE_LABEL: Readonly<Record<MentionPresence, string>> = {

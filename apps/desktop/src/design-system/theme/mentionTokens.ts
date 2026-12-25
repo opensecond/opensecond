@@ -143,6 +143,29 @@ export const MENTION_CHIP_PALETTE: Readonly<Record<MentionChipRole, MentionPalet
   },
 };
 
+export const MENTION_TAG_COLORS: Readonly<Record<"light" | "dark", Readonly<Record<MentionChipRole, string>>>> = {
+  dark: {
+    lead: "#FFB84D",
+    coder: "#7CC4F8",
+    scout: "#B9A7F8",
+    guard: "#7FD9AE",
+    everyday: "#FF8D7A",
+    human: "#A9CBF6",
+  },
+  light: {
+    lead: "#8B4C04",
+    coder: "#1E5296",
+    scout: "#4A34A3",
+    guard: "#15603C",
+    everyday: "#8F2F24",
+    human: "#1E5296",
+  },
+};
+
+export function mentionTagColor(role: MentionChipRole, scheme: "light" | "dark"): string {
+  return MENTION_TAG_COLORS[scheme][role];
+}
+
 export const MENTION_AVATAR_COLORS = {
   light: { ring: "#FFFFFF", humanBg: "#E7DFD1", humanInk: "#1C1917" },
   dark: { ring: "#1A1917", humanBg: "#34302A", humanInk: "#F7F4EE" },

@@ -151,6 +151,8 @@ describe("Desktop W13.4 GroupEvent pills and live @mention-to-add", () => {
       }),
     );
     expect(store.getState().drafts[2]).toBe("@Dana ");
-    await waitFor(() => expect(screen.getByTestId("composer-mention-chip")).toHaveTextContent("Dana"));
+    await waitFor(() => expect(screen.getByTestId("composer-inline-mention")).toHaveTextContent("@Dana"));
+    expect(screen.queryByTestId("composer-mention-chips")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("composer-mention-chip")).not.toBeInTheDocument();
   });
 });

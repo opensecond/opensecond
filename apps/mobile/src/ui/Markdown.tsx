@@ -6,7 +6,7 @@ import { monoFont, useTheme, type TypeVariant } from "@/theme";
 import { formatInlineMathText } from "./latexAst";
 import { getCachedBlocks, getCachedInline, isRightToLeft, type Block, type Span } from "./markdownParse";
 import { InlineMath, MathBlock } from "./MathView";
-import { AgentMentionChip, type MentionMeta } from "./AgentMentionChip";
+import { mentionTagColor, type MentionMeta } from "./AgentMentionChip";
 import { castRoleFor } from "./cast";
 import { Text } from "./Text";
 
@@ -56,6 +56,16 @@ export const Markdown = memo(function Markdown({
   selectable = false,
 }: MarkdownProps) {
   const theme = useTheme();
+  const hasMentionsProp = mentions !== undefined;
+  const mentionNamesKey =
+    mentions
+      ?.flatMap((m) => [m.name, m.handle, m.role !== "human" && m.id && !m.id.includes("@") ? m.id : ""])
+      .filter(Boolean)
+      .join("\u0000") ?? "";
+  const mentionNames = useMemo(
+    () => (hasMentionsProp ? (mentionNamesKey ? mentionNamesKey.split("\u0000") : []) : undefined),
+    [hasMentionsProp, mentionNamesKey],
+  );
   const blocks = useMemo(
     () => preParsedBlocks ?? getCachedBlocks(text, cacheKey, { split, breaks }),
     [preParsedBlocks, text, cacheKey, split, breaks],
@@ -81,7 +91,16 @@ export const Markdown = memo(function Markdown({
   return (
     <View style={{ gap: theme.spacing.sm }}>
       {blocks.map((block, i) => (
-        <BlockView key={i} block={block} inline={inline} color={ink} variant={variant} image={image} />
+        <BlockView
+          key={i}
+          block={block}
+          inline={inline}
+          color={ink}
+          variant={variant}
+          image={image}
+          taskRefs={taskRefs}
+          mentionNames={mentionNames}
+        />
       ))}
     </View>
   );
@@ -104,30 +123,35 @@ export function BlockView({
   color,
   variant,
   image,
+  taskRefs = false,
+  mentionNames,
 }: {
   block: Block;
   inline: (text: string, style?: TextStyle) => ReactNode;
   color: string;
   variant: TypeVariant;
   image?: (url: string, alt: string) => ReactNode;
+  taskRefs?: boolean;
+  mentionNames?: readonly string[];
 }) {
   const { colors, radius, spacing, type } = useTheme();
+  const dir = (s: string) => direction(s, taskRefs, mentionNames);
   switch (block.kind) {
     case "para":
-      return inline(block.text, direction(block.text));
+      return inline(block.text, dir(block.text));
     case "heading":
-      return inline(block.text, { ...headingStyle(variant, block.level), ...direction(block.text) });
+      return inline(block.text, { ...headingStyle(variant, block.level), ...dir(block.text) });
     case "item":
       return (
         <View style={[styles.row, { gap: spacing.sm, paddingLeft: block.depth * 18 }]}>
           <Text variant={variant} weight="600" style={[styles.marker, { color: colors.textSecondary }]}>
             {block.marker}
           </Text>
-          <View style={styles.fill}>{inline(block.text, direction(block.text))}</View>
+          <View style={styles.fill}>{inline(block.text, dir(block.text))}</View>
         </View>
       );
     case "quote":
-      return <Quote text={block.text} inline={inline} />;
+      return <Quote text={block.text} inline={inline} taskRefs={taskRefs} mentionNames={mentionNames} />;
     case "code":
       return (
         <ScrollView
@@ -152,7 +176,17 @@ export function BlockView({
 }
 
 // A quote is a draft you may send as your own: its own Copy, the words only.
-function Quote({ text, inline }: { text: string; inline: (text: string, style?: TextStyle) => ReactNode }) {
+function Quote({
+  text,
+  inline,
+  taskRefs = false,
+  mentionNames,
+}: {
+  text: string;
+  inline: (text: string, style?: TextStyle) => ReactNode;
+  taskRefs?: boolean;
+  mentionNames?: readonly string[];
+}) {
   const { colors, spacing } = useTheme();
   const [copiedForText, setCopiedForText] = useState<string | null>(null);
   const copied = copiedForText === text;
@@ -163,7 +197,7 @@ function Quote({ text, inline }: { text: string; inline: (text: string, style?: 
   };
   return (
     <View style={{ gap: spacing.xs, paddingLeft: spacing.md, borderLeftWidth: 3, borderLeftColor: colors.border }}>
-      {inline(text, { color: colors.textSecondary, ...direction(text) })}
+      {inline(text, { color: colors.textSecondary, ...direction(text, taskRefs, mentionNames) })}
       <Pressable onPress={copy} accessibilityRole="button" accessibilityLabel="Copy the quote" hitSlop={8} style={styles.copy}>
         <Text variant="footnote" tone="accent" weight="600">
           {copied ? "Copied" : "Copy"}
@@ -234,7 +268,19 @@ export function Inline({
   style,
 }: InlineProps) {
   const theme = useTheme();
-  const spans = useMemo(() => getCachedInline(text, undefined, { taskRefs }), [text, taskRefs]);
+  const scheme: "light" | "dark" = theme.scheme === "dark" ? "dark" : "light";
+  const hasMentionsProp = mentions !== undefined;
+  const mentionNamesKey =
+    mentions
+      ?.flatMap((m) => [m.name, m.handle, m.role !== "human" && m.id && !m.id.includes("@") ? m.id : ""])
+      .filter(Boolean)
+      .join("\u0000") ?? "";
+  const mentionNames = useMemo(
+    () => (hasMentionsProp ? (mentionNamesKey ? mentionNamesKey.split("\u0000") : []) : undefined),
+    [hasMentionsProp, mentionNamesKey],
+  );
+  const spans = useMemo(() => getCachedInline(text, undefined, { taskRefs, mentionNames }), [text, taskRefs, mentionNames]);
+  const hasRtl = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.test(text);
   const hasDisplayMath = spans.some((s) => s.math && s.display);
   const renderSpan = (span: Span, i: number) => (
     <SpanText
@@ -246,6 +292,8 @@ export function Inline({
       mentions={mentions}
       onMentionPress={onMentionPress}
       onUserBubble={onUserBubble}
+      scheme={scheme}
+      hasRtl={hasRtl}
     />
   );
   if (hasDisplayMath) {
@@ -285,15 +333,29 @@ export function Inline({
   );
 }
 
+function normalizeMentionKey(raw: string): string {
+  return raw
+    .replace(/[\u2068\u2069]/g, "")
+    .trim()
+    .replace(/^@/, "")
+    .replace(/[ \u00A0-]+/g, " ")
+    .toLowerCase();
+}
+
 function resolveMentionMeta(raw: string, mentions: readonly MentionMeta[] | undefined): MentionMeta {
-  const handle = raw.trim().replace(/^@/, "");
-  const lower = handle.toLowerCase();
-  const match = mentions?.find((m) => m.handle.toLowerCase() === lower || m.name.toLowerCase() === lower);
+  const clean = raw
+    .replace(/[\u2068\u2069]/g, "")
+    .trim()
+    .replace(/^@/, "");
+  const key = normalizeMentionKey(raw);
+  const match = mentions?.find(
+    (m) => normalizeMentionKey(m.name) === key || normalizeMentionKey(m.handle) === key || m.id?.toLowerCase() === key,
+  );
   if (match) return match;
   return {
-    handle,
-    name: handle.replace(/-/g, " "),
-    role: castRoleFor({ id: handle, name: handle }),
+    handle: clean,
+    name: clean.replace(/[ \u00A0-]+/g, " "),
+    role: castRoleFor({ id: clean, name: clean }),
   };
 }
 
@@ -305,7 +367,8 @@ function SpanText({
   onLink,
   mentions,
   onMentionPress,
-  onUserBubble,
+  scheme,
+  hasRtl,
 }: {
   span: Span;
   codeFill: string;
@@ -314,19 +377,24 @@ function SpanText({
   mentions?: readonly MentionMeta[];
   onMentionPress?: (meta: MentionMeta) => void;
   onUserBubble?: boolean;
+  scheme: "light" | "dark";
+  hasRtl: boolean;
 }) {
   if (span.mention) {
     const meta = resolveMentionMeta(span.text, mentions);
+    const displayName = meta.name.trim().replace(/^@/, "");
+    const renderedBody = `@${displayName.length < 25 ? displayName.replace(/ /g, "\u00A0") : displayName}`;
+    const label = hasRtl ? `\u2068${renderedBody}\u2069` : renderedBody;
     return (
-      <AgentMentionChip
-        name={meta.name}
-        role={meta.role}
-        size="inline"
-        presence={meta.presence}
-        onUserBubble={onUserBubble}
+      <NativeText
+        testID="mention-tag"
         onPress={onMentionPress ? () => onMentionPress(meta) : undefined}
-        testID="mention-chip"
-      />
+        accessibilityRole={onMentionPress ? "button" : undefined}
+        accessibilityLabel={onMentionPress ? `${displayName}. Opens agent info` : `@${displayName}`}
+        style={{ color: mentionTagColor(meta.role, scheme) }}
+      >
+        {label}
+      </NativeText>
     );
   }
   const style: TextStyle = {
@@ -347,8 +415,14 @@ function SpanText({
   );
 }
 
-function direction(text: string): TextStyle {
-  return isRightToLeft(text) ? { writingDirection: "rtl", textAlign: "right" } : {};
+function direction(text: string, taskRefs = false, mentionNames?: readonly string[]): TextStyle {
+  const bare = taskRefs
+    ? getCachedInline(text, undefined, { taskRefs, mentionNames })
+        .filter((s) => !s.mention)
+        .map((s) => s.text)
+        .join("")
+    : text;
+  return isRightToLeft(bare) ? { writingDirection: "rtl", textAlign: "right" } : {};
 }
 
 const styles = StyleSheet.create({

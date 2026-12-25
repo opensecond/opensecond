@@ -2,7 +2,6 @@ import "katex/dist/katex.min.css";
 import { type Token, type Tokens } from "marked";
 import { Fragment, useMemo, type ReactNode } from "react";
 import { cn } from "../utils/cn.ts";
-import { AgentMentionChip } from "./AgentMentionChip.tsx";
 import { CodeBlock } from "./CodeBlock.tsx";
 import { markdownLexer, renderMathToSafeHtml, type MathBlockToken, type MathInlineToken } from "./markdownMath.ts";
 
@@ -44,11 +43,19 @@ function safeHref(raw: string): string | null {
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** `@name` for any of the names, longest first, not glued to a word before or after it. */
+/** `@name` for any of the names, longest first, supporting spaces, NBSP, hyphens, and bidi isolate marks. */
 export function mentionMatcher(names: readonly string[] | undefined): RegExp | null {
-  const clean = [...new Set((names ?? []).map((n) => n.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
+  const clean = [...new Set((names ?? []).map((n) => n.trim().replace(/^@/, "")).filter(Boolean))].sort((a, b) => b.length - a.length);
   if (clean.length === 0) return null;
-  return new RegExp(`(?<![\\p{L}\\p{N}_])@(${clean.map(escapeRegExp).join("|")})(?![\\p{L}\\p{N}_])`, "giu");
+  const alts = clean.map((name) =>
+    name
+      .split(/[\s\u00A0-]+/)
+      .filter(Boolean)
+      .map(escapeRegExp)
+      .join("[ \\u00A0-]+"),
+  );
+  if (alts.length === 0) return null;
+  return new RegExp(`(?<![\\p{L}\\p{N}_.])\\u2068?@(${alts.join("|")})\\u2069?(?![\\p{L}\\p{N}_-])`, "giu");
 }
 
 function renderTextWithTaskRefs(text: string, keyPrefix: string, ctx: InlineRenderContext): ReactNode {
@@ -64,19 +71,19 @@ function renderTextWithTaskRefs(text: string, keyPrefix: string, ctx: InlineRend
         <Fragment key={`${keyPrefix}-t-${cursor}`}>{renderTaskRefs(text.slice(cursor, idx), `${keyPrefix}-${cursor}`, ctx)}</Fragment>,
       );
     const mentionKey = `${keyPrefix}-mention-${idx}`;
-    const mentionName = match[1] ?? match[0].replace(/^@/, "");
+    const mentionName = (match[1] ?? match[0].replace(/[\u2068\u2069]/g, "").replace(/^@/, "")).replace(/[ \u00A0-]+/g, " ");
     nodes.push(
       ctx.renderMention ? (
         <Fragment key={mentionKey}>{ctx.renderMention(mentionName, match[0], mentionKey)}</Fragment>
       ) : (
-        <AgentMentionChip
+        <bdi
           key={mentionKey}
-          name={mentionName}
-          role="lead"
-          size="inline"
-          onUserBubble={ctx.onUserBubble}
-          data-testid="mention-chip"
-        />
+          data-testid="mention-tag"
+          style={{ color: "var(--eh-accent)" }}
+          className={cn(mentionName.length < 25 && "whitespace-nowrap")}
+        >
+          @{mentionName}
+        </bdi>
       ),
     );
     cursor = idx + match[0].length;
@@ -185,7 +192,7 @@ function trimEdgeBreaks(tokens: readonly Token[]): Token[] {
 function renderParagraphTokens(tokens: readonly Token[], keyPrefix: string, ctx: InlineRenderContext): ReactNode {
   if (!tokens.some(isDisplayMathToken)) {
     return (
-      <p key={keyPrefix} className="my-2 leading-[1.68] first:mt-0 last:mb-0">
+      <p key={keyPrefix} dir="auto" className="my-2 leading-[1.68] first:mt-0 last:mb-0">
         {renderInline(tokens, keyPrefix, ctx)}
       </p>
     );
@@ -200,7 +207,7 @@ function renderParagraphTokens(tokens: readonly Token[], keyPrefix: string, ctx:
     inlineBuf = [];
     if (trimmed.length === 0) return;
     parts.push(
-      <p key={`${keyPrefix}-p-${segIndex}`} className="my-2 leading-[1.68] first:mt-0 last:mb-0">
+      <p key={`${keyPrefix}-p-${segIndex}`} dir="auto" className="my-2 leading-[1.68] first:mt-0 last:mb-0">
         {renderInline(trimmed, `${keyPrefix}-p-${segIndex}`, ctx)}
       </p>,
     );
@@ -347,7 +354,7 @@ function renderBlocks(tokens: readonly Token[], keyPrefix: string, ctx: InlineRe
               : "mt-3 mb-1 text-body font-semibold tracking-[-0.01em] first:mt-0";
         const Tag = `h${Math.min(Math.max(t.depth, 1), 6)}` as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
         return (
-          <Tag key={key} className={headingClass}>
+          <Tag key={key} dir="auto" className={headingClass}>
             {content}
           </Tag>
         );
@@ -362,7 +369,7 @@ function renderBlocks(tokens: readonly Token[], keyPrefix: string, ctx: InlineRe
           return renderParagraphTokens(t.tokens, key, ctx);
         }
         return (
-          <p key={key} className="my-2 leading-[1.68] first:mt-0 last:mb-0">
+          <p key={key} dir="auto" className="my-2 leading-[1.68] first:mt-0 last:mb-0">
             {renderTextWithTaskRefs(t.text, key, ctx)}
           </p>
         );
@@ -380,6 +387,7 @@ function renderBlocks(tokens: readonly Token[], keyPrefix: string, ctx: InlineRe
         return (
           <blockquote
             key={key}
+            dir="auto"
             className={cn(
               "my-2.5 border-l-2 pl-3.5 text-chat italic",
               ctx.inverted ? "border-current/50 opacity-90" : "border-[var(--eh-border)] text-[var(--eh-text-muted)]",
@@ -399,7 +407,11 @@ function renderBlocks(tokens: readonly Token[], keyPrefix: string, ctx: InlineRe
             className={cn("my-2 flex flex-col gap-1.5 pl-5", t.ordered ? "list-decimal" : "list-disc")}
           >
             {t.items.map((item, itemIdx) => (
-              <li key={`${key}-li-${itemIdx}`} className={cn("leading-[1.62]", item.task && "list-none -ml-5 flex items-start gap-2")}>
+              <li
+                key={`${key}-li-${itemIdx}`}
+                dir="auto"
+                className={cn("leading-[1.62]", item.task && "list-none -ml-5 flex items-start gap-2")}
+              >
                 {item.task && (
                   <input
                     type="checkbox"

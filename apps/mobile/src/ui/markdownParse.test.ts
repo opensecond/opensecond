@@ -100,8 +100,30 @@ describe("parseInline", () => {
       { text: "@Client-Desk", mention: true },
       { text: " now" },
     ]);
+    expect(parseInline("ask @Product Designer and @Theo now", { taskRefs: true, mentionNames: ["Product Designer", "Theo"] })).toEqual([
+      { text: "ask " },
+      { text: "@Product Designer", mention: true },
+      { text: " and " },
+      { text: "@Theo", mention: true },
+      { text: " now" },
+    ]);
+    expect(parseInline("ask @Product-Designer", { taskRefs: true, mentionNames: ["Product Designer"] })).toEqual([
+      { text: "ask " },
+      { text: "@Product-Designer", mention: true },
+    ]);
+    expect(parseInline("مرحبا \u2068@Product\u00A0Designer\u2069 تمام", { taskRefs: true, mentionNames: ["Product Designer"] })).toEqual([
+      { text: "مرحبا " },
+      { text: "\u2068@Product\u00A0Designer\u2069", mention: true },
+      { text: " تمام" },
+    ]);
     expect(parseInline("mail dana@example.com", { taskRefs: true })).toEqual([{ text: "mail dana@example.com" }]);
     expect(parseInline("`@scribe`", { taskRefs: true })).toEqual([{ text: "@scribe", code: true }]);
+    expect(parseInline("``@Product Designer``", { taskRefs: true, mentionNames: ["Product Designer"] })).toEqual([
+      { text: "@Product Designer", code: true },
+    ]);
+    expect(parseInline("ask @Product Designers and @unknown", { taskRefs: true, mentionNames: ["Product Designer"] })).toEqual([
+      { text: "ask @Product Designers and @unknown" },
+    ]);
     expect(parseInline("ask @scribe")).toEqual([{ text: "ask @scribe" }]);
   });
 
