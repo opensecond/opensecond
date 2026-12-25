@@ -30,6 +30,7 @@
     "@clerk/expo-passkeys": "~2.2.8",
     "@opensecond/api-types": "workspace:*",
     "@opensecond/bot-icons": "workspace:*",
+    "@opensecond/client-api": "workspace:*",
     "@opensecond/client-kernel": "workspace:*",
     "@opensecond/client-sync": "workspace:*",
     "@opensecond/connect": "workspace:*",
