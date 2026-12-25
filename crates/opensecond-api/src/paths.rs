@@ -82,11 +82,16 @@ pub const SYNC: &str = "/api/sync";
 pub const HISTORY: &str = "/api/history";
 /// `GET ?room=`: the reply as it is being written, as server-sent events.
 pub const LIVE: &str = "/api/live";
+/// `PUT`: updates the focused room on an active multiplexed Home SSE `v=5` stream.
+pub const LIVE_FOCUS: &str = "/api/live/focus";
 /// `POST`: say something in a room.
 pub const TALK: &str = "/api/talk";
 /// `POST ?name=`: store a file for the chat, the raw file as the body
 /// ([`crate::uploads::UploadQuery`]).
 pub const UPLOADS: &str = "/api/uploads";
+/// `POST`: append one byte chunk to a resumable upload; `GET /api/uploads/chunks/{upload_id}`
+/// reports the current server offset.
+pub const UPLOADS_CHUNKS: &str = "/api/uploads/chunks";
 /// `GET`: a stored file, by the `url` of its [`crate::chat::ChatFile`] (this prefix and the stored
 /// name), with byte ranges.
 pub const FILES: &str = "/uploads/";

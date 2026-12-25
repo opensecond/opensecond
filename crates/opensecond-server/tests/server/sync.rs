@@ -1117,3 +1117,128 @@ pub(crate) async fn bootstrap_prioritizes_most_recent_rooms_and_active_task_thre
         "expected oldest low-activity rooms to be evicted past cap {max_rooms}, evicted={evicted}"
     );
 }
+
+#[tokio::test]
+async fn stage_one_bootstrap_precompresses_zstd_matches_etag_and_decompresses_requests() {
+    use std::io::Write as _;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let base = app.clock_now();
+
+    for i in 0..5 {
+        db.messages()
+            .append(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author: Author::User,
+                    text: format!("payload line {i} {}", "x".repeat(120)),
+                    reply_to: None,
+                },
+                base + jiff::SignedDuration::from_secs(i),
+            )
+            .await
+            .unwrap();
+    }
+
+    // Stage-1 bootstrap with roomsLimit=1&messagesPerRoom=2 and Accept-Encoding: zstd.
+    let req = Request::get(format!(
+        "{}?since=0&rooms={}&roomsLimit=1&messagesPerRoom=2",
+        paths::SYNC,
+        RoomId::MAIN.get()
+    ))
+    .header(
+        "authorization",
+        format!("Bearer {}", session.tokens.access.as_str()),
+    )
+    .header("accept-encoding", "zstd")
+    .body(Body::empty())
+    .unwrap();
+    let resp = app.send(req).await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(
+        resp.headers()
+            .get("content-encoding")
+            .and_then(|v| v.to_str().ok()),
+        Some("zstd")
+    );
+    let etag = resp
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .to_owned();
+    let raw_zstd = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let decompressed = zstd::stream::decode_all(std::io::Cursor::new(&raw_zstd)).unwrap();
+    let parsed: SyncResponse = serde_json::from_slice(&decompressed).unwrap();
+    assert_eq!(parsed.messages_by_room.len(), 1);
+    assert_eq!(
+        parsed
+            .messages_by_room
+            .get(&RoomId::MAIN.get().to_string())
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Matching If-None-Match returns 304 Not Modified.
+    let not_mod = app
+        .call(
+            Call::get(paths::SYNC)
+                .query(&format!(
+                    "since=0&rooms={}&roomsLimit=1&messagesPerRoom=2",
+                    RoomId::MAIN.get()
+                ))
+                .header("if-none-match", &etag)
+                .token(&session),
+        )
+        .await;
+    assert_eq!(not_mod.status, 304);
+
+    // RequestDecompressionLayer transparently decompresses zstd and gzip POST bodies.
+    let talk_json = serde_json::to_vec(&json!({
+        "room": RoomId::MAIN.get(),
+        "text": "hello compressed world",
+    }))
+    .unwrap();
+    let zstd_body = zstd::bulk::compress(&talk_json, 3).unwrap();
+    let post_zstd = Request::post(paths::TALK)
+        .header(
+            "authorization",
+            format!("Bearer {}", session.tokens.access.as_str()),
+        )
+        .header("content-type", "application/json")
+        .header("content-encoding", "zstd")
+        .body(Body::from(zstd_body))
+        .unwrap();
+    let zstd_ans = crate::common::Answer::read(app.send(post_zstd).await).await;
+    assert!(
+        zstd_ans.status == 200 || zstd_ans.status == 202,
+        "zstd POST failed: {} {}",
+        zstd_ans.status,
+        zstd_ans.text
+    );
+
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    enc.write_all(&talk_json).unwrap();
+    let gzip_body = enc.finish().unwrap();
+    let post_gzip = Request::post(paths::TALK)
+        .header(
+            "authorization",
+            format!("Bearer {}", session.tokens.access.as_str()),
+        )
+        .header("content-type", "application/json")
+        .header("content-encoding", "gzip")
+        .body(Body::from(gzip_body))
+        .unwrap();
+    let gzip_ans = crate::common::Answer::read(app.send(post_gzip).await).await;
+    assert!(
+        gzip_ans.status == 200 || gzip_ans.status == 202,
+        "gzip POST failed: {} {}",
+        gzip_ans.status,
+        gzip_ans.text
+    );
+}

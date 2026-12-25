@@ -11,6 +11,9 @@ fn file(stored_name: &str, name: &str) -> NewFile {
         name: name.to_owned(),
         kind: FileKind::of(name),
         size: 42,
+        width: None,
+        height: None,
+        thumbhash: None,
     }
 }
 

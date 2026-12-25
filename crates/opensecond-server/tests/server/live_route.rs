@@ -839,3 +839,63 @@ async fn task_plan_updates_sync_plain_thinking_steps_into_active_thread_stream()
         .live()
         .end_turn(room, Some(turn), TurnEndReason::Replied, None);
 }
+
+#[tokio::test]
+pub(crate) async fn multiplexed_home_sse_updates_focus_room_and_rejects_invalid_or_unknown_streams()
+{
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    // Unauthenticated focus update returns 401.
+    let unauth = app
+        .call(
+            Call::put("/api/live/focus")
+                .json(&serde_json::json!({ "streamId": "mobile-stream-1", "room": 1 })),
+        )
+        .await;
+    assert_eq!(unauth.status, 401, "{}", unauth.text);
+
+    let stream = open(
+        &app,
+        Call::get(&format!(
+            "/api/live?v=5&scope=home&streamId=mobile-stream-1&focusRoom={}",
+            RoomId::MAIN.get()
+        ))
+        .token(&session),
+    )
+    .await;
+
+    // Unknown stream returns 404; invalid streamId returns 400.
+    let unknown = app
+        .call(
+            Call::put("/api/live/focus")
+                .token(&session)
+                .json(&serde_json::json!({ "streamId": "does-not-exist", "room": 1 })),
+        )
+        .await;
+    assert_eq!(unknown.status, 404, "{}", unknown.text);
+
+    let invalid = app
+        .call(
+            Call::put("/api/live/focus")
+                .token(&session)
+                .json(&serde_json::json!({ "streamId": "bad/stream", "room": 1 })),
+        )
+        .await;
+    assert_eq!(invalid.status, 400, "{}", invalid.text);
+
+    // Updating the active stream succeeds with 200.
+    let ok = app
+        .call(
+            Call::put("/api/live/focus")
+                .token(&session)
+                .json(&serde_json::json!({ "streamId": "mobile-stream-1", "room": null })),
+        )
+        .await;
+    assert_eq!(ok.status, 200, "{}", ok.text);
+    let reply: opensecond_api::live::LiveFocusReply = ok.read_as();
+    assert!(reply.ok);
+    assert_eq!(reply.room, None);
+
+    drop(stream);
+}

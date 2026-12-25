@@ -876,6 +876,9 @@ impl ImportStore {
                 name: Set(row.name.clone()),
                 kind: Set(kind_of(row.kind)),
                 size: Set(row.size),
+                width: Set(None),
+                height: Set(None),
+                thumbhash: Set(None),
                 created_at: Set(row.created_at),
             });
             file::Entity::insert_many(models).exec(&self.txn).await?;

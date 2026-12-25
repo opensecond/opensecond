@@ -38,6 +38,12 @@ pub(crate) struct Model {
     pub(crate) kind: Kind,
     /// Its size in bytes.
     pub(crate) size: i64,
+    /// Optional intrinsic image width in pixels.
+    pub(crate) width: Option<i32>,
+    /// Optional intrinsic image height in pixels.
+    pub(crate) height: Option<i32>,
+    /// Optional base64-encoded `ThumbHash` placeholder for images.
+    pub(crate) thumbhash: Option<String>,
     /// When it was stored.
     pub(crate) created_at: i64,
 }

@@ -162,7 +162,10 @@ pub(crate) async fn a_stored_file_is_served_whole_or_in_ranges() {
     assert_eq!(whole.header("content-type"), "video/mp4");
     assert_eq!(whole.header("accept-ranges"), "bytes");
     assert_eq!(whole.header("content-length"), "10");
-    assert_eq!(whole.header("cache-control"), "private, max-age=3600");
+    assert_eq!(
+        whole.header("cache-control"),
+        "private, max-age=31536000, immutable"
+    );
 
     for (range, body, content_range) in [
         ("bytes=2-4", "234", "bytes 2-4/10"),
@@ -441,4 +444,145 @@ async fn image_upload_supports_cached_width_thumbnails_and_fallbacks() {
     let text_thumb = fetch(&app, &session, &format!("{}?w=120", text_file.url), &[]).await;
     assert_eq!(text_thumb.status, 200);
     assert_eq!(text_thumb.text, "hello world");
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end test covers 400/401/409/200 chunk resume, metadata extraction, and WebP/JPEG thumbnails"
+)]
+pub(crate) async fn image_upload_metadata_fmt_webp_and_resumable_chunks() {
+    use std::io::Cursor;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    // Unauthenticated chunk POST and status GET return 401; invalid uploadId returns 400.
+    let unauth_post = app
+        .call(Call::post("/api/uploads/chunks").query("name=a.png&offset=0&complete=false"))
+        .await;
+    assert_eq!(unauth_post.status, 401, "{}", unauth_post.text);
+    let unauth_get = app
+        .call(Call::get("/api/uploads/chunks/0123456789abcdef"))
+        .await;
+    assert_eq!(unauth_get.status, 401, "{}", unauth_get.text);
+    let bad_id_get = app
+        .call(Call::get("/api/uploads/chunks/NOT-HEX").token(&session))
+        .await;
+    assert_eq!(bad_id_get.status, 400, "{}", bad_id_get.text);
+    let missing_id_get = app
+        .call(Call::get("/api/uploads/chunks/0123456789abcdef").token(&session))
+        .await;
+    assert_eq!(missing_id_get.status, 404, "{}", missing_id_get.text);
+    let bad_id_post = Answer::read(
+        app.send(
+            Request::post(
+                "/api/uploads/chunks?uploadId=NOT-HEX&name=a.png&offset=0&complete=false",
+            )
+            .header(
+                "authorization",
+                format!("Bearer {}", session.tokens.access.as_str()),
+            )
+            .header("content-type", "application/octet-stream")
+            .header("content-length", 1)
+            .body(Body::from(vec![0_u8]))
+            .unwrap(),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(bad_id_post.status, 400, "{}", bad_id_post.text);
+    let mut png = Vec::new();
+    let img = image::RgbImage::from_pixel(320, 160, image::Rgb([30, 140, 200]));
+    image::DynamicImage::ImageRgb8(img)
+        .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let split = png.len() / 2;
+
+    let chunk_req = |query: &str, body: Vec<u8>| {
+        Request::post(format!("/api/uploads/chunks?{query}"))
+            .header(
+                "authorization",
+                format!("Bearer {}", session.tokens.access.as_str()),
+            )
+            .header("content-type", "application/octet-stream")
+            .header("content-length", body.len())
+            .body(Body::from(body))
+            .unwrap()
+    };
+
+    // Chunk 1 creates a session and returns receivedBytes.
+    let c1 = Answer::read(
+        app.send(chunk_req(
+            "name=chunked.png&offset=0&complete=false",
+            png[..split].to_vec(),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(c1.status, 200, "{}", c1.text);
+    let r1: opensecond_api::uploads::UploadChunkReply = c1.read_as();
+    assert!(r1.ok);
+    assert_eq!(r1.received_bytes, split as u64);
+    assert!(r1.file.is_none());
+
+    // Offset mismatch returns 409 Conflict with authoritative offset.
+    let bad = Answer::read(
+        app.send(chunk_req(
+            &format!(
+                "uploadId={}&name=chunked.png&offset=0&complete=false",
+                r1.upload_id
+            ),
+            vec![1, 2, 3],
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(bad.status, 409, "{}", bad.text);
+    let conflict: opensecond_api::uploads::UploadChunkConflict = bad.read_as();
+    assert!(!conflict.ok);
+    assert_eq!(conflict.upload_id, r1.upload_id);
+    assert_eq!(conflict.received_bytes, split as u64);
+
+    // GET status reports the exact offset to resume from.
+    let status = app
+        .call(Call::get(&format!("/api/uploads/chunks/{}", r1.upload_id)).token(&session))
+        .await;
+    assert_eq!(status.status, 200, "{}", status.text);
+    let status_body: opensecond_api::uploads::UploadChunkStatus = status.read_as();
+    assert_eq!(status_body.received_bytes, split as u64);
+
+    // Final chunk persists dimensions + thumbhash and serves immutable cache headers.
+    let c2 = Answer::read(
+        app.send(chunk_req(
+            &format!(
+                "uploadId={}&name=chunked.png&offset={}&complete=true",
+                r1.upload_id, split
+            ),
+            png[split..].to_vec(),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(c2.status, 200, "{}", c2.text);
+    let r2: opensecond_api::uploads::UploadChunkReply = c2.read_as();
+    let file = r2.file.expect("finalized chat file");
+    assert_eq!(file.width, Some(320));
+    assert_eq!(file.height, Some(160));
+    assert!(file.thumbhash.as_deref().is_some_and(|h| !h.is_empty()));
+
+    let thumb = fetch(&app, &session, &format!("{}?w=120&fmt=webp", file.url), &[]).await;
+    assert_eq!(thumb.status, 200);
+    assert_eq!(
+        thumb.header("cache-control"),
+        "private, max-age=31536000, immutable"
+    );
+    assert!(
+        matches!(thumb.header("content-type"), "image/webp" | "image/jpeg"),
+        "unexpected content-type: {}",
+        thumb.header("content-type")
+    );
+    let decoded = image::load_from_memory(&thumb.bytes).unwrap();
+    assert_eq!(decoded.width(), 120);
+    assert_eq!(decoded.height(), 60);
 }

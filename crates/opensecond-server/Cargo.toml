@@ -59,6 +59,8 @@ tower-http = { workspace = true, features = [
     "catch-panic",
     "compression-gzip",
     "compression-zstd",
+    "decompression-gzip",
+    "decompression-zstd",
     "request-id",
     "sensitive-headers",
     "trace",

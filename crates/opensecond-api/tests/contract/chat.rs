@@ -82,6 +82,9 @@ fn chat_message_pinned_field_and_pin_reply_round_trip() {
                 url: "/uploads/diagram.png".to_owned(),
                 kind: FileKind::Image,
                 path: None,
+                width: None,
+                height: None,
+                thumbhash: None,
             }),
         }],
     };

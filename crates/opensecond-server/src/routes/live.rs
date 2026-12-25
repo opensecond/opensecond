@@ -13,11 +13,12 @@ use opensecond_api::approvals::{APPROVALS_EVENT, ApprovalsEvent};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::goals::GOALS_EVENT;
 use opensecond_api::live::{
-    DELTA_EVENT, LIVE_STREAM_V3, LIVE_STREAM_V4, Live, LiveDelta, LiveEvent, LivePlanStatus,
-    LiveSnapshot, LiveStepEvent, LiveStepStatus, LiveSubagentStatus, LiveThink, LiveTypingEvent,
-    LiveTypingPlan, LiveTypingState, MESSAGE_EVENT, PING_INTERVAL_SECS, PLAN_EVENT, QUEUE_EVENT,
-    RoomQuery, RoomStreamEvent, SNAPSHOT_EVENT, STEP_EVENT, SUBAGENT_EVENT, THINK_EVENT,
-    TURN_END_EVENT, TYPING_EVENT, ThinkingStep, ThinkingStepState,
+    DELTA_EVENT, LIVE_STREAM_V3, LIVE_STREAM_V4, Live, LiveDelta, LiveEvent, LiveFocusReply,
+    LiveFocusRequest, LivePlanStatus, LiveSnapshot, LiveStepEvent, LiveStepStatus,
+    LiveSubagentStatus, LiveThink, LiveTypingEvent, LiveTypingPlan, LiveTypingState, MESSAGE_EVENT,
+    PING_INTERVAL_SECS, PLAN_EVENT, QUEUE_EVENT, RoomQuery, RoomStreamEvent, SNAPSHOT_EVENT,
+    STEP_EVENT, SUBAGENT_EVENT, THINK_EVENT, TURN_END_EVENT, TYPING_EVENT, ThinkingStep,
+    ThinkingStepState,
 };
 use opensecond_api::onboarding::ONBOARDING_CHANGED_EVENT;
 use opensecond_api::provisioning::PROVISIONING_EVENT;
@@ -37,8 +38,8 @@ use tokio_util::sync::CancellationToken;
 use crate::app::AppState;
 use crate::convert::room_to_api;
 use crate::error::ApiError;
-use crate::extract::{RoomParam, SignedIn, reject_execution_token};
-use crate::services::live::{LiveHub, Streamed, live_plan_to_thinking_steps};
+use crate::extract::{DeviceSessionOnly, RoomParam, SignedIn, reject_execution_token};
+use crate::services::live::{LiveHub, Streamed, is_valid_stream_id, live_plan_to_thinking_steps};
 use crate::services::sync::{SyncAccessScope, SyncLiveEvent, SyncServiceError};
 
 /// Asks proxies (nginx) not to buffer the stream.
@@ -55,9 +56,13 @@ struct StreamQueryParams {
     since: Option<u64>,
     #[serde(alias = "asAgent")]
     as_agent: Option<String>,
+    #[serde(alias = "streamId")]
+    stream_id: Option<String>,
+    #[serde(alias = "focusRoom")]
+    focus_room: Option<i64>,
 }
 
-/// Optional `?v=`, `?delivery=`, `?scope=`, `?since=`, and `?as_agent=` query parameters.
+/// Optional `?v=`, `?delivery=`, `?scope=`, `?since=`, `?as_agent=`, `?streamId=`, and `?focusRoom=` query parameters.
 #[derive(Clone, Debug)]
 pub(super) struct LiveStreamParams {
     v: Option<u8>,
@@ -65,6 +70,8 @@ pub(super) struct LiveStreamParams {
     scope: Option<String>,
     since: Option<u64>,
     as_agent: Option<String>,
+    stream_id: Option<String>,
+    focus_room: Option<RoomId>,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for LiveStreamParams {
@@ -93,12 +100,25 @@ impl<S: Send + Sync> FromRequestParts<S> for LiveStreamParams {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
+        let stream_id = params
+            .as_ref()
+            .and_then(|p| p.stream_id.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let focus_room = params
+            .as_ref()
+            .and_then(|p| p.focus_room)
+            .filter(|id| *id > 0)
+            .map(RoomId::new);
         Ok(Self {
             v,
             delivery,
             scope,
             since,
             as_agent,
+            stream_id,
+            focus_room,
         })
     }
 }
@@ -218,14 +238,47 @@ pub(super) async fn live(
         } else {
             Vec::new()
         };
-        let stream = sync_entity_stream(
-            replayed,
-            rx,
-            access_scope,
-            None,
-            false,
-            app.stopping().clone(),
-        );
+        let initial_focus = params.focus_room.filter(|r| access_scope.allows_room(*r));
+        let focus_reg = if let Some(ref stream_id) = params.stream_id {
+            if !is_valid_stream_id(stream_id) {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    axum::Json(ErrorBody::new("Invalid streamId.")),
+                )
+                    .into_response();
+            }
+            let Some((guard, focus_rx)) =
+                app.live().register_focus_stream(stream_id, initial_focus)
+            else {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    axum::Json(ErrorBody::new("Too many active multiplexed live streams.")),
+                )
+                    .into_response();
+            };
+            Some((guard, focus_rx))
+        } else {
+            None
+        };
+        let stream = match focus_reg {
+            Some((guard, focus_rx)) => futures_util::future::Either::Left(multiplexed_home_stream(
+                replayed,
+                rx,
+                access_scope,
+                app.live().clone(),
+                guard,
+                focus_rx,
+                app.stopping().clone(),
+            )),
+            None => futures_util::future::Either::Right(sync_entity_stream(
+                replayed,
+                rx,
+                access_scope,
+                None,
+                false,
+                app.stopping().clone(),
+            )),
+        };
         return ([NO_BUFFERING], Sse::new(stream).keep_alive(keep_alive)).into_response();
     }
 
@@ -728,6 +781,163 @@ fn live_message_visible_in_scope(
         opensecond_core::MessageId::new(msg.message.id.get()),
         ts,
     )
+}
+
+/// Updates the focused room subscribed for ephemeral typing/step frames on an active multiplexed
+/// Home SSE `v=5` stream opened with `?scope=home&streamId=...`.
+#[utoipa::path(
+    put,
+    path = "/api/live/focus",
+    tag = "live",
+    security(("bearer" = [])),
+    request_body = LiveFocusRequest,
+    responses(
+        (status = 200, description = "Focused room updated", body = LiveFocusReply),
+        (status = 400, description = "Invalid streamId", body = ErrorBody),
+        (status = 401, description = "No signed-in device session", body = ErrorBody),
+        (status = 404, description = "No active stream matches streamId", body = ErrorBody),
+    )
+)]
+pub(super) async fn focus(
+    State(app): State<AppState>,
+    _device: DeviceSessionOnly,
+    axum::Json(body): axum::Json<LiveFocusRequest>,
+) -> Response {
+    if !is_valid_stream_id(&body.stream_id) {
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(ErrorBody::new("Invalid streamId.")),
+        )
+            .into_response();
+    }
+    let room_id = body.room.map(|r| RoomId::new(r.get()));
+    if !app.live().set_focus_room(&body.stream_id, room_id) {
+        return (
+            StatusCode::NOT_FOUND,
+            axum::Json(ErrorBody::new("Active live stream not found.")),
+        )
+            .into_response();
+    }
+    axum::Json(LiveFocusReply {
+        ok: true,
+        room: body.room,
+    })
+    .into_response()
+}
+
+fn multiplexed_home_stream(
+    replayed: Vec<SyncLiveEvent>,
+    mut rx: broadcast::Receiver<SyncLiveEvent>,
+    scope: SyncAccessScope,
+    hub: LiveHub,
+    focus_guard: crate::services::live::HomeFocusGuard,
+    mut focus_rx: watch::Receiver<Option<RoomId>>,
+    stopping: CancellationToken,
+) -> impl Stream<Item = Result<Event, Infallible>> {
+    let (tx, out_rx) = mpsc::channel::<Event>(128);
+    tokio::spawn(async move {
+        let _guard = focus_guard;
+        let mut last_seq = 0_u64;
+        for ev in replayed {
+            if !ev.visible_in(&scope) {
+                continue;
+            }
+            let seq = ev.seq();
+            if seq > 0 && seq <= last_seq {
+                continue;
+            }
+            if seq > last_seq {
+                last_seq = seq;
+            }
+            if tx.send(ev.to_sse_event_for_scope(&scope)).await.is_err() {
+                return;
+            }
+        }
+        let mut current_focus = *focus_rx.borrow_and_update();
+        let mut room_rx = current_focus.filter(|r| scope.allows_room(*r)).map(|r| {
+            let (initial_snap, sub) = hub.subscribe_v2(r);
+            if (initial_snap.live.is_some() || !initial_snap.lanes.is_empty())
+                && let Ok(json) = serde_json::to_string(&initial_snap)
+            {
+                drop(tx.try_send(Event::default().event(SNAPSHOT_EVENT).data(json)));
+            }
+            sub
+        });
+        loop {
+            tokio::select! {
+                () = tx.closed() => return,
+                () = stopping.cancelled() => return,
+                changed = focus_rx.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    let next = *focus_rx.borrow_and_update();
+                    if next != current_focus {
+                        current_focus = next;
+                        room_rx = current_focus.filter(|r| scope.allows_room(*r)).map(|r| {
+                            let (initial_snap, sub) = hub.subscribe_v2(r);
+                            if (initial_snap.live.is_some() || !initial_snap.lanes.is_empty())
+                                && let Ok(json) = serde_json::to_string(&initial_snap)
+                            {
+                                drop(tx.try_send(Event::default().event(SNAPSHOT_EVENT).data(json)));
+                            }
+                            sub
+                        });
+                    }
+                }
+                recv = rx.recv() => match recv {
+                    Ok(ev) => {
+                        if !ev.visible_in(&scope) {
+                            continue;
+                        }
+                        let seq = ev.seq();
+                        if seq > 0 && seq <= last_seq {
+                            continue;
+                        }
+                        if seq > last_seq {
+                            last_seq = seq;
+                        }
+                        if tx.send(ev.to_sse_event_for_scope(&scope)).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => return,
+                },
+                maybe_room = async {
+                    match room_rx.as_mut() {
+                        Some(sub) => sub.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if let Ok(streamed) = maybe_room
+                        && let Some(ev) = focused_room_ephemeral_event(streamed.event)
+                    {
+                        // Non-blocking send drops superseded ephemeral typing/step frames under backpressure.
+                        drop(tx.try_send(ev));
+                    }
+                }
+            }
+        }
+    });
+    futures_util::stream::unfold(out_rx, |mut rx| async move {
+        rx.recv().await.map(|event| (Ok(event), rx))
+    })
+}
+
+fn focused_room_ephemeral_event(event: RoomStreamEvent) -> Option<Event> {
+    match event {
+        RoomStreamEvent::Snapshot(snap) => serde_json::to_string(&snap)
+            .ok()
+            .map(|json| Event::default().event(SNAPSHOT_EVENT).data(json)),
+        RoomStreamEvent::Step(step) => serde_json::to_string(&step)
+            .ok()
+            .map(|json| Event::default().event(STEP_EVENT).data(json)),
+        RoomStreamEvent::TurnEnd(end) => serde_json::to_string(&end)
+            .ok()
+            .map(|json| Event::default().event(TURN_END_EVENT).data(json)),
+        _ => None,
+    }
 }
 
 fn sync_entity_stream(

@@ -185,6 +185,21 @@ pub fn clamp_sync_limit(requested: Option<usize>) -> usize {
         .clamp(1, MAX_SYNC_LIMIT)
 }
 
+/// Clamps the number of rooms hydrated with messages during bootstrap (`0..=MAX_SYNC_ROOMS`).
+/// Passing `Some(0)` supports lightweight Stage-1 metadata-only bootstraps.
+#[must_use]
+pub fn clamp_bootstrap_rooms(requested: Option<usize>) -> usize {
+    requested.unwrap_or(MAX_SYNC_ROOMS).min(MAX_SYNC_ROOMS)
+}
+
+/// Clamps messages hydrated per room during bootstrap (`0..=DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM`).
+#[must_use]
+pub fn clamp_bootstrap_messages_per_room(requested: Option<usize>) -> usize {
+    requested
+        .unwrap_or(DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM)
+        .min(DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM)
+}
+
 /// Deduplicates `rooms` while preserving request order and capping length at [`MAX_SYNC_ROOMS`].
 #[must_use]
 pub fn normalize_room_list(rooms: &[RoomId]) -> Vec<RoomId> {
@@ -951,5 +966,27 @@ mod tests {
         });
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].seq, SyncCursor::new(6));
+    }
+
+    #[test]
+    fn bootstrap_clamp_helpers_bound_stage_one_and_full_requests() {
+        assert_eq!(clamp_bootstrap_rooms(None), MAX_SYNC_ROOMS);
+        assert_eq!(clamp_bootstrap_rooms(Some(0)), 0);
+        assert_eq!(clamp_bootstrap_rooms(Some(1)), 1);
+        assert_eq!(
+            clamp_bootstrap_rooms(Some(MAX_SYNC_ROOMS + 50)),
+            MAX_SYNC_ROOMS
+        );
+
+        assert_eq!(
+            clamp_bootstrap_messages_per_room(None),
+            DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM
+        );
+        assert_eq!(clamp_bootstrap_messages_per_room(Some(0)), 0);
+        assert_eq!(clamp_bootstrap_messages_per_room(Some(20)), 20);
+        assert_eq!(
+            clamp_bootstrap_messages_per_room(Some(DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM + 20)),
+            DEFAULT_BOOTSTRAP_MESSAGES_PER_ROOM
+        );
     }
 }

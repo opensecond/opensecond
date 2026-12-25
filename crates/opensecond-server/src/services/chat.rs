@@ -180,6 +180,9 @@ mod tests {
             name: name.to_owned(),
             kind: FileKind::of(name),
             size: 1,
+            width: None,
+            height: None,
+            thumbhash: None,
             created_at: Timestamp::from_second(1_800_000_000).unwrap(),
         }
     }

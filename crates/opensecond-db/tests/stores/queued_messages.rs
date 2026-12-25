@@ -10,6 +10,10 @@ use opensecond_db::TurnMark;
 use crate::common::{at, database};
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies full queued-message promotion lifecycle with quote and file metadata"
+)]
 async fn a_held_message_reaches_the_chat_only_when_promoted_after_the_reply_before_it() {
     let (_dir, db) = database().await;
     let messages = db.messages();
@@ -34,6 +38,9 @@ async fn a_held_message_reaches_the_chat_only_when_promoted_after_the_reply_befo
                 name: "notes.png".to_owned(),
                 kind: FileKind::Image,
                 size: 9,
+                width: None,
+                height: None,
+                thumbhash: None,
             },
             at(1),
         )

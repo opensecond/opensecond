@@ -8,6 +8,7 @@ use axum::response::{IntoResponse, Response};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::sync::{SyncQuery, SyncResponse};
 use opensecond_core::RoomId;
+use opensecond_core::http_encoding::{ContentEncoding, negotiate_encoding};
 use opensecond_core::sync::{clamp_sync_limit, normalize_room_list};
 
 use crate::app::AppState;
@@ -92,12 +93,19 @@ pub(super) async fn sync(
     let if_none_match = headers
         .get(opensecond_api::headers::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok());
+    let encoding = negotiate_encoding(
+        headers
+            .get(header::ACCEPT_ENCODING)
+            .and_then(|v| v.to_str().ok()),
+    );
     match Box::pin(app.sync().build_sync(SyncRequest {
         since,
         requested_rooms,
         limit,
         if_none_match,
         access_scope: &access_scope,
+        rooms_limit: params.rooms_limit,
+        messages_per_room: params.messages_per_room,
     }))
     .await
     {
@@ -113,18 +121,32 @@ pub(super) async fn sync(
                 .body(axum::body::Body::empty())
                 .unwrap_or_else(|_| ApiError::Internal.into_response())
         }
-        Ok(SyncBuildOutcome::Envelope { etag, response }) => {
-            let mut resp = Json(*response).into_response();
-            let headers = resp.headers_mut();
-            headers.insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static(CACHE_CONTROL),
-            );
-            headers.insert(header::VARY, HeaderValue::from_static(VARY_VALUE));
-            if let Ok(tag) = HeaderValue::from_str(&etag) {
-                headers.insert(header::ETAG, tag);
+        Ok(SyncBuildOutcome::Envelope { cached }) => {
+            let (body, content_encoding) = match encoding {
+                ContentEncoding::Zstd => match cached.zstd_bytes() {
+                    Some(bytes) => (bytes, Some("zstd")),
+                    None => (cached.body.clone(), None),
+                },
+                ContentEncoding::Gzip => match cached.gzip_bytes() {
+                    Some(bytes) => (bytes, Some("gzip")),
+                    None => (cached.body.clone(), None),
+                },
+                ContentEncoding::Identity => (cached.body.clone(), None),
+            };
+            let mut builder = Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CACHE_CONTROL, CACHE_CONTROL)
+                .header(header::VARY, VARY_VALUE);
+            if let Ok(tag) = HeaderValue::from_str(&cached.etag) {
+                builder = builder.header(header::ETAG, tag);
             }
-            resp
+            if let Some(value) = content_encoding {
+                builder = builder.header(header::CONTENT_ENCODING, value);
+            }
+            builder
+                .body(axum::body::Body::from(body))
+                .unwrap_or_else(|_| ApiError::Internal.into_response())
         }
         Err(SyncServiceError::InvalidAgent(msg)) => bad_request(msg),
         Err(SyncServiceError::Denied(msg)) => forbidden(msg),

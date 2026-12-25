@@ -90,6 +90,49 @@ pub fn is_resizable_image_content_type(content_type: &str) -> bool {
     )
 }
 
+/// Preferred output format for resized image thumbnails (`?fmt=`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ThumbnailFormat {
+    /// Server default: WebP for images with alpha, JPEG for opaque images.
+    #[default]
+    Auto,
+    /// Prefer WebP (for opaque images, servers may still choose JPEG if strictly smaller).
+    Webp,
+    /// Prefer JPEG.
+    Jpeg,
+}
+
+impl ThumbnailFormat {
+    /// Parses an optional `?fmt=` query parameter.
+    #[must_use]
+    pub fn parse(raw: Option<&str>) -> Self {
+        match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+            Some("webp") => Self::Webp,
+            Some("jpeg" | "jpg") => Self::Jpeg,
+            _ => Self::Auto,
+        }
+    }
+
+    /// Short canonical cache-key tag.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Webp => "webp",
+            Self::Jpeg => "jpeg",
+        }
+    }
+}
+
+/// Validates a resumable chunked upload session id (16..=64 lowercase ASCII hex characters).
+#[must_use]
+pub fn is_valid_upload_session_id(id: &str) -> bool {
+    (16..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 /// Computes target `(width, height)` for a downscaled thumbnail preserving aspect ratio.
 ///
 /// Returns `None` when either original dimension is zero or the image is already at or narrower
@@ -360,6 +403,12 @@ pub struct StoredFile {
     pub kind: FileKind,
     /// Its size in bytes.
     pub size: u64,
+    /// Optional intrinsic image width in pixels.
+    pub width: Option<u32>,
+    /// Optional intrinsic image height in pixels.
+    pub height: Option<u32>,
+    /// Optional base64-encoded `ThumbHash` placeholder for images.
+    pub thumbhash: Option<String>,
     /// When it was stored.
     pub created_at: Timestamp,
 }
@@ -375,6 +424,12 @@ pub struct NewFile {
     pub kind: FileKind,
     /// Its size in bytes.
     pub size: u64,
+    /// Optional intrinsic image width in pixels.
+    pub width: Option<u32>,
+    /// Optional intrinsic image height in pixels.
+    pub height: Option<u32>,
+    /// Optional base64-encoded `ThumbHash` placeholder for images.
+    pub thumbhash: Option<String>,
 }
 
 #[cfg(test)]
@@ -502,5 +557,22 @@ mod tests {
         assert_eq!(thumbnail_dimensions(1600, 900, 400), Some((400, 225)));
         assert_eq!(thumbnail_dimensions(1000, 1, 100), Some((100, 1)));
         assert_eq!(thumbnail_dimensions(1000, 667, 300), Some((300, 200)));
+    }
+
+    #[test]
+    fn thumbnail_format_and_upload_session_id_validation() {
+        assert_eq!(ThumbnailFormat::parse(None), ThumbnailFormat::Auto);
+        assert_eq!(ThumbnailFormat::parse(Some("WEBP")), ThumbnailFormat::Webp);
+        assert_eq!(ThumbnailFormat::parse(Some("jpg")), ThumbnailFormat::Jpeg);
+        assert_eq!(ThumbnailFormat::parse(Some("jpeg")), ThumbnailFormat::Jpeg);
+        assert_eq!(ThumbnailFormat::parse(Some("avif")), ThumbnailFormat::Auto);
+        assert_eq!(ThumbnailFormat::Webp.as_str(), "webp");
+
+        assert!(is_valid_upload_session_id("0123456789abcdef"));
+        assert!(is_valid_upload_session_id(&"a".repeat(64)));
+        assert!(!is_valid_upload_session_id("0123456789abcde"));
+        assert!(!is_valid_upload_session_id(&"a".repeat(65)));
+        assert!(!is_valid_upload_session_id("0123456789ABCDEF"));
+        assert!(!is_valid_upload_session_id("../0123456789abcdef"));
     }
 }

@@ -38,6 +38,9 @@ impl FileStore {
             name: Set(new.name),
             kind: Set(new.kind.into()),
             size: Set(i64::try_from(new.size).unwrap_or(i64::MAX)),
+            width: Set(new.width.and_then(|v| i32::try_from(v).ok())),
+            height: Set(new.height.and_then(|v| i32::try_from(v).ok())),
+            thumbhash: Set(new.thumbhash),
             created_at: Set(millis(now)),
             ..Default::default()
         }
@@ -222,6 +225,9 @@ fn from_row(row: file::Model) -> Result<StoredFile, DbError> {
         name: row.name,
         kind: row.kind.into(),
         size: u64::try_from(row.size).unwrap_or(0),
+        width: row.width.and_then(|v| u32::try_from(v).ok()),
+        height: row.height.and_then(|v| u32::try_from(v).ok()),
+        thumbhash: row.thumbhash,
         created_at: instant(row.created_at)?,
     })
 }

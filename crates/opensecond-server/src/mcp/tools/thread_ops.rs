@@ -869,6 +869,9 @@ async fn try_steer_runner_session(
                         .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned()),
                     url: String::new(),
                     path: Some(path.clone()),
+                    width: None,
+                    height: None,
+                    thumbhash: None,
                 })
                 .collect();
             ctx.app

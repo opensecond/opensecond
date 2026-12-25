@@ -176,6 +176,9 @@ async fn snapshot_keeps_older_pinned_messages_with_files_beyond_newest_page() {
                 name: "spec.png".to_owned(),
                 kind: FileKind::Image,
                 size: 128,
+                width: None,
+                height: None,
+                thumbhash: None,
             },
             at(0),
         )

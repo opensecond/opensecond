@@ -25,6 +25,34 @@ use tokio::sync::{broadcast, watch};
 /// a fresh snapshot.
 const STREAM_CAPACITY: usize = 256;
 
+/// Maximum concurrent multiplexed Home SSE focus registrations retained by [`LiveHub`].
+const MAX_FOCUS_STREAMS: usize = 256;
+
+/// Validates a multiplexed Home SSE `streamId` (`1..=64` ASCII letters, digits, `-`, or `_`).
+#[must_use]
+pub fn is_valid_stream_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// RAII registration guard removing a multiplexed Home SSE stream's focus channel on drop.
+#[derive(Debug)]
+pub struct HomeFocusGuard {
+    stream_id: String,
+    registry: Arc<Mutex<HashMap<String, watch::Sender<Option<RoomId>>>>>,
+}
+
+impl Drop for HomeFocusGuard {
+    fn drop(&mut self) {
+        self.registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.stream_id);
+    }
+}
+
 /// Maximum UTF-8 bytes of live thinking summary retained in [`Live::thinking`].
 pub(crate) const MAX_LIVE_THINKING_BYTES: usize = 2048;
 
@@ -193,6 +221,7 @@ impl RoomLive {
 #[derive(Clone, Debug)]
 pub struct LiveHub {
     rooms: Arc<Mutex<HashMap<RoomId, RoomLive>>>,
+    focus_streams: Arc<Mutex<HashMap<String, watch::Sender<Option<RoomId>>>>>,
     plugin_events: broadcast::Sender<PluginLiveEvent>,
     onboarding_events: broadcast::Sender<OnboardingChangedEvent>,
     provisioning_events: broadcast::Sender<ProvisionProgressEvent>,
@@ -206,6 +235,7 @@ impl Default for LiveHub {
         let (provisioning_events, _) = broadcast::channel(STREAM_CAPACITY);
         Self {
             rooms: Arc::default(),
+            focus_streams: Arc::default(),
             plugin_events,
             onboarding_events,
             provisioning_events,
@@ -215,6 +245,52 @@ impl Default for LiveHub {
 }
 
 impl LiveHub {
+    /// Registers a multiplexed Home SSE `stream_id` with an optional initial focused room.
+    /// Returns `None` if `stream_id` is invalid or the registry hit `MAX_FOCUS_STREAMS`.
+    #[must_use]
+    pub fn register_focus_stream(
+        &self,
+        stream_id: &str,
+        initial_room: Option<RoomId>,
+    ) -> Option<(HomeFocusGuard, watch::Receiver<Option<RoomId>>)> {
+        if !is_valid_stream_id(stream_id) {
+            return None;
+        }
+        let (tx, rx) = watch::channel(initial_room);
+        let mut map = self
+            .focus_streams
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !map.contains_key(stream_id) && map.len() >= MAX_FOCUS_STREAMS {
+            return None;
+        }
+        map.insert(stream_id.to_owned(), tx);
+        Some((
+            HomeFocusGuard {
+                stream_id: stream_id.to_owned(),
+                registry: Arc::clone(&self.focus_streams),
+            },
+            rx,
+        ))
+    }
+
+    /// Updates the focused room for an active multiplexed Home SSE `stream_id`.
+    /// Returns `false` when no active stream matches `stream_id`.
+    #[must_use]
+    pub fn set_focus_room(&self, stream_id: &str, room: Option<RoomId>) -> bool {
+        if !is_valid_stream_id(stream_id) {
+            return false;
+        }
+        let map = self
+            .focus_streams
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(tx) = map.get(stream_id) else {
+            return false;
+        };
+        tx.send_replace(room);
+        true
+    }
     /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) that this
     /// hub bumps on every live state mutation.
     pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
