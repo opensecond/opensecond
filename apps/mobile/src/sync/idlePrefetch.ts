@@ -150,18 +150,23 @@ export function createIdlePrefetcher(options: IdlePrefetchOptions) {
         defaultConcurrency: concurrency,
       });
 
-      // 1. Agent Info metadata (skipped on slow/cellular when cached or while within freshness TTL).
+      // 1. Agent Info metadata (skipped on slow/cellular when cached or while full info / Wave 2 summary is fresh).
       const cachedAgents = mirror.listAgents(serverId);
       const cachedAgentInfoById = new Map(
         mirror.listEntitiesByKind<AgentInfoResponse>(serverId, ENTITY_KINDS.AGENT_INFO).map((e) => [e.entityKey, e]),
       );
+      const cachedAgentSummaryById = new Map(mirror.listEntitiesByKind(serverId, ENTITY_KINDS.AGENT_SUMMARY).map((e) => [e.entityKey, e]));
       const shouldFetchAgentMetadata = budget.prefetchMetadataNPlusOne || cachedAgents.length === 0;
       const nowMs = now();
       const lastListMs = lastAgentsListAt.get(serverId);
       const agentsListFresh =
         cachedAgents.length > 0 &&
         ((lastListMs !== undefined && isMetadataFresh(new Date(lastListMs).toISOString(), nowMs, metadataFreshTtlMs)) ||
-          cachedAgents.every((a) => isMetadataFresh(a.updatedAt, nowMs, metadataFreshTtlMs)));
+          cachedAgents.every(
+            (a) =>
+              isMetadataFresh(a.updatedAt, nowMs, metadataFreshTtlMs) ||
+              isMetadataFresh(cachedAgentSummaryById.get(a.id)?.updatedAt, nowMs, metadataFreshTtlMs),
+          ));
 
       if (shouldFetchAgentMetadata && !checkContention()) {
         let agents: Agent[] = [];
@@ -181,7 +186,12 @@ export function createIdlePrefetcher(options: IdlePrefetchOptions) {
         }
         const agentIds = [...new Set([...agents.map((a) => a.id), ...cachedAgents.map((a) => a.id)])].filter((agentId) => {
           const cachedInfo = cachedAgentInfoById.get(agentId);
-          return !isMetadataFresh(cachedInfo?.updatedAt, now(), metadataFreshTtlMs);
+          const cachedSummary = cachedAgentSummaryById.get(agentId);
+          const checkNow = now();
+          return (
+            !isMetadataFresh(cachedInfo?.updatedAt, checkNow, metadataFreshTtlMs) &&
+            !isMetadataFresh(cachedSummary?.updatedAt, checkNow, metadataFreshTtlMs)
+          );
         });
         if (agentIds.length > 0) {
           contended =
@@ -207,18 +217,27 @@ export function createIdlePrefetcher(options: IdlePrefetchOptions) {
 
       if (checkContention()) return;
 
-      // 2. Group Info rosters (deduplicated and skipped when fresh or on slow/cellular links).
+      // 2. Group Info rosters (deduplicated and skipped when full info or Wave 2 summary is fresh, or on slow/cellular links).
       const allRooms = mirror.listRooms(serverId).filter((r) => !r.archived);
       const cachedGroupInfoByRoom = new Map(
         mirror.listEntitiesByKind<GroupInfoResponse>(serverId, ENTITY_KINDS.GROUP_INFO).map((e) => [e.entityKey, e]),
+      );
+      const cachedGroupSummaryByRoom = new Map(
+        mirror.listEntitiesByKind(serverId, ENTITY_KINDS.GROUP_SUMMARY).map((e) => [e.entityKey, e]),
       );
       if (budget.prefetchMetadataNPlusOne) {
         const seenGroupIds = new Set<number>();
         const staleGroupRooms = allRooms.filter((r) => {
           if (r.kind !== "ongoing" || seenGroupIds.has(r.id)) return false;
           seenGroupIds.add(r.id);
-          const cachedInfo = cachedGroupInfoByRoom.get(String(r.id));
-          return !isMetadataFresh(cachedInfo?.updatedAt, now(), metadataFreshTtlMs);
+          const roomKey = String(r.id);
+          const cachedInfo = cachedGroupInfoByRoom.get(roomKey);
+          const cachedSummary = cachedGroupSummaryByRoom.get(roomKey);
+          const checkNow = now();
+          return (
+            !isMetadataFresh(cachedInfo?.updatedAt, checkNow, metadataFreshTtlMs) &&
+            !isMetadataFresh(cachedSummary?.updatedAt, checkNow, metadataFreshTtlMs)
+          );
         });
         if (staleGroupRooms.length > 0) {
           contended =

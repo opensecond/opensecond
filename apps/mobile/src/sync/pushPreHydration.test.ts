@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMirrorDb } from "@/mirror";
 import { createNodeSqliteAdapter } from "@/mirror/nodeSqliteAdapter";
+import { createAppGroupPreHydrationStorage } from "./expoPushPreHydrationStorage";
 import {
   DEFAULT_APP_GROUP_ID,
   drainPushPreHydration,
@@ -16,6 +17,10 @@ import {
   type PreHydrationMirrorTarget,
   type PreHydrationStorageAdapter,
 } from "./pushPreHydration";
+
+vi.mock("expo-constants", () => ({ default: { expoConfig: null } }));
+vi.mock("expo-file-system", () => ({ Directory: class {}, File: class {}, Paths: { appleSharedContainers: {} } }));
+vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 
 function createMemoryPreHydrationStorage(initial: string | null) {
   let value = initial;
@@ -282,5 +287,70 @@ describe("pushPreHydration", () => {
     expect(resilient.cleared).toBe(false);
     expect(onError).toHaveBeenCalledTimes(1);
     expect(mirror.listMessages("srv-c", 3, 10)).toHaveLength(1);
+  });
+
+  it("returns sorted updatedRoomIds and handles App Group storage safely across iOS, missing containers, and non-iOS", async () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const mirror = createMirrorDb(adapter);
+    const jsonl = [
+      JSON.stringify({ schemaVersion: 1, serverId: "srv-g", roomId: 9, messageId: 1, text: "B", createdAt: "2026-12-25T11:00:00.000Z" }),
+      JSON.stringify({ schemaVersion: 1, serverId: "srv-g", roomId: 3, messageId: 2, text: "A", createdAt: "2026-12-25T11:00:01.000Z" }),
+    ].join("\n");
+
+    let stored: string | null = jsonl;
+    const files = new Map<string, string>();
+    const iosStorage = createAppGroupPreHydrationStorage({
+      isIos: true,
+      appGroupIds: ["group.ai.opensecond.mobile"],
+      getSharedContainers: () => ({ "group.ai.opensecond.mobile": { uri: "file:///group/" } }),
+      createFile: (_container, segments) => {
+        const key = segments.join("/");
+        return {
+          get exists() {
+            return files.has(key);
+          },
+          text: () => Promise.resolve(files.get(key) ?? ""),
+          create: () => undefined,
+          write: (contents: string) => {
+            files.set(key, contents);
+          },
+          delete: () => {
+            files.delete(key);
+          },
+        };
+      },
+    });
+    await iosStorage.write?.(stored);
+    const result = await drainPushPreHydration({ storage: iosStorage, mirror, serverId: "srv-g" });
+    expect(result.updatedRoomIds).toEqual([3, 9]);
+    expect(result.cleared).toBe(true);
+    expect(await iosStorage.read()).toBeNull();
+    stored = null;
+    expect(stored).toBeNull();
+
+    const androidStorage = createAppGroupPreHydrationStorage({
+      isIos: false,
+      appGroupIds: ["group.ai.opensecond.mobile"],
+      getSharedContainers: () => {
+        throw new Error("should not be called");
+      },
+      createFile: () => {
+        throw new Error("should not be called");
+      },
+    });
+    expect(await androidStorage.read()).toBeNull();
+    await androidStorage.write?.("ignored");
+    await androidStorage.clear();
+
+    const missingContainerStorage = createAppGroupPreHydrationStorage({
+      isIos: true,
+      appGroupIds: ["group.ai.opensecond.mobile"],
+      getSharedContainers: () => ({}),
+      createFile: () => {
+        throw new Error("should not be called");
+      },
+    });
+    expect(await missingContainerStorage.read()).toBeNull();
+    adapter.closeSync();
   });
 });

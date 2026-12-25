@@ -29,6 +29,8 @@ export interface NativeCryptoBackend {
   hmacSha256(key: Uint8Array, data: Uint8Array): Uint8Array;
   decompressGzip(data: Uint8Array): Uint8Array;
   decompressZstd(data: Uint8Array): Uint8Array;
+  isZstdDictSupported(): boolean;
+  decompressZstdWithDict(data: Uint8Array, dict: Uint8Array): Uint8Array | null;
   compressZstd(data: Uint8Array, level?: number): Uint8Array;
 }
 
@@ -38,6 +40,7 @@ export interface NativeCryptoBackend {
  */
 export interface NativeCryptoBridge {
   isZstdSupported?(): boolean;
+  isZstdDictSupported?(): boolean;
   x25519KeyPair(): Uint8Array | null;
   x25519PublicKey(privateKey: Uint8Array): Uint8Array | null;
   x25519SharedSecret(privateKey: Uint8Array, publicKey: Uint8Array): Uint8Array | null;
@@ -51,6 +54,7 @@ export interface NativeCryptoBridge {
   hmacSha256(key: Uint8Array, data: Uint8Array): Uint8Array;
   decompressGzip(data: Uint8Array): Uint8Array;
   decompressZstd(data: Uint8Array): Uint8Array | null;
+  decompressZstdWithDict?(data: Uint8Array, dict: Uint8Array): Uint8Array | null;
   compressZstd(data: Uint8Array, level: number): Uint8Array | null;
 }
 
@@ -216,6 +220,14 @@ export function createJsCryptoBackend(random: RandomBytes = defaultRandomBytes):
       return zstdDecompress(data);
     },
 
+    isZstdDictSupported() {
+      return false;
+    },
+
+    decompressZstdWithDict() {
+      return null;
+    },
+
     compressZstd(data) {
       return encodeZstdFrame(data);
     },
@@ -237,6 +249,12 @@ export function createNativeCryptoBackend(
     nativeZstd = Boolean(bridge.isZstdSupported?.());
   } catch {
     nativeZstd = false;
+  }
+  let nativeZstdDict = false;
+  try {
+    nativeZstdDict = Boolean(bridge.isZstdDictSupported?.() && typeof bridge.decompressZstdWithDict === "function");
+  } catch {
+    nativeZstdDict = false;
   }
 
   return {
@@ -383,6 +401,22 @@ export function createNativeCryptoBackend(
       return fallback.decompressZstd(data);
     },
 
+    isZstdDictSupported() {
+      return nativeZstdDict;
+    },
+
+    decompressZstdWithDict(data, dict) {
+      if (!nativeZstdDict || data.length === 0 || dict.length === 0 || typeof bridge.decompressZstdWithDict !== "function") {
+        return null;
+      }
+      try {
+        const out = bridge.decompressZstdWithDict(data, dict);
+        return out === null ? null : new Uint8Array(out);
+      } catch {
+        return null;
+      }
+    },
+
     compressZstd(data, level = 3) {
       if (!nativeZstd) {
         return fallback.compressZstd(data, level);
@@ -430,6 +464,15 @@ export function toConnectCryptoProvider(backend: NativeCryptoBackend): ConnectCr
   }
   if (backend.supportsNativeZstd) {
     provider.compressZstd = (data, level) => backend.compressZstd(data, level);
+  }
+  if (backend.isZstdDictSupported()) {
+    provider.decompressZstdWithDict = (data, dict) => {
+      const out = backend.decompressZstdWithDict(data, dict);
+      if (out === null) {
+        throw new Error("Failed to decompress dictionary zstd payload");
+      }
+      return out;
+    };
   }
   return provider;
 }

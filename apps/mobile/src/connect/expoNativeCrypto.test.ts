@@ -1,4 +1,4 @@
-import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { zstdCompressSync, zstdDecompressSync, type ZstdOptions } from "node:zlib";
 import {
   acceptingGzip,
   concatBytes,
@@ -10,6 +10,7 @@ import {
   resetConnectCryptoProvider,
   SEALED_VERSION_XX,
   SealedSessionClient,
+  SYNC_DICT_V1_BYTES,
   utf8Decode,
   utf8Encode,
   YamuxSession,
@@ -19,6 +20,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NativeCryptoHybrid } from "../../modules/native-crypto";
 import { initExpoNativeCrypto } from "./expoNativeCrypto";
 import { createJsCryptoBackend, resetNativeCryptoBackend, type NativeCryptoBridge } from "./nativeCrypto";
+
+// @types/node ~22.18 omits the Node 22.23 Zstd `dictionary` option on ZstdOptions.
+const withDict = (dictionary: Uint8Array): ZstdOptions => ({ dictionary }) as unknown as ZstdOptions;
 
 const mockState = vi.hoisted(() => ({
   nitro: null as NativeCryptoHybrid | null,
@@ -55,6 +59,9 @@ function createSpiedNitroHybrid() {
   );
   const decompressGzip = vi.fn((data: ArrayBuffer) => toArrayBuffer(js.decompressGzip(new Uint8Array(data))));
   const decompressZstd = vi.fn((data: ArrayBuffer) => toArrayBuffer(new Uint8Array(zstdDecompressSync(new Uint8Array(data)))));
+  const decompressZstdWithDict = vi.fn((data: ArrayBuffer, dict: ArrayBuffer) =>
+    toArrayBuffer(new Uint8Array(zstdDecompressSync(new Uint8Array(data), withDict(new Uint8Array(dict))))),
+  );
   const compressZstd = vi.fn((data: ArrayBuffer) => toArrayBuffer(new Uint8Array(zstdCompressSync(new Uint8Array(data)))));
 
   const hybrid: NativeCryptoHybrid = {
@@ -62,6 +69,7 @@ function createSpiedNitroHybrid() {
     equals: () => false,
     dispose: () => {},
     isZstdSupported: () => true,
+    isZstdDictSupported: () => true,
     x25519KeyPair: () => {
       const kp = js.x25519KeyPair();
       return toArrayBuffer(concatBytes(kp.privateKey, kp.publicKey));
@@ -81,6 +89,7 @@ function createSpiedNitroHybrid() {
     hmacSha256,
     decompressGzip,
     decompressZstd,
+    decompressZstdWithDict,
     compressZstd,
   };
 
@@ -95,6 +104,7 @@ function createSpiedNitroHybrid() {
       hmacSha256,
       decompressGzip,
       decompressZstd,
+      decompressZstdWithDict,
     },
   };
 }
@@ -298,5 +308,25 @@ describe("initExpoNativeCrypto", () => {
     const payload = utf8Encode("pure-js fzstd fallback payload");
     const decoded = provider!.decompressZstd!(new Uint8Array(zstdCompressSync(payload)));
     expect(utf8Decode(decoded)).toBe("pure-js fzstd fallback payload");
+    expect(provider!.decompressZstdWithDict).toBeUndefined();
+  });
+
+  it("exposes decompressZstdWithDict on ConnectCryptoProvider only when native dict support is true", () => {
+    const { hybrid, spies } = createSpiedNitroHybrid();
+    mockState.nitro = hybrid;
+    const backend = initExpoNativeCrypto();
+    expect(backend.isZstdDictSupported()).toBe(true);
+    const provider = getConnectCryptoProvider();
+    expect(provider?.decompressZstdWithDict).toBeTypeOf("function");
+
+    const raw = utf8Encode('{"seq":1,"reset":false}');
+    const compressed = new Uint8Array(zstdCompressSync(raw, withDict(SYNC_DICT_V1_BYTES)));
+    expect(utf8Decode(provider!.decompressZstdWithDict!(compressed, SYNC_DICT_V1_BYTES))).toBe('{"seq":1,"reset":false}');
+    expect(spies.decompressZstdWithDict).toHaveBeenCalledOnce();
+
+    mockState.nitro = { ...hybrid, isZstdDictSupported: () => false };
+    const disabled = initExpoNativeCrypto();
+    expect(disabled.isZstdDictSupported()).toBe(false);
+    expect(getConnectCryptoProvider()?.decompressZstdWithDict).toBeUndefined();
   });
 });

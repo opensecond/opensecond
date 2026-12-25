@@ -5,8 +5,12 @@ import type {
   Approval,
   GroupInfoResponse,
   GroupMemberView,
+  RoomContextUsage,
+  RoomNotificationPrefs,
   RoomRow,
   SpaceView,
+  SyncAgentSummary,
+  SyncGroupSummary,
   ThreadDetail,
   ThreadSummary,
 } from "@opensecond/api-types";
@@ -49,6 +53,11 @@ export interface SyncEnvelopeInput {
   approvals?: readonly Approval[];
   entities?: readonly SyncEnvelopeEntityInput[];
   tombstones?: readonly SyncEnvelopeTombstone[];
+  agentSummaries?: readonly SyncAgentSummary[];
+  groupSummaries?: readonly SyncGroupSummary[];
+  roomContexts?: Readonly<Record<string, RoomContextUsage>>;
+  pinnedCounts?: Readonly<Record<string, number>>;
+  roomNotifications?: Readonly<Record<string, RoomNotificationPrefs>>;
 }
 
 /** Typed entity delta envelope returned by `GET /api/sync?since=&rooms=&limit=`. */

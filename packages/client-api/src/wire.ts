@@ -116,6 +116,7 @@ export const SSE_EVENTS = {
   PLUGIN_EVENT: "plugin_event",
   GOALS: "goals",
   PROVISION: "provision",
+  ZSTD: "zstd",
 } as const;
 
 export const WORKSPACE_MIGRATION_SSE_EVENT = "migration";

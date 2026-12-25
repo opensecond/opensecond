@@ -17,11 +17,12 @@ export interface ConnectCryptoProvider {
   sha256(data: Uint8Array): Uint8Array;
   hmacSha256(key: Uint8Array, data: Uint8Array): Uint8Array;
   decompressZstd?: (data: Uint8Array) => Uint8Array;
+  decompressZstdWithDict?: (data: Uint8Array, dict: Uint8Array) => Uint8Array;
   decompressGzip?: (data: Uint8Array) => Uint8Array;
   compressZstd?: (data: Uint8Array, level?: number) => Uint8Array | null;
 }
 
-export type ConnectDecompressionProvider = Pick<ConnectCryptoProvider, "decompressZstd" | "decompressGzip">;
+export type ConnectDecompressionProvider = Pick<ConnectCryptoProvider, "decompressZstd" | "decompressZstdWithDict" | "decompressGzip">;
 
 /** Default pure-JS `@noble` crypto provider; HTTP decompression stays unset so `http1` streams gzip via `fflate`. */
 export const defaultConnectCryptoProvider: ConnectCryptoProvider = {

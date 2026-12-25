@@ -7,6 +7,7 @@ import { createChatStore } from "@/state/chat";
 import { createSqliteDraftStore, selectDraftText } from "@/state/drafts";
 import { queryKeys } from "@/state/query";
 import { createSyncEngine } from "./syncEngine";
+import type { PreHydrationStorageAdapter } from "./pushPreHydration";
 
 function jsonRes(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -19,6 +20,8 @@ function buildHarness(
   fetchImpl: Fetch,
   options?: {
     legacySnapshot?: { raw: string | null };
+    pushPreHydrationStorage?: PreHydrationStorageAdapter;
+    supportsZstdDictV1?: () => boolean;
     debounceMs?: number;
     canNetwork?: () => boolean;
     isDeviceOffline?: () => boolean;
@@ -75,6 +78,8 @@ function buildHarness(
     },
     imageLoader,
     legacySnapshot,
+    pushPreHydrationStorage: options?.pushPreHydrationStorage,
+    supportsZstdDictV1: options?.supportsZstdDictV1,
     isForeground: () => true,
     canNetwork: options?.canNetwork ?? (() => true),
     isDeviceOffline: options?.isDeviceOffline,
@@ -1426,6 +1431,197 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
     // Subsequent sync requests since=103 so 101 and 102 are neither skipped nor reapplied.
     await h.engine.syncNow(sid, { activeRoomId: 1, triggerPrefetch: false });
     expect(syncCalls[3]).toEqual({ since: "103", roomsLimit: null, ifNoneMatch: 'W/"sync-103"' });
+
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
+
+  it("sends includeSummaries=true on Stage-1 and deltas (not Stage-2) and gates X-OpenSecond-Zstd-Dict: v1 on supportsZstdDictV1", async () => {
+    const seen: { includeSummaries: string | null; roomsLimit: string | null; dictHeader: string | null }[] = [];
+    let dictSupported = false;
+    const h = buildHarness(
+      (url, init) => {
+        const parsed = new URL(url);
+        if (parsed.pathname !== "/api/sync") return Promise.resolve(jsonRes(404, {}));
+        seen.push({
+          includeSummaries: parsed.searchParams.get("includeSummaries"),
+          roomsLimit: parsed.searchParams.get("roomsLimit"),
+          dictHeader: new Headers(init.headers).get("X-OpenSecond-Zstd-Dict"),
+        });
+        const since = parsed.searchParams.get("since");
+        const roomsLimit = parsed.searchParams.get("roomsLimit");
+        if (since === "0" && roomsLimit === "3") {
+          return Promise.resolve(
+            jsonRes(200, {
+              seq: 10,
+              hasMore: false,
+              rooms: [
+                { id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1, lastId: 1 },
+                { id: 2, name: "Other", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1, lastId: 2 },
+              ],
+              messagesByRoom: { "1": [{ id: 1, text: "hi", mine: false, at: "2026-12-25T10:00:00Z", time: "10:00" }] },
+            }),
+          );
+        }
+        return Promise.resolve(jsonRes(200, { seq: 11, hasMore: false, messagesByRoom: {} }));
+      },
+      { supportsZstdDictV1: () => dictSupported },
+    );
+
+    const sid = "machine:wave2-flags";
+    await h.engine.syncNow(sid, { activeRoomId: 1, triggerPrefetch: false });
+    await h.engine.runStage2Bootstrap(sid, 1);
+    dictSupported = true;
+    await h.engine.syncNow(sid, { activeRoomId: 1, triggerPrefetch: false });
+
+    expect(seen).toEqual([
+      { includeSummaries: "true", roomsLimit: "3", dictHeader: null },
+      { includeSummaries: null, roomsLimit: "1", dictHeader: null },
+      { includeSummaries: "true", roomsLimit: null, dictHeader: "v1" },
+    ]);
+
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
+
+  it("skips N+1 agent/group info fetches in idlePrefetch when fresh Wave 2 summaries exist, and refetches once expired", async () => {
+    const baseMs = Date.parse("2026-12-25T12:00:00.000Z");
+    let clockMs = baseMs;
+    const calls: string[] = [];
+    const h = buildHarness((url) => {
+      const path = new URL(url).pathname;
+      calls.push(path);
+      if (path === "/api/agents") return Promise.resolve(jsonRes(200, { agents: [] }));
+      if (path === "/api/agents/helper-1/info") {
+        return Promise.resolve(
+          jsonRes(200, {
+            id: "helper-1",
+            name: "Helper",
+            enabled: true,
+            principalKind: "internal_specialist",
+            homeSpaceId: 1,
+            dmRoomId: 2,
+          }),
+        );
+      }
+      if (path === "/api/rooms/14/info") {
+        return Promise.resolve(
+          jsonRes(200, {
+            room: 14,
+            name: "Ops",
+            kind: "ongoing",
+            visibility: "public",
+            spaceId: 1,
+            archived: false,
+            starred: false,
+            members: [],
+          }),
+        );
+      }
+      if (path === "/api/history") return Promise.resolve(jsonRes(200, { chat: [] }));
+      return Promise.resolve(jsonRes(404, {}));
+    });
+    const sid = "machine:summary-skip";
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const mirror = createMirrorDb(adapter, { now: () => new Date(clockMs).toISOString() });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const api = h.api;
+    const chatStore = createChatStore(api);
+    const engine = createSyncEngine({
+      mirror,
+      api,
+      queryClient,
+      chatStore,
+      isForeground: () => true,
+      canNetwork: () => true,
+      now: () => clockMs,
+    });
+
+    mirror.applySyncEnvelope(sid, {
+      seq: 1,
+      reset: true,
+      rooms: [{ id: 14, name: "Ops", kind: "ongoing", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1 }],
+      agents: [{ id: "helper-1", name: "Helper", enabled: true, principal: "owner" }],
+    });
+    // Backdate room/agent base rows so only the fresh Wave 2 summaries keep metadata fresh.
+    mirror.adapter.runSync("UPDATE agents SET updated_at = ? WHERE server_id = ?", ["2026-12-25T11:00:00.000Z", sid]);
+    mirror.applySyncEnvelope(sid, {
+      seq: 2,
+      agentSummaries: [
+        {
+          agentId: "helper-1",
+          name: "Helper",
+          enabled: true,
+          availabilityStatus: "active",
+          principalKind: "internal_specialist",
+          homeSpaceId: 1,
+        },
+      ],
+      groupSummaries: [{ roomId: 14, memberCount: 2, agentCount: 1 }],
+    });
+
+    await engine.idlePrefetch.runNow(sid, 14);
+    expect(calls).not.toContain("/api/agents");
+    expect(calls).not.toContain("/api/agents/helper-1/info");
+    expect(calls).not.toContain("/api/rooms/14/info");
+
+    // Advance past 5 min TTL: N+1 fetches resume.
+    clockMs = baseMs + 6 * 60_000;
+    calls.length = 0;
+    await engine.idlePrefetch.runNow(sid, 14);
+    expect(calls).toContain("/api/agents/helper-1/info");
+    expect(calls).toContain("/api/rooms/14/info");
+
+    engine.dispose();
+    h.engine.dispose();
+    adapter.closeSync();
+    h.adapter.closeSync();
+  });
+
+  it("drains push pre-hydration on cold start and foreground resume and publishes hydrated rooms at frame 0", async () => {
+    let staged: string | null = JSON.stringify({
+      schemaVersion: 1,
+      serverId: "machine:push-boot",
+      roomId: 42,
+      messageId: 777,
+      text: "Push-tapped reply",
+      createdAt: "2026-12-25T12:00:00.000Z",
+    });
+    const storage: PreHydrationStorageAdapter = {
+      read: vi.fn(() => Promise.resolve(staged)),
+      clear: vi.fn(() => {
+        staged = null;
+        return Promise.resolve();
+      }),
+    };
+    const h = buildHarness(() => Promise.resolve(jsonRes(200, { seq: 1, hasMore: false, messagesByRoom: {} })), {
+      pushPreHydrationStorage: storage,
+    });
+    const sid = "machine:push-boot";
+    h.engine.hydrateSync(sid, 1);
+    const bootRevision = h.engine.mirrorStore.getState().revision;
+
+    const bootRes = await h.engine.drainPushPreHydration(sid, 1);
+    expect(bootRes?.ingestedCount).toBe(1);
+    expect(bootRes?.updatedRoomIds).toEqual([42]);
+    expect(h.mirror.listMessages(sid, 42, 10).map((m) => m.text)).toEqual(["Push-tapped reply"]);
+    expect(h.chatStore.getState().chats[42]?.map((m) => m.text)).toEqual(["Push-tapped reply"]);
+    expect(h.engine.mirrorStore.getState().revision).toBeGreaterThan(bootRevision);
+
+    // Stage a second message and trigger foreground resume.
+    staged = JSON.stringify({
+      schemaVersion: 1,
+      serverId: sid,
+      roomId: 42,
+      messageId: 778,
+      text: "Foreground push reply",
+      createdAt: "2026-12-25T12:01:00.000Z",
+    });
+    h.engine.setForeground(false);
+    h.engine.setForeground(true);
+    await vi.waitFor(() => {
+      expect(h.chatStore.getState().chats[42]?.map((m) => m.id)).toEqual([777, 778]);
+    });
 
     h.engine.dispose();
     h.adapter.closeSync();

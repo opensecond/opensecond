@@ -7,6 +7,7 @@ import type { OpenSecondNativeCrypto as NativeCryptoHybrid } from "./src/NativeC
 
 declare class OpenSecondNativeCrypto extends NativeModule {
   isZstdSupported(): boolean;
+  isZstdDictSupported(): boolean;
   x25519KeyPair(): Uint8Array | null;
   x25519PublicKey(privateKey: Uint8Array): Uint8Array | null;
   x25519SharedSecret(privateKey: Uint8Array, publicKey: Uint8Array): Uint8Array | null;
@@ -20,6 +21,7 @@ declare class OpenSecondNativeCrypto extends NativeModule {
   hmacSha256(key: Uint8Array, data: Uint8Array): Uint8Array;
   decompressGzip(data: Uint8Array): Uint8Array;
   decompressZstd(data: Uint8Array): Uint8Array | null;
+  decompressZstdWithDict(data: Uint8Array, dict: Uint8Array): Uint8Array | null;
   compressZstd(data: Uint8Array, level: number): Uint8Array | null;
 }
 

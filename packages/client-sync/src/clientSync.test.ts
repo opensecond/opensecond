@@ -4,6 +4,7 @@ import {
   createMirrorDb,
   DEFAULT_METADATA_FRESH_TTL_MS,
   deriveServerId,
+  ENTITY_KINDS,
   isMetadataFresh,
   MESSAGES_FTS_TABLE,
   MIRROR_SCHEMA_VERSION,
@@ -405,6 +406,77 @@ describe("@opensecond/client-sync", () => {
     expect(db.listMessages(emptyAsyncSid, 2).map((m) => m.id)).toEqual([200]);
     expect(emptyAsyncMeta).toMatchObject({ lastSeq: 0, bootstrapAt: null, etag: null, serverSchemaEpoch: null });
     expect(db.getSyncMeta(emptyAsyncSid)).toBeNull();
+
+    adapter.closeSync();
+  });
+
+  it("ingests folded Wave 2 summaries without overwriting full AGENT_INFO/GROUP_INFO/PINNED_MESSAGES and preserves cursor", async () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const db = createMirrorDb(adapter, { now: () => "2026-12-25T12:00:00.000Z" });
+    const fullAgentInfo = { id: "helper-1", name: "Helper", instructions: "Full instructions" };
+    const fullGroupInfo = { room: 14, name: "Ops", brief: "Full brief", members: [] };
+    const fullPins = [{ id: 901, text: "Pinned note" }];
+
+    for (const sid of ["machine:wave2-sync", "machine:wave2-async"] as const) {
+      db.applySyncEnvelope(sid, { seq: 50, reset: true }, 'W/"base-50"', { isBootstrap: true });
+      db.upsertEntity(sid, { kind: ENTITY_KINDS.AGENT_INFO, entityKey: "helper-1", payload: fullAgentInfo });
+      db.upsertEntity(sid, { kind: ENTITY_KINDS.GROUP_INFO, entityKey: "14", roomId: 14, payload: fullGroupInfo });
+      db.upsertEntity(sid, { kind: ENTITY_KINDS.PINNED_MESSAGES, entityKey: "14", roomId: 14, payload: fullPins });
+
+      const summaryEnvelope = {
+        seq: 55,
+        agentSummaries: [
+          {
+            agentId: "helper-1",
+            name: "Helper",
+            enabled: true,
+            availabilityStatus: "active" as const,
+            principalKind: "internal_specialist" as const,
+            homeSpaceId: 1,
+            role: "Analyst",
+            modelLabel: "Auto",
+            capabilities: ["tool:search"],
+            pendingApprovals: 2,
+          },
+        ],
+        groupSummaries: [
+          {
+            roomId: 14,
+            memberCount: 2,
+            agentCount: 1,
+            briefPreview: "Compact preview",
+            briefVersion: 3,
+          },
+        ],
+        roomContexts: {
+          "14": {
+            usedTokens: 1_200,
+            maxTokens: 200_000,
+            percent: 1,
+            estimated: false,
+            updatedAt: "2026-12-25T12:00:00.000Z",
+          },
+        },
+        pinnedCounts: { "14": 4 },
+        roomNotifications: { "14": { mode: "muted" as const } },
+      };
+
+      const meta =
+        sid === "machine:wave2-sync"
+          ? db.applySyncEnvelope(sid, summaryEnvelope, 'W/"sum-55"', { preserveCursor: true })
+          : await db.applySyncEnvelopeAsync(sid, summaryEnvelope, 'W/"sum-55"', { preserveCursor: true });
+
+      expect(meta.lastSeq).toBe(50);
+      expect(meta.etag).toBe('W/"base-50"');
+      expect(db.getEntity(sid, ENTITY_KINDS.AGENT_INFO, "helper-1")?.payload).toEqual(fullAgentInfo);
+      expect(db.getEntity(sid, ENTITY_KINDS.GROUP_INFO, "14")?.payload).toEqual(fullGroupInfo);
+      expect(db.getEntity(sid, ENTITY_KINDS.PINNED_MESSAGES, "14")?.payload).toEqual(fullPins);
+      expect(db.getEntity(sid, ENTITY_KINDS.AGENT_SUMMARY, "helper-1")?.payload).toMatchObject({ agentId: "helper-1", role: "Analyst" });
+      expect(db.getEntity(sid, ENTITY_KINDS.GROUP_SUMMARY, "14")?.payload).toMatchObject({ roomId: 14, briefPreview: "Compact preview" });
+      expect(db.getEntity(sid, ENTITY_KINDS.ROOM_CONTEXT, "14")?.payload).toMatchObject({ usedTokens: 1_200 });
+      expect(db.getEntity(sid, ENTITY_KINDS.PINNED_COUNT, "14")?.payload).toBe(4);
+      expect(db.getEntity(sid, ENTITY_KINDS.ROOM_NOTIFICATIONS, "14")?.payload).toEqual({ mode: "muted" });
+    }
 
     adapter.closeSync();
   });

@@ -1,5 +1,6 @@
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { followRoomLive, followSession, type Live, type SessionLiveEvent } from "@/api";
+import { followRoomLive, followSession, type Live, type RoomEntityStreamEvent, type RoomStreamEvent, type SessionLiveEvent } from "@/api";
 import { parseSse, type SseMessage } from "@/api/sse";
 import { fakeApi, streamBody } from "@/test/fakes";
 
@@ -212,6 +213,40 @@ describe("a quiet stream", () => {
     await until(() => opened >= 3);
     controller.abort();
     await done;
+  });
+
+  it("negotiates sseCompress=zstd and unwraps real zstd-compressed chat_message frames preserving id", async () => {
+    const { server, http } = fakeApi();
+    server.on("GET", "/api/live", () => {
+      const payload = {
+        seq: 42,
+        roomId: 3,
+        message: { id: 101, text: "Compressed room reply", mine: false, at: "2026-12-25T12:00:00Z", time: "12:00" },
+      };
+      const b64 = Buffer.from(zstdCompressSync(Buffer.from(JSON.stringify(payload), "utf8"))).toString("base64");
+      const s = streamBody();
+      s.write(`id: 42\nevent: zstd\ndata: ${JSON.stringify({ event: "chat_message", encoding: "zstd", data: b64 })}\n\n`);
+      s.write(`id: 43\nevent: zstd\ndata: {"event":"chat_message","encoding":"zstd","data":"bad!!!"}\n\n`);
+      s.end();
+      return sse(s.body);
+    });
+    const entityEvents: RoomEntityStreamEvent[] = [];
+    const streamEvents: RoomStreamEvent[] = [];
+    const controller = new AbortController();
+    const done = followRoomLive(http, 3, () => undefined, {
+      signal: controller.signal,
+      retryMs: 5,
+      decompressZstd: (data) => new Uint8Array(zstdDecompressSync(data)),
+      onEntityEvent: (event) => entityEvents.push(event),
+      onStreamEvent: (event) => {
+        streamEvents.push(event);
+        controller.abort();
+      },
+    });
+    await done;
+    expect(server.to("/api/live")[0]!.url.searchParams.get("sseCompress")).toBe("zstd");
+    expect(entityEvents).toMatchObject([{ kind: "chat_message", seq: 42, roomId: 3, message: { id: 101, text: "Compressed room reply" } }]);
+    expect(streamEvents).toMatchObject([{ kind: "chat_message", payload: { message: { id: 101, text: "Compressed room reply" } } }]);
   });
 });
 

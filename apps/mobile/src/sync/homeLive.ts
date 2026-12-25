@@ -12,7 +12,7 @@ import {
   SPACE_UPDATED_EVENT,
   THREAD_UPDATED_EVENT,
 } from "@/api/live";
-import { parseSse, type SseMessage } from "@/api/sse";
+import { parseSse, unwrapCompressedSseFrame, type SseMessage } from "@/api/sse";
 import {
   LIVE_STREAM_V5,
   type Agent,
@@ -202,6 +202,8 @@ export interface FollowHomeLiveOptions {
   onStreamReady?: (streamId: string) => void;
   /** Receives ephemeral room live events (`snapshot`, `step`, `turn_end`, `typing`, etc.) multiplexed onto Home SSE. */
   onStreamEvent?: (event: RoomStreamEvent, focusedRoomId: number | null) => void;
+  /** Optional Zstd frame decompressor enabling `?sseCompress=zstd` on `GET /api/live`. */
+  decompressZstd?: (data: Uint8Array) => Uint8Array;
   onConnection?: (connected: boolean) => void;
   onUnsupported?: () => void;
   retryMs?: number;
@@ -259,6 +261,7 @@ export async function followHomeLive(http: OpenSecondHttp, options: FollowHomeLi
           streamId,
           ...(focusRoom !== null && focusRoom > 0 ? { focusRoom } : {}),
           ...(since > 0 ? { since } : {}),
+          ...(options.decompressZstd ? { sseCompress: "zstd" } : {}),
         },
         timeoutMs: 0,
         signal: idle.signal,
@@ -278,7 +281,9 @@ export async function followHomeLive(http: OpenSecondHttp, options: FollowHomeLi
       options.onStreamReady?.(streamId);
       options.onConnection?.(true);
 
-      for await (const msg of parseSse(response.body, { onChunk: resetIdle, signal: idle.signal })) {
+      for await (const rawMsg of parseSse(response.body, { onChunk: resetIdle, signal: idle.signal })) {
+        const msg = unwrapCompressedSseFrame(rawMsg, options.decompressZstd);
+        if (!msg) continue;
         const parsedSeq = parseSseSeq(msg.id);
         if (parsedSeq !== null && parsedSeq > lastEventId) {
           lastEventId = parsedSeq;

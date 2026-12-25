@@ -60,6 +60,7 @@ export interface IngestPreHydrationOptions extends PreHydrationParseOptions {
 export interface IngestPreHydrationResult {
   ingestedCount: number;
   roomsUpdated: number;
+  updatedRoomIds: number[];
   invalidCount: number;
   deduplicatedCount: number;
   droppedOversizedCount: number;
@@ -354,16 +355,22 @@ export function ingestPreHydrationJsonlSync(
   }
 
   let ingestedCount = 0;
+  const updatedRoomIds: number[] = [];
   for (const bucket of grouped.values()) {
     bucket.records.sort((a, b) => a.messageId - b.messageId);
     const messages = bucket.records.map(toMirrorChatMsg);
     mirror.upsertMessages(bucket.serverId, bucket.roomId, messages);
     ingestedCount += messages.length;
+    if (!updatedRoomIds.includes(bucket.roomId)) {
+      updatedRoomIds.push(bucket.roomId);
+    }
   }
+  updatedRoomIds.sort((a, b) => a - b);
 
   return {
     ingestedCount,
     roomsUpdated: grouped.size,
+    updatedRoomIds,
     invalidCount: parsed.invalidCount,
     deduplicatedCount: parsed.deduplicatedCount,
     droppedOversizedCount: parsed.droppedOversizedCount,
@@ -380,6 +387,7 @@ export async function drainPushPreHydration(options: DrainPushPreHydrationOption
   const empty: DrainPushPreHydrationResult = {
     ingestedCount: 0,
     roomsUpdated: 0,
+    updatedRoomIds: [],
     invalidCount: 0,
     deduplicatedCount: 0,
     droppedOversizedCount: 0,

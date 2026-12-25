@@ -1,4 +1,7 @@
-import { gunzipSync, gzipSync, zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { gunzipSync, gzipSync, zstdCompressSync, zstdDecompressSync, type ZstdOptions } from "node:zlib";
+
+// @types/node ~22.18 omits the Node 22.23 Zstd `dictionary` option on ZstdOptions.
+const withDict = (dictionary: Uint8Array): ZstdOptions => ({ dictionary }) as unknown as ZstdOptions;
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { concatBytes, toHex, utf8Decode, utf8Encode } from "./bytes";
 import {
@@ -9,6 +12,7 @@ import {
   type ConnectCryptoProvider,
 } from "./cryptoProvider";
 import { acceptingGzip, executeHttp1OverStream, Http1Error } from "./http1";
+import { SYNC_DICT_V1_BYTES, SYNC_DICT_V1_VERSION, SYNC_ZSTD_DICT_HEADER } from "./syncDictV1";
 import { machineIdOf } from "./machineId";
 import { SealedSessionClient, type WebSocketLike } from "./relay/transport";
 import { MachineSession } from "./sealed/machine";
@@ -583,5 +587,54 @@ describe("ConnectCryptoProvider seam", () => {
       s.closeWrite();
     }, {});
     expect(await fallbackGzRes.text()).toBe("pure-js gzip fallback");
+  });
+
+  it("decompresses X-OpenSecond-Zstd-Dict: v1 responses, strips dict headers, and fails cleanly when unsupported", async () => {
+    const payload = JSON.stringify({ seq: 99, reset: false, hasMore: false, rooms: [{ id: 1, name: "Main" }] });
+    const compressed = new Uint8Array(zstdCompressSync(utf8Encode(payload), withDict(SYNC_DICT_V1_BYTES)));
+    const decompressZstdWithDict = vi.fn((data: Uint8Array, dict: Uint8Array) => new Uint8Array(zstdDecompressSync(data, withDict(dict))));
+    const { provider } = createSpiedProvider();
+    provider.decompressZstdWithDict = decompressZstdWithDict;
+    setConnectCryptoProvider(provider);
+
+    const res = await runHttpPair(async (_req, s) => {
+      const head =
+        `HTTP/1.1 200 OK\r\n` +
+        `Content-Type: application/json\r\n` +
+        `Content-Encoding: zstd\r\n` +
+        `X-OpenSecond-Zstd-Dict: ${SYNC_DICT_V1_VERSION}\r\n` +
+        `Content-Length: ${compressed.length}\r\n\r\n`;
+      await s.write(concatBytes(utf8Encode(head), compressed));
+      s.closeWrite();
+    }, {});
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-encoding")).toBeNull();
+    expect(res.headers.get("content-length")).toBeNull();
+    expect(res.headers.get(SYNC_ZSTD_DICT_HEADER)).toBeNull();
+    expect(await res.text()).toBe(payload);
+    expect(decompressZstdWithDict).toHaveBeenCalledOnce();
+    expect(decompressZstdWithDict).toHaveBeenCalledWith(compressed, SYNC_DICT_V1_BYTES);
+
+    // Unknown dictionary version throws a clear Http1Error.
+    await expect(
+      runHttpPair(async (_req, s) => {
+        const head = `HTTP/1.1 200 OK\r\nContent-Encoding: zstd\r\nX-OpenSecond-Zstd-Dict: v2\r\nContent-Length: ${compressed.length}\r\n\r\n`;
+        await s.write(concatBytes(utf8Encode(head), compressed));
+        s.closeWrite();
+      }, {}),
+    ).rejects.toThrow(Http1Error);
+
+    // Missing dict decompressor throws a clear Http1Error even when plain decompressZstd exists.
+    const { provider: plainOnly } = createSpiedProvider({ withZstd: true });
+    await expect(
+      runHttpPair(
+        async (_req, s) => {
+          const head = `HTTP/1.1 200 OK\r\nContent-Encoding: zstd\r\nX-OpenSecond-Zstd-Dict: v1\r\nContent-Length: ${compressed.length}\r\n\r\n`;
+          await s.write(concatBytes(utf8Encode(head), compressed));
+          s.closeWrite();
+        },
+        { cryptoProvider: plainOnly },
+      ),
+    ).rejects.toThrow(/dictionary zstd decompressor/);
   });
 });

@@ -1,3 +1,4 @@
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApi, OpenSecondHttp, setLiveFocus, type RoomStreamEvent } from "@/api";
@@ -440,5 +441,58 @@ describe("SSE v5 monotonic seq, 250 ms gap coalescing & Global Home SSE", () => 
     body = { error: "Not found" };
     const legacy = await setLiveFocus(http, { streamId: "stream-a", room: 1 });
     expect(legacy).toEqual({ ok: false, unsupported: true, streamNotFound: false, status: 404 });
+  });
+
+  it("negotiates sseCompress=zstd on Home SSE, decodes real zstd frames preserving id, and skips bad frames", async () => {
+    const seenUrls: URL[] = [];
+    const seenLastEventIds: (string | null)[] = [];
+    const events: SyncSseEvent[] = [];
+    const controller = new AbortController();
+
+    const payload = {
+      seq: 42,
+      roomId: 9,
+      message: { id: 500, text: "Compressed home message", mine: false, at: "2026-12-25T12:00:00Z", time: "12:00" },
+    };
+    const b64 = Buffer.from(zstdCompressSync(Buffer.from(JSON.stringify(payload), "utf8"))).toString("base64");
+    const wrapped = JSON.stringify({ event: "chat_message", encoding: "zstd", data: b64 });
+
+    const http = new OpenSecondHttp({
+      baseUrl: () => "https://home.example.com",
+      fetch: (url, init) => {
+        seenUrls.push(new URL(url));
+        seenLastEventIds.push(new Headers(init.headers).get("Last-Event-ID"));
+        if (seenUrls.length === 1) {
+          return Promise.resolve(
+            sseStreamResponse([
+              `id: 41\nevent: zstd\ndata: {"event":"chat_message","encoding":"zstd","data":"not-base64!!!"}\n\n`,
+              `id: 42\nevent: zstd\ndata: ${wrapped}\n\n`,
+            ]),
+          );
+        }
+        controller.abort();
+        return Promise.resolve(sseStreamResponse([]));
+      },
+      auth: { accessToken: () => Promise.resolve("tok"), currentAccess: () => "tok", noteResponse: () => undefined },
+    });
+
+    await followHomeLive(http, {
+      signal: controller.signal,
+      retryMs: 5,
+      getSince: () => 10,
+      decompressZstd: (data) => new Uint8Array(zstdDecompressSync(data)),
+      onEvent: (event) => events.push(event),
+    });
+
+    expect(seenUrls[0]!.searchParams.get("sseCompress")).toBe("zstd");
+    expect(seenLastEventIds[0]).toBe("10");
+    expect(seenLastEventIds[1]).toBe("42");
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      kind: "chat_message",
+      seq: 42,
+      roomId: 9,
+      message: { id: 500, text: "Compressed home message" },
+    });
   });
 });
