@@ -1,10 +1,11 @@
 import { createRequire } from "node:module";
 import React, { type ReactElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { castRoleFor, mentionTagColor } from "@/ui";
 import { Markdown } from "@/ui/Markdown";
 import { Composer } from "./Composer";
 import { MentionList } from "./MentionList";
-import { NBSP, tidyMentionText, type MentionCandidate } from "./mentions";
+import { NBSP, prepareMentionTextForSend, tidyMentionText, type MentionCandidate } from "./mentions";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
   renderToStaticMarkup: (element: ReactElement) => string;
@@ -30,12 +31,14 @@ vi.mock("@/log", () => ({
   inBackground: () => undefined,
 }));
 
+const mockSchemeRef = vi.hoisted(() => ({ current: "dark" as "dark" | "light" }));
+
 vi.mock("@/theme", () => ({
   monoFont: "monospace",
   MOTION: { instant: 90, fast: 140, base: 180, settle: 210, sheet: 260, ambientTyping: 1200, ambientBreathe: 2400 },
   SPRING_PRESS: { damping: 24, stiffness: 420, mass: 0.7 },
   useTheme: () => ({
-    scheme: "dark",
+    scheme: mockSchemeRef.current,
     colors: {
       text: "#F5F2EC",
       textSecondary: "#B0ACA6",
@@ -319,5 +322,42 @@ describe("mobile inline mention tags", () => {
     expect(html).not.toContain('data-testid="mention-tag"');
 
     expect(tidyMentionText("@Product-Designer please check", candidates).text).toBe(`@Product${NBSP}Designer please check`);
+  });
+
+  it("renders no recipient label or chip row across no-tag, one-tag, and two-tag states in dark and light themes and formats wire payloads", () => {
+    try {
+      for (const scheme of ["dark", "light"] as const) {
+        const designerColor = mentionTagColor(castRoleFor({ id: "designer", name: "Product Designer" }), scheme);
+        const theoColor = mentionTagColor(castRoleFor({ id: "theo", name: "Theo" }), scheme);
+        mockSchemeRef.current = scheme;
+        for (const text of ["", `@Product${NBSP}Designer `, `@Product${NBSP}Designer and @Theo check`]) {
+          const html = renderToStaticMarkup(
+            React.createElement(Composer, {
+              text,
+              setText: vi.fn(),
+              placeholder: "Message general",
+              onSend: vi.fn(),
+              mentionables: (q: string) => candidates.filter((c) => c.name.toLowerCase().includes(q.toLowerCase())),
+            }),
+          );
+          expect(html).not.toContain("composer-to");
+          expect(html).not.toContain("To:");
+          expect(html).not.toContain("composer-mention-chips");
+          expect(html).not.toContain("composer-mention-chip");
+          if (text.includes("@Theo")) {
+            expect(html).toContain(`data-color="${designerColor}"`);
+            expect(html).toContain(`data-color="${theoColor}"`);
+          }
+        }
+      }
+    } finally {
+      mockSchemeRef.current = "dark";
+    }
+
+    expect(prepareMentionTextForSend("Can you check the banner?", candidates)).toBe("Can you check the banner?");
+    expect(prepareMentionTextForSend(`@Product${NBSP}Designer check the banner`, candidates)).toBe("@Product-Designer check the banner");
+    expect(prepareMentionTextForSend(`@Product${NBSP}Designer and @Theo check the banner`, candidates)).toBe(
+      "@Product-Designer and @Theo check the banner",
+    );
   });
 });
