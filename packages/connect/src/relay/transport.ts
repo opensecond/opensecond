@@ -12,6 +12,14 @@ import {
   SealedHeaders,
   SealedResponse,
 } from "../http1";
+import {
+  ADAPTIVE_PONG_TIMEOUT_MIN_MS,
+  ADAPTIVE_TIMEOUT_MAX_MS,
+  ADAPTIVE_TIMEOUT_MIN_MS,
+  computeAdaptiveTimeoutMs,
+  RttEstimator,
+  type RttSnapshot,
+} from "../rtt";
 import { checkMachine } from "../machineId";
 import { type StaticKeyHandle } from "../signature";
 import { DevicePairing, WrongCodeError } from "../sealed/pairing";
@@ -137,6 +145,7 @@ export interface SealedClientConfig {
   lifetimeMs?: number;
   onPinnedKey?: (publicKey: Uint8Array) => void;
   onMachineStaticKey?: (staticKey: Uint8Array, expiresMs: number) => void;
+  onMachineStaticKeyCleared?: () => void;
   onTransportKind?: (kind: "webtransport" | "websocket") => void;
   onTicket?: (ticket: RelayTicket) => void;
   onSignedOut?: () => void;
@@ -154,6 +163,8 @@ export interface SealedPairResult {
   tokens: Record<string, unknown>;
   machine: { id: string; publicKey: string };
   machineKeyBytes: Uint8Array;
+  machineStaticKey?: Uint8Array | null;
+  machineStaticExpiresMs?: number | null;
   ticket: RelayTicket | null;
 }
 
@@ -195,12 +206,15 @@ class ActiveRelayLink {
   readonly version: number;
   readonly openedAtMs: number;
   lastPongAtMs: number;
+  handshakeSentAtMs: number | null = null;
+  handshakeRttRecorded = false;
   earlyReady = false;
   draining = false;
   closed = false;
   acceptedKind: "device" | "pairing" | null = null;
   early0RttStream: YamuxStream | null = null;
   keepalivePongTimer: ReturnType<typeof setTimeout> | null = null;
+  readonly pendingPings = new Map<string, number>();
   readonly livenessWaiters = new Set<(alive: boolean) => void>();
   private earlyReadyResolvers: {
     resolve: () => void;
@@ -255,6 +269,7 @@ class ActiveRelayLink {
   }
 
   clearTimers(): void {
+    this.pendingPings.clear();
     if (this.keepalivePongTimer !== null) {
       clearTimeout(this.keepalivePongTimer);
       this.keepalivePongTimer = null;
@@ -302,6 +317,7 @@ export class SealedSessionClient {
   private drainTimer: ReturnType<typeof setTimeout> | null = null;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private livenessProbePromise: Promise<boolean> | null = null;
+  private readonly rtt = new RttEstimator();
   private disposed = false;
   private lastActivityMs = 0;
 
@@ -347,6 +363,14 @@ export class SealedSessionClient {
 
   setListedVersions(versions: number[] | null): void {
     this.listedVersions = versions ? [...versions] : null;
+    if (versions?.includes(SEALED_VERSION_IK) && this.current && !this.current.closed && !this.pinnedStaticKey) {
+      const mStatic = this.current.device.machineStaticKey();
+      const mStaticExp = this.current.device.machineStaticExpiresMs();
+      if (mStatic && mStaticExp !== null) {
+        this.pinnedStaticKey = mStatic;
+        this.config.onMachineStaticKey?.(mStatic, mStaticExp);
+      }
+    }
   }
 
   isConnected(): boolean {
@@ -355,6 +379,36 @@ export class SealedSessionClient {
 
   getLastPongAt(): number {
     return this.current?.lastPongAtMs ?? 0;
+  }
+
+  getRttStats(): RttSnapshot {
+    return this.rtt.snapshot();
+  }
+
+  getAdaptiveLivenessTimeoutMs(): number {
+    return computeAdaptiveTimeoutMs(this.rtt.snapshot(), {
+      fallbackMs: DEFAULT_LIVENESS_PROBE_TIMEOUT_MS,
+      minMs: ADAPTIVE_TIMEOUT_MIN_MS,
+      maxMs: ADAPTIVE_TIMEOUT_MAX_MS,
+    });
+  }
+
+  getAdaptivePongTimeoutMs(): number {
+    if (this.config.pongTimeoutMs !== undefined) return this.config.pongTimeoutMs;
+    return computeAdaptiveTimeoutMs(this.rtt.snapshot(), {
+      fallbackMs: DEFAULT_PONG_TIMEOUT_MS,
+      minMs: ADAPTIVE_PONG_TIMEOUT_MIN_MS,
+      maxMs: ADAPTIVE_TIMEOUT_MAX_MS,
+    });
+  }
+
+  private recordPingSent(link: ActiveRelayLink, payload: Uint8Array, sentAtMs: number): void {
+    const key = encodeBase64Url(payload);
+    link.pendingPings.set(key, sentAtMs);
+    if (link.pendingPings.size > 16) {
+      const oldest = link.pendingPings.keys().next().value;
+      if (oldest !== undefined) link.pendingPings.delete(oldest);
+    }
   }
 
   /** Ensures an active encrypted device session is open; waits for full accept unless `waitForAccept` is false. */
@@ -442,6 +496,11 @@ export class SealedSessionClient {
       return { link, carried0Rtt: use0Rtt };
     } catch (err) {
       if (err instanceof VersionRefusedError) {
+        if (firstVersion === SEALED_VERSION_IK && !err.versions.includes(SEALED_VERSION_IK)) {
+          this.listedVersions = [...err.versions];
+          this.pinnedStaticKey = null;
+          this.config.onMachineStaticKeyCleared?.();
+        }
         const retryVersion = afterRefusal(SEALED_SPEAKS, err.versions, floor);
         if (retryVersion === null || retryVersion === firstVersion) {
           throw new DeviceSessionError("version", "no mutually supported sealed version");
@@ -450,13 +509,13 @@ export class SealedSessionClient {
         return { link, carried0Rtt: false };
       }
       if (firstVersion === SEALED_VERSION_IK && (floor === null || SEALED_VERSION_XX >= floor)) {
-        // Only fall back on handshake/relay reset before accept (e.g. rotated server static key),
-        // never when the relay reports the machine offline or after a version mismatch.
+        // Only fall back on handshake/statement/relay reset before accept (e.g. rotated or expired
+        // server static key), never when the relay reports the machine offline or on machine identity mismatch.
         const isRelayOffline = err instanceof RelayCloseError && err.code === DeviceWsCloseCode.Offline;
         const shouldFallback =
           !isRelayOffline &&
           (err instanceof RelayCloseError ||
-            (err instanceof DeviceSessionError && (err.kind === "handshake" || err.kind === "refused")) ||
+            (err instanceof DeviceSessionError && (err.kind === "handshake" || err.kind === "refused" || err.kind === "statement")) ||
             (err instanceof Error && /closed|reset|handshake/i.test(err.message)));
         if (!shouldFallback) {
           throw err;
@@ -464,6 +523,7 @@ export class SealedSessionClient {
         // Server static key may have rotated or peer rejected Noise_IK before accept: clear stale
         // pin and fall back cleanly to Noise_XX once.
         this.pinnedStaticKey = null;
+        this.config.onMachineStaticKeyCleared?.();
         const link = await this.openSingleAttempt(SEALED_VERSION_XX, allowTicket, expectedKind, waitForAccept);
         return { link, carried0Rtt: false };
       }
@@ -576,6 +636,9 @@ export class SealedSessionClient {
       if (ticket) {
         ws.send(encodeTicketControl(ticket));
       }
+      if (link.handshakeSentAtMs === null) {
+        link.handshakeSentAtMs = this.now();
+      }
       flushDeviceOutput(ws);
     };
 
@@ -613,7 +676,8 @@ export class SealedSessionClient {
               return;
             }
             if (event.type === "accepted") {
-              this.floorVersion = Math.max(this.floorVersion ?? 0, link.version);
+              // Cap floorVersion at Noise_XX (v1) so a rotated server static key can always fall back from IK to XX.
+              this.floorVersion = Math.max(this.floorVersion ?? 0, link.version === SEALED_VERSION_IK ? SEALED_VERSION_XX : link.version);
               const mKey = device.machineKey();
               const mStatic = device.machineStaticKey();
               const mStaticExp = device.machineStaticExpiresMs();
@@ -643,10 +707,21 @@ export class SealedSessionClient {
                   this.config.onTicket?.(event.ticket);
                 }
               }
-              link.lastPongAtMs = this.now();
+              const acceptedAt = this.now();
+              if (link.handshakeSentAtMs !== null && !link.handshakeRttRecorded) {
+                link.handshakeRttRecorded = true;
+                this.rtt.observe(Math.max(0, acceptedAt - link.handshakeSentAtMs));
+              }
+              link.lastPongAtMs = acceptedAt;
               link.resolveAccepted(event.kind);
             } else if (event.type === "pong") {
               const pongAt = this.now();
+              const pingKey = encodeBase64Url(event.bytes);
+              const sentAt = link.pendingPings.get(pingKey);
+              if (sentAt !== undefined) {
+                link.pendingPings.delete(pingKey);
+                this.rtt.observe(Math.max(0, pongAt - sentAt));
+              }
               link.lastPongAtMs = pongAt;
               this.lastActivityMs = pongAt;
               if (link.keepalivePongTimer !== null) {
@@ -688,6 +763,10 @@ export class SealedSessionClient {
             ) {
               this.pinnedStaticKey = mStatic;
               this.config.onMachineStaticKey?.(mStatic, mStaticExp);
+            }
+            if (link.handshakeSentAtMs !== null && !link.handshakeRttRecorded) {
+              link.handshakeRttRecorded = true;
+              this.rtt.observe(Math.max(0, this.now() - link.handshakeSentAtMs));
             }
             link.resolveEarlyReady();
           }
@@ -747,9 +826,10 @@ export class SealedSessionClient {
    * Sends a sealed ping and tears down + reconnects immediately if no pong arrives within `timeoutMs`.
    * Used on app foreground resume and timeout aborts to recover dead mobile sockets without waiting for TCP timeouts.
    */
-  async probeLiveness(timeoutMs: number = DEFAULT_LIVENESS_PROBE_TIMEOUT_MS): Promise<boolean> {
+  async probeLiveness(timeoutMs?: number): Promise<boolean> {
     if (this.disposed) return false;
     if (this.livenessProbePromise) return this.livenessProbePromise;
+    const effectiveTimeoutMs = timeoutMs ?? this.getAdaptiveLivenessTimeoutMs();
 
     const run = async (): Promise<boolean> => {
       const link = this.current;
@@ -766,7 +846,7 @@ export class SealedSessionClient {
           timer = setTimeout(() => {
             timer = null;
             resolve(false);
-          }, timeoutMs);
+          }, effectiveTimeoutMs);
           link.acceptPromise.then(
             () => {
               if (timer !== null) {
@@ -792,7 +872,9 @@ export class SealedSessionClient {
       }
 
       try {
-        link.device.ping(this.random(8));
+        const pingPayload = this.random(8);
+        this.recordPingSent(link, pingPayload, this.now());
+        link.device.ping(pingPayload);
         const out = link.device.takeOutput();
         if (out.length > 0) {
           for (let off = 0; off < out.length; off += RELAY_MAX_WRITE) {
@@ -816,7 +898,7 @@ export class SealedSessionClient {
           resolve(ok);
         };
         const waiter = (ok: boolean) => finish(ok);
-        const timer = setTimeout(() => finish(false), timeoutMs);
+        const timer = setTimeout(() => finish(false), effectiveTimeoutMs);
         link.livenessWaiters.add(waiter);
       });
 
@@ -891,7 +973,6 @@ export class SealedSessionClient {
   private ensureMaintenanceTimer(): void {
     if (this.tickTimer !== null || this.disposed) return;
     const keepaliveMs = this.config.keepaliveMs ?? DEFAULT_KEEPALIVE_MS;
-    const pongTimeoutMs = this.config.pongTimeoutMs ?? DEFAULT_PONG_TIMEOUT_MS;
     const lifetimeMs = this.config.lifetimeMs ?? DEFAULT_SESSION_LIFETIME_MS;
     const interval = Math.min(keepaliveMs, DEFAULT_REKEY_TICK_MS);
     this.tickTimer = setInterval(() => {
@@ -901,9 +982,12 @@ export class SealedSessionClient {
       try {
         link.device.tick(nowMs);
         if (link.acceptedKind !== null && nowMs - this.lastActivityMs >= keepaliveMs) {
-          link.device.ping(this.random(8));
+          const pingPayload = this.random(8);
+          this.recordPingSent(link, pingPayload, nowMs);
+          link.device.ping(pingPayload);
           this.lastActivityMs = nowMs;
           if (link.keepalivePongTimer === null) {
+            const pongTimeoutMs = this.getAdaptivePongTimeoutMs();
             link.keepalivePongTimer = setTimeout(() => {
               link.keepalivePongTimer = null;
               this.tearDownLink(link, "pong timeout");
@@ -1284,10 +1368,14 @@ export class SealedSessionClient {
       link.ws.close(1000, "paired");
     }
 
+    const machineStaticKey = link.device.machineStaticKey();
+    const machineStaticExpiresMs = link.device.machineStaticExpiresMs();
     return {
       tokens: reply,
       machine: machineCheck.machine,
       machineKeyBytes,
+      machineStaticKey,
+      machineStaticExpiresMs,
       ticket,
     };
   }

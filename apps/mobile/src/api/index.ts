@@ -105,6 +105,13 @@ export { ApiError, StorageError, errorCodeOf, failureKindOf, type ApiErrorOption
 export { SCOPES_UNSUPPORTED } from "./endpoints/scopes";
 export { IMPORT_UNSUPPORTED, SPACES_CREATE_UNSUPPORTED, isMissingRoute } from "./endpoints/spaces";
 export { isUnsupportedThreadRoute } from "./endpoints/threads";
+export {
+  CELLULAR_UPLOAD_CHUNK_BYTES,
+  CHUNK_UPLOAD_THRESHOLD_BYTES,
+  DEFAULT_UPLOAD_CHUNK_BYTES,
+  type FileSliceSource,
+  type OpenFileSliceSource,
+} from "./chunkedUpload";
 export { isServerPath, isTimeoutAbort, markTimeoutAbort, TimeoutAbortError, type Fetch, type UploadFile } from "./fetch";
 export { OpenSecondHttp, type RequestAuth } from "./http";
 export { createServerHttp, type ServerHttpOptions, type ServerPlace } from "./places";

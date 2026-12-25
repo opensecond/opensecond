@@ -4,9 +4,10 @@ import * as DocumentPicker from "expo-document-picker";
 import { File } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { useCallback, useReducer, useRef, useState } from "react";
-import { createVideoThumbnail, Video } from "react-native-compressor";
+import { createVideoThumbnail, Image, Video } from "react-native-compressor";
 import { inBackground } from "@/log";
 import { api } from "@/services";
+import { compressPhotoForUpload, shouldCompressPhoto } from "./mediaCompress";
 import {
   capture,
   pickFailure,
@@ -70,6 +71,21 @@ export function useUploads() {
       size,
       {
         compress: (uri, onProgress) => Video.compress(uri, { compressionMethod: "auto", progressDivider: 1 }, onProgress),
+        compressPhoto: (item, itemSize) =>
+          compressPhotoForUpload(
+            {
+              uri: item.uri,
+              name: item.name,
+              mimeType: item.mimeType,
+              kind: item.kind,
+              sizeBytes: itemSize,
+              original: item.original,
+            },
+            {
+              compressImage: (uri, options) => Image.compress(uri, options),
+              sizeOf,
+            },
+          ),
         sizeOf,
         // The file itself is the body, sent from disk as it's read, never whole in memory.
         upload: (uri, name, onProgress) => api.files.upload(uri, name, onProgress),
@@ -84,14 +100,26 @@ export function useUploads() {
       const now = Date.now();
       const added = picked.map((p) => {
         const kind = uploadKind(p);
+        const name = uploadName(p, now);
         const size = sizeOf(p.uri);
-        const big = size !== null && shouldCompress(kind, size);
+        const willCompress =
+          (size !== null && shouldCompress(kind, size)) ||
+          shouldCompressPhoto({
+            uri: p.uri,
+            name,
+            mimeType: p.mimeType,
+            kind,
+            sizeBytes: size,
+            original: p.original,
+          });
         const upload: Upload = {
           id: `u${++next.current}`,
-          name: uploadName(p, now),
+          name,
           kind,
           uri: p.uri,
-          status: big ? "compressing" : "sending",
+          mimeType: p.mimeType,
+          original: p.original,
+          status: willCompress ? "compressing" : "sending",
           progress: 0,
         };
         return { upload, size };

@@ -1,5 +1,6 @@
 import type { ChatFile } from "@/api";
 import { extensionOf, viewerKind } from "@/features/files/files";
+import type { CompressPhotoResult } from "./mediaCompress";
 
 // What you attach, from the picker to the server: its name (the picker's, or one made up from its type), its kind, and
 // where each upload stands.
@@ -8,6 +9,8 @@ export interface Picked {
   uri: string;
   name?: string | null;
   mimeType?: string | null;
+  /** Skip photo resizing and compression when the caller explicitly asks for the original file. */
+  original?: boolean;
 }
 
 const fromMime: Record<string, string> = {
@@ -61,9 +64,13 @@ export interface Upload {
   id: string;
   name: string;
   kind: ChatFile["kind"];
-  /** The phone's copy: its thumbnail while it goes up (a big video's smaller copy once made). */
+  /** The phone's copy: its thumbnail while it goes up (a big video or photo's smaller copy once made). */
   uri: string;
-  /** A big video is made smaller first (compressing), then goes up (sending). */
+  /** Original MIME type from the picker, when known. */
+  mimeType?: string | null;
+  /** Skip photo downscaling/compression when explicitly requested. */
+  original?: boolean;
+  /** A big video or photo is made smaller first (compressing), then goes up (sending). */
   status: "compressing" | "sending" | "sent" | "failed";
   /** How far the step it's in has come, 0 to 1, when the step says. */
   progress?: number;
@@ -121,6 +128,7 @@ export const shouldCompress = (kind: ChatFile["kind"], size: number): boolean =>
 /** What sending one upload needs from the phone: the compressor, the file's size, the upload, and whether it was removed. */
 export interface SendDeps {
   compress: (uri: string, onProgress: (fraction: number) => void) => Promise<string>;
+  compressPhoto?: (u: Upload, size: number) => Promise<CompressPhotoResult>;
   sizeOf: (uri: string) => number | null;
   upload: (uri: string, name: string, onProgress: (fraction: number) => void) => Promise<ChatFile>;
   removed: (id: string) => boolean;
@@ -146,17 +154,41 @@ export async function sendUpload(u: Upload, size: number | null, deps: SendDeps,
   let { uri, name } = u;
   let bytes = size;
   if (u.status === "compressing") {
-    try {
-      uri = await deps.compress(u.uri, reporter(dispatch, u.id));
-      // The smaller copy is the compressor's format (MP4): its name says so.
-      const ext = extensionOf(uri.split(/[?#]/)[0]?.split("/").pop() ?? "");
-      if (ext) name = name.replace(/(\.[^./]*)?$/, `.${ext}`);
-    } catch {
-      uri = u.uri; // Not made smaller: the original goes, if it isn't too big.
+    if (u.kind === "image" && deps.compressPhoto) {
+      try {
+        const result = await deps.compressPhoto(u, size);
+        uri = result.uri;
+        name = result.name;
+      } catch {
+        uri = u.uri;
+        name = u.name;
+      }
+    } else {
+      try {
+        uri = await deps.compress(u.uri, reporter(dispatch, u.id));
+        // The smaller copy is the compressor's format (MP4): its name says so.
+        const ext = extensionOf(uri.split(/[?#]/)[0]?.split("/").pop() ?? "");
+        if (ext) name = name.replace(/(\.[^./]*)?$/, `.${ext}`);
+      } catch {
+        uri = u.uri; // Not made smaller: the original goes, if it isn't too big.
+      }
     }
     if (deps.removed(u.id)) return;
     dispatch({ type: "compressed", id: u.id, uri, name });
     bytes = deps.sizeOf(uri) ?? size;
+  } else if (u.kind === "image" && deps.compressPhoto) {
+    try {
+      const result = await deps.compressPhoto(u, size);
+      if (result.compressed) {
+        uri = result.uri;
+        name = result.name;
+        bytes = deps.sizeOf(uri) ?? size;
+      }
+    } catch {
+      uri = u.uri;
+      name = u.name;
+    }
+    if (deps.removed(u.id)) return;
   }
   const refused = uploadRefusal(bytes);
   if (refused) return dispatch({ type: "failed", id: u.id, error: refused });

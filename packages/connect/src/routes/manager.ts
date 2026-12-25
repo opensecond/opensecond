@@ -4,10 +4,11 @@ import { parseRelayUrl } from "../hosts";
 import { type RouteList } from "../probe";
 import { DeviceWsCloseCode } from "../relay/protocol";
 import { RelayCloseError, SealedSessionClient, type TicketStore, type WebSocketFactory } from "../relay/transport";
+import { RttEstimator, type RttSnapshot } from "../rtt";
 import { type StaticKeyHandle } from "../signature";
 import { type CandidateRoute, KnownRoutes, routeEntriesFromUrls } from "./known";
 import { isPlainHttpRoutePermitted } from "./network";
-import { type ProbeFetch, probeDirectRoute, RACE_TIMINGS, raceRoutes } from "./race";
+import { adaptiveProbeTimeoutMs, type ProbeFetch, probeDirectRoute, RACE_TIMINGS, raceRoutes } from "./race";
 
 export type ActiveRouteKind = "direct" | "relay";
 
@@ -17,6 +18,8 @@ export type ActiveRoute =
 export interface RouteManagerOptions {
   machineId?: string | null;
   pinnedKey?: Uint8Array | null;
+  pinnedStaticKey?: Uint8Array | null;
+  initialSealedVersions?: readonly number[] | null;
   initialRoutes?: readonly CandidateRoute[];
   /** Explicit URLs the user directly typed or scanned from a pairing link. */
   explicitDirectUrls?: readonly string[];
@@ -33,6 +36,8 @@ export interface RouteManagerOptions {
   probeTimeoutMs?: number;
   moveBackPollMs?: number;
   onPinnedKey?: (publicKey: Uint8Array) => void;
+  onMachineStaticKey?: (staticKey: Uint8Array, expiresMs: number) => void;
+  onMachineStaticKeyCleared?: () => void;
   onRouteChange?: (kind: ActiveRouteKind | null, url: string | null) => void;
   onSignedOut?: () => void;
   onLearn?: (list: RouteList) => void;
@@ -49,8 +54,10 @@ export class RouteManager {
   private readonly random: RandomBytes;
   private readonly relayClients = new Map<string, SealedSessionClient>();
   private readonly listeners = new Set<(kind: ActiveRouteKind | null, url: string | null) => void>();
+  private readonly directRtt = new RttEstimator();
   private machineId: string | null;
   private pinnedKey: Uint8Array | null;
+  private pinnedStaticKey: Uint8Array | null;
   private active: ActiveRoute | null = null;
   private lastResolveError: unknown = null;
   private inFlightResolve: Promise<ActiveRoute | null> | null = null;
@@ -63,8 +70,12 @@ export class RouteManager {
     this.options = options;
     this.machineId = options.machineId ?? null;
     this.pinnedKey = options.pinnedKey ? new Uint8Array(options.pinnedKey) : null;
+    this.pinnedStaticKey = options.pinnedStaticKey ? new Uint8Array(options.pinnedStaticKey) : null;
     this.now = options.now ?? (() => Date.now());
     this.random = options.random ?? defaultRandomBytes;
+    if (options.initialSealedVersions && options.initialSealedVersions.length > 0) {
+      this.known.setSealedVersions(options.initialSealedVersions);
+    }
     if (options.initialRoutes) {
       this.known.merge(options.initialRoutes);
     }
@@ -87,6 +98,18 @@ export class RouteManager {
 
   getLastResolveError(): unknown {
     return this.lastResolveError;
+  }
+
+  getRttStats(): RttSnapshot {
+    if (this.active?.type === "relay") {
+      const relayStats = this.active.session.getRttStats();
+      if (relayStats.sampleCount > 0) return relayStats;
+    }
+    return this.directRtt.snapshot();
+  }
+
+  getAdaptiveProbeTimeoutMs(): number {
+    return this.options.probeTimeoutMs ?? adaptiveProbeTimeoutMs(this.getRttStats(), RACE_TIMINGS.PROBE_TIMEOUT_MS);
   }
 
   onRouteChange(cb: (kind: ActiveRouteKind | null, url: string | null) => void): () => void {
@@ -114,11 +137,27 @@ export class RouteManager {
     }
   }
 
+  getPinnedStaticKey(): Uint8Array | null {
+    return this.pinnedStaticKey ? new Uint8Array(this.pinnedStaticKey) : null;
+  }
+
+  setMachineStaticKey(staticKey: Uint8Array | null): void {
+    this.pinnedStaticKey = staticKey ? new Uint8Array(staticKey) : null;
+    for (const client of this.relayClients.values()) {
+      client.setPinnedStaticKey(staticKey);
+    }
+  }
+
   setMachinePin(machineId: string, publicKey: Uint8Array): void {
+    const changedMachine = this.machineId !== null && this.machineId !== machineId;
     this.machineId = machineId;
     this.pinnedKey = new Uint8Array(publicKey);
+    if (changedMachine) {
+      this.pinnedStaticKey = null;
+    }
     for (const client of this.relayClients.values()) {
       client.setPinnedKey(publicKey);
+      if (changedMachine) client.setPinnedStaticKey(null);
     }
   }
 
@@ -157,6 +196,7 @@ export class RouteManager {
       relayUrl: canonical,
       getStaticKey: this.options.getStaticKey,
       pinnedKey: this.pinnedKey,
+      pinnedStaticKey: this.pinnedStaticKey,
       listedVersions: this.known.getSealedVersions(),
       ticketStore: this.options.ticketStore,
       webSocketFactory: this.options.webSocketFactory,
@@ -168,6 +208,20 @@ export class RouteManager {
           this.pinnedKey = new Uint8Array(key);
           this.options.onPinnedKey?.(key);
         }
+      },
+      onMachineStaticKey: (staticKey, expiresMs) => {
+        this.pinnedStaticKey = new Uint8Array(staticKey);
+        for (const other of this.relayClients.values()) {
+          other.setPinnedStaticKey(staticKey);
+        }
+        this.options.onMachineStaticKey?.(staticKey, expiresMs);
+      },
+      onMachineStaticKeyCleared: () => {
+        this.pinnedStaticKey = null;
+        for (const other of this.relayClients.values()) {
+          other.setPinnedStaticKey(null);
+        }
+        this.options.onMachineStaticKeyCleared?.();
       },
       onSignedOut: () => {
         this.options.onSignedOut?.();
@@ -234,7 +288,9 @@ export class RouteManager {
           expectedId: this.machineId ?? undefined,
           pinnedKey: this.pinnedKey ?? undefined,
           random: this.random,
-          timeoutMs: this.options.probeTimeoutMs ?? RACE_TIMINGS.PROBE_TIMEOUT_MS,
+          timeoutMs: this.getAdaptiveProbeTimeoutMs(),
+          now: this.now,
+          rttEstimator: this.directRtt,
           signal,
         });
         if (outcome.ok) {
@@ -323,7 +379,9 @@ export class RouteManager {
             expectedId: this.machineId ?? undefined,
             pinnedKey: this.pinnedKey ?? undefined,
             random: this.random,
-            timeoutMs: this.options.probeTimeoutMs ?? RACE_TIMINGS.PROBE_TIMEOUT_MS,
+            timeoutMs: this.getAdaptiveProbeTimeoutMs(),
+            now: this.now,
+            rttEstimator: this.directRtt,
             signal,
           }),
         connectRelay: () => Promise.reject(new Error("unused")),

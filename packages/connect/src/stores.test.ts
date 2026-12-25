@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { encodeBase64Url } from "./encoding";
-import { createDeviceKeyStore, DEVICE_IDENTITY_KEY, type KeyValueStorage, LEGACY_DEVICE_IDENTITY_KEY } from "./stores";
+import { createDeviceKeyStore, createRelayStore, DEVICE_IDENTITY_KEY, type KeyValueStorage, LEGACY_DEVICE_IDENTITY_KEY } from "./stores";
+import { generateEd25519Key } from "./signature";
+import { machineIdOf } from "./machineId";
 
 function memoryStorage(entries: Record<string, string> = {}): KeyValueStorage & { data: Map<string, string> } {
   const data = new Map(Object.entries(entries));
@@ -52,5 +54,61 @@ describe("createDeviceKeyStore", () => {
 
     expect(made).toEqual(seed(9));
     expect(storage.data.get(DEVICE_IDENTITY_KEY)).toBe(encodeBase64Url(seed(9)));
+  });
+});
+
+describe("createRelayStore static key persistence", () => {
+  it("persists X25519 static keys per machine, honors expiry, clears cleanly, and isolates machine switches", async () => {
+    const storage = memoryStorage();
+    const store = createRelayStore(storage, "test.connect.state.v1");
+    const machineA = generateEd25519Key();
+    const machineB = generateEd25519Key();
+    const idA = machineIdOf(machineA.publicKey);
+    const idB = machineIdOf(machineB.publicKey);
+    const staticA = new Uint8Array(32).fill(0xaa);
+    const staticB = new Uint8Array(32).fill(0xbb);
+    const nowMs = 1_800_000_000_000;
+
+    await store.saveRouteList({
+      id: idA,
+      publicKey: machineA.publicKey,
+      publicKeyB64: encodeBase64Url(machineA.publicKey),
+      name: "Home A",
+      sealed: [1, 2],
+      routes: [{ kind: "relay", url: `wss://relay.example/v1/sealed/${idA}`, label: null, up: true }],
+    });
+    expect(store.hasRelayRoute()).toBe(true);
+
+    await store.saveMachineStaticKey(staticA, nowMs + 60_000, idA);
+    await store.saveMachineStaticKey(staticB, nowMs + 120_000, idB);
+
+    // Reload from backing storage to verify persistence across cold starts.
+    const reloaded = createRelayStore(storage, "test.connect.state.v1");
+    await reloaded.load();
+    expect(reloaded.getPinnedStaticKey(nowMs, idA)).toEqual(staticA);
+    expect(reloaded.getPinnedStaticKey(nowMs, idB)).toEqual(staticB);
+    expect(reloaded.getPinnedStaticKey(nowMs + 60_000, idA)).toBeNull();
+    expect(reloaded.getPinnedStaticKey(nowMs + 60_000, idB)).toEqual(staticB);
+
+    // Switching active machine to B syncs the top-level legacy slot instead of leaking A's static key.
+    await reloaded.saveRelayPin(idB, machineB.publicKey, `wss://relay.example/v1/sealed/${idB}`);
+    expect(reloaded.getPinnedStaticKey(nowMs)).toEqual(staticB);
+
+    // Clearing B removes B without touching A.
+    await reloaded.clearMachineStaticKey(idB);
+    expect(reloaded.getPinnedStaticKey(nowMs, idB)).toBeNull();
+    expect(reloaded.getPinnedStaticKey(nowMs, idA)).toEqual(staticA);
+    expect(reloaded.getState().machineStaticKeyB64).toBeNull();
+
+    // v2-only sealed list still counts as a relay route.
+    await reloaded.saveRouteList({
+      id: idA,
+      publicKey: machineA.publicKey,
+      publicKeyB64: encodeBase64Url(machineA.publicKey),
+      name: "Home A",
+      sealed: [2],
+      routes: [{ kind: "relay", url: `wss://relay.example/v1/sealed/${idA}`, label: null, up: true }],
+    });
+    expect(reloaded.hasRelayRoute()).toBe(true);
   });
 });

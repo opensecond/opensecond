@@ -1,4 +1,5 @@
 import type { AuthSession } from "./auth";
+import type { OpenFileSliceSource } from "./chunkedUpload";
 import { ApiError, failureKindOf, reasonOf } from "./errors";
 import { buildUrl, isTimeoutAbort, readJson, timeoutSignal, type Fetch, type Query, type UploadFile } from "./fetch";
 
@@ -19,6 +20,8 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** A file going up (`file`): how much of it has, 0 to 1. */
   onProgress?: (fraction: number) => void;
+  /** Skip chunked upload negotiation when already falling back to single-shot `POST /api/uploads`. */
+  skipChunked?: boolean;
 }
 
 /** What requests need of a session: an AuthSession, or one standing for whichever server is in use. */
@@ -30,6 +33,7 @@ export interface OpenSecondHttpOptions {
   fetch: Fetch;
   auth: RequestAuth;
   uploadFile?: UploadFile;
+  openFileSlice?: OpenFileSliceSource;
 }
 
 /** Requests to OpenSecond's server with this device's session. */
@@ -38,6 +42,10 @@ export class OpenSecondHttp {
 
   get baseUrl(): string {
     return this.options.baseUrl();
+  }
+
+  get openFileSlice(): OpenFileSliceSource | undefined {
+    return this.options.openFileSlice;
   }
 
   url(path: string, query?: Query): string {
@@ -83,7 +91,12 @@ export class OpenSecondHttp {
     try {
       response =
         options.file !== undefined && uploadFile
-          ? await uploadFile(options.file, url, { headers, signal, onProgress: options.onProgress })
+          ? await uploadFile(options.file, url, {
+              headers,
+              signal,
+              onProgress: options.onProgress,
+              skipChunked: options.skipChunked,
+            })
           : await fetch(url, { method, headers, body, signal });
     } catch (cause) {
       if (options.signal?.aborted) throw cause;

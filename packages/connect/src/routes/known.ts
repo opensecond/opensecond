@@ -57,6 +57,10 @@ export class KnownRoutes {
     return this.sealedVersions ? [...this.sealedVersions] : null;
   }
 
+  setSealedVersions(versions: readonly number[] | null): void {
+    this.sealedVersions = versions && versions.length > 0 ? [...versions] : null;
+  }
+
   merge(entries: readonly CandidateRoute[]): void {
     for (const entry of entries) {
       const existing = this.routes.get(entry.url);

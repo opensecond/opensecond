@@ -13,6 +13,8 @@ export type UploadFile = (
     signal?: AbortSignal;
     /** How much of the file has gone up, 0 to 1, as the uploader reports it. */
     onProgress?: (fraction: number) => void;
+    /** Skip chunked upload negotiation when the caller already fell back to legacy single-shot upload. */
+    skipChunked?: boolean;
   },
 ) => Promise<Response>;
 

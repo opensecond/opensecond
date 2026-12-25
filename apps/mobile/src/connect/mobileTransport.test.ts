@@ -1,3 +1,4 @@
+import { zstdCompressSync } from "node:zlib";
 import {
   codeHashOfTyped,
   encodeBase64Url,
@@ -8,7 +9,11 @@ import {
   MachineSession,
   parsePairingLink,
   probeStatement,
+  ReplayCache,
+  SEALED_VERSION_IK,
+  SEALED_VERSION_XX,
   signEd25519,
+  staticKeyFromSecret,
   utf8Decode,
   utf8Encode,
   YamuxSession,
@@ -16,12 +21,14 @@ import {
 } from "@opensecond/connect";
 import { describe, expect, it, vi } from "vitest";
 import { AuthSession, type SecureStorage } from "@/api/auth";
+import { memoryFileSliceSource } from "@/api/chunkedUpload";
 import { timeoutSignal, type Fetch, type UploadFile } from "@/api/fetch";
 import { createServerAddress } from "@/api/server";
 import { createConnectionStore } from "@/state/connection";
 import { createSessionStore } from "@/state/session";
 import { createDeviceKeyStore } from "./deviceKey";
-import { createMobileTransport } from "./mobileTransport";
+import { createMobileTransport, maybeCompressPostRequest, ZSTD_REQUEST_MIN_BYTES } from "./mobileTransport";
+import { createJsCryptoBackend } from "./nativeCrypto";
 import { createRelayStore } from "./relayStore";
 
 function createMemoryStorage(): SecureStorage {
@@ -701,6 +708,390 @@ describe("mobileTransport", () => {
       const elsewhere = `wss://relay.example/v1/sealed/${machineIdOf(generateEd25519Key().publicKey)}`;
       expect(await session.getState().pairAccount({ ...home, relayUrl: elsewhere }, () => Promise.resolve("t"))).toBe("code");
       expect(dials()).toBe(0);
+      await transport.reset();
+    });
+  });
+
+  describe("Noise_IK 0-RTT persistence, zstd POST compression, and chunked relay uploads", () => {
+    it("persists server X25519 static key, uses Noise_IK 0-RTT on cold start, and re-pins after rotation", async () => {
+      const storage = createMemoryStorage();
+      const machineKey = generateEd25519Key();
+      const machineId = machineIdOf(machineKey.publicKey);
+      const relayUrl = `wss://relay.example/v1/sealed/${machineId}`;
+      const nowMs = Date.now();
+      let activeSeed = new Uint8Array(32).fill(0x31);
+      const offered: number[] = [];
+      const replayCache = new ReplayCache();
+
+      const makeFactory = () => (): WebSocketLike => {
+        const machine = new MachineSession({
+          staticKey: staticKeyFromSecret(machineKey.seed, "machine", activeSeed, nowMs + 86_400_000),
+          machineId,
+          relayHost: "relay.example",
+          speaks: [SEALED_VERSION_XX, SEALED_VERSION_IK],
+          replayCache,
+        });
+        const yamux = new YamuxSession({
+          side: "server",
+          onOutput: (bytes) => {
+            machine.send(bytes);
+            const out = machine.takeOutput();
+            if (out.length > 0 && ws.readyState === 1) ws.onmessage?.({ data: out });
+          },
+          onIncomingStream: (stream) => {
+            (async () => {
+              await stream.readAll();
+              const body = utf8Encode(JSON.stringify({ ok: true }));
+              await stream.write(
+                utf8Encode(
+                  `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`,
+                ),
+              );
+              await stream.write(body);
+              stream.closeWrite();
+            })().catch(() => stream.reset());
+          },
+        });
+        const ws: WebSocketLike & { readyState: number } = {
+          binaryType: "arraybuffer",
+          readyState: 0,
+          onopen: null,
+          onmessage: null,
+          onerror: null,
+          onclose: null,
+          send(data) {
+            if (typeof data === "string") return;
+            const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+            if (bytes.length >= 5 && bytes[0] === 0x65 && bytes[1] === 0x6d) offered.push(bytes[4]!);
+            machine
+              .receive(bytes, nowMs)
+              .then(() => {
+                while (true) {
+                  const ev = machine.pollEvent();
+                  if (!ev) break;
+                  if (ev.type === "hello") machine.decide({ type: "accept", kind: "device" });
+                  else if (ev.type === "early_data_0rtt" || ev.type === "data") yamux.receive(ev.data);
+                }
+                const out = machine.takeOutput();
+                if (out.length > 0 && ws.readyState === 1) ws.onmessage?.({ data: out });
+              })
+              .catch(() => {
+                ws.readyState = 3;
+                ws.onclose?.({ code: 4499, reason: "reason=reset" });
+              });
+          },
+          close() {
+            ws.readyState = 3;
+          },
+        };
+        queueMicrotask(() => {
+          ws.readyState = 1;
+          ws.onopen?.({});
+        });
+        return ws;
+      };
+
+      const serverAddress = createServerAddress(storage);
+      await serverAddress.save("https://relay.example");
+      const firstStore = createRelayStore(storage);
+      await firstStore.saveRouteList({
+        id: machineId,
+        publicKey: machineKey.publicKey,
+        publicKeyB64: encodeBase64Url(machineKey.publicKey),
+        name: "Home",
+        sealed: [SEALED_VERSION_XX, SEALED_VERSION_IK],
+        routes: [{ kind: "relay", url: relayUrl, label: null, up: true }],
+      });
+
+      const firstStaticPub = staticKeyFromSecret(machineKey.seed, "machine", activeSeed, nowMs + 86_400_000).publicKey;
+      const t1 = createMobileTransport({
+        serverAddress,
+        nativeFetch: () => Promise.reject(new Error("offline")),
+        nativeUploadFile: () => Promise.reject(new Error("offline")),
+        deviceKeyStore: createDeviceKeyStore(storage),
+        relayStore: firstStore,
+        now: () => nowMs,
+        webSocketFactory: makeFactory(),
+      });
+      expect((await t1.fetch("https://relay.example/api/health", { method: "GET" })).status).toBe(200);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(firstStore.getPinnedStaticKey(nowMs, machineId)).toEqual(firstStaticPub);
+      t1.foreground(false);
+
+      // Cold start reuses persisted static key for Noise_IK 0-RTT.
+      offered.length = 0;
+      const coldStore = createRelayStore(storage);
+      const t2 = createMobileTransport({
+        serverAddress,
+        nativeFetch: () => Promise.reject(new Error("offline")),
+        nativeUploadFile: () => Promise.reject(new Error("offline")),
+        deviceKeyStore: createDeviceKeyStore(storage),
+        relayStore: coldStore,
+        now: () => nowMs,
+        webSocketFactory: makeFactory(),
+      });
+      expect((await t2.fetch("https://relay.example/api/sync?since=0", { method: "GET" })).status).toBe(200);
+      expect(offered).toEqual([SEALED_VERSION_IK]);
+
+      // Server rotates X25519 static key -> cold start 3 falls back IK -> XX and persists new static key.
+      activeSeed = new Uint8Array(32).fill(0x57);
+      const rotatedStaticPub = staticKeyFromSecret(machineKey.seed, "machine", activeSeed, nowMs + 86_400_000).publicKey;
+      offered.length = 0;
+      const thirdStore = createRelayStore(storage);
+      const t3 = createMobileTransport({
+        serverAddress,
+        nativeFetch: () => Promise.reject(new Error("offline")),
+        nativeUploadFile: () => Promise.reject(new Error("offline")),
+        deviceKeyStore: createDeviceKeyStore(storage),
+        relayStore: thirdStore,
+        now: () => nowMs,
+        webSocketFactory: makeFactory(),
+      });
+      expect((await t3.fetch("https://relay.example/api/sync?since=0", { method: "GET" })).status).toBe(200);
+      expect(offered).toEqual([SEALED_VERSION_IK, SEALED_VERSION_XX]);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(thirdStore.getPinnedStaticKey(nowMs, machineId)).toEqual(rotatedStaticPub);
+      await t3.reset();
+    });
+
+    it("compresses large JSON POST bodies with zstd when beneficial and retries uncompressed on 415", async () => {
+      const jsCrypto = createJsCryptoBackend();
+      const nativeZstd = (d: Uint8Array) => new Uint8Array(zstdCompressSync(d));
+      const bigJson = JSON.stringify({ text: "a".repeat(ZSTD_REQUEST_MIN_BYTES + 2048) });
+      const smallJson = JSON.stringify({ text: "hello" });
+
+      // Pure-JS raw-block encoder doesn't shrink JSON, so compression must be skipped cleanly.
+      expect(
+        maybeCompressPostRequest({ method: "POST", headers: { "Content-Type": "application/json" }, body: bigJson }, (d) =>
+          jsCrypto.compressZstd(d),
+        ).compressed,
+      ).toBe(false);
+
+      const compressed = maybeCompressPostRequest(
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: bigJson },
+        nativeZstd,
+      );
+      expect(compressed.compressed).toBe(true);
+      expect(new Headers(compressed.init.headers).get("content-encoding")).toBe("zstd");
+      const rawBody = compressed.init.body as Uint8Array;
+      expect(rawBody.byteLength).toBeLessThan(utf8Encode(bigJson).byteLength);
+      expect(utf8Decode(jsCrypto.decompressZstd(rawBody))).toBe(bigJson);
+
+      // Small JSON, binary uploads, pre-encoded requests, throwing/incompressible compressors stay untouched.
+      expect(
+        maybeCompressPostRequest({ method: "POST", headers: { "Content-Type": "application/json" }, body: smallJson }, nativeZstd)
+          .compressed,
+      ).toBe(false);
+      expect(
+        maybeCompressPostRequest(
+          { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: new Uint8Array(8192) },
+          nativeZstd,
+        ).compressed,
+      ).toBe(false);
+      expect(
+        maybeCompressPostRequest(
+          { method: "POST", headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" }, body: bigJson },
+          nativeZstd,
+        ).compressed,
+      ).toBe(false);
+      expect(
+        maybeCompressPostRequest({ method: "POST", headers: { "Content-Type": "application/json" }, body: bigJson }, () => {
+          throw new Error("native zstd unavailable");
+        }).compressed,
+      ).toBe(false);
+      expect(
+        maybeCompressPostRequest(
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: bigJson },
+          (d) => new Uint8Array(d.byteLength),
+        ).compressed,
+      ).toBe(false);
+
+      // Older server returning 415 triggers one uncompressed retry and skips zstd on subsequent POSTs.
+      const storage = createMemoryStorage();
+      const serverAddress = createServerAddress(storage);
+      await serverAddress.save("http://192.168.1.10:18990");
+      const encodingsSeen: (string | null)[] = [];
+      const transport = createMobileTransport({
+        serverAddress,
+        nativeFetch: (_url, init) => {
+          const enc = new Headers(init.headers).get("content-encoding");
+          encodingsSeen.push(enc);
+          if (enc === "zstd") return Promise.resolve(new Response("unsupported", { status: 415 }));
+          return Promise.resolve(new Response('{"ok":true}', { status: 200 }));
+        },
+        nativeUploadFile: () => Promise.reject(new Error("unused")),
+        deviceKeyStore: createDeviceKeyStore(storage),
+        relayStore: createRelayStore(storage),
+        compressZstd: nativeZstd,
+      });
+
+      const r1 = await transport.fetch("http://192.168.1.10:18990/api/talk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: bigJson,
+      });
+      expect(r1.status).toBe(200);
+      const r2 = await transport.fetch("http://192.168.1.10:18990/api/talk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: bigJson,
+      });
+      expect(r2.status).toBe(200);
+      expect(encodingsSeen).toEqual(["zstd", null, null]);
+      await transport.reset();
+    });
+
+    it("streams chunked uploads over sealed relay with per-chunk progress and preserves ChatFile metadata", async () => {
+      const storage = createMemoryStorage();
+      const machineKey = generateEd25519Key();
+      const machineId = machineIdOf(machineKey.publicKey);
+      const lanUrl = "http://192.168.1.10:18990";
+      const relayUrl = `wss://relay.example/v1/sealed/${machineId}`;
+      const serverAddress = createServerAddress(storage);
+      await serverAddress.save(lanUrl);
+      const relayStore = createRelayStore(storage);
+      await relayStore.saveRelayPin(machineId, machineKey.publicKey, relayUrl, []);
+
+      const payload = new Uint8Array(192 * 1024);
+      for (let i = 0; i < payload.length; i += 1) payload[i] = i & 0xff;
+      const storedParts: Uint8Array[] = [];
+      const storedMeta = {
+        name: "photo.jpg",
+        url: "/uploads/xyz-photo.jpg",
+        kind: "image",
+        path: "/srv/xyz-photo.jpg",
+        width: 1920,
+        height: 1280,
+        thumbhash: "1QcSHQRnh493V4dIh4eXh1h4kJUI",
+      };
+
+      const relayFactory = (): WebSocketLike => {
+        const nowMs = Date.now();
+        const machine = new MachineSession({
+          staticKey: generateStaticKey(machineKey.seed, "machine", nowMs),
+          machineId,
+          relayHost: "relay.example",
+        });
+        const yamux = new YamuxSession({
+          side: "server",
+          onOutput: (bytes) => {
+            machine.send(bytes);
+            const out = machine.takeOutput();
+            if (out.length > 0 && ws.readyState === 1) ws.onmessage?.({ data: out });
+          },
+          onIncomingStream: (stream) => {
+            (async () => {
+              const raw = await stream.readAll();
+              const sep = raw.findIndex((b, idx) => b === 13 && raw[idx + 1] === 10 && raw[idx + 2] === 13 && raw[idx + 3] === 10);
+              const head = utf8Decode(raw.subarray(0, sep));
+              const body = raw.subarray(sep + 4);
+              const [, target = "/"] = head.split(" ");
+              const parsed = new URL(`http://machine${target}`);
+              if (parsed.pathname === "/api/uploads/chunks") {
+                const offset = Number(parsed.searchParams.get("offset") ?? "0");
+                const complete = parsed.searchParams.get("complete") === "true";
+                const receivedBefore = storedParts.reduce((s, p) => s + p.byteLength, 0);
+                if (offset !== receivedBefore) {
+                  const errBody = utf8Encode(
+                    JSON.stringify({ ok: false, error: "mismatch", uploadId: "relay-up-1", receivedBytes: receivedBefore }),
+                  );
+                  await stream.write(
+                    utf8Encode(
+                      `HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: ${errBody.byteLength}\r\nConnection: close\r\n\r\n`,
+                    ),
+                  );
+                  await stream.write(errBody);
+                  stream.closeWrite();
+                  return;
+                }
+                storedParts.push(body);
+                const receivedAfter = receivedBefore + body.byteLength;
+                const respBody = utf8Encode(
+                  JSON.stringify({
+                    ok: true,
+                    uploadId: "relay-up-1",
+                    receivedBytes: receivedAfter,
+                    ...(complete ? { file: storedMeta } : {}),
+                  }),
+                );
+                await stream.write(
+                  utf8Encode(
+                    `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${respBody.byteLength}\r\nConnection: close\r\n\r\n`,
+                  ),
+                );
+                await stream.write(respBody);
+                stream.closeWrite();
+                return;
+              }
+              const notFound = utf8Encode('{"error":"not found"}');
+              await stream.write(
+                utf8Encode(
+                  `HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: ${notFound.byteLength}\r\nConnection: close\r\n\r\n`,
+                ),
+              );
+              await stream.write(notFound);
+              stream.closeWrite();
+            })().catch(() => stream.reset());
+          },
+        });
+        const ws: WebSocketLike & { readyState: number } = {
+          binaryType: "arraybuffer",
+          readyState: 0,
+          onopen: null,
+          onmessage: null,
+          onerror: null,
+          onclose: null,
+          send(data) {
+            if (typeof data === "string") return;
+            const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+            machine
+              .receive(bytes, nowMs)
+              .then(() => {
+                while (true) {
+                  const ev = machine.pollEvent();
+                  if (!ev) break;
+                  if (ev.type === "hello") machine.decide({ type: "accept", kind: "device" });
+                  else if (ev.type === "data") yamux.receive(ev.data);
+                }
+                const out = machine.takeOutput();
+                if (out.length > 0 && ws.readyState === 1) ws.onmessage?.({ data: out });
+              })
+              .catch(() => {});
+          },
+          close() {
+            ws.readyState = 3;
+          },
+        };
+        queueMicrotask(() => {
+          ws.readyState = 1;
+          ws.onopen?.({});
+        });
+        return ws;
+      };
+
+      const transport = createMobileTransport({
+        serverAddress,
+        nativeFetch: () => Promise.reject(new Error("direct offline")),
+        nativeUploadFile: () => Promise.reject(new Error("direct offline")),
+        openFileSliceSource: async () => memoryFileSliceSource(payload),
+        uploadChunkBytes: 64 * 1024,
+        uploadRetryDelayMs: () => 0,
+        deviceKeyStore: createDeviceKeyStore(storage),
+        relayStore,
+        webSocketFactory: relayFactory,
+      });
+
+      const progress: number[] = [];
+      const res = await transport.uploadFile("file:///photo.jpg", `${lanUrl}/api/uploads?name=photo.jpg`, {
+        headers: { Authorization: "Bearer tok" },
+        onProgress: (f) => progress.push(Number(f.toFixed(2))),
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, file: storedMeta });
+      expect(progress).toEqual([0.33, 0.67, 1]);
+      expect(storedParts.reduce((s, p) => s + p.byteLength, 0)).toBe(payload.byteLength);
       await transport.reset();
     });
   });

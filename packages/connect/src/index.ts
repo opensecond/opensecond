@@ -9,6 +9,7 @@ export * from "./opsDigest";
 export * from "./pairingLink";
 export * from "./probe";
 export * from "./reachability";
+export * from "./rtt";
 export * from "./relay/protocol";
 export * from "./relay/transport";
 export * from "./relay/webtransport";
