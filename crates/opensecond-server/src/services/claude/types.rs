@@ -163,6 +163,9 @@ pub(crate) struct KeptSession {
     pub(crate) machine: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) huts: BTreeMap<String, String>,
+    /// Per-hut SHA-256 hex digest of the base system prompt passed when that hut session opened.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) hut_prompt_hashes: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_turn: Option<String>,
     /// The effort its hut session was last given (`--effort`), from the room's pick.

@@ -390,6 +390,18 @@ pub trait Assistant: fmt::Debug + Send + Sync {
         }
     }
 
+    /// SHA-256 hex fingerprint of the static base system prompt for `agent` (excluding dynamic
+    /// room context such as active thread lists). Returning `Some(hash)` lets hut turns reopen
+    /// warm sessions with handover history when kernel prompts or agent config change.
+    fn room_prompt_fingerprint<'a>(
+        &'a self,
+        _room: RoomId,
+        _agent: &'a opensecond_core::agents::AgentId,
+        _is_guest: bool,
+    ) -> BoxFuture<'a, Result<Option<String>, DbError>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Binds [`crate::services::nodes::NodeService`].
     fn use_nodes(&self, _nodes: crate::services::nodes::NodeService) {}
 

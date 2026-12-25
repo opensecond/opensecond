@@ -30,6 +30,7 @@ struct PreparedTurn {
     worktree: bool,
     kept: KeptSession,
     existing_id: Option<String>,
+    prompt_fingerprint: Option<String>,
     prev_compacted_at: Option<opensecond_api::time::Timestamp>,
     permission: Option<Permission>,
     token: opensecond_core::Token,
@@ -74,6 +75,7 @@ impl RunnerAssistant {
             turn.lane.agent(),
             &prep.machine,
             &session_id,
+            prep.prompt_fingerprint,
             applied,
             &mut kept,
             &live,
@@ -95,6 +97,10 @@ impl RunnerAssistant {
             .await
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "resolves hut target, session invalidation, execution token, and turn prompt"
+    )]
     async fn prepare_turn(&self, turn: &Turn) -> Result<PreparedTurn, RunnerTurnError> {
         let room = turn.room;
         let ResolvedTarget::Hut {
@@ -122,14 +128,27 @@ impl RunnerAssistant {
             self.active().remove(&room);
             if agent_changed {
                 kept.huts.clear();
+                kept.hut_prompt_hashes.clear();
             } else {
                 kept.huts.remove(&machine);
+                kept.hut_prompt_hashes.remove(&machine);
             }
             kept.agent = Some(current_agent.to_owned());
             self.parts.settings.set(&kept_key(room), &kept).await?;
             self.clear_room_context(room).await;
         }
-        let existing_id = kept.huts.get(&machine).cloned();
+        let prompt_fingerprint = self
+            .room_prompt_fingerprint(room, Some(turn.lane.agent()), turn.is_guest)
+            .await?;
+        let (existing_id, prompt_refresh_handover) = self
+            .invalidate_on_prompt_change(
+                room,
+                current_agent,
+                &machine,
+                prompt_fingerprint.as_deref(),
+                &mut kept,
+            )
+            .await?;
         let prev_compacted_at = match self.room_context.get() {
             Some(service) => service
                 .get(room)
@@ -172,7 +191,7 @@ impl RunnerAssistant {
             Some(machine.clone()),
         )?;
         let prompt = self
-            .build_turn_prompt(room, turn, existing_id.is_some())
+            .build_turn_prompt(room, turn, existing_id.is_some(), prompt_refresh_handover)
             .await?;
         let by_str = if turn.from_owner {
             by::PERSON
@@ -186,12 +205,55 @@ impl RunnerAssistant {
             worktree: pinned.worktree,
             kept,
             existing_id,
+            prompt_fingerprint,
             prev_compacted_at,
             permission,
             token,
             prompt,
             by_str,
         })
+    }
+
+    async fn invalidate_on_prompt_change(
+        &self,
+        room: RoomId,
+        current_agent: &str,
+        machine: &str,
+        prompt_fingerprint: Option<&str>,
+        kept: &mut KeptSession,
+    ) -> Result<(Option<String>, bool), RunnerTurnError> {
+        let Some(old_id) = kept.huts.get(machine).cloned() else {
+            return Ok((None, false));
+        };
+        let Some(now_fp) = prompt_fingerprint else {
+            return Ok((Some(old_id), false));
+        };
+        if kept.hut_prompt_hashes.get(machine).map(String::as_str) == Some(now_fp) {
+            return Ok((Some(old_id), false));
+        }
+        tracing::info!(
+            %room,
+            agent = current_agent,
+            %machine,
+            "agent system prompt changed: reopening warm hut session with handover history"
+        );
+        self.active().remove(&room);
+        kept.huts.remove(machine);
+        kept.hut_prompt_hashes.remove(machine);
+        self.parts.settings.set(&kept_key(room), kept).await?;
+        self.clear_room_context(room).await;
+        drop(
+            self.parts
+                .api
+                .call(
+                    machine,
+                    Verb::Post,
+                    &format!("/sessions/{old_id}/stop"),
+                    None,
+                )
+                .await,
+        );
+        Ok((None, true))
     }
 
     #[expect(
@@ -204,6 +266,7 @@ impl RunnerAssistant {
         agent: &opensecond_core::agents::AgentId,
         machine: &str,
         session_id: &str,
+        prompt_fingerprint: Option<String>,
         applied: Applied,
         kept: &mut KeptSession,
         live: &LiveSink,
@@ -214,6 +277,14 @@ impl RunnerAssistant {
         kept.effort = applied.effort;
         kept.model = applied.model;
         kept.huts.insert(machine.to_owned(), session_id.to_owned());
+        match prompt_fingerprint {
+            Some(hash) => {
+                kept.hut_prompt_hashes.insert(machine.to_owned(), hash);
+            }
+            None => {
+                kept.hut_prompt_hashes.remove(machine);
+            }
+        }
         live.set_executed_target(crate::services::talk::ExecutedTarget::Hut {
             machine: machine.to_owned(),
             session: Some(session_id.to_owned()),
@@ -250,8 +321,10 @@ impl RunnerAssistant {
         room: RoomId,
         turn: &Turn,
         has_existing: bool,
+        prompt_refresh_handover: bool,
     ) -> Result<String, RunnerTurnError> {
-        if !self.parts.targets.take_handover(room) || has_existing {
+        let target_handover = self.parts.targets.take_handover(room);
+        if !(target_handover || prompt_refresh_handover) || has_existing {
             return Ok(turn.prompt.clone());
         }
         let card_block = if let Some(nodes) = self.nodes.get() {
@@ -279,7 +352,11 @@ impl RunnerAssistant {
             .map(speaker_line)
             .collect();
         recent.reverse();
-        let history_block = handover_prompt(&recent);
+        let history_block = if target_handover {
+            handover_prompt(&recent)
+        } else {
+            prompt_refresh_handover_block(&recent)
+        };
         let prefix = match (card_block, history_block.is_empty()) {
             (Some(card), false) => format!("{card}\n\n{history_block}"),
             (Some(card), true) => card,
@@ -743,4 +820,44 @@ impl RunnerAssistant {
             None => assistant.room_prompt(room).await,
         }
     }
+
+    async fn room_prompt_fingerprint(
+        &self,
+        room: RoomId,
+        agent: Option<&opensecond_core::agents::AgentId>,
+        is_guest: bool,
+    ) -> Result<Option<String>, DbError> {
+        let Some(agent) = agent else {
+            return Ok(None);
+        };
+        let Some(weak) = self.assistant.get() else {
+            return Ok(None);
+        };
+        let Some(assistant) = weak.upgrade() else {
+            return Ok(None);
+        };
+        assistant
+            .room_prompt_fingerprint(room, agent, is_guest)
+            .await
+    }
+}
+
+fn prompt_refresh_handover_block(recent: &[(String, String)]) -> String {
+    let start = recent
+        .len()
+        .saturating_sub(opensecond_core::room_target::HANDOVER_MESSAGES);
+    let body: Vec<String> = recent[start..]
+        .iter()
+        .filter_map(|(who, text)| {
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then(|| format!("{who}: {trimmed}"))
+        })
+        .collect();
+    if body.is_empty() {
+        return String::new();
+    }
+    format!(
+        "(Continuing this room's conversation in a refreshed session after an agent prompt update. Here are the latest messages before this turn:)\n\n{}\n\n",
+        body.join("\n")
+    )
 }

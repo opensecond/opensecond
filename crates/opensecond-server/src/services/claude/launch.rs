@@ -350,23 +350,50 @@ impl ClaudeAssistant {
         if !record.enabled {
             return Ok(None);
         }
-        if is_guest {
-            return Ok(Some(agent_room::guest_prompt(&record)));
-        }
-        match record.principal_kind {
-            opensecond_core::agents::AgentPrincipalKind::InternalSpecialist => {
-                let mut prompt = agent_room::specialist_prompt(&record);
-                let context = self.envelope().inline_context(room).await?;
-                if !context.is_empty() {
-                    prompt.push_str("\n\n");
-                    prompt.push_str(&context);
-                }
-                Ok(Some(prompt))
-            }
-            opensecond_core::agents::AgentPrincipalKind::ExternalPrincipal => {
-                Ok(Some(agent_room::prompt(&record)))
+        let mut prompt = agent_room::base_prompt_for(&record, is_guest);
+        if !is_guest
+            && matches!(
+                record.principal_kind,
+                opensecond_core::agents::AgentPrincipalKind::InternalSpecialist
+            )
+        {
+            let context = self.envelope().inline_context(room).await?;
+            if !context.is_empty() {
+                prompt.push_str("\n\n");
+                prompt.push_str(&context);
             }
         }
+        Ok(Some(prompt))
+    }
+
+    /// SHA-256 hex fingerprint of the static base system prompt for `agent` (excluding dynamic
+    /// room context such as active thread lists). Returns `None` for non-guest `main`, missing
+    /// agent stores, missing agents, or disabled agents.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when the agent record could not be read.
+    pub async fn prompt_fingerprint_for(
+        &self,
+        agent: &opensecond_core::agents::AgentId,
+        is_guest: bool,
+    ) -> Result<Option<String>, DbError> {
+        if agent.is_main() && !is_guest {
+            return Ok(None);
+        }
+        let Some(agents) = &self.agents else {
+            return Ok(None);
+        };
+        let Some(record) = agents.get(agent).await? else {
+            return Ok(None);
+        };
+        if !record.enabled {
+            return Ok(None);
+        }
+        let base = agent_room::base_prompt_for(&record, is_guest);
+        Ok(Some(
+            opensecond_core::approvals::Sha256Digest::of(base.as_bytes()).to_hex(),
+        ))
     }
 
     /// How the session on `lane` was last kept.

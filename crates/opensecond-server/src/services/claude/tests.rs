@@ -223,6 +223,7 @@ async fn inline_prompt_for_handles_main_specialist_external_and_disabled() {
                 principal: "owner".to_owned(),
                 principal_kind: AgentPrincipalKind::InternalSpecialist,
                 persona: Some("Coordinates release checks.".to_owned()),
+                max_concurrent_threads: 7,
                 dm_room_id: Some(RoomId::MAIN),
                 ..Agent::main()
             },
@@ -240,6 +241,7 @@ async fn inline_prompt_for_handles_main_specialist_external_and_disabled() {
                 principal_kind: AgentPrincipalKind::ExternalPrincipal,
                 home_space: ext_space.id,
                 persona: Some("Supports partner inquiries.".to_owned()),
+                max_concurrent_threads: 5,
                 dm_room_id: Some(RoomId::MAIN),
                 ..Agent::main()
             },
@@ -307,6 +309,14 @@ async fn inline_prompt_for_handles_main_specialist_external_and_disabled() {
         "{spec_prompt}"
     );
     assert!(spec_prompt.contains(SPECIALIST_CORE), "{spec_prompt}");
+    assert!(
+        spec_prompt.contains("Lead Agent = Fast Dispatcher"),
+        "{spec_prompt}"
+    );
+    assert!(
+        spec_prompt.contains("up to 7 concurrent threads"),
+        "{spec_prompt}"
+    );
     assert!(spec_prompt.contains("Release Room"), "{spec_prompt}");
     assert!(
         !spec_prompt.contains("Your final text after a turn is shown to no one"),
@@ -321,6 +331,10 @@ async fn inline_prompt_for_handles_main_specialist_external_and_disabled() {
         .expect("guest isolation prompt");
     assert_eq!(guest_inline, super::agent_room::guest_prompt(&specialist));
     assert!(guest_inline.contains("cross-Space guest"), "{guest_inline}");
+    assert!(
+        !guest_inline.contains("Lead Agent = Fast Dispatcher"),
+        "{guest_inline}"
+    );
     assert!(!guest_inline.contains(SPECIALIST_CORE), "{guest_inline}");
     assert!(!guest_inline.contains("Release Room"), "{guest_inline}");
     assert_eq!(
@@ -338,6 +352,14 @@ async fn inline_prompt_for_handles_main_specialist_external_and_disabled() {
         .unwrap()
         .expect("external prompt");
     assert_eq!(ext_prompt, super::agent_room::prompt(&external));
+    assert!(
+        ext_prompt.contains("Lead Agent = Fast Dispatcher"),
+        "{ext_prompt}"
+    );
+    assert!(
+        ext_prompt.contains("up to 5 concurrent threads"),
+        "{ext_prompt}"
+    );
     assert!(ext_prompt.ends_with(FIXED_CORE), "{ext_prompt}");
     assert!(!ext_prompt.contains("Release Room"), "{ext_prompt}");
 
@@ -348,5 +370,81 @@ async fn inline_prompt_for_handles_main_specialist_external_and_disabled() {
             .unwrap(),
         None
     );
+
+    // Fingerprint covers the static base prompt and ignores dynamic room context.
+    assert_eq!(
+        assistant
+            .prompt_fingerprint_for(&AgentId::MAIN, false)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        assistant
+            .prompt_fingerprint_for(&disabled.id, false)
+            .await
+            .unwrap(),
+        None
+    );
+    let fp_before = assistant
+        .prompt_fingerprint_for(&specialist.id, false)
+        .await
+        .unwrap()
+        .expect("specialist fingerprint");
+    let fp_ext = assistant
+        .prompt_fingerprint_for(&external.id, false)
+        .await
+        .unwrap()
+        .expect("external fingerprint");
+    let fp_guest = assistant
+        .prompt_fingerprint_for(&specialist.id, true)
+        .await
+        .unwrap()
+        .expect("guest fingerprint");
+    assert_ne!(fp_before, fp_ext);
+    assert_ne!(fp_before, fp_guest);
+
+    db.scopes()
+        .create_channel(
+            NewChannel {
+                name: "Unrelated Extra Room".to_owned(),
+                space: SpaceId::PERSONAL,
+                visibility: Visibility::Public,
+                agents: vec![(AgentId::MAIN, AgentMode::Active)],
+                by: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        assistant
+            .prompt_fingerprint_for(&specialist.id, false)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(fp_before.as_str()),
+        "dynamic room context must not churn specialist prompt fingerprints"
+    );
+
+    let mut updated = specialist.clone();
+    updated.max_concurrent_threads = 9;
+    db.agents().update(&updated, now).await.unwrap();
+    let fp_after_cap = assistant
+        .prompt_fingerprint_for(&specialist.id, false)
+        .await
+        .unwrap()
+        .expect("updated specialist fingerprint");
+    assert_ne!(fp_before, fp_after_cap);
+
+    updated.persona = Some("Coordinates release checks and rollbacks.".to_owned());
+    db.agents().update(&updated, now).await.unwrap();
+    let fp_after_persona = assistant
+        .prompt_fingerprint_for(&specialist.id, false)
+        .await
+        .unwrap()
+        .expect("updated persona fingerprint");
+    assert_ne!(fp_after_cap, fp_after_persona);
+
     db.close().await.unwrap();
 }
