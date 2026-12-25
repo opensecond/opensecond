@@ -1242,3 +1242,705 @@ async fn stage_one_bootstrap_precompresses_zstd_matches_etag_and_decompresses_re
         gzip_ans.text
     );
 }
+
+#[tokio::test]
+async fn sync_include_summaries_hydrates_compact_metadata_and_separates_cache_and_etag() {
+    use opensecond_api::room_notifications::NotificationMode;
+    use opensecond_core::agents::{AgentAccount, AgentTool, Channel, ChannelKind};
+    use opensecond_core::room_context::RoomContextSnapshot;
+    use opensecond_core::room_notifications::{
+        NotificationMode as CoreNotificationMode, RoomNotificationPrefs,
+    };
+    use opensecond_core::secret_link::SecretName;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+
+    // Seed an agent with role, tools, MCP config path, Slack token secret, and account secret.
+    // None of the secret names, config paths, or persona text may leak into agentSummaries.
+    let helper = db
+        .agents()
+        .create_in_new_room(
+            &Agent {
+                id: AgentId::parse("helper-one").unwrap(),
+                name: "Helper One".to_owned(),
+                role: Some("Analyst".to_owned()),
+                persona: Some("SUPER_SECRET_PERSONA_MARKER".to_owned()),
+                home_space: SpaceId::PERSONAL,
+                principal_kind: AgentPrincipalKind::InternalSpecialist,
+                worker_shell: true,
+                ..Agent::main()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    db.agents()
+        .replace_tools(
+            &helper.id,
+            &[
+                AgentTool::Server {
+                    name: "search".to_owned(),
+                },
+                AgentTool::Mcp {
+                    name: "calendar".to_owned(),
+                    config: "/srv/private/calendar-secret-path.json".to_owned(),
+                },
+            ],
+        )
+        .await
+        .unwrap();
+    db.agents()
+        .replace_channels(
+            &helper.id,
+            &[Channel {
+                kind: ChannelKind::Slack,
+                workspace: Some("T0SECRETWORKSPACE".to_owned()),
+                address: "C0SECRETADDR".to_owned(),
+                token_secret: Some(SecretName::parse("SLACK_BOT_TOKEN_SECRET").unwrap()),
+            }],
+        )
+        .await
+        .unwrap();
+    db.agents()
+        .replace_accounts(
+            &helper.id,
+            &[AgentAccount {
+                label: "admin".to_owned(),
+                secret: SecretName::parse("ADMIN_ACCOUNT_SECRET").unwrap(),
+            }],
+        )
+        .await
+        .unwrap();
+
+    // Create a group channel with a brief, member, context usage, pinned message, and notifications.
+    let ch: ScopeView = app
+        .call(
+            Call::post(paths::CHANNELS)
+                .token(&session)
+                .json(&json!({ "name": "planning-room", "visibility": "private" })),
+        )
+        .await
+        .read_as();
+    let room_id = RoomId::new(ch.room.get());
+    let add_member = app
+        .call(
+            Call::post(&format!("/api/rooms/{}/members", room_id.get()))
+                .token(&session)
+                .json(&json!({ "agentId": "helper-one", "mode": "listen", "isLead": true })),
+        )
+        .await;
+    assert_eq!(add_member.status, 200, "{}", add_member.text);
+    db.rooms()
+        .set_group_brief(
+            room_id,
+            Some("Weekly planning summary brief."),
+            Some("owner"),
+        )
+        .await
+        .unwrap();
+    db.room_context()
+        .upsert(&RoomContextSnapshot {
+            room: room_id,
+            used_tokens: 4_200,
+            max_tokens: 200_000,
+            percent: 2,
+            input_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            model: Some("default-model".to_owned()),
+            estimated: false,
+            compacted_at: None,
+            updated_at: now,
+        })
+        .await
+        .unwrap();
+    let pinned_msg = db
+        .messages()
+        .append(
+            NewMessage {
+                room: room_id,
+                author: Author::User,
+                text: "Pinned milestone note".to_owned(),
+                reply_to: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    db.pinned_messages().pin(pinned_msg.id, now).await.unwrap();
+    db.room_notifications()
+        .upsert(
+            room_id,
+            &RoomNotificationPrefs {
+                mode: CoreNotificationMode::Important,
+                ..RoomNotificationPrefs::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+
+    // Non-summary sync omits all folded summary fields.
+    let plain_ans = app
+        .call(Call::get(paths::SYNC).query("since=0").token(&session))
+        .await;
+    assert_eq!(plain_ans.status, 200, "{}", plain_ans.text);
+    let plain_etag = plain_ans.header("etag").to_owned();
+    let plain_json: Value = plain_ans.json();
+    for absent in [
+        "agentSummaries",
+        "groupSummaries",
+        "roomContexts",
+        "pinnedCounts",
+        "roomNotifications",
+    ] {
+        assert!(
+            plain_json.get(absent).is_none(),
+            "non-summary sync must omit {absent}"
+        );
+    }
+
+    // Requesting includeSummaries=true with plain_etag MUST return 200 (never collide on cache/ETag).
+    let summary_ans = app
+        .call(
+            Call::get(paths::SYNC)
+                .query("since=0&includeSummaries=true")
+                .header("if-none-match", &plain_etag)
+                .token(&session),
+        )
+        .await;
+    assert_eq!(summary_ans.status, 200, "{}", summary_ans.text);
+    let summary_etag = summary_ans.header("etag").to_owned();
+    assert_ne!(
+        summary_etag, plain_etag,
+        "ETag must differentiate summaries"
+    );
+    assert!(
+        summary_etag.contains(":s\""),
+        "unexpected summary ETag: {summary_etag}"
+    );
+
+    // Verify no secrets, config paths, channel addresses, or persona leaked.
+    for forbidden in [
+        "SUPER_SECRET_PERSONA_MARKER",
+        "/srv/private/calendar-secret-path.json",
+        "T0SECRETWORKSPACE",
+        "C0SECRETADDR",
+        "SLACK_BOT_TOKEN_SECRET",
+        "ADMIN_ACCOUNT_SECRET",
+    ] {
+        assert!(
+            !summary_ans.text.contains(forbidden),
+            "summary response leaked forbidden value {forbidden}"
+        );
+    }
+
+    let summary_env: SyncResponse = summary_ans.read_as();
+    let helper_summary = summary_env
+        .agent_summaries
+        .iter()
+        .find(|a| a.agent_id.as_str() == "helper-one")
+        .expect("helper-one in agentSummaries");
+    assert_eq!(helper_summary.role.as_deref(), Some("Analyst"));
+    assert!(helper_summary.model_label.is_some());
+    assert!(
+        helper_summary
+            .capabilities
+            .contains(&"tool:search".to_owned())
+    );
+    assert!(
+        helper_summary
+            .capabilities
+            .contains(&"mcp:calendar".to_owned())
+    );
+    assert!(
+        helper_summary
+            .capabilities
+            .contains(&"channel:slack".to_owned())
+    );
+    assert!(
+        helper_summary
+            .capabilities
+            .contains(&"worker_shell".to_owned())
+    );
+
+    let room_key = room_id.get().to_string();
+    let group_summary = summary_env
+        .group_summaries
+        .iter()
+        .find(|g| g.room_id.get() == room_id.get())
+        .expect("room in groupSummaries");
+    assert_eq!(group_summary.agent_count, 2);
+    assert_eq!(group_summary.member_count, 3);
+    assert_eq!(
+        group_summary.brief_preview.as_deref(),
+        Some("Weekly planning summary brief.")
+    );
+    assert_eq!(group_summary.members.len(), 2);
+    assert!(
+        group_summary
+            .members
+            .iter()
+            .any(|m| m.agent_id.as_str() == "helper-one" && m.is_lead)
+    );
+    assert_eq!(
+        summary_env
+            .room_contexts
+            .get(&room_key)
+            .map(|c| c.used_tokens),
+        Some(4_200)
+    );
+    assert_eq!(summary_env.pinned_counts.get(&room_key).copied(), Some(1));
+    assert_eq!(
+        summary_env
+            .room_notifications
+            .get(&room_key)
+            .map(|n| &n.mode),
+        Some(&NotificationMode::Important)
+    );
+
+    // Matching summary ETag returns 304 Not Modified.
+    let nm = app
+        .call(
+            Call::get(paths::SYNC)
+                .query("since=0&includeSummaries=true")
+                .header("if-none-match", &summary_etag)
+                .token(&session),
+        )
+        .await;
+    assert_eq!(nm.status, 304);
+
+    // snake_case alias include_summaries=true works identically.
+    let alias_ans = app
+        .call(
+            Call::get(paths::SYNC)
+                .query("since=0&include_summaries=true")
+                .token(&session),
+        )
+        .await;
+    assert_eq!(alias_ans.status, 200);
+    let alias_env: SyncResponse = alias_ans.read_as();
+    assert_eq!(alias_env.agent_summaries, summary_env.agent_summaries);
+    assert_eq!(alias_env.group_summaries, summary_env.group_summaries);
+}
+
+#[tokio::test]
+async fn sync_include_summaries_enforces_scope_isolation_for_guests_and_narrowed_agents() {
+    use opensecond_core::room_context::RoomContextSnapshot;
+    use opensecond_core::room_notifications::{
+        NotificationMode as CoreNotificationMode, RoomNotificationPrefs,
+    };
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+
+    let ext_space = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "GuestSpace".to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let guest = seed_guest_agent(&app, "guest-one", "Guest One", ext_space.id).await;
+    let _hidden_agent = seed_guest_agent(
+        &app,
+        "secret-personal-agent",
+        "Secret Personal",
+        SpaceId::PERSONAL,
+    )
+    .await;
+
+    let allowed_ch: ScopeView = app
+        .call(
+            Call::post(paths::CHANNELS)
+                .token(&session)
+                .json(&json!({ "name": "guest-allowed", "visibility": "private" })),
+        )
+        .await
+        .read_as();
+    let disallowed_ch: ScopeView = app
+        .call(
+            Call::post(paths::CHANNELS)
+                .token(&session)
+                .json(&json!({ "name": "owner-only", "visibility": "private" })),
+        )
+        .await
+        .read_as();
+    let allowed_id = RoomId::new(allowed_ch.room.get());
+    let disallowed_id = RoomId::new(disallowed_ch.room.get());
+
+    // Pre-cutoff pinned message in allowed room (must NOT be counted for guest).
+    let pre_cutoff = db
+        .messages()
+        .append(
+            NewMessage {
+                room: allowed_id,
+                author: Author::User,
+                text: "Pre-cutoff secret pin".to_owned(),
+                reply_to: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    db.pinned_messages().pin(pre_cutoff.id, now).await.unwrap();
+
+    // Invite guest with sharePastMessages: false.
+    let invite = app
+        .call(
+            Call::post(&format!("/api/rooms/{}/members", allowed_id.get()))
+                .token(&session)
+                .json(&json!({
+                    "agentId": guest.id.as_str(),
+                    "mode": "mention",
+                    "sharePastMessages": false
+                })),
+        )
+        .await;
+    assert_eq!(invite.status, 200, "{}", invite.text);
+
+    // Seed disallowed room brief, context, pin, and notification prefs.
+    db.rooms()
+        .set_group_brief(
+            disallowed_id,
+            Some("OWNER_ONLY_BRIEF_SECRET"),
+            Some("owner"),
+        )
+        .await
+        .unwrap();
+    db.room_context()
+        .upsert(&RoomContextSnapshot {
+            room: disallowed_id,
+            used_tokens: 99_999,
+            max_tokens: 200_000,
+            percent: 50,
+            input_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            model: Some("secret-model".to_owned()),
+            estimated: false,
+            compacted_at: None,
+            updated_at: now,
+        })
+        .await
+        .unwrap();
+    let hidden_pin = db
+        .messages()
+        .append(
+            NewMessage {
+                room: disallowed_id,
+                author: Author::User,
+                text: "Hidden pin".to_owned(),
+                reply_to: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    db.pinned_messages().pin(hidden_pin.id, now).await.unwrap();
+    db.room_notifications()
+        .upsert(
+            disallowed_id,
+            &RoomNotificationPrefs {
+                mode: CoreNotificationMode::Muted,
+                ..RoomNotificationPrefs::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+
+    let scoped_ans = app
+        .call(
+            Call::get(paths::SYNC)
+                .query(&format!(
+                    "since=0&includeSummaries=true&asAgent={}",
+                    guest.id.as_str()
+                ))
+                .token(&session),
+        )
+        .await;
+    assert_eq!(scoped_ans.status, 200, "{}", scoped_ans.text);
+    assert!(
+        !scoped_ans.text.contains("OWNER_ONLY_BRIEF_SECRET"),
+        "scoped summary leaked disallowed brief"
+    );
+    assert!(
+        !scoped_ans.text.contains("secret-personal-agent"),
+        "scoped summary leaked disallowed agent"
+    );
+
+    let env: SyncResponse = scoped_ans.read_as();
+    assert!(
+        env.agent_summaries
+            .iter()
+            .all(|a| a.agent_id.as_str() != "secret-personal-agent")
+    );
+    assert!(
+        env.agent_summaries
+            .iter()
+            .any(|a| a.agent_id.as_str() == guest.id.as_str())
+    );
+    let allowed_key = allowed_id.get().to_string();
+    let disallowed_key = disallowed_id.get().to_string();
+    assert!(
+        env.group_summaries
+            .iter()
+            .any(|g| g.room_id.get() == allowed_id.get())
+    );
+    assert!(
+        env.group_summaries
+            .iter()
+            .all(|g| g.room_id.get() != disallowed_id.get())
+    );
+    assert!(!env.room_contexts.contains_key(&disallowed_key));
+    assert!(!env.room_notifications.contains_key(&disallowed_key));
+    assert!(!env.pinned_counts.contains_key(&disallowed_key));
+    assert!(
+        !env.pinned_counts.contains_key(&allowed_key),
+        "pre-cutoff pinned message must not be counted for guest"
+    );
+}
+
+#[tokio::test]
+async fn sync_static_zstd_dict_negotiation_fallback_and_vary_headers() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+
+    for i in 0..4 {
+        db.messages()
+            .append(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author: Author::User,
+                    text: format!("Summary updated for review cycle {i}."),
+                    reply_to: None,
+                },
+                now + jiff::SignedDuration::from_secs(i),
+            )
+            .await
+            .unwrap();
+    }
+
+    let expected_vary = "accept-encoding, x-opensecond-zstd-dict";
+
+    // 1. Accept-Encoding: zstd + X-OpenSecond-Zstd-Dict: v1 -> dict-compressed response.
+    let dict_resp = app
+        .send(
+            Request::get("/api/sync?since=0&includeSummaries=true")
+                .header(
+                    "authorization",
+                    format!("Bearer {}", session.tokens.access.as_str()),
+                )
+                .header("accept-encoding", "zstd")
+                .header(opensecond_api::headers::OPENSECOND_ZSTD_DICT, "v1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(dict_resp.status(), StatusCode::OK);
+    assert_eq!(
+        dict_resp
+            .headers()
+            .get("content-encoding")
+            .and_then(|v| v.to_str().ok()),
+        Some("zstd")
+    );
+    assert_eq!(
+        dict_resp
+            .headers()
+            .get(opensecond_api::headers::OPENSECOND_ZSTD_DICT)
+            .and_then(|v| v.to_str().ok()),
+        Some("v1")
+    );
+    assert_eq!(
+        dict_resp
+            .headers()
+            .get("vary")
+            .and_then(|v| v.to_str().ok()),
+        Some(expected_vary)
+    );
+    let etag = dict_resp
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .to_owned();
+    let dict_bytes = dict_resp.into_body().collect().await.unwrap().to_bytes();
+    assert!(
+        zstd::stream::decode_all(&dict_bytes[..]).is_err(),
+        "dict response must require dictionary v1"
+    );
+    let dict_decoded = opensecond_server::services::sync_dict::decompress_with_dict_v1(&dict_bytes)
+        .expect("decode with dict v1");
+    let dict_env: SyncResponse = serde_json::from_slice(&dict_decoded).unwrap();
+
+    // 2. Accept-Encoding: zstd ONLY -> plain zstd, no dict header.
+    let plain_resp = app
+        .send(
+            Request::get("/api/sync?since=0&includeSummaries=true")
+                .header(
+                    "authorization",
+                    format!("Bearer {}", session.tokens.access.as_str()),
+                )
+                .header("accept-encoding", "zstd")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(plain_resp.status(), StatusCode::OK);
+    assert_eq!(
+        plain_resp
+            .headers()
+            .get("content-encoding")
+            .and_then(|v| v.to_str().ok()),
+        Some("zstd")
+    );
+    assert!(
+        plain_resp
+            .headers()
+            .get(opensecond_api::headers::OPENSECOND_ZSTD_DICT)
+            .is_none()
+    );
+    assert_eq!(
+        plain_resp
+            .headers()
+            .get("vary")
+            .and_then(|v| v.to_str().ok()),
+        Some(expected_vary)
+    );
+    let plain_bytes = plain_resp.into_body().collect().await.unwrap().to_bytes();
+    let plain_decoded = zstd::stream::decode_all(&plain_bytes[..]).unwrap();
+    let plain_env: SyncResponse = serde_json::from_slice(&plain_decoded).unwrap();
+    assert_eq!(plain_env.seq, dict_env.seq);
+    assert!(
+        dict_bytes.len() < plain_bytes.len(),
+        "expected dict zstd ({}) < plain zstd ({})",
+        dict_bytes.len(),
+        plain_bytes.len()
+    );
+
+    // 3. Unsupported dict version (v2) -> plain zstd fallback.
+    let v2_resp = app
+        .send(
+            Request::get("/api/sync?since=0&includeSummaries=true")
+                .header(
+                    "authorization",
+                    format!("Bearer {}", session.tokens.access.as_str()),
+                )
+                .header("accept-encoding", "zstd")
+                .header(opensecond_api::headers::OPENSECOND_ZSTD_DICT, "v2")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(v2_resp.status(), StatusCode::OK);
+    assert_eq!(
+        v2_resp
+            .headers()
+            .get("content-encoding")
+            .and_then(|v| v.to_str().ok()),
+        Some("zstd")
+    );
+    assert!(
+        v2_resp
+            .headers()
+            .get(opensecond_api::headers::OPENSECOND_ZSTD_DICT)
+            .is_none()
+    );
+
+    // 4. Accept-Encoding: gzip + X-OpenSecond-Zstd-Dict: v1 -> gzip without dict header.
+    let gzip_resp = app
+        .send(
+            Request::get("/api/sync?since=0&includeSummaries=true")
+                .header(
+                    "authorization",
+                    format!("Bearer {}", session.tokens.access.as_str()),
+                )
+                .header("accept-encoding", "gzip")
+                .header(opensecond_api::headers::OPENSECOND_ZSTD_DICT, "v1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(gzip_resp.status(), StatusCode::OK);
+    assert_eq!(
+        gzip_resp
+            .headers()
+            .get("content-encoding")
+            .and_then(|v| v.to_str().ok()),
+        Some("gzip")
+    );
+    assert!(
+        gzip_resp
+            .headers()
+            .get(opensecond_api::headers::OPENSECOND_ZSTD_DICT)
+            .is_none()
+    );
+    assert_eq!(
+        gzip_resp
+            .headers()
+            .get("vary")
+            .and_then(|v| v.to_str().ok()),
+        Some(expected_vary)
+    );
+
+    // 5. Accept-Encoding: identity + X-OpenSecond-Zstd-Dict: v1 -> uncompressed identity.
+    let id_resp = app
+        .send(
+            Request::get("/api/sync?since=0&includeSummaries=true")
+                .header(
+                    "authorization",
+                    format!("Bearer {}", session.tokens.access.as_str()),
+                )
+                .header("accept-encoding", "identity")
+                .header(opensecond_api::headers::OPENSECOND_ZSTD_DICT, "v1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(id_resp.status(), StatusCode::OK);
+    assert!(id_resp.headers().get("content-encoding").is_none());
+    assert!(
+        id_resp
+            .headers()
+            .get(opensecond_api::headers::OPENSECOND_ZSTD_DICT)
+            .is_none()
+    );
+    assert_eq!(
+        id_resp.headers().get("vary").and_then(|v| v.to_str().ok()),
+        Some(expected_vary)
+    );
+
+    // 6. 304 Not Modified also carries Vary: accept-encoding, x-opensecond-zstd-dict.
+    let nm_resp = app
+        .send(
+            Request::get("/api/sync?since=0&includeSummaries=true")
+                .header(
+                    "authorization",
+                    format!("Bearer {}", session.tokens.access.as_str()),
+                )
+                .header("if-none-match", &etag)
+                .header("accept-encoding", "zstd")
+                .header(opensecond_api::headers::OPENSECOND_ZSTD_DICT, "v1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(nm_resp.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        nm_resp.headers().get("vary").and_then(|v| v.to_str().ok()),
+        Some(expected_vary)
+    );
+}

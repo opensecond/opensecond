@@ -9859,6 +9859,18 @@ export interface components {
             /** @description Why it matters. */
             why: string;
         };
+        /**
+         * @description Envelope emitted as `event: zstd` on `GET /api/live?sseCompress=zstd` when a large
+         *     `chat_message` payload compresses smaller than its raw JSON.
+         */
+        CompressedSseFrame: {
+            /** @description Standard Base64-encoded Zstd-compressed UTF-8 JSON bytes of the original payload. */
+            data: string;
+            /** @description Compression algorithm (`"zstd"`). */
+            encoding: string;
+            /** @description Original SSE event name (`"chat_message"`). */
+            event: string;
+        };
         /** @description Authoritative instruction sent from the server coordinator to `opensecond-runner`. */
         ComputeDirectiveDto: {
             /** @description Team Lead or stateless Task Worker requesting execution. */
@@ -22203,6 +22215,11 @@ export interface components {
             /** @description Bounded Thread title (1 to 500 characters). */
             title: string;
         };
+        /**
+         * @description Opt-in per-frame SSE compression mode selected via `?sseCompress=` on `GET /api/live`.
+         * @enum {string}
+         */
+        SseCompressMode: "zstd";
         /** @description One "Try asking" prompt. */
         StarterPrompt: {
             /** @description The connection in the Space it goes through. */
@@ -22625,6 +22642,36 @@ export interface components {
             /** @description The skills: the person's own first, then by name. */
             skills: components["schemas"]["Skill"][];
         };
+        /** @description Compact non-secret summary of a visible agent folded into `GET /api/sync?includeSummaries=true`. */
+        SyncAgentSummary: {
+            /** @description Agent id. */
+            agentId: components["schemas"]["ConfiguredAgentId"];
+            /** @description Live availability status. */
+            availabilityStatus: components["schemas"]["AgentAvailabilityStatus"];
+            /** @description Deduplicated non-secret capability tags (`tool:<name>`, `mcp:<name>`, `channel:<kind>`, `worker_shell`). */
+            capabilities?: string[];
+            /** @description Whether the agent is enabled. */
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Owning Space id.
+             */
+            homeSpaceId: number;
+            /** @description Human-readable model/compute label (no secrets or credentials). */
+            modelLabel?: string | null;
+            /** @description Display name. */
+            name: string;
+            notificationMode?: components["schemas"]["NotificationMode"] | null;
+            /**
+             * Format: int32
+             * @description Number of pending approval requests for this agent.
+             */
+            pendingApprovals?: number;
+            /** @description Security principal classification. */
+            principalKind: components["schemas"]["AgentPrincipalKind"];
+            /** @description Optional concise role subtitle. */
+            role?: string | null;
+        };
         /** @description Generic cached entity slice delivered inside a [`SyncResponse`]. */
         SyncEntityEntry: {
             /** @description Stable slice key within `kind`. */
@@ -22649,6 +22696,53 @@ export interface components {
          * @enum {string}
          */
         SyncEntityKind: "space" | "room" | "agent" | "room_member" | "message" | "thread" | "approval" | "entity_cache";
+        /** @description Compact member entry inside a [`SyncGroupSummary`]. */
+        SyncGroupMemberSummary: {
+            /** @description Member agent id. */
+            agentId: components["schemas"]["ConfiguredAgentId"];
+            /** @description Live availability status. */
+            availabilityStatus: components["schemas"]["AgentAvailabilityStatus"];
+            /** @description Whether this member participates as an isolated guest. */
+            isGuest?: boolean;
+            /** @description Whether this member is the designated group lead. */
+            isLead?: boolean;
+            /** @description Canonical turn-taking mode. */
+            mode: components["schemas"]["AgentMode"];
+            /** @description Member display name. */
+            name: string;
+            /** @description Optional concise role subtitle. */
+            role?: string | null;
+        };
+        /** @description Compact room/group summary folded into `GET /api/sync?includeSummaries=true`. */
+        SyncGroupSummary: {
+            /**
+             * Format: int32
+             * @description Count of agent members in the room.
+             */
+            agentCount: number;
+            /** @description Truncated single-line preview of the group brief. */
+            briefPreview?: string | null;
+            /**
+             * Format: int32
+             * @description Monotonic group brief version counter.
+             */
+            briefVersion?: number;
+            /**
+             * Format: int32
+             * @description Count of guest agent members in the room.
+             */
+            guestCount?: number;
+            leadAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
+            /**
+             * Format: int32
+             * @description Total member count including the owner.
+             */
+            memberCount: number;
+            /** @description Compact summaries for visible agent members in this room. */
+            members?: components["schemas"]["SyncGroupMemberSummary"][];
+            /** @description Visible room id. */
+            roomId: components["schemas"]["RoomId"];
+        };
         /** @description Chat message enriched with optional optimistic `clientId` and guest authorship provenance. */
         SyncMessage: components["schemas"]["ChatMessage"] & {
             /** @description Optional client-supplied idempotency key for optimistic outbox reconciliation. */
@@ -22660,6 +22754,11 @@ export interface components {
         SyncQuery: {
             /** @description Optional narrowing agent id used to apply fail-closed `ReadableScope` projection. */
             asAgent?: string | null;
+            /**
+             * @description When `true`, folds compact `agentSummaries`, `groupSummaries`, `roomContexts`,
+             *     `pinnedCounts`, and `roomNotifications` into the response to avoid N+1 client fetches.
+             */
+            includeSummaries?: boolean | null;
             /** @description Optional maximum change rows returned per page (`1..=1000`, default `250`). */
             limit?: number | null;
             /** @description Optional cap on messages hydrated per room during bootstrap (`0..=50`, default `50`). */
@@ -22678,23 +22777,39 @@ export interface components {
         SyncResponse: {
             /** @description Created or updated Agents. */
             agents?: components["schemas"]["AgentRow"][];
+            /** @description Compact visible agent summaries populated when `includeSummaries=true`. */
+            agentSummaries?: components["schemas"]["SyncAgentSummary"][];
             /** @description Created or updated approval requests. */
             approvals?: components["schemas"]["Approval"][];
             /** @description Created or updated generic cached entity slices. */
             entities?: components["schemas"]["SyncEntityEntry"][];
+            /** @description Compact visible room/group summaries populated when `includeSummaries=true`. */
+            groupSummaries?: components["schemas"]["SyncGroupSummary"][];
             /** @description `true` when additional delta pages follow immediately. */
             hasMore: boolean;
             /** @description Messages keyed by decimal room id string. */
             messagesByRoom?: {
                 [key: string]: components["schemas"]["SyncMessage"][];
             };
+            /** @description Per-room visible pinned message counts keyed by decimal room id when `includeSummaries=true`. */
+            pinnedCounts?: {
+                [key: string]: number;
+            };
             /**
              * @description `true` when the client cursor fell behind retention or ahead of head and must replace
              *     server-synced mirror rows (preserving local drafts and outbox).
              */
             reset: boolean;
+            /** @description Compact per-room context usage keyed by decimal room id when `includeSummaries=true`. */
+            roomContexts?: {
+                [key: string]: components["schemas"]["RoomContextUsage"];
+            };
             /** @description Created or updated room roster members. */
             roomMembers?: components["schemas"]["SyncRoomMember"][];
+            /** @description Per-room notification preferences keyed by decimal room id when `includeSummaries=true`. */
+            roomNotifications?: {
+                [key: string]: components["schemas"]["RoomNotificationPrefs"];
+            };
             /** @description Created or updated rooms. */
             rooms?: components["schemas"]["RoomRow"][];
             /**
@@ -32297,6 +32412,8 @@ export interface operations {
                 scope?: string;
                 /** @description Optional monotonic `sync_changes.seq` replay cursor (alternative to `Last-Event-ID`). */
                 since?: number;
+                /** @description Optional per-frame SSE compression mode (`zstd` for `chat_message` frames over 2 KiB). */
+                sseCompress?: components["schemas"]["SseCompressMode"];
                 /** @description Live stream protocol version (`2..=4` streaming, `5` buffered by default; none for v1). */
                 v?: number;
             };
@@ -41506,6 +41623,8 @@ export interface operations {
                 since?: number;
                 /** @description `1`: without what a phone reads elsewhere (findings, the assistant's task bodies) or words itself (age labels) */
                 slim?: string;
+                /** @description Optional per-frame SSE compression mode (`zstd` for `chat_message` frames over 2 KiB). */
+                sseCompress?: components["schemas"]["SseCompressMode"];
                 /** @description Live stream protocol version (`2..=4` streaming, `5` buffered by default; none for v1). */
                 v?: number;
             };
@@ -41627,6 +41746,11 @@ export interface operations {
             query?: {
                 /** @description Optional narrowing agent id used to apply fail-closed `ReadableScope` projection. */
                 asAgent?: string;
+                /**
+                 * @description When `true`, folds compact `agentSummaries`, `groupSummaries`, `roomContexts`,
+                 *     `pinnedCounts`, and `roomNotifications` into the response to avoid N+1 client fetches.
+                 */
+                includeSummaries?: boolean;
                 /** @description Optional maximum change rows returned per page (`1..=1000`, default `250`). */
                 limit?: number;
                 /** @description Optional cap on messages hydrated per room during bootstrap (`0..=50`, default `50`). */
@@ -41649,6 +41773,8 @@ export interface operations {
                 headers: {
                     /** @description Weak sync ETag for conditional requests */
                     etag?: string;
+                    /** @description Static Zstd dictionary version used when negotiated */
+                    "x-opensecond-zstd-dict"?: string | null;
                     [name: string]: unknown;
                 };
                 content: {

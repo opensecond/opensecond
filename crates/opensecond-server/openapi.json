@@ -984,6 +984,15 @@
             }
           },
           {
+            "name": "sseCompress",
+            "in": "query",
+            "description": "Optional per-frame SSE compression mode (`zstd` for `chat_message` frames over 2 KiB).",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SseCompressMode"
+            }
+          },
+          {
             "name": "slim",
             "in": "query",
             "description": "`1`: without what a phone reads elsewhere (findings, the assistant's task bodies) or words itself (age labels)",
@@ -1132,6 +1141,15 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          {
+            "name": "includeSummaries",
+            "in": "query",
+            "description": "When `true`, folds compact `agentSummaries`, `groupSummaries`, `roomContexts`,\n`pinnedCounts`, and `roomNotifications` into the response to avoid N+1 client fetches.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -1143,6 +1161,15 @@
                   "type": "string"
                 },
                 "description": "Weak sync ETag for conditional requests"
+              },
+              "x-opensecond-zstd-dict": {
+                "schema": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "description": "Static Zstd dictionary version used when negotiated"
               }
             },
             "content": {
@@ -1266,6 +1293,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "sseCompress",
+            "in": "query",
+            "description": "Optional per-frame SSE compression mode (`zstd` for `chat_message` frames over 2 KiB).",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SseCompressMode"
             }
           }
         ],
@@ -35293,6 +35329,29 @@
           }
         }
       },
+      "CompressedSseFrame": {
+        "type": "object",
+        "description": "Envelope emitted as `event: zstd` on `GET /api/live?sseCompress=zstd` when a large\n`chat_message` payload compresses smaller than its raw JSON.",
+        "required": [
+          "event",
+          "encoding",
+          "data"
+        ],
+        "properties": {
+          "event": {
+            "type": "string",
+            "description": "Original SSE event name (`\"chat_message\"`)."
+          },
+          "encoding": {
+            "type": "string",
+            "description": "Compression algorithm (`\"zstd\"`)."
+          },
+          "data": {
+            "type": "string",
+            "description": "Standard Base64-encoded Zstd-compressed UTF-8 JSON bytes of the original payload."
+          }
+        }
+      },
       "ComputeDirectiveDto": {
         "type": "object",
         "description": "Authoritative instruction sent from the server coordinator to `opensecond-runner`.",
@@ -66230,6 +66289,13 @@
           }
         }
       },
+      "SseCompressMode": {
+        "type": "string",
+        "description": "Opt-in per-frame SSE compression mode selected via `?sseCompress=` on `GET /api/live`.",
+        "enum": [
+          "zstd"
+        ]
+      },
       "StartMigrationRequest": {
         "type": "object",
         "description": "`POST /api/workspace/migrations`: start pulling a sealed workspace bundle from `sourceUrl`\nand optionally promote this server to `primary`.",
@@ -67465,6 +67531,83 @@
           }
         }
       },
+      "SyncAgentSummary": {
+        "type": "object",
+        "description": "Compact non-secret summary of a visible agent folded into `GET /api/sync?includeSummaries=true`.",
+        "required": [
+          "agentId",
+          "name",
+          "enabled",
+          "availabilityStatus",
+          "principalKind",
+          "homeSpaceId"
+        ],
+        "properties": {
+          "agentId": {
+            "$ref": "#/components/schemas/ConfiguredAgentId",
+            "description": "Agent id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise role subtitle."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the agent is enabled."
+          },
+          "availabilityStatus": {
+            "$ref": "#/components/schemas/AgentAvailabilityStatus",
+            "description": "Live availability status."
+          },
+          "principalKind": {
+            "$ref": "#/components/schemas/AgentPrincipalKind",
+            "description": "Security principal classification."
+          },
+          "homeSpaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Owning Space id."
+          },
+          "modelLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Human-readable model/compute label (no secrets or credentials)."
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Deduplicated non-secret capability tags (`tool:<name>`, `mcp:<name>`, `channel:<kind>`, `worker_shell`)."
+          },
+          "pendingApprovals": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of pending approval requests for this agent.",
+            "minimum": 0
+          },
+          "notificationMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotificationMode",
+                "description": "Default notification preference."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "SyncEntityEntry": {
         "type": "object",
         "description": "Generic cached entity slice delivered inside a [`SyncResponse`].",
@@ -67534,6 +67677,113 @@
           "approval",
           "entity_cache"
         ]
+      },
+      "SyncGroupMemberSummary": {
+        "type": "object",
+        "description": "Compact member entry inside a [`SyncGroupSummary`].",
+        "required": [
+          "agentId",
+          "name",
+          "mode",
+          "availabilityStatus"
+        ],
+        "properties": {
+          "agentId": {
+            "$ref": "#/components/schemas/ConfiguredAgentId",
+            "description": "Member agent id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Member display name."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise role subtitle."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AgentMode",
+            "description": "Canonical turn-taking mode."
+          },
+          "isLead": {
+            "type": "boolean",
+            "description": "Whether this member is the designated group lead."
+          },
+          "isGuest": {
+            "type": "boolean",
+            "description": "Whether this member participates as an isolated guest."
+          },
+          "availabilityStatus": {
+            "$ref": "#/components/schemas/AgentAvailabilityStatus",
+            "description": "Live availability status."
+          }
+        }
+      },
+      "SyncGroupSummary": {
+        "type": "object",
+        "description": "Compact room/group summary folded into `GET /api/sync?includeSummaries=true`.",
+        "required": [
+          "roomId",
+          "memberCount",
+          "agentCount"
+        ],
+        "properties": {
+          "roomId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Visible room id."
+          },
+          "memberCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total member count including the owner.",
+            "minimum": 0
+          },
+          "agentCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Count of agent members in the room.",
+            "minimum": 0
+          },
+          "guestCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Count of guest agent members in the room.",
+            "minimum": 0
+          },
+          "leadAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Optional designated group lead agent id."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "briefPreview": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Truncated single-line preview of the group brief."
+          },
+          "briefVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Monotonic group brief version counter.",
+            "minimum": 0
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncGroupMemberSummary"
+            },
+            "description": "Compact summaries for visible agent members in this room."
+          }
+        }
       },
       "SyncMessage": {
         "allOf": [
@@ -67610,6 +67860,13 @@
             ],
             "description": "Optional cap on rooms hydrated with messages during bootstrap (`0..=48`, default `48`).",
             "minimum": 0
+          },
+          "includeSummaries": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "When `true`, folds compact `agentSummaries`, `groupSummaries`, `roomContexts`,\n`pinnedCounts`, and `roomNotifications` into the response to avoid N+1 client fetches."
           }
         }
       },
@@ -67714,6 +67971,52 @@
               "$ref": "#/components/schemas/SyncTombstone"
             },
             "description": "Deletion tombstones to remove from local mirrors."
+          },
+          "agentSummaries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncAgentSummary"
+            },
+            "description": "Compact visible agent summaries populated when `includeSummaries=true`."
+          },
+          "groupSummaries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncGroupSummary"
+            },
+            "description": "Compact visible room/group summaries populated when `includeSummaries=true`."
+          },
+          "roomContexts": {
+            "type": "object",
+            "description": "Compact per-room context usage keyed by decimal room id when `includeSummaries=true`.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RoomContextUsage"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "pinnedCounts": {
+            "type": "object",
+            "description": "Per-room visible pinned message counts keyed by decimal room id when `includeSummaries=true`.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "roomNotifications": {
+            "type": "object",
+            "description": "Per-room notification preferences keyed by decimal room id when `includeSummaries=true`.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RoomNotificationPrefs"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },

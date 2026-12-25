@@ -110,6 +110,7 @@ pub mod state_version;
 pub mod suggested_replies;
 pub mod switches;
 pub mod sync;
+pub mod sync_dict;
 pub mod talk;
 pub mod task_threads;
 pub mod tasks;

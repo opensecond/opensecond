@@ -28,6 +28,12 @@ pub const LOOKING: &str = crate::wire::LOOKING_HEADER;
 /// [`RelayError`](crate::relay::RelayError) code. Clients act on it, never on the status alone.
 pub const OPENSECOND_RELAY_ERROR: &str = "opensecond-relay-error";
 
+/// Optional request/response header negotiating a static Zstd dictionary on `GET /api/sync`.
+pub const OPENSECOND_ZSTD_DICT: &str = "x-opensecond-zstd-dict";
+
+/// Static Zstd dictionary version tag for `GET /api/sync` (`v1`).
+pub const OPENSECOND_ZSTD_DICT_V1: &str = "v1";
+
 /// The `Authorization` value for an access token: `Bearer <token>`.
 #[must_use]
 pub fn bearer(token: &AccessToken) -> String {
