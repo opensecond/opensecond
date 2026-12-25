@@ -11372,6 +11372,11 @@ export interface components {
             channelId?: components["schemas"]["RoomId"] | null;
             /** @description Existing task id. */
             id: components["schemas"]["TaskId"];
+            /**
+             * @description Whether the issue currently has an active live run, worker, watch, or detached unit
+             *     (hydrated live on read; never inferred from stale DB `status == "working"`).
+             */
+            isRunning?: boolean | null;
             /** @description Display key (`T-<n>`). */
             key: string;
             /**
@@ -14189,6 +14194,11 @@ export interface components {
             body?: string | null;
             channelId?: components["schemas"]["RoomId"] | null;
             decision?: components["schemas"]["Decision"] | null;
+            /**
+             * @description Whether the issue currently has an active live run, worker, watch, or detached unit
+             *     (hydrated live on read; never inferred from stale DB `status == "working"`).
+             */
+            isRunning?: boolean | null;
             /** @description Display key (`T-<n>`). */
             key: string;
             /** @description Current status (hydrated live on read). */
@@ -14238,6 +14248,11 @@ export interface components {
             /** @description Accountable agent id, when assigned. */
             assigneeAgentId?: string | null;
             channelId?: components["schemas"]["RoomId"] | null;
+            /**
+             * @description Whether the issue currently has an active live run, worker, watch, or detached unit
+             *     (hydrated live on read; never inferred from stale DB `status == "working"`).
+             */
+            isRunning?: boolean | null;
             /** @description Display key (`T-<n>`). */
             key: string;
             /** @description Current status (hydrated live on read). */

@@ -1,6 +1,7 @@
 import type {
   AgentRow,
   AnchorThread,
+  Approval,
   AttentionSurface,
   ChatFile,
   ChatMsg,
@@ -19,14 +20,14 @@ import type {
   ThreadDetail,
   ThreadSummary,
 } from "@/api/types.ts";
-import { resolveIssueAgentId, ringIssueStateOf } from "@/features/issues/ringsModel.ts";
+import { pausedIssueSummary, resolveIssueAgentId, ringIssueStateOf, ringLiveContextOf } from "@/features/issues/ringsModel.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
 import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
 import { hasActiveRunner, threadState } from "@/features/tasks/threadState.ts";
 import { resolveTaskThreadRoomId } from "./openThread.ts";
 import type { RoomPreviewEdits, ThreadFilterMode } from "./roomSidebarStore.ts";
 
-export type ThreadGroupKey = "waiting" | "working" | "idle" | "resolved";
+export type ThreadGroupKey = "waiting" | "working" | "paused" | "idle" | "resolved";
 
 export interface ThreadPlanStepView {
   id: string | number;
@@ -264,7 +265,7 @@ function linkLabelFromUrl(url: string): string {
 }
 
 function canonicalGroup(value: string | null | undefined): ThreadGroupKey | null {
-  if (value === "waiting" || value === "working" || value === "idle" || value === "resolved") return value;
+  if (value === "waiting" || value === "working" || value === "paused" || value === "idle" || value === "resolved") return value;
   return null;
 }
 
@@ -283,7 +284,7 @@ function taskGroup(issue: Issue, exec?: Execution, preferIssueLive = false): Thr
   if (exec && (exec.state === "running" || exec.state === "queued")) {
     return "working";
   }
-  if (ts.state === "running" || issue.status === "working" || issue.section === "running") {
+  if (ts.state === "running" || (issue.live == null && issue.section === "running")) {
     return "working";
   }
   return "idle";
@@ -297,10 +298,11 @@ function sessionGroup(session: RunnerSession): ThreadGroupKey {
   return "idle";
 }
 
-function anchorGroup(status: AnchorThread["status"]): ThreadGroupKey {
-  if (status === "waiting") return "waiting";
-  if (status === "working") return "working";
-  if (status === "done" || status === "canceled") return "resolved";
+function anchorGroup(anchor: Pick<AnchorThread, "status" | "live">): ThreadGroupKey {
+  if (anchor.status === "waiting") return "waiting";
+  if (anchor.status === "done" || anchor.status === "canceled") return "resolved";
+  if (anchor.live === "running" || anchor.live === "queued") return "working";
+  if (anchor.status === "working") return "paused";
   return "idle";
 }
 
@@ -433,7 +435,7 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
     if (t.task <= 0 && coveredRoomIds.has(t.room)) continue;
     const id = t.task > 0 ? `task:${t.task}` : `room:${t.room}`;
     if (byId.has(id)) continue;
-    const group = canonicalGroup(t.threadGroup) ?? anchorGroup(t.status);
+    const group = canonicalGroup(t.threadGroup) ?? anchorGroup(t);
     const prNumber = extractPrNumber(t.title, t.live ?? null);
     const subtitle =
       t.statusSummary?.trim() ||
@@ -550,6 +552,7 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
 export interface GroupedThreads {
   waiting: ChannelThreadItem[];
   working: ChannelThreadItem[];
+  paused: ChannelThreadItem[];
   idle: ChannelThreadItem[];
   resolved: ChannelThreadItem[];
   activeCount: number;
@@ -566,11 +569,13 @@ export function filterAndGroupThreads(items: readonly ChannelThreadItem[], query
   });
   const waiting: ChannelThreadItem[] = [];
   const working: ChannelThreadItem[] = [];
+  const paused: ChannelThreadItem[] = [];
   const idle: ChannelThreadItem[] = [];
   const resolved: ChannelThreadItem[] = [];
   for (const item of filtered) {
     if (item.group === "waiting") waiting.push(item);
     else if (item.group === "working") working.push(item);
+    else if (item.group === "paused") paused.push(item);
     else if (item.group === "resolved") resolved.push(item);
     else idle.push(item);
   }
@@ -578,6 +583,7 @@ export function filterAndGroupThreads(items: readonly ChannelThreadItem[], query
   return {
     waiting,
     working,
+    paused,
     idle,
     resolved,
     activeCount: totalActive,
@@ -824,11 +830,14 @@ export function collectSpaceIssues(input: {
   issues: readonly (Issue & Partial<TaskPage>)[];
   rooms: readonly RoomRow[];
   agents: readonly AgentRow[] | null | undefined;
+  executions?: readonly Execution[] | null;
+  approvals?: readonly Approval[] | null;
   taskLiveById?: Record<number, TaskLiveEvent>;
   nowMs?: number;
 }): ChannelThreadItem[] {
   const nowMs = input.nowMs ?? Date.now();
   const agents = input.agents ?? [];
+  const { pendingApprovalTaskIds, busyRooms, liveRunningTaskIds } = ringLiveContextOf(input);
   const items: ChannelThreadItem[] = [];
 
   for (const raw of input.issues) {
@@ -836,18 +845,28 @@ export function collectSpaceIssues(input: {
     if (input.hasSharedSpaces && input.spaceId !== null && raw.spaceId != null && raw.spaceId !== input.spaceId) continue;
     const evt = input.taskLiveById?.[raw.id];
     const issue: Issue & Partial<TaskPage> = evt ? { ...raw, ...applyTaskLiveOverlay(raw, evt) } : raw;
-    const ringState = ringIssueStateOf(issue);
+    const ringState = ringIssueStateOf(issue, pendingApprovalTaskIds, liveRunningTaskIds, busyRooms, issue.threadRoom ?? null);
     const group: ThreadGroupKey =
-      ringState === "needs" ? "waiting" : ringState === "moving" ? "working" : ringState === "waiting" ? "idle" : "resolved";
+      ringState === "needs"
+        ? "waiting"
+        : ringState === "moving"
+          ? "working"
+          : ringState === "paused"
+            ? "paused"
+            : ringState === "waiting"
+              ? "idle"
+              : "resolved";
     const resolvedAgentId = resolveIssueAgentId(issue, agents, input.rooms) ?? "main";
     const detail =
       group === "waiting"
         ? issue.decision?.question?.trim() || issue.action?.trim() || issue.body?.trim() || "Waiting for your decision"
         : group === "working"
           ? issue.live?.doing?.trim() || issue.plan?.current?.title?.trim() || issue.body?.trim() || "Working…"
-          : group === "resolved"
-            ? issue.last?.trim() || "Resolved"
-            : issue.body?.trim() || issue.last?.trim() || "Up next";
+          : group === "paused"
+            ? pausedIssueSummary(issue)
+            : group === "resolved"
+              ? issue.last?.trim() || "Resolved"
+              : issue.body?.trim() || issue.last?.trim() || "Up next";
     const subtitle = `${issue.key} · ${detail}`;
     items.push({
       id: `task:${issue.id}`,

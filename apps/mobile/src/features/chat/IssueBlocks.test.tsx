@@ -79,19 +79,40 @@ describe("IssueBlocks", () => {
     expect(onPick).toHaveBeenCalledWith(7, 30, "Send it");
   });
 
-  it("renders issue list rows and forwards taps", () => {
+  it("renders issue list rows honestly for running vs paused working issues and forwards taps", () => {
     const onOpen = vi.fn();
     const html = renderToStaticMarkup(
       <IssueListBlockView
         block={{
           items: [
-            { taskId: 8, key: "T-8", title: "Fix retry", status: "working", assigneeAgentId: "maya", agentName: "Maya", threadRoom: 31 },
+            {
+              taskId: 8,
+              key: "T-8",
+              title: "Fix retry",
+              status: "working",
+              isRunning: true,
+              assigneeAgentId: "maya",
+              agentName: "Maya",
+              threadRoom: 31,
+            },
+            {
+              taskId: 12,
+              key: "T-12",
+              title: "Stale task",
+              status: "working",
+              isRunning: false,
+              assigneeAgentId: "maya",
+              agentName: "Maya",
+            },
           ],
         }}
         onOpen={onOpen}
       />,
     );
     expect(html).toContain('data-testid="issue-list-item-8"');
+    expect(html).toContain("T-8, working");
+    expect(html).toContain('data-testid="issue-list-item-12"');
+    expect(html).toContain("T-12, paused");
     press.get("issue-list-item-8")!();
     expect(onOpen).toHaveBeenCalledWith(8, "T-8", 31);
   });

@@ -336,13 +336,26 @@ describe("the Threads page's list", () => {
     expect(threadAge(null, now)).toBeNull();
   });
 
-  it("lists Space issues grouped for All issues with Waiting on you first and assignee avatars", () => {
+  it("lists Space issues grouped for All issues with Waiting on you first, live Working vs Paused, and assignee avatars", () => {
     const spaceState = {
       rooms: [room(1, { name: "Main" }), room(10, { name: "Maya", space: 1 })],
       agents: [{ id: "maya", name: "Maya", principal: "You", room: 10, dmRoomId: 10, enabled: true, pendingApprovals: 0 }],
       issues: [
         issue(1, { title: "Approve copy", status: "waiting", spaceId: 1, assigneeAgentId: "maya" } as Partial<Issue>),
-        issue(2, { title: "Write tests", status: "working", spaceId: 1, assigneeAgentId: "maya" } as Partial<Issue>),
+        issue(2, {
+          title: "Write tests",
+          status: "working",
+          spaceId: 1,
+          assigneeAgentId: "maya",
+          live: { state: "running", alarm: false, run: { machine: "pc", thread: "r-2", worker: true } },
+        } as Partial<Issue>),
+        issue(7, {
+          title: "Stale working task",
+          status: "working",
+          spaceId: 1,
+          assigneeAgentId: "maya",
+          live: { state: "stalled", alarm: false },
+        } as Partial<Issue>),
         issue(3, { title: "Later cleanup", status: "todo", spaceId: 1, assigneeAgentId: "main" } as Partial<Issue>),
         issue(4, { title: "Old bug", status: "done", spaceId: 1, assigneeAgentId: "maya" } as Partial<Issue>),
         issue(5, { title: "Other space", status: "waiting", spaceId: 2 }),
@@ -355,9 +368,12 @@ describe("the Threads page's list", () => {
     expect(sections.map((s) => [s.label, s.threads.map((t) => t.title), s.collapsed])).toEqual([
       ["Waiting on you", ["Approve copy"], false],
       ["Working", ["Write tests"], false],
+      ["Paused", ["Stale working task"], false],
       ["Up next", ["Later cleanup"], false],
       ["Resolved", ["Old bug"], true],
     ]);
+    const pausedRow = all.find((i) => i.task === 7);
+    expect(pausedRow).toMatchObject({ running: false, group: "paused", line: "Paused · no active run" });
     expect(all.find((i) => i.task === 1)).toMatchObject({ assigneeRole: "coder", assigneeName: "Maya" });
     expect(all.find((i) => i.task === 3)).toMatchObject({ assigneeRole: "lead", assigneeName: "Main" });
   });

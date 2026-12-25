@@ -524,6 +524,40 @@ fn bare_task_live(state: api::task_live::LiveState) -> api::task_live::TaskLive 
     }
 }
 
+fn is_active_runner_for(runner: &str, active_watches: &BTreeMap<i64, api::wake::Watch>) -> bool {
+    if let Some(watch_id) = runner
+        .strip_prefix("watch:")
+        .and_then(|id| id.parse::<i64>().ok())
+    {
+        return active_watches.contains_key(&watch_id);
+    }
+    runner
+        .strip_prefix("unit:")
+        .map(str::trim)
+        .is_some_and(|u| !u.is_empty())
+}
+
+/// Promotes an open (`todo` or `working`) shaped `Issue` to `LiveState::Running` when its
+/// backing thread room currently has an active in-memory `LiveHub` turn.
+pub(crate) fn promote_live_room_turn(issue: &mut api::tasks::Issue, doing: Option<String>) {
+    if !matches!(
+        issue.status,
+        api::tasks::TaskStatus::Todo | api::tasks::TaskStatus::Working
+    ) {
+        return;
+    }
+    let live = issue
+        .live
+        .get_or_insert_with(|| bare_task_live(api::task_live::LiveState::Running));
+    live.state = api::task_live::LiveState::Running;
+    if live.doing.is_none() {
+        live.doing = doing;
+    }
+    live.alarm = false;
+    live.idle = None;
+    issue.section = Some(filter::state_of(issue));
+}
+
 fn apply_active_runner(
     t: &Task,
     issue: &mut api::tasks::Issue,
@@ -1124,6 +1158,50 @@ impl TaskService {
     ) -> Result<Vec<api::tasks::Issue>, TaskError> {
         let family = self.tasks.family().await?;
         self.shape_with(tasks, board, &family).await
+    }
+
+    /// Returns the subset of `tasks` that genuinely have a live active run right now
+    /// (starting worker, active worker process, open live runner session turn, active
+    /// non-expired watch, or active detached unit). Never treats bare DB `status == "working"`
+    /// as running.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when reading runs, threads, or watch settings fails.
+    pub async fn live_running_task_ids(&self, tasks: &[Task]) -> Result<BTreeSet<TaskId>, DbError> {
+        let candidates: Vec<Task> = tasks
+            .iter()
+            .filter(|t| matches!(t.status, Status::Todo | Status::Working) && !t.finding)
+            .cloned()
+            .collect();
+        if candidates.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let candidate_ids: Vec<TaskId> = candidates.iter().map(|t| t.id).collect();
+        let mut records = Records::new();
+        let (at_work, active_watches) = tokio::try_join!(
+            self.at_work(&candidate_ids, &mut records),
+            self.load_active_watches(&candidates),
+        )?;
+        let mut running = BTreeSet::new();
+        for t in &candidates {
+            let live_worker = t
+                .worker
+                .as_deref()
+                .is_some_and(|unit| self.workers.working(t.id, unit).is_some());
+            let live_runner = t.status == Status::Working
+                && t.runner
+                    .as_deref()
+                    .is_some_and(|r| is_active_runner_for(r, &active_watches));
+            if self.workers.is_starting(t.id)
+                || at_work.contains_key(&t.id)
+                || live_worker
+                || live_runner
+            {
+                running.insert(t.id);
+            }
+        }
+        Ok(running)
     }
 
     async fn load_active_watches(

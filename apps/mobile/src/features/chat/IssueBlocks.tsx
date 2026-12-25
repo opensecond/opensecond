@@ -14,6 +14,7 @@ export interface IssueCardBlockData {
   agentName?: string | null;
   threadRoom?: number | null;
   channelId?: number | null;
+  isRunning?: boolean | null;
   decision?: Decision | null;
 }
 
@@ -26,6 +27,7 @@ export interface IssueListItemData {
   agentName?: string | null;
   threadRoom?: number | null;
   channelId?: number | null;
+  isRunning?: boolean | null;
 }
 
 export interface IssueListBlockData {
@@ -51,11 +53,17 @@ export interface IssueDuplicateBlockData {
 
 function statusMeta(
   status: TaskStatus,
+  isRunning: boolean | null | undefined,
   warm: ReturnType<typeof useTheme>["warm"],
   colors: ReturnType<typeof useTheme>["colors"],
 ): { dot: string; label: string; text: string } {
   if (status === "waiting") return { dot: warm.ringNeeds ?? warm.sun, label: "needs you", text: warm.waitingInk };
-  if (status === "working") return { dot: warm.ringMoving ?? warm.okDot, label: "in progress", text: colors.textSecondary };
+  if (status === "working" && isRunning === true) {
+    return { dot: warm.ringMoving ?? warm.okDot, label: "working", text: colors.textSecondary };
+  }
+  if (status === "working") {
+    return { dot: warm.ringUpNext ?? colors.borderHeavy, label: "paused", text: colors.textSecondary };
+  }
   if (status === "done") return { dot: colors.textTertiary, label: "done", text: colors.textTertiary };
   if (status === "canceled") return { dot: colors.textTertiary, label: "archived", text: colors.textTertiary };
   return { dot: warm.ringUpNext ?? colors.borderHeavy, label: "up next", text: colors.textSecondary };
@@ -70,7 +78,7 @@ export interface IssueCardBlockViewProps {
 /** Inline issue card rendered inside `# issues` and source chats. */
 export function IssueCardBlockView({ block, onOpen, onPickOption }: IssueCardBlockViewProps) {
   const { colors, warm } = useTheme();
-  const meta = statusMeta(block.status, warm, colors);
+  const meta = statusMeta(block.status, block.isRunning, warm, colors);
   const role = castRoleFor({ id: block.assigneeAgentId ?? "main", name: block.agentName ?? "Main" });
   const options =
     block.status === "waiting" && block.decision?.options?.length ? block.decision.options : block.status === "waiting" ? ["Done"] : [];
@@ -143,7 +151,7 @@ export function IssueListBlockView({ block, onOpen }: IssueListBlockViewProps) {
   return (
     <View testID="issue-list-block" style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.borderDefault }]}>
       {block.items.map((item, idx) => {
-        const meta = statusMeta(item.status, warm, colors);
+        const meta = statusMeta(item.status, item.isRunning, warm, colors);
         const role = castRoleFor({ id: item.assigneeAgentId ?? "main", name: item.agentName ?? "Main" });
         return (
           <Pressable

@@ -534,3 +534,352 @@ async fn issues_channel_queries_duplicate_resolution_and_live_card_hydration() {
     let _ = AgentId::MAIN;
     let _ = SpaceId::PERSONAL;
 }
+
+#[tokio::test]
+async fn working_issues_require_live_active_run_in_state_history_and_issues_blocks() {
+    use opensecond_api::execution::ThreadGroup;
+    use opensecond_api::task_filter::TaskState;
+    use opensecond_api::task_live::LiveState;
+    use opensecond_api::wake::Watch;
+    use opensecond_core::task::live::{NewRun, RunKind};
+    use opensecond_core::task::{Owner, Status, TaskChange};
+    use opensecond_core::thread::{CodingThread, ThreadStatus};
+    use opensecond_db::{NewTask, SettingKey};
+
+    let h = Harness::new().await;
+    let (status, ensured_body) = h
+        .req(Method::POST, "/api/issues/channel", Some(json!({})))
+        .await;
+    assert_eq!(status, 200, "{ensured_body}");
+    let ensured: EnsureIssuesChannelResponse = serde_json::from_value(ensured_body).unwrap();
+    let room = ensured.room.get();
+
+    let create_with_status = |title: &str, st: Status, runner: Option<&str>| {
+        let state = h.state.clone();
+        let title = title.to_owned();
+        let runner = runner.map(str::to_owned);
+        async move {
+            let task = state
+                .tasks()
+                .create(
+                    NewTask {
+                        title,
+                        owner: Some(Owner::Assistant),
+                        space: Some(SpaceId::PERSONAL),
+                        ..NewTask::default()
+                    },
+                    Who::Assistant,
+                )
+                .await
+                .unwrap();
+            state
+                .tasks()
+                .update(
+                    task.id,
+                    TaskChange {
+                        status: Some(st),
+                        action: (st == Status::Waiting)
+                            .then(|| Some("Approve the decision".to_owned())),
+                        runner: runner.map(Some),
+                        ..TaskChange::default()
+                    },
+                    Who::Assistant,
+                    None,
+                )
+                .await
+                .unwrap();
+            task.id
+        }
+    };
+
+    // 1. Stale DB `status = 'working'` with zero active run/worker/watch/unit.
+    let stale_id = create_with_status("Stale working task", Status::Working, None).await;
+    // 2. Active detached unit.
+    let unit_id =
+        create_with_status("Detached unit job", Status::Working, Some("unit:build-job")).await;
+    // 3. Active runner session turn (open run + ThreadStatus::Running).
+    let live_run_id = create_with_status("Live runner turn", Status::Working, None).await;
+    let now = h.clock.now();
+    h.db.threads()
+        .record(&CodingThread::new(
+            "pc",
+            "r-live",
+            "Live runner turn",
+            ThreadStatus::Running,
+            now,
+        ))
+        .await
+        .unwrap();
+    h.db.runs()
+        .open(
+            NewRun {
+                task: live_run_id,
+                machine: "pc".to_owned(),
+                thread: "r-live".to_owned(),
+                kind: RunKind::Thread,
+                asked: Some("Run tests".to_owned()),
+                started: true,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    // 4. Expired watch on a `status = 'working'` task.
+    let watches_key: SettingKey<Vec<Watch>> = SettingKey::new("watches");
+    h.db.settings()
+        .set(
+            &watches_key,
+            &vec![Watch {
+                id: 999,
+                title: Some("Old watch".to_owned()),
+                thread: None,
+                what: "Already expired".to_owned(),
+                every: 5.0,
+                until: "2000-01-01T00:00:00Z".into(),
+                next_at: "2000-01-01T00:00:00Z".into(),
+                note: "expired".to_owned(),
+                note_at: None,
+                fails: 0,
+                room: None,
+                check_at: None,
+            }],
+        )
+        .await
+        .unwrap();
+    let expired_watch_id =
+        create_with_status("Expired watch task", Status::Working, Some("watch:999")).await;
+    // 5. Waiting, Todo, and Done tasks to verify bucket preservation and sort order.
+    let waiting_id = create_with_status("Needs decision", Status::Waiting, None).await;
+    let todo_id = create_with_status("Up next task", Status::Todo, None).await;
+    let done_id = create_with_status("Finished task", Status::Done, None).await;
+
+    let state = h.get_state(room).await;
+    let issue_of = |id: TaskId| {
+        state
+            .issues
+            .iter()
+            .find(|i| i.id.get() == id.get())
+            .unwrap()
+    };
+
+    let stale_issue = issue_of(stale_id);
+    let stale_live = stale_issue.live.as_ref().unwrap();
+    assert_eq!(stale_live.state, LiveState::Stalled);
+    assert_eq!(stale_live.thread_group, Some(ThreadGroup::Idle));
+    assert_ne!(stale_issue.section, Some(TaskState::Running));
+
+    let unit_issue = issue_of(unit_id);
+    let unit_live = unit_issue.live.as_ref().unwrap();
+    assert_eq!(unit_live.state, LiveState::Running);
+    assert_eq!(unit_live.thread_group, Some(ThreadGroup::Working));
+    assert_eq!(unit_issue.section, Some(TaskState::Running));
+
+    let run_issue = issue_of(live_run_id);
+    let run_live = run_issue.live.as_ref().unwrap();
+    assert_eq!(run_live.state, LiveState::Running);
+    assert_eq!(run_live.thread_group, Some(ThreadGroup::Working));
+    assert_eq!(run_issue.section, Some(TaskState::Running));
+
+    let expired_issue = issue_of(expired_watch_id);
+    assert_ne!(
+        expired_issue
+            .live
+            .as_ref()
+            .and_then(|l| l.thread_group.clone()),
+        Some(ThreadGroup::Working)
+    );
+
+    // Ask "What is open?" in # issues and inspect emitted + hydrated IssueListItem values.
+    let (s_open, _) = h
+        .req(
+            Method::POST,
+            "/api/talk",
+            Some(json!({ "room": room, "text": "What is open?" })),
+        )
+        .await;
+    assert_eq!(s_open, 200);
+
+    let after_open = h.get_state(room).await;
+    let list_block = after_open
+        .chat
+        .iter()
+        .flat_map(|m| &m.blocks)
+        .find_map(|b| match b {
+            MessageBlock::IssueList(list) => Some(list),
+            _ => None,
+        })
+        .expect("IssueList block emitted");
+    let item_of = |id: TaskId| {
+        list_block
+            .items
+            .iter()
+            .find(|it| it.task_id.get() == id.get())
+            .unwrap()
+    };
+    assert_eq!(item_of(stale_id).status, TaskStatus::Working);
+    assert_eq!(item_of(stale_id).is_running, Some(false));
+    assert_eq!(item_of(expired_watch_id).is_running, Some(false));
+    assert_eq!(item_of(unit_id).is_running, Some(true));
+    assert_eq!(item_of(live_run_id).is_running, Some(true));
+    assert_eq!(item_of(waiting_id).is_running, Some(false));
+    assert_eq!(item_of(todo_id).is_running, Some(false));
+    assert!(
+        list_block
+            .items
+            .iter()
+            .all(|it| it.task_id.get() != done_id.get())
+    );
+
+    // Verify order: waiting first, then truly running, then paused working, then todo.
+    let pos_of = |id: TaskId| {
+        list_block
+            .items
+            .iter()
+            .position(|it| it.task_id.get() == id.get())
+            .unwrap()
+    };
+    assert!(pos_of(waiting_id) < pos_of(unit_id));
+    assert!(pos_of(waiting_id) < pos_of(live_run_id));
+    assert!(pos_of(unit_id) < pos_of(stale_id));
+    assert!(pos_of(live_run_id) < pos_of(stale_id));
+    assert!(pos_of(stale_id) < pos_of(todo_id));
+
+    // Verify GET /api/history also hydrates `is_running` identically.
+    let (s_hist, hist_body) = h
+        .req(Method::GET, &format!("/api/history?room={room}"), None)
+        .await;
+    assert_eq!(s_hist, 200, "{hist_body}");
+    let hist: opensecond_api::chat::ChatPage = serde_json::from_value(hist_body).unwrap();
+    let hist_list = hist
+        .chat
+        .iter()
+        .flat_map(|m| &m.blocks)
+        .find_map(|b| match b {
+            MessageBlock::IssueList(list) => Some(list),
+            _ => None,
+        })
+        .expect("IssueList block hydrated in history");
+    assert_eq!(
+        hist_list
+            .items
+            .iter()
+            .find(|it| it.task_id.get() == stale_id.get())
+            .unwrap()
+            .is_running,
+        Some(false)
+    );
+    assert_eq!(
+        hist_list
+            .items
+            .iter()
+            .find(|it| it.task_id.get() == live_run_id.get())
+            .unwrap()
+            .is_running,
+        Some(true)
+    );
+
+    // An orphaned runner-relay turn (agent_id = None, no open DB Run) must NOT promote a stale task.
+    let stale_room = h.db.rooms().of_task(stale_id).await.unwrap().unwrap().id;
+    let api_now: opensecond_api::time::Timestamp = now.to_string().into();
+    let relay_turn =
+        h.state
+            .live()
+            .begin_turn(stale_room, api_now.clone(), Some("Starting".to_owned()));
+    let relay_state = h.get_state(room).await;
+    let relay_issue = relay_state
+        .issues
+        .iter()
+        .find(|i| i.id.get() == stale_id.get())
+        .unwrap();
+    assert_ne!(
+        relay_issue.live.as_ref().map(|l| l.state.clone()),
+        Some(LiveState::Running)
+    );
+    let relay_list = relay_state
+        .chat
+        .iter()
+        .flat_map(|m| &m.blocks)
+        .find_map(|b| match b {
+            MessageBlock::IssueList(list) => Some(list),
+            _ => None,
+        })
+        .expect("IssueList block hydrated with orphaned relay turn");
+    assert_eq!(
+        relay_list
+            .items
+            .iter()
+            .find(|it| it.task_id.get() == stale_id.get())
+            .unwrap()
+            .is_running,
+        Some(false)
+    );
+    h.state.live().end_turn(
+        stale_room,
+        Some(relay_turn),
+        opensecond_api::live::TurnEndReason::Idle,
+        None,
+    );
+
+    // A direct agent chat turn (agent_id = Some(...)) DOES promote the task until it ends.
+    let agent =
+        opensecond_server::services::live::LiveAgent::new("main", Some("Assistant".to_owned()));
+    let chat_turn = h.state.live().begin_turn_as(
+        stale_room,
+        api_now,
+        Some("Thinking".to_owned()),
+        Some(&agent),
+    );
+    let chat_state = h.get_state(room).await;
+    let chat_issue = chat_state
+        .issues
+        .iter()
+        .find(|i| i.id.get() == stale_id.get())
+        .unwrap();
+    let chat_live = chat_issue.live.as_ref().unwrap();
+    assert_eq!(chat_live.state, LiveState::Running);
+    assert_eq!(chat_live.thread_group, Some(ThreadGroup::Working));
+    let chat_list = chat_state
+        .chat
+        .iter()
+        .flat_map(|m| &m.blocks)
+        .find_map(|b| match b {
+            MessageBlock::IssueList(list) => Some(list),
+            _ => None,
+        })
+        .expect("IssueList block hydrated with direct chat turn");
+    assert_eq!(
+        chat_list
+            .items
+            .iter()
+            .find(|it| it.task_id.get() == stale_id.get())
+            .unwrap()
+            .is_running,
+        Some(true)
+    );
+
+    h.state.live().end_turn(
+        stale_room,
+        Some(chat_turn),
+        opensecond_api::live::TurnEndReason::Idle,
+        None,
+    );
+    let ended_state = h.get_state(room).await;
+    let ended_list = ended_state
+        .chat
+        .iter()
+        .flat_map(|m| &m.blocks)
+        .find_map(|b| match b {
+            MessageBlock::IssueList(list) => Some(list),
+            _ => None,
+        })
+        .expect("IssueList block hydrated after direct chat turn ends");
+    assert_eq!(
+        ended_list
+            .items
+            .iter()
+            .find(|it| it.task_id.get() == stale_id.get())
+            .unwrap()
+            .is_running,
+        Some(false)
+    );
+}

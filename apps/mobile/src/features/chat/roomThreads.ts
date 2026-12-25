@@ -113,11 +113,12 @@ export function roomThreadSummary(
 }
 
 /** The sections of the Threads page, in its order. */
-export type ThreadGroup = "working" | "waiting" | "idle" | "resolved";
+export type ThreadGroup = "working" | "waiting" | "paused" | "idle" | "resolved";
 
 export const THREAD_GROUPS: readonly { key: ThreadGroup; label: string; collapsed: boolean }[] = [
   { key: "working", label: "Working", collapsed: false },
   { key: "waiting", label: "Waiting on you", collapsed: false },
+  { key: "paused", label: "Paused", collapsed: false },
   { key: "idle", label: "Idle", collapsed: false },
   // What is closed stays out of the way until you ask for it.
   { key: "resolved", label: "Resolved", collapsed: true },
@@ -127,6 +128,7 @@ export const THREAD_GROUPS: readonly { key: ThreadGroup; label: string; collapse
 export const ISSUES_THREAD_GROUPS: readonly { key: ThreadGroup; label: string; collapsed: boolean }[] = [
   { key: "waiting", label: "Waiting on you", collapsed: false },
   { key: "working", label: "Working", collapsed: false },
+  { key: "paused", label: "Paused", collapsed: false },
   { key: "idle", label: "Up next", collapsed: false },
   { key: "resolved", label: "Resolved", collapsed: true },
 ];
@@ -158,7 +160,7 @@ function lastWord(issue: Issue | undefined): string | null {
 }
 
 function canonicalGroup(value: string | null | undefined): ThreadGroup | null {
-  if (value === "working" || value === "waiting" || value === "idle" || value === "resolved") return value;
+  if (value === "working" || value === "waiting" || value === "paused" || value === "idle" || value === "resolved") return value;
   return null;
 }
 
@@ -305,13 +307,26 @@ export function listedSpaceIssues(state: OpenSecondState | undefined, spaceId: n
       pendingApprovalTaskIds.add(approval.task);
     }
   }
+  const busyRooms = new Set<number>(rooms.filter((r) => r.busy).map((r) => r.id));
+  const liveRunningTaskIds = new Set<number>(
+    (state.executions ?? []).filter((e) => e.task != null && (e.state === "running" || e.state === "queued")).map((e) => e.task!),
+  );
   const rows: ListedThread[] = [];
   for (const issue of state.issues ?? []) {
     if (issue.kind === "finding") continue;
     if (spaceId !== null && issue.spaceId != null && issue.spaceId !== spaceId) continue;
     const closed = isClosed(issue);
-    const ringState = closed ? null : ringIssueStateOf(issue, gone, pendingApprovalTaskIds);
-    const group: ThreadGroup = closed ? "resolved" : ringState === "needs" ? "waiting" : ringState === "moving" ? "working" : "idle";
+    const threadRoom = threadRoomOf(issue, state);
+    const ringState = closed ? null : ringIssueStateOf(issue, gone, pendingApprovalTaskIds, liveRunningTaskIds, busyRooms, threadRoom);
+    const group: ThreadGroup = closed
+      ? "resolved"
+      : ringState === "needs"
+        ? "waiting"
+        : ringState === "moving"
+          ? "working"
+          : ringState === "paused"
+            ? "paused"
+            : "idle";
     const assigneeId = resolveIssueAgentId(issue, agents, rooms, state);
     const assigneeAgent = assigneeId ? agents.find((a) => a.id === assigneeId) : undefined;
     const assigneeName = assigneeAgent ? visible(assigneeAgent.name) : assigneeId === "main" ? "Main" : (issue.agent ?? null);
@@ -320,19 +335,23 @@ export function listedSpaceIssues(state: OpenSecondState | undefined, spaceId: n
         ? "lead"
         : castRoleFor({ id: assigneeId, name: assigneeName ?? assigneeId })
       : null;
-    const threadRoom = threadRoomOf(issue, state);
+    const pausedNote = issue.live?.waitingOn?.trim()
+      ? `waiting on ${issue.live.waitingOn.trim()}`
+      : (lastWord(issue) ?? oneLine(issue.live?.idle?.message) ?? "no active run");
     const line =
       group === "waiting"
         ? (oneLine(issue.decision?.question) ?? oneLine(issue.action) ?? `${issue.key} · needs you`)
         : group === "working"
           ? (oneLine(issue.live?.doing) ?? oneLine(issue.plan?.current?.title) ?? `${issue.key} · working`)
-          : group === "resolved"
-            ? issue.status === "canceled"
-              ? "Canceled"
-              : issue.section === "archived"
-                ? "Archived"
-                : "Done"
-            : (lastWord(issue) ?? oneLine(issue.body) ?? `${issue.key} · up next`);
+          : group === "paused"
+            ? `Paused · ${pausedNote}`
+            : group === "resolved"
+              ? issue.status === "canceled"
+                ? "Canceled"
+                : issue.section === "archived"
+                  ? "Archived"
+                  : "Done"
+              : (lastWord(issue) ?? oneLine(issue.body) ?? `${issue.key} · up next`);
     rows.push({
       id: `task:${issue.id}`,
       task: issue.id,

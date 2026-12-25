@@ -25,6 +25,7 @@ const summary = (agentId: string, issues: StoryIssue[]): TeammateRingSummary => 
   issues,
   needsCount: issues.filter((i) => i.state === "needs").length,
   movingCount: issues.filter((i) => i.state === "moving").length,
+  pausedCount: issues.filter((i) => i.state === "paused").length,
   waitingCount: issues.filter((i) => i.state === "waiting").length,
   signature: issues.map((i) => `${i.taskId}:${i.state}`).join("|"),
   spokenLabel: agentId,

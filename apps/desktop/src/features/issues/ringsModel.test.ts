@@ -43,7 +43,7 @@ const ROOMS: readonly RoomRow[] = [
 ];
 
 describe("ringsModel", () => {
-  it("classifies open issues and excludes findings, done, canceled, archived, and start failures from needs", () => {
+  it("classifies open issues strictly by live run truth and excludes findings, done, canceled, archived, and start failures from needs", () => {
     expect(ringIssueStateOf(makeIssue(1, { kind: "finding", status: "waiting" }))).toBeNull();
     expect(ringIssueStateOf(makeIssue(2, { status: "done" }))).toBeNull();
     expect(ringIssueStateOf(makeIssue(3, { status: "canceled" }))).toBeNull();
@@ -51,7 +51,32 @@ describe("ringsModel", () => {
     expect(ringIssueStateOf(makeIssue(5, { status: "waiting" }))).toBe("needs");
     expect(ringIssueStateOf(makeIssue(6, { status: "todo" }), new Set([6]))).toBe("needs");
     expect(ringIssueStateOf(makeIssue(7, { status: "waiting", action: "Failed to start worker" }))).toBe("waiting");
-    expect(ringIssueStateOf(makeIssue(8, { status: "working" }))).toBe("moving");
+    expect(
+      ringIssueStateOf(
+        makeIssue(8, { status: "working", live: { state: "running", alarm: false, run: { machine: "pc", thread: "r-8", worker: true } } }),
+      ),
+    ).toBe("moving");
+    expect(ringIssueStateOf(makeIssue(81, { status: "working" }))).toBe("paused");
+    expect(ringIssueStateOf(makeIssue(82, { status: "working", live: { state: "stalled", alarm: false } }))).toBe("paused");
+    expect(ringIssueStateOf(makeIssue(83, { status: "working", live: { state: "between", alarm: false } }))).toBe("paused");
+    expect(ringIssueStateOf(makeIssue(84, { status: "working", live: { state: "running", alarm: false, runner: "unit:build-job" } }))).toBe(
+      "moving",
+    );
+    expect(
+      ringIssueStateOf(
+        makeIssue(85, {
+          status: "working",
+          live: {
+            state: "scheduled",
+            alarm: false,
+            runner: "watch:12",
+            watch: { id: 12, title: "CI", nextAt: "2026-12-24T12:05:00Z", every: 5 },
+          },
+        }),
+      ),
+    ).toBe("moving");
+    expect(ringIssueStateOf(makeIssue(86, { status: "working" }), new Set(), new Set([86]))).toBe("moving");
+    expect(ringIssueStateOf(makeIssue(87, { status: "working", threadRoom: 99 }), new Set(), new Set(), new Set([99]))).toBe("moving");
     expect(ringIssueStateOf(makeIssue(9, { status: "todo" }))).toBe("waiting");
   });
 
@@ -65,6 +90,7 @@ describe("ringsModel", () => {
   it("formats exact spoken count grammar", () => {
     expect(formatRingCounts({ needs: 0, moving: 0, waiting: 0 })).toBe("Nothing open");
     expect(formatRingCounts({ needs: 1, moving: 1, waiting: 0 })).toBe("1 needs you, 1 working");
+    expect(formatRingCounts({ needs: 0, moving: 0, paused: 2, waiting: 1 })).toBe("2 paused, 1 up next");
     expect(formatRingCounts({ needs: 2, moving: 0, waiting: 3 })).toBe("2 need you, 3 up next");
   });
 
@@ -74,8 +100,8 @@ describe("ringsModel", () => {
     const two = ringArcPaths(["waiting", "needs"]);
     expect(two.map((a) => a.state)).toEqual(["needs", "waiting"]);
     expect(ringArcPaths(["needs", "needs", "moving", "moving", "waiting", "waiting"])).toHaveLength(6);
-    const collapsed = ringArcPaths(["needs", "needs", "needs", "moving", "moving", "waiting", "waiting"]);
-    expect(collapsed.map((a) => a.state)).toEqual(["needs", "moving", "waiting"]);
+    const collapsed = ringArcPaths(["needs", "needs", "needs", "moving", "paused", "waiting", "waiting"]);
+    expect(collapsed.map((a) => a.state)).toEqual(["needs", "moving", "paused", "waiting"]);
   });
 
   it("builds teammate summaries from state and advances Next without looping", () => {
@@ -90,9 +116,20 @@ describe("ringsModel", () => {
           title: "Push tokens expire overnight on iOS",
           decision: { question: "Send to TestFlight?", options: ["Send it", "Not yet"], recommend: 0 },
         }),
-        makeIssue(21, { assigneeAgentId: "theo", status: "working", title: "Faster start on Android" }),
+        makeIssue(21, {
+          assigneeAgentId: "theo",
+          status: "working",
+          title: "Faster start on Android",
+          live: { state: "running", alarm: false, run: { machine: "pc", thread: "r-21", worker: true } },
+        }),
         makeIssue(22, { assigneeAgentId: "main", status: "waiting", title: "Which search vendor?" }),
         makeIssue(24, { assigneeAgentId: "elena", status: "todo", title: "Empty screens for new Spaces" }),
+        makeIssue(25, {
+          assigneeAgentId: "sam",
+          status: "working",
+          title: "Stale task from last week",
+          live: { state: "stalled", alarm: false },
+        }),
       ],
       approvals: [],
     } as unknown as OpenSecondState;
@@ -102,7 +139,10 @@ describe("ringsModel", () => {
     expect(rings.get("theo")?.issues[0]?.channelName).toBe("product-launch");
     expect(rings.get("theo")?.issues[0]?.options[0]).toEqual({ label: "Send it", choiceValue: "Send it", recommended: true });
     expect(rings.get("elena")?.countsText).toBe("1 up next");
-    expect(rings.get("sam")?.countsText).toBe("Nothing open");
+    expect(rings.get("sam")?.movingCount).toBe(0);
+    expect(rings.get("sam")?.pausedCount).toBe(1);
+    expect(rings.get("sam")?.countsText).toBe("1 paused");
+    expect(rings.get("sam")?.issues[0]?.body).toBe("Paused · no active run");
 
     const order = ["main", "theo", "elena", "sam"];
     expect(nextTeammateNeedingYou("theo", order, rings, new Set(["theo"]))).toBe("main");

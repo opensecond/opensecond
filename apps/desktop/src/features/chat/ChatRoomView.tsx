@@ -319,6 +319,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
               title: res.duplicate.title,
               status: res.duplicate.status,
               agentName: res.duplicate.agentName ?? null,
+              isRunning: res.duplicate.isRunning ?? null,
             },
             anchorRect,
           });
