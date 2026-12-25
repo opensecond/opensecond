@@ -3,6 +3,7 @@ import { createAgentsEndpoints, type AgentsEndpoints } from "./client/agents.ts"
 import { createAuthEndpoints, type AuthEndpoints } from "./client/auth.ts";
 import { createChatEndpoints, type ChatEndpoints } from "./client/chat.ts";
 import { createConnectionsEndpoints, type ConnectionsEndpoints } from "./client/connections.ts";
+import { createIssuesEndpoints, type IssuesEndpoints } from "./client/issues.ts";
 import { createMemoryEndpoints, type MemoryEndpoints } from "./client/memory.ts";
 import { createOpsEndpoints, type OpsEndpoints } from "./client/ops.ts";
 import { createPluginsEndpoints, type PluginsEndpoints } from "./client/plugins.ts";
@@ -32,6 +33,7 @@ export type OpenSecondApiClient = ApiClientBase &
   StateEndpoints &
   PluginsEndpoints &
   OpsEndpoints &
+  IssuesEndpoints &
   MemoryEndpoints &
   ChatEndpoints &
   SettingsEndpoints &
@@ -51,6 +53,7 @@ class OpenSecondApiClientImpl {
       createStateEndpoints(transport),
       createPluginsEndpoints(transport),
       createOpsEndpoints(transport),
+      createIssuesEndpoints(transport),
       createMemoryEndpoints(transport),
       createChatEndpoints(transport),
       createSettingsEndpoints(transport),

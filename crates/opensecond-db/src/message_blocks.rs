@@ -205,6 +205,40 @@ impl MessageBlockStore {
         }
         Ok(grouped)
     }
+
+    /// Replaces the `payload_json` of the first block matching `(message, kind)`. Returns `true`
+    /// when a row was updated.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn update_payload(
+        &self,
+        message: MessageId,
+        kind: &str,
+        payload_json: &str,
+    ) -> Result<bool, DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(row) = message_block::Entity::find()
+            .filter(message_block::Column::MessageId.eq(message.get()))
+            .filter(message_block::Column::Kind.eq(kind))
+            .order_by_asc(message_block::Column::Position)
+            .one(&txn)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let id = row.id;
+        message_block::Entity::update(message_block::ActiveModel {
+            id: Set(id),
+            payload_json: Set(payload_json.to_owned()),
+            ..Default::default()
+        })
+        .exec(&txn)
+        .await?;
+        txn.commit().await?;
+        Ok(true)
+    }
 }
 
 async fn upsert_one_by_kind(

@@ -30,6 +30,14 @@ import { IncidentReportCard } from "./IncidentReportCard";
 import { InlineDecisionCard } from "./InlineDecisionCard";
 import { OpsReportReceiptPill } from "./OpsReportReceiptPill";
 import { getIncidentReportBlock, getOpsReportReceiptBlock } from "./opsBlocks";
+import {
+  IssueCardBlockView,
+  IssueDuplicateBlockView,
+  IssueListBlockView,
+  type IssueCardBlockData,
+  type IssueDuplicateBlockData,
+  type IssueListBlockData,
+} from "./IssueBlocks";
 import { QuoteView } from "./QuoteView";
 import { messageQuotesOf } from "./quoteSelection";
 import { RefChips } from "./RefChips";
@@ -279,6 +287,9 @@ export interface AssistantBubbleProps extends BubbleProps {
   agents?: readonly AgentRow[];
   onCancelDelegation?: (parentThreadId: number) => void | Promise<void>;
   onPickDecision?: (block: DecisionCardBlock, choice: string) => Promise<void> | void;
+  onOpenIssueThread?: (taskId: number, key: string, threadRoom: number | null) => void;
+  onPickIssueDecision?: (taskId: number, threadRoom: number | null, choice: string) => void;
+  onResolveDuplicate?: (messageId: number, action: "merge" | "create_new") => void;
   /** Who `@mention`ed the Agent this reply answers ("you"), for its `replying to @…` line. */
   replyingTo?: string | null;
   /** True right after this reply finishes handing off so the character settles with happy `^ ^` eyes. */
@@ -339,6 +350,9 @@ export const AssistantBubble = memo(function AssistantBubble({
   onOpenOpsReview,
   onRetryOpsReport,
   onReportAgainFromCard,
+  onOpenIssueThread,
+  onPickIssueDecision,
+  onResolveDuplicate,
   replyingTo,
   justArrived = false,
 }: AssistantBubbleProps) {
@@ -365,9 +379,13 @@ export const AssistantBubble = memo(function AssistantBubble({
   );
   const incidentBlock = useMemo(() => getIncidentReportBlock(blocks), [blocks]);
   const opsReceipt = useMemo(() => getOpsReportReceiptBlock(blocks), [blocks]);
+  const hasIssueBlocks = useMemo(
+    () => (blocks ?? []).some((b) => b.kind === "issue_card" || b.kind === "issue_list" || b.kind === "issue_duplicate"),
+    [blocks],
+  );
   const rich = useMemo(
-    () => parsedBlocks.some((block) => block.kind !== "para") || decisionBlocks.length > 0,
-    [parsedBlocks, decisionBlocks.length],
+    () => parsedBlocks.some((block) => block.kind !== "para") || decisionBlocks.length > 0 || hasIssueBlocks,
+    [parsedBlocks, decisionBlocks.length, hasIssueBlocks],
   );
   const hasTrace = messageId !== undefined && trace !== null && trace !== undefined && trace.steps > 0;
   const badgeColor = rollup ? rollupToneColor(rollup.trigger, colors) : colors.accent;
@@ -476,17 +494,46 @@ export const AssistantBubble = memo(function AssistantBubble({
         <IncidentReportCard block={incidentBlock} onJumpToMessage={onJumpToRoomMessage} onReportAgain={onReportAgainFromCard} />
       ) : null}
       {blocks && blocks.length > 0
-        ? blocks.map((block, idx) =>
-            block.kind === "delegation_group" ? (
-              <DelegationGroupCard
-                key={`${block.kind}-${idx}`}
-                block={block.payload as DelegationGroupBlock}
-                agents={agents}
-                onOpenThread={onOpenThread}
-                onCancelGroup={onCancelDelegation}
-              />
-            ) : null,
-          )
+        ? blocks.map((block, idx) => {
+            if (block.kind === "delegation_group") {
+              return (
+                <DelegationGroupCard
+                  key={`${block.kind}-${idx}`}
+                  block={block.payload as DelegationGroupBlock}
+                  agents={agents}
+                  onOpenThread={onOpenThread}
+                  onCancelGroup={onCancelDelegation}
+                />
+              );
+            }
+            if (block.kind === "issue_card") {
+              const payload = block.payload as IssueCardBlockData;
+              return (
+                <IssueCardBlockView
+                  key={`${block.kind}-${payload.taskId}-${idx}`}
+                  block={payload}
+                  onOpen={onOpenIssueThread}
+                  onPickOption={onPickIssueDecision}
+                />
+              );
+            }
+            if (block.kind === "issue_list") {
+              return (
+                <IssueListBlockView key={`${block.kind}-${idx}`} block={block.payload as IssueListBlockData} onOpen={onOpenIssueThread} />
+              );
+            }
+            if (block.kind === "issue_duplicate" && messageId !== undefined) {
+              return (
+                <IssueDuplicateBlockView
+                  key={`${block.kind}-${messageId}-${idx}`}
+                  messageId={messageId}
+                  block={block.payload as IssueDuplicateBlockData}
+                  onResolve={onResolveDuplicate}
+                />
+              );
+            }
+            return null;
+          })
         : null}
       {localOpsReport || opsReceipt ? (
         <OpsReportReceiptPill

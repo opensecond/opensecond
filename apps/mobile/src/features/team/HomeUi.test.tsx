@@ -60,6 +60,22 @@ vi.mock("@/ui", () => ({
   Text: box("span"),
 }));
 
+vi.mock("react-native-reanimated", () => ({
+  default: { View: box("div") },
+  useAnimatedStyle: (fn: () => unknown) => fn(),
+  useReducedMotion: () => false,
+  useSharedValue: (v: number) => ({ value: v }),
+  withSequence: (a: number) => a,
+  withTiming: (v: number) => v,
+}));
+
+vi.mock("react-native-svg", () => ({
+  default: ({ children, testID }: Props) => <svg data-testid={testID}>{children}</svg>,
+  Circle: ({ cx, cy, r, stroke }: { cx?: number; cy?: number; r?: number; stroke?: string }) => (
+    <circle cx={cx} cy={cy} r={r} stroke={stroke} />
+  ),
+}));
+
 vi.mock("@/features/notifications/ChannelIcon", () => ({
   ChannelIcon: ({ room, icon, working }: { room: number; icon: { kind: string } | null; working: boolean }) => (
     <b data-channel={room} data-icon-kind={icon?.kind} data-working={working} />
@@ -105,6 +121,7 @@ describe("Home", () => {
       <HomeRowView row={row({ waiting: 1, waitingPreview: "Approve the invoice", state: "waiting" })} onPress={() => undefined} />,
     );
     expect(waiting).toContain('data-testid="home-row-dot-1"');
+    expect(waiting).toContain('data-testid="home-row-ring-1"');
     expect(waiting).toContain("Approve the invoice");
     // The sun dot sits at the row's right, not on the face.
     expect(waiting).toContain('data-state="idle"');

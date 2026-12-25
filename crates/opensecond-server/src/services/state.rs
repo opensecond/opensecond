@@ -932,6 +932,13 @@ impl StateService {
         crate::services::message_blocks::apply(blocks_map, &mut chat);
         crate::services::message_blocks::hydrate_decisions(self.sections.tasks.store(), &mut chat)
             .await?;
+        crate::services::message_blocks::hydrate_issue_blocks(
+            self.sections.tasks.store(),
+            &self.rooms,
+            self.sections.agents.store(),
+            &mut chat,
+        )
+        .await?;
         Ok((snapshot, chat))
     }
 

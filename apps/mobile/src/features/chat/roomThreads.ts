@@ -8,8 +8,12 @@ import {
   type TaskStatus,
 } from "@/api";
 import { parseInstant } from "@/format/time";
-import { agentWork, hostRoom, taskRoom } from "@/features/liveWork/agentWork";
+import { visible } from "@/features/approvals/model";
+import { agentWork, hostRoom, taskRoom, threadRoomOf } from "@/features/liveWork/agentWork";
 import { hasActiveRunner, isLogArtifact, isSystemMoment, planComplete, threadState } from "@/features/tasks/threadState";
+import { resolveIssueAgentId, ringIssueStateOf } from "@/features/team/rings";
+import type { CastRole } from "@/theme/warm";
+import { castRoleFor } from "@/ui/cast";
 import { plainText } from "@/ui/markdownParse";
 
 // A room's threads, as its Threads page lists them: the agent work going on there now (whatever runs it: a worker, a coding
@@ -119,6 +123,14 @@ export const THREAD_GROUPS: readonly { key: ThreadGroup; label: string; collapse
   { key: "resolved", label: "Resolved", collapsed: true },
 ];
 
+/** Section order for the `# issues` All issues tracker: Waiting on you leads. */
+export const ISSUES_THREAD_GROUPS: readonly { key: ThreadGroup; label: string; collapsed: boolean }[] = [
+  { key: "waiting", label: "Waiting on you", collapsed: false },
+  { key: "working", label: "Working", collapsed: false },
+  { key: "idle", label: "Up next", collapsed: false },
+  { key: "resolved", label: "Resolved", collapsed: true },
+];
+
 /** A thread as a row of the Threads page. */
 export interface ListedThread extends RoomThread {
   group: ThreadGroup;
@@ -126,6 +138,9 @@ export interface ListedThread extends RoomThread {
   line: string;
   /** How many files and links it produced, its run logs left out. */
   artifacts: number;
+  /** Optional teammate avatar drawn on the right in `# issues` All issues view. */
+  assigneeRole?: CastRole | null;
+  assigneeName?: string | null;
 }
 
 /** One line of plain words out of a note's markdown; null when nothing is left. */
@@ -276,9 +291,81 @@ export function searchThreads(threads: readonly ListedThread[], query: string): 
   });
 }
 
+/**
+ * Every issue visible in a Space, backing the `All issues` view on the existing Threads page.
+ * Reads directly from `state.issues` with zero second store.
+ */
+export function listedSpaceIssues(state: OpenSecondState | undefined, spaceId: number | null, gone: ReadonlySet<number>): ListedThread[] {
+  if (!state) return [];
+  const agents = state.agents ?? [];
+  const rooms = state.rooms ?? [];
+  const pendingApprovalTaskIds = new Set<number>();
+  for (const approval of state.approvals ?? []) {
+    if (approval.state === "pending" && approval.waitsOnOwner && approval.task != null) {
+      pendingApprovalTaskIds.add(approval.task);
+    }
+  }
+  const rows: ListedThread[] = [];
+  for (const issue of state.issues ?? []) {
+    if (issue.kind === "finding") continue;
+    if (spaceId !== null && issue.spaceId != null && issue.spaceId !== spaceId) continue;
+    const closed = isClosed(issue);
+    const ringState = closed ? null : ringIssueStateOf(issue, gone, pendingApprovalTaskIds);
+    const group: ThreadGroup = closed ? "resolved" : ringState === "needs" ? "waiting" : ringState === "moving" ? "working" : "idle";
+    const assigneeId = resolveIssueAgentId(issue, agents, rooms, state);
+    const assigneeAgent = assigneeId ? agents.find((a) => a.id === assigneeId) : undefined;
+    const assigneeName = assigneeAgent ? visible(assigneeAgent.name) : assigneeId === "main" ? "Main" : (issue.agent ?? null);
+    const assigneeRole: CastRole | null = assigneeId
+      ? assigneeId === "main"
+        ? "lead"
+        : castRoleFor({ id: assigneeId, name: assigneeName ?? assigneeId })
+      : null;
+    const threadRoom = threadRoomOf(issue, state);
+    const line =
+      group === "waiting"
+        ? (oneLine(issue.decision?.question) ?? oneLine(issue.action) ?? `${issue.key} · needs you`)
+        : group === "working"
+          ? (oneLine(issue.live?.doing) ?? oneLine(issue.plan?.current?.title) ?? `${issue.key} · working`)
+          : group === "resolved"
+            ? issue.status === "canceled"
+              ? "Canceled"
+              : issue.section === "archived"
+                ? "Archived"
+                : "Done"
+            : (lastWord(issue) ?? oneLine(issue.body) ?? `${issue.key} · up next`);
+    rows.push({
+      id: `task:${issue.id}`,
+      task: issue.id,
+      session: null,
+      key: issue.key,
+      title: issue.title,
+      status: issue.status,
+      policy: "guarded",
+      running: group === "working",
+      waiting: group === "waiting",
+      finished: group === "resolved",
+      step: issue.live?.doing ?? issue.plan?.current?.title ?? null,
+      planDone: issue.plan?.done ?? null,
+      planTotal: issue.plan?.total ?? null,
+      place: null,
+      threadRoom,
+      lastAt: parseInstant(issue.updated),
+      group,
+      line,
+      artifacts: (issue.artifacts ?? []).filter((a) => !isLogArtifact(a)).length,
+      assigneeRole,
+      assigneeName,
+    });
+  }
+  return rows.sort((a, b) => (b.lastAt?.getTime() ?? 0) - (a.lastAt?.getTime() ?? 0));
+}
+
 /** The threads in the page's sections: Working, Waiting on you, Idle, then Resolved, only those that have any. */
-export function threadSections(threads: readonly ListedThread[]): ThreadSection[] {
-  return THREAD_GROUPS.map((g) => ({ ...g, threads: threads.filter((t) => t.group === g.key) })).filter((g) => g.threads.length > 0);
+export function threadSections(
+  threads: readonly ListedThread[],
+  groups: readonly { key: ThreadGroup; label: string; collapsed: boolean }[] = THREAD_GROUPS,
+): ThreadSection[] {
+  return groups.map((g) => ({ ...g, threads: threads.filter((t) => t.group === g.key) })).filter((g) => g.threads.length > 0);
 }
 
 /** The Threads button's dot: amber when a thread waits on you, blue while one works, none at rest. */

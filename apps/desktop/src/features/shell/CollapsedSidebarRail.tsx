@@ -1,11 +1,29 @@
-import { useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useMemo, useRef, useState } from "react";
 import { CastGroupTile, CastTile, Icon, InitialsTile, type TeammateRole } from "@/design-system/index.ts";
+import { IssueEmblem, TeammateFaceRing } from "@/features/issues/IssueIcons.tsx";
+import { buildTeammateRings, type RingIssue } from "@/features/issues/ringsModel.ts";
+import { openRoomSidebarThread } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { useWorkspaceSpaces } from "./spaces.ts";
 import { useUnifiedRows, type UnifiedRow } from "./UnifiedSidebar.tsx";
 import "./collapsedRail.css";
 
+const LazyTeammateIssuesPopover = lazy(() =>
+  import("@/features/issues/TeammateIssuesPopover.tsx").then((m) => ({ default: m.TeammateIssuesPopover })),
+);
+
 function PeekFace({ face }: { face: UnifiedRow["face"] }) {
-  if (face.kind === "teammate") return <CastTile role={face.role} size={34} radius={10} />;
+  if (face.kind === "issues") {
+    return (
+      <span
+        aria-hidden="true"
+        className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[10px] bg-[var(--eh-tile)] text-[var(--eh-room-sky)]"
+      >
+        <IssueEmblem size={19} />
+      </span>
+    );
+  }
+  if (face.kind === "teammate") return <CastTile role={face.role} size={34} radius={999} />;
   if (face.kind === "group") return <CastGroupTile roles={face.roles} size={34} radius={10} />;
   return <InitialsTile name={face.name} size={34} radius={10} />;
 }
@@ -16,9 +34,21 @@ function PeekFace({ face }: { face: UnifiedRow["face"] }) {
  */
 export function CollapsedSidebarRail({ isMac }: { isMac: boolean }) {
   const store = useWorkspaceStoreApi();
+  const state = useWorkspace((s) => s.state);
   const ownerName = useWorkspace((s) => s.ownerName);
+  const { sharedSpaces, activeSpaceId } = useWorkspaceSpaces();
   const rows = useUnifiedRows();
+  const rings = useMemo(
+    () => buildTeammateRings(state, activeSpaceId, sharedSpaces.length > 0),
+    [state, activeSpaceId, sharedSpaces.length],
+  );
+  const orderedAgentIds = useMemo(() => rows.map((r) => r.agentId).filter((id): id is string => Boolean(id)), [rows]);
   const [peek, setPeek] = useState(false);
+  const [openRing, setOpenRing] = useState<{
+    agentId: string;
+    anchorRect: { top: number; left: number; right: number; bottom: number };
+    visitedIds: Set<string>;
+  } | null>(null);
   const hideTimer = useRef<number | null>(null);
   const roles = useMemo<TeammateRole[]>(() => {
     const out: TeammateRole[] = [];
@@ -37,8 +67,31 @@ export function CollapsedSidebarRail({ isMac }: { isMac: boolean }) {
     setPeek(true);
   };
   const hide = () => {
+    if (openRing) return;
     if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
     hideTimer.current = window.setTimeout(() => setPeek(false), 450);
+  };
+
+  const peekEdgeOf = (rect: DOMRect) => {
+    const peekRight = document.querySelector<HTMLElement>("[data-testid='rail-peek']")?.getBoundingClientRect().right;
+    return {
+      top: rect.top,
+      left: rect.left,
+      right: peekRight && peekRight > 0 ? peekRight : rect.right,
+      bottom: rect.bottom,
+    };
+  };
+
+  const handleOpenRing = (agentId: string, rect: DOMRect) => {
+    setOpenRing((cur) =>
+      cur && cur.agentId === agentId
+        ? null
+        : {
+            agentId,
+            anchorRect: peekEdgeOf(rect),
+            visitedIds: new Set([agentId]),
+          },
+    );
   };
 
   return (
@@ -75,7 +128,10 @@ export function CollapsedSidebarRail({ isMac }: { isMac: boolean }) {
           aria-expanded={peek}
           onClick={() => setPeek((v) => !v)}
           onKeyDown={(e) => {
-            if (e.key === "Escape") setPeek(false);
+            if (e.key === "Escape") {
+              setOpenRing(null);
+              setPeek(false);
+            }
           }}
         >
           {roles.length > 0 ? <CastGroupTile roles={roles} size={34} radius={10} /> : <CastTile role="lead" size={34} radius={10} />}
@@ -87,26 +143,55 @@ export function CollapsedSidebarRail({ isMac }: { isMac: boolean }) {
               <b>Peek</b>
               <span>move away to hide</span>
             </div>
-            {rows.slice(0, 4).map((row) => (
-              <button
-                key={row.key}
-                type="button"
-                className="peek-row"
-                onClick={() => {
-                  setPeek(false);
-                  store.getState().selectRoom(row.room.id);
-                }}
-              >
-                <PeekFace face={row.face} />
-                <div>
-                  <b>
-                    <span className="truncate">{row.label}</span>
-                    {row.waiting > 0 && <i aria-label="Waits for your yes" role="img" />}
-                  </b>
-                  {row.subtitle && <p className={row.waiting > 0 ? "w" : undefined}>{row.subtitle}</p>}
+            {rows.slice(0, 4).map((row) => {
+              const ring = row.agentId ? rings.get(row.agentId) : undefined;
+              const hasTeammateRing = row.face.kind === "teammate" && Boolean(row.agentId);
+              return (
+                <div key={row.key} className="peek-row relative">
+                  {hasTeammateRing && row.face.kind === "teammate" && row.agentId ? (
+                    <TeammateFaceRing
+                      role={row.face.role}
+                      name={row.label}
+                      ring={ring}
+                      size="sm"
+                      interactive
+                      expanded={Boolean(openRing && openRing.agentId === row.agentId)}
+                      data-testid={`peek-row-ring-${row.room.id}`}
+                      onClick={() => {
+                        const btn = document.querySelector<HTMLElement>(`[data-testid="peek-row-ring-${row.room.id}"]`);
+                        if (ring && ring.issues.length > 0 && btn) {
+                          handleOpenRing(row.agentId!, btn.getBoundingClientRect());
+                        } else {
+                          setOpenRing(null);
+                          setPeek(false);
+                          store.getState().selectRoom(row.room.id);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <PeekFace face={row.face} />
+                  )}
+                  <button
+                    type="button"
+                    data-testid={`peek-row-chat-${row.room.id}`}
+                    aria-label={row.subtitle ? `${row.label}: ${row.subtitle}` : row.label}
+                    onClick={() => {
+                      setOpenRing(null);
+                      setPeek(false);
+                      store.getState().selectRoom(row.room.id);
+                    }}
+                    className="absolute inset-0 z-[1] rounded-[13px] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--eh-focus-ring)]"
+                  />
+                  <div className="pointer-events-none relative z-[1]">
+                    <b>
+                      <span className="truncate">{row.label}</span>
+                      {row.waiting > 0 && <i aria-label="Waits for your yes" role="img" />}
+                    </b>
+                    {row.subtitle && <p className={row.waiting > 0 ? "w" : undefined}>{row.subtitle}</p>}
+                  </div>
                 </div>
-              </button>
-            ))}
+              );
+            })}
             <div className="peek-f">
               <kbd>{isMac ? "⌘\\" : "Ctrl \\"}</kbd> pins the sidebar back
             </div>
@@ -122,6 +207,47 @@ export function CollapsedSidebarRail({ isMac }: { isMac: boolean }) {
       >
         {me}
       </button>
+      {openRing && (
+        <Suspense fallback={null}>
+          <LazyTeammateIssuesPopover
+            agentId={openRing.agentId}
+            anchorRect={openRing.anchorRect}
+            orderedAgentIds={orderedAgentIds}
+            rings={rings}
+            visitedIds={openRing.visitedIds}
+            onSelectAgent={(nextAgentId) => {
+              setOpenRing((cur) => {
+                const visited = new Set(cur?.visitedIds ?? []);
+                visited.add(nextAgentId);
+                return {
+                  agentId: nextAgentId,
+                  anchorRect: cur?.anchorRect ?? { top: 120, left: 68, right: 324, bottom: 168 },
+                  visitedIds: visited,
+                };
+              });
+            }}
+            onOpenChat={(roomId) => {
+              setOpenRing(null);
+              setPeek(false);
+              store.getState().selectRoom(roomId);
+            }}
+            onOpenThread={(issue: RingIssue) => {
+              setOpenRing(null);
+              setPeek(false);
+              store.getState().selectRoom(issue.channelId ?? issue.chatRoom);
+              openRoomSidebarThread(issue.channelId ?? issue.chatRoom, `task:${issue.taskId}`);
+            }}
+            onClose={(restoreFocus) => {
+              const prevId = openRing.agentId;
+              setOpenRing(null);
+              if (restoreFocus) {
+                const row = rows.find((r) => r.agentId === prevId);
+                if (row) document.querySelector<HTMLElement>(`[data-testid="peek-row-ring-${row.room.id}"]`)?.focus();
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </aside>
   );
 }

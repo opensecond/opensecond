@@ -76,6 +76,7 @@ export interface MessageListProps {
   onReportToOps?: (message: ChatMsg, opts?: { localEntry?: DesktopOpsOutboxEntry | null; previousReportId?: number | null }) => void;
   onRetryOpsReport?: (messageId: number) => void;
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
+  onTrackAsIssue?: (message: ChatMsg) => void;
 }
 
 /** How close to the bottom a scroll back down must come to follow the conversation again. */
@@ -132,6 +133,7 @@ export function MessageList({
   onReportToOps,
   onRetryOpsReport,
   onReportAgainFromCard,
+  onTrackAsIssue,
 }: MessageListProps) {
   const store = useWorkspaceStoreApi();
   const { reducedMotion } = useTheme();
@@ -440,6 +442,7 @@ export function MessageList({
         onReportToOps={onReportToOps}
         onRetryOpsReport={onRetryOpsReport}
         onReportAgainFromCard={onReportAgainFromCard}
+        onTrackAsIssue={onTrackAsIssue}
       />
     );
     return isNew ? (

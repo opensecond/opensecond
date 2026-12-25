@@ -231,6 +231,13 @@ export default defineConfig({
           ) {
             return "ops-report-dialog";
           }
+          if (
+            /[\\/]src[\\/]features[\\/]issues[\\/](?:TeammateIssuesPopover\.tsx|IssueBlocks\.tsx|decideIssue\.ts|TrackIssueDialog\.tsx|IssueQuickChips\.tsx|localDuplicates\.ts)$/.test(
+              id,
+            )
+          ) {
+            return "issues-lazy";
+          }
           return undefined;
         },
       },

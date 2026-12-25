@@ -3,8 +3,10 @@ import type { SpaceView } from "@/api";
 import { shortAgo } from "@/features/chat/rooms";
 import { ChannelIcon } from "@/features/notifications/ChannelIcon";
 import { minTap, useTheme } from "@/theme";
-import { GlassCircle, GlassPill, Icon, TeammateAvatar, Text } from "@/ui";
+import { GlassCircle, GlassPill, Icon, Text } from "@/ui";
+import { FaceRing } from "./FaceRing";
 import { DOCK_ITEMS, waitingPill, type HomeRow } from "./model";
+import type { TeammateRingSummary } from "./rings";
 
 /**
  * The Waiting pill at the top of the home list: a full-width capsule edged in the sun, the sun dot, "Waiting (N)" and
@@ -91,66 +93,98 @@ export function TeamDrawerPill({
  * A row of the home list: a teammate's face (or a channel's own icon), its name and when it last spoke, then its last
  * line (or what it waits on) and, at the right, a sun dot while it waits on you. No dividers: the faces hold the rhythm.
  */
-export function HomeRowView({ row, draftPreview, onPress }: { row: HomeRow; draftPreview?: string | null; onPress: () => void }) {
+export function HomeRowView({
+  row,
+  draftPreview,
+  ring,
+  onPress,
+  onRingPress,
+}: {
+  row: HomeRow;
+  draftPreview?: string | null;
+  ring?: TeammateRingSummary | null;
+  onPress: () => void;
+  onRingPress?: () => void;
+}) {
   const { colors, warm } = useTheme();
   const ago = shortAgo(row.lastAt);
   const waiting = row.waiting > 0;
   const hasDraft = Boolean(draftPreview);
   const line = waiting ? (row.waitingPreview ?? (row.waiting === 1 ? "Waiting on you" : `${row.waiting} waiting on you`)) : row.preview;
+  const label = [row.name, hasDraft ? `draft: ${draftPreview}` : waiting ? `waiting on you: ${line}` : row.preview]
+    .filter(Boolean)
+    .join(", ");
+  const textContent = (
+    <View style={styles.rowText}>
+      <View style={styles.line}>
+        <Text numberOfLines={1} style={[styles.name, { color: colors.text }]}>
+          {row.kind === "channel" ? `# ${row.name}` : row.name}
+        </Text>
+        {ago ? <Text style={[styles.time, { color: colors.textTertiary }]}>{ago}</Text> : null}
+      </View>
+      <View style={styles.line}>
+        {hasDraft ? (
+          <Text testID={`home-row-draft-${row.room}`} numberOfLines={1} style={[styles.preview, { color: colors.textSecondary }]}>
+            <Text weight="600" style={{ color: colors.text }}>
+              {"Draft: "}
+            </Text>
+            {draftPreview}
+          </Text>
+        ) : line ? (
+          <Text numberOfLines={1} style={[styles.preview, { color: colors.textSecondary }]}>
+            {line}
+          </Text>
+        ) : (
+          <View style={styles.flex} />
+        )}
+        {waiting ? (
+          <View
+            testID={`home-row-dot-${row.room}`}
+            accessible
+            accessibilityRole="image"
+            accessibilityLabel="Waiting on you"
+            style={[styles.dot, { backgroundColor: warm.sun }]}
+          />
+        ) : null}
+      </View>
+    </View>
+  );
+
+  if (row.role !== null) {
+    return (
+      <View style={styles.row}>
+        <FaceRing
+          role={row.role}
+          name={row.name}
+          room={row.room}
+          ring={ring}
+          lead={row.role === "lead"}
+          asleep={row.state === "sleep"}
+          onPress={onRingPress ?? onPress}
+        />
+        <Pressable
+          testID={`home-row-${row.room}`}
+          onPress={onPress}
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          style={({ pressed }) => [styles.rowBody, { backgroundColor: pressed ? colors.surfaceL3 : "transparent" }]}
+        >
+          {textContent}
+        </Pressable>
+      </View>
+    );
+  }
+
   return (
     <Pressable
       testID={`home-row-${row.room}`}
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={[row.name, hasDraft ? `draft: ${draftPreview}` : waiting ? `waiting on you: ${line}` : row.preview]
-        .filter(Boolean)
-        .join(", ")}
+      accessibilityLabel={label}
       style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.surfaceL3 : "transparent" }]}
     >
-      {row.role === null ? (
-        <ChannelIcon room={row.room} name={row.name} icon={row.icon} working={row.state === "working"} size={50} />
-      ) : (
-        <TeammateAvatar
-          role={row.role}
-          name={row.name}
-          state={row.state === "waiting" ? "idle" : row.state}
-          size={50}
-          lead={row.role === "lead"}
-        />
-      )}
-      <View style={styles.rowText}>
-        <View style={styles.line}>
-          <Text numberOfLines={1} style={[styles.name, { color: colors.text }]}>
-            {row.kind === "channel" ? `# ${row.name}` : row.name}
-          </Text>
-          {ago ? <Text style={[styles.time, { color: colors.textTertiary }]}>{ago}</Text> : null}
-        </View>
-        <View style={styles.line}>
-          {hasDraft ? (
-            <Text testID={`home-row-draft-${row.room}`} numberOfLines={1} style={[styles.preview, { color: colors.textSecondary }]}>
-              <Text weight="600" style={{ color: colors.text }}>
-                {"Draft: "}
-              </Text>
-              {draftPreview}
-            </Text>
-          ) : line ? (
-            <Text numberOfLines={1} style={[styles.preview, { color: colors.textSecondary }]}>
-              {line}
-            </Text>
-          ) : (
-            <View style={styles.flex} />
-          )}
-          {waiting ? (
-            <View
-              testID={`home-row-dot-${row.room}`}
-              accessible
-              accessibilityRole="image"
-              accessibilityLabel="Waiting on you"
-              style={[styles.dot, { backgroundColor: warm.sun }]}
-            />
-          ) : null}
-        </View>
-      </View>
+      <ChannelIcon room={row.room} name={row.name} icon={row.icon} working={row.state === "working"} size={50} />
+      {textContent}
     </Pressable>
   );
 }
@@ -270,7 +304,8 @@ const styles = StyleSheet.create({
   waitingText: { flex: 1, fontSize: 15, lineHeight: 20 },
   waitingCount: { fontWeight: "600" },
   row: { flexDirection: "row", alignItems: "center", gap: 14, height: 81, paddingHorizontal: 4, borderRadius: 16 },
-  rowText: { flex: 1, minWidth: 0 },
+  rowBody: { flex: 1, alignSelf: "stretch", justifyContent: "center", borderRadius: 14, paddingHorizontal: 4 },
+  rowText: { flex: 1, minWidth: 0, justifyContent: "center" },
   line: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   name: { flex: 1, fontSize: 17, lineHeight: 22, fontWeight: "600", letterSpacing: -0.37 },
   time: { fontSize: 13.5, lineHeight: 18 },

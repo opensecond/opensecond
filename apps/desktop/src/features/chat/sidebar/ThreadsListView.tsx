@@ -21,12 +21,25 @@ export interface ThreadsListViewProps {
   activeThreadId?: string | null;
   /** Shows a New thread button beside the search (the W1 layout, where the sidebar has no tab bar). */
   onStartCreate?: () => void;
+  /** When `true`, shows Space-wide `# issues` wording ("Up next", "Search issues"). */
+  issuesMode?: boolean;
+  /** Optional scope toggle between this chat's threads and all Space issues. */
+  scopeMode?: "room" | "issues";
+  onScopeChange?: (scope: "room" | "issues") => void;
+  hideScopeToggle?: boolean;
 }
 
 const SECTION_META: readonly { key: ThreadGroupKey; label: string }[] = [
   { key: "waiting", label: "Waiting on you" },
   { key: "working", label: "Working" },
   { key: "idle", label: "Idle" },
+  { key: "resolved", label: "Resolved" },
+];
+
+const ISSUES_SECTION_META: readonly { key: ThreadGroupKey; label: string }[] = [
+  { key: "waiting", label: "Waiting on you" },
+  { key: "working", label: "Working" },
+  { key: "idle", label: "Up next" },
   { key: "resolved", label: "Resolved" },
 ];
 
@@ -128,6 +141,10 @@ export function ThreadsListView({
   onCreated,
   activeThreadId = null,
   onStartCreate,
+  issuesMode = false,
+  scopeMode = "room",
+  onScopeChange,
+  hideScopeToggle = false,
 }: ThreadsListViewProps) {
   const store = useWorkspaceStoreApi();
   const connectionMode = useWorkspace((s) => s.connectionMode);
@@ -201,25 +218,59 @@ export function ThreadsListView({
     }
   };
 
-  const sections = SECTION_META.map((meta) => ({
-    ...meta,
-    items: grouped[meta.key],
-  })).filter((s) => s.items.length > 0);
+  const sections = (issuesMode ? ISSUES_SECTION_META : SECTION_META)
+    .map((meta) => ({
+      ...meta,
+      items: grouped[meta.key],
+    }))
+    .filter((s) => s.items.length > 0);
+  const searchPlaceholder = issuesMode ? "Search issues" : "Search threads";
 
   return (
-    <div data-testid="threads-list-view" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div
+      data-testid="threads-list-view"
+      data-issues-mode={issuesMode ? "true" : undefined}
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+    >
       {/* Search pill, with the filter inside it */}
       <div className="shrink-0 px-6 pt-4 pb-1">
+        {onScopeChange && !hideScopeToggle && (
+          <div role="tablist" aria-label="List scope" className="mb-2.5 inline-flex rounded-full bg-[var(--eh-pressed)] p-[3px]">
+            {(
+              [
+                { key: "room", label: "This chat" },
+                { key: "issues", label: "All issues" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                role="tab"
+                aria-selected={scopeMode === opt.key}
+                data-testid={`threads-scope-${opt.key}`}
+                onClick={() => onScopeChange(opt.key)}
+                className={cn(
+                  "rounded-full px-3 py-1 text-caption transition-colors",
+                  scopeMode === opt.key
+                    ? "bg-[var(--eh-card-bg)] font-semibold text-[var(--eh-text)] shadow-[0_0_0_1px_var(--eh-border-subtle)]"
+                    : "font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex items-center gap-2">
           <label className="flex h-[38px] min-w-0 flex-1 items-center gap-2.5 rounded-full border border-[var(--eh-border)] pr-1.5 pl-3.5 text-[var(--eh-text-faint)] transition-colors focus-within:border-[var(--eh-border-heavy)] hover:border-[var(--eh-border-heavy)]">
             <Icon name="search" className="h-4 w-4 shrink-0" aria-hidden="true" />
             <input
               type="text"
               data-testid="threads-search-input"
-              aria-label="Search threads"
+              aria-label={searchPlaceholder}
               value={searchQuery}
               onChange={(e) => setRoomSidebarSearch(roomId, e.target.value)}
-              placeholder="Search threads"
+              placeholder={searchPlaceholder}
               className="h-full min-w-0 flex-1 bg-transparent text-body text-[var(--eh-text)] placeholder:text-[var(--eh-text-faint)] focus:outline-none"
             />
             <button
@@ -310,11 +361,17 @@ export function ThreadsListView({
         </form>
       )}
 
-      {/* Grouped thread sections: Waiting on you, Working, Idle, and Resolved folded away */}
+      {/* Grouped thread sections: Waiting on you, Working, Idle / Up next, and Resolved folded away */}
       <div className="min-h-0 flex-1 overflow-y-auto pb-4">
         {sections.length === 0 ? (
           <div className="px-6 py-8 text-center text-list text-[var(--eh-text-faint)]">
-            {searchQuery.trim() || filterMode !== "all" ? "No threads match this filter." : "No threads in this channel yet."}
+            {searchQuery.trim() || filterMode !== "all"
+              ? issuesMode
+                ? "No issues match this filter."
+                : "No threads match this filter."
+              : issuesMode
+                ? "No open issues yet."
+                : "No threads in this channel yet."}
           </div>
         ) : (
           <div className="flex flex-col">

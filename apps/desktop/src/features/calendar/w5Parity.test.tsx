@@ -144,8 +144,9 @@ describe("Folded sidebar rail and Peek (W5.2)", () => {
     fireEvent.click(screen.getByTestId("rail-peek-trigger"));
     const peek = screen.getByRole("dialog", { name: "Peek" });
     expect(within(peek).getByText(/pins the sidebar back/)).toBeInTheDocument();
-    expect(within(peek).getAllByRole("button").length).toBeGreaterThan(0);
-    expect(within(peek).getAllByRole("button").length).toBeLessThanOrEqual(4);
+    // Peek lists at most 4 rows; teammate rows expose both the ring button and chat button.
+    expect(within(peek).getAllByTestId(/^peek-row-chat-/).length).toBeGreaterThan(0);
+    expect(within(peek).getAllByTestId(/^peek-row-chat-/).length).toBeLessThanOrEqual(4);
 
     fireEvent.click(screen.getByRole("button", { name: "Open sidebar" }));
     expect(store.getState().sidebarOpen).toBe(true);

@@ -87,6 +87,7 @@ export function tokensToCssVars(scheme: ColorScheme, options?: AppearanceCssOpti
     "--eh-sun-ink": p.sunInk,
     "--eh-sun-soft": p.sunSoft,
     "--eh-sun-text": p.sunText,
+    "--eh-ring-needs": p.ringNeeds,
     // The cast's tiles: a wash of each teammate's colour on white by day, a faint warm tile by night.
     "--eh-cast-tint": dark ? "0%" : "20%",
     "--eh-cast-tile": dark ? "rgba(255, 248, 238, 0.07)" : "#FFFFFF",

@@ -61,6 +61,8 @@ export interface Palette {
   sunSoft: string;
   /** Sun-coloured text that still reads on this ground. */
   sunText: string;
+  /** Amber arc stroke for issues needing the owner on teammate face rings. */
+  ringNeeds: string;
 }
 
 const light: Palette = {
@@ -110,6 +112,7 @@ const light: Palette = {
   sunInk: "#1B1712",
   sunSoft: "#FFF3DE",
   sunText: "#9A5B00",
+  ringNeeds: "#D97706",
 };
 
 const dark: Palette = {
@@ -159,6 +162,7 @@ const dark: Palette = {
   sunInk: "#161412",
   sunSoft: "rgba(255, 184, 77, 0.1)",
   sunText: "#FFC56B",
+  ringNeeds: "#FFB84D",
 };
 
 export const PALETTES: Readonly<Record<"light" | "dark", Palette>> = { light, dark };

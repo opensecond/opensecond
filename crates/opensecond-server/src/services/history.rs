@@ -8,8 +8,8 @@ use opensecond_api::chat::ChatPage;
 use opensecond_core::message::HistoryQuery;
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{
-    DbError, MessageBlockStore, MessageProposalStore, MessageRefStore, MessageTraceStore,
-    SnapshotStore, SuggestedReplyStore, TaskStore,
+    AgentStore, DbError, MessageBlockStore, MessageProposalStore, MessageRefStore,
+    MessageTraceStore, RoomStore, SnapshotStore, SuggestedReplyStore, TaskStore,
 };
 
 use crate::services::chat::chat_lines;
@@ -26,6 +26,8 @@ pub struct HistoryService {
     suggested_replies: Option<SuggestedReplyStore>,
     blocks: Option<MessageBlockStore>,
     tasks: Option<TaskStore>,
+    rooms: Option<RoomStore>,
+    agents: Option<AgentStore>,
     task_threads: Arc<OnceLock<TaskThreadService>>,
 }
 
@@ -42,8 +44,24 @@ impl HistoryService {
             suggested_replies: None,
             blocks: None,
             tasks: None,
+            rooms: None,
+            agents: None,
             task_threads: Arc::default(),
         }
+    }
+
+    /// Binds [`RoomStore`] so issue blocks hydrate live thread room links on history pages.
+    #[must_use]
+    pub fn with_rooms(mut self, rooms: RoomStore) -> Self {
+        self.rooms = Some(rooms);
+        self
+    }
+
+    /// Binds [`AgentStore`] so issue blocks hydrate assignee display names on history pages.
+    #[must_use]
+    pub fn with_agents(mut self, agents: AgentStore) -> Self {
+        self.agents = Some(agents);
+        self
     }
 
     /// Binds [`TaskThreadService`] so paginated history lines populate anchor thread summaries.
@@ -163,6 +181,12 @@ impl HistoryService {
         crate::services::message_blocks::apply(blocks_map, &mut chat);
         if let Some(tasks) = &self.tasks {
             crate::services::message_blocks::hydrate_decisions(tasks, &mut chat).await?;
+            if let (Some(rooms), Some(agents)) = (&self.rooms, &self.agents) {
+                crate::services::message_blocks::hydrate_issue_blocks(
+                    tasks, rooms, agents, &mut chat,
+                )
+                .await?;
+            }
         }
         if let Some(tt) = self.task_threads.get() {
             tt.fill_anchors(&mut chat, &[]).await?;

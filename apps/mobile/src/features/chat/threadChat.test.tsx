@@ -79,6 +79,7 @@ vi.mock("@/state/hooks", async () => {
     return (select: (s: unknown) => unknown) => select(store.getState());
   };
   return {
+    useActions: () => new Set<number>(),
     useActiveAgentIds: () => new Set<string>(),
     useLiveTurns: () => [],
     useChat: (select: (s: unknown) => unknown) => select({ chats: { 40: shown.chat }, complete: {} }),

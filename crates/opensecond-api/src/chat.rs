@@ -233,6 +233,12 @@ pub enum MessageBlock {
     IncidentReport(Box<crate::ops::IncidentReportBlock>),
     /// Quiet receipt pill attached to a message that was reported to `#ops`.
     OpsReportReceipt(Box<crate::ops::OpsReportReceiptBlock>),
+    /// Inline issue card rendered in `# issues` and source chats.
+    IssueCard(Box<crate::issues::IssueCardBlock>),
+    /// Inline issue list rendered in `# issues`.
+    IssueList(Box<crate::issues::IssueListBlock>),
+    /// Inline duplicate-check prompt rendered in `# issues`.
+    IssueDuplicate(Box<crate::issues::IssueDuplicateBlock>),
     /// Forward-compatible fallback for block kinds unknown to this client version.
     Unknown {
         /// Wire kind discriminator.
@@ -261,6 +267,9 @@ impl MessageBlock {
             Self::GroupEvent(_) => "group_event",
             Self::IncidentReport(_) => "incident_report",
             Self::OpsReportReceipt(_) => "ops_report_receipt",
+            Self::IssueCard(_) => "issue_card",
+            Self::IssueList(_) => "issue_list",
+            Self::IssueDuplicate(_) => "issue_duplicate",
             Self::Unknown { kind, .. } => kind.as_str(),
         }
     }
@@ -286,6 +295,9 @@ impl MessageBlock {
             Self::GroupEvent(payload) => serde_json::to_string(payload),
             Self::IncidentReport(payload) => serde_json::to_string(payload),
             Self::OpsReportReceipt(payload) => serde_json::to_string(payload),
+            Self::IssueCard(payload) => serde_json::to_string(payload),
+            Self::IssueList(payload) => serde_json::to_string(payload),
+            Self::IssueDuplicate(payload) => serde_json::to_string(payload),
             Self::Unknown { payload, .. } => serde_json::to_string(payload),
         }
     }
@@ -327,6 +339,9 @@ impl MessageBlock {
             "group_event" => Ok(Self::GroupEvent(serde_json::from_value(payload)?)),
             "incident_report" => Ok(Self::IncidentReport(serde_json::from_value(payload)?)),
             "ops_report_receipt" => Ok(Self::OpsReportReceipt(serde_json::from_value(payload)?)),
+            "issue_card" => Ok(Self::IssueCard(serde_json::from_value(payload)?)),
+            "issue_list" => Ok(Self::IssueList(serde_json::from_value(payload)?)),
+            "issue_duplicate" => Ok(Self::IssueDuplicate(serde_json::from_value(payload)?)),
             _ => Ok(Self::Unknown { kind, payload }),
         }
     }
@@ -411,6 +426,21 @@ impl Serialize for MessageBlock {
                 payload,
             }
             .serialize(serializer),
+            Self::IssueCard(payload) => Envelope {
+                kind: "issue_card",
+                payload,
+            }
+            .serialize(serializer),
+            Self::IssueList(payload) => Envelope {
+                kind: "issue_list",
+                payload,
+            }
+            .serialize(serializer),
+            Self::IssueDuplicate(payload) => Envelope {
+                kind: "issue_duplicate",
+                payload,
+            }
+            .serialize(serializer),
             Self::Unknown { kind, payload } => Envelope { kind, payload }.serialize(serializer),
         }
     }
@@ -478,6 +508,9 @@ impl utoipa::PartialSchema for MessageBlock {
                 .item(typed_variant("group_event", "GroupEventBlock"))
                 .item(typed_variant("incident_report", "IncidentReportBlock"))
                 .item(typed_variant("ops_report_receipt", "OpsReportReceiptBlock"))
+                .item(typed_variant("issue_card", "IssueCardBlock"))
+                .item(typed_variant("issue_list", "IssueListBlock"))
+                .item(typed_variant("issue_duplicate", "IssueDuplicateBlock"))
                 .item(unknown_variant)
                 .description(Some(
                     "Typed interactive card attached to a chat message (plus unknown fallback)",
@@ -526,6 +559,10 @@ impl utoipa::ToSchema for MessageBlock {
         push::<crate::ops::IncidentContextMessage>(schemas);
         push::<crate::ops::IncidentReportBlock>(schemas);
         push::<crate::ops::OpsReportReceiptBlock>(schemas);
+        push::<crate::issues::IssueCardBlock>(schemas);
+        push::<crate::issues::IssueListItem>(schemas);
+        push::<crate::issues::IssueListBlock>(schemas);
+        push::<crate::issues::IssueDuplicateBlock>(schemas);
     }
 }
 

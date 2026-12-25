@@ -38,8 +38,10 @@ vi.mock("@/theme", () => ({
 }));
 vi.mock("@/log", () => ({ inBackground: vi.fn() }));
 vi.mock("@/services", () => ({
+  api: undefined,
   prefsStore: { getState: () => ({ setSpace: vi.fn() }) },
   probeInternetConnectivity: world.probeInternetConnectivity,
+  roomSyncStore: { getState: () => ({ bumpRevealNewest: vi.fn() }) },
 }));
 vi.mock("@/state/actions", () => ({ selectActionGone: () => new Set<number>() }));
 vi.mock("@/state/connection", () => ({
@@ -106,6 +108,7 @@ vi.mock("./HomeParts", () => ({
   TeamDrawerPill: () => null,
   WaitingPill: () => null,
 }));
+vi.mock("./IssueStoryModal", () => ({ IssueStoryModal: () => null }));
 
 const { HomeScreen } = await import("./HomeScreen");
 const { homeStage } = await import("./model");

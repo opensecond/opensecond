@@ -243,6 +243,110 @@ impl ScopeStore {
         Ok(from_row(inserted)?)
     }
 
+    /// Finds or creates an ongoing top-level channel called `name` scoped strictly to `space`
+    /// (allowing distinct Spaces to each hold a canonical `# issues` channel without violating
+    /// single-Space uniqueness). Restores an archived match in place.
+    ///
+    /// Returns `(room, created)`.
+    ///
+    /// # Errors
+    ///
+    /// [`ScopeStoreError::Room`] when `space` does not exist, or [`DbError`].
+    pub async fn ensure_space_channel(
+        &self,
+        name: &str,
+        space: SpaceId,
+        visibility: Visibility,
+        agents: &[(AgentId, AgentMode)],
+        by: &str,
+        now: Timestamp,
+    ) -> Result<(Room, bool), ScopeStoreError> {
+        let trimmed = name.trim().to_owned();
+        let key = trimmed.to_lowercase();
+        let txn = begin_write(&self.conn).await?;
+        if space::Entity::find_by_id(space.get())
+            .one(&txn)
+            .await?
+            .is_none()
+        {
+            return Err(RoomStoreError::InvalidSpace(space).into());
+        }
+        if let Some(existing) = owners_rows(&txn).await?.into_iter().find(|row| {
+            row.space_id == space.get()
+                && row.task.is_none()
+                && row.kind != ScopeLifetime::Direct.as_str()
+                && row.name.trim().to_lowercase() == key
+        }) {
+            let room_row = if existing.archived_at.is_some() {
+                let mut active: room::ActiveModel = existing.into();
+                active.archived_at = Set(None);
+                let updated = active.update(&txn).await?;
+                crate::sync_changes::SyncChangeStore::record_in_tx(
+                    &txn,
+                    &crate::sync_changes::NewSyncChange::new(
+                        opensecond_core::sync::SyncEntityKind::Room,
+                        updated.id.to_string(),
+                        Some(RoomId::new(updated.id)),
+                        Some(space),
+                        opensecond_core::sync::SyncOp::Upsert,
+                        now,
+                    ),
+                )
+                .await?;
+                updated
+            } else {
+                existing
+            };
+            txn.commit().await?;
+            return Ok((from_row(room_row)?, false));
+        }
+        let inserted = room::ActiveModel {
+            name: Set(trimmed),
+            created_at: Set(millis(now)),
+            parent: Set(Some(RoomId::MAIN.get())),
+            task: Set(None),
+            anchor: Set(None),
+            archived_at: Set(None),
+            space_id: Set(space.get()),
+            visibility: Set(visibility.as_str().to_owned()),
+            kind: Set(ScopeLifetime::Ongoing.as_str().to_owned()),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                inserted.id.to_string(),
+                Some(RoomId::new(inserted.id)),
+                Some(space),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+        for (agent, mode) in agents {
+            upsert_agent(
+                &txn,
+                RoomId::new(inserted.id),
+                &RosterEntry {
+                    agent: agent.clone(),
+                    mode: *mode,
+                    lane_policy: LanePolicy::PerChannel,
+                    role: ScopeRole::Member,
+                    added_by: Some(by.to_owned()),
+                    added_at: now,
+                    share_past_messages: true,
+                    history_cutoff_message_id: None,
+                },
+            )
+            .await?;
+        }
+        txn.commit().await?;
+        Ok((from_row(inserted)?, true))
+    }
+
     /// Makes a bounded Thread under `parent` (without creating a Task): inherits `parent`'s
     /// Space and visibility, with `kind = "bounded"` and `task = None`.
     ///

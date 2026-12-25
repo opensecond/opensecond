@@ -2054,6 +2054,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issues/channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ensures the requested Space has an active `# issues` channel (idempotent). */
+        post: operations["ensure_channel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/check-duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Checks whether candidate text resembles an existing open issue. */
+        post: operations["check_duplicate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/resolve-duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolves an inline duplicate-check prompt (`merge` or `create_new`). */
+        post: operations["resolve_duplicate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/track": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tracks a message or text report as an issue (or merges it into an existing open issue). */
+        post: operations["track"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs": {
         parameters: {
             query?: never;
@@ -4835,7 +4903,7 @@ export interface paths {
          * Promotes an untracked direct runner session into a tracked task and anchored thread room
          *     without restarting the underlying session.
          */
-        post: operations["track"];
+        post: operations["track__post_api_runner_sessions_r_id_track"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8869,6 +8937,22 @@ export interface components {
          * @enum {string}
          */
         ChatStyle: "open" | "bubbles";
+        /** @description Request body for `POST /api/issues/check-duplicate`. */
+        CheckDuplicateRequest: {
+            excludeTaskId?: components["schemas"]["TaskId"] | null;
+            /**
+             * Format: int64
+             * @description Optional Space scope (defaults to all visible open issues when omitted).
+             */
+            spaceId?: number | null;
+            /** @description Candidate issue text to match against open issues. */
+            text: string;
+        };
+        /** @description Response body for `POST /api/issues/check-duplicate`. */
+        CheckDuplicateResponse: {
+            /** @description Ranked likely duplicate open issues (up to 3). */
+            duplicates?: components["schemas"]["DuplicateIssueMatch"][];
+        };
         /** @description A check-in the assistant scheduled: at `at` it is woken with `why`, in the room that asked. */
         Checkin: {
             /** @description When. */
@@ -11279,6 +11363,33 @@ export interface components {
             /** @description Always `true`. */
             ok: boolean;
         };
+        /** @description One likely duplicate open issue match. */
+        DuplicateIssueMatch: {
+            /** @description Accountable agent display name, when assigned. */
+            agentName?: string | null;
+            /** @description Accountable agent id, when assigned. */
+            assigneeAgentId?: string | null;
+            channelId?: components["schemas"]["RoomId"] | null;
+            /** @description Existing task id. */
+            id: components["schemas"]["TaskId"];
+            /** @description Display key (`T-<n>`). */
+            key: string;
+            /**
+             * Format: int32
+             * @description Match strength in basis points (`0..=10_000`).
+             */
+            scoreBps: number;
+            /** @description Current status. */
+            status: components["schemas"]["TaskStatus"];
+            threadRoom?: components["schemas"]["RoomId"] | null;
+            /** @description Existing issue title. */
+            title: string;
+        };
+        /**
+         * @description Resolution choice for an inline duplicate-check card in `# issues`.
+         * @enum {string}
+         */
+        DuplicateResolutionAction: "merge" | "create_new";
         /** @description The ember's name as every device shows it. */
         EmberName: {
             at?: components["schemas"]["Timestamp"] | null;
@@ -11400,6 +11511,28 @@ export interface components {
          * @enum {string}
          */
         EngineSetupStepState: "todo" | "doing" | "done" | "failed" | "skipped";
+        /** @description Request body for `POST /api/issues/channel`. */
+        EnsureIssuesChannelRequest: {
+            /**
+             * Format: int64
+             * @description Target Space id (defaults to Personal Space `1`).
+             */
+            spaceId?: number | null;
+        };
+        /** @description Response body for `POST /api/issues/channel`. */
+        EnsureIssuesChannelResponse: {
+            /** @description `true` when this call created the channel; `false` when reused or restored. */
+            created: boolean;
+            /** @description The channel's display name (`"issues"`). */
+            name: string;
+            /** @description The `# issues` channel room id. */
+            room: components["schemas"]["RoomId"];
+            /**
+             * Format: int64
+             * @description Owning Space id.
+             */
+            spaceId: number;
+        };
         /** @description An action a row offers. */
         EnvAction: {
             /** @description What it does. */
@@ -13956,6 +14089,8 @@ export interface components {
             area?: components["schemas"]["AreaId"] | null;
             /** @description What it produced, newest first. */
             artifacts?: components["schemas"]["Artifact"][];
+            /** @description Explicit accountable agent id (`"main"` or configured agent slug), when assigned to an agent. */
+            assigneeAgentId?: string | null;
             /** @description The person's notes on it, or the brief the assistant's worker works from. */
             body?: string | null;
             channelId?: components["schemas"]["RoomId"] | null;
@@ -14043,6 +14178,75 @@ export interface components {
             unit?: string | null;
             /** @description When it last changed. */
             updated: components["schemas"]["Timestamp"];
+        };
+        /** @description Inline issue card rendered in `# issues` and source chats. */
+        IssueCardBlock: {
+            /** @description Accountable agent display name, when assigned. */
+            agentName?: string | null;
+            /** @description Accountable agent id, when assigned. */
+            assigneeAgentId?: string | null;
+            /** @description Optional concise description or status line. */
+            body?: string | null;
+            channelId?: components["schemas"]["RoomId"] | null;
+            decision?: components["schemas"]["Decision"] | null;
+            /** @description Display key (`T-<n>`). */
+            key: string;
+            /** @description Current status (hydrated live on read). */
+            status: components["schemas"]["TaskStatus"];
+            /** @description Backing task id. */
+            taskId: components["schemas"]["TaskId"];
+            threadRoom?: components["schemas"]["RoomId"] | null;
+            /** @description Issue title. */
+            title: string;
+        };
+        /** @description Inline duplicate check prompt rendered in `# issues` when a report resembles an open issue. */
+        IssueDuplicateBlock: {
+            /** @description Raw report text held until the owner picks "Same thing" or "It is new". */
+            candidateText: string;
+            /** @description Task display key created when resolved as `"created_new"`. */
+            createdKey?: string | null;
+            createdTaskId?: components["schemas"]["TaskId"] | null;
+            /** @description Existing task's accountable agent display name, when assigned. */
+            existingAgentName?: string | null;
+            /** @description Existing task's accountable agent id, when assigned. */
+            existingAssigneeAgentId?: string | null;
+            /** @description Existing task display key (`T-<n>`). */
+            existingKey: string;
+            /** @description Existing task status. */
+            existingStatus: components["schemas"]["TaskStatus"];
+            /** @description Existing open task id that matched. */
+            existingTaskId: components["schemas"]["TaskId"];
+            existingThreadRoom?: components["schemas"]["RoomId"] | null;
+            /** @description Existing task title. */
+            existingTitle: string;
+            /** @description Settled action (`"merged"` or `"created_new"`) once resolved. */
+            resolvedAction?: string | null;
+            sourceMessageId?: components["schemas"]["MessageId"] | null;
+            sourceRoomId?: components["schemas"]["RoomId"] | null;
+        };
+        /** @description Inline list of issues rendered in `# issues`. */
+        IssueListBlock: {
+            /** @description Issues in display order. */
+            items?: components["schemas"]["IssueListItem"][];
+            /** @description Optional heading for the list. */
+            title?: string | null;
+        };
+        /** @description Compact issue row inside an [`IssueListBlock`]. */
+        IssueListItem: {
+            /** @description Accountable agent display name, when assigned. */
+            agentName?: string | null;
+            /** @description Accountable agent id, when assigned. */
+            assigneeAgentId?: string | null;
+            channelId?: components["schemas"]["RoomId"] | null;
+            /** @description Display key (`T-<n>`). */
+            key: string;
+            /** @description Current status (hydrated live on read). */
+            status: components["schemas"]["TaskStatus"];
+            /** @description Backing task id. */
+            taskId: components["schemas"]["TaskId"];
+            threadRoom?: components["schemas"]["RoomId"] | null;
+            /** @description Issue title. */
+            title: string;
         };
         /** @description Capability flags advertised by an underlying `opensecond-connector-core` connector manifest. */
         JisrCapabilitiesView: {
@@ -16933,6 +17137,18 @@ export interface components {
             /** @enum {string} */
             kind: "ops_report_receipt";
             payload: components["schemas"]["OpsReportReceiptBlock"];
+        } | {
+            /** @enum {string} */
+            kind: "issue_card";
+            payload: components["schemas"]["IssueCardBlock"];
+        } | {
+            /** @enum {string} */
+            kind: "issue_list";
+            payload: components["schemas"]["IssueListBlock"];
+        } | {
+            /** @enum {string} */
+            kind: "issue_duplicate";
+            payload: components["schemas"]["IssueDuplicateBlock"];
         } | {
             kind: string;
             payload: unknown;
@@ -20217,6 +20433,13 @@ export interface components {
             /** @description Who asked. */
             who: string;
         };
+        /** @description Request body for `POST /api/issues/resolve-duplicate`. */
+        ResolveDuplicateRequest: {
+            /** @description Chosen resolution (`merge` or `create_new`). */
+            action: components["schemas"]["DuplicateResolutionAction"];
+            /** @description Message id carrying the `issue_duplicate` block. */
+            messageId: components["schemas"]["MessageId"];
+        };
         /**
          * @description A parent's subtasks at a glance: how many are done (archived ones don't count), which wait on
          *     the person, and their counts added up.
@@ -23409,6 +23632,40 @@ export interface components {
              * @description Its steps.
              */
             steps: number;
+        };
+        /** @description Response body for `POST /api/issues/track` and `POST /api/issues/resolve-duplicate`. */
+        TrackIssueReply: {
+            duplicate?: components["schemas"]["DuplicateIssueMatch"] | null;
+            /** @description `true` when creation paused because a likely duplicate was found. */
+            duplicateFound?: boolean;
+            issuesRoom?: components["schemas"]["RoomId"] | null;
+            /** @description Created or merged task display key (`T-<n>`). */
+            key?: string | null;
+            /** @description `true` when appended to an existing issue. */
+            merged?: boolean;
+            /** @description Always `true` on success. */
+            ok: boolean;
+            room?: components["schemas"]["RoomId"] | null;
+            task?: components["schemas"]["TaskId"] | null;
+        };
+        /** @description Request body for `POST /api/issues/track`. */
+        TrackIssueRequest: {
+            /** @description Explicit accountable agent id (`"main"` or configured agent slug). */
+            assigneeAgentId?: string | null;
+            channelId?: components["schemas"]["RoomId"] | null;
+            /** @description When `true`, skips duplicate detection and creates a new issue immediately. */
+            forceNew?: boolean;
+            mergeIntoTaskId?: components["schemas"]["TaskId"] | null;
+            messageId?: components["schemas"]["MessageId"] | null;
+            /**
+             * Format: int64
+             * @description Target Space id (inferred from message/channel when omitted).
+             */
+            spaceId?: number | null;
+            /** @description When `true`, requests starting a worker on the newly tracked issue. */
+            start?: boolean | null;
+            /** @description Issue description text (optional when `messageId` is provided). */
+            text?: string | null;
         };
         /** @description `POST /api/runner/sessions/{id}/track`'s reply. */
         TrackSessionReply: {
@@ -31433,6 +31690,192 @@ export interface operations {
             };
         };
     };
+    ensure_channel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnsureIssuesChannelRequest"];
+            };
+        };
+        responses: {
+            /** @description The Space's # issues channel */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnsureIssuesChannelResponse"];
+                };
+            };
+            /** @description Invalid Space id or malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    check_duplicate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckDuplicateRequest"];
+            };
+        };
+        responses: {
+            /** @description Ranked likely duplicate open issues */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckDuplicateResponse"];
+                };
+            };
+            /** @description Blank text or malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    resolve_duplicate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveDuplicateRequest"];
+            };
+        };
+        responses: {
+            /** @description Settled duplicate resolution */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackIssueReply"];
+                };
+            };
+            /** @description Malformed body or corrupt block */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Duplicate prompt message not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    track: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackIssueRequest"];
+            };
+        };
+        responses: {
+            /** @description Tracked, merged, or paused on duplicate match */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackIssueReply"];
+                };
+            };
+            /** @description Missing text/messageId or malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Referenced message or merge task not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     jobs: {
         parameters: {
             query?: {
@@ -39287,7 +39730,7 @@ export interface operations {
             };
         };
     };
-    track: {
+    track__post_api_runner_sessions_r_id_track: {
         parameters: {
             query?: never;
             header?: never;

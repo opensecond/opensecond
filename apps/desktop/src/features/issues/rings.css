@@ -1,0 +1,116 @@
+/* Rings on faces and issue list styles matching approved desktop frame TDGZESJv1Y (W16). */
+
+.eh-ring {
+  --eh-ring-r: 48px;
+  --eh-ring-tile: 37px;
+  position: relative;
+  z-index: 2;
+  width: var(--eh-ring-r);
+  height: var(--eh-ring-r);
+  flex: none;
+  margin: calc((40px - var(--eh-ring-r)) / 2);
+  border-radius: 50%;
+  display: block;
+}
+
+.eh-ring-sm {
+  --eh-ring-r: 42px;
+  --eh-ring-tile: 32px;
+  margin: -4px;
+}
+
+.eh-ring > svg.eh-ring-arcs {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.eh-ring-face {
+  position: absolute;
+  left: calc((var(--eh-ring-r) - var(--eh-ring-tile)) / 2);
+  top: calc((var(--eh-ring-r) - var(--eh-ring-tile)) / 2);
+  border-radius: 50%;
+  overflow: hidden;
+  pointer-events: none;
+  display: block;
+}
+
+.eh-ring-arcs path {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.eh-ring-arc-needs {
+  stroke: var(--eh-ring-needs);
+  stroke-width: 3.4;
+}
+
+.eh-ring-arc-moving {
+  stroke: var(--eh-success);
+  stroke-width: 2;
+}
+
+.eh-ring-arc-waiting {
+  stroke: var(--eh-text-faint);
+  stroke-width: 2;
+  stroke-dasharray: 0.1 4.5077;
+}
+
+.eh-ring-arc-none {
+  stroke: var(--eh-border);
+  stroke-width: 1;
+}
+
+button.eh-ring {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+button.eh-ring:focus-visible {
+  outline: 2px solid var(--eh-focus-ring);
+  outline-offset: 1px;
+}
+
+button.eh-ring:hover .eh-ring-face > span,
+button.eh-ring[aria-expanded="true"] .eh-ring-face > span {
+  filter: brightness(1.06) saturate(1.1);
+}
+
+.eh-iss-emblem {
+  display: block;
+  flex: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button.eh-ring:hover .eh-ring-face svg {
+    animation: eh-ring-hop 0.45s var(--eh-ease);
+  }
+  .eh-ring-pop-enter {
+    animation: eh-ring-pop 0.18s var(--eh-ease);
+  }
+  .eh-ring-pop-move {
+    transition: top 0.24s var(--eh-ease);
+  }
+  .eh-ring-reply-hop {
+    animation: eh-ring-hop 0.5s var(--eh-ease);
+  }
+  @keyframes eh-ring-pop {
+    from {
+      opacity: 0;
+      transform: translateX(-6px) scale(0.985);
+    }
+  }
+  @keyframes eh-ring-hop {
+    35% {
+      transform: translateY(-9%);
+    }
+    70% {
+      transform: translateY(1.5%);
+    }
+  }
+}

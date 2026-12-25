@@ -13,9 +13,10 @@ import {
 import Animated, { FadeIn, SlideInRight, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { minTap, useTheme } from "@/theme";
-import { FloatingTopBar, GlassCircle, Icon, Text, floatingTopInset } from "@/ui";
+import { FloatingTopBar, GlassCircle, Icon, TeammateAvatar, Text, floatingTopInset } from "@/ui";
 import { ContextPanel, type ContextPanelProps } from "./ContextPanel";
 import {
+  THREAD_GROUPS,
   artifactLabel,
   searchThreads,
   threadAge,
@@ -34,6 +35,14 @@ export interface ThreadsViewProps extends ContextPanelProps {
   threads: readonly ListedThread[] | null;
   onOpenThread: (thread: ListedThread) => void;
   initialTab?: ThreadsContextTab;
+  /** Optional custom title (e.g. `"All issues"` inside `# issues`), disabling the Threads/Context switcher. */
+  titleOverride?: string;
+  /** Optional section order/labels (defaults to `THREAD_GROUPS`). */
+  groups?: readonly { key: ThreadGroup; label: string; collapsed: boolean }[];
+  /** Optional empty-list message override. */
+  emptyMessage?: string;
+  /** Optional search placeholder override. */
+  searchPlaceholder?: string;
   /** What the search starts with, open (for previews and tests). */
   initialQuery?: string;
   /** How far down it starts, in points (for previews and tests). */
@@ -63,6 +72,10 @@ export function ThreadsPage({
   threads,
   onOpenThread,
   initialTab = "threads",
+  titleOverride,
+  groups = THREAD_GROUPS,
+  emptyMessage,
+  searchPlaceholder = "Search threads",
   initialQuery,
   initialScrollY = 0,
   now = new Date(),
@@ -78,7 +91,7 @@ export function ThreadsPage({
   const [toggled, setToggled] = useState<ReadonlySet<ThreadGroup>>(() => new Set());
   const [scrolled, setScrolled] = useState(initialScrollY > TITLE_GONE);
   const searching = query !== null && query.trim() !== "";
-  const sections = useMemo(() => threadSections(searchThreads(threads ?? [], query ?? "")), [threads, query]);
+  const sections = useMemo(() => threadSections(searchThreads(threads ?? [], query ?? ""), groups), [threads, query, groups]);
   const listing = tab === "threads";
   // A search opens every section, so no match hides in a folded one.
   const isOpen = (s: ThreadSection) => searching || s.collapsed === toggled.has(s.key);
@@ -94,10 +107,10 @@ export function ThreadsPage({
     scrollEventThrottle: 16,
   };
   const titled = {
-    label: TAB_LABEL[tab],
+    label: titleOverride ?? TAB_LABEL[tab],
     other: TAB_LABEL[otherTab(tab)],
     onPress:
-      threads === null
+      threads === null || titleOverride !== undefined
         ? undefined
         : () => {
             setTab(otherTab(tab));
@@ -128,12 +141,14 @@ export function ThreadsPage({
           ListHeaderComponent={
             <>
               {title}
-              {query !== null ? <SearchField query={query} onQuery={setQuery} /> : null}
+              {query !== null ? <SearchField query={query} onQuery={setQuery} placeholder={searchPlaceholder} /> : null}
             </>
           }
           ListEmptyComponent={
             <Text tone="secondary" style={styles.empty}>
-              {searching ? `No threads match “${query.trim()}”.` : "No threads here yet. Work that gets a thread of its own shows up here."}
+              {searching
+                ? `No ${titleOverride !== undefined ? "issues" : "threads"} match “${query.trim()}”.`
+                : (emptyMessage ?? "No threads here yet. Work that gets a thread of its own shows up here.")}
             </Text>
           }
           renderSectionHeader={({ section }) => (
@@ -217,7 +232,15 @@ function PageTitle({ label, other, onPress, compact }: { label: string; other: s
   );
 }
 
-function SearchField({ query, onQuery }: { query: string; onQuery: (query: string) => void }) {
+function SearchField({
+  query,
+  onQuery,
+  placeholder = "Search threads",
+}: {
+  query: string;
+  onQuery: (query: string) => void;
+  placeholder?: string;
+}) {
   const { colors } = useTheme();
   return (
     <View style={[styles.search, { backgroundColor: colors.controlFill, borderColor: colors.borderDefault }]}>
@@ -227,9 +250,9 @@ function SearchField({ query, onQuery }: { query: string; onQuery: (query: strin
         value={query}
         onChangeText={onQuery}
         autoFocus
-        placeholder="Search threads"
+        placeholder={placeholder}
         placeholderTextColor={colors.textTertiary}
-        accessibilityLabel="Search threads"
+        accessibilityLabel={placeholder}
         returnKeyType="search"
         autoCorrect={false}
         clearButtonMode="while-editing"
@@ -310,6 +333,11 @@ function ThreadRow({ thread, now, onPress }: { thread: ListedThread; now: Date; 
           </View>
         ) : null}
       </View>
+      {thread.assigneeRole ? (
+        <View style={styles.assignee}>
+          <TeammateAvatar role={thread.assigneeRole} name={thread.assigneeName ?? ""} size={30} />
+        </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -350,6 +378,7 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 7,
   },
   words: { flex: 1, minWidth: 0 },
+  assignee: { alignSelf: "center", justifyContent: "center", alignItems: "center" },
   head: { flexDirection: "row", alignItems: "center", gap: 12 },
   name: { flex: 1, fontSize: 17, lineHeight: NAME_LINE, fontWeight: "600", letterSpacing: -0.35 },
   age: { fontSize: 15, lineHeight: 20, fontVariant: ["tabular-nums"] },

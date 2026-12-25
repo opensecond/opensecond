@@ -329,6 +329,9 @@ pub struct Issue {
     /// that agent and its approvers to answer, so it never waits on the person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// Explicit accountable agent id (`"main"` or configured agent slug), when assigned to an agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee_agent_id: Option<String>,
     /// The Space it belongs to. Left out by older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_id: Option<i64>,

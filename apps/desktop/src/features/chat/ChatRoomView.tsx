@@ -19,6 +19,9 @@ import { RoomAsks } from "./agent/RoomAsks.tsx";
 import { Composer, classifyAttachmentKind } from "./Composer.tsx";
 import { BranchTaskDialog } from "./BranchTaskDialog.tsx";
 import { GreetingStrip } from "./GreetingStrip.tsx";
+import { isIssuesChannel, linkedIssueIdOf } from "@/features/issues/issuesChannel.ts";
+import type { TrackDuplicateView } from "@/features/issues/TrackIssueDialog.tsx";
+import { useWorkspaceSpaces } from "@/features/shell/spaces.ts";
 import { ROOM_ISLAND_CLEARANCE, RoomIsland } from "./RoomIsland.tsx";
 import { useRoomIsland } from "./roomIslandStore.ts";
 import { MessageList } from "./MessageList.tsx";
@@ -32,6 +35,8 @@ import { openRoomSidebarThread, useRoomSidebar, useRoomSidebarHosted } from "./s
 const LazyMultiAgentDock = lazy(() => import("./multiAgent/MultiAgentDock.tsx").then((m) => ({ default: m.MultiAgentDock })));
 const LazyRoomRightSidebarSplit = lazy(() => import("./sidebar/RoomRightSidebar.tsx").then((m) => ({ default: m.RoomRightSidebarSplit })));
 const LazyReportToOpsDialog = lazy(() => import("./ReportToOpsDialog.tsx").then((m) => ({ default: m.ReportToOpsDialog })));
+const LazyTrackIssueDialog = lazy(() => import("@/features/issues/TrackIssueDialog.tsx").then((m) => ({ default: m.TrackIssueDialog })));
+const LazyIssueQuickChips = lazy(() => import("@/features/issues/IssueQuickChips.tsx").then((m) => ({ default: m.IssueQuickChips })));
 
 const EMPTY_MESSAGES: readonly ChatMsg[] = [];
 /** The browser preview's Home & Reno, where `?demo=1` shows the multi-teammate chat (W4.3). */
@@ -96,7 +101,14 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
       }
     }
   }, [opsOutboxByMessage]);
+  const [trackDup, setTrackDup] = useState<{
+    message: ChatMsg;
+    duplicate: TrackDuplicateView;
+    anchorRect: { top: number; left: number; right: number; bottom: number } | null;
+  } | null>(null);
+  const [trackBusy, setTrackBusy] = useState(false);
   const [focusCreateRequested, setFocusCreateRequested] = useState(false);
+  const { sharedSpaces, activeSpaceId } = useWorkspaceSpaces();
   // The Focus rail's state lives with the room's work strip: the header's Focus chip toggles it, and a docked task
   // tucks it away (a click on the chip then peeks it over the chat).
   const hasRightRailPlugin = useFocusAvailable();
@@ -134,6 +146,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   }, [roomId, split]);
 
   const room = state?.rooms?.find((r) => r.id === roomId) ?? state?.rooms?.[0];
+  const issuesRoom = isIssuesChannel(room);
   const agent = roomAgent(roomId, state?.rooms ?? [], state?.agents);
   const isDirectDm = isDirectDmRoom(room, state?.agents);
   const roomName =
@@ -222,9 +235,164 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
       isWorking={isWorking}
       voiceSupported={state?.voice !== false}
       variant={isEmptyRoom ? "stacked" : "compact"}
+      placeholder={issuesRoom ? "Report or ask anything" : undefined}
       inputRef={composerInputRef}
     />
   );
+
+  const anchorRectForMessage = (messageId: number) => {
+    const el = document.querySelector<HTMLElement>(`[data-testid="chat-message-${messageId}"]`);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { top: r.top, left: r.left, right: r.right, bottom: r.bottom };
+  };
+
+  const trackNewLocal = (msg: ChatMsg) => {
+    const nextId = Math.max(1000, ...(state?.issues ?? []).map((i) => i.id)) + 1;
+    const key = `T-${nextId}`;
+    store.setState((cur) => {
+      if (!cur.state) return cur;
+      const issue = {
+        id: nextId,
+        key,
+        title: msg.text.trim().slice(0, 90),
+        body: msg.text.trim(),
+        status: "working" as const,
+        owner: "assistant" as const,
+        channelId: roomId,
+        spaceId: activeSpaceId,
+        priority: 0,
+        today: false,
+        updated: new Date().toISOString(),
+      };
+      return {
+        state: {
+          ...cur.state,
+          issues: [issue, ...(cur.state.issues ?? [])],
+        },
+      };
+    });
+    pushToast({ title: `Logged as ${key}`, tone: "success" });
+  };
+
+  const handleTrackAsIssue = (msg: ChatMsg) => {
+    const existingId = linkedIssueIdOf(msg);
+    if (existingId != null) {
+      openRoomSidebarThread(roomId, `task:${existingId}`);
+      return;
+    }
+    const anchorRect = anchorRectForMessage(msg.id);
+    if (!client?.trackIssue || connectionMode === "preview") {
+      import("@/features/issues/localDuplicates.ts")
+        .then(({ findLocalDuplicates }) => {
+          const localDup = findLocalDuplicates(msg.text, state?.issues, activeSpaceId, sharedSpaces.length > 0)[0];
+          if (localDup) {
+            setTrackDup({
+              message: msg,
+              duplicate: {
+                id: localDup.id,
+                key: localDup.key,
+                title: localDup.title,
+                status: localDup.status,
+                agentName: localDup.agentName,
+              },
+              anchorRect,
+            });
+          } else {
+            trackNewLocal(msg);
+          }
+        })
+        .catch(() => {
+          trackNewLocal(msg);
+        });
+      return;
+    }
+    client
+      .trackIssue({ messageId: msg.id, text: msg.text, spaceId: activeSpaceId, channelId: roomId, forceNew: false })
+      .then((res) => {
+        if (res.duplicateFound && res.duplicate) {
+          setTrackDup({
+            message: msg,
+            duplicate: {
+              id: res.duplicate.id,
+              key: res.duplicate.key,
+              title: res.duplicate.title,
+              status: res.duplicate.status,
+              agentName: res.duplicate.agentName ?? null,
+            },
+            anchorRect,
+          });
+          return;
+        }
+        store
+          .getState()
+          .refreshRoomState(roomId)
+          .catch(() => undefined);
+        pushToast({ title: res.key ? `Logged as ${res.key}` : "Logged in # issues", tone: "success" });
+      })
+      .catch(() => {
+        import("@/features/issues/localDuplicates.ts")
+          .then(({ findLocalDuplicates }) => {
+            const localDup = findLocalDuplicates(msg.text, state?.issues, activeSpaceId, sharedSpaces.length > 0)[0];
+            if (localDup) {
+              setTrackDup({
+                message: msg,
+                duplicate: {
+                  id: localDup.id,
+                  key: localDup.key,
+                  title: localDup.title,
+                  status: localDup.status,
+                  agentName: localDup.agentName,
+                },
+                anchorRect,
+              });
+              return;
+            }
+            pushToast({ title: "Could not track issue", tone: "danger" });
+          })
+          .catch(() => {
+            pushToast({ title: "Could not track issue", tone: "danger" });
+          });
+      });
+  };
+
+  const resolveTrackDuplicate = async (mode: "merge" | "new") => {
+    if (!trackDup || trackBusy) return;
+    setTrackBusy(true);
+    try {
+      if (!client?.trackIssue || connectionMode === "preview") {
+        if (mode === "merge") {
+          pushToast({ title: `Added yours to ${trackDup.duplicate.key}`, tone: "success" });
+        } else {
+          trackNewLocal(trackDup.message);
+        }
+        setTrackDup(null);
+        return;
+      }
+      const res = await client.trackIssue({
+        messageId: trackDup.message.id,
+        text: trackDup.message.text,
+        spaceId: activeSpaceId,
+        channelId: roomId,
+        ...(mode === "merge" ? { mergeIntoTaskId: trackDup.duplicate.id } : { forceNew: true }),
+      });
+      setTrackDup(null);
+      await store.getState().refreshRoomState(roomId);
+      pushToast({
+        title:
+          mode === "merge"
+            ? `Added yours to ${res.key ?? trackDup.duplicate.key}`
+            : res.key
+              ? `Logged as ${res.key}`
+              : "Logged in # issues",
+        tone: "success",
+      });
+    } catch (err) {
+      pushToast({ title: "Could not update issue", description: err instanceof Error ? err.message : "Error", tone: "danger" });
+    } finally {
+      setTrackBusy(false);
+    }
+  };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     if (e.dataTransfer?.types?.includes("Files")) {
@@ -286,6 +454,26 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                 composer={
                   <>
                     <RoomAsks roomId={roomId} onPrefill={prefillComposer} />
+                    {issuesRoom && (
+                      <Suspense fallback={null}>
+                        <LazyIssueQuickChips
+                          agents={state?.agents}
+                          onSelect={(prompt) => {
+                            store
+                              .getState()
+                              .sendPrompt(roomId, prompt)
+                              .catch((err) => {
+                                pushToast({
+                                  title: "Could not send",
+                                  description: err instanceof Error ? err.message : "Error",
+                                  tone: "danger",
+                                });
+                              });
+                          }}
+                        />
+                      </Suspense>
+                    )}
+
                     {composer}
                   </>
                 }
@@ -369,6 +557,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                       previousReportId: block.reportId,
                     })
                   }
+                  onTrackAsIssue={handleTrackAsIssue}
                   onExplainSimply={(prompt) => {
                     store
                       .getState()
@@ -428,6 +617,26 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                   </Suspense>
                 )}
 
+                {issuesRoom && (
+                  <Suspense fallback={null}>
+                    <LazyIssueQuickChips
+                      agents={state?.agents}
+                      onSelect={(prompt) => {
+                        store
+                          .getState()
+                          .sendPrompt(roomId, prompt)
+                          .catch((err) => {
+                            pushToast({
+                              title: "Could not send",
+                              description: err instanceof Error ? err.message : "Error",
+                              tone: "danger",
+                            });
+                          });
+                      }}
+                    />
+                  </Suspense>
+                )}
+
                 {composer}
               </>
             )}
@@ -448,6 +657,23 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                   localEntry={reportingState.localEntry ?? null}
                   previousReportId={reportingState.previousReportId ?? null}
                   onClose={() => setReportingState(null)}
+                />
+              </Suspense>
+            )}
+            {trackDup && (
+              <Suspense fallback={null}>
+                <LazyTrackIssueDialog
+                  message={trackDup.message}
+                  duplicate={trackDup.duplicate}
+                  anchorRect={trackDup.anchorRect}
+                  busy={trackBusy}
+                  onSameThing={() => {
+                    resolveTrackDuplicate("merge").catch(() => undefined);
+                  }}
+                  onIsNew={() => {
+                    resolveTrackDuplicate("new").catch(() => undefined);
+                  }}
+                  onClose={() => setTrackDup(null)}
                 />
               </Suspense>
             )}

@@ -119,6 +119,7 @@ pub(super) struct Inner {
     pub(super) agent_turns: OnceLock<crate::services::agent_turns::AgentTurns>,
     pub(super) browser: OnceLock<crate::services::browser::BrowserService>,
     pub(super) sync: OnceLock<crate::services::sync::SyncService>,
+    pub(super) issues: OnceLock<crate::services::issues::IssuesService>,
     pub(super) redelivered: Mutex<std::collections::HashSet<MessageId>>,
     pub(super) tracker: TaskTracker,
     pub(super) turns: Mutex<HashMap<RoomId, RoomTurns>>,
@@ -422,6 +423,7 @@ impl TalkService {
                 agent_turns: OnceLock::new(),
                 browser: OnceLock::new(),
                 sync: OnceLock::new(),
+                issues: OnceLock::new(),
                 redelivered: Mutex::default(),
                 tracker: TaskTracker::new(),
                 turns: Mutex::default(),
@@ -591,6 +593,12 @@ impl TalkService {
     /// `chat_message` events with monotonic `seq`.
     pub fn use_sync(&self, sync: crate::services::sync::SyncService) {
         drop(self.inner.sync.set(sync));
+    }
+
+    /// Binds [`crate::services::issues::IssuesService`] so messages in `# issues` produce
+    /// structured replies without starting slow LLM turns.
+    pub fn use_issues(&self, issues: crate::services::issues::IssuesService) {
+        drop(self.inner.issues.set(issues));
     }
 
     /// Pushes `title` and `detail` to the phones as an alert from `room`.

@@ -576,6 +576,26 @@ impl AppState {
         crate::services::canonical_threads::CanonicalThreadService::new(self.clone())
     }
 
+    /// Space `# issues` tracker service (constructed on demand over existing stores).
+    #[must_use]
+    pub fn issues(&self) -> crate::services::issues::IssuesService {
+        crate::services::issues::IssuesService::new(crate::services::issues::IssuesParts {
+            tasks_store: self.tasks().store().clone(),
+            tasks: self.tasks().clone(),
+            task_threads: self.task_threads().clone(),
+            rooms_store: self.rooms().store().clone(),
+            rooms: self.rooms().clone(),
+            scopes: self.agent_turns().scopes().store().clone(),
+            agents: self.agents().store().clone(),
+            messages: self.messages().clone(),
+            blocks: self.talk().blocks().clone(),
+            room_notifications: self.room_notifications().store().clone(),
+            talk: self.talk().clone(),
+            versioner: self.state_versioner().clone(),
+            clock: Arc::clone(&self.inner.core.clock),
+        })
+    }
+
     /// The tasks the assistant proposed in the chat: starting and setting them aside.
     #[must_use]
     pub fn proposals(&self) -> &crate::services::proposals::ProposalService {

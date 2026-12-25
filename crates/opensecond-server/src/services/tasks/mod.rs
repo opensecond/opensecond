@@ -587,6 +587,7 @@ struct ShapeInputs {
     thread_rooms: BTreeMap<TaskId, opensecond_core::room::Room>,
     all_agents: Vec<opensecond_core::agents::Agent>,
     agent_rooms: BTreeMap<RoomId, String>,
+    agent_room_ids: BTreeMap<RoomId, String>,
     made_in: BTreeMap<TaskId, RoomId>,
     active_watches: BTreeMap<i64, api::wake::Watch>,
 }
@@ -1189,6 +1190,7 @@ impl TaskService {
         (
             Vec<opensecond_core::agents::Agent>,
             BTreeMap<RoomId, String>,
+            BTreeMap<RoomId, String>,
             BTreeMap<TaskId, RoomId>,
         ),
         DbError,
@@ -1199,9 +1201,14 @@ impl TaskService {
             .filter(|agent| !agent.id.is_main())
             .filter_map(|agent| agent.dm_room_id.map(|r| (r, agent.name.clone())))
             .collect();
+        let agent_room_ids: BTreeMap<RoomId, String> = all_agents
+            .iter()
+            .filter(|agent| !agent.id.is_main())
+            .filter_map(|agent| agent.dm_room_id.map(|r| (r, agent.id.as_str().to_owned())))
+            .collect();
         let room_ids: Vec<RoomId> = agent_rooms.keys().copied().collect();
         let made_in = self.tasks.made_in(&room_ids).await?;
-        Ok((all_agents, agent_rooms, made_in))
+        Ok((all_agents, agent_rooms, agent_room_ids, made_in))
     }
 
     async fn load_shape_inputs(
@@ -1241,7 +1248,7 @@ impl TaskService {
             );
             let names = projects_res?.into_iter().map(|p| (p.id, p.name)).collect();
             let (artifacts, there) = artifacts_res?;
-            let (all_agents, agent_rooms, made_in) = agents_made_res?;
+            let (all_agents, agent_rooms, agent_room_ids, made_in) = agents_made_res?;
             Ok(ShapeInputs {
                 names,
                 artifacts,
@@ -1253,6 +1260,7 @@ impl TaskService {
                 thread_rooms: thread_rooms_res?,
                 all_agents,
                 agent_rooms,
+                agent_room_ids,
                 made_in,
                 active_watches: active_watches_res?,
             })
@@ -1333,6 +1341,21 @@ impl TaskService {
                                 .get(&t.id)
                                 .and_then(|room| inputs.agent_rooms.get(room))
                                 .cloned()
+                        }),
+                    assignee_agent_id: t
+                        .assignee_agent_id
+                        .as_ref()
+                        .map(|id| id.as_str().to_owned())
+                        .or_else(|| {
+                            inputs
+                                .made_in
+                                .get(&t.id)
+                                .and_then(|room| inputs.agent_room_ids.get(room))
+                                .cloned()
+                        })
+                        .or_else(|| {
+                            (t.owner == Owner::Assistant)
+                                .then(|| opensecond_core::agents::AgentId::MAIN.as_str().to_owned())
                         }),
                 },
                 now,

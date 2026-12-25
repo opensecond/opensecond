@@ -1,12 +1,12 @@
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FlatList, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { checkCompatibility } from "@/api";
+import { checkCompatibility, isUnsupportedThreadRoute } from "@/api";
 import { UpdateNotice } from "@/features/connection/UpdateNotice";
 import { teammateImportSlug } from "@/navigation/teammateLink";
 import type { TabScreenProps } from "@/navigation/types";
 import { inBackground } from "@/log";
-import { prefsStore, probeInternetConnectivity, roomSyncStore } from "@/services";
+import { api, prefsStore, probeInternetConnectivity, roomSyncStore } from "@/services";
 import { selectActionGone } from "@/state/actions";
 import { connectionDiagnosis } from "@/state/connection";
 import { formatDraftPreview, selectServerDrafts } from "@/state/drafts";
@@ -29,7 +29,10 @@ import {
 } from "@/ui";
 import { HomeDock, HomeRowView, TeamDrawerPill, WaitingPill } from "./HomeParts";
 import { HomeStandIn } from "./HomeStates";
+import { IssueStoryModal } from "./IssueStoryModal";
 import { homeRows, homeStage, partOfDay, searchRows, teamDrawerSummary, waitingCount, waitingSummary } from "./model";
+import { buildTeammateRings, type TeammateRingSummary } from "./rings";
+import { openTeammateStory, stepStory, storyConfirmationText, type StorySession } from "./storyModel";
 
 /**
  * Home: your team, under iOS 26's floating chrome. Your profile at the top left, the Space you're in as the title
@@ -56,13 +59,21 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const homeName = usePrefs((s) => s.homeDeviceName) ?? "Home";
   const [query, setQuery] = useState("");
   const [picking, setPicking] = useState(false);
+  const [storySession, setStorySession] = useState<StorySession | null>(null);
+  const ensuredSpacesRef = useRef<Set<string>>(new Set());
+  const confirmTokenRef = useRef(0);
   const rows = useMemo(() => homeRows(state.data, gone, space), [state.data, gone, space]);
+  const rings = useMemo(() => buildTeammateRings(state.data, gone, space), [state.data, gone, space]);
+  const orderedTeammates = useMemo(
+    () => rows.map((r) => (r.agentId ? rings.get(r.agentId) : undefined)).filter((s): s is TeammateRingSummary => s !== undefined),
+    [rows, rings],
+  );
   const shown = useMemo(() => searchRows(rows, query), [rows, query]);
   const waiting = useMemo(() => waitingCount(state.data, gone), [state.data, gone]);
   const summary = useMemo(() => waitingSummary(rows), [rows]);
   const team = useMemo(() => teamDrawerSummary(state.data), [state.data]);
   const importSlug = teammateImportSlug(query);
-  const list = spaces.data?.spaces ?? [];
+  const list = useMemo(() => spaces.data?.spaces ?? [], [spaces.data?.spaces]);
   const spaceName =
     space === null
       ? list.length > 1
@@ -76,6 +87,73 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   }, [navigation, spaceName]);
 
   const stage = homeStage({ hasState: state.data !== undefined, starting, hasServer, offline, noInternet });
+  const refetchState = state.refetch;
+
+  useEffect(() => {
+    if (stage !== "ready" || !hasServer || offline || noInternet) return;
+    const ensure = api?.issues?.ensureChannel;
+    if (!ensure) return;
+    if (rows.some((r) => r.isIssues)) return;
+    const targetSpace = space ?? list[0]?.id ?? 1;
+    const key = `${activeServerKey}:${targetSpace}`;
+    if (ensuredSpacesRef.current.has(key)) return;
+    ensuredSpacesRef.current.add(key);
+    inBackground(
+      ensure({ spaceId: targetSpace }).then((res) => (res.created ? refetchState() : undefined)),
+      "HomeScreen: ensure # issues",
+    );
+  }, [stage, hasServer, offline, noInternet, rows, space, list, activeServerKey, refetchState]);
+
+  const openRoomChat = useCallback(
+    (room: number, unread = 0) => {
+      if (unread > 0) roomSyncStore.getState().bumpRevealNewest(room);
+      navigation.navigate("Chat", { room });
+    },
+    [navigation],
+  );
+  const handleStoryPrev = useCallback(() => {
+    setStorySession((cur) => (cur ? stepStory(cur, -1, orderedTeammates) : null));
+  }, [orderedTeammates]);
+  const handleStoryNext = useCallback(() => {
+    setStorySession((cur) => (cur ? stepStory(cur, 1, orderedTeammates) : null));
+  }, [orderedTeammates]);
+  const handleStoryAutoAdvance = useCallback(
+    (token: number) => {
+      setStorySession((cur) => {
+        if (!cur || cur.confirmation?.token !== token) return cur;
+        return stepStory(cur, 1, orderedTeammates);
+      });
+    },
+    [orderedTeammates],
+  );
+  const handleStoryAnswer = useCallback(
+    async (taskId: number, threadRoom: number | null, choice: string) => {
+      try {
+        if (threadRoom != null) {
+          await api.threads.updateWork(threadRoom, { decideChoice: choice });
+        } else {
+          await api.settings.apply({ taskDecide: taskId, choice });
+        }
+      } catch (err) {
+        if (threadRoom != null && isUnsupportedThreadRoute(err)) {
+          await api.settings.apply({ taskDecide: taskId, choice });
+        } else {
+          throw err;
+        }
+      }
+      const token = ++confirmTokenRef.current;
+      setStorySession((cur) => (cur ? { ...cur, confirmation: { text: storyConfirmationText(choice), token } } : null));
+      inBackground(refetchState(), "HomeScreen: story answer refetch");
+    },
+    [refetchState],
+  );
+  const handleStoryOpenChat = useCallback(
+    (room: number) => {
+      setStorySession(null);
+      openRoomChat(room);
+    },
+    [openRoomChat],
+  );
   const openChat = () => navigation.navigate("Chat", {});
   const top = floatingTopInset(insets.top, warm.circle);
   const dockSpace = warm.dockHeight + insets.bottom + spacing.xl;
@@ -113,16 +191,26 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
           testID="home-list"
           data={shown}
           keyExtractor={(row) => row.key}
-          renderItem={({ item }) => (
-            <HomeRowView
-              row={item}
-              draftPreview={formatDraftPreview(serverDrafts[item.room]?.text ?? "")}
-              onPress={() => {
-                if (item.unread > 0) roomSyncStore.getState().bumpRevealNewest(item.room);
-                navigation.navigate("Chat", { room: item.room });
-              }}
-            />
-          )}
+          renderItem={({ item }) => {
+            const ring = item.agentId ? rings.get(item.agentId) : undefined;
+            return (
+              <HomeRowView
+                row={item}
+                ring={ring}
+                draftPreview={formatDraftPreview(serverDrafts[item.room]?.text ?? "")}
+                onPress={() => openRoomChat(item.room, item.unread)}
+                onRingPress={
+                  item.agentId
+                    ? () => {
+                        const opened = openTeammateStory(item.agentId!, rings);
+                        if (opened) setStorySession(opened);
+                        else openRoomChat(item.room, item.unread);
+                      }
+                    : undefined
+                }
+              />
+            );
+          }}
           ListHeaderComponent={header}
           ListEmptyComponent={
             query !== "" ? (
@@ -194,6 +282,15 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
             onPress: () => prefsStore.getState().setSpace(s.id),
           })),
         ]}
+      />
+      <IssueStoryModal
+        session={storySession}
+        onPrev={handleStoryPrev}
+        onNext={handleStoryNext}
+        onClose={() => setStorySession(null)}
+        onAnswer={handleStoryAnswer}
+        onOpenChat={handleStoryOpenChat}
+        onAutoAdvance={handleStoryAutoAdvance}
       />
     </View>
   );
