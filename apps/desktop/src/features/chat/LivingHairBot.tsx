@@ -144,7 +144,10 @@ export function LivingHairBot({
 
   useEffect(() => {
     const applyFrame = (frame: ThinkingFrame, calmTypingDots: boolean) => {
-      if (hostRef.current) hostRef.current.setAttribute("data-move", frame.move);
+      if (hostRef.current) {
+        hostRef.current.setAttribute("data-move", frame.move);
+        hostRef.current.setAttribute("data-visual-phase", frame.visualPhase);
+      }
       if (allRef.current) {
         if (frame.clipFloor) allRef.current.setAttribute("clip-path", `url(#${uid}-floor)`);
         else allRef.current.removeAttribute("clip-path");
@@ -234,6 +237,7 @@ export function LivingHairBot({
       data-role={resolved.role}
       data-state={activePhase === "done" ? "happy" : activePhase}
       data-phase={activePhase}
+      data-visual-phase={initialFrame.visualPhase}
       data-move={initialMove ?? initialFrame.move}
       data-reduced-motion={reducedMotion ? "true" : undefined}
       data-paused={shouldAnimate ? undefined : "true"}

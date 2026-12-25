@@ -169,6 +169,101 @@ describe("Calm Hair Bot waiting row & Thinking sheet (Desktop)", () => {
     }
   });
 
+  it("alternates thinking move -> J-swap dots at 1.2s -> next move after 2.4s dots, switches immediately on composing, and keeps Reduce Motion static", () => {
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    });
+    const cafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      callbacks.delete(id);
+    });
+
+    let tsMs = 0;
+    const stepMs = (deltaMs: number) => {
+      const steps = Math.max(1, Math.round(deltaMs / (1000 / 60)));
+      const perStep = deltaMs / steps;
+      act(() => {
+        for (let i = 0; i < steps; i++) {
+          tsMs += perStep;
+          const pending = [...callbacks.values()];
+          callbacks.clear();
+          for (const cb of pending) cb(tsMs);
+        }
+      });
+    };
+
+    try {
+      const thinkingTurn = [
+        {
+          agent: maya,
+          typingState: "thinking" as const,
+          live: { turn: 1, doing: "Thinking", text: "" },
+        },
+      ];
+      const { rerender, unmount } = render(
+        <ThemeProvider initialReducedMotion={false}>
+          <WorkingGroupRow turns={thinkingTurn} />
+        </ThemeProvider>,
+      );
+
+      const bot = screen.getByTestId("waiting-bot-maya");
+      // Initial frame establishes RAF baseline at ts = 0.
+      act(() => {
+        const pending = [...callbacks.values()];
+        callbacks.clear();
+        for (const cb of pending) cb(0);
+      });
+      const initialMove = bot.getAttribute("data-move");
+      expect(bot).toHaveAttribute("data-phase", "thinking");
+      expect(bot).toHaveAttribute("data-visual-phase", "move");
+
+      // After 1.25s it switches automatically to J-swap dots without waiting for the move loop to finish.
+      stepMs(1250);
+      expect(bot).toHaveAttribute("data-phase", "thinking");
+      expect(bot).toHaveAttribute("data-visual-phase", "dots");
+      stepMs(400);
+      const dots = bot.querySelectorAll("circle[data-part='typing-dot']");
+      expect(dots).toHaveLength(2);
+      expect(Number(dots[0]!.getAttribute("r"))).toBeGreaterThan(0);
+
+      // Total ~3.7s (1.2s move + 2.4s dots) rotates back to a different thinking move.
+      stepMs(2050);
+      expect(bot).toHaveAttribute("data-phase", "thinking");
+      expect(bot).toHaveAttribute("data-visual-phase", "move");
+      expect(bot.getAttribute("data-move")).not.toBe(initialMove);
+
+      // Composing at 0.4s mid-move switches immediately to typing dots.
+      stepMs(400);
+      expect(bot).toHaveAttribute("data-visual-phase", "move");
+      rerender(
+        <ThemeProvider initialReducedMotion={false}>
+          <WorkingGroupRow turns={[{ ...thinkingTurn[0]!, typingState: "composing" }]} />
+        </ThemeProvider>,
+      );
+      expect(bot).toHaveAttribute("data-phase", "typing");
+      expect(bot).toHaveAttribute("data-visual-phase", "dots");
+
+      unmount();
+      callbacks.clear();
+      rafSpy.mockClear();
+
+      const reduced = render(
+        <ThemeProvider initialReducedMotion={true}>
+          <WorkingGroupRow turns={thinkingTurn} />
+        </ThemeProvider>,
+      );
+      expect(screen.getByTestId("waiting-bot-maya")).toHaveAttribute("data-visual-phase", "move");
+      expect(rafSpy).not.toHaveBeenCalled();
+      reduced.unmount();
+    } finally {
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+    }
+  });
+
   it("renders Stopped (with Show partial draft toggle when >40 chars) and Error/Timeout with Retry", () => {
     const store = createLiveStore();
     store.getState().set(1, {

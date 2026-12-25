@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import React, { type ReactElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { THINKING_CADENCE, THINKING_DOTS_DURATION_S, THINKING_MOVES, THINKING_MOVE_DURATION_S } from "@opensecond/bot-icons/motion";
 import type { LiveStep } from "@/api";
 import { AgentEmblem, StackedFace } from "./AgentMarks";
 import { LivingHairBot } from "./LivingHairBot";
@@ -309,6 +310,16 @@ describe("Mobile W12.6 Hair Bot waiting row & Thinking sheet", () => {
     expect(typing).toContain('opacity="0.55"');
     expect(typing).toContain('opacity="0.78"');
     expect(typing).toContain('r="12.6"');
+  });
+
+  it("shares the 1.2s/2.4s thinking cadence and omits M2 and E2", () => {
+    expect(THINKING_MOVE_DURATION_S).toBe(1.2);
+    expect(THINKING_DOTS_DURATION_S).toBe(2.4);
+    expect(THINKING_CADENCE).toEqual({ moveDurationS: 1.2, dotsDurationS: 2.4 });
+    const codes = THINKING_MOVES.map((m) => m.code);
+    expect(codes).toHaveLength(18);
+    expect(codes).not.toContain("M2");
+    expect(codes).not.toContain("E2");
   });
 
   it("renders nothing when no Agents are active", () => {
