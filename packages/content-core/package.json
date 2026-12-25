@@ -1,0 +1,41 @@
+{
+  "name": "@opensecond/content-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pure zero-I/O markdown parser, bounded LRU AST cache, streaming tail balancer, LaTeX AST parser, and SVG math layout engine",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./markdown": "./src/markdownParse.ts",
+    "./streaming": "./src/streamingMarkdownParse.ts",
+    "./latex": "./src/latexAst.ts",
+    "./mathLayout": "./src/mathLayout.ts",
+    "./mathDelimiters": "./src/mathDelimiters.ts"
+  },
+  "engines": {
+    "node": "^22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm test"
+  },
+  "devDependencies": {
+    "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",
+    "@eslint/js": "^9.39.5",
+    "@types/node": "~22.18.13",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^3.2.7"
+  }
+}
