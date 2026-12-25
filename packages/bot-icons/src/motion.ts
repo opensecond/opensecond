@@ -28,7 +28,34 @@ export const MAX_FRAME_DT = 0.05;
 /** Maximum spring integration substep in seconds for numerical stability. */
 export const MAX_SUBSTEP_DT = 0.006;
 
-/** Minimum dwell in seconds before rotating from a calm move at a clean cycle boundary. */
+/** Seconds a thinking move plays before smoothly J-swapping into typing dots. */
+export const THINKING_MOVE_DURATION_S = 1.2;
+
+/** Seconds J-swap typing dots stay on screen during a long thinking wait before the next move. */
+export const THINKING_DOTS_DURATION_S = 2.4;
+
+/** Single tunable thinking/typing cadence shared by Mobile and Desktop. */
+export const THINKING_CADENCE = {
+  moveDurationS: THINKING_MOVE_DURATION_S,
+  dotsDurationS: THINKING_DOTS_DURATION_S,
+} as const;
+
+export interface ThinkingCadence {
+  readonly moveDurationS: number;
+  readonly dotsDurationS: number;
+}
+
+/** Active visual segment inside the rig (`"move"` = thinking move, `"dots"` = J-swap typing dots, `"done"` = happy settle). */
+export type ThinkingVisualPhase = "move" | "dots" | "done";
+
+/** Options controlling how `advanceThinkingRig` rotates moves and alternates with typing dots. */
+export interface AdvanceThinkingRigOptions {
+  readonly rotateMoves?: boolean;
+  readonly alternateTyping?: boolean;
+  readonly cadence?: Partial<ThinkingCadence>;
+}
+
+/** Minimum dwell in seconds before rotating from a calm move at a clean cycle boundary (when `alternateTyping` is false). */
 export const MIN_CALM_DWELL_S = 5.0;
 
 /** Relative selection weight for rare energetic moves (`T2`, `G2`) compared with calm moves (`1.0`). */
@@ -124,6 +151,8 @@ export interface ThinkingRigState {
   readonly role: BotCastRole;
   move: ThinkingMoveSpec;
   phase: ThinkingPhase;
+  thinkingSubphase: "move" | "dots";
+  subphaseElapsed: number;
   clk: number;
   moveElapsed: number;
   phaseElapsed: number;
@@ -157,6 +186,7 @@ export interface ThinkingDotFrame {
 /** Sampled render frame shared by Desktop DOM refs and Mobile `setNativeProps` matrices. */
 export interface ThinkingFrame {
   readonly phase: ThinkingPhase;
+  readonly visualPhase: ThinkingVisualPhase;
   readonly move: ThinkingMoveCode;
   readonly clipFloor: boolean;
   readonly bx: number;
@@ -564,6 +594,10 @@ export function pickNextThinkingMove(
   return pool[pool.length - 1]!;
 }
 
+function isRigShowingDots(rig: ThinkingRigState): boolean {
+  return rig.phase === "typing" || (rig.phase === "thinking" && rig.thinkingSubphase === "dots");
+}
+
 function normalizeWrapChannels(rig: ThinkingRigState): void {
   while (rig.ch.rot.x > 180) rig.ch.rot.x -= 360;
   while (rig.ch.rot.x < -180) rig.ch.rot.x += 360;
@@ -606,12 +640,14 @@ export function createThinkingRig(role: BotCastRole, options: CreateThinkingRigO
     role,
     move,
     phase,
+    thinkingSubphase: phase === "typing" ? "dots" : "move",
+    subphaseElapsed: 0,
     clk,
     moveElapsed: 0,
     phaseElapsed: 0,
     hopClock: 0,
     spinAngle: 0,
-    clipFloor: move.code === "E3" && ch.y.x > 0.5,
+    clipFloor: phase === "thinking" && move.code === "E3" && ch.y.x > 0.5,
     blinkTimer: 1 + random() * 3,
     rotationsCompleted: 0,
     random,
@@ -623,26 +659,40 @@ export function createThinkingRig(role: BotCastRole, options: CreateThinkingRigO
 export function setThinkingRigPhase(rig: ThinkingRigState, nextPhase: ThinkingPhase): void {
   if (rig.phase === nextPhase) return;
   const prevPhase = rig.phase;
-  if (prevPhase === "thinking") {
+  const wasShowingDots = isRigShowingDots(rig);
+  const wasInMove = prevPhase === "thinking" && rig.thinkingSubphase === "move";
+  if (wasInMove) {
     normalizeWrapChannels(rig);
   }
   rig.phase = nextPhase;
   rig.phaseElapsed = 0;
-  if (prevPhase === "typing" && nextPhase === "thinking") {
+  rig.subphaseElapsed = 0;
+  if (nextPhase === "typing") {
+    rig.thinkingSubphase = "dots";
+    if (!wasShowingDots && rig.ch.t.x <= 0.02) {
+      rig.hopClock = 0;
+    }
+  } else if (nextPhase === "thinking") {
+    rig.thinkingSubphase = "move";
     rig.clk = 0;
     rig.moveElapsed = 0;
-    rig.move = pickInitialThinkingMove(rig.role, rig.random);
+    if (prevPhase === "typing") {
+      rig.move = pickNextThinkingMove(rig.role, rig.move.code, false, rig.random);
+    }
   }
 }
 
 /** Advances the rig springs by `rawDtSec` (clamped and substepped identically to `xbipEt3s62`). */
-export function advanceThinkingRig(rig: ThinkingRigState, rawDtSec: number, options?: { readonly rotateMoves?: boolean }): void {
+export function advanceThinkingRig(rig: ThinkingRigState, rawDtSec: number, options?: AdvanceThinkingRigOptions): void {
   const rotateMoves = options?.rotateMoves !== false;
+  const alternateTyping = options?.alternateTyping !== false;
+  const moveDurationS = options?.cadence?.moveDurationS ?? THINKING_CADENCE.moveDurationS;
+  const dotsDurationS = options?.cadence?.dotsDurationS ?? THINKING_CADENCE.dotsDurationS;
   let rem = min(MAX_FRAME_DT, max(0, rawDtSec));
   while (rem > 0) {
     const h = min(rem, MAX_SUBSTEP_DT);
     rig.phaseElapsed += h;
-    rig.hopClock = rig.phase === "typing" ? rig.phaseElapsed : rig.hopClock + h;
+    rig.hopClock += h;
     rig.spinAngle += h * 19;
     rig.blinkTimer -= h;
     if (rig.blinkTimer < -0.2) {
@@ -650,12 +700,13 @@ export function advanceThinkingRig(rig: ThinkingRigState, rawDtSec: number, opti
     }
 
     let p: ThinkingMovePose = {};
-    if (rig.phase === "thinking") {
+    if (rig.phase === "thinking" && rig.thinkingSubphase === "move") {
       if (rig.moveElapsed < 0.02 && rig.ch.rot.x > 180) {
         rig.ch.rot.x -= 360;
       }
       rig.clk += h;
       rig.moveElapsed += h;
+      rig.subphaseElapsed += h;
       if (rig.clk >= rig.move.period) {
         rig.clk -= rig.move.period;
         if (rig.move.code === "S2") {
@@ -665,7 +716,7 @@ export function advanceThinkingRig(rig: ThinkingRigState, rawDtSec: number, opti
         if (rig.move.code === "T2") {
           rig.ch.rot.x -= 360;
         }
-        if (rotateMoves) {
+        if (!alternateTyping && rotateMoves) {
           const minDwell = rig.move.calm ? MIN_CALM_DWELL_S : rig.move.period;
           if (rig.moveElapsed >= minDwell - 1e-4) {
             normalizeWrapChannels(rig);
@@ -676,7 +727,35 @@ export function advanceThinkingRig(rig: ThinkingRigState, rawDtSec: number, opti
           }
         }
       }
-      p = rig.move.pose(rig.clk);
+      if (alternateTyping && moveDurationS > 0 && rig.subphaseElapsed >= moveDurationS - 1e-4) {
+        normalizeWrapChannels(rig);
+        rig.thinkingSubphase = "dots";
+        rig.subphaseElapsed = 0;
+        if (rig.ch.t.x <= 0.02) {
+          rig.hopClock = 0;
+        }
+        p = { t: 1 };
+      } else {
+        p = rig.move.pose(rig.clk);
+      }
+    } else if (rig.phase === "thinking" && rig.thinkingSubphase === "dots") {
+      rig.subphaseElapsed += h;
+      if (alternateTyping && dotsDurationS > 0 && rig.subphaseElapsed >= dotsDurationS - 1e-4) {
+        normalizeWrapChannels(rig);
+        rig.thinkingSubphase = "move";
+        rig.subphaseElapsed = 0;
+        rig.clk = 0;
+        rig.moveElapsed = 0;
+        if (rotateMoves) {
+          const allowRare = rig.move.calm && rig.rotationsCompleted >= 1;
+          rig.move = pickNextThinkingMove(rig.role, rig.move.code, allowRare, rig.random);
+          rig.rotationsCompleted += 1;
+        }
+        p = rig.move.pose(rig.clk);
+      } else {
+        p = { t: 1 };
+        normalizeWrapChannels(rig);
+      }
     } else if (rig.phase === "typing") {
       p = { t: 1 };
       normalizeWrapChannels(rig);
@@ -693,7 +772,8 @@ export function advanceThinkingRig(rig: ThinkingRigState, rawDtSec: number, opti
       a.x += a.v * h;
     }
 
-    rig.clipFloor = (rig.move.code === "E3" && rig.phase === "thinking") || (rig.clipFloor && rig.ch.y.x > 0.5);
+    const inMove = rig.phase === "thinking" && rig.thinkingSubphase === "move";
+    rig.clipFloor = (rig.move.code === "E3" && inMove) || (rig.clipFloor && rig.ch.y.x > 0.5);
 
     rem -= h;
   }
@@ -747,11 +827,14 @@ export function sampleThinkingFrame(rig: ThinkingRigState): ThinkingFrame {
 
   const dotsVisible = t1 > 0.02;
   const dotRadius = dotsVisible ? max(0, BOT_DOT_RADIUS * t1) : 0;
+  const inMove = rig.phase === "thinking" && rig.thinkingSubphase === "move";
+  const visualPhase: ThinkingVisualPhase = rig.phase === "done" ? "done" : isRigShowingDots(rig) ? "dots" : "move";
 
   return {
     phase: rig.phase,
+    visualPhase,
     move: rig.move.code,
-    clipFloor: rig.clipFloor || (rig.move.code === "E3" && rig.phase === "thinking"),
+    clipFloor: rig.clipFloor || (rig.move.code === "E3" && inMove),
     bx,
     by,
     scale,
@@ -798,6 +881,7 @@ export function staticThinkingFrame(role: BotCastRole, phase: ThinkingPhase): Th
   if (phase === "typing") {
     return {
       phase,
+      visualPhase: "dots",
       move,
       clipFloor: false,
       bx: -32,
@@ -829,6 +913,7 @@ export function staticThinkingFrame(role: BotCastRole, phase: ThinkingPhase): Th
 
   return {
     phase,
+    visualPhase: phase === "done" ? "done" : "move",
     move,
     clipFloor: false,
     bx: 0,

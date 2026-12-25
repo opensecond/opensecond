@@ -132,9 +132,9 @@ export function hairBotPalette(
 }
 
 /**
- * Animated official `@opensecond/bot-icons` Hair Bot running W12.6 moves and the J-swap typing dots
- * transition via `setNativeProps({ matrix, opacity })` on an expanded headroom SVG viewBox so native
- * surfaces never clip hops, flips, bun swaps, or trailing typing dots.
+ * Animated official `@opensecond/bot-icons` Hair Bot running W12.6 moves on the shared
+ * `THINKING_CADENCE` (1.2s move / 2.4s J-swap plain typing dots) via `setNativeProps({ matrix, opacity })`
+ * on an expanded headroom SVG viewBox so native surfaces never clip hops, flips, bun swaps, or trailing dots.
  */
 export function LivingHairBot({
   role,
