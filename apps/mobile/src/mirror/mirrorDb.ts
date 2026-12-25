@@ -81,6 +81,14 @@ export interface SyncEnvelopeInput {
   tombstones?: readonly SyncEnvelopeTombstone[];
 }
 
+export interface MirrorMessageSearchHit {
+  roomId: number;
+  messageId: number;
+  text: string;
+  mine: boolean;
+  createdAt: string;
+}
+
 export interface MirrorDbOptions {
   targetVersion?: number;
   now?: () => string;
@@ -1015,6 +1023,47 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
     );
   }
 
+  function searchMessages(serverId: string, query: string, roomIds?: readonly number[]): Map<number, MirrorMessageSearchHit> {
+    const sid = assertServerId(serverId);
+    const trimmed = query.trim().toLowerCase();
+    const hits = new Map<number, MirrorMessageSearchHit>();
+    if (trimmed === "") return hits;
+    if (roomIds !== undefined && roomIds.length === 0) return hits;
+    const escaped = trimmed.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
+    const pattern = `%${escaped}%`;
+    const params: SqlParam[] = [sid, pattern];
+    let roomClause = "";
+    if (roomIds !== undefined) {
+      roomClause = ` AND room_id IN (${roomIds.map(() => "?").join(", ")})`;
+      params.push(...roomIds);
+    }
+    const rows = adapter.getAllSync<{
+      room_id: number;
+      id: number;
+      body_text: string;
+      sender_kind: string;
+      created_at: string;
+    }>(
+      `SELECT room_id, id, body_text, sender_kind, created_at FROM messages
+       WHERE server_id = ? AND deleted_at IS NULL AND body_text != ''
+         AND LOWER(body_text) LIKE ? ESCAPE '\\'${roomClause}
+       ORDER BY id DESC LIMIT 200`,
+      params,
+    );
+    for (const row of rows) {
+      const roomId = Number(row.room_id);
+      if (hits.has(roomId)) continue;
+      hits.set(roomId, {
+        roomId,
+        messageId: Number(row.id),
+        text: String(row.body_text ?? ""),
+        mine: row.sender_kind === "owner",
+        createdAt: String(row.created_at ?? ""),
+      });
+    }
+    return hits;
+  }
+
   function listThreads(serverId: string): MirrorThreadRecord[] {
     const sid = assertServerId(serverId);
     return adapter
@@ -1708,6 +1757,7 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
         reconcileOptimisticMessage(sid, roomId, clientId, serverMsg),
       discardOptimisticSend: (roomId: number, clientId: string) => discardOptimisticSend(sid, roomId, clientId),
       deleteMessage: (roomId: number, messageId: number) => deleteMessage(sid, roomId, messageId),
+      searchMessages: (query: string, roomIds?: readonly number[]) => searchMessages(sid, query, roomIds),
       listThreads: () => listThreads(sid),
       getThread: (id: number) => getThread(sid, id),
       upsertThreads: (threads: readonly ThreadSummary[]) => upsertThreads(sid, threads),
@@ -1780,6 +1830,7 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
     reconcileOptimisticMessage,
     discardOptimisticSend,
     deleteMessage,
+    searchMessages,
     subscribeMessages,
     listThreads,
     getThread,

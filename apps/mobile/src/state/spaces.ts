@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { InboundMemoryConfig, OpenSecondApi, PrivacyIntake, TeammateImport } from "@/api";
+import type { InboundMemoryConfig, OpenSecondApi, PrivacyIntake, SpacesPage, SpaceWrite, TeammateImport } from "@/api";
 import { api, syncEngine } from "@/services";
 import { METADATA_GC_TIME_MS } from "./metadataCache";
 import { queryKeys } from "./query";
@@ -73,6 +73,18 @@ export const spaceMutations = {
     mutationFn: (request: TeammateImport) => endpoints.importTeammate(request),
     onSettled: () => client.invalidateQueries({ queryKey: queryKeys.allStates }),
   }),
+  createSpace: (client: QueryClient, endpoints: Spaces) => ({
+    mutationFn: (write: SpaceWrite) => endpoints.create(write),
+    onSuccess: (created: Awaited<ReturnType<Spaces["create"]>>) => {
+      client.setQueryData<SpacesPage | null>(spaceKeys.spaces, (prev) => {
+        if (!prev) return { spaces: [created] };
+        if (prev.spaces.some((s) => s.id === created.id)) return prev;
+        return { spaces: [...prev.spaces, created] };
+      });
+    },
+    onSettled: () =>
+      Promise.all([client.invalidateQueries({ queryKey: spaceKeys.spaces }), client.invalidateQueries({ queryKey: queryKeys.allStates })]),
+  }),
 };
 
 /** Every Space, the Personal Space first; `data` is null from a server without Spaces. */
@@ -123,4 +135,18 @@ export function useSetExternalMemory() {
 /** Adds a shared teammate by its slug; the state is read again so it shows on the home list. */
 export function useImportTeammate() {
   return useMutation(spaceMutations.importTeammate(useQueryClient(), api.spaces));
+}
+
+/** Creates a shared Space and updates the cached Space list immediately. */
+export function useCreateSpace() {
+  const client = useQueryClient();
+  const base = spaceMutations.createSpace(client, api.spaces);
+  return useMutation({
+    ...base,
+    onSuccess: (created) => {
+      base.onSuccess(created);
+      const sid = syncEngine?.getActiveServerId?.();
+      if (sid) syncEngine.ingestSpaces(sid, [created]);
+    },
+  });
 }

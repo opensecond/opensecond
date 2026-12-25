@@ -834,6 +834,28 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       takenDraftRef.current = undefined;
     }
   }, [draft, navigation, setText]);
+  // Shortcut tap (e.g. main agent button in the bottom bar) opens the chat ready to type once.
+  const autoFocus = route.params?.autoFocus;
+  const takenAutoFocusRef = useRef(false);
+  useEffect(() => {
+    if (!autoFocus) {
+      takenAutoFocusRef.current = false;
+      return;
+    }
+    if (!focused || takenAutoFocusRef.current) return;
+    takenAutoFocusRef.current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const raf = requestAnimationFrame(() => {
+      timer = setTimeout(() => {
+        composerInputRef.current?.focus();
+        navigation.setParams({ autoFocus: undefined });
+      }, 120);
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [focused, autoFocus, navigation]);
   // A teammate adjustment/creation context chip carried from Teammates into the Chief of Staff's chat (W11.3).
   const [teammateContexts, setTeammateContexts] = useState<Record<number, ChatTeammateContext | undefined>>({});
   const activeTeammateContext = teammateContexts[room] ?? null;

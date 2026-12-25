@@ -37,6 +37,7 @@ export {
   createMirrorDb,
   type MirrorDb,
   type MirrorDbOptions,
+  type MirrorMessageSearchHit,
   type ScopedMirrorDb,
   type SyncEnvelopeEntityInput,
   type SyncEnvelopeInput,

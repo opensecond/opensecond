@@ -334,4 +334,38 @@ describe("mirrorDb (real node:sqlite)", () => {
 
     adapter.closeSync();
   });
+
+  it("searches synced messages case-insensitively with LIKE escaping, room filter, and newest hit per room", () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const db = createMirrorDb(adapter);
+    const sid = "s1";
+    db.upsertMessages(sid, 1, [
+      { id: 10, text: "First search vendor note", mine: false, at: "2026-12-25T09:00:00Z", time: "9:00" },
+      { id: 11, text: "Second SEARCH vendor decision", mine: true, at: "2026-12-25T09:05:00Z", time: "9:05" },
+      { id: 12, text: "Discount is 100%_final", mine: false, at: "2026-12-25T09:10:00Z", time: "9:10" },
+      { id: 13, text: "Deleted vendor message", mine: false, at: "2026-12-25T09:11:00Z", time: "9:11" },
+    ]);
+    db.upsertMessages(sid, 2, [
+      { id: 20, text: "Other room search vendor match", mine: false, at: "2026-12-25T09:12:00Z", time: "9:12" },
+      { id: 21, text: "Discount is 1000Xfinal", mine: false, at: "2026-12-25T09:13:00Z", time: "9:13" },
+    ]);
+    adapter.runSync("UPDATE messages SET deleted_at = '2026-12-25T09:15:00Z' WHERE server_id = ? AND room_id = 1 AND id = 13", [sid]);
+
+    const hits = db.searchMessages(sid, "search vendor");
+    expect([...hits.keys()].sort()).toEqual([1, 2]);
+    expect(hits.get(1)).toMatchObject({ messageId: 11, text: "Second SEARCH vendor decision", mine: true });
+    expect(hits.get(2)).toMatchObject({ messageId: 20, mine: false });
+
+    const filtered = db.searchMessages(sid, "search vendor", [1]);
+    expect([...filtered.keys()]).toEqual([1]);
+    expect(db.searchMessages(sid, "search vendor", []).size).toBe(0);
+    expect(db.searchMessages(sid, "   ").size).toBe(0);
+
+    // Wildcard characters % and _ match literally.
+    const wildcardHits = db.searchMessages(sid, "100%_final");
+    expect([...wildcardHits.keys()]).toEqual([1]);
+    expect(wildcardHits.get(1)?.messageId).toBe(12);
+
+    adapter.closeSync();
+  });
 });
