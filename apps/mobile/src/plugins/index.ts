@@ -1,0 +1,42 @@
+export {
+  MOBILE_API_TOKEN,
+  MOBILE_CONNECTION_TOKEN,
+  MOBILE_HEALTH_TOKEN,
+  MOBILE_LIVE_ACTIVITIES_TOKEN,
+  MOBILE_PREFS_TOKEN,
+  MOBILE_PUSH_TOKEN,
+  MOBILE_SESSION_TOKEN,
+  MOBILE_SYNC_ENGINE_TOKEN,
+  MOBILE_THEME_TOKEN,
+  type MobileLiveActivitiesService,
+  type MobilePluginSlotComponent,
+  type MobilePluginSlotComponentProps,
+  type MobileServices,
+} from "./tokens";
+export {
+  BUILT_IN_MOBILE_PLUGINS,
+  attachMobileLifecycleObservers,
+  bindMobileServices,
+  createMobileKernel,
+  dispatchMobileLifecycle,
+  initMobileKernel,
+  mobileKernel,
+  resetMobileKernelForTests,
+  toClientNetworkLink,
+  type CreateMobileKernelOptions,
+  type MobileLifecycleObserverDeps,
+} from "./kernel";
+export { PluginErrorBoundary, type PluginErrorBoundaryProps } from "./PluginErrorBoundary";
+export { PluginSlot, type PluginSlotProps } from "./PluginSlot";
+export { agentsManifest, agentsPlugin } from "./agents";
+export { browserManifest, browserPlugin } from "./browser";
+export { chatManifest, chatPlugin } from "./chat";
+export { cloudVmManifest, cloudVmPlugin } from "./cloud-vm";
+export { diaryManifest, diaryPlugin } from "./diary";
+export { focusManifest, focusPlugin } from "./focus";
+export { healthManifest, healthPlugin } from "./health";
+export { needsYouManifest, needsYouPlugin } from "./needs-you";
+export { opsManifest, opsPlugin } from "./ops";
+export { roomsManifest, roomsPlugin } from "./rooms";
+export { settingsManifest, settingsPlugin } from "./settings";
+export { threadsManifest, threadsPlugin } from "./threads";
