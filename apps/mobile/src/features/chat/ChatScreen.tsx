@@ -306,6 +306,12 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const isDirectDm = current?.kind === "direct" || agent != null || room === mainRoom;
   const device = useBrowserDevice();
   const handoff = handoffLine(data?.browser, device);
+  const threadBrief = useMemo(() => {
+    if (!thread) return null;
+    const raw = threadIssue?.body ?? threadDetail?.work?.brief ?? threadTaskPage?.body ?? null;
+    const trimmed = raw?.trim() ?? "";
+    return trimmed.length > 0 ? trimmed : null;
+  }, [thread, threadIssue?.body, threadDetail?.work?.brief, threadTaskPage?.body]);
   const pillSummary = useMemo(
     () =>
       thread
@@ -1313,6 +1319,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             onReportAgainFromCard={handleReportAgainFromCard}
             onJumpToRoomMessage={handleJumpToRoomMessage}
             onJumpNotFound={handleJumpNotFound}
+            threadBrief={threadBrief}
           />
         )}
         {/* The floating top bar and its veil over the list (it stacks at 30); the bars pinned under it (a computer

@@ -14,7 +14,8 @@
     "./streaming": "./src/streamingMarkdownParse.ts",
     "./latex": "./src/latexAst.ts",
     "./mathLayout": "./src/mathLayout.ts",
-    "./mathDelimiters": "./src/mathDelimiters.ts"
+    "./mathDelimiters": "./src/mathDelimiters.ts",
+    "./storyText": "./src/storyText.ts"
   },
   "engines": {
     "node": "^22.18.0"

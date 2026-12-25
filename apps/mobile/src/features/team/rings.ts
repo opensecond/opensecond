@@ -1,9 +1,10 @@
-import type { AgentRow, Decision, Issue, OpenSecondState, RoomRow } from "@/api";
+import { OWNER, type AgentRow, type Decision, type Issue, type OpenSecondState, type RoomRow } from "@/api";
+import { fitStoryLine, selectStoryTextSource, storyTitle } from "@opensecond/content-core/storyText";
 import { assistantName } from "@/features/chat/channels";
 import { hostRoom, threadRoomOf } from "@/features/liveWork/agentWork";
 import { mainRoomOf } from "@/features/chat/rooms";
 import { visible } from "@/features/approvals/model";
-import { hasActiveRunner, isSystemMoment, planComplete } from "@/features/tasks/threadState";
+import { hasActiveRunner, planComplete } from "@/features/tasks/threadState";
 import type { CastRole } from "@/theme/warm";
 import { castRoleFor } from "@/ui/cast";
 
@@ -11,6 +12,11 @@ import { castRoleFor } from "@/ui/cast";
 export type RingIssueState = "needs" | "moving" | "paused" | "waiting";
 
 export const RING_STATE_ORDER: readonly RingIssueState[] = ["needs", "moving", "paused", "waiting"];
+
+/** Issue states supported by the story viewer (includes `done` for confirmation/finished stories). */
+export type StoryIssueState = RingIssueState | "done";
+
+const STORY_STATE_ORDER: readonly StoryIssueState[] = ["needs", "moving", "paused", "waiting", "done"];
 
 export const MAX_RING_SEGMENTS = 12;
 
@@ -25,7 +31,11 @@ export interface StoryIssue {
   key: string;
   title: string;
   body: string;
-  state: RingIssueState;
+  /** Full cleaned, non-brief candidate line so the story modal can re-fit it for the live font scale. */
+  bodySource?: string;
+  /** True when the cleaned source text exceeded the standard story line budget. */
+  bodyCut?: boolean;
+  state: StoryIssueState;
   teammateId: string;
   teammateName: string;
   role: CastRole;
@@ -304,25 +314,25 @@ export function buildTeammateRings(
     if (!agentId) continue;
     const info = meta.get(agentId) ?? meta.get("main")!;
     const bucketKey = meta.has(agentId) ? agentId : "main";
-    const lastText = issue.last?.trim();
-    const cleanLast = lastText && !isSystemMoment({ text: lastText }) ? lastText : null;
-    const body =
-      ringState === "needs"
-        ? issue.decision?.question?.trim() || issue.action?.trim() || issue.body?.trim() || ""
-        : ringState === "paused"
-          ? issue.live?.waitingOn?.trim()
-            ? `Paused · waiting on ${issue.live.waitingOn.trim()}`
-            : cleanLast
-              ? `Paused · ${cleanLast}`
-              : issue.live?.idle?.message?.trim()
-                ? `Paused · ${issue.live.idle.message.trim()}`
-                : "Paused · no active run"
-          : issue.live?.doing?.trim() || issue.plan?.current?.title?.trim() || issue.body?.trim() || issue.last?.trim() || "";
+    const bodySource = selectStoryTextSource(ringState, {
+      question: issue.decision?.question,
+      action: issue.action,
+      planCurrentTitle: issue.plan?.current?.title,
+      waitingOn: issue.live?.waitingOn,
+      statusSummary: issue.live?.statusSummary,
+      idleMessage: issue.live?.idle?.message,
+      last: issue.last,
+      body: issue.body,
+      isPersonal: issue.owner === OWNER,
+    });
+    const fitted = fitStoryLine(ringState, bodySource, 1);
     buckets.get(bucketKey)!.push({
       taskId: issue.id,
       key: issue.key,
-      title: issue.title,
-      body,
+      title: storyTitle(issue.title),
+      body: fitted.text,
+      bodySource,
+      bodyCut: fitted.cut,
       state: ringState,
       teammateId: bucketKey,
       teammateName: info.name,
@@ -335,7 +345,7 @@ export function buildTeammateRings(
   }
 
   for (const [agentId, info] of meta) {
-    const issues = (buckets.get(agentId) ?? []).sort((a, b) => RING_STATE_ORDER.indexOf(a.state) - RING_STATE_ORDER.indexOf(b.state));
+    const issues = (buckets.get(agentId) ?? []).sort((a, b) => STORY_STATE_ORDER.indexOf(a.state) - STORY_STATE_ORDER.indexOf(b.state));
     const needsCount = issues.filter((i) => i.state === "needs").length;
     const movingCount = issues.filter((i) => i.state === "moving").length;
     const pausedCount = issues.filter((i) => i.state === "paused").length;

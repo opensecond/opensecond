@@ -56,7 +56,7 @@ vi.mock("@shopify/flash-list", () => ({
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   StyleSheet: { create: <T,>(s: T) => s, hairlineWidth: 0.5 },
-  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  View: ({ children, testID }: { children?: ReactNode; testID?: string }) => <div data-testid={testID}>{children}</div>,
   Pressable: ({ children }: { children?: ReactNode }) => <button type="button">{children}</button>,
 }));
 
@@ -90,6 +90,7 @@ vi.mock("@/ui", () => ({
   Button: ({ label }: { label: string }) => <button type="button">{label}</button>,
   Icon: () => null,
   Loading: ({ label }: { label: string }) => <div>{label}</div>,
+  Markdown: ({ text }: { text: string }) => <div data-testid="markdown-body">{text}</div>,
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
 vi.mock("@/ui/markdownParse", () => ({ copyText: (text: string) => text }));
@@ -296,5 +297,27 @@ describe("MessageList FlashList wiring", () => {
     expect(captured.callbackDeps.get(second)).toEqual([]);
     renderToStaticMarkup(second({}));
     expect(captured.scrollViewProps).toMatchObject({ inverted: true, offset: 44 });
+  });
+
+  it("renders the full task description once at the top of both empty and non-empty thread chats", () => {
+    const empty = renderList({
+      chat: [],
+      threadBrief: "Full backlog description for the thread.",
+    });
+    expect(empty.flashList.ListEmptyComponent).toBeDefined();
+    expect(empty.flashList.ListFooterComponent).toBeUndefined();
+    const emptyHtml = renderToStaticMarkup(empty.flashList.ListEmptyComponent as ReactElement);
+    expect(emptyHtml).toContain('data-testid="thread-brief-card"');
+    expect(emptyHtml).toContain("The full description");
+    expect(emptyHtml).toContain("Full backlog description for the thread.");
+
+    const populated = renderList({
+      hasEarlier: true,
+      threadBrief: "Full backlog description for the thread.",
+    });
+    expect(populated.flashList.ListFooterComponent).toBeDefined();
+    const footerHtml = renderToStaticMarkup(populated.flashList.ListFooterComponent as ReactElement);
+    expect(footerHtml).toContain('data-testid="thread-brief-card"');
+    expect(footerHtml).toContain("Show earlier messages");
   });
 });

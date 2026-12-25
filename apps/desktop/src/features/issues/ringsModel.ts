@@ -1,8 +1,10 @@
+import { storyLine, storyTitle } from "@opensecond/content-core/storyText";
 import type { AgentRow, Approval, Decision, Execution, Issue, OpenSecondState, RoomRow } from "@/api/types.ts";
+import { OWNER } from "@/api/wire.ts";
 import type { TeammateRole } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import { agentDmRoomId, listSidebarRooms, MAIN_AGENT_ID } from "@/features/shell/sidebarRooms.ts";
-import { hasActiveRunner, isTraceMoment } from "@/features/tasks/threadState.ts";
+import { hasActiveRunner } from "@/features/tasks/threadState.ts";
 
 /** Ordered issue state displayed as ring segments around each teammate's face. */
 export type RingIssueState = "needs" | "moving" | "paused" | "waiting";
@@ -263,11 +265,11 @@ export function ringLiveContextOf(input: {
 
 /** Formats the calm subtitle shown for a stale `status == "working"` issue with no active run. */
 export function pausedIssueSummary(issue: Pick<Issue, "last" | "live">): string {
-  const waitingOn = issue.live?.waitingOn?.trim();
-  if (waitingOn) return `Paused · waiting on ${waitingOn}`;
-  const lastText = issue.last?.trim();
-  const note = (lastText && !isTraceMoment({ who: "assistant", text: lastText }) ? lastText : null) || issue.live?.idle?.message?.trim();
-  return `Paused · ${note || "no active run"}`;
+  return storyLine("paused", {
+    waitingOn: issue.live?.waitingOn,
+    last: issue.last,
+    idleMessage: issue.live?.idle?.message,
+  }).text;
 }
 
 /**
@@ -316,18 +318,23 @@ export function buildTeammateRings(
     const info = meta.get(bucketKey)!;
     const channelRow = issue.channelId != null ? roomById.get(issue.channelId) : undefined;
     const isChannel = Boolean(channelRow && channelRow.kind !== "direct" && channelRow.id !== info.room && channelRow.id !== mainRoom);
-    const body =
-      ringState === "needs"
-        ? issue.decision?.question?.trim() || issue.action?.trim() || issue.body?.trim() || ""
-        : ringState === "paused"
-          ? pausedIssueSummary(issue)
-          : issue.live?.doing?.trim() || issue.plan?.current?.title?.trim() || issue.body?.trim() || issue.last?.trim() || "";
+    const line = storyLine(ringState, {
+      question: issue.decision?.question,
+      action: issue.action,
+      planCurrentTitle: issue.plan?.current?.title,
+      waitingOn: issue.live?.waitingOn,
+      statusSummary: issue.live?.statusSummary,
+      idleMessage: issue.live?.idle?.message,
+      last: issue.last,
+      body: issue.body,
+      isPersonal: issue.owner === OWNER,
+    });
 
     buckets.get(bucketKey)!.push({
       taskId: issue.id,
       key: issue.key,
-      title: issue.title,
-      body,
+      title: storyTitle(issue.title),
+      body: line.text,
       state: ringState,
       agentId: bucketKey,
       agentName: info.name,
