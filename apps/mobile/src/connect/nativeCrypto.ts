@@ -428,6 +428,9 @@ export function toConnectCryptoProvider(backend: NativeCryptoBackend): ConnectCr
   if (backend.implementation === "native") {
     provider.decompressGzip = (data) => backend.decompressGzip(data);
   }
+  if (backend.supportsNativeZstd) {
+    provider.compressZstd = (data, level) => backend.compressZstd(data, level);
+  }
   return provider;
 }
 

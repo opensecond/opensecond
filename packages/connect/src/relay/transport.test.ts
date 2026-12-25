@@ -1261,4 +1261,242 @@ describe("Wave 3B: Noise_IK 0-RTT, 425 retry, and WebTransport fallback", () => 
     expect(hermesClient.getTransportKind()).toBe("websocket");
     hermesClient.close();
   });
+
+  it("clears stale static key and falls back to Noise_XX even after a previous Noise_IK session on the same client", async () => {
+    let activeSeed = new Uint8Array(32).fill(0x41);
+    const machineIdentity = generateEd25519Key();
+    const machineId = machineIdOf(machineIdentity.publicKey);
+    const deviceIdentity = generateEd25519Key();
+    const deviceStatic = staticKeyFromSecret(deviceIdentity.seed, "device", new Uint8Array(32).fill(0x52), nowMs + 86_400_000);
+    const replayCache = new ReplayCache();
+    const offeredVersions: number[] = [];
+    const clearedCalls: number[] = [];
+    const learnedKeys: Uint8Array[] = [];
+
+    const firstStatic = staticKeyFromSecret(machineIdentity.seed, "machine", activeSeed, nowMs + 86_400_000);
+
+    const wsFactory: WebSocketFactory = () => {
+      const currentStatic = staticKeyFromSecret(machineIdentity.seed, "machine", activeSeed, nowMs + 86_400_000);
+      const machine = new MachineSession({
+        staticKey: currentStatic,
+        machineId,
+        relayHost: relayDomain,
+        speaks: [SEALED_VERSION_XX, SEALED_VERSION_IK],
+        replayCache,
+      });
+      const yamux = new YamuxSession({
+        side: "server",
+        onOutput: (bytes) => {
+          machine.send(bytes);
+          const out = machine.takeOutput();
+          if (out.length > 0 && ws.readyState === 1) ws.onmessage?.({ data: out });
+        },
+        onIncomingStream: (stream) => {
+          (async () => {
+            await stream.readAll();
+            const body = utf8Encode('{"ok":true}');
+            await stream.write(
+              utf8Encode(
+                `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`,
+              ),
+            );
+            await stream.write(body);
+            stream.closeWrite();
+          })().catch(() => stream.reset());
+        },
+      });
+      const ws: WebSocketLike & { readyState: number } = {
+        binaryType: "arraybuffer",
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send(data) {
+          if (typeof data === "string") return;
+          const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+          if (bytes.length >= 5 && bytes[0] === 0x65 && bytes[1] === 0x6d) offeredVersions.push(bytes[4]!);
+          machine
+            .receive(bytes, nowMs)
+            .then(() => {
+              while (true) {
+                const ev = machine.pollEvent();
+                if (!ev) break;
+                if (ev.type === "hello") {
+                  machine.decide({ type: "accept", kind: "device" });
+                } else if (ev.type === "early_data_0rtt") {
+                  yamux.receive(ev.data);
+                } else if (ev.type === "data") {
+                  yamux.receive(ev.data);
+                }
+              }
+              const out = machine.takeOutput();
+              if (out.length > 0 && ws.readyState === 1) ws.onmessage?.({ data: out });
+            })
+            .catch(() => {
+              ws.readyState = 3;
+              ws.onclose?.({ code: 4499, reason: "reason=reset" });
+            });
+        },
+        close(code = 1000, reason = "") {
+          if (ws.readyState === 3) return;
+          ws.readyState = 3;
+          ws.onclose?.({ code, reason });
+        },
+      };
+      queueMicrotask(() => {
+        ws.readyState = 1;
+        ws.onopen?.({});
+      });
+      return ws;
+    };
+
+    const client = new SealedSessionClient({
+      relayUrl: `wss://${relayDomain}/v1/sealed/${machineId}`,
+      getStaticKey: () => deviceStatic,
+      pinnedKey: machineIdentity.publicKey,
+      pinnedStaticKey: firstStatic.publicKey,
+      listedVersions: [SEALED_VERSION_XX, SEALED_VERSION_IK],
+      webSocketFactory: wsFactory,
+      webTransportFactory: null,
+      now: () => nowMs,
+      onMachineStaticKey: (k) => learnedKeys.push(k),
+      onMachineStaticKeyCleared: () => clearedCalls.push(1),
+    });
+
+    // First session establishes Noise_IK.
+    expect((await client.fetch("/api/health")).status).toBe(200);
+    expect(offeredVersions).toEqual([SEALED_VERSION_IK]);
+
+    // Rotate server X25519 static key and force-disconnect the active socket.
+    activeSeed = new Uint8Array(32).fill(0x73);
+    const rotatedStatic = staticKeyFromSecret(machineIdentity.seed, "machine", activeSeed, nowMs + 86_400_000);
+    // Drop the active socket by simulating a peer reset so the next fetch must re-handshake.
+    const dropClient = client as unknown as { current: { ws: WebSocketLike } | null };
+    dropClient.current?.ws.close(1006, "network drop");
+
+    // Next request must fall back cleanly from IK -> XX (never deadlocked at floorVersion=2), clear, and re-learn.
+    expect((await client.fetch("/api/health")).status).toBe(200);
+    expect(offeredVersions.slice(-2)).toEqual([SEALED_VERSION_IK, SEALED_VERSION_XX]);
+    expect(clearedCalls.length).toBeGreaterThanOrEqual(1);
+    expect(learnedKeys.at(-1)).toEqual(rotatedStatic.publicKey);
+    expect(client.getPinnedStaticKey()).toEqual(rotatedStatic.publicKey);
+    client.close();
+  });
+
+  it("adapts liveness probe and pong timeouts upward on high-RTT jittery links and bounds dead-socket teardown", async () => {
+    vi.useFakeTimers();
+    try {
+      let fakeNow = 1_795_561_073_000;
+      const machineIdentity = generateEd25519Key();
+      const machineId = machineIdOf(machineIdentity.publicKey);
+      const deviceIdentity = generateEd25519Key();
+      const machineStatic = generateStaticKey(machineIdentity.seed, "machine", fakeNow);
+      const deviceStatic = generateStaticKey(deviceIdentity.seed, "device", fakeNow);
+
+      const delays = [1_200, 1_600, 1_900, 2_200, 2_600, 2_500, 2_900];
+      let pingIndex = 0;
+      let dropPings = false;
+      const sockets: MockWebSocket[] = [];
+
+      const delayedFactory: WebSocketFactory = () => {
+        const machine = new MachineSession({
+          staticKey: machineStatic,
+          machineId,
+          relayHost: relayDomain,
+          speaks: [SEALED_VERSION_XX],
+        });
+        let accepted = false;
+        const ws = new MockWebSocket(
+          (_sock, data) => {
+            if (typeof data === "string") return;
+            const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+            machine
+              .receive(bytes, fakeNow)
+              .then(() => {
+                let decidedNow = false;
+                while (true) {
+                  const ev = machine.pollEvent();
+                  if (!ev) break;
+                  if (ev.type === "hello") {
+                    machine.decide({ type: "accept", kind: "device" });
+                    decidedNow = true;
+                    accepted = true;
+                  }
+                }
+                const out = machine.takeOutput();
+                if (out.length === 0) return;
+                // Only delay post-accept ping/pong frames; handshake frames settle in 20ms.
+                const isPostAcceptRecord = accepted && !decidedNow;
+                if (isPostAcceptRecord && dropPings) return;
+                const delay = isPostAcceptRecord ? (delays[pingIndex++ % delays.length] ?? 2_000) : 20;
+                setTimeout(() => {
+                  ws.deliverFromServer(out);
+                }, delay);
+              })
+              .catch(() => {});
+          },
+          () => {},
+        );
+        sockets.push(ws);
+        return ws;
+      };
+
+      const client = new SealedSessionClient({
+        relayUrl: `wss://${relayDomain}/v1/sealed/${machineId}`,
+        getStaticKey: () => deviceStatic,
+        pinnedKey: machineIdentity.publicKey,
+        webSocketFactory: delayedFactory,
+        webTransportFactory: null,
+        now: () => fakeNow,
+      });
+
+      const connectPromise = client.connect();
+      fakeNow += 20;
+      await vi.advanceTimersByTimeAsync(25);
+      fakeNow += 20;
+      await vi.advanceTimersByTimeAsync(25);
+      await connectPromise;
+
+      // Feed several high-RTT / high-jitter ping/pong round trips (bufferbloat simulation).
+      for (let i = 0; i < 6; i += 1) {
+        const delay = delays[i]!;
+        const probePromise = client.probeLiveness();
+        fakeNow += delay;
+        await vi.advanceTimersByTimeAsync(delay + 10);
+        expect(await probePromise).toBe(true);
+      }
+
+      const stats = client.getRttStats();
+      expect(stats.sampleCount).toBeGreaterThanOrEqual(6);
+      expect(stats.srttMs!).toBeGreaterThan(800);
+      expect(stats.jitterMs!).toBeGreaterThan(200);
+      const adaptiveLiveness = client.getAdaptiveLivenessTimeoutMs();
+      expect(adaptiveLiveness).toBeGreaterThan(3_500);
+      expect(adaptiveLiveness).toBeLessThanOrEqual(12_000);
+      expect(client.getAdaptivePongTimeoutMs()).toBeGreaterThan(4_000);
+      expect(client.getAdaptivePongTimeoutMs()).toBeLessThanOrEqual(12_000);
+
+      // A 2.9s delayed pong MUST succeed instead of causing a false reconnect loop at 1.5s/2.5s.
+      const slowProbe = client.probeLiveness();
+      fakeNow += 2_900;
+      await vi.advanceTimersByTimeAsync(2_910);
+      expect(await slowProbe).toBe(true);
+      expect(client.isConnected()).toBe(true);
+
+      // A truly blackholed socket MUST still tear down at the bounded adaptive deadline (<= 12s).
+      dropPings = true;
+      const deadDeadline = client.getAdaptiveLivenessTimeoutMs();
+      expect(deadDeadline).toBeLessThanOrEqual(12_000);
+      const deadProbe = client.probeLiveness();
+      fakeNow += deadDeadline;
+      await vi.advanceTimersByTimeAsync(deadDeadline + 10);
+      expect(await deadProbe).toBe(false);
+      expect(sockets[0]!.readyState).toBe(3);
+
+      client.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

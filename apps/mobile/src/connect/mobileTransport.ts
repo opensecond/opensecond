@@ -1,5 +1,6 @@
 import {
   DeviceWsCloseCode,
+  getConnectCryptoProvider,
   isRelayRoute,
   decodeBase64Url,
   defaultRandomBytes,
@@ -10,6 +11,7 @@ import {
   RouteManager,
   routeEntriesFromUrls,
   SealedSessionClient,
+  utf8Encode,
   type ActiveRouteKind,
   type CandidateRoute,
   type ProbeFetch,
@@ -17,11 +19,80 @@ import {
   type SealedResponse,
   type WebSocketFactory,
 } from "@opensecond/connect";
+import {
+  CELLULAR_UPLOAD_CHUNK_BYTES,
+  CHUNK_UPLOAD_THRESHOLD_BYTES,
+  DEFAULT_UPLOAD_CHUNK_BYTES,
+  memoryFileSliceSource,
+  uploadFileChunked,
+  type FileSliceSource,
+  type OpenFileSliceSource,
+} from "@/api/chunkedUpload";
 import { isTimeoutAbort, type Fetch, type UploadFile } from "@/api/fetch";
 import type { ServerAddress } from "@/api/server";
 import type { DeviceKeyStore } from "./deviceKey";
+import { getNativeCryptoBackend } from "./nativeCrypto";
 import type { NetworkLinkKind } from "./networkMonitor";
 import type { RelayStore } from "./relayStore";
+
+/** Minimum UTF-8/raw byte length before JSON/text POST request bodies are zstd-compressed. */
+export const ZSTD_REQUEST_MIN_BYTES = 4 * 1024;
+
+export type ZstdRequestCompressor = (data: Uint8Array, level?: number) => Uint8Array | null;
+
+function isCompressibleTextContentType(contentType: string): boolean {
+  return /^application\/(?:json|[\w.+-]+\+json)\b/i.test(contentType) || /^text\//i.test(contentType);
+}
+
+/**
+ * Compresses large JSON/text POST bodies with zstd when a compressor is available and saves bytes.
+ * Leaves binary uploads, small bodies, and already-encoded requests untouched.
+ */
+export function maybeCompressPostRequest(
+  init: RequestInit,
+  compressor: ZstdRequestCompressor | null,
+): { init: RequestInit; compressed: boolean } {
+  if (!compressor) return { init, compressed: false };
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method !== "POST") return { init, compressed: false };
+
+  const headers = new Headers(init.headers);
+  if (headers.has("content-encoding")) return { init, compressed: false };
+
+  const contentType = headers.get("content-type") ?? "";
+  if (!isCompressibleTextContentType(contentType)) return { init, compressed: false };
+
+  let rawBytes: Uint8Array | null = null;
+  if (typeof init.body === "string") {
+    rawBytes = utf8Encode(init.body);
+  } else if (init.body instanceof Uint8Array) {
+    rawBytes = init.body;
+  }
+  if (rawBytes === null || rawBytes.byteLength <= ZSTD_REQUEST_MIN_BYTES) {
+    return { init, compressed: false };
+  }
+
+  let compressed: Uint8Array | null;
+  try {
+    compressed = compressor(rawBytes, 3);
+  } catch {
+    return { init, compressed: false };
+  }
+  if (!(compressed instanceof Uint8Array) || compressed.byteLength === 0 || compressed.byteLength >= rawBytes.byteLength) {
+    return { init, compressed: false };
+  }
+
+  headers.set("Content-Encoding", "zstd");
+  headers.delete("Content-Length");
+  return {
+    init: {
+      ...init,
+      headers,
+      body: new Uint8Array(compressed),
+    },
+    compressed: true,
+  };
+}
 
 export interface SealedPairFlowOptions {
   relayUrl: string;
@@ -57,6 +128,10 @@ export interface MobileTransportOptions {
   nativeFetch: Fetch;
   nativeUploadFile: UploadFile;
   readFileBytes?: (fileUri: string) => Promise<Uint8Array>;
+  openFileSliceSource?: OpenFileSliceSource;
+  uploadChunkThresholdBytes?: number;
+  uploadChunkBytes?: number;
+  uploadRetryDelayMs?: (attempt: number) => number;
   deviceKeyStore: DeviceKeyStore;
   relayStore: RelayStore;
   random?: RandomBytes;
@@ -71,6 +146,8 @@ export interface MobileTransportOptions {
   resolveRelayUrl?: (machineId: string) => Promise<string | null>;
   /** Optional callback reporting whether the OS is currently on a cellular link. */
   isCellular?: () => boolean;
+  /** Optional zstd compressor override for large JSON/text POST bodies (`null` disables request compression). */
+  compressZstd?: ZstdRequestCompressor | null;
   log?: (where: string, cause: unknown) => void;
 }
 
@@ -193,6 +270,8 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
   const random = options.random ?? defaultRandomBytes;
   const now = options.now ?? (() => Date.now());
   const RELAY_LOOKUP_COOLDOWN_MS = 15_000;
+  const zstdUnsupportedOrigins = new Set<string>();
+  const chunkedUnsupportedOrigins = new Set<string>();
   let manager: RouteManager | null = null;
   let activeManagerKey: string | null = null;
   let lastRelayLookupAt = 0;
@@ -200,6 +279,13 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
   let networkKind: NetworkLinkKind = "unknown";
 
   const cellularNow = (): boolean => networkKind === "cellular" || Boolean(options.isCellular?.());
+  const resolveZstdCompressor = (): ZstdRequestCompressor | null => {
+    if (options.compressZstd !== undefined) return options.compressZstd;
+    const provider = getConnectCryptoProvider();
+    if (provider?.compressZstd) return provider.compressZstd;
+    const backend = getNativeCryptoBackend();
+    return backend.supportsNativeZstd ? (data, level) => backend.compressZstd(data, level) : null;
+  };
 
   const probeFetch: ProbeFetch = async (url, init) => {
     const res = await options.nativeFetch(url, { method: "GET", signal: init?.signal });
@@ -236,6 +322,8 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     manager = new RouteManager({
       machineId: state.machineId,
       pinnedKey: options.relayStore.getPinnedKeyBytes(),
+      pinnedStaticKey: options.relayStore.getPinnedStaticKey(now(), state.machineId),
+      initialSealedVersions: state.sealed.length > 0 ? state.sealed : null,
       initialRoutes,
       explicitDirectUrls: primaryIsRelayHost ? [] : [primaryUrl],
       probeFetch,
@@ -247,6 +335,14 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
       directHeadStartMs: cellularNow() ? 0 : options.directHeadStartMs,
       probeTimeoutMs: options.probeTimeoutMs,
       moveBackPollMs: options.moveBackPollMs,
+      onMachineStaticKey: (staticKey, expiresMs) => {
+        void options.relayStore
+          .saveMachineStaticKey(staticKey, expiresMs, state.machineId)
+          .catch((err) => options.log?.("connect: saveMachineStaticKey", err));
+      },
+      onMachineStaticKeyCleared: () => {
+        void options.relayStore.clearMachineStaticKey(state.machineId).catch((err) => options.log?.("connect: clearMachineStaticKey", err));
+      },
       onRouteChange: (kind, url) => {
         options.onRouteChange?.(kind, url);
       },
@@ -333,7 +429,8 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
       if (!userAborted) {
         mgr.reportRelayFailure(route.route.url);
         if (timedOut) {
-          void route.session.probeLiveness(cellularNow() ? 8_000 : undefined).catch(() => {});
+          const hasRtt = route.session.getRttStats().sampleCount > 0;
+          void route.session.probeLiveness(hasRtt ? undefined : cellularNow() ? 8_000 : undefined).catch(() => {});
         } else if (await maybeRefreshRelayUrl(mgr)) {
           const retried = await mgr.resolveRoute();
           if (retried?.type === "relay") {
@@ -355,51 +452,127 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
       return options.nativeFetch(url, init);
     }
 
-    const mgr = ensureManager();
-    if (mgr === null) {
-      return options.nativeFetch(url, init);
-    }
-
-    let route = await mgr.resolveRoute();
-    if (route === null && (await maybeRefreshRelayUrl(mgr))) {
-      route = await mgr.resolveRoute();
-    }
-    if (route === null) {
-      const lastErr = mgr.getLastResolveError();
-      if (lastErr instanceof RelayCloseError && lastErr.code === DeviceWsCloseCode.Offline) {
-        throw lastErr;
+    const sendRequest = async (reqInit: RequestInit): Promise<Response> => {
+      const mgr = ensureManager();
+      if (mgr === null) {
+        return options.nativeFetch(url, reqInit);
       }
-      if (lastErr && isRelayHostUrl(url, options.relayStore.getState().routes)) {
-        throw lastErr;
-      }
-      return options.nativeFetch(url, init);
-    }
 
-    if (route.type === "direct") {
-      try {
-        return await options.nativeFetch(rewriteOrigin(url, route.route.url), init);
-      } catch (err) {
-        if (init.signal?.aborted) {
-          if (isTimeoutAbort(init.signal)) {
-            void mgr.reportDirectFailure(route.route.url).catch(() => {});
+      let route = await mgr.resolveRoute();
+      if (route === null && (await maybeRefreshRelayUrl(mgr))) {
+        route = await mgr.resolveRoute();
+      }
+      if (route === null) {
+        const lastErr = mgr.getLastResolveError();
+        if (lastErr instanceof RelayCloseError && lastErr.code === DeviceWsCloseCode.Offline) {
+          throw lastErr;
+        }
+        if (lastErr && isRelayHostUrl(url, options.relayStore.getState().routes)) {
+          throw lastErr;
+        }
+        return options.nativeFetch(url, reqInit);
+      }
+
+      if (route.type === "direct") {
+        try {
+          return await options.nativeFetch(rewriteOrigin(url, route.route.url), reqInit);
+        } catch (err) {
+          if (reqInit.signal?.aborted) {
+            if (isTimeoutAbort(reqInit.signal)) {
+              void mgr.reportDirectFailure(route.route.url).catch(() => {});
+            }
+            throw err;
+          }
+          const fallback = await mgr.reportDirectFailure(route.route.url);
+          if (fallback?.type === "relay") {
+            return await executeOverRelayWithRedirect(mgr, fallback, url, reqInit);
           }
           throw err;
         }
-        const fallback = await mgr.reportDirectFailure(route.route.url);
-        if (fallback?.type === "relay") {
-          return await executeOverRelayWithRedirect(mgr, fallback, url, init);
-        }
-        throw err;
       }
-    }
 
-    return await executeOverRelayWithRedirect(mgr, route, url, init);
+      return await executeOverRelayWithRedirect(mgr, route, url, reqInit);
+    };
+
+    const origin = originOf(url);
+    const prepared =
+      origin !== null && !zstdUnsupportedOrigins.has(origin)
+        ? maybeCompressPostRequest(init, resolveZstdCompressor())
+        : { init, compressed: false };
+    const response = await sendRequest(prepared.init);
+    if (prepared.compressed && response.status === 415 && origin !== null) {
+      zstdUnsupportedOrigins.add(origin);
+      return await sendRequest(init);
+    }
+    return response;
   };
 
   const transportUploadFile: UploadFile = async (fileUri, url, init) => {
     await options.relayStore.load();
     if (!isPrimaryServerUrl(url)) {
       return options.nativeUploadFile(fileUri, url, init);
+    }
+
+    const origin = originOf(url);
+    const parsedUrl = new URL(url);
+    const canChunk =
+      parsedUrl.pathname === "/api/uploads" &&
+      !init.skipChunked &&
+      origin !== null &&
+      !chunkedUnsupportedOrigins.has(origin) &&
+      (options.openFileSliceSource !== undefined || options.readFileBytes !== undefined);
+
+    let cachedBytes: Uint8Array | null = null;
+    if (canChunk) {
+      let source: FileSliceSource | null = null;
+      if (options.openFileSliceSource) {
+        source = await options.openFileSliceSource(fileUri);
+      } else if (options.readFileBytes) {
+        cachedBytes = await options.readFileBytes(fileUri);
+        source = memoryFileSliceSource(cachedBytes);
+      }
+      const threshold = options.uploadChunkThresholdBytes ?? CHUNK_UPLOAD_THRESHOLD_BYTES;
+      if (source !== null && source.size > threshold) {
+        const name = parsedUrl.searchParams.get("name") || "file";
+        const chunkBytes =
+          options.uploadChunkBytes ??
+          (cellularNow() || getRouteKind() === "relay" ? CELLULAR_UPLOAD_CHUNK_BYTES : DEFAULT_UPLOAD_CHUNK_BYTES);
+        const outcome = await uploadFileChunked({
+          source,
+          name,
+          chunkBytes,
+          signal: init.signal,
+          onProgress: init.onProgress,
+          retryDelayMs: options.uploadRetryDelayMs,
+          sendChunk: ({ uploadId, name: chunkName, offset, complete, body, signal }) => {
+            const qs = new URLSearchParams();
+            if (uploadId) qs.set("uploadId", uploadId);
+            qs.set("name", chunkName);
+            qs.set("offset", String(offset));
+            qs.set("complete", complete ? "true" : "false");
+            const headers = new Headers(init.headers);
+            headers.set("Content-Type", "application/octet-stream");
+            return transportFetch(`${parsedUrl.origin}/api/uploads/chunks?${qs.toString()}`, {
+              method: "POST",
+              headers,
+              body,
+              signal,
+            });
+          },
+          getStatus: (uploadId, signal) =>
+            transportFetch(`${parsedUrl.origin}/api/uploads/chunks/${encodeURIComponent(uploadId)}`, {
+              method: "GET",
+              headers: init.headers,
+              signal,
+            }),
+        });
+        if (outcome.kind === "uploaded") {
+          return outcome.response;
+        }
+        chunkedUnsupportedOrigins.add(origin);
+      } else {
+        await source?.close?.();
+      }
     }
 
     const mgr = ensureManager();
@@ -413,10 +586,10 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     }
 
     const sendViaRelay = async (session: SealedSessionClient): Promise<Response> => {
-      if (!options.readFileBytes) {
+      if (!options.readFileBytes && cachedBytes === null) {
         throw new Error("Sealed file upload reader is not configured");
       }
-      const bytes = await options.readFileBytes(fileUri);
+      const bytes = cachedBytes ?? (await options.readFileBytes!(fileUri));
       const res = await executeOverRelay(session, url, {
         method: "POST",
         headers: init.headers,
@@ -488,6 +661,9 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
         model: pairOptions.model,
       });
       await options.relayStore.saveRelayPin(result.machine.id, result.machineKeyBytes, parsed.url, pairOptions.directUrls ?? []);
+      if (result.machineStaticKey && result.machineStaticExpiresMs != null) {
+        await options.relayStore.saveMachineStaticKey(result.machineStaticKey, result.machineStaticExpiresMs, result.machine.id);
+      }
       return {
         tokens: result.tokens,
         machine: result.machine,
@@ -530,6 +706,9 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
         model: pairOptions.model,
       });
       await options.relayStore.saveRelayPin(result.machine.id, result.machineKeyBytes, parsed.url, []);
+      if (result.machineStaticKey && result.machineStaticExpiresMs != null) {
+        await options.relayStore.saveMachineStaticKey(result.machineStaticKey, result.machineStaticExpiresMs, result.machine.id);
+      }
       return {
         tokens: result.tokens,
         machine: result.machine,
@@ -552,7 +731,9 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
 
   async function onForeground(): Promise<boolean> {
     foreground(true);
-    return probeLiveness(cellularNow() ? 8_000 : undefined);
+    const active = manager?.getActiveRoute();
+    const hasRtt = active?.type === "relay" && active.session.getRttStats().sampleCount > 0;
+    return probeLiveness(hasRtt ? undefined : cellularNow() ? 8_000 : undefined);
   }
 
   function setNetworkKind(kind: NetworkLinkKind): void {
@@ -596,6 +777,8 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     manager?.close();
     manager = null;
     activeManagerKey = null;
+    zstdUnsupportedOrigins.clear();
+    chunkedUnsupportedOrigins.clear();
     options.onRouteChange?.(null, null);
     await options.relayStore.clear();
   }

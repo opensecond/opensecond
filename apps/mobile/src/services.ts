@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import * as Device from "expo-device";
-import { File, Paths, UploadType } from "expo-file-system";
+import { File, FileMode, Paths, UploadType } from "expo-file-system";
 import { fetch } from "expo/fetch";
 import * as SecureStore from "expo-secure-store";
 import { AppState, Platform } from "react-native";
@@ -19,6 +19,7 @@ import {
   failureKindOf,
   slotPrefix,
   type Fetch,
+  type OpenFileSliceSource,
   type OpenSecondState,
   type SecureStorage,
   type UploadFile,
@@ -98,6 +99,35 @@ const uploadFile: UploadFile = async (fileUri, url, { headers, signal, onProgres
   return new Response(result.body, { status: result.status, headers: result.headers });
 };
 
+const openFileSliceSource: OpenFileSliceSource = async (fileUri) => {
+  const file = new File(fileUri);
+  const size = file.size;
+  if (typeof size !== "number" || !Number.isFinite(size) || size < 0) return null;
+  try {
+    const handle = file.open(FileMode.ReadOnly);
+    return {
+      size,
+      readSlice: async (offset, length) => {
+        handle.offset = offset;
+        return await handle.readBytes(length);
+      },
+      close: () => {
+        try {
+          handle.close();
+        } catch {
+          // Handle may already be closed.
+        }
+      },
+    };
+  } catch {
+    const all = await file.bytes();
+    return {
+      size: all.byteLength,
+      readSlice: (offset, length) => Promise.resolve(all.slice(offset, Math.min(offset + length, all.byteLength))),
+    };
+  }
+};
+
 // What the server calls this phone when the system won't say.
 const phoneKind = Platform.OS === "ios" ? "iPhone" : "Android";
 
@@ -126,6 +156,7 @@ export const mobileTransport = createMobileTransport({
   nativeFetch,
   nativeUploadFile: uploadFile,
   readFileBytes: (fileUri) => new File(fileUri).bytes(),
+  openFileSliceSource,
   deviceKeyStore,
   relayStore,
   random: (size) => Crypto.getRandomBytes(size),
@@ -147,6 +178,7 @@ const http = createServerHttp({
   using: () => fallbackStore.getState().using,
   fetch: mobileTransport.fetch,
   uploadFile: mobileTransport.uploadFile,
+  openFileSlice: openFileSliceSource,
 });
 // The account's sign-in token for Ember Lite: handed to Home in memory, never kept on the phone (src/account/liteToken.ts).
 export const liteTokenForwarder = createLiteTokenForwarder({

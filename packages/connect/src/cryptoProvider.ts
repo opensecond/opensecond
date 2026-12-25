@@ -18,6 +18,7 @@ export interface ConnectCryptoProvider {
   hmacSha256(key: Uint8Array, data: Uint8Array): Uint8Array;
   decompressZstd?: (data: Uint8Array) => Uint8Array;
   decompressGzip?: (data: Uint8Array) => Uint8Array;
+  compressZstd?: (data: Uint8Array, level?: number) => Uint8Array | null;
 }
 
 export type ConnectDecompressionProvider = Pick<ConnectCryptoProvider, "decompressZstd" | "decompressGzip">;

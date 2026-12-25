@@ -1,3 +1,4 @@
+import { vi } from "vitest";
 import { describe, expect, it } from "vitest";
 import { utf8Decode, utf8Encode } from "../bytes";
 import { decodeBase64Url, encodeBase64Url } from "../encoding";
@@ -6,13 +7,16 @@ import { machineIdOf } from "../machineId";
 import { parseRouteList } from "../probe";
 import { type WebSocketLike } from "../relay/transport";
 import { MachineSession } from "../sealed/machine";
-import { generateEd25519Key, generateStaticKey, signEd25519 } from "../signature";
+import { SEALED_VERSION_IK, SEALED_VERSION_XX } from "../sealed/preamble";
+import { generateEd25519Key, generateStaticKey, signEd25519, staticKeyFromSecret } from "../signature";
 import { probeStatement } from "../statements";
 import { createRelayStore, type KeyValueStorage } from "../stores";
 import { YamuxSession } from "../yamux";
 import { KnownRoutes, routeEntriesFromUrls } from "./known";
 import { RouteManager } from "./manager";
 import { isPlainHttpRoutePermitted } from "./network";
+import { probeDirectRoute } from "./race";
+import { RttEstimator } from "../rtt";
 
 function buildSignedProbeAnswer(seed: Uint8Array, publicKey: Uint8Array, urlStr: string, routeUrl: string) {
   const u = new URL(urlStr);
@@ -320,5 +324,169 @@ describe("RouteManager & network policies", () => {
     expect(await healthyMgr.probeLiveness(100)).toBe(true);
     mgr.close();
     healthyMgr.close();
+  });
+
+  it("forwards pinnedStaticKey, notifies on learn and rotation clear, and adapts direct probe deadlines to RTT", async () => {
+    let fakeNow = 1_795_561_073_000;
+    const machineKey = generateEd25519Key();
+    const deviceKey = generateEd25519Key();
+    const machineId = machineIdOf(machineKey.publicKey);
+    const relayUrl = `wss://relay.example/v1/sealed/${machineId}`;
+    const lanUrl = "http://192.168.1.10:18990";
+    const initialStatic = staticKeyFromSecret(machineKey.seed, "machine", new Uint8Array(32).fill(0x21), fakeNow + 86_400_000);
+    const staleStatic = new Uint8Array(32).fill(0x88);
+    const offered: number[] = [];
+    const learned: Uint8Array[] = [];
+    let clearedCount = 0;
+
+    const relayFactory = (): WebSocketLike => {
+      const machine = new MachineSession({
+        staticKey: initialStatic,
+        machineId,
+        relayHost: "relay.example",
+        speaks: [SEALED_VERSION_XX, SEALED_VERSION_IK],
+      });
+      const ws: WebSocketLike & { readyState: number } = {
+        binaryType: "arraybuffer",
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send(data) {
+          if (typeof data === "string") return;
+          const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+          if (bytes.length >= 5 && bytes[0] === 0x65 && bytes[1] === 0x6d) offered.push(bytes[4]!);
+          machine
+            .receive(bytes, fakeNow)
+            .then(() => {
+              while (true) {
+                const ev = machine.pollEvent();
+                if (!ev) break;
+                if (ev.type === "hello") machine.decide({ type: "accept", kind: "device" });
+              }
+              const out = machine.takeOutput();
+              if (out.length > 0 && ws.readyState === 1) ws.onmessage?.({ data: out });
+            })
+            .catch(() => {
+              ws.readyState = 3;
+              ws.onclose?.({ code: 4499, reason: "reason=reset" });
+            });
+        },
+        close() {
+          ws.readyState = 3;
+        },
+      };
+      queueMicrotask(() => {
+        ws.readyState = 1;
+        ws.onopen?.({});
+      });
+      return ws;
+    };
+
+    const mgr = new RouteManager({
+      machineId,
+      pinnedKey: machineKey.publicKey,
+      pinnedStaticKey: staleStatic,
+      initialSealedVersions: [SEALED_VERSION_XX, SEALED_VERSION_IK],
+      initialRoutes: routeEntriesFromUrls([relayUrl], true),
+      getStaticKey: () => generateStaticKey(deviceKey.seed, "device", fakeNow),
+      probeFetch: () => Promise.reject(new Error("unused")),
+      webSocketFactory: relayFactory,
+      now: () => fakeNow,
+      onMachineStaticKey: (k) => learned.push(k),
+      onMachineStaticKeyCleared: () => {
+        clearedCount += 1;
+      },
+    });
+
+    const route = await mgr.resolveRoute();
+    expect(route?.type).toBe("relay");
+    expect(offered).toEqual([SEALED_VERSION_IK, SEALED_VERSION_XX]);
+    expect(clearedCount).toBe(1);
+    expect(learned.at(-1)).toEqual(initialStatic.publicKey);
+    expect(mgr.getPinnedStaticKey()).toEqual(initialStatic.publicKey);
+    mgr.close();
+
+    // Adaptive direct probe deadline: slow-but-healthy link raises probe timeout above 5s.
+    vi.useFakeTimers();
+    try {
+      const slowProbeMgr = new RouteManager({
+        machineId,
+        pinnedKey: machineKey.publicKey,
+        initialRoutes: routeEntriesFromUrls([lanUrl], true),
+        explicitDirectUrls: [lanUrl],
+        now: () => fakeNow,
+        probeFetch: (url, init) => {
+          const delayMs = 2_400;
+          return new Promise((resolve, reject) => {
+            const t = setTimeout(() => {
+              resolve({
+                ok: true,
+                status: 200,
+                json: () => Promise.resolve(buildSignedProbeAnswer(machineKey.seed, machineKey.publicKey, url, lanUrl)),
+              });
+            }, delayMs);
+            init?.signal?.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(t);
+                reject(new Error("aborted"));
+              },
+              { once: true },
+            );
+          });
+        },
+      });
+
+      const resPromise = slowProbeMgr.resolveRoute();
+      fakeNow += 2_400;
+      await vi.advanceTimersByTimeAsync(2_410);
+      expect((await resPromise)?.type).toBe("direct");
+      expect(slowProbeMgr.getRttStats().sampleCount).toBe(1);
+      expect(slowProbeMgr.getAdaptiveProbeTimeoutMs()).toBe(12_000);
+      slowProbeMgr.close();
+
+      // Verify probeDirectRoute actually waits past the default 5s deadline when RTT indicates high latency.
+      const estimator = new RttEstimator();
+      estimator.observe(1_800);
+      estimator.observe(2_200);
+      const lateProbePromise = probeDirectRoute(
+        { kind: "lan", url: lanUrl, label: null, up: true, explicit: true },
+        {
+          fetchFn: (url, init) =>
+            new Promise((resolve, reject) => {
+              const t = setTimeout(
+                () =>
+                  resolve({
+                    ok: true,
+                    status: 200,
+                    json: () => Promise.resolve(buildSignedProbeAnswer(machineKey.seed, machineKey.publicKey, url, lanUrl)),
+                  }),
+                5_600,
+              );
+              init?.signal?.addEventListener(
+                "abort",
+                () => {
+                  clearTimeout(t);
+                  reject(new Error("aborted"));
+                },
+                { once: true },
+              );
+            }),
+          expectedId: machineId,
+          pinnedKey: machineKey.publicKey,
+          now: () => fakeNow,
+          rttEstimator: estimator,
+        },
+      );
+      fakeNow += 5_600;
+      await vi.advanceTimersByTimeAsync(5_610);
+      const lateOutcome = await lateProbePromise;
+      expect(lateOutcome.ok).toBe(true);
+      if (lateOutcome.ok) expect(lateOutcome.rttMs).toBe(5_600);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

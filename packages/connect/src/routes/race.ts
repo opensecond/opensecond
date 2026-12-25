@@ -1,6 +1,7 @@
 import { defaultRandomBytes, type RandomBytes } from "../bytes";
 import { encodeBase64Url } from "../encoding";
 import { verifyProbeAnswer } from "../probe";
+import { ADAPTIVE_TIMEOUT_MAX_MS, ADAPTIVE_TIMEOUT_MIN_MS, computeAdaptiveTimeoutMs, RttEstimator, type RttSnapshot } from "../rtt";
 import { type CandidateRoute, rankRouteKind } from "./known";
 
 export const RACE_TIMINGS = {
@@ -11,13 +12,26 @@ export const RACE_TIMINGS = {
   MAX_DIRECT_PROBES: 6,
 } as const;
 
+/** Computes a bounded direct-route probe timeout from observed RTT + jitter variance. */
+export function adaptiveProbeTimeoutMs(
+  rtt: RttEstimator | RttSnapshot | null | undefined,
+  fallbackMs: number = RACE_TIMINGS.PROBE_TIMEOUT_MS,
+): number {
+  const snapshot = rtt instanceof RttEstimator ? rtt.snapshot() : rtt;
+  return computeAdaptiveTimeoutMs(snapshot, {
+    fallbackMs,
+    minMs: ADAPTIVE_TIMEOUT_MIN_MS,
+    maxMs: ADAPTIVE_TIMEOUT_MAX_MS,
+  });
+}
+
 export type ProbeFetch = (
   url: string,
   init?: { signal?: AbortSignal },
 ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
 export type DirectProbeOutcome =
-  | { ok: true; route: CandidateRoute; publicKey: Uint8Array; id: string }
+  | { ok: true; route: CandidateRoute; publicKey: Uint8Array; id: string; rttMs?: number }
   | { ok: false; route: CandidateRoute; reason: string; error?: unknown };
 
 /** Sends and cryptographically verifies one `/api/connect/probe` against `route`. */
@@ -29,20 +43,26 @@ export async function probeDirectRoute(
     pinnedKey?: Uint8Array;
     random?: RandomBytes;
     timeoutMs?: number;
+    now?: () => number;
+    rttEstimator?: RttEstimator;
+    onRttSample?: (rttMs: number) => void;
     signal?: AbortSignal;
   },
 ): Promise<DirectProbeOutcome> {
   const random = options.random ?? defaultRandomBytes;
+  const now = options.now ?? (() => Date.now());
   const nonce = random(32);
   const nonceB64 = encodeBase64Url(nonce);
   const baseUrl = route.url.replace(/\/+$/, "");
   const probeUrl = `${baseUrl}/api/connect/probe?nonce=${nonceB64}&kind=${encodeURIComponent(route.kind)}`;
 
   const controller = new AbortController();
-  const timeoutMs = options.timeoutMs ?? RACE_TIMINGS.PROBE_TIMEOUT_MS;
+  const timeoutMs =
+    options.timeoutMs ?? (options.rttEstimator ? adaptiveProbeTimeoutMs(options.rttEstimator) : RACE_TIMINGS.PROBE_TIMEOUT_MS);
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onParentAbort = () => controller.abort();
   options.signal?.addEventListener("abort", onParentAbort, { once: true });
+  const startedAt = now();
 
   try {
     const res = await options.fetchFn(probeUrl, { signal: controller.signal });
@@ -60,7 +80,10 @@ export async function probeDirectRoute(
     if (!checked.ok) {
       return { ok: false, route, reason: checked.reason };
     }
-    return { ok: true, route, publicKey: checked.publicKey, id: checked.id };
+    const rttMs = Math.max(0, now() - startedAt);
+    options.rttEstimator?.observe(rttMs);
+    options.onRttSample?.(rttMs);
+    return { ok: true, route, publicKey: checked.publicKey, id: checked.id, rttMs };
   } catch (err) {
     return { ok: false, route, reason: err instanceof Error ? err.message : "probe failed", error: err };
   } finally {

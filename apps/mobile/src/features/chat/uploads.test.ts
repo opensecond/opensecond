@@ -246,4 +246,31 @@ describe("sending an upload", () => {
     const failed = await run(photo, 1000, { upload: async () => Promise.reject(new Error("Signed out")) });
     expect(failed.state[0]).toMatchObject({ status: "failed", error: "Signed out" });
   });
+
+  it("compresses a large photo before upload, fails open on error, and skips upload when removed during compression", async () => {
+    const bigPhoto: Upload = {
+      id: "p2",
+      name: "IMG_9.HEIC",
+      kind: "image",
+      uri: "file:///c/IMG_9.HEIC",
+      mimeType: "image/heic",
+      status: "compressing",
+      progress: 0,
+    };
+    const compressPhoto = vi.fn(async () => ({ uri: "file:///cache/IMG_9.jpg", name: "IMG_9.jpg", compressed: true }));
+    const sent = await run(bigPhoto, 4_000_000, { compressPhoto, sizeOf: () => 350_000 });
+    expect(compressPhoto).toHaveBeenCalledTimes(1);
+    expect(sent.upload).toHaveBeenCalledWith("file:///cache/IMG_9.jpg", "IMG_9.jpg", expect.any(Function));
+    expect(sent.states.map((s) => s[0]?.status)).toEqual(["sending", "sending", "sending", "sent"]);
+
+    const failOpen = await run(bigPhoto, 4_000_000, {
+      compressPhoto: async () => Promise.reject(new Error("compress failed")),
+      sizeOf: () => 4_000_000,
+    });
+    expect(failOpen.upload).toHaveBeenCalledWith("file:///c/IMG_9.HEIC", "IMG_9.HEIC", expect.any(Function));
+
+    const upload = vi.fn();
+    await run(bigPhoto, 4_000_000, { compressPhoto, removed: () => true, upload });
+    expect(upload).not.toHaveBeenCalled();
+  });
 });
