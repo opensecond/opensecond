@@ -925,6 +925,11 @@ pub struct LiveFocusReply {
     /// Effective focused room id on the stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<RoomId>,
+    /// Whether the multiplexed Home SSE stream forwards the full set of focused-room ephemeral
+    /// events (`snapshot`, `delta`, `think`, `step`, `plan`, `subagent`, `typing`, `queue`,
+    /// `turn_end`) and workspace-level live broadcasts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full_ephemeral: bool,
 }
 
 #[cfg(test)]
@@ -1256,5 +1261,34 @@ mod tests {
                 .unwrap()
                 .contains("thinkingSteps")
         );
+    }
+
+    #[test]
+    fn focus_reply_round_trips_full_ephemeral_flag() {
+        let enabled = LiveFocusReply {
+            ok: true,
+            room: Some(RoomId::new(2)),
+            full_ephemeral: true,
+        };
+        let enabled_json = serde_json::to_string(&enabled).unwrap();
+        assert!(
+            enabled_json.contains(r#""fullEphemeral":true"#),
+            "{enabled_json}"
+        );
+        assert_eq!(
+            serde_json::from_str::<LiveFocusReply>(&enabled_json).unwrap(),
+            enabled
+        );
+
+        let disabled = LiveFocusReply {
+            ok: true,
+            room: None,
+            full_ephemeral: false,
+        };
+        let disabled_json = serde_json::to_string(&disabled).unwrap();
+        assert!(!disabled_json.contains("fullEphemeral"), "{disabled_json}");
+
+        let legacy: LiveFocusReply = serde_json::from_str(r#"{"ok":true}"#).unwrap();
+        assert!(!legacy.full_ephemeral);
     }
 }

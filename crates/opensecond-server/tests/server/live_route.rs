@@ -884,7 +884,7 @@ pub(crate) async fn multiplexed_home_sse_updates_focus_room_and_rejects_invalid_
         .await;
     assert_eq!(invalid.status, 400, "{}", invalid.text);
 
-    // Updating the active stream succeeds with 200.
+    // Updating the active stream succeeds with 200 and advertises fullEphemeral.
     let ok = app
         .call(
             Call::put("/api/live/focus")
@@ -893,9 +893,416 @@ pub(crate) async fn multiplexed_home_sse_updates_focus_room_and_rejects_invalid_
         )
         .await;
     assert_eq!(ok.status, 200, "{}", ok.text);
+    assert_eq!(ok.json()["fullEphemeral"], serde_json::json!(true));
     let reply: opensecond_api::live::LiveFocusReply = ok.read_as();
     assert!(reply.ok);
     assert_eq!(reply.room, None);
+    assert!(reply.full_ephemeral);
 
     drop(stream);
+}
+
+fn sample_chat_message(id: i64, text: &str, at: &str) -> opensecond_api::chat::ChatMessage {
+    opensecond_api::chat::ChatMessage {
+        id: opensecond_api::ids::MessageId::new(id),
+        mine: false,
+        event: false,
+        text: text.to_owned(),
+        time: "now".to_owned(),
+        at: opensecond_api::time::Timestamp::from(at.to_owned()),
+        files: Vec::new(),
+        reply: None,
+        quotes: Vec::new(),
+        refs: Vec::new(),
+        trace: None,
+        threads: Vec::new(),
+        rollup: None,
+        pinned: false,
+        proposals: Vec::new(),
+        suggested_replies: Vec::new(),
+        author_agent_id: None,
+        blocks: Vec::new(),
+    }
+}
+
+fn sample_subagent() -> opensecond_api::live::LiveSubagent {
+    opensecond_api::live::LiveSubagent {
+        id: "sub-home-1".to_owned(),
+        conversation_id: None,
+        role: "Researcher".to_owned(),
+        model: Some("flash".to_owned()),
+        status: opensecond_api::live::LiveSubagentStatus::Running,
+        current_step: Some("Checking docs".to_owned()),
+        tool_count: 1,
+        recent_steps: vec!["Checking docs".to_owned()],
+        started_at: None,
+        finished_at: None,
+    }
+}
+
+fn sample_queued_message() -> opensecond_api::talk::QueuedMessage {
+    opensecond_api::talk::QueuedMessage {
+        id: opensecond_api::ids::QueuedId::new(1),
+        text: "Follow up".to_owned(),
+        full_text: "Follow up".to_owned(),
+        at: opensecond_api::time::Timestamp::from("2026-12-25T12:00:02Z".to_owned()),
+    }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies every ephemeral event variant and persisted chat_message deduplication over one Home SSE stream"
+)]
+async fn multiplexed_home_sse_forwards_full_ephemeral_events_in_streaming_mode_without_message_duplication()
+ {
+    use opensecond_api::live::{
+        LiveDelta, LiveMessageEvent, LivePlanEvent, LiveQueueEvent, LiveSnapshot, LiveStepEvent,
+        LiveSubagentEvent, LiveThink, LiveTurnEnd, TurnEndReason,
+    };
+    use opensecond_api::time::Timestamp;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    let mut stream = open(
+        &app,
+        Call::get(&format!(
+            "/api/live?v=5&scope=home&delivery=streaming&streamId=home-stream-full&focusRoom={}",
+            RoomId::MAIN.get()
+        ))
+        .token(&session),
+    )
+    .await;
+
+    let focus = app
+        .call(Call::put("/api/live/focus").token(&session).json(
+            &serde_json::json!({ "streamId": "home-stream-full", "room": RoomId::MAIN.get() }),
+        ))
+        .await;
+    assert_eq!(focus.status, 200, "{}", focus.text);
+    assert_eq!(focus.json()["fullEphemeral"], serde_json::json!(true));
+    let focus_reply: opensecond_api::live::LiveFocusReply = focus.read_as();
+    assert!(focus_reply.full_ephemeral);
+
+    let hub = app.state.live();
+    let room = RoomId::MAIN;
+    let started = Timestamp::from("2026-12-25T12:00:00Z".to_owned());
+    let turn = hub.begin_turn(room, started, Some("Thinking…".to_owned()));
+    hub.push_think(room, true, "Weighing options", Some("Plan".to_owned()));
+    hub.push_delta(room, true, "Draft ");
+    hub.push_delta(room, false, "answer");
+    hub.push_doing(room, "Checking files".to_owned());
+    hub.push_plan(room, Some("acp_steps".to_owned()), &sample_v5_plan_items());
+    hub.push_subagents(room, &[sample_subagent()]);
+    hub.push_queue(room, vec![sample_queued_message()]);
+    hub.push_message(
+        room,
+        Some(turn),
+        sample_chat_message(1, "Synthetic duplicate", "2026-12-25T12:00:03Z"),
+    );
+    hub.end_turn(room, Some(turn), TurnEndReason::Replied, None);
+
+    let mut saw_snapshot = false;
+    let mut saw_think = false;
+    let mut saw_delta = false;
+    let mut saw_step = false;
+    let mut saw_plan = false;
+    let mut saw_subagent = false;
+    let mut saw_queue = false;
+    let mut saw_end = false;
+    while !saw_end {
+        let (name, data) = stream.next_named().await;
+        match name.as_deref() {
+            Some("snapshot") => {
+                let _: LiveSnapshot = serde_json::from_str(&data).unwrap();
+                saw_snapshot = true;
+            }
+            Some("think") => {
+                let think: LiveThink = serde_json::from_str(&data).unwrap();
+                assert!(think.text.contains("Weighing"), "{data}");
+                saw_think = true;
+            }
+            Some("delta") => {
+                let delta: LiveDelta = serde_json::from_str(&data).unwrap();
+                assert!(!delta.text.is_empty(), "{data}");
+                saw_delta = true;
+            }
+            Some("step") => {
+                let _: LiveStepEvent = serde_json::from_str(&data).unwrap();
+                saw_step = true;
+            }
+            Some("plan") => {
+                let plan: LivePlanEvent = serde_json::from_str(&data).unwrap();
+                assert!(!plan.items.is_empty(), "{data}");
+                saw_plan = true;
+            }
+            Some("subagent") => {
+                let sub: LiveSubagentEvent = serde_json::from_str(&data).unwrap();
+                assert_eq!(sub.subagents.len(), 1, "{data}");
+                saw_subagent = true;
+            }
+            Some("queue") => {
+                let q: LiveQueueEvent = serde_json::from_str(&data).unwrap();
+                assert_eq!(q.queued.len(), 1, "{data}");
+                saw_queue = true;
+            }
+            Some("chat_message") => {
+                panic!("RoomStreamEvent::Message must not be forwarded on Home SSE: {data}");
+            }
+            Some("turn_end") => {
+                let end: LiveTurnEnd = serde_json::from_str(&data).unwrap();
+                assert_eq!(end.turn, turn);
+                saw_end = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        saw_snapshot
+            && saw_think
+            && saw_delta
+            && saw_step
+            && saw_plan
+            && saw_subagent
+            && saw_queue
+            && saw_end,
+        "missing expected events: snap={saw_snapshot} think={saw_think} delta={saw_delta} step={saw_step} plan={saw_plan} sub={saw_subagent} queue={saw_queue} end={saw_end}"
+    );
+
+    // Persisted messages arrive exactly once via SyncLiveEvent::ChatMessage (never duplicated).
+    app.assistant.answers(&[], Some("ack-once"));
+    let talk = app
+        .call(
+            Call::post(opensecond_api::paths::TALK)
+                .token(&session)
+                .json(&serde_json::json!({
+                    "room": RoomId::MAIN.get(),
+                    "text": "no-dup-check",
+                    "clientId": "home-nodup-1"
+                })),
+        )
+        .await;
+    assert_eq!(talk.status, 200, "{}", talk.text);
+
+    let mut user_hits = 0_usize;
+    let mut reply_hits = 0_usize;
+    loop {
+        let (name, data) = stream.next_named().await;
+        match name.as_deref() {
+            Some("chat_message") => {
+                let msg: LiveMessageEvent = serde_json::from_str(&data).unwrap();
+                if msg.message.text == "no-dup-check" {
+                    user_hits += 1;
+                } else if msg.message.text == "ack-once" {
+                    reply_hits += 1;
+                }
+            }
+            Some("turn_end") if reply_hits > 0 => break,
+            _ => {}
+        }
+    }
+    assert_eq!(user_hits, 1, "user chat_message must not be duplicated");
+    assert_eq!(
+        reply_hits, 1,
+        "assistant chat_message must not be duplicated"
+    );
+}
+
+#[tokio::test]
+async fn multiplexed_home_sse_respects_buffered_delivery_and_emits_typing_cadence() {
+    use opensecond_api::live::{
+        LivePlanEvent, LiveQueueEvent, LiveSnapshot, LiveSubagentEvent, LiveTurnEnd,
+        LiveTypingEvent, LiveTypingState, TurnEndReason,
+    };
+    use opensecond_api::time::Timestamp;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    let mut stream = open(
+        &app,
+        Call::get(&format!(
+            "/api/live?v=5&scope=home&delivery=buffered&streamId=home-stream-buf&focusRoom={}",
+            RoomId::MAIN.get()
+        ))
+        .token(&session),
+    )
+    .await;
+
+    let hub = app.state.live();
+    let room = RoomId::MAIN;
+    let started = Timestamp::from("2026-12-25T12:05:00Z".to_owned());
+    let turn = hub.begin_turn(room, started, Some("Thinking…".to_owned()));
+    hub.push_doing(room, "Checking calendar".to_owned());
+    hub.push_delta(room, true, "Buffered reply ");
+    hub.push_think(room, true, "Internal reasoning", Some("Plan".to_owned()));
+    hub.push_plan(room, Some("acp_steps".to_owned()), &sample_v5_plan_items());
+    hub.push_subagents(room, &[sample_subagent()]);
+    hub.push_queue(room, vec![sample_queued_message()]);
+    hub.push_message(
+        room,
+        Some(turn),
+        sample_chat_message(2, "Buffered message", "2026-12-25T12:05:02Z"),
+    );
+    hub.end_turn(room, Some(turn), TurnEndReason::Replied, None);
+
+    let mut saw_snapshot = false;
+    let mut typing_states = Vec::new();
+    let mut saw_thinking_steps = false;
+    let mut saw_plan = false;
+    let mut saw_subagent = false;
+    let mut saw_queue = false;
+    let mut saw_end = false;
+    while !saw_end {
+        let (name, data) = stream.next_named().await;
+        match name.as_deref() {
+            Some("delta" | "think" | "chat_message") => {
+                panic!("buffered multiplexed Home SSE must not emit {name:?}: {data}");
+            }
+            Some("snapshot") => {
+                let snap: LiveSnapshot = serde_json::from_str(&data).unwrap();
+                if let Some(live) = snap.live {
+                    assert!(live.text.is_empty(), "{data}");
+                    assert!(live.steps.is_empty(), "{data}");
+                }
+                saw_snapshot = true;
+            }
+            Some("typing") => {
+                let typing: LiveTypingEvent = serde_json::from_str(&data).unwrap();
+                if !typing.thinking_steps.is_empty() {
+                    saw_thinking_steps = true;
+                }
+                typing_states.push(typing.state);
+            }
+            Some("plan") => {
+                let _: LivePlanEvent = serde_json::from_str(&data).unwrap();
+                saw_plan = true;
+            }
+            Some("subagent") => {
+                let _: LiveSubagentEvent = serde_json::from_str(&data).unwrap();
+                saw_subagent = true;
+            }
+            Some("queue") => {
+                let _: LiveQueueEvent = serde_json::from_str(&data).unwrap();
+                saw_queue = true;
+            }
+            Some("turn_end") => {
+                let _: LiveTurnEnd = serde_json::from_str(&data).unwrap();
+                saw_end = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_snapshot && saw_plan && saw_subagent && saw_queue && saw_end);
+    assert!(
+        saw_thinking_steps,
+        "expected typing frame with thinkingSteps"
+    );
+    assert!(
+        typing_states.contains(&LiveTypingState::Thinking),
+        "{typing_states:?}"
+    );
+    assert!(
+        typing_states.contains(&LiveTypingState::Tooling),
+        "{typing_states:?}"
+    );
+    assert!(
+        typing_states.contains(&LiveTypingState::Composing),
+        "{typing_states:?}"
+    );
+    assert_eq!(typing_states.last(), Some(&LiveTypingState::Idle));
+}
+
+#[tokio::test]
+async fn multiplexed_home_sse_forwards_workspace_broadcasts() {
+    use opensecond_api::approvals::{APPROVALS_EVENT, ApprovalState, ApprovalsEvent};
+    use opensecond_api::goals::{GOALS_EVENT, GoalsEvent};
+    use opensecond_api::ids::ApprovalId;
+    use opensecond_api::onboarding::{
+        ONBOARDING_CHANGED_EVENT, OnboardingChangedEvent, OnboardingStage,
+    };
+    use opensecond_api::provisioning::{
+        PROVISIONING_EVENT, ProvisionProgressEvent, ProvisionProgressKind, ProvisionStage,
+    };
+    use opensecond_api::time::Timestamp;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    let mut stream = open(
+        &app,
+        Call::get(&format!(
+            "/api/live?v=5&scope=home&streamId=home-stream-ws&focusRoom={}",
+            RoomId::MAIN.get()
+        ))
+        .token(&session),
+    )
+    .await;
+
+    app.state.approvals().events().send(ApprovalsEvent {
+        id: ApprovalId::new(9),
+        state: ApprovalState::Pending,
+        pending: 2,
+    });
+    app.state.plan().announce(Some(7), "set");
+    app.state
+        .live()
+        .publish_onboarding_changed(OnboardingChangedEvent {
+            stage: OnboardingStage::Active,
+            done_count: 1,
+            total_count: 9,
+            required_done_count: 1,
+            required_total_count: 7,
+            next_step_id: None,
+            dismissed: false,
+            completed: false,
+            changed_steps: Vec::new(),
+            emitted_at: Timestamp::from("2026-12-25T12:00:00Z".to_owned()),
+        });
+    app.state
+        .live()
+        .publish_provisioning_progress(ProvisionProgressEvent {
+            run_id: "prov_1".to_owned(),
+            sequence: 0,
+            stage: ProvisionStage::CreatingServer,
+            elapsed_ms: 100,
+            server_id: None,
+            ipv4: None,
+            event: ProvisionProgressKind::Entered,
+            timestamp: "2026-12-25T12:00:00Z".to_owned(),
+        });
+
+    let mut saw_approvals = false;
+    let mut saw_goals = false;
+    let mut saw_onboarding = false;
+    let mut saw_provisioning = false;
+    while !(saw_approvals && saw_goals && saw_onboarding && saw_provisioning) {
+        let (name, data) = stream.next_named().await;
+        match name.as_deref() {
+            Some(APPROVALS_EVENT) => {
+                let ev: ApprovalsEvent = serde_json::from_str(&data).unwrap();
+                assert_eq!(ev.id, ApprovalId::new(9));
+                assert_eq!(ev.pending, 2);
+                saw_approvals = true;
+            }
+            Some(GOALS_EVENT) => {
+                let ev: GoalsEvent = serde_json::from_str(&data).unwrap();
+                assert_eq!(ev.change, "set");
+                saw_goals = true;
+            }
+            Some(ONBOARDING_CHANGED_EVENT) => {
+                let ev: OnboardingChangedEvent = serde_json::from_str(&data).unwrap();
+                assert_eq!(ev.stage, OnboardingStage::Active);
+                saw_onboarding = true;
+            }
+            Some(PROVISIONING_EVENT) => {
+                let ev: ProvisionProgressEvent = serde_json::from_str(&data).unwrap();
+                assert_eq!(ev.run_id, "prov_1");
+                assert_eq!(ev.stage, ProvisionStage::CreatingServer);
+                saw_provisioning = true;
+            }
+            _ => {}
+        }
+    }
 }

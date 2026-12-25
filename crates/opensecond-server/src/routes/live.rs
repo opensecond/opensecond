@@ -260,16 +260,54 @@ pub(super) async fn live(
         } else {
             None
         };
+        let resolved = resolve_live_stream(params.v, params.delivery);
+        let stream_version =
+            StreamVersion(resolved.map_or(opensecond_api::live::LIVE_STREAM_V5, |r| r.version));
+        let buffered = resolved.is_some_and(|r| r.buffered);
         let stream = match focus_reg {
-            Some((guard, focus_rx)) => futures_util::future::Either::Left(multiplexed_home_stream(
-                replayed,
-                rx,
-                access_scope,
-                app.live().clone(),
-                guard,
-                focus_rx,
-                app.stopping().clone(),
-            )),
+            Some((guard, focus_rx)) => {
+                let default_agent_name = if buffered {
+                    Some(default_agent_name(&app).await)
+                } else {
+                    None
+                };
+                // Subscribe before returning HTTP 200 (and before awaiting DB task steps) so
+                // events published immediately after connecting are never dropped.
+                let initial_room_sub = if let Some(room) = initial_focus {
+                    let (snap, sub) = app.live().subscribe_v2(room);
+                    let task_steps = app.tasks().thinking_steps_for_room(room).await;
+                    Some(InitialRoomSubscription {
+                        room,
+                        snapshot: snap,
+                        receiver: sub,
+                        task_steps,
+                    })
+                } else {
+                    None
+                };
+                let workspace_broadcasts = matches!(access_scope, SyncAccessScope::OwnerWorkspace)
+                    .then(|| HomeWorkspaceBroadcasts {
+                        approvals: app.approvals().events().subscribe(),
+                        goals: app.plan().events().subscribe(),
+                        onboarding: app.live().subscribe_onboarding_changed(),
+                        provisioning: app.live().subscribe_provisioning_progress(),
+                    });
+                futures_util::future::Either::Left(multiplexed_home_stream(MultiplexedHomeConfig {
+                    replayed,
+                    rx,
+                    scope: access_scope,
+                    hub: app.live().clone(),
+                    tasks: app.tasks().clone(),
+                    focus_guard: guard,
+                    focus_rx,
+                    initial_focus,
+                    initial_room_sub,
+                    version: stream_version,
+                    default_agent_name,
+                    workspace_broadcasts,
+                    stopping: app.stopping().clone(),
+                }))
+            }
             None => futures_util::future::Either::Right(sync_entity_stream(
                 replayed,
                 rx,
@@ -430,6 +468,16 @@ pub(super) async fn live(
     ([NO_BUFFERING], Sse::new(events).keep_alive(keep_alive)).into_response()
 }
 
+async fn default_agent_name(app: &AppState) -> String {
+    app.ember_name()
+        .name()
+        .await
+        .ok()
+        .map(|page| page.name)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "OpenSecond".to_owned())
+}
+
 async fn build_live_stream(
     app: &AppState,
     room: RoomId,
@@ -439,14 +487,7 @@ async fn build_live_stream(
     let initial_task_steps = app.tasks().thinking_steps_for_room(room).await;
     match resolved {
         Some(resolved) if resolved.buffered => {
-            let default_agent_name = app
-                .ember_name()
-                .name()
-                .await
-                .ok()
-                .map(|page| page.name)
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| "OpenSecond".to_owned());
+            let default_agent_name = default_agent_name(app).await;
             Box::pin(events_buffered_scoped(
                 app.live().clone(),
                 room,
@@ -783,7 +824,7 @@ fn live_message_visible_in_scope(
     )
 }
 
-/// Updates the focused room subscribed for ephemeral typing/step frames on an active multiplexed
+/// Updates the focused room subscribed for ephemeral live events on an active multiplexed
 /// Home SSE `v=5` stream opened with `?scope=home&streamId=...`.
 #[utoipa::path(
     put,
@@ -821,19 +862,413 @@ pub(super) async fn focus(
     axum::Json(LiveFocusReply {
         ok: true,
         room: body.room,
+        full_ephemeral: true,
     })
     .into_response()
 }
 
-fn multiplexed_home_stream(
+struct HomeWorkspaceBroadcasts {
+    approvals: watch::Receiver<Option<ApprovalsEvent>>,
+    goals: broadcast::Receiver<opensecond_api::goals::GoalsEvent>,
+    onboarding: broadcast::Receiver<opensecond_api::onboarding::OnboardingChangedEvent>,
+    provisioning: broadcast::Receiver<opensecond_api::provisioning::ProvisionProgressEvent>,
+}
+
+struct BufferedFocusState {
+    default_agent_name: String,
+    origin: tokio::time::Instant,
+    tracker: BufferedRelayTracker,
+    pending_steps: std::collections::BTreeMap<u64, LiveStepEvent>,
+}
+
+impl BufferedFocusState {
+    fn new(default_agent_name: String) -> Self {
+        let tracker = BufferedRelayTracker::new("main", default_agent_name.clone());
+        Self {
+            default_agent_name,
+            origin: tokio::time::Instant::now(),
+            tracker,
+            pending_steps: std::collections::BTreeMap::new(),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.origin = tokio::time::Instant::now();
+        self.tracker = BufferedRelayTracker::new("main", self.default_agent_name.clone());
+        self.pending_steps.clear();
+    }
+
+    fn next_deadline(&self) -> Option<tokio::time::Instant> {
+        self.tracker
+            .next_deadline_ms()
+            .map(|ms| self.origin + Duration::from_millis(ms))
+    }
+
+    fn now_ms(&self) -> u64 {
+        elapsed_ms(self.origin)
+    }
+}
+
+struct InitialRoomSubscription {
+    room: RoomId,
+    snapshot: LiveSnapshot,
+    receiver: broadcast::Receiver<Streamed>,
+    task_steps: Vec<ThinkingStep>,
+}
+
+struct MultiplexedHomeConfig {
     replayed: Vec<SyncLiveEvent>,
-    mut rx: broadcast::Receiver<SyncLiveEvent>,
+    rx: broadcast::Receiver<SyncLiveEvent>,
     scope: SyncAccessScope,
     hub: LiveHub,
+    tasks: crate::services::tasks::TaskService,
     focus_guard: crate::services::live::HomeFocusGuard,
-    mut focus_rx: watch::Receiver<Option<RoomId>>,
+    focus_rx: watch::Receiver<Option<RoomId>>,
+    initial_focus: Option<RoomId>,
+    initial_room_sub: Option<InitialRoomSubscription>,
+    version: StreamVersion,
+    default_agent_name: Option<String>,
+    workspace_broadcasts: Option<HomeWorkspaceBroadcasts>,
     stopping: CancellationToken,
-) -> impl Stream<Item = Result<Event, Infallible>> {
+}
+
+/// Backpressure policy for a focused-room ephemeral SSE frame on multiplexed Home SSE.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EphemeralDelivery {
+    /// Reliable delivery (`tx.send().await`): preserved under transient backpressure.
+    Reliable,
+    /// Non-blocking best-effort delivery (`tx.try_send()`): drops superseded high-frequency
+    /// frames when the outbound buffer is full.
+    BestEffort,
+}
+
+fn focused_room_ephemeral_event(event: &RoomStreamEvent) -> Option<(Event, EphemeralDelivery)> {
+    match event {
+        RoomStreamEvent::Message(_) => None,
+        RoomStreamEvent::Snapshot(_) | RoomStreamEvent::TurnEnd(_) | RoomStreamEvent::Queue(_) => {
+            Some((stream_event(event), EphemeralDelivery::Reliable))
+        }
+        RoomStreamEvent::Delta(_)
+        | RoomStreamEvent::Think(_)
+        | RoomStreamEvent::Step(_)
+        | RoomStreamEvent::Plan(_)
+        | RoomStreamEvent::Subagent(_)
+        | RoomStreamEvent::Typing(_) => Some((stream_event(event), EphemeralDelivery::BestEffort)),
+    }
+}
+
+async fn send_focused_event(
+    tx: &mpsc::Sender<Event>,
+    event: Event,
+    delivery: EphemeralDelivery,
+) -> bool {
+    match delivery {
+        EphemeralDelivery::Reliable => tx.send(event).await.is_ok(),
+        EphemeralDelivery::BestEffort => match tx.try_send(event) {
+            Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => true,
+            Err(mpsc::error::TrySendError::Closed(_)) => false,
+        },
+    }
+}
+
+async fn emit_focused_snapshot(
+    snap: LiveSnapshot,
+    version: StreamVersion,
+    buffered: Option<&mut BufferedFocusState>,
+    fallback_task_steps: &[ThinkingStep],
+    emit_idle_snapshot: bool,
+    tx: &mpsc::Sender<Event>,
+) -> bool {
+    let active = snap.live.is_some() || (version.lanes() && !snap.lanes.is_empty());
+    if !emit_idle_snapshot && !active {
+        return true;
+    }
+    if let Some(buf) = buffered {
+        buf.pending_steps.clear();
+        let fallback_started_at = opensecond_core::SystemClock.now().to_string();
+        let now_ms = buf.now_ms();
+        let (scrubbed, frames) = scrub_snapshot_and_seed(
+            snap,
+            version,
+            &mut buf.tracker,
+            &fallback_started_at,
+            fallback_task_steps,
+            now_ms,
+        );
+        if !send_focused_event(
+            tx,
+            stream_event(&RoomStreamEvent::Snapshot(Box::new(scrubbed))),
+            EphemeralDelivery::Reliable,
+        )
+        .await
+        {
+            return false;
+        }
+        for frame in frames {
+            if !send_focused_event(
+                tx,
+                stream_event(&RoomStreamEvent::Typing(typing_frame_to_api(frame))),
+                EphemeralDelivery::BestEffort,
+            )
+            .await
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    let event = version.snapshot(snap);
+    if let Some((ev, delivery)) = focused_room_ephemeral_event(&event) {
+        return send_focused_event(tx, ev, delivery).await;
+    }
+    true
+}
+
+async fn handle_focused_room_event_streaming(
+    streamed: Streamed,
+    version: StreamVersion,
+    tx: &mpsc::Sender<Event>,
+) -> bool {
+    if streamed.lane && !version.lanes() {
+        return true;
+    }
+    let event = match streamed.event {
+        RoomStreamEvent::Snapshot(snap) => version.snapshot(*snap),
+        RoomStreamEvent::Plan(_) | RoomStreamEvent::Subagent(_) if !version.v3() => return true,
+        other => other,
+    };
+    if let Some((ev, delivery)) = focused_room_ephemeral_event(&event) {
+        return send_focused_event(tx, ev, delivery).await;
+    }
+    true
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "handles all RoomStreamEvent variants cleanly for buffered multiplexed Home SSE"
+)]
+async fn handle_focused_room_event_buffered(
+    streamed: Streamed,
+    version: StreamVersion,
+    buf: &mut BufferedFocusState,
+    fallback_task_steps: &[ThinkingStep],
+    tx: &mpsc::Sender<Event>,
+) -> bool {
+    if streamed.lane && !version.lanes() {
+        return true;
+    }
+    let now_ms = buf.now_ms();
+    let fallback_started_at = opensecond_core::SystemClock.now().to_string();
+    match streamed.event {
+        RoomStreamEvent::Snapshot(snap) => {
+            emit_focused_snapshot(*snap, version, Some(buf), fallback_task_steps, true, tx).await
+        }
+        RoomStreamEvent::Delta(delta) => {
+            if let Some(frame) = buf.tracker.on_delta(
+                delta.turn,
+                delta.seq,
+                delta.agent_id.as_deref(),
+                delta.agent_name.as_deref(),
+                &fallback_started_at,
+                now_ms,
+            ) {
+                return send_focused_event(
+                    tx,
+                    stream_event(&RoomStreamEvent::Typing(typing_frame_to_api(frame))),
+                    EphemeralDelivery::BestEffort,
+                )
+                .await;
+            }
+            true
+        }
+        RoomStreamEvent::Think(think) => {
+            if let Some(frame) = buf.tracker.on_think(
+                think.turn,
+                think.seq,
+                think.agent_id.as_deref(),
+                think.agent_name.as_deref(),
+                &fallback_started_at,
+                now_ms,
+            ) {
+                return send_focused_event(
+                    tx,
+                    stream_event(&RoomStreamEvent::Typing(typing_frame_to_api(frame))),
+                    EphemeralDelivery::BestEffort,
+                )
+                .await;
+            }
+            true
+        }
+        RoomStreamEvent::Step(step) => {
+            let has_running_tool = step
+                .steps
+                .iter()
+                .any(|s| s.status == LiveStepStatus::Running);
+            let typing = buf.tracker.on_step(
+                step.turn,
+                step.seq,
+                step.agent_id.as_deref(),
+                step.agent_name.as_deref(),
+                step.doing.as_deref(),
+                has_running_tool,
+                &fallback_started_at,
+                now_ms,
+            );
+            buf.pending_steps.insert(step.turn, step);
+            if let Some(frame) = typing {
+                return send_focused_event(
+                    tx,
+                    stream_event(&RoomStreamEvent::Typing(typing_frame_to_api(frame))),
+                    EphemeralDelivery::BestEffort,
+                )
+                .await;
+            }
+            true
+        }
+        RoomStreamEvent::Plan(mut plan) => {
+            if plan.thinking_steps.is_empty() && !plan.items.is_empty() {
+                plan.thinking_steps = live_plan_to_thinking_steps(&plan.items);
+            }
+            let typing = buf.tracker.on_plan(
+                plan.turn,
+                plan.seq,
+                plan.agent_id.as_deref(),
+                plan.agent_name.as_deref(),
+                plan_progress(&plan.items),
+                api_thinking_steps_to_frames(&plan.thinking_steps),
+                &fallback_started_at,
+                now_ms,
+            );
+            if let Some(frame) = typing
+                && !send_focused_event(
+                    tx,
+                    stream_event(&RoomStreamEvent::Typing(typing_frame_to_api(frame))),
+                    EphemeralDelivery::BestEffort,
+                )
+                .await
+            {
+                return false;
+            }
+            if version.v3() {
+                return send_focused_event(
+                    tx,
+                    stream_event(&RoomStreamEvent::Plan(plan)),
+                    EphemeralDelivery::BestEffort,
+                )
+                .await;
+            }
+            true
+        }
+        RoomStreamEvent::Subagent(sub) => {
+            let any_running = sub
+                .subagents
+                .iter()
+                .any(|s| s.status == LiveSubagentStatus::Running);
+            let typing = buf.tracker.on_subagent(
+                sub.turn,
+                sub.seq,
+                sub.agent_id.as_deref(),
+                sub.agent_name.as_deref(),
+                any_running,
+                &fallback_started_at,
+                now_ms,
+            );
+            if let Some(frame) = typing
+                && !send_focused_event(
+                    tx,
+                    stream_event(&RoomStreamEvent::Typing(typing_frame_to_api(frame))),
+                    EphemeralDelivery::BestEffort,
+                )
+                .await
+            {
+                return false;
+            }
+            if version.v3() {
+                return send_focused_event(
+                    tx,
+                    stream_event(&RoomStreamEvent::Subagent(sub)),
+                    EphemeralDelivery::BestEffort,
+                )
+                .await;
+            }
+            true
+        }
+        RoomStreamEvent::Typing(typing) => {
+            send_focused_event(
+                tx,
+                stream_event(&RoomStreamEvent::Typing(typing)),
+                EphemeralDelivery::BestEffort,
+            )
+            .await
+        }
+        // Persisted chat messages arrive via the Home sync stream; avoid duplicating them here.
+        RoomStreamEvent::Message(msg) => {
+            if let Some(turn) = msg.turn {
+                buf.tracker.clear_pending_step(turn);
+                if let Some(step) = buf.pending_steps.remove(&turn) {
+                    return send_focused_event(
+                        tx,
+                        stream_event(&RoomStreamEvent::Step(step)),
+                        EphemeralDelivery::BestEffort,
+                    )
+                    .await;
+                }
+            }
+            true
+        }
+        RoomStreamEvent::TurnEnd(end) => {
+            buf.pending_steps.remove(&end.turn);
+            if let Some(idle) = buf.tracker.end_turn(end.turn, end.seq)
+                && !send_focused_event(
+                    tx,
+                    stream_event(&RoomStreamEvent::Typing(typing_frame_to_api(idle))),
+                    EphemeralDelivery::BestEffort,
+                )
+                .await
+            {
+                return false;
+            }
+            send_focused_event(
+                tx,
+                stream_event(&RoomStreamEvent::TurnEnd(end)),
+                EphemeralDelivery::Reliable,
+            )
+            .await
+        }
+        RoomStreamEvent::Queue(queue) => {
+            send_focused_event(
+                tx,
+                stream_event(&RoomStreamEvent::Queue(queue)),
+                EphemeralDelivery::Reliable,
+            )
+            .await
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "coordinates sync replay/live tail, dynamic room focus switching, buffered timers, and lag recovery"
+)]
+fn multiplexed_home_stream(
+    config: MultiplexedHomeConfig,
+) -> std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> {
+    let MultiplexedHomeConfig {
+        replayed,
+        mut rx,
+        scope,
+        hub,
+        tasks,
+        focus_guard,
+        mut focus_rx,
+        initial_focus,
+        initial_room_sub,
+        version,
+        default_agent_name,
+        workspace_broadcasts,
+        stopping,
+    } = config;
+    let task_stopping = stopping.clone();
     let (tx, out_rx) = mpsc::channel::<Event>(128);
     tokio::spawn(async move {
         let _guard = focus_guard;
@@ -853,20 +1288,70 @@ fn multiplexed_home_stream(
                 return;
             }
         }
-        let mut current_focus = *focus_rx.borrow_and_update();
-        let mut room_rx = current_focus.filter(|r| scope.allows_room(*r)).map(|r| {
-            let (initial_snap, sub) = hub.subscribe_v2(r);
-            if (initial_snap.live.is_some() || !initial_snap.lanes.is_empty())
-                && let Ok(json) = serde_json::to_string(&initial_snap)
-            {
-                drop(tx.try_send(Event::default().event(SNAPSHOT_EVENT).data(json)));
+        let mut buffered = default_agent_name.map(BufferedFocusState::new);
+        let mut current_focus = initial_focus;
+        let (mut room_rx, mut fallback_task_steps) = match initial_room_sub {
+            Some(InitialRoomSubscription {
+                room,
+                snapshot,
+                receiver,
+                task_steps,
+            }) if current_focus == Some(room) && scope.allows_room(room) => {
+                if !emit_focused_snapshot(
+                    snapshot,
+                    version,
+                    buffered.as_mut(),
+                    &task_steps,
+                    false,
+                    &tx,
+                )
+                .await
+                {
+                    return;
+                }
+                (Some(receiver), task_steps)
             }
-            sub
-        });
+            _ => (None, Vec::new()),
+        };
         loop {
+            let next_deadline = buffered
+                .as_ref()
+                .and_then(BufferedFocusState::next_deadline);
             tokio::select! {
                 () = tx.closed() => return,
-                () = stopping.cancelled() => return,
+                () = task_stopping.cancelled() => return,
+                () = async {
+                    if let Some(at) = next_deadline {
+                        tokio::time::sleep_until(at).await;
+                    }
+                }, if next_deadline.is_some() => {
+                    if let Some(buf) = buffered.as_mut() {
+                        let now_ms = buf.now_ms();
+                        for turn in buf.tracker.take_due_steps(now_ms) {
+                            if let Some(step) = buf.pending_steps.remove(&turn)
+                                && !send_focused_event(
+                                    &tx,
+                                    stream_event(&RoomStreamEvent::Step(step)),
+                                    EphemeralDelivery::BestEffort,
+                                )
+                                .await
+                            {
+                                return;
+                            }
+                        }
+                        for frame in buf.tracker.take_due_heartbeats(now_ms) {
+                            if !send_focused_event(
+                                &tx,
+                                stream_event(&RoomStreamEvent::Typing(typing_frame_to_api(frame))),
+                                EphemeralDelivery::BestEffort,
+                            )
+                            .await
+                            {
+                                return;
+                            }
+                        }
+                    }
+                }
                 changed = focus_rx.changed() => {
                     if changed.is_err() {
                         return;
@@ -874,15 +1359,29 @@ fn multiplexed_home_stream(
                     let next = *focus_rx.borrow_and_update();
                     if next != current_focus {
                         current_focus = next;
-                        room_rx = current_focus.filter(|r| scope.allows_room(*r)).map(|r| {
+                        if let Some(buf) = buffered.as_mut() {
+                            buf.reset();
+                        }
+                        fallback_task_steps.clear();
+                        room_rx = None;
+                        if let Some(r) = current_focus.filter(|r| scope.allows_room(*r)) {
+                            // Subscribe BEFORE reading task thinking steps so no room event is lost.
                             let (initial_snap, sub) = hub.subscribe_v2(r);
-                            if (initial_snap.live.is_some() || !initial_snap.lanes.is_empty())
-                                && let Ok(json) = serde_json::to_string(&initial_snap)
+                            fallback_task_steps = tasks.thinking_steps_for_room(r).await;
+                            room_rx = Some(sub);
+                            if !emit_focused_snapshot(
+                                initial_snap,
+                                version,
+                                buffered.as_mut(),
+                                &fallback_task_steps,
+                                false,
+                                &tx,
+                            )
+                            .await
                             {
-                                drop(tx.try_send(Event::default().event(SNAPSHOT_EVENT).data(json)));
+                                return;
                             }
-                            sub
-                        });
+                        }
                     }
                 }
                 recv = rx.recv() => match recv {
@@ -909,35 +1408,69 @@ fn multiplexed_home_stream(
                         Some(sub) => sub.recv().await,
                         None => std::future::pending().await,
                     }
-                } => {
-                    if let Ok(streamed) = maybe_room
-                        && let Some(ev) = focused_room_ephemeral_event(streamed.event)
-                    {
-                        // Non-blocking send drops superseded ephemeral typing/step frames under backpressure.
-                        drop(tx.try_send(ev));
+                } => match maybe_room {
+                    Ok(streamed) => {
+                        let ok = if let Some(buf) = buffered.as_mut() {
+                            handle_focused_room_event_buffered(
+                                streamed,
+                                version,
+                                buf,
+                                &fallback_task_steps,
+                                &tx,
+                            )
+                            .await
+                        } else {
+                            handle_focused_room_event_streaming(streamed, version, &tx).await
+                        };
+                        if !ok {
+                            return;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        if let Some(focused) = current_focus.filter(|r| scope.allows_room(*r)) {
+                            let (snap, fresh) = hub.subscribe_v2(focused);
+                            room_rx = Some(fresh);
+                            if !emit_focused_snapshot(
+                                snap,
+                                version,
+                                buffered.as_mut(),
+                                &fallback_task_steps,
+                                true,
+                                &tx,
+                            )
+                            .await
+                            {
+                                return;
+                            }
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Closed) => {
+                        room_rx = None;
                     }
                 }
             }
         }
     });
-    futures_util::stream::unfold(out_rx, |mut rx| async move {
+    let core = futures_util::stream::unfold(out_rx, |mut rx| async move {
         rx.recv().await.map(|event| (Ok(event), rx))
-    })
-}
-
-fn focused_room_ephemeral_event(event: RoomStreamEvent) -> Option<Event> {
-    match event {
-        RoomStreamEvent::Snapshot(snap) => serde_json::to_string(&snap)
-            .ok()
-            .map(|json| Event::default().event(SNAPSHOT_EVENT).data(json)),
-        RoomStreamEvent::Step(step) => serde_json::to_string(&step)
-            .ok()
-            .map(|json| Event::default().event(STEP_EVENT).data(json)),
-        RoomStreamEvent::TurnEnd(end) => serde_json::to_string(&end)
-            .ok()
-            .map(|json| Event::default().event(TURN_END_EVENT).data(json)),
-        _ => None,
-    }
+    });
+    let Some(ws) = workspace_broadcasts else {
+        return Box::pin(core);
+    };
+    let with_approvals =
+        futures_util::stream::select(core, approval_events(Some(ws.approvals), stopping.clone()));
+    let with_goals = futures_util::stream::select(
+        with_approvals,
+        broadcast_json_events(ws.goals, GOALS_EVENT, stopping.clone()),
+    );
+    let with_onboarding = futures_util::stream::select(
+        with_goals,
+        broadcast_json_events(ws.onboarding, ONBOARDING_CHANGED_EVENT, stopping.clone()),
+    );
+    Box::pin(futures_util::stream::select(
+        with_onboarding,
+        broadcast_json_events(ws.provisioning, PROVISIONING_EVENT, stopping),
+    ))
 }
 
 fn sync_entity_stream(
@@ -1758,5 +2291,174 @@ mod tests {
 
         stop.cancel();
         handle.await.expect("relay task exits cleanly");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustively verifies every RoomStreamEvent variant in one table"
+    )]
+    fn focused_room_ephemeral_event_covers_all_variants_and_skips_only_message() {
+        use opensecond_api::chat::ChatMessage;
+        use opensecond_api::ids::MessageId;
+        use opensecond_api::live::{
+            LiveMessageEvent, LivePlanEvent, LiveQueueEvent, LiveSubagentEvent, LiveTurnEnd,
+            TurnEndReason,
+        };
+        use opensecond_api::time::Timestamp;
+
+        let ts = Timestamp::from("2026-12-25T12:00:00Z".to_owned());
+        let reliable = [
+            RoomStreamEvent::Snapshot(Box::new(LiveSnapshot {
+                seq: 1,
+                live: None,
+                lanes: Vec::new(),
+            })),
+            RoomStreamEvent::TurnEnd(LiveTurnEnd {
+                turn: 1,
+                seq: 2,
+                reason: TurnEndReason::Replied,
+                message_id: None,
+                agent_id: None,
+                agent_name: None,
+            }),
+            RoomStreamEvent::Queue(LiveQueueEvent { queued: Vec::new() }),
+        ];
+        for event in &reliable {
+            let result = focused_room_ephemeral_event(event);
+            assert!(
+                matches!(result, Some((_, EphemeralDelivery::Reliable))),
+                "expected Reliable delivery"
+            );
+        }
+
+        let best_effort = [
+            RoomStreamEvent::Delta(LiveDelta {
+                turn: 1,
+                seq: 3,
+                start: true,
+                text: "hi".to_owned(),
+                agent_id: None,
+                agent_name: None,
+            }),
+            RoomStreamEvent::Think(LiveThink {
+                turn: 1,
+                seq: 4,
+                start: true,
+                text: "hmm".to_owned(),
+                heading: None,
+                agent_id: None,
+                agent_name: None,
+            }),
+            RoomStreamEvent::Step(LiveStepEvent {
+                turn: 1,
+                seq: 5,
+                doing: Some("Checking".to_owned()),
+                steps: Vec::new(),
+                groups: Vec::new(),
+                agent_id: None,
+                agent_name: None,
+            }),
+            RoomStreamEvent::Plan(LivePlanEvent {
+                turn: 1,
+                seq: 6,
+                source: None,
+                items: Vec::new(),
+                thinking_steps: Vec::new(),
+                agent_id: None,
+                agent_name: None,
+            }),
+            RoomStreamEvent::Subagent(LiveSubagentEvent {
+                turn: 1,
+                seq: 7,
+                subagents: Vec::new(),
+                agent_id: None,
+                agent_name: None,
+            }),
+            RoomStreamEvent::Typing(LiveTypingEvent {
+                turn: 1,
+                seq: 8,
+                agent_id: "main".to_owned(),
+                agent_name: "Lead".to_owned(),
+                state: LiveTypingState::Thinking,
+                hint: None,
+                started_at: ts.clone(),
+                plan: None,
+                thinking_steps: Vec::new(),
+            }),
+        ];
+        for event in &best_effort {
+            let result = focused_room_ephemeral_event(event);
+            assert!(
+                matches!(result, Some((_, EphemeralDelivery::BestEffort))),
+                "expected BestEffort delivery"
+            );
+        }
+
+        let msg = RoomStreamEvent::Message(Box::new(LiveMessageEvent {
+            seq: Some(9),
+            room_id: Some(opensecond_api::ids::RoomId::new(1)),
+            turn: Some(1),
+            message: ChatMessage {
+                id: MessageId::new(1),
+                mine: false,
+                event: false,
+                text: "hello".to_owned(),
+                time: "now".to_owned(),
+                at: ts,
+                files: Vec::new(),
+                reply: None,
+                quotes: Vec::new(),
+                refs: Vec::new(),
+                trace: None,
+                threads: Vec::new(),
+                rollup: None,
+                pinned: false,
+                proposals: Vec::new(),
+                suggested_replies: Vec::new(),
+                author_agent_id: None,
+                blocks: Vec::new(),
+            },
+            agent_id: None,
+            agent_name: None,
+            client_id: None,
+            is_guest_authored: false,
+        }));
+        assert!(focused_room_ephemeral_event(&msg).is_none());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn send_focused_event_drops_best_effort_when_full_and_delivers_reliable() {
+        let (tx, mut rx) = mpsc::channel::<Event>(1);
+        assert!(
+            send_focused_event(
+                &tx,
+                Event::default().event(STEP_EVENT).data("first"),
+                EphemeralDelivery::BestEffort,
+            )
+            .await
+        );
+        // Channel is now full: best-effort drops without blocking and keeps the loop alive.
+        assert!(
+            send_focused_event(
+                &tx,
+                Event::default().event(DELTA_EVENT).data("dropped"),
+                EphemeralDelivery::BestEffort,
+            )
+            .await
+        );
+        let first = format!("{:?}", rx.recv().await.expect("first event"));
+        assert!(first.contains("first"), "{first}");
+        // Once drained, reliable delivery succeeds.
+        assert!(
+            send_focused_event(
+                &tx,
+                Event::default().event(TURN_END_EVENT).data("done"),
+                EphemeralDelivery::Reliable,
+            )
+            .await
+        );
+        let done = format!("{:?}", rx.recv().await.expect("reliable event"));
+        assert!(done.contains("done"), "{done}");
     }
 }
