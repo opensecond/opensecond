@@ -16,6 +16,7 @@ function toBytes(buffer: ArrayBuffer | null): Uint8Array | null {
 function adaptNitroHybrid(hybrid: NativeCryptoHybrid): NativeCryptoBridge {
   return {
     isZstdSupported: () => hybrid.isZstdSupported(),
+    isZstdDictSupported: () => hybrid.isZstdDictSupported(),
     x25519KeyPair: () => new Uint8Array(hybrid.x25519KeyPair()),
     x25519PublicKey: (privateKey) => new Uint8Array(hybrid.x25519PublicKey(toArrayBuffer(privateKey))),
     x25519SharedSecret: (privateKey, publicKey) => toBytes(hybrid.x25519SharedSecret(toArrayBuffer(privateKey), toArrayBuffer(publicKey))),
@@ -36,6 +37,7 @@ function adaptNitroHybrid(hybrid: NativeCryptoHybrid): NativeCryptoBridge {
     hmacSha256: (key, data) => new Uint8Array(hybrid.hmacSha256(toArrayBuffer(key), toArrayBuffer(data))),
     decompressGzip: (data) => new Uint8Array(hybrid.decompressGzip(toArrayBuffer(data))),
     decompressZstd: (data) => toBytes(hybrid.decompressZstd(toArrayBuffer(data))),
+    decompressZstdWithDict: (data, dict) => toBytes(hybrid.decompressZstdWithDict(toArrayBuffer(data), toArrayBuffer(dict))),
     compressZstd: (data, level) => toBytes(hybrid.compressZstd(toArrayBuffer(data), level)),
   };
 }

@@ -1,4 +1,4 @@
-import { gzipSync, zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { gzipSync, zstdCompressSync, zstdDecompressSync, type ZstdOptions } from "node:zlib";
 import { concatBytes, decodeBase64Url, fromHex, toHex, u64le, utf8Decode, utf8Encode, type KeyValueStorage } from "@opensecond/connect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connectVectors } from "@/test/vectors";
@@ -9,9 +9,13 @@ import {
   getNativeCryptoBackend,
   registerNativeCryptoBridge,
   resetNativeCryptoBackend,
+  toConnectCryptoProvider,
   type NativeCryptoBackend,
   type NativeCryptoBridge,
 } from "./nativeCrypto";
+
+// @types/node ~22.18 omits the Node 22.23 Zstd `dictionary` option on ZstdOptions.
+const withDict = (dictionary: Uint8Array): ZstdOptions => ({ dictionary }) as unknown as ZstdOptions;
 
 interface SealedKeysFixture {
   ephemeral: { device: { public: string; scalar: string }; machine: { public: string; scalar: string } };
@@ -404,5 +408,47 @@ describe("NativeCryptoBackend (pure-JS fallback & shared vectors)", () => {
     const shared = await staticKey.dh(peer.publicKey);
     expect(shared).not.toBeNull();
     expect(dhSpy).toHaveBeenCalledWith(expect.any(Uint8Array), peer.publicKey);
+  });
+
+  it("gates isZstdDictSupported and decompressZstdWithDict cleanly on JS and native bridges", () => {
+    const js = createJsCryptoBackend();
+    expect(js.isZstdDictSupported()).toBe(false);
+    expect(js.decompressZstdWithDict(new Uint8Array([1]), new Uint8Array([2]))).toBeNull();
+    expect(toConnectCryptoProvider(js).decompressZstdWithDict).toBeUndefined();
+
+    const dict = new Uint8Array(Buffer.from("synthetic dictionary bytes repeated synthetic dictionary bytes"));
+    const input = new Uint8Array(Buffer.from("synthetic dictionary payload synthetic dictionary bytes"));
+    const compressed = new Uint8Array(zstdCompressSync(input, withDict(dict)));
+    const native = createNativeCryptoBackend(
+      {
+        isZstdSupported: () => true,
+        isZstdDictSupported: () => true,
+        x25519KeyPair: () => null,
+        x25519PublicKey: (priv) => js.x25519PublicKey(priv),
+        x25519SharedSecret: (priv, pub) => js.x25519SharedSecret(priv, pub),
+        ed25519KeyPair: () => null,
+        ed25519PublicKey: (seed) => js.ed25519PublicKey(seed),
+        ed25519Sign: (seed, msg) => js.ed25519Sign(seed, msg),
+        ed25519Verify: (pk, msg, sig) => js.ed25519Verify(pk, msg, sig),
+        chacha20Poly1305Encrypt: (k, n, aad, pt) => js.chacha20Poly1305Encrypt(k, n, aad, pt),
+        chacha20Poly1305Decrypt: (k, n, aad, ct) => js.chacha20Poly1305Decrypt(k, n, aad, ct),
+        sha256: (d) => js.sha256(d),
+        hmacSha256: (k, d) => js.hmacSha256(k, d),
+        decompressGzip: (d) => js.decompressGzip(d),
+        decompressZstd: (d) => new Uint8Array(zstdDecompressSync(d)),
+        decompressZstdWithDict: (d, k) => new Uint8Array(zstdDecompressSync(d, withDict(k))),
+        compressZstd: (d) => new Uint8Array(zstdCompressSync(d)),
+      },
+      js,
+    );
+    expect(native.isZstdDictSupported()).toBe(true);
+    expect(Buffer.from(native.decompressZstdWithDict(compressed, dict)!).toString("utf8")).toBe(
+      "synthetic dictionary payload synthetic dictionary bytes",
+    );
+    const provider = toConnectCryptoProvider(native);
+    expect(provider.decompressZstdWithDict).toBeTypeOf("function");
+    expect(Buffer.from(provider.decompressZstdWithDict!(compressed, dict)).toString("utf8")).toBe(
+      "synthetic dictionary payload synthetic dictionary bytes",
+    );
   });
 });

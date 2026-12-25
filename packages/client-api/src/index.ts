@@ -21,7 +21,7 @@ export {
   type Query,
   type UploadFile,
 } from "./fetch";
-export { parseSse, type ParseSseOptions, type SseMessage } from "./sse";
+export { parseSse, unwrapCompressedSseFrame, ZSTD_SSE_EVENT, type ParseSseOptions, type SseMessage, type ZstdDecompressor } from "./sse";
 export {
   ASSISTANT,
   COMPOSER_TEXT_MAX,

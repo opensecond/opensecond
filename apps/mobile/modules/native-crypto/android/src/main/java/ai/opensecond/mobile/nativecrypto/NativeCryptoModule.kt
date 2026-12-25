@@ -105,7 +105,63 @@ private object ZstdBridge {
     }
   }
 
+  private val decompressUsingDict6 by lazy {
+    try {
+      Zstd::class.java.getMethod(
+        "decompressUsingDict",
+        ByteArray::class.java,
+        Int::class.javaPrimitiveType,
+        ByteArray::class.java,
+        Int::class.javaPrimitiveType,
+        Int::class.javaPrimitiveType,
+        ByteArray::class.java,
+      )
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private val decompressUsingDict3 by lazy {
+    try {
+      Zstd::class.java.getMethod(
+        "decompressUsingDict",
+        ByteArray::class.java,
+        ByteArray::class.java,
+        ByteArray::class.java,
+      )
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private val decompressWithDict3 by lazy {
+    try {
+      Zstd::class.java.getMethod(
+        "decompress",
+        ByteArray::class.java,
+        ByteArray::class.java,
+        Int::class.javaPrimitiveType,
+      )
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private val streamSetDict by lazy {
+    try {
+      ZstdInputStream::class.java.getMethod("setDict", ByteArray::class.java)
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private val dictAvailable: Boolean by lazy {
+    available && (decompressUsingDict6 != null || decompressUsingDict3 != null || decompressWithDict3 != null)
+  }
+
   fun isSupported(): Boolean = available
+
+  fun isDictSupported(): Boolean = dictAvailable
 
   fun compress(data: ByteArray, level: Int): ByteArray? {
     if (!available) return null
@@ -137,6 +193,47 @@ private object ZstdBridge {
       null
     }
   }
+
+  fun decompressWithDict(data: ByteArray, dict: ByteArray): ByteArray? {
+    if (!dictAvailable || data.isEmpty() || dict.isEmpty()) return null
+    return try {
+      val frameSize = Zstd.getFrameContentSize(data)
+      if (frameSize in 0..MAX_DECOMPRESSED_BYTES.toLong()) {
+        val dst = ByteArray(frameSize.toInt())
+        val method6 = decompressUsingDict6
+        if (method6 != null) {
+          val written = (method6.invoke(null, dst, 0, data, 0, data.size, dict) as Number).toLong()
+          if (Zstd.isError(written) || written !in 0..MAX_DECOMPRESSED_BYTES.toLong()) return null
+          return if (written.toInt() == dst.size) dst else dst.copyOf(written.toInt())
+        }
+        val method3 = decompressUsingDict3
+        if (method3 != null) {
+          val written = (method3.invoke(null, dst, data, dict) as Number).toLong()
+          if (Zstd.isError(written) || written !in 0..MAX_DECOMPRESSED_BYTES.toLong()) return null
+          return if (written.toInt() == dst.size) dst else dst.copyOf(written.toInt())
+        }
+        val decMethod = decompressWithDict3
+        if (decMethod != null) {
+          val out = decMethod.invoke(null, data, dict, frameSize.toInt()) as ByteArray
+          return if (out.size <= MAX_DECOMPRESSED_BYTES) out else null
+        }
+        null
+      } else if (frameSize < 0 && streamSetDict != null) {
+        ZstdInputStream(ByteArrayInputStream(data)).use { stream ->
+          streamSetDict?.invoke(stream, dict)
+          readBounded(stream)
+        }
+      } else {
+        null
+      }
+    } catch (_: UnsatisfiedLinkError) {
+      null
+    } catch (_: NoClassDefFoundError) {
+      null
+    } catch (_: Throwable) {
+      null
+    }
+  }
 }
 
 /** Native Expo module backed by Android JCA/BoringSSL and optional zstd-jni. */
@@ -146,6 +243,10 @@ class NativeCryptoModule : Module() {
 
     Function("isZstdSupported") {
       ZstdBridge.isSupported()
+    }
+
+    Function("isZstdDictSupported") {
+      ZstdBridge.isDictSupported()
     }
 
     Function("x25519KeyPair") {
@@ -299,6 +400,10 @@ class NativeCryptoModule : Module() {
 
     Function("decompressZstd") { data: ByteArray ->
       ZstdBridge.decompress(data)
+    }
+
+    Function("decompressZstdWithDict") { data: ByteArray, dict: ByteArray ->
+      ZstdBridge.decompressWithDict(data, dict)
     }
 
     Function("compressZstd") { data: ByteArray, level: Int ->

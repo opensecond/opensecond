@@ -29,6 +29,7 @@ import {
   type ThreadDetail,
   type ThreadSummary,
 } from "@/api";
+import { getNativeCryptoBackend } from "@/connect/nativeCrypto";
 import { quotesToWire } from "@/features/chat/quoteSelection";
 import {
   ENTITY_KINDS,
@@ -63,6 +64,7 @@ import {
   type SeenOutboxPayload,
   type SendMessageOutboxPayload,
 } from "./outbox";
+import { drainPushPreHydration, type DrainPushPreHydrationResult, type PreHydrationStorageAdapter } from "./pushPreHydration";
 import { createSseGapTracker, DEFAULT_GAP_GRACE_MS } from "./sseGapTracker";
 import { createSyncClient, type SyncFetchOptions } from "./syncEndpoint";
 import type { GroupBriefConflict, SyncSseEvent } from "./types";
@@ -118,6 +120,9 @@ export interface SyncEngineDeps {
   draftStore?: SyncEngineDraftTarget;
   imageLoader?: PrefetchImageLoader;
   legacySnapshot?: LegacySnapshotAdapter;
+  pushPreHydrationStorage?: PreHydrationStorageAdapter;
+  decompressZstd?: (data: Uint8Array) => Uint8Array;
+  supportsZstdDictV1?: () => boolean;
   canNetwork?: () => boolean;
   isDeviceOffline?: () => boolean;
   isCellular?: () => boolean;
@@ -311,7 +316,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     timers = globalThis,
   } = deps;
 
-  const syncClient = createSyncClient(api.http);
+  const syncClient = createSyncClient(api.http, { supportsZstdDictV1: deps.supportsZstdDictV1 });
 
   const mirrorStore = createStore<MirrorStoreState>()(() => ({
     serverId: null,
@@ -346,6 +351,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
   let stage2Controller: AbortController | null = null;
   let stage2InFlight: Promise<void> | null = null;
   let legacyMigrated = false;
+  let pushPreHydrationInFlight: Promise<DrainPushPreHydrationResult | null> | null = null;
   const syncInFlight = new Map<string, Promise<void>>();
   const syncQueued = new Set<string>();
   const pendingAfterByClientId = new Map<string, number>();
@@ -1350,6 +1356,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
           since,
           rooms: stage1Rooms,
           ...(isStage1 ? { roomsLimit: STAGE1_ROOMS_LIMIT, messagesPerRoom: STAGE1_MESSAGES_PER_ROOM } : {}),
+          includeSummaries: true,
           etag: pages === 1 ? etag : null,
         });
 
@@ -1449,6 +1456,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     homeController = controller;
     followHomeLive(api.http, {
       signal: controller.signal,
+      decompressZstd: deps.decompressZstd ?? ((data) => getNativeCryptoBackend().decompressZstd(data)),
       getSince: () => Math.max(gapTracker.getAppliedSeq(), mirror.getSyncMeta(serverId)?.lastSeq ?? 0),
       getFocusRoom: () => focusedRoomId,
       onStreamReady: (streamId) => {
@@ -1611,6 +1619,45 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     return true;
   }
 
+  function drainPushPreHydrationNow(
+    serverId: string | null = activeServerId,
+    targetRoomId: number = activeRoomId,
+  ): Promise<DrainPushPreHydrationResult | null> {
+    if (!deps.pushPreHydrationStorage || !serverId) {
+      return Promise.resolve(null);
+    }
+    if (pushPreHydrationInFlight) {
+      return pushPreHydrationInFlight;
+    }
+    const storage = deps.pushPreHydrationStorage;
+    const task = drainPushPreHydration({
+      storage,
+      mirror,
+      serverId,
+      defaultServerId: serverId,
+    })
+      .then((result) => {
+        if (result.ingestedCount > 0 && serverId === activeServerId) {
+          for (const roomId of result.updatedRoomIds) {
+            hydrateRoom(roomId, serverId);
+          }
+          publishFromMirror(serverId, {
+            targetRoomId,
+            updatedMessageRoomIds: result.updatedRoomIds,
+          });
+        }
+        return result;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (pushPreHydrationInFlight === task) {
+          pushPreHydrationInFlight = null;
+        }
+      });
+    pushPreHydrationInFlight = task;
+    return task;
+  }
+
   function hydrateSync(serverId: string, roomId: number): void {
     activeServerId = serverId;
     activeRoomId = roomId;
@@ -1635,6 +1682,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
       return;
     }
     if (activeServerId) {
+      drainPushPreHydrationNow(activeServerId, activeRoomId).catch(() => undefined);
       startHomeStream(activeServerId);
       syncNow(activeServerId, { activeRoomId, triggerPrefetch: true }).catch(() => undefined);
     }
@@ -1862,6 +1910,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     onConnectivityChanged,
     handleSseEntityEvent,
     migrateLegacySnapshotIfPresent,
+    drainPushPreHydration: drainPushPreHydrationNow,
     wipeServer,
     isHomeFollowing: () => mirrorStore.getState().homeFollowing,
     isHomeSseSupported: () => mirrorStore.getState().homeSseSupported,

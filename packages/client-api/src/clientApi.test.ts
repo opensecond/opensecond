@@ -1,3 +1,4 @@
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import type { ChatFile } from "@opensecond/api-types";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -11,6 +12,7 @@ import {
   OWNER,
   PUSH_CHANNEL,
   SSE_EVENTS,
+  ZSTD_SSE_EVENT,
   ApiError,
   OpenSecondHttp,
   TimeoutAbortError,
@@ -38,6 +40,7 @@ import {
   taskKeyPattern,
   taskKeyPrefixFrom,
   timeoutSignal,
+  unwrapCompressedSseFrame,
   uploadFileChunked,
   type Feature,
   type FileSliceSource,
@@ -583,5 +586,68 @@ describe("compat", () => {
     expect(hasFeature(server, "cloud_vm")).toBe(false);
     expect(hasFeature(null, "scope_rosters")).toBe(false);
     expect(hasFeature(undefined, "scope_rosters")).toBe(false);
+  });
+});
+
+describe("unwrapCompressedSseFrame", () => {
+  const decompress = (data: Uint8Array) => new Uint8Array(zstdDecompressSync(data));
+
+  it("passes non-zstd frames through unchanged and decompresses valid event: zstd frames preserving id", () => {
+    expect(SSE_EVENTS.ZSTD).toBe(ZSTD_SSE_EVENT);
+    const plain: SseMessage = { id: "7", event: "chat_message", data: '{"ok":true}' };
+    expect(unwrapCompressedSseFrame(plain)).toBe(plain);
+
+    const innerJson = JSON.stringify({ roomId: 4, message: { id: 9, text: "Hello UTF-8 \u2603 \u{1F680}" } });
+    const b64 = Buffer.from(zstdCompressSync(Buffer.from(innerJson, "utf8"))).toString("base64");
+    const wrapped: SseMessage = {
+      id: "42",
+      event: "zstd",
+      data: JSON.stringify({ event: "chat_message", encoding: "zstd", data: b64 }),
+    };
+    expect(unwrapCompressedSseFrame(wrapped, decompress)).toEqual({
+      id: "42",
+      event: "chat_message",
+      data: innerJson,
+    });
+  });
+
+  it("returns null safely on missing decompressor, malformed envelope, bad base64, corrupt zstd, or throwing decoder", () => {
+    const validInner = Buffer.from(zstdCompressSync(Buffer.from('{"a":1}', "utf8"))).toString("base64");
+    const validFrame: SseMessage = {
+      id: "1",
+      event: "zstd",
+      data: JSON.stringify({ event: "chat_message", encoding: "zstd", data: validInner }),
+    };
+    expect(unwrapCompressedSseFrame(validFrame)).toBeNull();
+    expect(unwrapCompressedSseFrame({ event: "zstd", data: "not-json" }, decompress)).toBeNull();
+    expect(
+      unwrapCompressedSseFrame(
+        { event: "zstd", data: JSON.stringify({ event: "chat_message", encoding: "gzip", data: validInner }) },
+        decompress,
+      ),
+    ).toBeNull();
+    expect(
+      unwrapCompressedSseFrame({ event: "zstd", data: JSON.stringify({ event: "zstd", encoding: "zstd", data: validInner }) }, decompress),
+    ).toBeNull();
+    expect(
+      unwrapCompressedSseFrame(
+        { event: "zstd", data: JSON.stringify({ event: "chat_message", encoding: "zstd", data: "%%%bad%%%" }) },
+        decompress,
+      ),
+    ).toBeNull();
+    expect(
+      unwrapCompressedSseFrame(
+        {
+          event: "zstd",
+          data: JSON.stringify({ event: "chat_message", encoding: "zstd", data: Buffer.from("not-zstd").toString("base64") }),
+        },
+        decompress,
+      ),
+    ).toBeNull();
+    expect(
+      unwrapCompressedSseFrame(validFrame, () => {
+        throw new Error("boom");
+      }),
+    ).toBeNull();
   });
 });

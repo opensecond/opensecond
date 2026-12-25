@@ -6,7 +6,7 @@ import type { SqliteAdapter, SqliteAsyncTransaction } from "./sqlite";
 import { createAgentsStore } from "./stores/agents";
 import { DEFAULT_BULK_WRITE_CHUNK_SIZE, defaultYieldTurn, type MirrorStoreContext } from "./stores/context";
 import { createDraftsStore } from "./stores/drafts";
-import { createEntitiesStore } from "./stores/entities";
+import { createEntitiesStore, type EntityCacheInput } from "./stores/entities";
 import { createMediaStore } from "./stores/media";
 import { createMessagesStore } from "./stores/messages";
 import { createMetaStore, rowToSyncMeta } from "./stores/meta";
@@ -53,6 +53,72 @@ function collectThreadsWithActivity(threads: readonly ThreadSummary[] | undefine
     }
   }
   return active;
+}
+
+function collectSummaryEntities(envelope: SyncEnvelopeInput): EntityCacheInput[] {
+  const items: EntityCacheInput[] = [];
+  if (envelope.agentSummaries) {
+    for (const summary of envelope.agentSummaries) {
+      items.push({
+        kind: ENTITY_KINDS.AGENT_SUMMARY,
+        entityKey: summary.agentId,
+        roomId: null,
+        payload: summary,
+        syncSeq: envelope.seq,
+      });
+    }
+  }
+  if (envelope.groupSummaries) {
+    for (const summary of envelope.groupSummaries) {
+      items.push({
+        kind: ENTITY_KINDS.GROUP_SUMMARY,
+        entityKey: String(summary.roomId),
+        roomId: summary.roomId,
+        payload: summary,
+        syncSeq: envelope.seq,
+      });
+    }
+  }
+  if (envelope.roomContexts) {
+    for (const [roomKey, context] of Object.entries(envelope.roomContexts)) {
+      const roomId = Number(roomKey);
+      if (!Number.isFinite(roomId)) continue;
+      items.push({
+        kind: ENTITY_KINDS.ROOM_CONTEXT,
+        entityKey: String(roomId),
+        roomId,
+        payload: context,
+        syncSeq: envelope.seq,
+      });
+    }
+  }
+  if (envelope.pinnedCounts) {
+    for (const [roomKey, count] of Object.entries(envelope.pinnedCounts)) {
+      const roomId = Number(roomKey);
+      if (!Number.isFinite(roomId) || typeof count !== "number" || !Number.isFinite(count)) continue;
+      items.push({
+        kind: ENTITY_KINDS.PINNED_COUNT,
+        entityKey: String(roomId),
+        roomId,
+        payload: count,
+        syncSeq: envelope.seq,
+      });
+    }
+  }
+  if (envelope.roomNotifications) {
+    for (const [roomKey, prefs] of Object.entries(envelope.roomNotifications)) {
+      const roomId = Number(roomKey);
+      if (!Number.isFinite(roomId)) continue;
+      items.push({
+        kind: ENTITY_KINDS.ROOM_NOTIFICATIONS,
+        entityKey: String(roomId),
+        roomId,
+        payload: prefs,
+        syncSeq: envelope.seq,
+      });
+    }
+  }
+  return items;
 }
 
 /**
@@ -336,6 +402,10 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
             });
           }
         }
+        const summaryEntities = collectSummaryEntities(envelope);
+        for (const entity of summaryEntities) {
+          entitiesStore.upsertEntity(sid, entity);
+        }
         if (envelope.entities && envelope.entities.length > 0) {
           for (const entity of envelope.entities) {
             entitiesStore.upsertEntity(sid, { ...entity, syncSeq: entity.syncSeq ?? envelope.seq });
@@ -435,6 +505,10 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
             syncSeq: envelope.seq,
           });
         }
+      }
+      const summaryEntities = collectSummaryEntities(envelope);
+      for (const entity of summaryEntities) {
+        await entitiesStore.upsertEntityAsync(tx, sid, entity);
       }
       if (envelope.entities && envelope.entities.length > 0) {
         for (const entity of envelope.entities) {

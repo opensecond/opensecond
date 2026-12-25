@@ -33,4 +33,5 @@ export * from "./sealed/replay";
 export * from "./signature";
 export * from "./statements";
 export * from "./stores";
+export * from "./syncDictV1";
 export * from "./yamux";

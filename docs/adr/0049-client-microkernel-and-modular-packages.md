@@ -1,6 +1,6 @@
 # 0049. Client Microkernel and Modular TypeScript Packages
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-25
 - Builds on: [ADR 0040](0040-electron-desktop-and-design-system.md) (Electron desktop and design
   system), [ADR 0042](0042-microkernel-plugin-architecture.md) (Rust microkernel and built-in
@@ -58,11 +58,11 @@ Framework-neutral runtime orchestration shared across clients:
   fault-isolated lifecycle dispatch (`boot`, `foreground`, `background`, `network_change`,
   `server_change`, `sign_out`), and `subscribe`/`getVersion` reactivity compatible with
   `useSyncExternalStore`.
-- `@opensecond/client-sync` *(planned Slice 2)* — modular SQLite mirror stores (one file per table
-  group instead of a monolithic store), 2-phase bootstrap, single multiplexed SSE stream with
-  `focusRoom` updates, durable FIFO outbox, network-aware prefetch, and FTS5 message search.
-- `@opensecond/client-api` *(planned Slice 5)* — shared HTTP, SSE, resumable upload, and optional
-  request-body compression client implementing the server contract once for Mobile and Desktop.
+- `@opensecond/client-sync` — modular SQLite mirror stores (one file per table group instead of a
+  monolithic store), 2-phase bootstrap, single multiplexed SSE stream with `focusRoom` updates,
+  durable FIFO outbox, network-aware prefetch, and FTS5 message search.
+- `@opensecond/client-api` — shared HTTP, SSE, resumable upload, and optional request-body
+  compression client implementing the server contract once for Mobile and Desktop.
 
 ### Layer 2 — Thin Platform Shells and Isolated Feature Plugins
 
@@ -77,16 +77,18 @@ Framework-neutral runtime orchestration shared across clients:
 `packages/client-kernel/src/boundaries.test.ts` runs as part of `pnpm -r --if-present run check` in
 CI and fails on any violation across non-test source files:
 
-1. Pure packages (`api-types`, `bot-icons`, `connect`, `content-core`, `client-kernel`,
-   `design-tokens`, `tool-lines`) must never import `react-native`, `expo`, `expo-*`, `electron`,
-   `apps/*`, or Node I/O modules (`node:fs`, `node:path`, `node:net`, `node:http`, `node:https`,
-   `node:child_process`).
+1. Pure packages (`api-types`, `bot-icons`, `connect`, `content-core`, `client-api`,
+   `client-kernel`, `client-sync`, `design-tokens`, `tool-lines`) must never import `react-native`,
+   `expo`, `expo-*`, `electron`, `apps/*`, or Node I/O modules (`node:fs`, `node:path`, `node:net`,
+   `node:http`, `node:https`, `node:child_process`, `node:sqlite`).
 2. `@opensecond/content-core` must never import `@opensecond/client-kernel` or
    `@opensecond/connect`.
-3. `@opensecond/client-kernel` must never import `react`, `react-dom`, `react-native`, `expo`,
-   `expo-*`, `electron`, or any app code.
-4. Desktop plugins under `apps/desktop/src/plugins/<plugin>/` must never import directly from a
-   sibling plugin under `apps/desktop/src/plugins/<other>/`.
+3. `@opensecond/client-kernel`, `@opensecond/client-sync`, and `@opensecond/client-api` must never
+   import `react`, `react-dom`, `react-native`, `expo`, `expo-*`, `electron`, Node built-ins, or
+   any app code.
+4. Desktop plugins under `apps/desktop/src/plugins/<plugin>/` and Mobile plugins under
+   `apps/mobile/src/plugins/<plugin>/` must never import directly from a sibling plugin in the same
+   app.
 
 ## Incremental Rollout
 
@@ -109,6 +111,29 @@ with low-bandwidth 4G/5G performance upgrades:
   animated bot frames to Reanimated UI-thread worklets, and expand optimistic outbox actions.
 - **Slice 5:** Migrate Mobile features onto `@opensecond/client-kernel` plugins, extract shared
   `@opensecond/client-api`, and wire native HTTP/3 QUIC/WebTransport and push pre-hydration bridges.
+
+## Implementation Status
+
+All rollout slices (0–5C) and Server/Client Wave 2 wiring are implemented and active on `main`:
+
+- **Slice 0:** `@opensecond/client-kernel`, `@opensecond/content-core`, and CI boundary tests.
+- **Slice 1:** Server low-bandwidth foundation (lossy WebP thumbnails, `immutable` upload caching,
+  image dimensions/ThumbHash, 2-phase `/api/sync`, multiplexed SSE `focusRoom`, and compression).
+- **Slice 2:** `@opensecond/client-sync` modular SQLite mirror stores, async bulk writes, FTS5
+  search, 2-phase bootstrap, single multiplexed Home SSE, and network-aware prefetch.
+- **Slice 3:** `Noise_IK` 0-RTT resumption, RTT-adaptive liveness/probe timeouts, on-device photo
+  resize/compression, and chunked resumable relay uploads.
+- **Slice 4:** Mobile `FlashList` migrations, Reanimated UI-thread bot animations, and expanded
+  optimistic outbox actions.
+- **Slice 5A:** Mobile microkernel plugin host and 12 isolated feature plugins with sibling import
+  boundary enforcement.
+- **Slice 5B:** Shared `@opensecond/client-api` wire client adopted by Mobile and Desktop.
+- **Slice 5C:** Native HTTP/3 QUIC/WebTransport bridge and iOS Notification Service Extension push
+  pre-hydration staging.
+- **Wave 2 Wiring:** Folded `/api/sync?includeSummaries=true` summaries with `idlePrefetch` N+1
+  skip, per-frame `?sseCompress=zstd` SSE decompression, static Zstd dictionary `v1` negotiation
+  (`X-OpenSecond-Zstd-Dict: v1`), cold-start and foreground push pre-hydration drain, and full Layer
+  0/1 boundary checks including `@opensecond/client-api`.
 
 ## Consequences
 

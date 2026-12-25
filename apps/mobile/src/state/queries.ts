@@ -56,6 +56,7 @@ import {
   type TaskPage,
   type TrustedRequestersPage,
 } from "@/api";
+import { getNativeCryptoBackend } from "@/connect/nativeCrypto";
 import { threadDetailToTaskPage } from "@/features/chat/threadSecondScreen";
 import { isOlderServer } from "@/features/diary/store";
 import { renameEmber, type RenameOutcome } from "@/features/ember/name";
@@ -1819,6 +1820,7 @@ export function useRoomLive(room: number) {
         },
         {
           signal: controller.signal,
+          decompressZstd: (data) => getNativeCryptoBackend().decompressZstd(data),
           getLastEventId: () => {
             const seq = syncEngine?.gapTracker?.getAppliedSeq?.() ?? 0;
             return seq > 0 ? seq : null;

@@ -171,4 +171,5 @@ export {
   type RoomLiveOptions,
   type SetLiveFocusResult,
 } from "./live";
+export { parseSse, unwrapCompressedSseFrame, ZSTD_SSE_EVENT, type ParseSseOptions, type SseMessage, type ZstdDecompressor } from "./sse";
 export * from "./types";

@@ -44,6 +44,7 @@ import { createPushStore } from "@/push/registration";
 import { buildReachabilityProbeTargets, createInternetProbeController, isLoopbackUrl, isRelayRoute } from "@opensecond/connect";
 import { createDeviceKeyStore } from "@/connect/deviceKey";
 import { initExpoNativeCrypto } from "@/connect/expoNativeCrypto";
+import { getNativeCryptoBackend } from "@/connect/nativeCrypto";
 import { createExpoNetworkMonitorSource } from "@/connect/expoNetworkMonitor";
 import { createMobileTransport } from "@/connect/mobileTransport";
 import { createNetworkMonitor, isNetworkSnapshotOnline } from "@/connect/networkMonitor";
@@ -69,6 +70,7 @@ import { createSyncQueueStore } from "@/state/syncQueue";
 import { createTalkStore } from "@/state/talk";
 import { createThemeStore } from "@/state/theme";
 import { createSyncEngine } from "@/sync";
+import { createExpoPushPreHydrationStorage } from "@/sync/expoPushPreHydrationStorage";
 
 // The app's one set of services, built from the native pieces. Tests build their own from the same factories.
 
@@ -252,6 +254,8 @@ export const syncEngine = createSyncEngine({
   },
   imageLoader: serverImageLoader,
   legacySnapshot: legacySnapshotStorage,
+  pushPreHydrationStorage: createExpoPushPreHydrationStorage(),
+  supportsZstdDictV1: () => getNativeCryptoBackend().isZstdDictSupported(),
   isDeviceOffline: () => isNoInternet(connectionStore.getState()),
   isCellular: () => networkMonitor.isCellular(),
   isSlowConnection: () => isSlowConnecting(connectionStore.getState()),
@@ -416,6 +420,7 @@ async function restoreState(): Promise<void> {
   const room = prefsStore.getState().room;
   if (sid !== null) {
     syncEngine.hydrateSync(sid, room);
+    await syncEngine.drainPushPreHydration(sid, room).catch(() => undefined);
   }
   stateSnapshot.ready.setState({ ready: true });
 

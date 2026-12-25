@@ -17,6 +17,7 @@ import type {
   PinnedMessage,
   RoomContextUsage,
   RoomNotificationPage,
+  RoomNotificationPrefs,
   RoomRow,
   RoomUpdateResponse,
   ScopeAgent,
@@ -235,6 +236,9 @@ export const ENTITY_KINDS = {
   ROOM_CONTEXT: "room_context",
   GROUP_INFO: "group_info",
   AGENT_INFO: "agent_info",
+  AGENT_SUMMARY: "agent_summary",
+  GROUP_SUMMARY: "group_summary",
+  PINNED_COUNT: "pinned_count",
 } as const;
 
 export function normalizeAgentMode(raw: string | null | undefined): AgentMode {
@@ -800,11 +804,22 @@ export function projectGroupInfo(hydrated: HydratedMirrorState, roomId: number):
   const memberViews = members.map((m) => m.data);
   const guestCount = memberViews.filter((m) => m.isGuest).length;
   const notifEntity = hydrated.entities.find((e) => e.kind === ENTITY_KINDS.ROOM_NOTIFICATIONS && e.entityKey === String(roomId));
-  const notifPage = (notifEntity?.payload as RoomNotificationPage | undefined) ?? {
-    room: roomId,
-    effectiveMode: normalizeNotificationMode(room.notificationMode),
-    notifications: { mode: normalizeNotificationMode(room.notificationMode) },
-  };
+  const rawNotif = notifEntity?.payload as RoomNotificationPage | RoomNotificationPrefs | undefined;
+  const notifPage: RoomNotificationPage =
+    rawNotif && typeof rawNotif === "object" && "notifications" in rawNotif && rawNotif.notifications
+      ? rawNotif
+      : (() => {
+          const prefs = rawNotif as RoomNotificationPrefs | undefined;
+          const mode = normalizeNotificationMode(prefs?.mode ?? room.notificationMode);
+          return {
+            room: roomId,
+            effectiveMode: mode,
+            notifications: prefs ?? { mode },
+          };
+        })();
+  const pinnedCountEntity = hydrated.entities.find((e) => e.kind === ENTITY_KINDS.PINNED_COUNT && e.entityKey === String(roomId));
+  const pinnedCount =
+    typeof pinnedCountEntity?.payload === "number" && Number.isFinite(pinnedCountEntity.payload) ? pinnedCountEntity.payload : 0;
   return {
     room: room.id,
     name: room.name,
@@ -827,7 +842,7 @@ export function projectGroupInfo(hydrated: HydratedMirrorState, roomId: number):
     counts: {
       appsTools: 0,
       media: 0,
-      pinned: 0,
+      pinned: pinnedCount,
       threads: hydrated.threads.filter((t) => t.parentRoomId === room.id).length,
     },
   };

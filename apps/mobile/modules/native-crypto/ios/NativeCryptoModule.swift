@@ -72,6 +72,17 @@ private enum ZstdDynamicBridge {
     UnsafeRawPointer?,
     Int
   ) -> Int
+  private typealias CreateDCtxFn = @convention(c) () -> UnsafeMutableRawPointer?
+  private typealias FreeDCtxFn = @convention(c) (UnsafeMutableRawPointer?) -> Int
+  private typealias DecompressUsingDictFn = @convention(c) (
+    UnsafeMutableRawPointer?,
+    UnsafeMutableRawPointer?,
+    Int,
+    UnsafeRawPointer?,
+    Int,
+    UnsafeRawPointer?,
+    Int
+  ) -> Int
   private typealias CompressBoundFn = @convention(c) (Int) -> Int
   private typealias GetFrameContentSizeFn = @convention(c) (UnsafeRawPointer?, Int) -> UInt64
   private typealias IsErrorFn = @convention(c) (Int) -> UInt32
@@ -81,6 +92,9 @@ private enum ZstdDynamicBridge {
 
   private static let compressPtr: CompressFn? = resolve("ZSTD_compress")
   private static let decompressPtr: DecompressFn? = resolve("ZSTD_decompress")
+  private static let createDCtxPtr: CreateDCtxFn? = resolve("ZSTD_createDCtx")
+  private static let freeDCtxPtr: FreeDCtxFn? = resolve("ZSTD_freeDCtx")
+  private static let decompressUsingDictPtr: DecompressUsingDictFn? = resolve("ZSTD_decompress_usingDict")
   private static let compressBoundPtr: CompressBoundFn? = resolve("ZSTD_compressBound")
   private static let frameSizePtr: GetFrameContentSizeFn? = resolve("ZSTD_getFrameContentSize")
   private static let isErrorPtr: IsErrorFn? = resolve("ZSTD_isError")
@@ -94,6 +108,10 @@ private enum ZstdDynamicBridge {
 
   static var isAvailable: Bool {
     compressPtr != nil && decompressPtr != nil && compressBoundPtr != nil && frameSizePtr != nil && isErrorPtr != nil
+  }
+
+  static var isDictAvailable: Bool {
+    createDCtxPtr != nil && freeDCtxPtr != nil && decompressUsingDictPtr != nil && frameSizePtr != nil && isErrorPtr != nil
   }
 
   static func compress(_ input: Data, level: Int32) -> Data? {
@@ -136,6 +154,50 @@ private enum ZstdDynamicBridge {
       }
     }
     if isErr(written) != 0 {
+      return nil
+    }
+    output.count = written
+    return output
+  }
+
+  static func decompress(_ input: Data, dict: Data) -> Data? {
+    guard !input.isEmpty,
+          !dict.isEmpty,
+          let createDCtxFn = createDCtxPtr,
+          let freeDCtxFn = freeDCtxPtr,
+          let decompressDictFn = decompressUsingDictPtr,
+          let sizeFn = frameSizePtr,
+          let isErr = isErrorPtr else {
+      return nil
+    }
+    let expected = input.withUnsafeBytes { inBuf in
+      sizeFn(inBuf.baseAddress, input.count)
+    }
+    if expected == contentSizeUnknown || expected == contentSizeError || expected > UInt64(maxDecompressedBytes) {
+      return nil
+    }
+    guard let dctx = createDCtxFn() else {
+      return nil
+    }
+    defer { _ = freeDCtxFn(dctx) }
+    let capacity = Int(expected)
+    var output = Data(count: capacity)
+    let written = output.withUnsafeMutableBytes { outBuf in
+      input.withUnsafeBytes { inBuf in
+        dict.withUnsafeBytes { dictBuf in
+          decompressDictFn(
+            dctx,
+            outBuf.baseAddress,
+            capacity,
+            inBuf.baseAddress,
+            input.count,
+            dictBuf.baseAddress,
+            dict.count
+          )
+        }
+      }
+    }
+    if isErr(written) != 0 || written > maxDecompressedBytes {
       return nil
     }
     output.count = written
@@ -197,6 +259,10 @@ public final class NativeCryptoModule: Module {
 
     Function("isZstdSupported") { () -> Bool in
       ZstdDynamicBridge.isAvailable
+    }
+
+    Function("isZstdDictSupported") { () -> Bool in
+      ZstdDynamicBridge.isDictAvailable
     }
 
     Function("x25519KeyPair") { () -> Data in
@@ -322,6 +388,10 @@ public final class NativeCryptoModule: Module {
 
     Function("decompressZstd") { (data: Data) -> Data? in
       ZstdDynamicBridge.decompress(data)
+    }
+
+    Function("decompressZstdWithDict") { (data: Data, dict: Data) -> Data? in
+      ZstdDynamicBridge.decompress(data, dict: dict)
     }
 
     Function("compressZstd") { (data: Data, level: Int) -> Data? in

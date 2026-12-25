@@ -9,6 +9,7 @@ import type { HybridObject } from "react-native-nitro-modules";
  */
 export interface OpenSecondNativeCrypto extends HybridObject<{ ios: "swift"; android: "kotlin" }> {
   isZstdSupported(): boolean;
+  isZstdDictSupported(): boolean;
   x25519KeyPair(): ArrayBuffer;
   x25519PublicKey(privateKey: ArrayBuffer): ArrayBuffer;
   x25519SharedSecret(privateKey: ArrayBuffer, publicKey: ArrayBuffer): ArrayBuffer | null;
@@ -22,5 +23,6 @@ export interface OpenSecondNativeCrypto extends HybridObject<{ ios: "swift"; and
   hmacSha256(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
   decompressGzip(data: ArrayBuffer): ArrayBuffer;
   decompressZstd(data: ArrayBuffer): ArrayBuffer | null;
+  decompressZstdWithDict(data: ArrayBuffer, dict: ArrayBuffer): ArrayBuffer | null;
   compressZstd(data: ArrayBuffer, level: number): ArrayBuffer | null;
 }

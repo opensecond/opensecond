@@ -10,8 +10,13 @@ export interface SyncFetchOptions {
   limit?: number;
   roomsLimit?: number;
   messagesPerRoom?: number;
+  includeSummaries?: boolean;
   etag?: string | null;
   signal?: AbortSignal;
+}
+
+export interface SyncClientOptions {
+  supportsZstdDictV1?: () => boolean;
 }
 
 export type SyncFetchResult =
@@ -21,7 +26,7 @@ export type SyncFetchResult =
  * Thin client for `GET /api/sync?since=&rooms=&limit=` with weak ETag conditional requests.
  * Remembers `404`/`405` per `serverId` so pre-delta servers never get spammed on every cycle.
  */
-export function createSyncClient(http: OpenSecondHttp) {
+export function createSyncClient(http: OpenSecondHttp, clientOptions?: SyncClientOptions) {
   const capability = new Map<string, SyncCapability>();
 
   return {
@@ -47,13 +52,17 @@ export function createSyncClient(http: OpenSecondHttp) {
       if (options.etag) {
         headers["If-None-Match"] = options.etag;
       }
+      if (clientOptions?.supportsZstdDictV1?.() === true) {
+        headers["X-OpenSecond-Zstd-Dict"] = "v1";
+      }
 
-      const query: Record<string, string | number | undefined> = {
+      const query: Record<string, string | number | boolean | undefined> = {
         since: options.since,
         ...(options.rooms && options.rooms.length > 0 ? { rooms: options.rooms.join(",") } : {}),
         ...(options.limit !== undefined ? { limit: options.limit } : {}),
         ...(options.roomsLimit !== undefined ? { roomsLimit: options.roomsLimit } : {}),
         ...(options.messagesPerRoom !== undefined ? { messagesPerRoom: options.messagesPerRoom } : {}),
+        ...(options.includeSummaries === true ? { includeSummaries: true } : {}),
       };
 
       const response = await http.send("/api/sync", {

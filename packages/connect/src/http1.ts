@@ -1,6 +1,7 @@
 import { Gunzip } from "fflate/browser";
 import { concatBytes, utf8Decode, utf8DecodeStrict, utf8Encode } from "./bytes";
 import { resolveDecompressionProvider, type ConnectDecompressionProvider } from "./cryptoProvider";
+import { SYNC_DICT_V1_BYTES, SYNC_DICT_V1_VERSION, SYNC_ZSTD_DICT_HEADER } from "./syncDictV1";
 import type { YamuxStream } from "./yamux";
 
 const MAX_HEADER_BYTES = 64 * 1024;
@@ -350,7 +351,7 @@ export class SealedResponse {
   }
 }
 
-type DecompressionMode = "none" | "gzip" | "zstd";
+type DecompressionMode = "none" | "gzip" | "zstd" | "zstd-dict-v1";
 
 function createBufferedDecompressingSink(
   decompress: (data: Uint8Array) => Uint8Array,
@@ -386,6 +387,17 @@ function createDecompressingSink(
       push: (chunk) => queue.push(chunk),
       end: () => queue.finish(),
     };
+  }
+  if (mode === "zstd-dict-v1") {
+    const decompressZstdWithDict = provider?.decompressZstdWithDict;
+    if (!decompressZstdWithDict) {
+      throw new Http1Error("Received Content-Encoding: zstd with dictionary without a dictionary zstd decompressor");
+    }
+    return createBufferedDecompressingSink(
+      (data) => decompressZstdWithDict(data, SYNC_DICT_V1_BYTES),
+      "decompress dictionary zstd HTTP response",
+      queue,
+    );
   }
   if (mode === "zstd") {
     const decompressZstd = provider?.decompressZstd;
@@ -467,13 +479,24 @@ export async function readHttp1ResponseFromStream(stream: YamuxStream, options: 
   const encoding = headers.get("content-encoding")?.toLowerCase().trim() ?? "";
   const isGzip = encoding === "gzip" || encoding === "x-gzip";
   const isZstd = encoding === "zstd";
-  const mode: DecompressionMode = isZstd ? "zstd" : isGzip ? "gzip" : "none";
+  const zstdDictVersion = headers.get(SYNC_ZSTD_DICT_HEADER)?.trim() ?? "";
+  let mode: DecompressionMode = isZstd ? "zstd" : isGzip ? "gzip" : "none";
   const contentType = headers.get("content-type")?.toLowerCase() ?? "";
   const isEventStream = contentType.includes("text/event-stream");
   const provider = resolveDecompressionProvider(options.cryptoProvider);
 
-  if (isZstd && !noBody && !provider?.decompressZstd) {
-    throw new Http1Error("Received Content-Encoding: zstd without a zstd decompressor");
+  if (isZstd && !noBody) {
+    if (zstdDictVersion !== "") {
+      if (zstdDictVersion !== SYNC_DICT_V1_VERSION) {
+        throw new Http1Error(`Unsupported ${SYNC_ZSTD_DICT_HEADER} version: ${zstdDictVersion}`);
+      }
+      if (!provider?.decompressZstdWithDict) {
+        throw new Http1Error("Received Content-Encoding: zstd with dictionary without a dictionary zstd decompressor");
+      }
+      mode = "zstd-dict-v1";
+    } else if (!provider?.decompressZstd) {
+      throw new Http1Error("Received Content-Encoding: zstd without a zstd decompressor");
+    }
   }
 
   if (noBody) {
@@ -507,6 +530,9 @@ export async function readHttp1ResponseFromStream(stream: YamuxStream, options: 
     // They describe the bytes on the wire, not the ones the caller reads (as fetch has it).
     headers.delete("content-encoding");
     headers.delete("content-length");
+    if (isZstd && zstdDictVersion !== "") {
+      headers.delete(SYNC_ZSTD_DICT_HEADER);
+    }
   }
 
   return new SealedResponse({

@@ -10,6 +10,7 @@ const PURE_PACKAGES = [
   "bot-icons",
   "connect",
   "content-core",
+  "client-api",
   "client-kernel",
   "client-sync",
   "design-tokens",
@@ -115,9 +116,9 @@ describe("client workspace microkernel boundaries (ADR 0049)", () => {
     expect(violations).toEqual([]);
   });
 
-  it("keeps @opensecond/client-kernel and @opensecond/client-sync framework-neutral (no React, RN, Expo, Electron, or Node I/O)", () => {
+  it("keeps @opensecond/client-kernel, @opensecond/client-sync, and @opensecond/client-api framework-neutral (no React, RN, Expo, Electron, or Node I/O)", () => {
     const violations: string[] = [];
-    for (const pkg of ["client-kernel", "client-sync"] as const) {
+    for (const pkg of ["client-kernel", "client-sync", "client-api"] as const) {
       const srcDir = path.join(REPO_ROOT, "packages", pkg, "src");
       for (const file of walkSourceFiles(srcDir)) {
         const rel = path.relative(REPO_ROOT, file);

@@ -2,7 +2,7 @@ import { agentEvent } from "./agentSteps";
 import { ApiError } from "./errors";
 import { markTimeoutAbort, type Query } from "./fetch";
 import type { OpenSecondHttp } from "./http";
-import { parseSse, type SseMessage } from "./sse";
+import { parseSse, unwrapCompressedSseFrame, type SseMessage } from "./sse";
 import {
   LIVE_STREAM_V5,
   type Agent,
@@ -231,6 +231,8 @@ export interface RoomLiveOptions extends FollowOptions {
   onEntityEvent?: (event: RoomEntityStreamEvent) => void;
   /** Supplies the last applied monotonic `seq` for the `Last-Event-ID` reconnect header. */
   getLastEventId?: () => string | number | null;
+  /** Optional Zstd frame decompressor enabling `?sseCompress=zstd` on `GET /api/live`. */
+  decompressZstd?: (data: Uint8Array) => Uint8Array;
 }
 
 function parseSeq(idHeader?: string | null, bodySeq?: unknown): number | null {
@@ -421,10 +423,17 @@ export function followRoomLive(
       openStream(
         http,
         "/api/live",
-        { room, v: LIVE_STREAM_V5, delivery: LIVE_DELIVERY_BUFFERED },
+        {
+          room,
+          v: LIVE_STREAM_V5,
+          delivery: LIVE_DELIVERY_BUFFERED,
+          ...(options.decompressZstd ? { sseCompress: "zstd" } : {}),
+        },
         { signal, idleMs: options.idleMs, lastEventId: options.getLastEventId?.() ?? null },
       ),
-    (message) => {
+    (rawMessage) => {
+      const message = unwrapCompressedSseFrame(rawMessage, options.decompressZstd);
+      if (!message) return;
       if (message.event === APPROVALS_EVENT) {
         const event = parseJson<ApprovalsEvent>(message.data);
         if (typeof event === "object" && event !== null && typeof event.id === "number") options.onApprovals?.(event);

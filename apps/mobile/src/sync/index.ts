@@ -29,7 +29,14 @@ export {
   type SseGapTracker,
   type SseGapTrackerOptions,
 } from "./sseGapTracker";
-export { createSyncClient, type SyncCapability, type SyncClient, type SyncFetchOptions, type SyncFetchResult } from "./syncEndpoint";
+export {
+  createSyncClient,
+  type SyncCapability,
+  type SyncClient,
+  type SyncClientOptions,
+  type SyncFetchOptions,
+  type SyncFetchResult,
+} from "./syncEndpoint";
 export {
   createSyncEngine,
   type CachedRoomChat,
@@ -39,4 +46,24 @@ export {
   type SyncEngineDeps,
   type SyncEngineDraftTarget,
 } from "./syncEngine";
+export {
+  DEFAULT_APP_GROUP_ID,
+  drainPushPreHydration,
+  ingestPreHydrationJsonlSync,
+  parsePreHydrationJsonl,
+  PREHYDRATION_RELATIVE_PATH,
+  PREHYDRATION_SCHEMA_VERSION,
+  serializePreHydrationJsonl,
+  toMirrorChatMsg,
+  type DrainPushPreHydrationOptions,
+  type DrainPushPreHydrationResult,
+  type IngestPreHydrationOptions,
+  type IngestPreHydrationResult,
+  type PreHydrationMessageRecord,
+  type PreHydrationMirrorTarget,
+  type PreHydrationParseOptions,
+  type PreHydrationParseResult,
+  type PreHydrationSenderKind,
+  type PreHydrationStorageAdapter,
+} from "./pushPreHydration";
 export { extractRoomId, parseSseSeq, type GroupBriefConflict, type SyncEnvelope, type SyncSseEvent } from "./types";
