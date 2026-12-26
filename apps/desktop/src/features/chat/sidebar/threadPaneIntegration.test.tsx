@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { ChatMsg, SessionLiveEvent } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { tokensToCssVars } from "@/design-system/theme/cssTokens.ts";
 import { ApprovalDetailPage } from "@/features/approvals/ApprovalDetailPage.tsx";
 import { ApprovalsPage } from "@/features/approvals/ApprovalsPage.tsx";
 import { MessageBubble } from "@/features/chat/MessageBubble.tsx";
@@ -162,7 +163,20 @@ describe("ThreadPane pills, lazy panels, and live SSE streaming", () => {
 
     // Tapping header opens unified info popover containing Files, Full instructions, and Model, computer, alerts.
     fireEvent.click(screen.getByTestId("thread-info-trigger"));
-    expect(await screen.findByTestId("thread-info-popover")).toBeInTheDocument();
+    const infoPopover = await screen.findByTestId("thread-info-popover");
+    expect(infoPopover).toBeInTheDocument();
+    expect(infoPopover.className).toContain("bg-[var(--eh-surface-popover)]");
+    expect(infoPopover.className).not.toMatch(/\bbg-\[var\(--eh-surface\)\]/);
+    const bgTokenMatch = infoPopover.className.match(/bg-\[var\((--eh-[a-z0-9-]+)\)\]/);
+    const bgToken = bgTokenMatch?.[1] as `--eh-${string}` | undefined;
+    expect(bgToken).toBe("--eh-surface-popover");
+    const lightPopoverBg = tokensToCssVars("light")[bgToken!];
+    const darkPopoverBg = tokensToCssVars("dark")[bgToken!];
+    expect(lightPopoverBg).toBeTruthy();
+    expect(lightPopoverBg).not.toBe("transparent");
+    expect(darkPopoverBg).toBeTruthy();
+    expect(darkPopoverBg).not.toBe("transparent");
+    expect(document.documentElement.style.getPropertyValue(bgToken!).trim()).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId("thread-info-row-files")).toHaveTextContent("2"));
 
     fireEvent.click(screen.getByTestId("thread-info-row-files"));

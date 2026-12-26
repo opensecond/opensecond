@@ -8,10 +8,12 @@ import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { RoomRightSidebarSplit } from "./RoomRightSidebar.tsx";
 import {
+  closeRoomSidebarThread,
   resetRoomSidebar,
   roomSidebarStore,
   setRoomSidebarOpen,
   SIDEBAR_LIST_DEFAULT_PX,
+  SIDEBAR_MIN_CHAT_PX,
   SIDEBAR_THREAD_DEFAULT_PX,
 } from "./roomSidebarStore.ts";
 import { collectChannelThreads } from "./threadModel.ts";
@@ -148,6 +150,116 @@ describe("Right Sidebar Threads tab (RC1) and resizing", () => {
     // Collapse closes the sidebar store flag
     fireEvent.click(screen.getByTestId("sidebar-collapse-btn"));
     expect(roomSidebarStore.getState().open).toBe(false);
+  });
+
+  it("keeps ResizeObserver tracking the W1 container across threads list and active thread transitions", () => {
+    const activeObservers = new Map<ResizeObserver, { targets: Set<Element>; cb: ResizeObserverCallback }>();
+    class TrackingResizeObserver {
+      private readonly entry: { targets: Set<Element>; cb: ResizeObserverCallback };
+      constructor(cb: ResizeObserverCallback) {
+        this.entry = { targets: new Set<Element>(), cb };
+        activeObservers.set(this, this.entry);
+      }
+      observe(target: Element) {
+        this.entry.targets.add(target);
+      }
+      unobserve(target: Element) {
+        this.entry.targets.delete(target);
+      }
+      disconnect() {
+        this.entry.targets.clear();
+        activeObservers.delete(this);
+      }
+    }
+    vi.stubGlobal("ResizeObserver", TrackingResizeObserver);
+
+    let viewportWidth = 1200;
+    const clientWidthSpy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute("role") === "separator" || this.getAttribute("data-testid") === "room-right-sidebar-resizer") {
+        return 12;
+      }
+      return viewportWidth;
+    });
+
+    const getObservedTargets = () => [...activeObservers.values()].flatMap((o) => [...o.targets]);
+    const triggerResize = () => {
+      act(() => {
+        for (const [observer, entry] of activeObservers) {
+          if (entry.targets.size > 0) {
+            entry.cb([], observer);
+          }
+        }
+      });
+    };
+
+    try {
+      const store = createWorkspaceStore({ demoMode: "rc1" });
+      renderWithProviders(
+        <RoomRightSidebarSplit roomId={1} isMac={true} header={<header>Room header</header>} onOpenExternal={vi.fn()}>
+          <div>Center chat</div>
+        </RoomRightSidebarSplit>,
+        store,
+      );
+
+      let sidebar = screen.getByTestId("room-right-sidebar");
+      expect(sidebar).toHaveAttribute("data-mode", "threads");
+      expect(sidebar).toHaveAttribute("data-width-px", String(SIDEBAR_LIST_DEFAULT_PX));
+
+      const initialTargets = getObservedTargets();
+      expect(initialTargets.some((el) => el.getAttribute("data-layout") === "w1")).toBe(true);
+      expect(initialTargets.every((el) => el.getAttribute("role") !== "separator")).toBe(true);
+
+      // Open a thread from the W1 threads list.
+      fireEvent.click(screen.getByTestId("sidebar-thread-row-task:401"));
+      triggerResize();
+
+      sidebar = screen.getByTestId("room-right-sidebar");
+      const threadTargets = getObservedTargets();
+      expect(threadTargets.some((el) => el.getAttribute("data-layout") === "w1")).toBe(true);
+      expect(threadTargets.every((el) => el.getAttribute("role") !== "separator")).toBe(true);
+      expect(sidebar).toHaveAttribute("data-mode", "thread");
+      expect(sidebar).toHaveAttribute("data-width-px", String(SIDEBAR_THREAD_DEFAULT_PX));
+      expect(sidebar.style.width).toBe(`${SIDEBAR_THREAD_DEFAULT_PX}px`);
+
+      // Shrinking and growing the viewport still updates width via ResizeObserver.
+      viewportWidth = 820;
+      triggerResize();
+      const shrunkThreadWidth = viewportWidth - SIDEBAR_MIN_CHAT_PX;
+      expect(sidebar).toHaveAttribute("data-width-px", String(shrunkThreadWidth));
+      expect(sidebar.style.width).toBe(`${shrunkThreadWidth}px`);
+
+      viewportWidth = 1400;
+      triggerResize();
+      expect(sidebar).toHaveAttribute("data-width-px", String(SIDEBAR_THREAD_DEFAULT_PX));
+      expect(sidebar.style.width).toBe(`${SIDEBAR_THREAD_DEFAULT_PX}px`);
+
+      // Returning to the W1 threads list keeps observing the outer container and clamps on resize.
+      act(() => {
+        closeRoomSidebarThread(1);
+      });
+      viewportWidth = 760;
+      triggerResize();
+      sidebar = screen.getByTestId("room-right-sidebar");
+      const shrunkListWidth = viewportWidth - SIDEBAR_MIN_CHAT_PX;
+      expect(sidebar).toHaveAttribute("data-mode", "threads");
+      expect(sidebar).toHaveAttribute("data-width-px", String(shrunkListWidth));
+      expect(sidebar.style.width).toBe(`${shrunkListWidth}px`);
+
+      viewportWidth = 1200;
+      triggerResize();
+      expect(sidebar).toHaveAttribute("data-width-px", String(SIDEBAR_LIST_DEFAULT_PX));
+      expect(sidebar.style.width).toBe(`${SIDEBAR_LIST_DEFAULT_PX}px`);
+
+      // Reopening a thread preserves the expected default thread width after resize notifications.
+      fireEvent.click(screen.getByTestId("sidebar-thread-row-task:401"));
+      triggerResize();
+      sidebar = screen.getByTestId("room-right-sidebar");
+      expect(sidebar).toHaveAttribute("data-mode", "thread");
+      expect(sidebar).toHaveAttribute("data-width-px", String(SIDEBAR_THREAD_DEFAULT_PX));
+      expect(sidebar.style.width).toBe(`${SIDEBAR_THREAD_DEFAULT_PX}px`);
+    } finally {
+      clientWidthSpy.mockRestore();
+    }
   });
 });
 

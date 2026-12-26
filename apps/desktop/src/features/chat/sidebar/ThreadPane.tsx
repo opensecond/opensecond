@@ -1562,7 +1562,7 @@ export function ThreadPane({
           {infoOpen && (
             <div
               data-testid="thread-info-popover"
-              className={`absolute top-[calc(100%+8px)] left-0 z-40 flex max-h-[min(78vh,640px)] w-[392px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-[18px] border ${B_DEF} bg-[var(--eh-surface)] shadow-xl`}
+              className={`absolute top-[calc(100%+8px)] left-0 z-40 flex max-h-[min(78vh,640px)] w-[392px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-[18px] border ${B_DEF} bg-[var(--eh-surface-popover)] shadow-xl`}
             >
               <div className={`flex items-center justify-between gap-2 border-b ${B_SUBTLE} px-4 py-3`}>
                 {infoSubPage !== null ? (
