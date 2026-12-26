@@ -199,7 +199,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
     (room: number, unread = 0, matchedMessageId: number | null = null) => {
       if (unread > 0) roomSyncStore.getState().bumpRevealNewest(room);
       if (matchedMessageId != null) roomSyncStore.getState().requestJumpToMessage(room, matchedMessageId);
-      navigation.navigate("Chat", { room });
+      navigation.navigate("Chat", matchedMessageId != null ? { room, issuesView: "chat" } : { room });
     },
     [navigation],
   );

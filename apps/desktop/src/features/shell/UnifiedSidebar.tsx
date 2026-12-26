@@ -12,9 +12,17 @@ import {
   type TeammateRole,
 } from "@/design-system/index.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
-import { IssueEmblem, TeammateFaceRing } from "@/features/issues/IssueIcons.tsx";
+import { DesktopGroupAvatar, TeammateFaceRing, type DesktopGroupFace } from "@/features/issues/IssueIcons.tsx";
 import { isIssuesChannel, issuesChannelSummary } from "@/features/issues/issuesChannel.ts";
-import { buildTeammateRings, type RingIssue, type TeammateRingSummary } from "@/features/issues/ringsModel.ts";
+import { useIssuesBoardStore } from "@/features/issues/issuesBoardStore.ts";
+import {
+  buildTeammateRings,
+  RING_STATE_ORDER,
+  ringIssueStateOf,
+  type RingIssue,
+  type RingIssueState,
+  type TeammateRingSummary,
+} from "@/features/issues/ringsModel.ts";
 import { openRoomSidebarThread } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { castRoleFor } from "./castRole.ts";
@@ -164,15 +172,19 @@ export function unifiedRows(
   return out.sort((a, b) => Number(b.pinned) - Number(a.pinned) || time(b) - time(a));
 }
 
-function RowFace({ face }: { face: UnifiedRow["face"] }) {
+function RowFace({
+  face,
+  issuesFaces = [],
+  issuesStates = [],
+}: {
+  face: UnifiedRow["face"];
+  issuesFaces?: readonly DesktopGroupFace[];
+  issuesStates?: readonly RingIssueState[];
+}) {
   if (face.kind === "issues") {
     return (
-      <span
-        data-testid="sidebar-issues-tile"
-        aria-hidden="true"
-        className="grid h-10 w-10 shrink-0 place-items-center rounded-[12px] bg-[var(--eh-tile)] text-[var(--eh-room-sky)]"
-      >
-        <IssueEmblem size={22} />
+      <span data-testid="sidebar-issues-tile" aria-hidden="true" className="-m-1 flex h-12 w-12 shrink-0 items-center justify-center">
+        <DesktopGroupAvatar faces={issuesFaces} states={issuesStates} size={48} showRing />
       </span>
     );
   }
@@ -185,6 +197,8 @@ function SidebarRow({
   row,
   ring,
   ringOpen,
+  issuesFaces,
+  issuesStates,
   selected,
   now,
   menu,
@@ -195,6 +209,8 @@ function SidebarRow({
   row: UnifiedRow;
   ring?: TeammateRingSummary;
   ringOpen: boolean;
+  issuesFaces?: readonly DesktopGroupFace[];
+  issuesStates?: readonly RingIssueState[];
   selected: boolean;
   now: number;
   menu: readonly MenuEntry[];
@@ -243,7 +259,7 @@ function SidebarRow({
             }}
           />
         ) : (
-          <RowFace face={row.face} />
+          <RowFace face={row.face} issuesFaces={issuesFaces} issuesStates={issuesStates} />
         )}
         <button
           type="button"
@@ -304,10 +320,21 @@ export function useUnifiedRows(): UnifiedRow[] {
     () => unifiedRows(state?.rooms ?? [], state?.agents, activeSpaceId, approvalsByAgent, leadLabel, hasSharedSpaces),
     [state?.rooms, state?.agents, activeSpaceId, approvalsByAgent, leadLabel, hasSharedSpaces],
   );
-  const issuesSummary = useMemo(
-    () => issuesChannelSummary(state?.issues, activeSpaceId, hasSharedSpaces),
-    [state?.issues, activeSpaceId, hasSharedSpaces],
-  );
+  const activeUrl = useWorkspace((s) => s.activeUrl);
+  const boardCounts = useIssuesBoardStore((s) => s.boardCountsBySpace[`${activeUrl}:${activeSpaceId}`]);
+  const issuesSummary = useMemo(() => {
+    if (boardCounts) {
+      const { openCount, needsCount } = boardCounts;
+      const preview =
+        openCount === 0
+          ? "No open issues"
+          : needsCount > 0
+            ? `${needsCount} need${needsCount === 1 ? "s" : ""} you, ${openCount} open`
+            : `${openCount} open`;
+      return { openCount, needsCount, preview };
+    }
+    return issuesChannelSummary(state?.issues, activeSpaceId, hasSharedSpaces);
+  }, [activeSpaceId, boardCounts, hasSharedSpaces, state?.issues]);
   const shownRows = useMemo(
     () =>
       rows.map((r) => {
@@ -354,6 +381,21 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
   const shownRows = useUnifiedRows();
   const hasSharedSpaces = sharedSpaces.length > 0;
   const rings = useMemo(() => buildTeammateRings(state, activeSpaceId, hasSharedSpaces), [state, activeSpaceId, hasSharedSpaces]);
+  const issuesFaces = useMemo<DesktopGroupFace[]>(() => {
+    const enabled = (state?.agents ?? []).filter((a) => a.enabled);
+    const ordered = [...enabled].sort((a, b) => Number(b.id === MAIN_AGENT_ID) - Number(a.id === MAIN_AGENT_ID));
+    return ordered.slice(0, 4).map((a) => ({ id: a.id, name: a.name, role: castRoleFor(a) }));
+  }, [state?.agents]);
+  const issuesRingStates = useMemo<RingIssueState[]>(() => {
+    const states: RingIssueState[] = [];
+    for (const issue of state?.issues ?? []) {
+      if (hasSharedSpaces && activeSpaceId !== null && issue.spaceId != null && issue.spaceId !== activeSpaceId) continue;
+      const st = ringIssueStateOf(issue);
+      if (st) states.push(st);
+    }
+    states.sort((a, b) => RING_STATE_ORDER.indexOf(a) - RING_STATE_ORDER.indexOf(b));
+    return states;
+  }, [activeSpaceId, hasSharedSpaces, state?.issues]);
   const orderedAgentIds = useMemo(() => shownRows.map((r) => r.agentId).filter((id): id is string => Boolean(id)), [shownRows]);
 
   useEffect(() => {
@@ -593,6 +635,8 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
               row={row}
               ring={ring}
               ringOpen={Boolean(openRing && row.agentId && openRing.agentId === row.agentId)}
+              issuesFaces={row.face.kind === "issues" ? issuesFaces : undefined}
+              issuesStates={row.face.kind === "issues" ? issuesRingStates : undefined}
               now={now}
               selected={inRoom(row.room.id)}
               menu={menuFor(row.room)}

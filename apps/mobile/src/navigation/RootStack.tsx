@@ -22,6 +22,8 @@ import { ChatScreen } from "@/features/chat/ChatScreen";
 import { GroupInfoScreen } from "@/features/chat/GroupInfoScreen";
 import { RoomsScreen } from "@/features/chat/RoomsScreen";
 import { ThreadsScreen } from "@/features/chat/ThreadsScreen";
+import { IssueDetailScreen } from "@/features/issues/IssueDetailScreen";
+import { OlderIssuesScreen } from "@/features/issues/OlderIssuesScreen";
 import { DiaryScreen } from "@/features/diary/DiaryScreen";
 import { QuickNoteScreen } from "@/features/diary/QuickNoteScreen";
 import { CredentialsScreen } from "@/features/ember/CredentialsScreen";
@@ -207,6 +209,8 @@ export function RootStack() {
         <>
           <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
           <Stack.Screen name="Chat" component={ChatScreen} options={chatScreenOptions} />
+          <Stack.Screen name="IssueDetail" component={IssueDetailScreen} options={{ headerShown: false }} />
+          <Stack.Screen name="OlderIssues" component={OlderIssuesScreen} options={{ headerShown: false }} />
           <Stack.Screen name="More" component={MoreScreen} options={MORE_SCREEN_OPTIONS} />
           <Stack.Screen name="Threads" component={ThreadsScreen} options={THREADS_SCREEN_OPTIONS} />
           <Stack.Screen name="GroupInfo" component={GroupInfoScreen} options={{ headerShown: false, title: "Group info" }} />

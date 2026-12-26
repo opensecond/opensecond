@@ -52,6 +52,11 @@ export const queryKeys = {
   threads: (query: ThreadListQuery = {}) => ["threads", "list", query] as const,
   thread: (id: string | number) => ["threads", "one", String(id)] as const,
   threadDelegations: (id: string | number) => ["threads", "delegations", String(id)] as const,
+  /** Space issues board projection (`GET /api/issues/board`). */
+  allIssuesBoards: ["issuesBoard"] as const,
+  issuesBoard: (spaceId: number | null | undefined, doneWindowDays = 14) => ["issuesBoard", spaceId ?? "all", doneWindowDays] as const,
+  /** Canonical work-item finish-line detail (`GET /api/threads/{id}`). */
+  workItemDetail: (threadId: number) => ["workItemDetail", threadId] as const,
   /** Every filtered Tasks list: what saving a view or a state change refreshes. */
   allTaskQueries: ["taskQuery"] as const,
   taskQuery: (request: TaskQueryRequest) => ["taskQuery", request] as const,
