@@ -26,7 +26,7 @@ export type RootStackParamList = {
   /** The opensecond.ai account: sign in, start Ember Lite, or list devices (only in builds with the account on). */
   Account: { reason?: "setupEnvironment" | "startLite" } | undefined;
   Tabs: NavigatorScreenParams<TabParamList> | undefined;
-  /** A room's chat; without `room`, the one last open. `draft` starts the message box with it (Talk on a task). */
+  /** A room's chat; without `room`, the one last open. `draft` starts the message box with it (Talk on a task); `autoFocus` opens the keyboard once for explicit compose triggers. */
   Chat: { room?: number; draft?: string; teammateContext?: ChatTeammateContext; autoFocus?: boolean } | undefined;
   /** Profile and quick access to day, tools, settings and account. */
   More: undefined;
