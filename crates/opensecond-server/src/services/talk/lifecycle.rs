@@ -10,7 +10,7 @@ use opensecond_db::{SettingKey, TurnMark};
 
 use super::quotes::{load_resolved_quotes, replying_to_quotes};
 use super::types::{READING, REDELIVER_AFTER, REPLAY_WITHIN, STOPPED, TalkError};
-use super::{OwnRouting, Start, TalkService};
+use super::{OwnRouting, Start, TalkService, TurnQueueKind};
 use crate::services::uploads::{Attachment, describe};
 
 fn stopped_through(room: RoomId) -> SettingKey<i64> {
@@ -28,12 +28,19 @@ impl TalkService {
     ///
     /// [`TalkError::Database`].
     pub async fn interrupt(&self, room: RoomId) -> Result<(), TalkError> {
-        let running = self
-            .turns()
-            .get(&room)
-            .and_then(|turns| turns.running.clone());
-        if let Some(running) = running {
-            running.cancel();
+        let running: Vec<_> = {
+            let turns = self.turns();
+            [TurnQueueKind::Interactive, TurnQueueKind::BackgroundEvent]
+                .into_iter()
+                .filter_map(|kind| {
+                    turns
+                        .get(&(room, kind))
+                        .and_then(|entry| entry.running.clone())
+                })
+                .collect()
+        };
+        for token in running {
+            token.cancel();
         }
         if let Some(last) = self
             .inner
@@ -123,7 +130,7 @@ impl TalkService {
                 .map_or(&[][..], Vec::as_slice);
             parts.push(format!("{}{}", replying_to_quotes(resolved), message.text));
         }
-        let slot = self.reserve(room)?;
+        let slot = self.reserve(room, TurnQueueKind::Interactive)?;
         if self.inner.live.now(room).is_none() {
             self.sink(room).doing(READING);
         }
@@ -138,7 +145,7 @@ impl TalkService {
             own_routing: OwnRouting::Unrouted,
             scope_snapshot: None,
         };
-        let ticket = self.enqueue_system(room);
+        let ticket = self.enqueue_system(room, TurnQueueKind::Interactive);
         let turn = self.clone();
         self.inner
             .tracker
@@ -245,7 +252,7 @@ impl TalkService {
         let Some(said) = lost.last().cloned() else {
             return Ok(());
         };
-        let slot = self.reserve(room)?;
+        let slot = self.reserve(room, TurnQueueKind::Interactive)?;
         if replay {
             messages.mark_turns(&ids, Some(TurnMark::Replaying)).await?;
             tracing::info!(%room, messages = ids.len(), "answering what a restart cut off");
@@ -269,7 +276,7 @@ impl TalkService {
             own_routing: OwnRouting::Unrouted,
             scope_snapshot: None,
         };
-        let ticket = self.enqueue_system(room);
+        let ticket = self.enqueue_system(room, TurnQueueKind::Interactive);
         let turn = self.clone();
         self.inner
             .tracker
@@ -311,32 +318,41 @@ impl TalkService {
 
     /// Stops any active or queued turn on `room` and clears its state before channel deletion.
     pub async fn stop_room(&self, room: RoomId) {
-        let (drained_queue, active_notify) = {
+        let (drained_queue, active_notifies) = {
             let mut all = self.turns();
-            all.get_mut(&room).map_or((false, None), |entry| {
-                if let Some(running) = &entry.running {
-                    running.cancel();
+            let mut drained = false;
+            let mut notifies = Vec::new();
+            for kind in [TurnQueueKind::Interactive, TurnQueueKind::BackgroundEvent] {
+                if let Some(entry) = all.get_mut(&(room, kind)) {
+                    if let Some(running) = &entry.running {
+                        running.cancel();
+                    }
+                    if kind == TurnQueueKind::Interactive && !entry.queue.is_empty() {
+                        drained = true;
+                    }
+                    for queued in entry.queue.drain(..) {
+                        queued.cancel.cancel();
+                    }
+                    entry.outbox.clear();
+                    entry.proposals.clear();
+                    entry.replies.clear();
+                    entry.blocks.clear();
+                    entry.notify.notify_waiters();
+                    if entry.active {
+                        notifies.push((kind, Arc::clone(&entry.notify)));
+                    }
                 }
-                let drained = !entry.queue.is_empty();
-                for queued in entry.queue.drain(..) {
-                    queued.cancel.cancel();
-                }
-                entry.outbox.clear();
-                entry.proposals.clear();
-                entry.replies.clear();
-                entry.blocks.clear();
-                entry.notify.notify_waiters();
-                (drained, entry.active.then(|| Arc::clone(&entry.notify)))
-            })
+            }
+            (drained, notifies)
         };
         if drained_queue {
             self.inner.live.notify_room_changed(room);
         }
-        if let Some(notify) = active_notify {
-            let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+        for (kind, notify) in active_notifies {
             loop {
                 let notified = notify.notified();
-                let still_active = { self.turns().get(&room).is_some_and(|e| e.active) };
+                let still_active = { self.turns().get(&(room, kind)).is_some_and(|e| e.active) };
                 if !still_active {
                     break;
                 }
@@ -345,7 +361,11 @@ impl TalkService {
                 }
             }
         }
-        self.turns().remove(&room);
+        {
+            let mut all = self.turns();
+            all.remove(&(room, TurnQueueKind::Interactive));
+            all.remove(&(room, TurnQueueKind::BackgroundEvent));
+        }
         self.inner.live.forget_room(room);
         self.inner.assistant.reset_room_session(room);
         if let Some(agent_turns) = self.inner.agent_turns.get() {

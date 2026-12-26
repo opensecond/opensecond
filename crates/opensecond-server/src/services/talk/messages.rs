@@ -12,7 +12,7 @@ use opensecond_core::{FileId, MessageId, RoomId};
 
 use super::quotes::{count_trace_tools, error_chain, sent_files};
 use super::types::{AssistantError, ExecutedTarget, FAILED, Framing, LiveSink, TalkError};
-use super::{Ended, Outgoing, OwnRouting, Pushing, Start, TalkService};
+use super::{Ended, Outgoing, OwnRouting, Pushing, Start, TalkService, TurnQueueKind};
 
 struct ReplyArtifacts<'a> {
     text: &'a str,
@@ -69,7 +69,11 @@ impl TalkService {
         if self.is_draining() {
             return Err(TalkError::ShuttingDown);
         }
-        let slot = self.reserve(room)?;
+        let queue_kind = match framing {
+            Framing::Event => TurnQueueKind::BackgroundEvent,
+            Framing::Channel => TurnQueueKind::Interactive,
+        };
+        let slot = self.reserve(room, queue_kind)?;
         let said = self
             .inner
             .messages
@@ -86,7 +90,9 @@ impl TalkService {
         self.push_chat_message(room, None, &said, &[], &[], Vec::new(), None)
             .await;
         let about = opensecond_core::wake::about(&said.text);
-        if self.inner.live.now(room).is_none() {
+        if (!matches!(framing, Framing::Event) || !self.is_interactive_active(room))
+            && self.inner.live.now(room).is_none()
+        {
             self.sink(room).doing(about.clone());
         }
         let prompt = match framing {
@@ -104,7 +110,7 @@ impl TalkService {
             own_routing: OwnRouting::Unrouted,
             scope_snapshot: None,
         };
-        let ticket = self.enqueue_system(room);
+        let ticket = self.enqueue_system(room, queue_kind);
         let turn = self.clone();
         let message = said.clone();
         self.inner
@@ -177,7 +183,7 @@ impl TalkService {
     pub(super) async fn commit_reply(
         &self,
         room: RoomId,
-        turn_id: u64,
+        turn_id: Option<u64>,
         prompt_message_id: MessageId,
         reply_agent_id: opensecond_core::agents::AgentId,
         start: &Start,
@@ -256,7 +262,7 @@ impl TalkService {
         let sent_files_stored: Vec<StoredFile> = sent.iter().map(|f| f.file.clone()).collect();
         self.push_committed_reply_message(
             room,
-            Some(turn_id),
+            turn_id,
             &answer,
             &sent_files_stored,
             refs,
@@ -266,12 +272,14 @@ impl TalkService {
             !proposed.is_empty(),
         )
         .await;
-        self.inner.live.end_turn(
-            room,
-            Some(turn_id),
-            TurnEndReason::Replied,
-            Some(crate::convert::message_to_api(answer.id)),
-        );
+        if let Some(turn_id) = turn_id {
+            self.inner.live.end_turn(
+                room,
+                Some(turn_id),
+                TurnEndReason::Replied,
+                Some(crate::convert::message_to_api(answer.id)),
+            );
+        }
         if start.from_owner || !self.inner.routines.is_quiet().await? {
             let body = if text.is_empty() {
                 sent_files(&sent)
@@ -295,53 +303,63 @@ impl TalkService {
     pub(super) async fn reply_of(
         &self,
         room: RoomId,
-        turn_id: u64,
+        turn_id: Option<u64>,
         interrupted: bool,
         answered: Result<Result<Option<String>, AssistantError>, tokio::task::JoinError>,
     ) -> Result<Result<String, Ended>, TalkError> {
         match answered {
             Ok(Ok(None)) if self.inner.stopping.is_cancelled() => {
                 tracing::info!(%room, "a turn was cut off by the shutdown");
-                self.inner
-                    .live
-                    .end_turn(room, Some(turn_id), TurnEndReason::Stopped, None);
+                if let Some(turn_id) = turn_id {
+                    self.inner
+                        .live
+                        .end_turn(room, Some(turn_id), TurnEndReason::Stopped, None);
+                }
                 Ok(Err(Ended::CutOff))
             }
             Ok(Ok(reply)) => Ok(Ok(reply.unwrap_or_default())),
             Ok(Err(error)) if self.shut_down_by(&error).await => {
                 tracing::info!(%room, error = %error_chain(&error), "a turn was cut off by the shutdown");
-                self.inner
-                    .live
-                    .end_turn(room, Some(turn_id), TurnEndReason::Stopped, None);
+                if let Some(turn_id) = turn_id {
+                    self.inner
+                        .live
+                        .end_turn(room, Some(turn_id), TurnEndReason::Stopped, None);
+                }
                 Ok(Err(Ended::CutOff))
             }
             Ok(Err(error)) if interrupted => {
                 tracing::info!(%room, error = %error_chain(&error), "a turn was interrupted cleanly");
-                self.inner
-                    .live
-                    .end_turn(room, Some(turn_id), TurnEndReason::Stopped, None);
+                if let Some(turn_id) = turn_id {
+                    self.inner
+                        .live
+                        .end_turn(room, Some(turn_id), TurnEndReason::Stopped, None);
+                }
                 Ok(Err(Ended::Settled))
             }
             Ok(Err(error)) => {
                 tracing::error!(%room, error = %error_chain(&error), "the assistant failed");
-                self.inner.live.end_turn(
-                    room,
-                    Some(turn_id),
-                    if interrupted {
-                        TurnEndReason::Stopped
-                    } else {
-                        TurnEndReason::Failed
-                    },
-                    None,
-                );
+                if let Some(turn_id) = turn_id {
+                    self.inner.live.end_turn(
+                        room,
+                        Some(turn_id),
+                        if interrupted {
+                            TurnEndReason::Stopped
+                        } else {
+                            TurnEndReason::Failed
+                        },
+                        None,
+                    );
+                }
                 self.note_failure(room).await?;
                 Ok(Err(Ended::Settled))
             }
             Err(join) => {
                 tracing::error!(%room, error = %join, "the assistant panicked");
-                self.inner
-                    .live
-                    .end_turn(room, Some(turn_id), TurnEndReason::Failed, None);
+                if let Some(turn_id) = turn_id {
+                    self.inner
+                        .live
+                        .end_turn(room, Some(turn_id), TurnEndReason::Failed, None);
+                }
                 self.note_failure(room).await?;
                 Ok(Err(Ended::Settled))
             }
@@ -804,7 +822,7 @@ impl TalkService {
                 .await;
             return Ok(said);
         }
-        let slot = match self.reserve(room) {
+        let slot = match self.reserve(room, TurnQueueKind::Interactive) {
             Ok(slot) => slot,
             Err(error) => {
                 tracing::warn!(%room, message = %said.id, %error, "room queue full; posted message with blocks without waking");

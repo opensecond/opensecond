@@ -182,6 +182,14 @@ pub enum ExecutionLaneKey {
         /// The DM's Agent principal.
         agent_id: AgentId,
     },
+    /// A background `Event:` lane for `agent_id` in `room_id`, isolated from interactive DM turns
+    /// so background wakes/routines never contend with or flip models on the owner's session.
+    BackgroundEvents {
+        /// The room receiving the background `Event:` turn.
+        room_id: RoomId,
+        /// The room's Agent principal.
+        agent_id: AgentId,
+    },
     /// A per-Channel lane for `agent_id`.
     Channel {
         /// The Channel room id.
@@ -211,6 +219,7 @@ impl ExecutionLaneKey {
     pub const fn agent(&self) -> &AgentId {
         match self {
             Self::DirectDm { agent_id, .. }
+            | Self::BackgroundEvents { agent_id, .. }
             | Self::Channel { agent_id, .. }
             | Self::SharedSpaceAgent { agent_id, .. }
             | Self::ThreadWork { agent_id, .. } => agent_id,
@@ -221,7 +230,9 @@ impl ExecutionLaneKey {
     #[must_use]
     pub const fn room(&self) -> Option<RoomId> {
         match self {
-            Self::DirectDm { room_id, .. } => Some(*room_id),
+            Self::DirectDm { room_id, .. } | Self::BackgroundEvents { room_id, .. } => {
+                Some(*room_id)
+            }
             Self::Channel { scope_id, .. } => Some(*scope_id),
             Self::ThreadWork { thread_id, .. } => Some(*thread_id),
             Self::SharedSpaceAgent { .. } => None,
@@ -234,6 +245,13 @@ impl ExecutionLaneKey {
     pub fn kept_suffix(&self) -> String {
         match self {
             Self::DirectDm { .. } => String::new(),
+            Self::BackgroundEvents { room_id, agent_id } => {
+                if agent_id.is_main() {
+                    format!("event:{}", room_id.get())
+                } else {
+                    format!("event:{}:agent:{agent_id}", room_id.get())
+                }
+            }
             Self::Channel { scope_id, agent_id } => {
                 format!("scope:{}:agent:{agent_id}", scope_id.get())
             }
@@ -253,6 +271,13 @@ impl ExecutionLaneKey {
     pub fn ledger_lane(&self) -> String {
         match self {
             Self::DirectDm { room_id, .. } => format!("room:{}", room_id.get()),
+            Self::BackgroundEvents { room_id, agent_id } => {
+                if agent_id.is_main() {
+                    format!("event:{}", room_id.get())
+                } else {
+                    format!("event:{}/agent:{agent_id}", room_id.get())
+                }
+            }
             Self::Channel { scope_id, agent_id } => {
                 format!("scope:{}/agent:{agent_id}", scope_id.get())
             }
@@ -1007,6 +1032,22 @@ mod tests {
         };
         assert_eq!(dm.ledger_lane(), "room:1");
         assert_eq!(dm.kept_suffix(), "");
+        let bg_main = ExecutionLaneKey::BackgroundEvents {
+            room_id: RoomId::MAIN,
+            agent_id: AgentId::MAIN,
+        };
+        assert_eq!(bg_main.agent(), &AgentId::MAIN);
+        assert_eq!(bg_main.room(), Some(RoomId::MAIN));
+        assert_eq!(bg_main.kept_suffix(), "event:1");
+        assert_eq!(bg_main.ledger_lane(), "event:1");
+        let bg_lead = ExecutionLaneKey::BackgroundEvents {
+            room_id: RoomId::new(7),
+            agent_id: AgentId::parse("reviewer").unwrap(),
+        };
+        assert_eq!(bg_lead.agent().as_str(), "reviewer");
+        assert_eq!(bg_lead.room(), Some(RoomId::new(7)));
+        assert_eq!(bg_lead.kept_suffix(), "event:7:agent:reviewer");
+        assert_eq!(bg_lead.ledger_lane(), "event:7/agent:reviewer");
         let chan = ExecutionLaneKey::Channel {
             scope_id: RoomId::new(7),
             agent_id: AgentId::parse("reviewer").unwrap(),

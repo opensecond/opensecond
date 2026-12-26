@@ -60,11 +60,16 @@ impl ClaudeAssistant {
             thread_id: room,
             agent_id: agent.clone(),
         });
+        let event_key = super::types::lane_kept_key(&ExecutionLaneKey::BackgroundEvents {
+            room_id: room,
+            agent_id: agent.clone(),
+        });
         let settings = self.settings.clone();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
                 drop(settings.remove(&channel_key).await);
                 drop(settings.remove(&thread_key).await);
+                drop(settings.remove(&event_key).await);
             });
         }
     }

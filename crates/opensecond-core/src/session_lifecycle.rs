@@ -101,6 +101,14 @@ mod tests {
                 room_id: RoomId::MAIN,
                 agent_id: helper.clone(),
             },
+            ExecutionLaneKey::BackgroundEvents {
+                room_id: RoomId::MAIN,
+                agent_id: AgentId::MAIN,
+            },
+            ExecutionLaneKey::BackgroundEvents {
+                room_id: RoomId::new(2),
+                agent_id: helper.clone(),
+            },
             ExecutionLaneKey::Channel {
                 scope_id: RoomId::MAIN,
                 agent_id: AgentId::MAIN,

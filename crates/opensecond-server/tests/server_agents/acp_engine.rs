@@ -1013,3 +1013,84 @@ async fn a_room_clears_kept_session_on_persistent_inline_acp_invalid_argument() 
         .unwrap();
     assert_eq!(kept_b, None, "stale session id cleared on persistent 400");
 }
+
+#[tokio::test]
+async fn background_event_and_interactive_turns_use_separate_acp_sessions() {
+    let (cli, agent) = (
+        cli(),
+        scripted_acp_with_sessions(|session_id, prompt_text| {
+            let reply = if prompt_text.contains("Event:") {
+                format!("ACP-EVENT({session_id})")
+            } else {
+                format!("ACP-DM({session_id})")
+            };
+            vec![acp_text_update(session_id, &reply), acp_end_turn()]
+        }),
+    );
+    let app = app_on(&cli, &agent).await;
+    let session = app.sign_in().await;
+    choose(
+        &app,
+        RoomId::MAIN,
+        Some(ModelChoice {
+            provider: Provider::Gemini,
+            model: "a-neon".to_owned(),
+            account: None,
+        }),
+    )
+    .await;
+
+    // 1. First interactive user turn opens DirectDm session a-1.
+    say(&app, &session, "First user message").await;
+    assert_eq!(last_reply(&app, RoomId::MAIN).await, "ACP-DM(a-1)");
+
+    // 2. Background Event turn opens a separate BackgroundEvents session a-2 (not a-1).
+    app.state
+        .talk()
+        .post(RoomId::MAIN, "check-in: status check".to_owned())
+        .await
+        .unwrap();
+    app.settle().await;
+    assert_eq!(last_reply(&app, RoomId::MAIN).await, "ACP-EVENT(a-2)");
+
+    // 3. Second interactive user turn still reuses DirectDm session a-1 without touching a-2.
+    say(&app, &session, "Second user message").await;
+    assert_eq!(last_reply(&app, RoomId::MAIN).await, "ACP-DM(a-1)");
+
+    assert_eq!(
+        agent.launches().len(),
+        2,
+        "one ACP process for DirectDm and one for BackgroundEvents"
+    );
+
+    let db = Database::connect(&app.url).await.unwrap();
+    let dm_key = db
+        .settings()
+        .get(&opensecond_db::SettingKey::<String>::named(format!(
+            "acpSession:{}",
+            RoomId::MAIN
+        )))
+        .await
+        .unwrap();
+    let event_key = db
+        .settings()
+        .get(&opensecond_db::SettingKey::<String>::named(format!(
+            "acpSession:event:{}",
+            RoomId::MAIN
+        )))
+        .await
+        .unwrap();
+    assert_eq!(dm_key.as_deref(), Some("a-1"));
+    assert_eq!(event_key.as_deref(), Some("a-2"));
+
+    let dm_set_models: Vec<_> = agent
+        .lines()
+        .into_iter()
+        .filter(|(launch, line)| *launch == 0 && line["method"] == "session/set_model")
+        .collect();
+    assert_eq!(
+        dm_set_models.len(),
+        1,
+        "DirectDm session sets model only once and is never flipped by Event turns"
+    );
+}

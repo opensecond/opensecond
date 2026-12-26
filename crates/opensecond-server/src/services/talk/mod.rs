@@ -122,11 +122,18 @@ pub(super) struct Inner {
     pub(super) issues: OnceLock<crate::services::issues::IssuesService>,
     pub(super) redelivered: Mutex<std::collections::HashSet<MessageId>>,
     pub(super) tracker: TaskTracker,
-    pub(super) turns: Mutex<HashMap<RoomId, RoomTurns>>,
+    pub(super) turns: Mutex<HashMap<(RoomId, TurnQueueKind), RoomTurns>>,
     pub(super) lane_cancels: Mutex<LaneCancelMap>,
     pub(super) next_cancel_id: std::sync::atomic::AtomicU64,
     pub(super) in_flight: watch::Sender<usize>,
     pub(super) pushing: watch::Sender<usize>,
+}
+
+/// Scheduling class separating interactive turns from background `Event:` turns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum TurnQueueKind {
+    Interactive,
+    BackgroundEvent,
 }
 
 /// A held message of the person's, as its room's queue shows it.
@@ -195,12 +202,13 @@ pub(super) enum Taken {
 pub(super) struct ActiveTurn {
     pub(super) service: TalkService,
     pub(super) room: RoomId,
+    pub(super) kind: TurnQueueKind,
     pub(super) interrupt: CancellationToken,
 }
 
 impl Drop for ActiveTurn {
     fn drop(&mut self) {
-        if let Some(entry) = self.service.turns().get_mut(&self.room) {
+        if let Some(entry) = self.service.turns().get_mut(&(self.room, self.kind)) {
             entry.active = false;
             entry.running = None;
             entry.started = None;
@@ -213,6 +221,7 @@ impl Drop for ActiveTurn {
 pub(super) struct QueueGuard {
     pub(super) service: TalkService,
     pub(super) room: RoomId,
+    pub(super) kind: TurnQueueKind,
     pub(super) seq: u64,
     pub(super) armed: bool,
 }
@@ -228,12 +237,14 @@ impl Drop for QueueGuard {
         if !self.armed {
             return;
         }
-        if let Some(entry) = self.service.turns().get_mut(&self.room)
+        if let Some(entry) = self.service.turns().get_mut(&(self.room, self.kind))
             && let Some(pos) = entry.queue.iter().position(|item| item.seq == self.seq)
         {
             entry.queue.remove(pos);
             entry.notify.notify_waiters();
-            self.service.inner.live.notify_room_changed(self.room);
+            if self.kind == TurnQueueKind::Interactive {
+                self.service.inner.live.notify_room_changed(self.room);
+            }
         }
     }
 }
@@ -307,11 +318,12 @@ pub(super) enum Ended {
 pub(super) struct Slot {
     pub(super) service: TalkService,
     pub(super) room: RoomId,
+    pub(super) kind: TurnQueueKind,
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        if let Some(entry) = self.service.turns().get_mut(&self.room) {
+        if let Some(entry) = self.service.turns().get_mut(&(self.room, self.kind)) {
             entry.count = entry.count.saturating_sub(1);
         }
         self.service
@@ -339,16 +351,19 @@ impl Drop for Pushing {
 pub(super) struct EndOfTurn {
     pub(super) service: TalkService,
     pub(super) room: RoomId,
-    pub(super) turn_id: u64,
+    pub(super) kind: TurnQueueKind,
+    pub(super) turn_id: Option<u64>,
 }
 
 impl Drop for EndOfTurn {
     fn drop(&mut self) {
-        self.service
-            .inner
-            .live
-            .end_turn(self.room, Some(self.turn_id), TurnEndReason::Idle, None);
-        if let Some(turns) = self.service.turns().get_mut(&self.room) {
+        if let Some(turn_id) = self.turn_id {
+            self.service
+                .inner
+                .live
+                .end_turn(self.room, Some(turn_id), TurnEndReason::Idle, None);
+        }
+        if let Some(turns) = self.service.turns().get_mut(&(self.room, self.kind)) {
             turns.running = None;
             turns.started = None;
             turns.verified_sender = None;
@@ -479,10 +494,43 @@ impl TalkService {
         self.inner.assistant.reset_agent_lane_session(room, agent);
     }
 
-    /// Whether `room` has a turn running or waiting.
+    /// Whether `room` has a turn running or waiting on either the interactive or background queue.
     #[must_use]
     pub fn busy(&self, room: RoomId) -> bool {
-        self.turns().get(&room).is_some_and(|turns| turns.count > 0)
+        let turns = self.turns();
+        [TurnQueueKind::Interactive, TurnQueueKind::BackgroundEvent]
+            .into_iter()
+            .any(|kind| {
+                turns
+                    .get(&(room, kind))
+                    .is_some_and(|entry| entry.count > 0)
+            })
+    }
+
+    /// Whether an interactive turn is currently executing in `room`.
+    pub(super) fn is_interactive_active(&self, room: RoomId) -> bool {
+        self.turns()
+            .get(&(room, TurnQueueKind::Interactive))
+            .is_some_and(|entry| entry.active)
+    }
+
+    fn active_queue_kind_locked(
+        turns: &HashMap<(RoomId, TurnQueueKind), RoomTurns>,
+        room: RoomId,
+    ) -> TurnQueueKind {
+        if turns
+            .get(&(room, TurnQueueKind::Interactive))
+            .is_some_and(|entry| entry.active)
+        {
+            TurnQueueKind::Interactive
+        } else if turns
+            .get(&(room, TurnQueueKind::BackgroundEvent))
+            .is_some_and(|entry| entry.active)
+        {
+            TurnQueueKind::BackgroundEvent
+        } else {
+            TurnQueueKind::Interactive
+        }
     }
 
     /// Whether a turn runs or waits in any room.
@@ -503,7 +551,9 @@ impl TalkService {
         file: Attachment,
         sources: Vec<String>,
     ) {
-        self.turns().entry(room).or_default().outbox.push(
+        let mut turns = self.turns();
+        let kind = Self::active_queue_kind_locked(&turns, room);
+        turns.entry((room, kind)).or_default().outbox.push(
             crate::services::reply_files::AttachedFile {
                 attachment: file,
                 sources,
@@ -519,7 +569,8 @@ impl TalkService {
         most: usize,
     ) -> bool {
         let mut turns = self.turns();
-        let queued = &mut turns.entry(room).or_default().proposals;
+        let kind = Self::active_queue_kind_locked(&turns, room);
+        let queued = &mut turns.entry((room, kind)).or_default().proposals;
         if queued.len() >= most {
             return false;
         }
@@ -529,7 +580,9 @@ impl TalkService {
 
     /// One-tap answers the assistant offers in `room`.
     pub(crate) fn suggest_replies(&self, room: RoomId, replies: Vec<SuggestedReply>) {
-        self.turns().entry(room).or_default().replies = replies;
+        let mut turns = self.turns();
+        let kind = Self::active_queue_kind_locked(&turns, room);
+        turns.entry((room, kind)).or_default().replies = replies;
     }
 
     /// The assistant itself.
@@ -611,31 +664,46 @@ impl TalkService {
     #[must_use]
     pub fn attach_block(&self, room: RoomId, block: MessageBlock) -> bool {
         let mut turns = self.turns();
-        let Some(entry) = turns.get_mut(&room) else {
-            return false;
-        };
-        if !entry.active {
-            return false;
+        for kind in [TurnQueueKind::Interactive, TurnQueueKind::BackgroundEvent] {
+            if let Some(entry) = turns.get_mut(&(room, kind))
+                && entry.active
+            {
+                entry.blocks.push(block);
+                return true;
+            }
         }
-        entry.blocks.push(block);
-        true
+        false
     }
 
     /// What started `room`'s running turn; none when no turn runs there.
     #[must_use]
     pub fn started(&self, room: RoomId) -> Option<TurnStart> {
-        self.turns().get(&room).and_then(|turns| turns.started)
+        let turns = self.turns();
+        turns
+            .get(&(room, TurnQueueKind::Interactive))
+            .and_then(|entry| entry.started)
+            .or_else(|| {
+                turns
+                    .get(&(room, TurnQueueKind::BackgroundEvent))
+                    .and_then(|entry| entry.started)
+            })
     }
 
     /// Server-verified external sender identity of `room`'s currently running inbound turn.
     #[must_use]
     pub fn verified_sender(&self, room: RoomId) -> Option<VerifiedIdentity> {
-        self.turns()
-            .get(&room)
-            .and_then(|turns| turns.verified_sender.clone())
+        let turns = self.turns();
+        turns
+            .get(&(room, TurnQueueKind::Interactive))
+            .and_then(|entry| entry.verified_sender.clone())
+            .or_else(|| {
+                turns
+                    .get(&(room, TurnQueueKind::BackgroundEvent))
+                    .and_then(|entry| entry.verified_sender.clone())
+            })
     }
 
-    pub(super) fn turns(&self) -> MutexGuard<'_, HashMap<RoomId, RoomTurns>> {
+    pub(super) fn turns(&self) -> MutexGuard<'_, HashMap<(RoomId, TurnQueueKind), RoomTurns>> {
         self.inner
             .turns
             .lock()
@@ -644,5 +712,9 @@ impl TalkService {
 
     pub(super) fn sink(&self, room: RoomId) -> LiveSink {
         LiveSink::new(self.inner.live.clone(), room).with_private(self.inner.private.clone())
+    }
+
+    pub(super) fn detached_sink(&self, room: RoomId) -> LiveSink {
+        LiveSink::new(LiveHub::default(), room).with_private(self.inner.private.clone())
     }
 }
